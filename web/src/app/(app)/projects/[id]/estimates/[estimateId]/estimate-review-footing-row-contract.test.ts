@@ -46,6 +46,32 @@ test("Review stage shows the footing assumption as a non-gating status row (DES-
   assert.match(row, /if \(!clarificationEnabled \|\| clarification === null\) return null;/);
 });
 
+test("footing row announces status changes in a persistent polite live region", async () => {
+  const builder = await readSource("./builder.tsx");
+  const row = builder.slice(builder.indexOf("function FootingAssumptionReview"), builder.indexOf("function EstimateReviewChecklist"));
+
+  // One persistent role="status" container holds the changing status
+  // text, so a scope check completing while Review is visible is
+  // announced without moving focus (CodeRabbit Minor on PR #1179).
+  assert.equal((row.match(/<div role="status"/g) ?? []).length, 1);
+  const statusAt = row.indexOf('<div role="status"');
+  // Every status state renders inside that container: pending first,
+  // then the saved-answer states.
+  for (const text of ["Checking scope…", "No answer yet", "Detail recorded", "Assumption kept"]) {
+    assert.ok(row.indexOf(text) > statusAt, `${text} renders inside the live region`);
+  }
+  // The Scope action stays outside the live region and never renders
+  // while the check is pending (no behavior change there).
+  assert.ok(row.indexOf("Review in Scope") > statusAt);
+  assert.match(row, /clarificationPending \? null : \(\s*<Button type="button" variant="outline" size="sm" onClick=\{onReviewInScope\}>Review in Scope<\/Button>\s*\)/);
+  // No focus move when the status changes.
+  assert.doesNotMatch(row, /\.focus\(\)/);
+  // The failed load keeps its own assertive alert, rendered in the
+  // failed branch before the polite region — never nested inside it.
+  assert.match(row, /role="alert"/);
+  assert.ok(row.indexOf('role="alert"') < statusAt);
+});
+
 test("footing row renders nothing when the clarification query is disabled (no saved scope)", async () => {
   const builder = await readSource("./builder.tsx");
 

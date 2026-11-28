@@ -973,27 +973,39 @@ function FootingAssumptionReview({
         <h3 className="text-sm font-semibold text-foreground">Review the footing assumption</h3>
         <p className="mt-1 text-xs text-muted-foreground">Footing replacement is unconfirmed — review before pricing replacement.</p>
       </div>
-      {clarificationPending ? (
-        <p className="text-sm text-muted-foreground">Checking scope…</p>
-      ) : clarificationFailed ? (
+      {/* The status text lives in one persistent polite live region so a
+        completed scope check is announced without moving focus; the
+        Scope action stays outside it (CodeRabbit Minor on PR #1179).
+        The failed load keeps its own assertive alert outside the polite
+        region instead of nesting live regions. */}
+      {clarificationFailed ? (
         <p className="text-sm text-destructive" role="alert">
           Scope check could not load. <Button variant="link" className="min-h-11 px-1" onClick={onRetry}>Retry scope check</Button>
         </p>
-      ) : clarification?.answer ? (
-        <>
-          <p className="text-sm font-medium">{clarification.answer.kind === "details" ? "Detail recorded" : "Assumption kept"}</p>
-          {clarification.answer.kind === "details" && clarification.answer.detail ? (
-            <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{clarification.answer.detail}</p>
-          ) : (
-            <p className="text-sm text-muted-foreground">Replacement stays unconfirmed until a site check — review before pricing it.</p>
-          )}
-          <Button type="button" variant="outline" size="sm" onClick={onReviewInScope}>Review in Scope</Button>
-        </>
       ) : (
         <>
-          <p className="text-sm font-medium">No answer yet</p>
-          <p className="text-sm text-muted-foreground">Existing footing suitability is unknown. Replacement is unconfirmed — review before pricing it.</p>
-          <Button type="button" variant="outline" size="sm" onClick={onReviewInScope}>Review in Scope</Button>
+          <div role="status" className="space-y-3">
+            {clarificationPending ? (
+              <p className="text-sm text-muted-foreground">Checking scope…</p>
+            ) : clarification?.answer ? (
+              <>
+                <p className="text-sm font-medium">{clarification.answer.kind === "details" ? "Detail recorded" : "Assumption kept"}</p>
+                {clarification.answer.kind === "details" && clarification.answer.detail ? (
+                  <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{clarification.answer.detail}</p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Replacement stays unconfirmed until a site check — review before pricing it.</p>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-medium">No answer yet</p>
+                <p className="text-sm text-muted-foreground">Existing footing suitability is unknown. Replacement is unconfirmed — review before pricing it.</p>
+              </>
+            )}
+          </div>
+          {clarificationPending ? null : (
+            <Button type="button" variant="outline" size="sm" onClick={onReviewInScope}>Review in Scope</Button>
+          )}
         </>
       )}
       <p className="text-xs text-muted-foreground">This review does not block finalizing — exclusions and price sources are the finalize gate.</p>
