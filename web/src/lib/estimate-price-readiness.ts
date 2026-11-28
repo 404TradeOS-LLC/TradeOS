@@ -75,12 +75,29 @@ export interface PriceReadinessSummary {
   toReview: number;
   /** Lines the readiness lookup never evaluated (priceReadiness undefined). */
   unchecked: number;
+  /** Lines whose supplier price is current (priceReadiness "current"). */
+  supplierCurrent: number;
+  /**
+   * Lines with no supplier evidence behind the price (priceReadiness
+   * null): no supplier price backs the line, so no supplier signal
+   * applies. Null does NOT establish a regional pricing basis —
+   * deriveLinePriceReadiness returns null whenever a priced line has no
+   * backing material dates, including manually priced custom lines
+   * (custom unit costs entered directly, with no regional calculation)
+   * and lines whose source was deleted. Distinct from `unchecked`,
+   * where the lookup failed.
+   */
+  noSupplierEvidence: number;
   /** Descriptions of lines with no recorded price, in estimate order. */
   missingLines: string[];
   /** Descriptions of lines whose price needs a review, in estimate order. */
   toReviewLines: string[];
   /** Descriptions of lines the readiness lookup never evaluated, in estimate order. */
   uncheckedLines: string[];
+  /** Descriptions of lines whose supplier price is current, in estimate order. */
+  supplierCurrentLines: string[];
+  /** Descriptions of lines with no supplier evidence behind the price, in estimate order. */
+  noSupplierEvidenceLines: string[];
   /** Per cost-type counts, for the direct-cost breakdown groups. */
   byCostType: Record<string, PriceReadinessCounts>;
   /** Lump-sum (allowance) lines. */
@@ -120,9 +137,13 @@ export function summarizePriceReadiness(
     stale: 0,
     toReview: 0,
     unchecked: 0,
+    supplierCurrent: 0,
+    noSupplierEvidence: 0,
     missingLines: [],
     toReviewLines: [],
     uncheckedLines: [],
+    supplierCurrentLines: [],
+    noSupplierEvidenceLines: [],
     byCostType: {},
     allowances: 0,
     allowanceTotal: 0,
@@ -174,6 +195,18 @@ export function summarizePriceReadiness(
       else summary.stale += 1;
       summary.toReviewLines.push(line.description);
       countsFor(line.costType).toReview += 1;
+    } else if (readiness === "current") {
+      summary.supplierCurrent += 1;
+      summary.supplierCurrentLines.push(line.description);
+    } else if (readiness === null) {
+      // No supplier price backs the line, so no supplier signal applies
+      // — and no regional basis is asserted either. Null only means the
+      // line has no backing material dates: that covers manually priced
+      // custom lines and lines whose source was deleted as well as any
+      // line genuinely priced on a regional basis. Not a failure and not
+      // unverified — the line simply has no supplier evidence.
+      summary.noSupplierEvidence += 1;
+      summary.noSupplierEvidenceLines.push(line.description);
     }
   }
   // Cent-safe total, mirroring groupSavedDirectCosts: an invalid line cost

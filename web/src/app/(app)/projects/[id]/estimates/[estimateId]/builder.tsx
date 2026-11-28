@@ -594,6 +594,7 @@ function EstimateStageFlow({
 
   return (
     <section className="space-y-4" aria-label="Estimate workflow">
+      <EstimateOfflineNotice />
       <nav aria-label="Estimate stages">
         <div className="relative">
           <ol className="grid grid-cols-4 border-b border-border/70 lg:max-w-2xl lg:gap-5" ref={stageNavRef}>
@@ -752,6 +753,10 @@ function EstimateStageFlow({
             <PriceReadinessSignals
               lineItems={estimate.lineItems}
               marginPct={runningTotals.marginPct}
+              onReviewPrices={() => void goToStage("items")}
+            />
+            <PricingProvenanceDisclosure
+              lineItems={estimate.lineItems}
               onReviewPrices={() => void goToStage("items")}
             />
             <EstimateDirectCostBreakdown lineItems={estimate.lineItems} />
@@ -1029,6 +1034,70 @@ function PriceReadinessSignals({
         </p>
       ) : null}
     </section>
+  );
+}
+
+/** Pricing provenance disclosure (DES-10, Figma 378:442): what backs the saved prices. Display only — nothing here reprices a line, and no price is upgraded to "verified". The counts come from the same readiness summary as the signals above; source identity (Costbook / assembly / custom) is the per-line source the Items stage already shows. */
+function PricingProvenanceDisclosure({
+  lineItems,
+  onReviewPrices,
+}: {
+  lineItems: LineItem[];
+  onReviewPrices: () => void;
+}) {
+  const summary = summarizePriceReadiness(lineItems);
+  const costbook = lineItems.filter((line) => line.costItemId !== null).length;
+  const assemblies = lineItems.filter((line) => line.costItemId === null && line.assemblyId !== null).length;
+  const custom = lineItems.length - costbook - assemblies;
+  const parts: string[] = [];
+  if (summary.supplierCurrent > 0) parts.push(`${summary.supplierCurrent} current supplier ${summary.supplierCurrent === 1 ? "price" : "prices"}`);
+  if (summary.noSupplierEvidence > 0) parts.push(`${summary.noSupplierEvidence} ${summary.noSupplierEvidence === 1 ? "line" : "lines"} with no supplier evidence`);
+  if (summary.toReview > 0) parts.push(`${summary.toReview} to review`);
+  if (summary.missing > 0) parts.push(`${summary.missing} missing`);
+  if (summary.unchecked > 0) parts.push(`${summary.unchecked} unchecked`);
+  return (
+    <section aria-label="Pricing provenance" className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-4">
+      <div>
+        <h3 className="text-sm font-semibold text-foreground">Pricing provenance</h3>
+        <p className="mt-1 text-xs text-muted-foreground">What backs the saved prices on this estimate.</p>
+      </div>
+      {lineItems.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Add priced items in Items to see pricing provenance.</p>
+      ) : (
+        <>
+          <p className="text-sm text-muted-foreground">{parts.join(" · ")}.</p>
+          <p className="text-sm text-muted-foreground">
+            Sources: {costbook} Costbook · {assemblies} assembly · {custom} custom.
+          </p>
+          <p className="text-sm text-muted-foreground">Source, region and freshness stay visible. Athena never marks a price verified without evidence.</p>
+          <p className="text-sm text-muted-foreground">Per-line supplier name and price date are not attached to estimate lines — freshness is the readiness status above; source identity is shown per line in Items.</p>
+          <Button type="button" variant="outline" size="sm" onClick={onReviewPrices}>
+            Review in Items
+          </Button>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Builder-wide offline notice (DES-10, Figma 287:201 / 1045:28935). Follows the Today / Field pattern (`navigator.onLine` + `online` / `offline` listeners): the notice shows on every stage while offline and clears on reconnect. The copy states the shipped truth — the builder's saves use TanStack Query's default mutation network mode, which PAUSES a save attempted offline and sends it on reconnect while the page stays open, so the notice tells the contractor to keep the page open rather than claiming nothing is queued. */
+function EstimateOfflineNotice() {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+  if (online) return null;
+  return (
+    <p role="status" className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
+      You&apos;re offline. Saves are held until you reconnect — keep this page open so they can send.
+    </p>
   );
 }
 
