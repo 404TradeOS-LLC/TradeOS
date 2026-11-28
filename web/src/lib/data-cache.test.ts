@@ -14,11 +14,15 @@ const webRoot = resolve(here, "..", "..");
 // (node_modules/next/dist/server/web/spec-extension/unstable-cache.js):
 //   fixedKey = cb.toString() + "-" + keyParts.join(",")
 //   invocationKey = fixedKey + "-" + JSON.stringify(args)
-// The fake stores entries in a Map keyed by that invocation key, expires
-// them after the recorded revalidate TTL, and evicts by tag on updateTag —
-// the same observable behavior the real incremental cache gives the
-// getters, without needing a Next runtime.
-type CacheEntry = { value: unknown; expiresAt: number; tags: string[] };
+// The fake stores entries in a Map keyed by that invocation key, serves
+// TTL-expired entries stale while refreshing them in the background (the
+// real stale-while-revalidate behavior of `revalidate` — see
+// node_modules/next/dist/server/web/spec-extension/unstable-cache.js), and
+// evicts by tag on updateTag — the same observable behavior the real
+// incremental cache gives the getters, without needing a Next runtime.
+// updateTag is NOT stale-while-revalidate: it deletes the entry, so the
+// next read waits for and returns fresh data.
+type CacheEntry = { value: unknown; expiresAt: number; tags: string[]; refreshing?: boolean };
 type UnstableCacheCall = { keyParts: string[]; revalidate: number | false | undefined; tags: string[] };
 
 function createNextCacheFake() {
@@ -40,6 +44,25 @@ function createNextCacheFake() {
         const invocationKey = `${fixedKey}-${JSON.stringify(args)}`;
         const entry = store.get(invocationKey);
         if (entry && entry.expiresAt > now) return entry.value;
+        if (entry) {
+          // TTL-expired: serve the stale value now and refresh in the
+          // background — the read does NOT wait for fresh data. One
+          // background refresh per expiry window, however many stale
+          // reads land while it is in flight.
+          if (!entry.refreshing) {
+            entry.refreshing = true;
+            const revalidate = options?.revalidate;
+            void cb(...args).then((value) => {
+              store.set(invocationKey, {
+                value,
+                expiresAt: typeof revalidate === "number" ? now + revalidate * 1000 : Number.POSITIVE_INFINITY,
+                tags: options?.tags ?? [],
+              });
+              calls.push({ keyParts: keyParts ?? [], revalidate, tags: options?.tags ?? [] });
+            });
+          }
+          return entry.value;
+        }
         const value = await cb(...args);
         const revalidate = options?.revalidate;
         store.set(invocationKey, {
@@ -163,7 +186,7 @@ describe("cachedDataFetch two-tenant behavior (Fluid PR-6, change 2.5)", () => {
     assert.equal(seenToken, token);
   });
 
-  it("expires entries after the TTL and revalidates per-org via updateTag", async () => {
+  it("serves the stale value after the TTL and refreshes it in the background; updateTag forces a synchronous refetch", async () => {
     const nextCache = createNextCacheFake();
     const { cachedDataFetch } = loadDataCache(nextCache);
     let fetches = 0;
@@ -174,9 +197,18 @@ describe("cachedDataFetch two-tenant behavior (Fluid PR-6, change 2.5)", () => {
     const first = await cachedDataFetch("costbook-divisions", "org-a", "", () => fetchDivisions("org-a"));
     const second = await cachedDataFetch("costbook-divisions", "org-a", "", () => fetchDivisions("org-a"));
     assert.deepEqual(first, second, "within the TTL the entry is a hit");
+    assert.equal(fetches, 1);
     nextCache.__advanceTime(121_000);
+    // Stale-while-revalidate: the TTL-expired read returns the stale value
+    // immediately instead of waiting for fresh data.
     const third = await cachedDataFetch("costbook-divisions", "org-a", "", () => fetchDivisions("org-a"));
-    assert.notDeepEqual(third, first, "after the 120 s TTL the entry refetches");
+    assert.deepEqual(third, first, "after the 120 s TTL the read serves the stale value");
+    assert.equal(fetches, 2, "the stale read triggers one background refresh without waiting for it");
+    // Let the background refresh land, then the next read sees fresh data.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const fourth = await cachedDataFetch("costbook-divisions", "org-a", "", () => fetchDivisions("org-a"));
+    assert.notDeepEqual(fourth, first, "the read after the background refresh sees fresh data");
+    assert.equal(fetches, 2);
     // Warm org-b, then invalidate only org-a: org-b must stay warm.
     let bFetches = 0;
     const fetchB = async () => {
@@ -187,7 +219,10 @@ describe("cachedDataFetch two-tenant behavior (Fluid PR-6, change 2.5)", () => {
     const fetchesBefore = fetches;
     const bFetchesBefore = bFetches;
     nextCache.updateTag("costbook-divisions:org-a");
-    await cachedDataFetch("costbook-divisions", "org-a", "", () => fetchDivisions("org-a"));
+    // updateTag is NOT stale-while-revalidate: the next read waits for and
+    // returns fresh data.
+    const fifth = await cachedDataFetch("costbook-divisions", "org-a", "", () => fetchDivisions("org-a"));
+    assert.notDeepEqual(fifth, fourth, "after updateTag the next read waits for fresh data");
     await cachedDataFetch("costbook-divisions", "org-b", "", fetchB);
     assert.equal(fetches, fetchesBefore + 1, "org-a refetched after its tag was invalidated");
     assert.equal(bFetches, bFetchesBefore, "org-b stayed cached after org-a's tag was invalidated");

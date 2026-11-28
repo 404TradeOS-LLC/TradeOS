@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { AppNav } from "@/components/shared/app-nav";
 import { TenantQueryProvider } from "@/components/shared/tenant-query-provider";
-import { getWorkspaceMemberships, type WorkspaceMembership } from "@/lib/api";
+import { type WorkspaceMembership } from "@/lib/api";
 import { getCachedAthenaCapabilities, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
+import { getCachedWorkspaceMemberships } from "@/lib/verified-org-access";
 import { isAuthorizedBetaOperator } from "@/lib/beta-control";
 import { decodeLocalAccessToken } from "@/lib/local-auth";
 import { getSession, getSessionToken } from "@/lib/session";
@@ -82,13 +83,16 @@ async function resolveSettingsIdentity(token: string | null): Promise<{ role: st
 
 // Workspace memberships power the nav switcher. Advisory like the
 // capability check: fail closed to no switcher on any error so a slow or
-// failed lookup never blocks the shell.
+// failed lookup never blocks the shell. Routed through the same
+// request-scoped fetch the cached getters verify against (Fluid PR-6
+// review repair, PR #1176): one memberships call per request no matter
+// how many cached getters run in it.
 async function resolveWorkspaceMemberships(token: string | null): Promise<WorkspaceMembership[]> {
   if (!token) return [];
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), WORKSPACE_MEMBERSHIPS_TIMEOUT_MS);
   try {
-    return await getWorkspaceMemberships(token, controller.signal);
+    return await getCachedWorkspaceMemberships(token, controller.signal);
   } catch {
     return [];
   } finally {

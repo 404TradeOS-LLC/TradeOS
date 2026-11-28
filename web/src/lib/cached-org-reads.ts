@@ -48,7 +48,7 @@ function waitForAbort(signal: AbortSignal): Promise<never> {
   });
 }
 
-function withSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+export function withSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
   return Promise.race([promise, waitForAbort(signal)]);
 }

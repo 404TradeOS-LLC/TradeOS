@@ -4,7 +4,8 @@ import type { BrandAsset, BrandDocumentSettings, BrandProfile, BrandStudioPrevie
 import { buildEstimateQueueSearchParams, buildInvoiceQueueSearchParams, buildProposalQueueSearchParams } from "@/lib/work-queue-params";
 import { buildCostbookQuery, type CostbookListParams } from "@/lib/costbook-query";
 import { cachedDataFetch } from "@/lib/data-cache";
-import { resolveDataCacheOrgId } from "@/lib/data-cache-keys";
+import { resolveDataCacheOrgId, type DataCacheNamespace } from "@/lib/data-cache-keys";
+import { isVerifiedOrgMember } from "@/lib/verified-org-access";
 import { customerPortalApiFetch } from "@/lib/customer-portal-session";
 import { getApiErrorPayload, readApiResponseBody } from "@/lib/api-response";
 import {
@@ -285,34 +286,50 @@ export function clearSettingsAssetUpload(token: string, assetKey: SettingsAssetK
   });
 }
 
-export function getBrandStudioProfile(token: string) {
+// Fluid PR-6 (2.5) review repair (Codex P1, CodeRabbit Critical on #1176):
+// verify the caller with the backend before serving an org-scoped Data
+// Cache entry. The cache key carries the orgId decoded from the session
+// token, and decoding verifies no signature — a forged cookie with another
+// org's orgId would otherwise read that org's warm entry without the
+// backend ever seeing the token. The verification is request-scoped (one
+// backend memberships call per request, shared across getters and the
+// layout), and any failure falls back to the uncached fetch, where the
+// backend enforces JWT + membership exactly as before change 2.5. A token
+// with no org claim never populates the cache (unchanged).
+async function getVerifiedCachedOrgRead<T>(
+  token: string,
+  namespace: DataCacheNamespace,
+  paramsKey: string,
+  fetchFn: () => Promise<T>,
+): Promise<T> {
   const orgId = resolveDataCacheOrgId(token);
-  if (!orgId) return apiFetch<BrandProfile>("/api/v1/brand-studio/profile", { token });
-  return cachedDataFetch("brand-studio-profile", orgId, "", () =>
+  if (!orgId) return fetchFn();
+  if (await isVerifiedOrgMember(token, orgId)) {
+    return cachedDataFetch(namespace, orgId, paramsKey, fetchFn);
+  }
+  return fetchFn();
+}
+
+export function getBrandStudioProfile(token: string) {
+  return getVerifiedCachedOrgRead(token, "brand-studio-profile", "", () =>
     apiFetch<BrandProfile>("/api/v1/brand-studio/profile", { token }),
   );
 }
 
 export function getBrandStudioAssets(token: string) {
-  const orgId = resolveDataCacheOrgId(token);
-  if (!orgId) return apiFetch<BrandAsset[]>("/api/v1/brand-studio/assets", { token });
-  return cachedDataFetch("brand-studio-assets", orgId, "", () =>
+  return getVerifiedCachedOrgRead(token, "brand-studio-assets", "", () =>
     apiFetch<BrandAsset[]>("/api/v1/brand-studio/assets", { token }),
   );
 }
 
 export function getBrandStudioDocumentSettings(token: string) {
-  const orgId = resolveDataCacheOrgId(token);
-  if (!orgId) return apiFetch<BrandDocumentSettings>("/api/v1/brand-studio/document-settings", { token });
-  return cachedDataFetch("brand-studio-document-settings", orgId, "", () =>
+  return getVerifiedCachedOrgRead(token, "brand-studio-document-settings", "", () =>
     apiFetch<BrandDocumentSettings>("/api/v1/brand-studio/document-settings", { token }),
   );
 }
 
 export function getBrandStudioPreview(token: string) {
-  const orgId = resolveDataCacheOrgId(token);
-  if (!orgId) return apiFetch<BrandStudioPreview>("/api/v1/brand-studio/preview", { token });
-  return cachedDataFetch("brand-studio-preview", orgId, "", () =>
+  return getVerifiedCachedOrgRead(token, "brand-studio-preview", "", () =>
     apiFetch<BrandStudioPreview>("/api/v1/brand-studio/preview", { token }),
   );
 }
@@ -382,9 +399,7 @@ export interface CatalogPage<T> {
 
 export function listCostbookMaterials(token: string, params: CostbookListParams = {}) {
   const query = buildCostbookQuery(params);
-  const orgId = resolveDataCacheOrgId(token);
-  if (!orgId) return apiFetch<CatalogPage<CostbookMaterial>>(`/api/v1/costbook/materials${query}`, { token });
-  return cachedDataFetch("costbook-materials", orgId, query, () =>
+  return getVerifiedCachedOrgRead(token, "costbook-materials", query, () =>
     apiFetch<CatalogPage<CostbookMaterial>>(`/api/v1/costbook/materials${query}`, { token }),
   );
 }
@@ -411,9 +426,7 @@ export interface CostbookLaborRateInput {
 
 export function listCostbookLaborRates(token: string, params: CostbookListParams = {}) {
   const query = buildCostbookQuery(params);
-  const orgId = resolveDataCacheOrgId(token);
-  if (!orgId) return apiFetch<CatalogPage<CostbookLaborRate>>(`/api/v1/costbook/labor-rates${query}`, { token });
-  return cachedDataFetch("costbook-labor-rates", orgId, query, () =>
+  return getVerifiedCachedOrgRead(token, "costbook-labor-rates", query, () =>
     apiFetch<CatalogPage<CostbookLaborRate>>(`/api/v1/costbook/labor-rates${query}`, { token }),
   );
 }
@@ -436,9 +449,7 @@ export interface CostbookDivisionInput {
 
 export function listCostbookDivisions(token: string, params: CostbookListParams = {}) {
   const query = buildCostbookQuery(params);
-  const orgId = resolveDataCacheOrgId(token);
-  if (!orgId) return apiFetch<CatalogPage<CostbookDivision>>(`/api/v1/costbook/divisions${query}`, { token });
-  return cachedDataFetch("costbook-divisions", orgId, query, () =>
+  return getVerifiedCachedOrgRead(token, "costbook-divisions", query, () =>
     apiFetch<CatalogPage<CostbookDivision>>(`/api/v1/costbook/divisions${query}`, { token }),
   );
 }
@@ -463,9 +474,7 @@ export interface CostbookCategoryInput {
 
 export function listCostbookCategories(token: string, params: CostbookListParams = {}) {
   const query = buildCostbookQuery(params);
-  const orgId = resolveDataCacheOrgId(token);
-  if (!orgId) return apiFetch<CatalogPage<CostbookCategory>>(`/api/v1/costbook/categories${query}`, { token });
-  return cachedDataFetch("costbook-categories", orgId, query, () =>
+  return getVerifiedCachedOrgRead(token, "costbook-categories", query, () =>
     apiFetch<CatalogPage<CostbookCategory>>(`/api/v1/costbook/categories${query}`, { token }),
   );
 }
@@ -490,9 +499,7 @@ export interface CostbookSubcategoryInput {
 
 export function listCostbookSubcategories(token: string, params: CostbookListParams = {}) {
   const query = buildCostbookQuery(params);
-  const orgId = resolveDataCacheOrgId(token);
-  if (!orgId) return apiFetch<CatalogPage<CostbookSubcategory>>(`/api/v1/costbook/subcategories${query}`, { token });
-  return cachedDataFetch("costbook-subcategories", orgId, query, () =>
+  return getVerifiedCachedOrgRead(token, "costbook-subcategories", query, () =>
     apiFetch<CatalogPage<CostbookSubcategory>>(`/api/v1/costbook/subcategories${query}`, { token }),
   );
 }
@@ -953,17 +960,13 @@ export interface KnowledgeScopeMatch {
 }
 
 export function getKnowledgeStats(token: string) {
-  const orgId = resolveDataCacheOrgId(token);
-  if (!orgId) return apiFetch<KnowledgeStats>("/api/v1/knowledge/stats", { token });
-  return cachedDataFetch("knowledge-stats", orgId, "", () =>
+  return getVerifiedCachedOrgRead(token, "knowledge-stats", "", () =>
     apiFetch<KnowledgeStats>("/api/v1/knowledge/stats", { token }),
   );
 }
 
 export function getKnowledgeTrades(token: string) {
-  const orgId = resolveDataCacheOrgId(token);
-  if (!orgId) return apiFetch<KnowledgeTrade[]>("/api/v1/knowledge/trades", { token });
-  return cachedDataFetch("knowledge-trades", orgId, "", () =>
+  return getVerifiedCachedOrgRead(token, "knowledge-trades", "", () =>
     apiFetch<KnowledgeTrade[]>("/api/v1/knowledge/trades", { token }),
   );
 }

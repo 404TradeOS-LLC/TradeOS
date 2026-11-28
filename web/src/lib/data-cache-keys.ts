@@ -19,7 +19,11 @@ import { decodeLocalAccessToken } from "./local-auth.ts";
 // token). Sessions whose token carries no org claim (a bare Supabase JWT in
 // local dev) never populate the cache — the getters fail closed to an
 // uncached fetch — so there is no key under which a cross-tenant entry
-// could be written.
+// could be written. Decoding the claim verifies no signature, so the claim
+// alone never authorizes a READ either: every getter routes through
+// getVerifiedCachedOrgRead (web/src/lib/api.ts), which confirms with the
+// backend that the caller is a member of that org before consulting the
+// cache (web/src/lib/verified-org-access.ts, PR #1176 review repair).
 
 // TTLs from the plan's allowlist table: reference lists 120 s, knowledge
 // aggregates and brand-studio getters 300 s.

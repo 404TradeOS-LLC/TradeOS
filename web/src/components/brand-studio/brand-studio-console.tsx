@@ -89,14 +89,26 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
     setIsSaving(true);
     setStatusMessage(null);
     try {
+      // Invalidate after each successful PUT, not once at the end: if the
+      // document-settings PUT or the preview GET fails, Promise.all rejects
+      // and a single trailing call would be skipped while the profile PUT
+      // already persisted — a later navigation would show the pre-save
+      // profile. Each PUT's invalidation is best-effort and independent of
+      // the other promises (CodeRabbit Minor on PR #1176).
       const [profile, documentSettings, preview] = await Promise.all([
         clientFetch<BrandStudioSettingsBundle["profile"]>("/brand-studio/profile", {
           method: "PUT",
           body: JSON.stringify(settings.profile),
+        }).then((result) => {
+          refreshBrandStudioCache();
+          return result;
         }),
         clientFetch<BrandStudioSettingsBundle["documentSettings"]>("/brand-studio/document-settings", {
           method: "PUT",
           body: JSON.stringify(settings.documentSettings),
+        }).then((result) => {
+          refreshBrandStudioCache();
+          return result;
         }),
         // The preview GET is allowlisted at 300 s, and the PUTs do not
         // invalidate it: fetch it no-store so the saved settings render
@@ -115,7 +127,6 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
       setSavedSettings(nextSettings);
       setStatusTone("success");
       setStatusMessage("Brand Studio saved. Document frames, logos, and typography now point to the latest organization skin.");
-      refreshBrandStudioCache();
     } catch (error) {
       setStatusTone("error");
       setStatusMessage(error instanceof Error ? error.message : "Unable to save Brand Studio right now.");
