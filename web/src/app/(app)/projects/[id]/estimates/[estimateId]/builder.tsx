@@ -830,6 +830,7 @@ function EstimateStageFlow({
               <>
                 <FootingAssumptionReview
                   clarification={clarification.data}
+                  clarificationEnabled={Boolean(persistedScope.trim())}
                   clarificationPending={clarification.isPending}
                   clarificationFailed={clarification.isError}
                   onRetry={() => void clarification.refetch()}
@@ -943,27 +944,34 @@ function EstimateFinalizationError({ message }: { message: string }) {
  * toggle would misread as an attestation. It does NOT gate finalization:
  * the two-item gate (decision 22-B) is unchanged, and making the footing
  * review gating needs a founder decision. Rendered only for drafts and
- * only when the scope raises a footing question; otherwise null.
+ * only when the scope raises a footing question; otherwise null. The
+ * clarification query is disabled when no scope text is saved, so the
+ * row also renders nothing in that case: with the query disabled its
+ * data stays `undefined` and `isPending` stays true forever, and
+ * rendering a "Checking scope…" row for a check that will never run
+ * would be a permanent spinner.
  */
 function FootingAssumptionReview({
   clarification,
+  clarificationEnabled,
   clarificationPending,
   clarificationFailed,
   onRetry,
   onReviewInScope,
 }: {
   clarification: EstimateScopeClarification | null | undefined;
+  clarificationEnabled: boolean;
   clarificationPending: boolean;
   clarificationFailed: boolean;
   onRetry: () => void;
   onReviewInScope: () => void;
 }) {
-  if (clarification === null) return null;
+  if (!clarificationEnabled || clarification === null) return null;
   return (
     <section aria-label="Footing assumption review" className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-4">
       <div>
         <h3 className="text-sm font-semibold text-foreground">Review the footing assumption</h3>
-        <p className="mt-1 text-xs text-muted-foreground">Footing replacement is not included. Confirm site conditions and any other exclusions before sending.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Footing replacement is unconfirmed — review before pricing replacement.</p>
       </div>
       {clarificationPending ? (
         <p className="text-sm text-muted-foreground">Checking scope…</p>
@@ -977,7 +985,7 @@ function FootingAssumptionReview({
           {clarification.answer.kind === "details" && clarification.answer.detail ? (
             <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{clarification.answer.detail}</p>
           ) : (
-            <p className="text-sm text-muted-foreground">Footing replacement remains excluded. You can keep estimating.</p>
+            <p className="text-sm text-muted-foreground">Replacement stays unconfirmed until a site check — review before pricing it.</p>
           )}
           <Button type="button" variant="outline" size="sm" onClick={onReviewInScope}>Review in Scope</Button>
         </>

@@ -17,14 +17,16 @@ test("Review stage shows the footing assumption as a non-gating status row (DES-
     builder.indexOf('<aside'),
   );
   assert.equal((reviewStage.match(/<FootingAssumptionReview/g) ?? []).length, 1);
-  assert.match(reviewStage, /<FootingAssumptionReview\s*\n\s*clarification=\{clarification\.data\}\s*\n\s*clarificationPending=\{clarification\.isPending\}\s*\n\s*clarificationFailed=\{clarification\.isError\}\s*\n\s*onRetry=\{\(\) => void clarification\.refetch\(\)\}\s*\n\s*onReviewInScope=\{\(\) => void goToStage\("scope"\)\}/);
+  assert.match(reviewStage, /<FootingAssumptionReview\s*\n\s*clarification=\{clarification\.data\}\s*\n\s*clarificationEnabled=\{Boolean\(persistedScope\.trim\(\)\)\}\s*\n\s*clarificationPending=\{clarification\.isPending\}\s*\n\s*clarificationFailed=\{clarification\.isError\}\s*\n\s*onRetry=\{\(\) => void clarification\.refetch\(\)\}\s*\n\s*onReviewInScope=\{\(\) => void goToStage\("scope"\)\}/);
   assert.ok(reviewStage.indexOf("<FootingAssumptionReview") < reviewStage.indexOf("<EstimateReviewChecklist"));
 
   const row = builder.slice(builder.indexOf("function FootingAssumptionReview"), builder.indexOf("function EstimateReviewChecklist"));
   assert.match(row, /<section aria-label="Footing assumption review"/);
   assert.match(row, /Review the footing assumption/);
-  // Figma "Exclusions to review" copy, reused for the row's subcopy.
-  assert.match(row, /Footing replacement is not included\. Confirm site conditions and any other exclusions before sending\./);
+  // Uncertainty wording, aligned with ScopeClarificationSummary: saving
+  // a scope answer neither removes line items nor records an exclusion,
+  // so the row must not claim footing replacement is excluded.
+  assert.match(row, /Footing replacement is unconfirmed — review before pricing replacement\./);
   // Status words mirror the Scope stage and the decision rail, so the
   // same persisted answer never reads differently in two places.
   assert.match(row, /Checking scope…/);
@@ -32,7 +34,7 @@ test("Review stage shows the footing assumption as a non-gating status row (DES-
   assert.match(row, /Existing footing suitability is unknown\. Replacement is not included in the estimate\./);
   assert.match(row, /Detail recorded/);
   assert.match(row, /Assumption kept/);
-  assert.match(row, /Footing replacement remains excluded\. You can keep estimating\./);
+  assert.match(row, /Replacement stays unconfirmed until a site check — review before pricing it\./);
   assert.match(row, /Scope check could not load\. /);
   assert.match(row, /Retry scope check/);
   assert.match(row, /Review in Scope/);
@@ -41,7 +43,28 @@ test("Review stage shows the footing assumption as a non-gating status row (DES-
   // A status row, not a third checkbox: no attestation control, and the
   // row renders nothing when the scope raises no footing question.
   assert.doesNotMatch(row, /Checkbox|onCheckedChange/);
-  assert.match(row, /if \(clarification === null\) return null;/);
+  assert.match(row, /if \(!clarificationEnabled \|\| clarification === null\) return null;/);
+});
+
+test("footing row renders nothing when the clarification query is disabled (no saved scope)", async () => {
+  const builder = await readSource("./builder.tsx");
+
+  // The clarification query only runs when scope text is saved
+  // (`enabled: Boolean(persistedScope.trim())`). With no saved scope its
+  // data stays `undefined` and `isPending` stays true forever, so the row
+  // must be suppressed outright — it must never render a permanent
+  // "Checking scope…" notice for a check that will never run.
+  assert.match(builder, /enabled: Boolean\(persistedScope\.trim\(\)\)/);
+  const reviewStage = builder.slice(
+    builder.indexOf('<div hidden={activeStage !== "review"}'),
+    builder.indexOf('<aside'),
+  );
+  assert.match(reviewStage, /clarificationEnabled=\{Boolean\(persistedScope\.trim\(\)\)\}/);
+  const row = builder.slice(builder.indexOf("function FootingAssumptionReview"), builder.indexOf("function EstimateReviewChecklist"));
+  // The disabled-query guard comes first, before the null-only guard it
+  // replaces: a disabled query is not a "no footing question" answer.
+  assert.match(row, /if \(!clarificationEnabled \|\| clarification === null\) return null;/);
+  assert.doesNotMatch(row, /if \(clarification === null\) return null;/);
 });
 
 test("footing row leaves the two-item finalize gate unchanged (decision 22-B)", async () => {
