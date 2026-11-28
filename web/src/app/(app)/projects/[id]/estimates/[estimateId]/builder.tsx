@@ -828,6 +828,14 @@ function EstimateStageFlow({
             <EstimateCodesHints estimateId={estimateId} />
             {isDraft ? (
               <>
+                <FootingAssumptionReview
+                  clarification={clarification.data}
+                  clarificationEnabled={Boolean(persistedScope.trim())}
+                  clarificationPending={clarification.isPending}
+                  clarificationFailed={clarification.isError}
+                  onRetry={() => void clarification.refetch()}
+                  onReviewInScope={() => void goToStage("scope")}
+                />
                 <EstimateReviewChecklist
                   estimateId={estimateId}
                   exclusionsReviewedAt={estimate.exclusionsReviewedAt}
@@ -922,9 +930,89 @@ function EstimateFinalizationError({ message }: { message: string }) {
  * value — never an optimistic checked state.
  *
  * Shipped items only. Figma item 01 (reconcile the $1,670 difference)
- * depends on DES-10-F4 (no imported-draft concept exists); item 02
- * (review the footing assumption) depends on DES-10-F1 (Codex lane).
+ * depends on DES-10-F4 (no imported-draft concept exists). Item 02
+ * (review the footing assumption) is the `FootingAssumptionReview`
+ * section rendered above this checklist in the Review stage: its state
+ * derives from the persisted DES-10-F1 clarification answer and it does
+ * not gate finalization.
  */
+/**
+ * DES-10 Review item 02 — footing assumption (Figma 378:443 / 287:240).
+ * A status row, not a third checkbox: the state derives from the
+ * persisted DES-10-F1 clarification answer, so there is nothing to
+ * attest by checking a box — a derived checkbox the contractor cannot
+ * toggle would misread as an attestation. It does NOT gate finalization:
+ * the two-item gate (decision 22-B) is unchanged, and making the footing
+ * review gating needs a founder decision. Rendered only for drafts and
+ * only when the scope raises a footing question; otherwise null. The
+ * clarification query is disabled when no scope text is saved, so the
+ * row also renders nothing in that case: with the query disabled its
+ * data stays `undefined` and `isPending` stays true forever, and
+ * rendering a "Checking scope…" row for a check that will never run
+ * would be a permanent spinner.
+ */
+function FootingAssumptionReview({
+  clarification,
+  clarificationEnabled,
+  clarificationPending,
+  clarificationFailed,
+  onRetry,
+  onReviewInScope,
+}: {
+  clarification: EstimateScopeClarification | null | undefined;
+  clarificationEnabled: boolean;
+  clarificationPending: boolean;
+  clarificationFailed: boolean;
+  onRetry: () => void;
+  onReviewInScope: () => void;
+}) {
+  if (!clarificationEnabled || clarification === null) return null;
+  return (
+    <section aria-label="Footing assumption review" className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-4">
+      <div>
+        <h3 className="text-sm font-semibold text-foreground">Review the footing assumption</h3>
+        <p className="mt-1 text-xs text-muted-foreground">Footing replacement is unconfirmed — review before pricing replacement.</p>
+      </div>
+      {/* The status text lives in one persistent polite live region so a
+        completed scope check is announced without moving focus; the
+        Scope action stays outside it (CodeRabbit Minor on PR #1179).
+        The failed load keeps its own assertive alert outside the polite
+        region instead of nesting live regions. */}
+      {clarificationFailed ? (
+        <p className="text-sm text-destructive" role="alert">
+          Scope check could not load. <Button variant="link" className="min-h-11 px-1" onClick={onRetry}>Retry scope check</Button>
+        </p>
+      ) : (
+        <>
+          <div role="status" className="space-y-3">
+            {clarificationPending ? (
+              <p className="text-sm text-muted-foreground">Checking scope…</p>
+            ) : clarification?.answer ? (
+              <>
+                <p className="text-sm font-medium">{clarification.answer.kind === "details" ? "Detail recorded" : "Assumption kept"}</p>
+                {clarification.answer.kind === "details" && clarification.answer.detail ? (
+                  <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{clarification.answer.detail}</p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Replacement stays unconfirmed until a site check — review before pricing it.</p>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-medium">No answer yet</p>
+                <p className="text-sm text-muted-foreground">Existing footing suitability is unknown. Replacement is unconfirmed — review before pricing it.</p>
+              </>
+            )}
+          </div>
+          {clarificationPending ? null : (
+            <Button type="button" variant="outline" size="sm" onClick={onReviewInScope}>Review in Scope</Button>
+          )}
+        </>
+      )}
+      <p className="text-xs text-muted-foreground">This review does not block finalizing — exclusions and price sources are the finalize gate.</p>
+    </section>
+  );
+}
+
 function EstimateReviewChecklist({
   estimateId,
   exclusionsReviewedAt,
