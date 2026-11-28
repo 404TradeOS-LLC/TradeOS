@@ -82,6 +82,31 @@ test("summary is empty when no line needs a review", () => {
   assert.deepEqual(summary.byCostType, {});
 });
 
+test("summary counts current supplier prices and regional-basis lines separately", () => {
+  const summary = summarizePriceReadiness([
+    line({ priceReadiness: "current", description: "Lumber" }),
+    line({ priceReadiness: "current", description: "Decking" }),
+    line({ priceReadiness: null, description: "Labor" }),
+    line({ priceReadiness: "missing", description: "Sink" }),
+    line({ priceReadiness: "warn", description: "Pipe" }),
+    line({ priceReadiness: undefined, description: "Failed lookup" }),
+  ]);
+  assert.equal(summary.total, 6);
+  assert.equal(summary.supplierCurrent, 2);
+  assert.deepEqual(summary.supplierCurrentLines, ["Lumber", "Decking"]);
+  assert.equal(summary.regionalBasis, 1);
+  assert.deepEqual(summary.regionalBasisLines, ["Labor"]);
+  // The new buckets are disjoint from the existing ones: every line lands
+  // in exactly one bucket.
+  assert.equal(summary.missing, 1);
+  assert.equal(summary.toReview, 1);
+  assert.equal(summary.unchecked, 1);
+  assert.equal(
+    summary.supplierCurrent + summary.regionalBasis + summary.missing + summary.toReview + summary.unchecked,
+    summary.total,
+  );
+});
+
 test("summary groups counts by cost type for the breakdown", () => {
   const summary = summarizePriceReadiness([
     line({ priceReadiness: "missing", costType: "material" }),

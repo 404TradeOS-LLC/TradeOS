@@ -75,12 +75,24 @@ export interface PriceReadinessSummary {
   toReview: number;
   /** Lines the readiness lookup never evaluated (priceReadiness undefined). */
   unchecked: number;
+  /** Lines whose supplier price is current (priceReadiness "current"). */
+  supplierCurrent: number;
+  /**
+   * Lines with no supplier price backing them (priceReadiness null):
+   * custom, labor/equipment-only lines priced on a regional basis, not a
+   * supplier price. Distinct from `unchecked`, where the lookup failed.
+   */
+  regionalBasis: number;
   /** Descriptions of lines with no recorded price, in estimate order. */
   missingLines: string[];
   /** Descriptions of lines whose price needs a review, in estimate order. */
   toReviewLines: string[];
   /** Descriptions of lines the readiness lookup never evaluated, in estimate order. */
   uncheckedLines: string[];
+  /** Descriptions of lines whose supplier price is current, in estimate order. */
+  supplierCurrentLines: string[];
+  /** Descriptions of regional-basis lines, in estimate order. */
+  regionalBasisLines: string[];
   /** Per cost-type counts, for the direct-cost breakdown groups. */
   byCostType: Record<string, PriceReadinessCounts>;
   /** Lump-sum (allowance) lines. */
@@ -120,9 +132,13 @@ export function summarizePriceReadiness(
     stale: 0,
     toReview: 0,
     unchecked: 0,
+    supplierCurrent: 0,
+    regionalBasis: 0,
     missingLines: [],
     toReviewLines: [],
     uncheckedLines: [],
+    supplierCurrentLines: [],
+    regionalBasisLines: [],
     byCostType: {},
     allowances: 0,
     allowanceTotal: 0,
@@ -174,6 +190,15 @@ export function summarizePriceReadiness(
       else summary.stale += 1;
       summary.toReviewLines.push(line.description);
       countsFor(line.costType).toReview += 1;
+    } else if (readiness === "current") {
+      summary.supplierCurrent += 1;
+      summary.supplierCurrentLines.push(line.description);
+    } else if (readiness === null) {
+      // No supplier price backs the line: it is priced on a regional
+      // basis, not a supplier price. Not a failure and not unverified —
+      // the line simply has no supplier signal to be current or stale.
+      summary.regionalBasis += 1;
+      summary.regionalBasisLines.push(line.description);
     }
   }
   // Cent-safe total, mirroring groupSavedDirectCosts: an invalid line cost
