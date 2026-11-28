@@ -33,6 +33,7 @@ import { allowanceCountFor, isLowGrossMargin, priceReadinessCountsFor, summarize
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
+import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
 
 interface LineItem {
   id: string;
@@ -520,6 +521,9 @@ function EstimateStageFlow({
   // the Status Check screen, so the create action records it.
   const proposalNewHref = `/projects/${projectId}/proposals/new?estimateId=${estimateId}${confirmedNoMatch ? "&confirmedNoMatch=1" : ""}`;
   const reviewChecklistComplete = estimate.exclusionsReviewedAt != null && estimate.priceSourcesReviewedAt != null;
+  // Decision rail (DES-10): the same readiness summary the Price stage
+  // renders, computed once here so the aside needs no second pass.
+  const priceReadinessSummary = summarizePriceReadiness(estimate.lineItems);
   const queryClient = useQueryClient();
   const scopeCheckHeadingId = useId();
   const clarificationKey = ["estimate-scope-clarification", estimateId, persistedScope.trim()];
@@ -585,6 +589,21 @@ function EstimateStageFlow({
     }
     focusOnStageChange.current = true;
     onStageChange(stage);
+  };
+
+  // Decision rail footing action (DES-10): from another stage, navigate
+  // to Scope — goToStage saves a dirty scope first, same as the stage
+  // nav. Already on Scope, focus the scope-check action instead; the
+  // stage heading already has focus from the navigation. When the
+  // clarification form is open the trigger is hidden and the focus is a
+  // no-op, which is correct — the contractor is already answering it.
+  const reviewFootingsFromRail = () => {
+    if (activeStage !== "scope") {
+      void goToStage("scope");
+      return;
+    }
+    scopeCheckTrigger.current?.focus();
+    scopeCheckTrigger.current?.scrollIntoView({ block: "nearest" });
   };
 
   const advance = () => {
@@ -835,6 +854,20 @@ function EstimateStageFlow({
             <p className="font-mono text-3xl tabular-nums">{formatCurrency(runningTotals.totalPrice)}</p>
             <p className="text-xs text-muted-foreground">Saved pricing snapshot. Suggestions stay separate until you review and add them.</p>
           </div>
+          <EstimateDecisionRail
+            clarification={clarification.data}
+            clarificationQuery={{
+              isPending: clarification.isPending,
+              isError: clarification.isError,
+              enabled: Boolean(persistedScope.trim()),
+            }}
+            summary={priceReadinessSummary}
+            activeStage={activeStage}
+            isDraft={isDraft}
+            disabled={scopeSavePending || clarificationBusy}
+            onReviewFootings={reviewFootingsFromRail}
+            onGoToStage={(stage) => void goToStage(stage)}
+          />
           <ContextualAthenaPanel
             estimateId={estimateId}
             projectId={projectId}
