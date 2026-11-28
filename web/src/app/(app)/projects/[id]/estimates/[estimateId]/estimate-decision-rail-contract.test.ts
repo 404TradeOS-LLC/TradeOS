@@ -15,6 +15,14 @@ test("estimate builder aside renders the decision rail from already-loaded data 
   const aside = builder.slice(builder.indexOf('<aside'), builder.indexOf("</aside>"));
   assert.equal((aside.match(/<EstimateDecisionRail/g) ?? []).length, 1);
   assert.match(aside, /clarification=\{clarification\.data\}/);
+  // The rail gets the query's loading/error/enabled state, not just its
+  // data — `undefined` data alone cannot tell "still loading" from
+  // "disabled" or "failed", and the rail must not claim a check is
+  // running when it isn't.
+  assert.match(aside, /clarificationQuery=\{\{/);
+  assert.match(aside, /isPending: clarification\.isPending/);
+  assert.match(aside, /isError: clarification\.isError/);
+  assert.match(aside, /enabled: Boolean\(persistedScope\.trim\(\)\)/);
   assert.match(aside, /summary=\{priceReadinessSummary\}/);
   assert.match(aside, /activeStage=\{activeStage\}/);
   assert.match(aside, /isDraft=\{isDraft\}/);
@@ -52,13 +60,28 @@ test("decision rail is desktop-only and states Figma copy without inventing veri
   // footing question still needs an answer — not to the stage alone.
   assert.match(lib, /One answer\. Then editable items\./);
   assert.match(lib, /Scope understood\. Items stay editable\./);
-  assert.match(rail, /Existing footing suitability is unknown\. Replacement is not included in the estimate\./);
-  assert.match(rail, /Footing replacement remains excluded\. You can keep estimating\./);
+  assert.match(rail, /Existing footing suitability is unknown\. Replacement is unconfirmed — review before pricing it\./);
+  assert.match(rail, /Footing replacement is unconfirmed until a site check — review before pricing it\./);
+  // The rail never claims an exclusion: saving an answer persists it,
+  // it neither removes line items nor records an exclusion, so the copy
+  // stays in the same uncertainty wording the Scope stage uses.
+  assert.doesNotMatch(rail, /not included in the estimate|remains excluded/);
   assert.match(rail, /Pricing source ≠ verified price/);
   assert.match(rail, /Source, region and freshness stay visible\. Athena never marks a price verified without evidence\./);
   // The pricing action renders only when the derivation supplies one —
   // the Price stage has none, so there is no dead button there.
   assert.match(rail, /\{pricingAction \? \(/);
+  // The footing action renders only on a draft: the builder's
+  // scope-check trigger exists only while `isDraft`, so a finalized
+  // estimate must never show a "Reopen clarification" button whose
+  // click cannot reopen anything.
+  assert.match(rail, /\{footing\.status !== "checking" && isDraft \? \(/);
+  // A disabled or failed clarification query omits the footing item
+  // instead of rendering "Checking scope…" forever: the derivation
+  // consults the query's enabled/pending/error state, not just whether
+  // the data is undefined.
+  assert.match(lib, /clarificationQuery: DecisionRailClarificationQuery/);
+  assert.match(lib, /clarificationQuery\.enabled && clarificationQuery\.isPending && !clarificationQuery\.isError/);
   // No verified-price claim anywhere: "current" supplier prices are
   // never upgraded into a verification.
   assert.doesNotMatch(rail, /is verified|Verified/);

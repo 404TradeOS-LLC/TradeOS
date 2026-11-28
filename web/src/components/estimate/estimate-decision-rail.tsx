@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button";
 import type { EstimateScopeClarification } from "@/lib/estimate-scope-clarification";
 import type { PriceReadinessSummary } from "@/lib/estimate-price-readiness";
-import { decisionRailState, type DecisionRailStage } from "@/lib/estimate-decision-rail";
+import { decisionRailState, type DecisionRailClarificationQuery, type DecisionRailStage } from "@/lib/estimate-decision-rail";
 
 /**
  * Decision rail in the estimate builder aside (DES-10, Figma frames
@@ -22,6 +22,7 @@ import { decisionRailState, type DecisionRailStage } from "@/lib/estimate-decisi
  */
 export function EstimateDecisionRail({
   clarification,
+  clarificationQuery,
   summary,
   activeStage,
   isDraft,
@@ -30,6 +31,8 @@ export function EstimateDecisionRail({
   onGoToStage,
 }: {
   clarification: EstimateScopeClarification | null | undefined;
+  /** Loading / error / enabled state of the builder's clarification query. */
+  clarificationQuery: DecisionRailClarificationQuery;
   summary: PriceReadinessSummary;
   activeStage: DecisionRailStage;
   isDraft: boolean;
@@ -37,7 +40,7 @@ export function EstimateDecisionRail({
   onReviewFootings: () => void;
   onGoToStage: (stage: DecisionRailStage) => void;
 }) {
-  const state = decisionRailState({ clarification, summary, activeStage });
+  const state = decisionRailState({ clarification, clarificationQuery, summary, activeStage });
   const { footing, pricing } = state;
   const pricingAction = pricing?.action ?? null;
   if (!footing && !pricing && !isDraft) return null;
@@ -67,11 +70,11 @@ export function EstimateDecisionRail({
                 {footing.status === "checking"
                   ? "Checking the saved scope for a footing question."
                   : footing.status === "unanswered"
-                    ? "Existing footing suitability is unknown. Replacement is not included in the estimate."
-                    : "Footing replacement remains excluded. You can keep estimating."}
+                    ? "Existing footing suitability is unknown. Replacement is unconfirmed — review before pricing it."
+                    : "Footing replacement is unconfirmed until a site check — review before pricing it."}
               </p>
             )}
-            {footing.status !== "checking" ? (
+            {footing.status !== "checking" && isDraft ? (
               <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onReviewFootings}>
                 {footing.status === "answered" ? "Reopen clarification" : "Review footing assumption"}
               </Button>

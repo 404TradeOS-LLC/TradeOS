@@ -856,6 +856,11 @@ function EstimateStageFlow({
           </div>
           <EstimateDecisionRail
             clarification={clarification.data}
+            clarificationQuery={{
+              isPending: clarification.isPending,
+              isError: clarification.isError,
+              enabled: Boolean(persistedScope.trim()),
+            }}
             summary={priceReadinessSummary}
             activeStage={activeStage}
             isDraft={isDraft}

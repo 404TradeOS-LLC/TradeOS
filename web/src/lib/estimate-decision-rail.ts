@@ -28,6 +28,19 @@ export type DecisionRailFooting =
       detail: string | null;
     };
 
+export interface DecisionRailClarificationQuery {
+  /** True while the clarification query is still fetching. */
+  isPending: boolean;
+  /** True when the clarification query failed (retry: false, so it stays failed). */
+  isError: boolean;
+  /**
+   * False when the query is disabled — empty saved scope, so no check
+   * can run. A disabled query still reports `isPending`, so `enabled`
+   * must be consulted before claiming a check is running.
+   */
+  enabled: boolean;
+}
+
 export interface DecisionRailPricingAction {
   label: string;
   targetStage: "items" | "price";
@@ -48,26 +61,41 @@ export interface DecisionRailState {
 
 export function decisionRailState({
   clarification,
+  clarificationQuery,
   summary,
   activeStage,
 }: {
-  /** `undefined` while the clarification query is still loading. */
+  /**
+   * `undefined` while the clarification query is still loading — but
+   * also while it is disabled or failed; `clarificationQuery` tells
+   * those apart, so the rail never claims a check is running when it
+   * isn't.
+   */
   clarification: EstimateScopeClarification | null | undefined;
+  /** Loading / error / enabled state of the builder's clarification query. */
+  clarificationQuery: DecisionRailClarificationQuery;
   summary: PriceReadinessSummary;
   activeStage: DecisionRailStage;
 }): DecisionRailState {
   const footing: DecisionRailFooting | null =
     clarification === null
       ? null
-      : clarification === undefined
-        ? { status: "checking" }
-        : clarification.answer === null
+      : clarification !== undefined
+        ? clarification.answer === null
           ? { status: "unanswered" }
           : {
               status: "answered",
               answerKind: clarification.answer.kind,
               detail: clarification.answer.kind === "details" ? clarification.answer.detail : null,
-            };
+            }
+        : // No answer yet, and no check running: a disabled query (empty
+          // saved scope) or a failed one has no footing question to show.
+          // The builder's main column already surfaces the failed load
+          // with its retry action, so the rail stays silent instead of
+          // masquerading as ongoing work.
+          clarificationQuery.enabled && clarificationQuery.isPending && !clarificationQuery.isError
+          ? { status: "checking" }
+          : null;
 
   const attention = summary.missing + summary.toReview;
   const pricing: DecisionRailState["pricing"] =

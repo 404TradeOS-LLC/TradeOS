@@ -21,24 +21,61 @@ const clarification = (partial: Partial<EstimateScopeClarification>): EstimateSc
   ...partial,
 });
 
+const query = (partial: Partial<{ isPending: boolean; isError: boolean; enabled: boolean }> = {}) => ({
+  isPending: false,
+  isError: false,
+  enabled: true,
+  ...partial,
+});
+
 const emptySummary = summarizePriceReadiness([]);
 
 test("footing item is omitted when the scope raises no footing question", () => {
-  const state = decisionRailState({ clarification: null, summary: emptySummary, activeStage: "scope" });
+  const state = decisionRailState({ clarification: null, clarificationQuery: query(), summary: emptySummary, activeStage: "scope" });
   assert.equal(state.footing, null);
   assert.equal(state.pricing, null);
   assert.equal(state.subcopy, "Scope understood. Items stay editable.");
 });
 
 test("footing item reports checking while the clarification query loads", () => {
-  const state = decisionRailState({ clarification: undefined, summary: emptySummary, activeStage: "items" });
+  const state = decisionRailState({
+    clarification: undefined,
+    clarificationQuery: query({ isPending: true }),
+    summary: emptySummary,
+    activeStage: "items",
+  });
   assert.deepEqual(state.footing, { status: "checking" });
   assert.equal(state.subcopy, "One answer. Then editable items.");
+});
+
+test("footing item is omitted when the clarification query is disabled or failed", () => {
+  // Disabled: empty saved scope, so no check can run — a disabled query
+  // still reports isPending, so this must not read as "checking".
+  const disabled = decisionRailState({
+    clarification: undefined,
+    clarificationQuery: query({ isPending: true, enabled: false }),
+    summary: emptySummary,
+    activeStage: "items",
+  });
+  assert.equal(disabled.footing, null);
+  assert.equal(disabled.subcopy, "Scope understood. Items stay editable.");
+
+  // Failed: retry is off, so nothing is running and nothing will
+  // recover on its own — the builder's main column owns the retry.
+  const failed = decisionRailState({
+    clarification: undefined,
+    clarificationQuery: query({ isError: true }),
+    summary: emptySummary,
+    activeStage: "items",
+  });
+  assert.equal(failed.footing, null);
+  assert.equal(failed.subcopy, "Scope understood. Items stay editable.");
 });
 
 test("footing item distinguishes unanswered from both answered kinds", () => {
   const unanswered = decisionRailState({
     clarification: clarification({ answer: null }),
+    clarificationQuery: query(),
     summary: emptySummary,
     activeStage: "scope",
   });
@@ -47,6 +84,7 @@ test("footing item distinguishes unanswered from both answered kinds", () => {
 
   const assumed = decisionRailState({
     clarification: clarification({ answer: { kind: "site_check_assumption" } }),
+    clarificationQuery: query(),
     summary: emptySummary,
     activeStage: "scope",
   });
@@ -55,6 +93,7 @@ test("footing item distinguishes unanswered from both answered kinds", () => {
 
   const detailed = decisionRailState({
     clarification: clarification({ answer: { kind: "details", detail: "24 in × 12 in, sound concrete." } }),
+    clarificationQuery: query(),
     summary: emptySummary,
     activeStage: "scope",
   });
@@ -66,11 +105,12 @@ test("footing item distinguishes unanswered from both answered kinds", () => {
 });
 
 test("pricing item is omitted with no saved lines and reuses the Price stage omission wording", () => {
-  const empty = decisionRailState({ clarification: null, summary: emptySummary, activeStage: "scope" });
+  const empty = decisionRailState({ clarification: null, clarificationQuery: query(), summary: emptySummary, activeStage: "scope" });
   assert.equal(empty.pricing, null);
 
   const clean = decisionRailState({
     clarification: null,
+    clarificationQuery: query(),
     summary: summarizePriceReadiness([line({ priceReadiness: "current" })]),
     activeStage: "scope",
   });
@@ -78,6 +118,7 @@ test("pricing item is omitted with no saved lines and reuses the Price stage omi
 
   const attention = decisionRailState({
     clarification: null,
+    clarificationQuery: query(),
     summary: summarizePriceReadiness([
       line({ priceReadiness: "missing", description: "Sink" }),
       line({ priceReadiness: "warn", description: "Pipe" }),
@@ -88,6 +129,7 @@ test("pricing item is omitted with no saved lines and reuses the Price stage omi
 
   const unchecked = decisionRailState({
     clarification: null,
+    clarificationQuery: query(),
     summary: summarizePriceReadiness([line({ priceReadiness: undefined, description: "Failed lookup" })]),
     activeStage: "scope",
   });
@@ -99,14 +141,14 @@ test("pricing item is omitted with no saved lines and reuses the Price stage omi
 
 test("pricing action is stage-aware and absent on the Price stage", () => {
   const summary = summarizePriceReadiness([line({ priceReadiness: "missing" })]);
-  const scope = decisionRailState({ clarification: null, summary, activeStage: "scope" });
+  const scope = decisionRailState({ clarification: null, clarificationQuery: query(), summary, activeStage: "scope" });
   assert.deepEqual(scope.pricing?.action, { label: "Open estimate items", targetStage: "items" });
-  const items = decisionRailState({ clarification: null, summary, activeStage: "items" });
+  const items = decisionRailState({ clarification: null, clarificationQuery: query(), summary, activeStage: "items" });
   assert.deepEqual(items.pricing?.action, { label: "Review pricing gap", targetStage: "price" });
-  const review = decisionRailState({ clarification: null, summary, activeStage: "review" });
+  const review = decisionRailState({ clarification: null, clarificationQuery: query(), summary, activeStage: "review" });
   assert.deepEqual(review.pricing?.action, { label: "Resolve pricing", targetStage: "price" });
   // Already on Price: the readiness signals are in the main column, so
   // there is no invented label and no dead button.
-  const price = decisionRailState({ clarification: null, summary, activeStage: "price" });
+  const price = decisionRailState({ clarification: null, clarificationQuery: query(), summary, activeStage: "price" });
   assert.equal(price.pricing?.action, null);
 });
