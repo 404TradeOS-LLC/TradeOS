@@ -35,8 +35,9 @@ describe("Data Cache wiring contract (Fluid PR-6, change 2.5)", () => {
   for (const { name, namespace } of GETTERS) {
     it(`${name} is served through the verified cached read under the ${namespace} namespace`, () => {
       const body = getterBody(api, name);
-      assert.ok(
-        body.includes(`getVerifiedCachedOrgRead(token, "${namespace}"`),
+      assert.match(
+        body,
+        new RegExp(`getVerifiedCachedOrgRead\\(\\s*token,\\s*"${namespace}"`),
         `${name} must call getVerifiedCachedOrgRead with namespace ${namespace}`,
       );
       // No getter may reach the Data Cache directly: the verified helper
@@ -53,8 +54,12 @@ describe("Data Cache wiring contract (Fluid PR-6, change 2.5)", () => {
     assert.ok(helper.includes("resolveDataCacheOrgId(token)"), "the helper must resolve the orgId from the session token");
     assert.ok(helper.includes("if (!orgId) return fetchFn();"), "a token with no org claim must fail closed to an uncached fetch");
     assert.ok(
-      helper.includes("if (await isVerifiedOrgMember(token, orgId))"),
-      "the helper must verify backend-confirmed membership before any cache read",
+      helper.includes("if (await isVerifiedOrgMember(token, orgId, requiredPermission))"),
+      "the helper must verify backend-confirmed membership (and the required permission, when given) before any cache read",
+    );
+    assert.ok(
+      helper.includes("requiredPermission?: DomainPermission"),
+      "the helper must accept the permission the caller's role must hold for the cached read",
     );
     assert.ok(
       helper.includes("return cachedDataFetch(namespace, orgId, paramsKey, fetchFn);"),
@@ -70,6 +75,40 @@ describe("Data Cache wiring contract (Fluid PR-6, change 2.5)", () => {
       api.includes('import { isVerifiedOrgMember } from "@/lib/verified-org-access";'),
       "api.ts must import the verifier",
     );
+  });
+
+  it("costbook getters gate the cache on costbook.read; brand-studio and knowledge getters require membership only", () => {
+    // Every costbook list endpoint 403s a caller whose role lacks
+    // costbook.read (a viewer is a member but holds no costbook.read), so
+    // the cache must not serve those lists to such a caller either
+    // (CodeRabbit Major, #1176).
+    for (const name of [
+      "listCostbookDivisions",
+      "listCostbookCategories",
+      "listCostbookSubcategories",
+      "listCostbookMaterials",
+      "listCostbookLaborRates",
+    ]) {
+      assert.ok(
+        getterBody(api, name).includes('"costbook.read"'),
+        `${name} must pass costbook.read to the verified cached read`,
+      );
+    }
+    // The Brand Studio and Knowledge endpoints require no permission
+    // beyond membership, so those getters must not pass one.
+    for (const name of [
+      "getKnowledgeStats",
+      "getKnowledgeTrades",
+      "getBrandStudioProfile",
+      "getBrandStudioAssets",
+      "getBrandStudioDocumentSettings",
+      "getBrandStudioPreview",
+    ]) {
+      assert.ok(
+        !getterBody(api, name).includes('"costbook.read"'),
+        `${name} must not require costbook.read — its backend endpoint requires membership only`,
+      );
+    }
   });
 
   it("the layout shares the memberships fetch the cached getters verify against", () => {
@@ -176,6 +215,13 @@ describe("Data Cache wiring contract (Fluid PR-6, change 2.5)", () => {
       "saveAll must invalidate once per PUT (profile + document settings)",
     );
     assert.ok(saveBody.includes(".then((result) => {"), "each PUT must attach its invalidation to its own promise");
+    // Every handler awaits the invalidation before completing, so the user
+    // cannot navigate onto the pre-mutation settings (CodeRabbit Minor, #1176).
+    assert.doesNotMatch(
+      consoleSource,
+      /\n\s*refreshBrandStudioCache\(\);/,
+      "brand-studio handlers must await the invalidation",
+    );
   });
 
   it("knowledge getters have no invalidation wiring — the snapshot is static per deployment", () => {

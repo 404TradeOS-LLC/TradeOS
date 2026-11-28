@@ -52,7 +52,7 @@ function createNextCacheFake() {
           if (!entry.refreshing) {
             entry.refreshing = true;
             const revalidate = options?.revalidate;
-            void cb(...args).then((value) => {
+            void Promise.resolve(cb(...args)).then((value) => {
               store.set(invocationKey, {
                 value,
                 expiresAt: typeof revalidate === "number" ? now + revalidate * 1000 : Number.POSITIVE_INFINITY,
@@ -184,6 +184,31 @@ describe("cachedDataFetch two-tenant behavior (Fluid PR-6, change 2.5)", () => {
     assert.ok(parts.includes("org-a"), "key parts carry the orgId");
     assert.ok(!parts.join(",").includes(token), "key parts must never carry the token");
     assert.equal(seenToken, token);
+  });
+
+  it("refreshes a TTL-expired entry when the callback returns synchronously", async () => {
+    const nextCache = createNextCacheFake();
+    const { cachedDataFetch } = loadDataCache(nextCache);
+    let fetches = 0;
+    // The fake's callback type is (...args: unknown[]) => unknown, so a
+    // synchronous callback is legal in the fake — the stale-refresh path
+    // must normalize it with Promise.resolve instead of calling .then on
+    // the unknown result (CodeRabbit Minor on PR #1176). Production
+    // fetchers are always async; this guards the fake's own contract.
+    const fetchSync = (() => {
+      fetches++;
+      return { n: fetches };
+    }) as () => Promise<{ n: number }>;
+    const first = await cachedDataFetch("costbook-divisions", "org-a", "", fetchSync);
+    assert.deepEqual(first, { n: 1 });
+    nextCache.__advanceTime(121_000);
+    const stale = await cachedDataFetch("costbook-divisions", "org-a", "", fetchSync);
+    assert.deepEqual(stale, first, "the TTL-expired read serves the stale value");
+    assert.equal(fetches, 2, "the stale read triggers one background refresh");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const fresh = await cachedDataFetch("costbook-divisions", "org-a", "", fetchSync);
+    assert.deepEqual(fresh, { n: 2 }, "the background refresh landed the synchronous result");
+    assert.equal(fetches, 2);
   });
 
   it("serves the stale value after the TTL and refreshes it in the background; updateTag forces a synchronous refetch", async () => {

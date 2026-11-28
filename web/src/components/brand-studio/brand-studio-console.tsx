@@ -53,9 +53,12 @@ const SCREEN_NAV = [
 // All four namespaces are revalidated together — the profile, assets,
 // document settings, and preview are one settings bundle, and a save or an
 // asset change can affect any of them. Best-effort: a failed revalidation
-// never fails the save (the TTL expires the entries anyway).
+// never fails the save (the TTL expires the entries anyway). The promise is
+// returned so mutation handlers can await it: a save must not report
+// success while the invalidation is still pending, or a navigation in that
+// window reads the pre-mutation entry (CodeRabbit Minor on PR #1176).
 function refreshBrandStudioCache() {
-  void revalidateOrgDataCache([
+  return revalidateOrgDataCache([
     "brand-studio-profile",
     "brand-studio-assets",
     "brand-studio-document-settings",
@@ -100,15 +103,13 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
           method: "PUT",
           body: JSON.stringify(settings.profile),
         }).then((result) => {
-          refreshBrandStudioCache();
-          return result;
+          return refreshBrandStudioCache().then(() => result);
         }),
         clientFetch<BrandStudioSettingsBundle["documentSettings"]>("/brand-studio/document-settings", {
           method: "PUT",
           body: JSON.stringify(settings.documentSettings),
         }).then((result) => {
-          refreshBrandStudioCache();
-          return result;
+          return refreshBrandStudioCache().then(() => result);
         }),
         // The preview GET is allowlisted at 300 s, and the PUTs do not
         // invalidate it: fetch it no-store so the saved settings render
@@ -168,7 +169,7 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
         preview: buildLocalBrandPreview(profile, current.documentSettings, current.assets),
       };
     });
-    refreshBrandStudioCache();
+    await refreshBrandStudioCache();
   }
 
   async function uploadBrandFile(assetKey: BrandStudioUploadKey, file: File) {
@@ -284,7 +285,7 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
       setAssetDraft(defaultBrandAssetDraft);
       setStatusTone("success");
       setStatusMessage("Asset added to the brand library.");
-      refreshBrandStudioCache();
+      await refreshBrandStudioCache();
     } catch (error) {
       setStatusTone("error");
       setStatusMessage(error instanceof Error ? error.message : "Unable to add this asset.");
@@ -309,7 +310,7 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
           });
           setStatusTone("success");
           setStatusMessage("Asset removed from the brand library.");
-          refreshBrandStudioCache();
+          await refreshBrandStudioCache();
         } catch (error) {
           setStatusTone("error");
           setStatusMessage(error instanceof Error ? error.message : "Unable to remove this asset.");

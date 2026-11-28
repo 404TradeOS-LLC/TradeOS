@@ -1,5 +1,6 @@
 import "server-only";
 import { cache } from "react";
+import { hasPermission, type DomainPermission } from "@/domain";
 import { getWorkspaceMemberships } from "@/lib/api";
 import { withSignal } from "@/lib/cached-org-reads";
 
@@ -38,6 +39,10 @@ import { withSignal } from "@/lib/cached-org-reads";
 
 const getMembershipsFetch = cache((token: string) => getWorkspaceMemberships(token));
 
+// Verification wait bound (CodeRabbit Major on PR #1176) — see
+// isVerifiedOrgMember. 5 s matches the layout's memberships wait budget.
+const MEMBERSHIP_VERIFY_TIMEOUT_MS = 5000;
+
 // The layout's workspace-switcher lookup, routed through the same
 // request-scoped fetch the cached getters verify against: one memberships
 // call per request no matter how many getters run in it. The signal only
@@ -48,10 +53,33 @@ export function getCachedWorkspaceMemberships(token: string, signal?: AbortSigna
   return withSignal(getMembershipsFetch(token), signal);
 }
 
-export async function isVerifiedOrgMember(token: string, orgId: string): Promise<boolean> {
+export async function isVerifiedOrgMember(
+  token: string,
+  orgId: string,
+  requiredPermission?: DomainPermission,
+): Promise<boolean> {
   try {
-    const memberships = await getMembershipsFetch(token);
-    return memberships.some((membership) => membership.orgId === orgId);
+    // Bound the verification wait (CodeRabbit Major on PR #1176): a stalled
+    // /api/v1/auth/memberships must not pin every cached getter for the
+    // life of the request. The timeout bounds only this caller's wait —
+    // withSignal races the shared fetch without aborting it, so a timeout
+    // never poisons the verification the page is about to run (same 5 s
+    // budget the layout uses). On timeout the catch below returns false
+    // and the getter falls back to its uncached fetch.
+    const memberships = await withSignal(
+      getMembershipsFetch(token),
+      AbortSignal.timeout(MEMBERSHIP_VERIFY_TIMEOUT_MS),
+    );
+    const membership = memberships.find((membership) => membership.orgId === orgId);
+    if (!membership) return false;
+    // Membership alone is not enough for permission-gated reads: a viewer
+    // is a member of the org but holds no costbook.read, and the backend
+    // 403s the same request uncached. Without the role check the viewer
+    // would receive the warm entry an owner or admin populated (CodeRabbit
+    // Major on PR #1176). The role comes from the backend-verified
+    // memberships response, never from the unsigned token claims.
+    if (requiredPermission && !hasPermission(membership.role, requiredPermission)) return false;
+    return true;
   } catch {
     // Unverifiable is unverified: the caller falls back to the uncached
     // fetch and the backend decides. Never fail open to a cache hit.
