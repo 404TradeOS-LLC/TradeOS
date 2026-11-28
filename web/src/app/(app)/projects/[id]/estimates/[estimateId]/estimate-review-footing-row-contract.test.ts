@@ -31,7 +31,7 @@ test("Review stage shows the footing assumption as a non-gating status row (DES-
   // same persisted answer never reads differently in two places.
   assert.match(row, /Checking scope…/);
   assert.match(row, /No answer yet/);
-  assert.match(row, /Existing footing suitability is unknown\. Replacement is not included in the estimate\./);
+  assert.match(row, /Existing footing suitability is unknown\. Replacement is unconfirmed — review before pricing it\./);
   assert.match(row, /Detail recorded/);
   assert.match(row, /Assumption kept/);
   assert.match(row, /Replacement stays unconfirmed until a site check — review before pricing it\./);

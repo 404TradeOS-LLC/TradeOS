@@ -992,7 +992,7 @@ function FootingAssumptionReview({
       ) : (
         <>
           <p className="text-sm font-medium">No answer yet</p>
-          <p className="text-sm text-muted-foreground">Existing footing suitability is unknown. Replacement is not included in the estimate.</p>
+          <p className="text-sm text-muted-foreground">Existing footing suitability is unknown. Replacement is unconfirmed — review before pricing it.</p>
           <Button type="button" variant="outline" size="sm" onClick={onReviewInScope}>Review in Scope</Button>
         </>
       )}
