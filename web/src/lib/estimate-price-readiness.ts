@@ -78,11 +78,16 @@ export interface PriceReadinessSummary {
   /** Lines whose supplier price is current (priceReadiness "current"). */
   supplierCurrent: number;
   /**
-   * Lines with no supplier price backing them (priceReadiness null):
-   * custom, labor/equipment-only lines priced on a regional basis, not a
-   * supplier price. Distinct from `unchecked`, where the lookup failed.
+   * Lines with no supplier evidence behind the price (priceReadiness
+   * null): no supplier price backs the line, so no supplier signal
+   * applies. Null does NOT establish a regional pricing basis —
+   * deriveLinePriceReadiness returns null whenever a priced line has no
+   * backing material dates, including manually priced custom lines
+   * (custom unit costs entered directly, with no regional calculation)
+   * and lines whose source was deleted. Distinct from `unchecked`,
+   * where the lookup failed.
    */
-  regionalBasis: number;
+  noSupplierEvidence: number;
   /** Descriptions of lines with no recorded price, in estimate order. */
   missingLines: string[];
   /** Descriptions of lines whose price needs a review, in estimate order. */
@@ -91,8 +96,8 @@ export interface PriceReadinessSummary {
   uncheckedLines: string[];
   /** Descriptions of lines whose supplier price is current, in estimate order. */
   supplierCurrentLines: string[];
-  /** Descriptions of regional-basis lines, in estimate order. */
-  regionalBasisLines: string[];
+  /** Descriptions of lines with no supplier evidence behind the price, in estimate order. */
+  noSupplierEvidenceLines: string[];
   /** Per cost-type counts, for the direct-cost breakdown groups. */
   byCostType: Record<string, PriceReadinessCounts>;
   /** Lump-sum (allowance) lines. */
@@ -133,12 +138,12 @@ export function summarizePriceReadiness(
     toReview: 0,
     unchecked: 0,
     supplierCurrent: 0,
-    regionalBasis: 0,
+    noSupplierEvidence: 0,
     missingLines: [],
     toReviewLines: [],
     uncheckedLines: [],
     supplierCurrentLines: [],
-    regionalBasisLines: [],
+    noSupplierEvidenceLines: [],
     byCostType: {},
     allowances: 0,
     allowanceTotal: 0,
@@ -194,11 +199,14 @@ export function summarizePriceReadiness(
       summary.supplierCurrent += 1;
       summary.supplierCurrentLines.push(line.description);
     } else if (readiness === null) {
-      // No supplier price backs the line: it is priced on a regional
-      // basis, not a supplier price. Not a failure and not unverified —
-      // the line simply has no supplier signal to be current or stale.
-      summary.regionalBasis += 1;
-      summary.regionalBasisLines.push(line.description);
+      // No supplier price backs the line, so no supplier signal applies
+      // — and no regional basis is asserted either. Null only means the
+      // line has no backing material dates: that covers manually priced
+      // custom lines and lines whose source was deleted as well as any
+      // line genuinely priced on a regional basis. Not a failure and not
+      // unverified — the line simply has no supplier evidence.
+      summary.noSupplierEvidence += 1;
+      summary.noSupplierEvidenceLines.push(line.description);
     }
   }
   // Cent-safe total, mirroring groupSavedDirectCosts: an invalid line cost

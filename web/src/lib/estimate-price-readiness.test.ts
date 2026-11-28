@@ -82,7 +82,7 @@ test("summary is empty when no line needs a review", () => {
   assert.deepEqual(summary.byCostType, {});
 });
 
-test("summary counts current supplier prices and regional-basis lines separately", () => {
+test("summary counts current supplier prices and no-supplier-evidence lines separately", () => {
   const summary = summarizePriceReadiness([
     line({ priceReadiness: "current", description: "Lumber" }),
     line({ priceReadiness: "current", description: "Decking" }),
@@ -94,17 +94,35 @@ test("summary counts current supplier prices and regional-basis lines separately
   assert.equal(summary.total, 6);
   assert.equal(summary.supplierCurrent, 2);
   assert.deepEqual(summary.supplierCurrentLines, ["Lumber", "Decking"]);
-  assert.equal(summary.regionalBasis, 1);
-  assert.deepEqual(summary.regionalBasisLines, ["Labor"]);
+  assert.equal(summary.noSupplierEvidence, 1);
+  assert.deepEqual(summary.noSupplierEvidenceLines, ["Labor"]);
   // The new buckets are disjoint from the existing ones: every line lands
   // in exactly one bucket.
   assert.equal(summary.missing, 1);
   assert.equal(summary.toReview, 1);
   assert.equal(summary.unchecked, 1);
   assert.equal(
-    summary.supplierCurrent + summary.regionalBasis + summary.missing + summary.toReview + summary.unchecked,
+    summary.supplierCurrent + summary.noSupplierEvidence + summary.missing + summary.toReview + summary.unchecked,
     summary.total,
   );
+});
+
+test("null readiness never reads as a regional pricing basis", () => {
+  // Null only means the line has no backing material dates. That covers
+  // a manually priced custom line (custom unit cost entered directly,
+  // no regional calculation) and a line whose source was deleted — neither
+  // establishes a regional pricing basis, so the summary must not carry
+  // a regional-basis bucket at all.
+  const summary = summarizePriceReadiness([
+    line({ priceReadiness: null, description: "Custom handrail", costType: "labor" }),
+    line({ priceReadiness: null, description: "Deleted-source trim", costType: "material" }),
+    line({ priceReadiness: "current", description: "Lumber" }),
+  ]);
+  assert.equal(summary.noSupplierEvidence, 2);
+  assert.deepEqual(summary.noSupplierEvidenceLines, ["Custom handrail", "Deleted-source trim"]);
+  assert.equal("regionalBasis" in summary, false);
+  assert.equal("regionalBasisLines" in summary, false);
+  assert.equal(summary.supplierCurrent, 1);
 });
 
 test("summary groups counts by cost type for the breakdown", () => {

@@ -1051,7 +1051,7 @@ function PricingProvenanceDisclosure({
   const custom = lineItems.length - costbook - assemblies;
   const parts: string[] = [];
   if (summary.supplierCurrent > 0) parts.push(`${summary.supplierCurrent} current supplier ${summary.supplierCurrent === 1 ? "price" : "prices"}`);
-  if (summary.regionalBasis > 0) parts.push(`${summary.regionalBasis} regional-basis ${summary.regionalBasis === 1 ? "line" : "lines"}`);
+  if (summary.noSupplierEvidence > 0) parts.push(`${summary.noSupplierEvidence} ${summary.noSupplierEvidence === 1 ? "line" : "lines"} with no supplier evidence`);
   if (summary.toReview > 0) parts.push(`${summary.toReview} to review`);
   if (summary.missing > 0) parts.push(`${summary.missing} missing`);
   if (summary.unchecked > 0) parts.push(`${summary.unchecked} unchecked`);
@@ -1080,7 +1080,7 @@ function PricingProvenanceDisclosure({
   );
 }
 
-/** Builder-wide offline notice (DES-10, Figma 287:201 / 1045:28935). Follows the Today / Field pattern (`navigator.onLine` + `online` / `offline` listeners): the notice shows on every stage while offline and clears on reconnect. The copy states the shipped truth — estimate changes are not queued offline — so a failed save is never implied to retry itself. */
+/** Builder-wide offline notice (DES-10, Figma 287:201 / 1045:28935). Follows the Today / Field pattern (`navigator.onLine` + `online` / `offline` listeners): the notice shows on every stage while offline and clears on reconnect. The copy states the shipped truth — the builder's saves use TanStack Query's default mutation network mode, which PAUSES a save attempted offline and sends it on reconnect while the page stays open, so the notice tells the contractor to keep the page open rather than claiming nothing is queued. */
 function EstimateOfflineNotice() {
   const [online, setOnline] = useState(true);
   useEffect(() => {
@@ -1096,7 +1096,7 @@ function EstimateOfflineNotice() {
   if (online) return null;
   return (
     <p role="status" className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
-      You&apos;re offline. Reconnect before saving — no changes are queued offline.
+      You&apos;re offline. Saves are held until you reconnect — keep this page open so they can send.
     </p>
   );
 }

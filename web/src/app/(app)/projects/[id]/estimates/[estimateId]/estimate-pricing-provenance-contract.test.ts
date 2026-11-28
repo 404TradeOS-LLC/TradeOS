@@ -25,12 +25,15 @@ test("Price stage discloses pricing provenance from the readiness summary (DES-1
   assert.match(disclosure, /Pricing provenance/);
   assert.match(disclosure, /What backs the saved prices on this estimate\./);
   // Counts come from the extended readiness summary — current supplier
-  // prices and regional-basis lines, which the readiness chips never
-  // name — plus the per-line source identity Items already shows.
+  // prices and lines with no supplier evidence, which the readiness
+  // chips never name — plus the per-line source identity Items already
+  // shows. Null readiness asserts no regional basis: a null line may be
+  // a manually priced custom line or one whose source was deleted.
   assert.match(disclosure, /summary\.supplierCurrent/);
-  assert.match(disclosure, /summary\.regionalBasis/);
+  assert.match(disclosure, /summary\.noSupplierEvidence/);
   assert.match(disclosure, /current supplier/);
-  assert.match(disclosure, /regional-basis/);
+  assert.match(disclosure, /with no supplier evidence/);
+  assert.doesNotMatch(disclosure, /regionalBasis|regional-basis/);
   assert.match(disclosure, /line\.costItemId !== null/);
   assert.match(disclosure, /line\.assemblyId !== null/);
   assert.match(disclosure, /Sources: \{costbook\} Costbook · \{assemblies\} assembly · \{custom\} custom\./);
@@ -68,9 +71,13 @@ test("estimate builder shows a builder-wide offline notice while offline (DES-10
   assert.match(notice, /window\.removeEventListener\("offline", update\);/);
   assert.match(notice, /if \(online\) return null;/);
   assert.match(notice, /<p role="status" className="rounded-lg border border-warning\/40 bg-warning\/10 p-3 text-sm text-warning">/);
-  // The shipped truth, mirroring the task editor: changes are not queued
-  // offline, so a failed save is never implied to retry itself.
-  assert.match(notice, /You&apos;re offline\. Reconnect before saving — no changes are queued offline\./);
+  // The honest offline truth: the builder's saves use TanStack Query's
+  // default mutation network mode, which pauses a save attempted
+  // offline and sends it on reconnect while the page stays open — so
+  // the notice tells the contractor to keep the page open, never that
+  // nothing is queued.
+  assert.match(notice, /You&apos;re offline\. Saves are held until you reconnect — keep this page open so they can send\./);
+  assert.doesNotMatch(notice, /no changes are queued offline/);
 });
 
 test("offline notice pattern matches the shipped Today / Field listeners", async () => {
@@ -82,7 +89,10 @@ test("offline notice pattern matches the shipped Today / Field listeners", async
   assert.match(field, /window\.addEventListener\("online", update\); window\.addEventListener\("offline", update\);/);
   assert.match(builder, /window\.addEventListener\("online", update\);/);
   assert.match(builder, /window\.addEventListener\("offline", update\);/);
-  // Same "no changes are queued offline" truth as the task editor.
+  // Same listener pattern as the task editor — but deliberately NOT the
+  // editor's "no changes are queued offline" copy: the builder's
+  // mutations pause offline and resume on reconnect, so that claim
+  // would be false here. The editor keeps its own copy.
   const editor = await readSource("../../../../../../components/dashboard/today-task-editor.tsx");
   assert.match(editor, /Reconnect before saving\. No changes are queued offline\./);
 });
