@@ -240,7 +240,7 @@ dependencies either; S072 is their dependency, not the reverse.
 
 ## Implementation status
 
-Readiness repair only (governance-only PR, 2026-11-29, base main
+Readiness repair only (governance-only PR #1185, 2026-11-29, base main
 `a7fd847f`): this plan, the backlog S072 readiness contract below,
 the Bible and Command Center readiness records, and the correction of
 the stale backlog "Next Eligible Sprint" tail. No S072 implementation
