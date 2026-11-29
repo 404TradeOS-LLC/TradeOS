@@ -20,8 +20,8 @@ related_docs:
 - Live deployment evidence verified 2026-11-28 ~03:02 EST: production API serves `355f0ff3` (= current `main`), `/ready` green, DB project `kssaceuetdjwfqnbzhly`, schema ok; staging serves `e99b0c89` (environment `preview`) — correcting the earlier "staging still serves `6b1bc94f`" note.
 - Full acceptance still owed: the Dec 1 onboarding execution and the founder-only confirmations (contractor business name + contact email, consent/limitations/data-policy confirmation, support-contact confirmation, retention/deletion policy, rollback-target approval). Those are missing information only the founder has; recorded as PENDING in the execution record, not invented. No second tenant, no launch approval (S050 owns it), no release-certification claim.
 - Autonomy reconciliation: the helper's `NO_ACTION_REQUIRED` (matching promotion PR #1160) was overridden with evidence — #1160 was governance-only promotion, none of the five artifacts existed on `main`. Classification: `NEW_WORK_REQUIRED`. Live overlap rechecked 2026-11-28: sole open PR is draft #1148 (Figma token/component drift audit, disjoint scope, founder hold); no S048 remote branch or live lane.
-- S046 stays PLANNED (S039/S045 BLOCKED); S072 stays PLANNED (depends on S071, IN_REVIEW); S050 stays PLANNED (depends on S048, IN_REVIEW, not DONE).
-- S071 live non-production evidence still owed after staging promotion.
+- S046 stays PLANNED (S039/S045 BLOCKED); S072 is READY (S071 DONE 2026-11-28 — positive evidence run 46212824726 + negative 7/7); S050 stays PLANNED (depends on S048, IN_REVIEW, not DONE).
+- S071 live evidence PASSED 2026-11-28 (positive run 46212824726 + negative 7/7 on 2026-11-25); S071 DONE, S072 READY.
 
 ## Needs You filter reset
 
@@ -80,8 +80,8 @@ Issue #518 remains the tracker for the remaining product scope.
 
 ## Next Eligible Sprint
 
-Sprint ID: NONE
-Eligibility: No sprint is `READY`. S048 is `IN_REVIEW` (implementation merged; full acceptance still owed — Dec 1 onboarding execution + founder-only confirmations). S071 is `IN_REVIEW` (implementation merged as PR #1096, `f1cf85f0`, 2026-11-25; live evidence pending staging promotion). S046 dependencies (S039/S045) are BLOCKED; S072 depends on S071 (IN_REVIEW, not DONE); S050 depends on S048 (IN_REVIEW, not DONE) and S049 (DONE).
-Dependencies: S048 depends on S047 (DONE). S071 depends on S051 (DONE).
-Overlap check: Live open PRs rechecked 2026-11-28 (main `355f0ff3`): sole open PR is draft #1148 (Figma token/component drift audit, disjoint scope, founder hold). No competing S048 or S071 lane exists; no S048 remote branch.
-Startup prompt: No sprint is READY. The next sprint-runner action is the Dec 1 S048 onboarding execution (founder-owned confirmations first) or the readiness-promotion check for the next PLANNED sprint once a dependency clears.
+Sprint ID: S072
+Eligibility: S072 is `READY` — sole dependency S071 is `DONE` (implementation merged as PR #1096, `f1cf85f0`, 2026-11-25; positive live evidence run 46212824726 passed 2026-11-28; negative fail-closed evidence 7/7 passed 2026-11-25). S048 is `IN_REVIEW` (implementation merged; full acceptance still owed — Dec 1 onboarding execution + founder-only confirmations).
+Dependencies: S072 depends on S071 (DONE). S048 depends on S047 (DONE). S071 depends on S051 (DONE).
+Overlap check: Live open PRs rechecked 2026-11-28 (main `0d026822`): sole open PR is draft #1148 (Figma token/component drift audit, disjoint scope, founder hold). No competing S072 lane exists; no S072 remote branch.
+Startup prompt: S072 is READY. The next sprint-runner action is S072 implementation, or the Dec 1 S048 onboarding execution (founder-owned confirmations first).

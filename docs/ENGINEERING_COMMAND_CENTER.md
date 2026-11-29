@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-11-27
+last_verified: 2026-11-28
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -133,6 +133,8 @@ Governance-only readiness promotion from current `main` `0d2ec04b` on the founde
 Update 2026-11-25: implementation in branch `feat/s071-deployment-identity-contract` (base main `0ad368b6`), on Billy's word 2026-11-25 ~00:33 EST ("Start the next tasks that are not blocked"). `/health` now reports `environment` from `VERCEL_ENV`; the web staging-runtime-identity endpoint now reports `environment: "preview"`; canonical contract `app/scripts/beta-evidence/lib/deployment-identity-contract.mjs` verifies commit, environment, backend host, and data-plane identifier from the deployment (fail-closed, production refused, no secret or env inventory fetched), consumed by the S059/S068/S069 identity gate and the staging orchestrator correlation. S071 moves to `IN_REVIEW` on merge; live non-production evidence (real preview/staging deployment + negative mismatched-SHA run) still owed after merge + staging promotion. No sprint is READY while S071 is IN_REVIEW; S072 stays PLANNED until S071 leaves IN_REVIEW.
 
 Update 2026-11-25 (post-merge): implementation merged as PR #1096 (squash `f1cf85f0`, head `8a8fd229`); follow-up docs PRs #1099 (`820985dd`, post-merge follow-up risks) and #1100 (`d3054357`, merge validation) also merged. S071 stays `IN_REVIEW`; live evidence still owed after staging promotion (re-promotion 11 reached staging `e99b0c89` git-side, but Vercel created no deployments for it — parent-owned; staging still serves `6b1bc94f`).
+
+Update 2026-11-28: positive live evidence PASSED — Beta Evidence workflow run 46212824726 (manual dispatch from main `0d026822`, mode preflight, target staging, conclusion success): commit `e99b0c89737f249a8324a7c12206bfc470987fbd`, environment `staging`, backend host `tradeos-costbook-git-staging-billykshowalters.vercel.app`, data-plane ref `qfbgdkbamfaasmtjfyru`; negative fail-closed evidence PASSED 7/7 on 2026-11-25. S071 is DONE (governance PR, founder's word 2026-11-28 ~20:51 EST); S072 is READY — the next eligible sprint.
 
 ## S048 readiness — READY 2026-11-27
 
