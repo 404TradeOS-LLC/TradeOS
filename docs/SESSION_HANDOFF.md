@@ -12,6 +12,14 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Sprint runner — 2026-11-29: S072 readiness repair (governance-only PR); implementation next
+
+- Main `a7fd847f` (unchanged since the #1184 merge). S072 is `READY` (sole READY; S071 DONE 2026-11-28) but its record was incomplete: PR #1184 flipped the status without a plan, readiness contract, Bible section, or Command Center section, and left the backlog "Next Eligible Sprint" tail stating S072 is `PLANNED` and S071 is `IN_REVIEW`. Per protocol rule 3, implementation stops until the record is repaired — this governance-only PR is the repair, not the implementation.
+- What the repair adds: `docs/architecture/S072_SCHEMA_DRIFT_READINESS_PLAN.md` (readiness reconciliation, contract, bounds, founder-decision boundary, required validation); the S072 backlog entry gains the readiness contract; the Bible and Command Center gain S072 readiness records; the stale backlog tail now reads S072 `READY` / S071 `DONE`.
+- Key design finding grounding the plan: the runtime role cannot read `public._prisma_migrations` by design (`app/tests/rls.integration.ts` proves the `SELECT` is rejected; `databaseSecurityHardening` records the revoke), so the migration-head check cannot be a `/ready` runtime query — the plan puts the manifest-vs-ledger comparison at deployment/promotion time through the existing privileged ledger path (staging orchestrator / `deploy-staging-migrations.yml` precedent). The runtime side generalizes the hardcoded 15-pair schema list into the frontend-critical contract derived from the S051 connection matrix, inside the existing 5 s probe budget. No migration applied/rolled back/reordered (S046 owns the runbook); no runtime-role access widened; no secret handled.
+- Autonomy reconciliation: the helper returned `NO_ACTION_REQUIRED` (it matched PR #1184's status flip as the work being done); overridden with evidence — #1184 wrote no plan, contract, or Bible/ECC record and left the tail stale. Classification: `NEW_WORK_REQUIRED`. Live overlap rechecked 2026-11-29: sole open PR is draft #1148 (Figma token drift, disjoint scope, founder hold); no S072 remote branch or live lane.
+- S072 implementation follows in a separate branch after this PR merges. S048 stays `IN_REVIEW` (Dec 1 execution + founder-only confirmations owed); S046 stays PLANNED (S039/S045 BLOCKED); S050 stays PLANNED (depends on S048, IN_REVIEW).
+
 ## Sprint runner — 2026-11-28: S048 implemented (docs/operations); IN_REVIEW, Dec 1 execution owed
 
 - Main `355f0ff3` (Fluid PR-5 #1171 merged 2026-11-28 ~02:08 EST). S048 is `IN_REVIEW`; S072 is READY (S071 DONE 2026-11-28); next eligible sprint S072. Implementation PR #1172 merged 2026-11-28 03:28:31 EST as squash `aabe94af` (head `477f4f88`); merge evidence recorded in the backlog by follow-up governance PR.
