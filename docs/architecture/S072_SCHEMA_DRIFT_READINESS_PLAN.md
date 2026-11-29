@@ -89,13 +89,22 @@ rolling one back, or widening any database access.
     (`docs/testing/FRONTEND_BACKEND_CONNECTION_MATRIX.json`) is the
     journey inventory for which frontend reads are release-critical.
 - What is missing — the gap S072 closes:
-  - No migration-head check exists anywhere the deployment is gated:
-    nothing compares the applied migration set against the tracked
-    migration folders (93 folders in `app/prisma/migrations/` at
-    readiness start, latest
-    `20261127050000_add_athena_org_daily_spend`). A deployment whose
-    code expects a migration that was never applied is `ready` as
-    long as the 15 hardcoded columns happen to exist.
+  - The migration-head comparison exists only on the staging path,
+    not as a shared gate: the staging orchestrator already compares
+    the ledger against the repository inventory (step "Verify Prisma
+    ledger against the repository inventory": applied count,
+    unfinished count, and exact applied-name-set match against the
+    `app/prisma/migrations/` checkout; mismatch fails the
+    orchestrator run). There is no shared manifest for that
+    comparison — each workflow re-derives the inventory — and there
+    is no equivalent comparison on the production path:
+    `deploy-migrations.yml` and
+    `reconcile-production-migration.yml` perform no ledger-vs-
+    inventory comparison, so a production deployment whose code
+    expects a migration that was never applied is gated only by the
+    runtime `/ready` signal. A deployment whose code expects a
+    migration that was never applied is `ready` as long as the 15
+    hardcoded columns happen to exist.
   - The schema check is a hardcoded list, not a contract: a migration
     that adds, renames, or drops a column a frontend-critical read
     needs — and that is not one of the 15 pairs — is invisible to
@@ -112,9 +121,31 @@ rolling one back, or widening any database access.
   migrations are not all applied, or whose frontend-critical contract
   columns are not all present, reports `not_ready` with actionable,
   non-secret diagnostics (pending migration names, missing
-  `table.column` pairs) before traffic is routed to it — and that a
-  matching deployment reports `ready` — without widening database
-  access, applying a migration, or adding a pipeline.
+  `table.column` pairs) before it is accepted as the staging or
+  production head — and that a matching deployment reports `ready` —
+  without widening database access, applying a migration, or adding a
+  pipeline.
+
+## Fail-safe semantics — what the gates can and cannot hold
+
+No platform mechanism in this repository holds Vercel alias traffic
+on a readiness check: Vercel assigns the alias when the deployment
+reaches READY, independent of the orchestrator or `/ready`. The
+plan's gates are therefore workflow verdicts plus a runtime signal,
+not a platform traffic block, and must not be described otherwise:
+
+- Runtime contract check: `/ready` reports `not_ready` (503) while
+  drift is detected, in every environment the runtime serves.
+  Operators, the staging orchestrator, and evidence automation treat
+  `not_ready` as do-not-promote / do-not-capture; it is a signal, not
+  an enforced traffic hold.
+- Deployment-time comparison: the staging orchestrator verdict fails
+  the run when the ledger mismatches — the staging head is not
+  accepted and no evidence is captured. The production-path
+  comparison step the implementation must add fails its workflow the
+  same way. Until that step exists, production coverage is the
+  `/ready` signal only — an explicit limit recorded here, not a gap
+  hidden by a general before-traffic claim.
 
 ## Authoritative scope discovery
 
@@ -137,15 +168,24 @@ The implementation must derive the build set from current code, not memory:
    explicitly with the matrix entry or read that justifies it.
 3. Trace the migration ledger paths (`deploy-staging-migrations.yml`,
    `staging-orchestrator.yml`,
-   `scripts/staging-expenses-migration.mjs`): which privileged path
-   already reads `_prisma_migrations`, and where a build-time
-   manifest of the tracked migration folders (generated from
+   `scripts/staging-expenses-migration.mjs`): the orchestrator's
+   "Verify Prisma ledger against the repository inventory" step
+   already performs the comparison on the staging path (applied
+   count, unfinished count, exact applied-name-set match; mismatch
+   fails the run). The implementation generalizes that step into a
+   shared comparison driven by one build-time manifest of the
+   tracked migration folders (generated from
    `app/prisma/migrations/`, CI-verified to match the folders
-   exactly) can be compared against that ledger read — so the
-   migration-head comparison happens at deployment/promotion time
-   through the existing privileged path, not through the runtime
-   role. Pending (tracked, not applied), applied-untracked, and
-   unfinished/rolled-back entries must each fail closed.
+   exactly) instead of each workflow re-deriving the inventory, and
+   adds the same read-only comparison as a pre-step on the
+   production promotion path, which today has none. The rule is
+   per migration, not per ledger row: pending (tracked, not
+   applied), applied-untracked, and unfinished entries fail closed,
+   and a migration with no effective applied row fails closed — but
+   a historical rolled-back row does not fail when the same
+   migration has a later applied row (Prisma records the recovery
+   as a separate row; the orchestrator's error text and
+   `staging-job-handoff-migration.test.mjs` already establish this).
 4. Trace the consumers: the S071 identity contract, the staging
    orchestrator, and the S059/S068/S069 evidence gates all read
    `/ready`. New `/ready` fields must be additive; the S071
@@ -170,8 +210,8 @@ Each build step must record:
 - the expected value and where it came from (tracked migration
   folders, S051 matrix entry, current requirement list);
 - the mismatch/missing case and the fail-closed outcome (`not_ready`
-  with names listed, promotion blocked, no traffic routed, no
-  evidence retained as passing);
+  with names listed; orchestrator or production-path verdict failed;
+  staging head not accepted; no evidence captured as passing);
 - the deployment(s) the gate ran against and the pre/post-promotion
   verification result;
 - proof that no secret, env inventory, or credential was fetched,
@@ -189,10 +229,17 @@ Each build step must record:
 - No new deployment pipeline, hosting change, or trust boundary.
   S072 binds the readiness and promotion paths that already exist;
   it does not re-platform them.
-- No secret is fetched, decrypted, asserted, or retained. Diagnostics
-  carry migration names, `table.column` pairs, and counts only.
+- No secret is fetched, decrypted, asserted, or retained by new
+  S072 code, evidence, or diagnostics. Diagnostics carry migration
+  names, `table.column` pairs, and counts only. This restriction
+  does not forbid reusing the existing privileged ledger path: that
+  path's database authentication is already governed by the staging
+  and production GitHub Environments, and S072 adds no new secret
+  handling to it.
 - No silent fallback: a missing, unparseable, or mismatched manifest,
-  ledger entry, or contract column fails the check. The gate never
+  contract column, or per-migration ledger state fails the check. A
+  migration with no effective applied row fails; a historical
+  rolled-back row with a later applied row does not. The gate never
   substitutes a guessed value, a stale attestation, or a different
   deployment's state.
 - No new role, permission, auth/RBAC/RLS policy, schema/migration
@@ -224,7 +271,9 @@ dependencies either; S072 is their dependency, not the reverse.
 - Disposable-PostgreSQL integration: a database with a subset of
   migrations applied reports `not_ready` (pending names listed); the
   same database with all tracked migrations applied reports `ready`;
-  an applied-untracked or unfinished entry reports `not_ready`.
+  an applied-untracked or unfinished entry reports `not_ready`; a
+  historical rolled-back row with a later applied row for the same
+  migration reports `ready`.
 - The S071 identity contract tests pass unchanged (additive `/ready`
   fields only).
 - `git diff --check`; `npm run pr:preflight -- --base origin/main`;
