@@ -129,31 +129,24 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   preflight-static:
-    name: Inventory repository migrations
+    name: Verify migration manifest
     needs: record
     runs-on: ubuntu-latest
-    outputs:
-      migration_count: ${{ steps.inventory.outputs.migration_count }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ needs.record.outputs.sha }}
 
-      - name: Count tracked Prisma migrations
-        id: inventory
+      - name: Verify committed manifest matches tracked migrations
         shell: bash
         run: |
           set -euo pipefail
-          count="$(find app/prisma/migrations -mindepth 2 -maxdepth 2 -type f -name migration.sql | wc -l | tr -d ' ')"
-          echo "migration_count=$count" >> "$GITHUB_OUTPUT"
-          {
-            echo "## Repository migration inventory"
-            echo
-            echo "Tracked migration.sql files: $count"
-            echo
-            echo "The DB preflight compares the staging ledger against this count."
-          } >> "$GITHUB_STEP_SUMMARY"
+          # S072: the build-time manifest (app/prisma/migration-manifest.json)
+          # is the single inventory the ledger comparison reads. A stale
+          # manifest fails here, at the approved SHA, before any database
+          # read — never at deployment time.
+          node scripts/generate-s072-migration-manifest.mjs --check
 
   preflight-db:
     name: Read-only staging DB preflight
@@ -167,7 +160,6 @@ jobs:
       APP_DB_ROLE_NAME: ${{ vars.STAGING_APP_DB_ROLE_NAME }}
       STAGING_PROJECT_REF: qfbgdkbamfaasmtjfyru
       PGSSLMODE: require
-      EXPECTED_MIGRATIONS: ${{ needs.preflight-static.outputs.migration_count }}
     outputs:
       rls_force_drift: ${{ steps.rls.outputs.rls_force_drift }}
     steps:
@@ -312,44 +304,23 @@ jobs:
           fi
 
       - name: Verify Prisma ledger against the repository inventory
+        working-directory: .
         shell: bash
         env:
           DATABASE_ADMIN_URL: ${{ secrets.STAGING_DATABASE_ADMIN_URL }}
         run: |
           set -euo pipefail
-          PSQL_ADMIN_URL="${DATABASE_ADMIN_URL%%\?*}"
-          applied="$(psql "$PSQL_ADMIN_URL" -X -v ON_ERROR_STOP=1 -Atqc "
-            SELECT count(*) FROM public._prisma_migrations
-            WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL
-          ")"
-          unfinished="$(psql "$PSQL_ADMIN_URL" -X -v ON_ERROR_STOP=1 -Atqc "
-            SELECT count(*) FROM public._prisma_migrations
-            WHERE finished_at IS NULL AND rolled_back_at IS NULL
-          ")"
-          echo "Ledger: expected=${EXPECTED_MIGRATIONS} applied=${applied} unfinished=${unfinished}"
-          if [ "$applied" != "$EXPECTED_MIGRATIONS" ] || [ "$unfinished" != "0" ]; then
-            echo "::error::Prisma ledger mismatch: expected=${EXPECTED_MIGRATIONS} applied=${applied} unfinished=${unfinished}. A historical rolled-back row does not fail this check: a recovered migration is re-applied as a separate row, and the applied-count and name-set checks catch any migration that was never re-applied. Run the existing deploy-staging-migrations workflow (from main, with staging approval) after reviewing the gap. This workflow never stamps migrations as applied."
-            exit 1
-          fi
-          
-                   # Name-set comparison: this job runs with working-directory app, so
-          # prisma/migrations is the checkout inventory at the approved SHA.
-          expected_names="$(find prisma/migrations -mindepth 2 -maxdepth 2 -type f -name migration.sql | sed 's|prisma/migrations/||; s|/migration.sql||' | sort)"
-          applied_names="$(psql "$PSQL_ADMIN_URL" -X -v ON_ERROR_STOP=1 -Atqc "
-            SELECT migration_name FROM public._prisma_migrations
-            WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL
-            ORDER BY migration_name
-          ")"
-          if [ "$expected_names" != "$applied_names" ]; then
-            echo "::error::Prisma ledger name mismatch: the applied migration names do not exactly match the repository inventory (a count match alone can hide one unexpected plus one missing migration)."
-            echo "--- expected (repository) ---"
-            printf '%s\n' "$expected_names"
-            echo "--- applied (staging) ---"
-            printf '%s\n' "$applied_names"
-            diff <(printf '%s\n' "$expected_names") <(printf '%s\n' "$applied_names") || true
-            exit 1
-          fi
-          echo "Prisma ledger matches the repository inventory."
+          # S072: the shared manifest-vs-ledger comparison
+          # (scripts/compare-migration-ledger.mjs, strict mode) replaces
+          # the inline count + name-set psql checks. Same fail-closed
+          # rule, per migration not per row: pending, applied-untracked,
+          # unfinished, and duplicate-applied rows fail; a historical
+          # rolled-back row does not fail when the same migration has a
+          # later applied row (Prisma records the recovery as a separate
+          # row). Mismatch fails the run; the staging head is not accepted
+          # and no evidence is captured. This workflow never stamps
+          # migrations as applied.
+          node scripts/compare-migration-ledger.mjs
 
       - name: Report Prisma migrate status (informational; psql counts gate)
         shell: bash

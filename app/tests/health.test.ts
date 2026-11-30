@@ -80,6 +80,29 @@ describe("production health surfaces", () => {
       { table_name: "job_expenses", column_name: "idempotency_key" },
       { table_name: "job_expenses", column_name: "voided_at" },
       { table_name: "job_expense_events", column_name: "expense_id" },
+      // S072 generalized contract: the 21 Tier-1 additions from the
+      // derivation record (docs/architecture/S072_FRONTEND_CRITICAL_CONTRACT.md).
+      { table_name: "contracts", column_name: "signature_ip_reported" },
+      { table_name: "proposals", column_name: "final_price" },
+      { table_name: "proposals", column_name: "idempotency_key" },
+      { table_name: "proposals", column_name: "idempotency_hash" },
+      { table_name: "invoices", column_name: "create_request_key" },
+      { table_name: "invoices", column_name: "create_request_hash" },
+      { table_name: "invoices", column_name: "viewed_at" },
+      { table_name: "proposals", column_name: "signer_name" },
+      { table_name: "proposals", column_name: "signer_email" },
+      { table_name: "proposals", column_name: "signature_data_url" },
+      { table_name: "proposals", column_name: "signed_at" },
+      { table_name: "proposals", column_name: "declined_reason" },
+      { table_name: "proposals", column_name: "signature_ip_reported" },
+      { table_name: "proposals", column_name: "signature_user_agent_reported" },
+      { table_name: "jobs", column_name: "source_proposal_id" },
+      { table_name: "jobs", column_name: "accepted_baseline_json" },
+      { table_name: "customers", column_name: "deleted_at" },
+      { table_name: "estimates", column_name: "exclusions_reviewed_at" },
+      { table_name: "estimates", column_name: "price_sources_reviewed_at" },
+      { table_name: "estimate_line_items", column_name: "taxable" },
+      { table_name: "estimate_line_items", column_name: "source_key" },
     ]);
     const payload = await checkReadiness(new Date("2026-08-12T22:00:00.000Z"));
     expect(queryRawUnsafe).toHaveBeenCalledWith("SET LOCAL statement_timeout = '5s'");
@@ -93,6 +116,8 @@ describe("production health surfaces", () => {
     expect(payload.checks.database.status).toBe("ok");
     expect(payload.checks.database.projectRef).toBe("qfbgdkbamfaasmtjfyru");
     expect(payload.checks.schema.status).toBe("ok");
+    // Additive S072 field: the probe checked all 34 frontend-critical pairs.
+    expect(payload.checks.schema.checkedColumns).toBe(34);
     expect(payload.checks.database.latencyMs).toEqual(expect.any(Number));
     expect(mockedLogError).not.toHaveBeenCalled();
   });
@@ -207,5 +232,113 @@ describe("production health surfaces", () => {
         "job_expense_events.expense_id",
       ]),
     }));
+  });
+
+  it("fails closed when a generalized-contract column is missing (proposal price, invoice idempotency)", async () => {
+    // Every pair except the proposal pricing/idempotency and invoice
+    // idempotency pairs is present: the S072 additions must fail the
+    // deployment the same way the original 13 did.
+    const present: Array<{ table_name: string; column_name: string }> = [
+      { table_name: "estimates", column_name: "tax_pct" },
+      { table_name: "estimates", column_name: "tax_amount" },
+      { table_name: "invoices", column_name: "subtotal" },
+      { table_name: "invoices", column_name: "tax_pct" },
+      { table_name: "invoices", column_name: "tax_amount" },
+      { table_name: "contracts", column_name: "contract_amount" },
+      { table_name: "contracts", column_name: "snapshot_json" },
+      { table_name: "contracts", column_name: "signature_user_agent_reported" },
+      { table_name: "job_expenses", column_name: "payment_responsibility" },
+      { table_name: "job_expenses", column_name: "receipt_storage_path" },
+      { table_name: "job_expenses", column_name: "idempotency_key" },
+      { table_name: "job_expenses", column_name: "voided_at" },
+      { table_name: "job_expense_events", column_name: "expense_id" },
+      { table_name: "contracts", column_name: "signature_ip_reported" },
+      { table_name: "invoices", column_name: "viewed_at" },
+      { table_name: "proposals", column_name: "signer_name" },
+      { table_name: "proposals", column_name: "signer_email" },
+      { table_name: "proposals", column_name: "signature_data_url" },
+      { table_name: "proposals", column_name: "signed_at" },
+      { table_name: "proposals", column_name: "declined_reason" },
+      { table_name: "proposals", column_name: "signature_ip_reported" },
+      { table_name: "proposals", column_name: "signature_user_agent_reported" },
+      { table_name: "jobs", column_name: "source_proposal_id" },
+      { table_name: "jobs", column_name: "accepted_baseline_json" },
+      { table_name: "customers", column_name: "deleted_at" },
+      { table_name: "estimates", column_name: "exclusions_reviewed_at" },
+      { table_name: "estimates", column_name: "price_sources_reviewed_at" },
+      { table_name: "estimate_line_items", column_name: "taxable" },
+      { table_name: "estimate_line_items", column_name: "source_key" },
+    ];
+    queryRawUnsafe.mockResolvedValueOnce([]);
+    queryRawUnsafe.mockResolvedValueOnce([{ "?column?": 1 }]);
+    queryRawUnsafe.mockResolvedValueOnce(present);
+
+    const payload = await checkReadiness(new Date("2026-08-12T22:00:00.000Z"));
+
+    expect(payload.status).toBe("not_ready");
+    expect(payload.checks.database.status).toBe("ok");
+    expect(payload.checks.schema).toEqual({
+      status: "error",
+      checkedColumns: 34,
+      missingColumns: [
+        "proposals.final_price",
+        "proposals.idempotency_key",
+        "proposals.idempotency_hash",
+        "invoices.create_request_key",
+        "invoices.create_request_hash",
+      ],
+    });
+  });
+
+  it("fails closed when the contract signature twin column is missing", async () => {
+    // Only contracts.signature_ip_reported is absent: the S072 addition
+    // that the original 13 overlooked must hold the gate on its own.
+    const present: Array<{ table_name: string; column_name: string }> = [
+      { table_name: "estimates", column_name: "tax_pct" },
+      { table_name: "estimates", column_name: "tax_amount" },
+      { table_name: "invoices", column_name: "subtotal" },
+      { table_name: "invoices", column_name: "tax_pct" },
+      { table_name: "invoices", column_name: "tax_amount" },
+      { table_name: "contracts", column_name: "contract_amount" },
+      { table_name: "contracts", column_name: "snapshot_json" },
+      { table_name: "contracts", column_name: "signature_user_agent_reported" },
+      { table_name: "job_expenses", column_name: "payment_responsibility" },
+      { table_name: "job_expenses", column_name: "receipt_storage_path" },
+      { table_name: "job_expenses", column_name: "idempotency_key" },
+      { table_name: "job_expenses", column_name: "voided_at" },
+      { table_name: "job_expense_events", column_name: "expense_id" },
+      { table_name: "proposals", column_name: "final_price" },
+      { table_name: "proposals", column_name: "idempotency_key" },
+      { table_name: "proposals", column_name: "idempotency_hash" },
+      { table_name: "invoices", column_name: "create_request_key" },
+      { table_name: "invoices", column_name: "create_request_hash" },
+      { table_name: "invoices", column_name: "viewed_at" },
+      { table_name: "proposals", column_name: "signer_name" },
+      { table_name: "proposals", column_name: "signer_email" },
+      { table_name: "proposals", column_name: "signature_data_url" },
+      { table_name: "proposals", column_name: "signed_at" },
+      { table_name: "proposals", column_name: "declined_reason" },
+      { table_name: "proposals", column_name: "signature_ip_reported" },
+      { table_name: "proposals", column_name: "signature_user_agent_reported" },
+      { table_name: "jobs", column_name: "source_proposal_id" },
+      { table_name: "jobs", column_name: "accepted_baseline_json" },
+      { table_name: "customers", column_name: "deleted_at" },
+      { table_name: "estimates", column_name: "exclusions_reviewed_at" },
+      { table_name: "estimates", column_name: "price_sources_reviewed_at" },
+      { table_name: "estimate_line_items", column_name: "taxable" },
+      { table_name: "estimate_line_items", column_name: "source_key" },
+    ];
+    queryRawUnsafe.mockResolvedValueOnce([]);
+    queryRawUnsafe.mockResolvedValueOnce([{ "?column?": 1 }]);
+    queryRawUnsafe.mockResolvedValueOnce(present);
+
+    const payload = await checkReadiness(new Date("2026-08-12T22:00:00.000Z"));
+
+    expect(payload.status).toBe("not_ready");
+    expect(payload.checks.schema).toEqual({
+      status: "error",
+      checkedColumns: 34,
+      missingColumns: ["contracts.signature_ip_reported"],
+    });
   });
 });
