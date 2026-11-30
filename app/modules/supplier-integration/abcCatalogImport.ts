@@ -465,6 +465,14 @@ export async function runFullCatalogImport(
   }
 
   let run: RunState | null = null;
+  // Failure context for the catch below: the phase and page in flight
+  // when the run aborts. A failed run used to leave only the bare
+  // `catalog_import_failed` code in the step log (run 46478347416 died in
+  // the hierarchy pre-pass with no diagnosable cause); the catch appends
+  // this context — counts only, never item content — to the stored error
+  // and the rethrown error so the CLI can print it.
+  let failurePhase = "startup";
+  let failurePage: number | null = null;
   const finishRun = async (
     status: AbcCatalogImportStatus,
     error: string | null,
@@ -645,9 +653,17 @@ export async function runFullCatalogImport(
     log(`[abc-catalog-import] run ${run.id} headroom ok: ${(usedBytes / 1048576).toFixed(1)} MB used, ${(freeBytes / 1048576).toFixed(1)} MB free`);
 
     // Hierarchy seed (idempotent upsert; re-run in full on resume).
-    await seedHierarchy(db, catalog, report, { now, log });
+    failurePhase = "hierarchy seed";
+    await seedHierarchy(db, catalog, report, {
+      now,
+      log,
+      onPage: (page) => {
+        failurePage = page;
+      },
+    });
 
     // Item pages from the checkpoint.
+    failurePhase = "item pages";
     const startPage = report.checkpointPage + 1;
     let pageNumber = startPage;
     for (;;) {
@@ -659,6 +675,7 @@ export async function runFullCatalogImport(
         );
         return report;
       }
+      failurePage = pageNumber;
       const page = await catalog.listRaw({
         pageNumber,
         itemsPerPage: ABC_CATALOG_IMPORT_ITEMS_PER_PAGE,
@@ -847,24 +864,34 @@ export async function runFullCatalogImport(
   } catch (error) {
     const code = error instanceof AbcCatalogImportError ? error.code : "catalog_import_failed";
     const message = error instanceof Error ? error.message : code;
+    // Keep the generic code intact for workflow reconciliation, but never
+    // drop the underlying cause: append the failing phase/page and the
+    // checkpoint to the stored error and the rethrown error. The message
+    // is sanitized first (no tokens, credentials, or payload content) and
+    // the context carries counts only.
+    const detail = message.startsWith(code) ? message : `${code}: ${sanitizeErrorMessage(message)}`;
+    const contextParts = [`phase: ${failurePhase}`];
+    if (failurePage !== null) contextParts.push(`page ${failurePage}`);
+    contextParts.push(`checkpoint ${report.checkpointPage}`);
+    contextParts.push(`hierarchy paths seen ${report.hierarchyPathsSeen}`);
+    const failureDetail = `${detail} (${contextParts.join("; ")})`;
     // A drift/partial finish already persisted its own status; anything
     // else fails the run with the checkpoint preserved.
     if (run && report.status === "succeeded") {
       try {
-        await finishRun("failed", message.startsWith(code) ? message : `${code}: ${sanitizeErrorMessage(message)}`);
+        await finishRun("failed", failureDetail);
       } catch {
         // The run row itself could not be updated; the thrown error still
         // carries the code and the checkpoint on disk is untouched.
       }
       report.status = "failed";
-      report.error = message.startsWith(code) ? message : `${code}: ${sanitizeErrorMessage(message)}`;
+      report.error = failureDetail;
     }
-    if (error instanceof AbcCatalogImportError) throw error;
-    throw new AbcCatalogImportError(code, report.error ?? code);
+    throw new AbcCatalogImportError(code, report.error ?? failureDetail);
   }
 }
 
-function sanitizeErrorMessage(message: string): string {
+export function sanitizeErrorMessage(message: string): string {
   // Run-report errors carry codes and counts only — never provider payload
   // content, tokens, or connection strings.
   return message
@@ -954,13 +981,14 @@ async function seedHierarchy(
   db: PrismaClient,
   catalog: AbcCatalogImportCatalog,
   report: AbcCatalogImportReport,
-  deps: { now: () => Date; log: (line: string) => void },
+  deps: { now: () => Date; log: (line: string) => void; onPage?: (pageNumber: number) => void },
 ): Promise<void> {
   let pageNumber = 1;
   let providerTotalItems: number | null = null;
   let providerTotalPages: number | null = null;
   for (;;) {
     if (providerTotalPages !== null && pageNumber > providerTotalPages) break;
+    deps.onPage?.(pageNumber);
     const page = await catalog.listHierarchyRaw(pageNumber, ABC_CATALOG_IMPORT_HIERARCHY_PER_PAGE);
     const pagination = page.pagination;
     if (providerTotalItems === null) {

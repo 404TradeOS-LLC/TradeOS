@@ -12,7 +12,7 @@ import {
   type AbcCatalogImportCatalog,
   type AbcCatalogImportReport,
 } from "../modules/supplier-integration/abcCatalogImport";
-import { classifyImportError, parseArgs, sanitizeReportForStdout } from "../scripts/run-abc-catalog-import";
+import { classifyImportError, formatImportFailure, parseArgs, sanitizeReportForStdout } from "../scripts/run-abc-catalog-import";
 
 // Unit tests for the Phase 2 importer (issue #735). The database is an
 // in-memory fake implementing exactly the Prisma calls the service makes;
@@ -806,6 +806,54 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     expect(fake.items.size).toBe(2);
   });
 
+  it("preserves the underlying cause and failure context when the hierarchy seed fails", async () => {
+    const fake = createFakeDb();
+    // Two hierarchy pages; the second fetch throws a plain provider error,
+    // like run 46478347416 failing in the hierarchy pre-pass: the run must
+    // fail with the generic code but keep the diagnosable cause.
+    const catalog = fakeCatalog(
+      [{ items: [rawItem("ABC-F01")], totalItems: 1, totalPages: 1 }],
+      [{ entries: [hierarchyEntry()], totalItems: 2, totalPages: 2 }],
+    );
+    let thrown: unknown;
+    try {
+      await runImport(fake, catalog);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({ code: "catalog_import_failed" });
+    expect((thrown as Error).message).toContain("unexpected hierarchy page 2");
+    expect((thrown as Error).message).toContain("(phase: hierarchy seed; page 2; checkpoint 0; hierarchy paths seen 1)");
+    const failedRuns = [...fake.runs.values()].filter((row) => row.status === "failed");
+    expect(failedRuns).toHaveLength(1);
+    expect(failedRuns[0].error).toContain("unexpected hierarchy page 2");
+    expect(failedRuns[0].error).toContain("phase: hierarchy seed; page 2");
+  });
+
+  it("records the failing item page and underlying cause when a page transaction fails", async () => {
+    const fake = createFakeDb();
+    const pages = [
+      { items: [rawItem("ABC-G01")], totalItems: 2, totalPages: 2 },
+      { items: [rawItem("ABC-G02")], totalItems: 2, totalPages: 2 },
+    ];
+    const first = await runImport(fake, fakeCatalog(pages), { maxPages: 1 });
+    expect(first.status).toBe("partial");
+    fake.failUpsertOnce.current = true;
+    let thrown: unknown;
+    try {
+      await runImport(fake, fakeCatalog(pages), { resumeRunId: first.runId ?? "" });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({ code: "catalog_import_failed" });
+    expect((thrown as Error).message).toContain("database connection lost");
+    expect((thrown as Error).message).toContain("(phase: item pages; page 2; checkpoint 1; hierarchy paths seen 1)");
+    const run = fake.runs.get(first.runId ?? "");
+    expect(run?.status).toBe("failed");
+    expect(run?.error).toContain("database connection lost");
+    expect(run?.error).toContain("phase: item pages; page 2");
+  });
+
   it("skips malformed hierarchy entries and still succeeds", async () => {
     const fake = createFakeDb();
     const catalog = fakeCatalog(
@@ -884,6 +932,33 @@ describe("abc catalog import CLI (issue #735, Phase 2)", () => {
     expect(classifyImportError(new Error("ABC catalog provider denied request: HTTP 403"))).toBe("provider_denied");
     expect(classifyImportError(new Error("Duplicate ABC item number in provider page"))).toBe("provider_duplicate_item");
     expect(classifyImportError(new Error("something else entirely"))).toBe("import_or_provider_failure");
+  });
+
+  it("formats the failure line with the code and the underlying cause", () => {
+    expect(
+      formatImportFailure(
+        new AbcCatalogImportError(
+          "catalog_import_failed",
+          "catalog_import_failed: database connection lost (phase: item pages; page 2; checkpoint 1; hierarchy paths seen 1)",
+        ),
+      ),
+    ).toBe(
+      "ABC shared-catalog import failed: catalog_import_failed: database connection lost (phase: item pages; page 2; checkpoint 1; hierarchy paths seen 1)",
+    );
+    expect(formatImportFailure(new Error("ABC catalog provider denied request: HTTP 403"))).toBe(
+      "ABC shared-catalog import failed: provider_denied: ABC catalog provider denied request: HTTP 403",
+    );
+    expect(formatImportFailure(new AbcCatalogImportError("catalog_import_headroom_unconfigured"))).toBe(
+      "ABC shared-catalog import failed: catalog_import_headroom_unconfigured",
+    );
+    // Raw transport errors are sanitized: no tokens or credentials leak.
+    const leaked = formatImportFailure(
+      new Error("fetch failed: https://user:s3cret@example.com/catalog Bearer abc123token"),
+    );
+    expect(leaked).toContain("Bearer ***");
+    expect(leaked).toContain("://***@");
+    expect(leaked).not.toContain("s3cret");
+    expect(leaked).not.toContain("abc123token");
   });
 
   it("sanitizes failed item numbers out of the stdout report copy", () => {
