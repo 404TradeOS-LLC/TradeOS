@@ -20,8 +20,10 @@ import {
   ApplyStructuredEstimateInput,
   CostDataProvenanceStatus,
   GenerateStructuredEstimateInput,
+  GetSavedScopeInterpretationInput,
   ParsedContractorScope,
   ParsedScopeQuantity,
+  SavedScopeInterpretation,
   StructuredEstimateDraft,
   StructuredEstimateDraftLineItem,
   extractProvenanceDetail,
@@ -187,6 +189,53 @@ export class StructuredAIEstimatorService {
     });
 
     return draft;
+  }
+
+  /**
+   * Re-derive the saved scope's interpretation on read (ATHENA UNDERSTOOD,
+   * Option A, 2026-11-30). Runs the exact derivation `generateDraft`
+   * uses — deterministic Knowledge Runtime match, then the local scope
+   * parser, then the saved-scope clarification — but against the scope
+   * already stored on the project, and without generating line items,
+   * writing a generation record, or calling any LLM. A project with no
+   * saved scope returns nulls instead of an error, so a read-only caller
+   * can render "nothing interpreted yet" rather than fail the page.
+   */
+  async getSavedScopeInterpretation(input: GetSavedScopeInterpretationInput): Promise<SavedScopeInterpretation> {
+    const estimate = await prisma.estimate.findFirst({
+      where: { id: input.estimateId, orgId: input.orgId },
+      include: { project: true },
+    });
+    if (!estimate) throw new ApiError(404, `Estimate ${input.estimateId} not found`);
+
+    const scopeOfWork = estimate.project.simpleScope?.trim() ?? "";
+    if (!scopeOfWork) {
+      return {
+        estimateId: estimate.id,
+        scopeOfWork: "",
+        parsedScope: null,
+        clarification: null,
+        detectedTrade: null,
+        confidenceScore: 0,
+      };
+    }
+
+    let knowledgeMatch: ReturnType<KnowledgeRuntimeService["matchScope"]>;
+    try {
+      knowledgeMatch = this.knowledgeRuntime.matchScope(scopeOfWork, DEFAULT_DRAFT_LIMIT);
+    } catch {
+      throw new ApiError(503, "Knowledge Runtime is unavailable for AI estimator interpretation");
+    }
+    const parsedScope = parseContractorScope(scopeOfWork, knowledgeMatch.detectedTrade, knowledgeMatch.missingInformation);
+    const clarification = await resolveScopeClarification(estimate.id, input.orgId, scopeOfWork);
+    return {
+      estimateId: estimate.id,
+      scopeOfWork,
+      parsedScope,
+      clarification,
+      detectedTrade: knowledgeMatch.detectedTrade,
+      confidenceScore: knowledgeMatch.confidenceScore,
+    };
   }
 
   async applyReviewedDraft(input: ApplyStructuredEstimateInput): Promise<{

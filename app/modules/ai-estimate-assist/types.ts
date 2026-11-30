@@ -237,6 +237,30 @@ export interface GenerateStructuredEstimateInput {
   limit?: number;
 }
 
+export interface GetSavedScopeInterpretationInput {
+  estimateId: string;
+  orgId: string;
+}
+
+/**
+ * The saved scope re-interpreted on read (ATHENA UNDERSTOOD, Option A,
+ * 2026-11-30): the deterministic parse + clarification for the scope
+ * already stored on the project. Nothing here is persisted — the caller
+ * re-derives it from the saved scope on every read, so the "Athena
+ * understood" summary can never drift from what the backend can
+ * reproduce. `parsedScope` is null only when the project has no saved
+ * scope yet; `clarification` is null when the saved scope raises no
+ * applicable question.
+ */
+export interface SavedScopeInterpretation {
+  estimateId: string;
+  scopeOfWork: string;
+  parsedScope: ParsedContractorScope | null;
+  clarification: EstimateScopeClarification | null;
+  detectedTrade: string | null;
+  confidenceScore: number;
+}
+
 export interface ReviewedStructuredEstimateLineItemInput {
   draftLineItemId: string;
   status: AIEstimateSuggestionStatus;
