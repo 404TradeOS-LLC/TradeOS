@@ -564,6 +564,26 @@ export async function runFullCatalogImport(
       report.itemsUpdated = keepBaseline ? existing.itemsUpdated : 0;
       report.itemsDeactivated = keepBaseline ? existing.itemsDeactivated : 0;
       report.itemsFailed = keepBaseline ? existing.itemsFailed : 0;
+      // A run interrupted after the final page committed but before the
+      // success update leaves checkpoint == totalPages with the drift
+      // unrecorded (no run-row column carries it) and the page loop never
+      // re-runs to recover it. Reconstruct it from the restored counts:
+      // every committed page passed the short-page check, so a shortfall
+      // here can only be the documented drift.
+      if (
+        keepBaseline &&
+        existing.providerTotalPages !== null &&
+        existing.providerTotalItems !== null &&
+        committedPages >= existing.providerTotalPages
+      ) {
+        const restoredShortfall = existing.providerTotalItems - existing.itemsSeen;
+        if (
+          restoredShortfall > 0 &&
+          restoredShortfall <= ABC_CATALOG_DOCUMENTED_PROVIDER_DRIFT_ITEMS
+        ) {
+          report.providerDriftItems = restoredShortfall;
+        }
+      }
     } else {
       // Guard + create in one locked transaction: without the lock, two
       // concurrent invocations can both read "no running run" and both

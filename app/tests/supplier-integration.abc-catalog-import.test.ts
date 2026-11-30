@@ -617,6 +617,38 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     expect(fake.items.size).toBe(0);
   });
 
+  it("restores the tolerated drift when resuming a run interrupted after the final page committed", async () => {
+    const fake = createFakeDb();
+    const page1 = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-X${String(i).padStart(4, "0")}`));
+    const page2 = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-Y${String(i).padStart(4, "0")}`));
+    const finalPage = [rawItem("ABC-Z01"), rawItem("ABC-Z02")];
+    const catalog = fakeCatalog([
+      { items: page1, totalItems: 2005, totalPages: 3 },
+      { items: page2, totalItems: 2005, totalPages: 3 },
+      { items: finalPage, totalItems: 2005, totalPages: 3 },
+    ]);
+    // Bounded write commits pages 1-2, then stops with a checkpoint.
+    const bounded = await runImport(fake, catalog, { maxPages: 2 });
+    expect(bounded.status).toBe("partial");
+    expect(bounded.checkpointPage).toBe(2);
+    // Simulate the interruption: the final page committed (checkpoint 3,
+    // 2002 seen) but the success update never ran, so the run is still
+    // resumable and the drift was never recorded on the report.
+    const live = fake.runs.get(bounded.runId ?? "");
+    expect(live).toBeDefined();
+    if (live) {
+      live.checkpointPage = 3;
+      live.pagesProcessed = 3;
+      live.itemsSeen = 2002;
+      live.itemsAdded = 2002;
+    }
+    const resumed = await runImport(fake, catalog, { resumeRunId: bounded.runId ?? "" });
+    expect(resumed.status).toBe("succeeded");
+    expect(resumed.itemsSeen).toBe(2002);
+    expect(resumed.providerDriftItems).toBe(3);
+    expect(resumed.checkpointPage).toBe(3);
+  });
+
   it("dry-run tolerates a final page short by the documented drift", async () => {
     const fake = createFakeDb();
     const page1 = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-X${String(i).padStart(4, "0")}`));

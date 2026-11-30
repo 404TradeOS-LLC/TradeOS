@@ -38,7 +38,10 @@ provider reports 258,494, so the final page may be short by up to 3 items.
 A final-page shortfall within that documented drift is tolerated and
 recorded on the run report as `providerDriftItems` (and in the run row's
 finish note); anything larger, or any shortfall on a non-final page,
-still ends the run `partial`. A run that failed before any page
+still ends the run `partial`. If a run is interrupted after the final page
+committed but before the success update, resuming reconstructs the
+tolerated drift from the restored counts (checkpoint already equals total
+pages), so the resumed report still carries it. A run that failed before any page
 committed (checkpoint 0) restarts from page 1 under the same run id and
 revalidates the provider totals instead of restoring the failed
 attempt's totals. The stdout report carries counts only: failing item
