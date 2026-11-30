@@ -113,7 +113,8 @@ test("S072 pre-deploy mode allows pending but still fails untracked, unfinished,
 });
 
 test("S072 ledger diagnostics carry migration names and counts only — never the connection URL or password", () => {
-  const secretUrl = "postgresql://postgres:SUPER_SECRET_PASSWORD@db.example.invalid:5432/postgres?schema=public";
+  const secretUrl =
+    "postgresql://postgres:SUPER_SECRET_PASSWORD@db.aaaaaaaaaaaaaaaaaaaa.supabase.co:5432/postgres?schema=public";
   const result = compareMigrationLedger({
     manifestMigrations: manifest,
     ledgerRows: [applied("20260101000000_alpha")],
@@ -125,9 +126,9 @@ test("S072 ledger diagnostics carry migration names and counts only — never th
   assert.ok(!output.includes(secretUrl));
 
   // Only the Prisma `schema` query key is stripped before execution;
-  // `sslmode` is forced to `require` and PGSSLMODE=require is set, so the
-  // admin read never downgrades to libpq's `prefer` default. A psql
-  // failure never echoes the URL.
+  // on a Supabase-managed host `sslmode` is forced to `require` and
+  // PGSSLMODE=require is set, so the admin read never downgrades to
+  // libpq's `prefer` default. A psql failure never echoes the URL.
   let seenArgs = null;
   const fakeRun = (...args) => {
     seenArgs = args;
@@ -141,7 +142,7 @@ test("S072 ledger diagnostics carry migration names and counts only — never th
   // forced, not that psql receives no credential at all.
   assert.equal(
     seenArgs[1][0],
-    "postgresql://postgres:SUPER_SECRET_PASSWORD@db.example.invalid:5432/postgres?sslmode=require",
+    "postgresql://postgres:SUPER_SECRET_PASSWORD@db.aaaaaaaaaaaaaaaaaaaa.supabase.co:5432/postgres?sslmode=require",
   );
   assert.ok(!seenArgs[1][0].includes("schema=public"));
   assert.equal(seenArgs[2].env.PGSSLMODE, "require");
@@ -156,7 +157,7 @@ test("S072 ledger diagnostics carry migration names and counts only — never th
   );
 });
 
-test("S072 ledger read forces TLS and treats a missing ledger as no applied migrations", () => {
+test("S072 ledger read forces TLS on Supabase hosts and treats a missing ledger as no applied migrations", () => {
   const capture = (result) => {
     let seen = null;
     const run = (...args) => {
@@ -166,23 +167,36 @@ test("S072 ledger read forces TLS and treats a missing ledger as no applied migr
     return { run, seen: () => seen };
   };
 
-  // No query string at all: sslmode=require is added.
-  const noQuery = capture({ status: 0, stdout: "", stderr: "" });
-  assert.deepEqual(
-    readLedgerRows({ adminUrl: "postgresql://postgres:pw@db.example.invalid:5432/postgres", run: noQuery.run }),
-    [],
-  );
-  assert.ok(noQuery.seen()[1][0].endsWith("/postgres?sslmode=require"));
+  const supabaseUrl = "postgresql://postgres:pw@db.aaaaaaaaaaaaaaaaaaaa.supabase.co:5432/postgres";
 
-  // sslmode=prefer is upgraded, never passed through.
+  // No query string at all on a Supabase host: sslmode=require is added.
+  const noQuery = capture({ status: 0, stdout: "", stderr: "" });
+  assert.deepEqual(readLedgerRows({ adminUrl: supabaseUrl, run: noQuery.run }), []);
+  assert.ok(noQuery.seen()[1][0].endsWith("/postgres?sslmode=require"));
+  assert.equal(noQuery.seen()[2].env.PGSSLMODE, "require");
+
+  // sslmode=prefer is upgraded, never passed through, on a Supabase host.
   const prefer = capture({ status: 0, stdout: "", stderr: "" });
-  readLedgerRows({
-    adminUrl: "postgresql://postgres:pw@db.example.invalid:5432/postgres?sslmode=prefer&schema=public",
-    run: prefer.run,
-  });
+  readLedgerRows({ adminUrl: `${supabaseUrl}?sslmode=prefer&schema=public`, run: prefer.run });
   assert.ok(prefer.seen()[1][0].includes("sslmode=require"));
   assert.ok(!prefer.seen()[1][0].includes("sslmode=prefer"));
   assert.ok(!prefer.seen()[1][0].includes("schema=public"));
+
+  // A disposable/local target without SSL is left alone: no sslmode is
+  // forced and PGSSLMODE is not set, so the rehearsal database
+  // (postgres:16-alpine, SSL off) stays reachable. Forcing `require`
+  // there broke CI while passing locally only because the local
+  // install had SSL on.
+  const local = capture({ status: 0, stdout: "", stderr: "" });
+  assert.deepEqual(
+    readLedgerRows({
+      adminUrl: "postgresql://postgres:pw@127.0.0.1:55432/tradeos_test?schema=public",
+      run: local.run,
+    }),
+    [],
+  );
+  assert.equal(local.seen()[1][0], "postgresql://postgres:pw@127.0.0.1:55432/tradeos_test");
+  assert.equal(local.seen()[2].env, undefined);
 
   // A target with no ledger relation has no applied migrations: the
   // deploy step creates the ledger. Strict mode still fails closed
@@ -204,7 +218,7 @@ test("S072 ledger read forces TLS and treats a missing ledger as no applied migr
   assert.deepEqual(preDeployEmpty.pending, manifest);
 
   // Any other psql failure still throws, without echoing the URL.
-  const secretUrl = "postgresql://postgres:SUPER_SECRET_PASSWORD@db.example.invalid:5432/postgres";
+  const secretUrl = "postgresql://postgres:SUPER_SECRET_PASSWORD@db.aaaaaaaaaaaaaaaaaaaa.supabase.co:5432/postgres";
   assert.throws(
     () =>
       readLedgerRows({

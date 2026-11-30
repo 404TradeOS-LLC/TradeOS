@@ -115,12 +115,18 @@ const LEDGER_QUERY = [
 // never printed, logged, or included in an error: failures report counts
 // and migration names only.
 //
-// TLS is preserved, never downgraded: only the Prisma-specific `schema`
-// query key is removed (libpq rejects `?schema=`); every other parameter
-// passes through, `sslmode` is forced to `require`, and the psql
-// environment sets `PGSSLMODE=require` as well. Dropping the whole query
-// string would silently fall back to libpq's `prefer` default and could
-// send the admin password over an unencrypted connection.
+// TLS is preserved, never downgraded on managed targets: only the
+// Prisma-specific `schema` query key is removed (libpq rejects
+// `?schema=`); every other parameter passes through. Dropping the whole
+// query string would silently fall back to libpq's `prefer` default and
+// could send the admin password over an unencrypted connection, so on
+// Supabase-managed hosts (direct `db.<ref>.supabase.co` or the pooler,
+// where SSL is always available) `sslmode` is forced to `require` on
+// the URL and `PGSSLMODE=require` is set in the psql environment.
+// Disposable/local targets (loopback, Docker) may not offer SSL at all,
+// so no TLS mode is forced there — forcing `require` broke the
+// disposable-PostgreSQL rehearsal in CI (postgres:16-alpine, SSL off)
+// while passing locally only because the local install had SSL on.
 //
 // A target with no `public._prisma_migrations` relation has no applied
 // migrations: the deploy step creates the ledger when it applies the
@@ -134,10 +140,17 @@ export function readLedgerRows({ adminUrl, psql = "psql", run = spawnSync } = {}
     throw new Error("DATABASE_ADMIN_URL is unavailable.");
   }
   let psqlUrl;
+  let requireTls = false;
   try {
     const url = new URL(adminUrl);
     url.searchParams.delete("schema");
-    url.searchParams.set("sslmode", "require");
+    // Supabase-managed hosts always offer SSL; force TLS there. Other
+    // hosts (disposable/local targets) keep the URL's own sslmode, if
+    // any — forcing `require` would refuse connections to databases
+    // without SSL (see the header comment).
+    requireTls =
+      /(^|\.)supabase\.co$/.test(url.hostname) || /(^|\.)pooler\.supabase\.com$/.test(url.hostname);
+    if (requireTls) url.searchParams.set("sslmode", "require");
     psqlUrl = url.toString();
   } catch {
     throw new Error("DATABASE_ADMIN_URL is not a valid PostgreSQL URL.");
@@ -146,7 +159,7 @@ export function readLedgerRows({ adminUrl, psql = "psql", run = spawnSync } = {}
     encoding: "utf8",
     timeout: 120_000,
     maxBuffer: 4 * 1024 * 1024,
-    env: { ...process.env, PGSSLMODE: "require" },
+    ...(requireTls ? { env: { ...process.env, PGSSLMODE: "require" } } : {}),
   });
   if (result.error) throw new Error(`Ledger read failed: ${result.error.message}`);
   if (result.status !== 0) {

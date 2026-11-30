@@ -303,9 +303,14 @@ here.
 - **TLS preserved on the admin read (Major):** `readLedgerRows` stripped
   the whole query string from `DATABASE_ADMIN_URL`, which would have
   dropped `sslmode` and let the production-path read fall back to libpq's
-  `prefer` default. It now removes only the Prisma `schema` key, forces
-  `sslmode=require` on the URL, and sets `PGSSLMODE=require` in the psql
-  environment (the `staging-expenses-migration.mjs` pattern).
+  `prefer` default. It now removes only the Prisma `schema` key and
+  forces `sslmode=require` on the URL plus `PGSSLMODE=require` in the
+  psql environment — but only on Supabase-managed hosts, where SSL is
+  always available. Forcing `require` unconditionally broke the
+  disposable-PostgreSQL rehearsal in CI (postgres:16-alpine, SSL off:
+  all 4 `ledgerCli` tests failed on connection) while passing locally
+  only because the local install had SSL on; disposable/local targets
+  keep the URL's own `sslmode`, if any, and no `PGSSLMODE` override.
 - **Absent ledger decided (Minor):** a target with no
   `public._prisma_migrations` relation is treated as zero applied
   migrations — the deploy step creates the ledger, so a first deployment
