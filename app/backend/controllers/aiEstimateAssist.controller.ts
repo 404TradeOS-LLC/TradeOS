@@ -72,6 +72,17 @@ export const aiEstimateAssistController = {
     );
   },
 
+  async getScopeInterpretation(req: Request, res: Response) {
+    requirePermissions(req, ["billing.read"]);
+    const estimateId = z.guid().parse(req.params.id);
+    res.json({
+      interpretation: await structuredEstimator.getSavedScopeInterpretation({
+        estimateId,
+        orgId: requireOrgId(req),
+      }),
+    });
+  },
+
   async draftStructuredEstimate(req: Request, res: Response) {
     const auth = requirePermissions(req, ["billing.write"]);
     const schema = z.object({

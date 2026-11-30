@@ -8,6 +8,7 @@ import { resolveDataCacheOrgId, type DataCacheNamespace } from "@/lib/data-cache
 import { isVerifiedOrgMember } from "@/lib/verified-org-access";
 import { customerPortalApiFetch } from "@/lib/customer-portal-session";
 import { getApiErrorPayload, readApiResponseBody } from "@/lib/api-response";
+import type { SavedScopeInterpretation } from "@/lib/estimate-scope-interpretation";
 import {
   contractStatuses,
   estimateStatuses,
@@ -898,6 +899,19 @@ export function getStructuredAIEstimateDraft(token: string, estimateId: string, 
     method: "POST",
     body: JSON.stringify({ scopeOfWork }),
   });
+}
+
+// ATHENA UNDERSTOOD (Option A, 2026-11-30): read-only re-derivation of
+// the saved scope's interpretation. No draft is generated, nothing is
+// persisted, and no LLM is called — the backend replays the deterministic
+// parse over the stored scope. Returns nulls (not an error) when the
+// project has no saved scope yet.
+export async function getSavedScopeInterpretation(token: string, estimateId: string) {
+  const { interpretation } = await apiFetch<{ interpretation: SavedScopeInterpretation }>(
+    `/api/v1/estimates/${estimateId}/ai-estimator/interpretation`,
+    { token },
+  );
+  return interpretation;
 }
 
 export function getAIEstimateSuggestions(token: string, estimateId: string, scopeOfWork: string) {

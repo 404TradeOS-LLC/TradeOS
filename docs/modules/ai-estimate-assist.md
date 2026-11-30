@@ -44,6 +44,10 @@ The estimate builder is the editing surface for the one footing question. The AP
 
 Structured review picks up the saved clarification when its input matches the saved project scope. The note appears under Athena understood and contributes a footing-review warning. It is kept out of the quantity parser. A site-check assumption and a detailed field note both require human verification before a contractor includes footing replacement. Item generation and application use the existing review controls.
 
+## Saved-scope interpretation on read (ATHENA UNDERSTOOD, Option A — 2026-11-30)
+
+The assist page used to show the "Athena understood" summary only after a fresh draft generation in the same session, because the parsed scope was never persisted anywhere — only the footing clarification is stored. `GET /api/v1/estimates/:id/ai-estimator/interpretation` (requires `billing.read`) closes that gap by re-deriving `{ parsedScope, clarification }` deterministically from the saved project scope on every read: the same Knowledge Runtime match and local scope parser `POST /ai-estimator/draft` uses, but with no line items, no generation record, no activity entry, and no LLM call. The assist page fetches it server-side on load (a failed read leaves the page manual-only) and seeds the "Interpreted scope" and "Athena understood" sections until a fresh draft replaces it. `parsedScope` is null only when the project has no saved scope yet; `clarification` is null when the saved scope raises no applicable question. A fresh draft always takes precedence, and work categories still come only from a generated draft — the interpretation carries no line items and never feeds suggestions or apply.
+
 ## Source code locations
 
 - `app/modules/ai-estimate-assist/*`
@@ -59,6 +63,7 @@ Structured review picks up the saved clarification when its input matches the sa
 ## Routes
 
 - estimate-assist routes mounted under `/api/v1/estimates/*`
+- `GET /api/v1/estimates/:id/ai-estimator/interpretation` — re-derive the saved scope's parsed scope + clarification on read (ATHENA UNDERSTOOD Option A); requires `billing.read`; no draft, no writes, no LLM call
 - `POST /api/v1/estimates/:id/ai-suggestions` — generate advisory suggestions; requires `crm.read`
 - `POST /api/v1/estimates/:id/ai-suggestions/apply` — apply reviewed suggestions; requires `crm.write`
 - `POST /api/v1/estimates/:id/ai-estimator/draft` — structured estimator draft; requires `billing.write`

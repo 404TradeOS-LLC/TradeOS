@@ -44,6 +44,7 @@ import {
 import { ResolveSequence } from "@/components/motion/resolve-sequence";
 import { ScopeClarificationSummary } from "./estimate-scope-clarification";
 import { draftCategories } from "@/lib/motion/adapters";
+import type { SavedScopeInterpretation } from "@/lib/estimate-scope-interpretation";
 
 type SuggestionStatus = "pending" | "accepted" | "rejected";
 
@@ -185,6 +186,7 @@ export function AIEstimateAssist({
   initialKnowledgeTrades,
   initialKnowledgeMatch,
   initialStructuredDraft,
+  initialScopeInterpretation,
   autoRunReview,
 }: {
   projectId: string;
@@ -195,6 +197,12 @@ export function AIEstimateAssist({
   initialKnowledgeTrades: KnowledgeTrade[];
   initialKnowledgeMatch: KnowledgeScopeMatch | null;
   initialStructuredDraft?: StructuredAIEstimateDraft | null;
+  // ATHENA UNDERSTOOD (Option A, 2026-11-30): the saved scope's
+  // interpretation, re-derived server-side on page load. It seeds the
+  // "Interpreted scope" and "Athena understood" sections until a fresh
+  // draft replaces it — it is never treated as a generated draft, and it
+  // carries no line items, so it never feeds suggestions or apply.
+  initialScopeInterpretation?: SavedScopeInterpretation | null;
   // DES-3 slice 3 — auto-run Athena review on landing from onboarding.
   // The assist page sets this only when the landing URL carries
   // ?autoReview=1; every other landing (including the builder's manual
@@ -412,8 +420,11 @@ export function AIEstimateAssist({
   // the prior draft is invalidated and the skeleton shows the scope that
   // was actually submitted. Human acknowledgement (accept/apply) stays in
   // the review flow below; this sequence renders the interpretation only.
+  // Before any draft exists, the saved scope's re-derived interpretation
+  // stands in — same sections, same "Athena understood" box, but no line
+  // items and no suggestion state until a real review runs.
   const interpretationPending = regenerateSuggestions.isPending;
-  const interpretationDraft = interpretationPending ? null : structuredDraft;
+  const interpretationDraft = interpretationPending ? null : (structuredDraft ?? initialScopeInterpretation ?? null);
 
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(320px,0.6fr)]">
@@ -510,12 +521,12 @@ export function AIEstimateAssist({
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            {interpretationPending || structuredDraft ? (
+            {interpretationPending || interpretationDraft ? (
               <div className="space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Interpreted scope</p>
                 <ResolveSequence
                   rawInput={interpretationDraft?.scopeOfWork ?? submittedScope ?? scopeOfWork}
-                  categories={draftCategories(interpretationDraft)}
+                  categories={draftCategories(interpretationPending ? null : structuredDraft)}
                   revealed={interpretationDraft !== null}
                   generationKey={`generation-${generationSequence}`}
                 />

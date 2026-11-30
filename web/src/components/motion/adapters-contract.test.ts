@@ -10,14 +10,21 @@ async function readSource(relative: string): Promise<string> {
   return readFile(join(here, relative), "utf8");
 }
 
-test("adapter 1: Athena interpretation reveals only from a received draft payload", async () => {
+test("adapter 1: Athena interpretation reveals only from a received interpretation payload", async () => {
   const assist = await readSource("../estimate-assist/ai-estimate-assist.tsx");
   assert.match(assist, /import \{ ResolveSequence \} from "@\/components\/motion\/resolve-sequence"/);
   assert.match(assist, /import \{ draftCategories \} from "@\/lib\/motion\/adapters"/);
   // A newer generation in flight invalidates the prior draft.
-  assert.match(assist, /const interpretationDraft = interpretationPending \? null : structuredDraft;/);
+  // ATHENA UNDERSTOOD (Option A, 2026-11-30): before any draft exists,
+  // the saved scope's re-derived interpretation stands in — still a
+  // received server payload, never invented client-side — and a fresh
+  // draft takes precedence over it.
+  assert.match(assist, /const interpretationDraft = interpretationPending \? null : \(structuredDraft \?\? initialScopeInterpretation \?\? null\);/);
   assert.match(assist, /revealed=\{interpretationDraft !== null\}/);
-  assert.match(assist, /categories=\{draftCategories\(interpretationDraft\)\}/);
+  // Work categories come only from a generated draft: the seeded
+  // interpretation carries no line items to categorize.
+  assert.match(assist, /categories=\{draftCategories\(interpretationPending \? null : structuredDraft\)\}/);
+  assert.doesNotMatch(assist, /categories=\{draftCategories\(interpretationDraft\)\}/);
   // The raw input is the payload's own verbatim scope, not edited text.
   assert.match(assist, /rawInput=\{interpretationDraft\?\.scopeOfWork \?\? submittedScope \?\? scopeOfWork\}/);
 });
