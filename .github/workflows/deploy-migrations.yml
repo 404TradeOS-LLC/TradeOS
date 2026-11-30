@@ -84,9 +84,13 @@ jobs:
           # every deploy and could never pass. Applied-untracked,
           # unfinished, and duplicate-applied rows still fail closed: a
           # stuck or unexpected ledger state must be reconciled manually,
-          # not papered over by re-deploying. The strict post-deploy step
-          # below closes the loop. Read-only; no migration is applied,
-          # rolled back, or stamped by this step.
+          # not papered over by re-deploying. A target with no
+          # public._prisma_migrations relation at all is treated as zero
+          # applied migrations (the deploy step creates the ledger), so a
+          # first deployment or recovery onto a fresh target is not blocked
+          # here; connection and permission failures still fail closed.
+          # The strict post-deploy step below closes the loop. Read-only;
+          # no migration is applied, rolled back, or stamped by this step.
           node scripts/compare-migration-ledger.mjs --mode pre-deploy
 
       - name: Deploy migrations and provision application role

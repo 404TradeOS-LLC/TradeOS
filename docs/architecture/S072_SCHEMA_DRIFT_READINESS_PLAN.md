@@ -298,6 +298,23 @@ with a matching manifest reporting `ready`) still owed after merge +
 staging promotion. Merge evidence is recorded by the merge step, not
 here.
 
+### Review repair (CodeRabbit, PR #1186, 2026-11-30)
+
+- **TLS preserved on the admin read (Major):** `readLedgerRows` stripped
+  the whole query string from `DATABASE_ADMIN_URL`, which would have
+  dropped `sslmode` and let the production-path read fall back to libpq's
+  `prefer` default. It now removes only the Prisma `schema` key, forces
+  `sslmode=require` on the URL, and sets `PGSSLMODE=require` in the psql
+  environment (the `staging-expenses-migration.mjs` pattern).
+- **Absent ledger decided (Minor):** a target with no
+  `public._prisma_migrations` relation is treated as zero applied
+  migrations — the deploy step creates the ledger, so a first deployment
+  or recovery onto a fresh target is not blocked at the pre-deploy gate;
+  strict mode still fails closed (every tracked migration pending), and
+  connection/permission failures still throw. The decision is recorded
+  here, in the script header, and in the `deploy-migrations.yml`
+  pre-deploy comment.
+
 ### Count corrections (verified against code, not the plan text)
 
 - The `/ready` schema check covered **13 pairs, not 15**: 2 estimates +

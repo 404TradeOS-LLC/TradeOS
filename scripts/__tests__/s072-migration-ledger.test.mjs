@@ -124,8 +124,10 @@ test("S072 ledger diagnostics carry migration names and counts only — never th
   assert.ok(!output.includes("db.example.invalid"));
   assert.ok(!output.includes(secretUrl));
 
-  // The psql URL is stripped of its query string before execution, and a
-  // psql failure never echoes the URL.
+  // Only the Prisma `schema` query key is stripped before execution;
+  // `sslmode` is forced to `require` and PGSSLMODE=require is set, so the
+  // admin read never downgrades to libpq's `prefer` default. A psql
+  // failure never echoes the URL.
   let seenArgs = null;
   const fakeRun = (...args) => {
     seenArgs = args;
@@ -135,10 +137,14 @@ test("S072 ledger diagnostics carry migration names and counts only — never th
   assert.deepEqual(rows, [{ name: "20260101000000_alpha", finished: true, rolledBack: false }]);
   // psql authenticates from the URL, so the URL it receives still carries
   // the credential (the same as the existing workflow psql steps) — the
-  // guarantee is that the query string is stripped and the URL is never
-  // printed or logged, not that psql receives no credential at all.
-  assert.equal(seenArgs[1][0], "postgresql://postgres:SUPER_SECRET_PASSWORD@db.example.invalid:5432/postgres");
+  // guarantee is that the URL is never printed or logged and TLS is
+  // forced, not that psql receives no credential at all.
+  assert.equal(
+    seenArgs[1][0],
+    "postgresql://postgres:SUPER_SECRET_PASSWORD@db.example.invalid:5432/postgres?sslmode=require",
+  );
   assert.ok(!seenArgs[1][0].includes("schema=public"));
+  assert.equal(seenArgs[2].env.PGSSLMODE, "require");
   assert.throws(
     () => readLedgerRows({ adminUrl: secretUrl, run: () => ({ status: 1, stdout: "", stderr: secretUrl }) }),
     (error) => !error.message.includes("SUPER_SECRET_PASSWORD"),
@@ -147,5 +153,68 @@ test("S072 ledger diagnostics carry migration names and counts only — never th
   assert.throws(
     () => compareMigrationLedger({ manifestMigrations: manifest, ledgerRows: [{ name: "x" }] }),
     /boolean finished\/rolledBack/,
+  );
+});
+
+test("S072 ledger read forces TLS and treats a missing ledger as no applied migrations", () => {
+  const capture = (result) => {
+    let seen = null;
+    const run = (...args) => {
+      seen = args;
+      return result;
+    };
+    return { run, seen: () => seen };
+  };
+
+  // No query string at all: sslmode=require is added.
+  const noQuery = capture({ status: 0, stdout: "", stderr: "" });
+  assert.deepEqual(
+    readLedgerRows({ adminUrl: "postgresql://postgres:pw@db.example.invalid:5432/postgres", run: noQuery.run }),
+    [],
+  );
+  assert.ok(noQuery.seen()[1][0].endsWith("/postgres?sslmode=require"));
+
+  // sslmode=prefer is upgraded, never passed through.
+  const prefer = capture({ status: 0, stdout: "", stderr: "" });
+  readLedgerRows({
+    adminUrl: "postgresql://postgres:pw@db.example.invalid:5432/postgres?sslmode=prefer&schema=public",
+    run: prefer.run,
+  });
+  assert.ok(prefer.seen()[1][0].includes("sslmode=require"));
+  assert.ok(!prefer.seen()[1][0].includes("sslmode=prefer"));
+  assert.ok(!prefer.seen()[1][0].includes("schema=public"));
+
+  // A target with no ledger relation has no applied migrations: the
+  // deploy step creates the ledger. Strict mode still fails closed
+  // (every tracked migration pending); pre-deploy mode proceeds.
+  const missing = capture({
+    status: 1,
+    stdout: "",
+    stderr: 'psql: error: relation "public._prisma_migrations" does not exist\n',
+  });
+  assert.deepEqual(
+    readLedgerRows({ adminUrl: "postgresql://postgres:pw@db.example.invalid:5432/postgres", run: missing.run }),
+    [],
+  );
+  const strictEmpty = compareMigrationLedger({ manifestMigrations: manifest, ledgerRows: [] });
+  assert.equal(strictEmpty.ok, false);
+  assert.deepEqual(strictEmpty.pending, manifest);
+  const preDeployEmpty = compareMigrationLedger({ manifestMigrations: manifest, ledgerRows: [], mode: "pre-deploy" });
+  assert.equal(preDeployEmpty.ok, true);
+  assert.deepEqual(preDeployEmpty.pending, manifest);
+
+  // Any other psql failure still throws, without echoing the URL.
+  const secretUrl = "postgresql://postgres:SUPER_SECRET_PASSWORD@db.example.invalid:5432/postgres";
+  assert.throws(
+    () =>
+      readLedgerRows({
+        adminUrl: secretUrl,
+        run: () => ({ status: 1, stdout: "", stderr: "FATAL:  password authentication failed\n" }),
+      }),
+    (error) => error.message.includes("Ledger read failed") && !error.message.includes("SUPER_SECRET_PASSWORD"),
+  );
+  assert.throws(
+    () => readLedgerRows({ adminUrl: "not a url", run: capture({ status: 0, stdout: "", stderr: "" }).run }),
+    /not a valid PostgreSQL URL/,
   );
 });

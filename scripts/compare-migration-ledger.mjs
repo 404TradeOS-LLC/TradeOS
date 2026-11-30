@@ -114,18 +114,46 @@ const LEDGER_QUERY = [
 // Reads the ledger through psql on the privileged admin URL. The URL is
 // never printed, logged, or included in an error: failures report counts
 // and migration names only.
+//
+// TLS is preserved, never downgraded: only the Prisma-specific `schema`
+// query key is removed (libpq rejects `?schema=`); every other parameter
+// passes through, `sslmode` is forced to `require`, and the psql
+// environment sets `PGSSLMODE=require` as well. Dropping the whole query
+// string would silently fall back to libpq's `prefer` default and could
+// send the admin password over an unencrypted connection.
+//
+// A target with no `public._prisma_migrations` relation has no applied
+// migrations: the deploy step creates the ledger when it applies the
+// first migration. That case returns an empty ledger — strict mode still
+// fails closed (every tracked migration is pending) and pre-deploy mode
+// proceeds to apply. Any other psql failure (connection, permission)
+// still throws, and psql's stderr is never echoed: it can contain the
+// connection URL.
 export function readLedgerRows({ adminUrl, psql = "psql", run = spawnSync } = {}) {
   if (typeof adminUrl !== "string" || adminUrl.length === 0) {
     throw new Error("DATABASE_ADMIN_URL is unavailable.");
   }
-  const psqlUrl = adminUrl.split("?")[0];
+  let psqlUrl;
+  try {
+    const url = new URL(adminUrl);
+    url.searchParams.delete("schema");
+    url.searchParams.set("sslmode", "require");
+    psqlUrl = url.toString();
+  } catch {
+    throw new Error("DATABASE_ADMIN_URL is not a valid PostgreSQL URL.");
+  }
   const result = run(psql, [psqlUrl, "-X", "-v", "ON_ERROR_STOP=1", "-At", "-F", "\t", "-c", LEDGER_QUERY], {
     encoding: "utf8",
     timeout: 120_000,
     maxBuffer: 4 * 1024 * 1024,
+    env: { ...process.env, PGSSLMODE: "require" },
   });
   if (result.error) throw new Error(`Ledger read failed: ${result.error.message}`);
   if (result.status !== 0) {
+    const stderr = typeof result.stderr === "string" ? result.stderr : "";
+    if (/relation "public\._prisma_migrations" does not exist/.test(stderr)) {
+      return [];
+    }
     throw new Error("Ledger read failed: psql exited non-zero (connection or permission failure; URL not shown).");
   }
   const rows = [];
