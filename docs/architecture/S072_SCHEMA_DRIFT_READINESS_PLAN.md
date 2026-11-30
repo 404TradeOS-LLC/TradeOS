@@ -65,7 +65,9 @@ rolling one back, or widening any database access.
     (`app/backend/health.ts`, `resolveDatabaseProjectRef`).
   - `/ready` already carries a schema check: `checkReadiness` probes
     `information_schema.columns` for a hardcoded
-    `DASHBOARD_SCHEMA_REQUIREMENTS` list (15 `table.column` pairs:
+    `DASHBOARD_SCHEMA_REQUIREMENTS` list (13 `table.column` pairs —
+    corrected 2026-11-30; the readiness record said 15, but the array
+    on `main` contains 13:
     `estimates`/`invoices`/`contracts` tax and amount columns,
     `job_expenses` payment/responsibility/receipt/idempotency/voided
     columns, `job_expense_events.expense_id`). Any missing column
@@ -103,11 +105,11 @@ rolling one back, or widening any database access.
     inventory comparison, so a production deployment whose code
     expects a migration that was never applied is gated only by the
     runtime `/ready` signal. A deployment whose code expects a
-    migration that was never applied is `ready` as long as the 15
+    migration that was never applied is `ready` as long as the 13
     hardcoded columns happen to exist.
   - The schema check is a hardcoded list, not a contract: a migration
     that adds, renames, or drops a column a frontend-critical read
-    needs — and that is not one of the 15 pairs — is invisible to
+    needs — and that is not one of the 13 pairs — is invisible to
     `/ready` until a request fails.
   - The runtime **cannot** read the migration ledger itself, by
     design: `app/tests/rls.integration.ts` proves the runtime app
@@ -164,7 +166,7 @@ The implementation must derive the build set from current code, not memory:
    matrix (`docs/testing/FRONTEND_BACKEND_CONNECTION_MATRIX.json`)
    to derive the frontend-critical contract — the full
    `table.column` set the release-critical reads require. Every
-   addition or removal against the current 15 pairs must be recorded
+   addition or removal against the current 13 pairs must be recorded
    explicitly with the matrix entry or read that justifies it.
 3. Trace the migration ledger paths (`deploy-staging-migrations.yml`,
    `staging-orchestrator.yml`,
@@ -289,9 +291,134 @@ dependencies either; S072 is their dependency, not the reverse.
 
 ## Implementation status
 
-Readiness repair only (governance-only PR #1185, 2026-11-29, base main
-`a7fd847f`): this plan, the backlog S072 readiness contract below,
-the Bible and Command Center readiness records, and the correction of
-the stale backlog "Next Eligible Sprint" tail. No S072 implementation
-ships in this branch. Implementation follows in a separate branch
-after this PR merges.
+Implemented 2026-11-30 in branch `feat/s072-schema-drift-readiness-gate`
+(base main `54f2f7aa`), by the 03:00 sprint runner. S072 moves to
+`IN_REVIEW` on merge; live non-production evidence (staging `/ready`
+with a matching manifest reporting `ready`) still owed after merge +
+staging promotion. Merge evidence is recorded by the merge step, not
+here.
+
+### Review repair (CodeRabbit, PR #1186, 2026-11-30)
+
+- **TLS preserved on the admin read (Major):** `readLedgerRows` stripped
+  the whole query string from `DATABASE_ADMIN_URL`, which would have
+  dropped `sslmode` and let the production-path read fall back to libpq's
+  `prefer` default. It now removes only the Prisma `schema` key and
+  forces `sslmode=require` on the URL plus `PGSSLMODE=require` in the
+  psql environment — but only on Supabase-managed hosts, where SSL is
+  always available. Forcing `require` unconditionally broke the
+  disposable-PostgreSQL rehearsal in CI (postgres:16-alpine, SSL off:
+  all 4 `ledgerCli` tests failed on connection) while passing locally
+  only because the local install had SSL on; disposable/local targets
+  keep the URL's own `sslmode`, if any, and no `PGSSLMODE` override.
+- **Absent ledger decided (Minor):** a target with no
+  `public._prisma_migrations` relation is treated as zero applied
+  migrations — the deploy step creates the ledger, so a first deployment
+  or recovery onto a fresh target is not blocked at the pre-deploy gate;
+  strict mode still fails closed (every tracked migration pending), and
+  connection/permission failures still throw. The decision is recorded
+  here, in the script header, and in the `deploy-migrations.yml`
+  pre-deploy comment.
+
+### Count corrections (verified against code, not the plan text)
+
+- The `/ready` schema check covered **13 pairs, not 15**: 2 estimates +
+  3 invoices + 3 contracts + 4 job_expenses + 1 job_expense_events
+  (`app/backend/health.ts`, counted from the array). The plan, backlog,
+  Bible, and Command Center readiness records all said "15"; corrected
+  here and in `docs/architecture/S072_FRONTEND_CRITICAL_CONTRACT.md`.
+- The migration inventory is **92 tracked folders, not 93** (93
+  directory entries including `migration_lock.toml`, which is not a
+  migration). The generated manifest lists 92.
+
+### What was built
+
+- **Generalized `/ready` contract** (`app/backend/health.ts`):
+  `DASHBOARD_SCHEMA_REQUIREMENTS` is now the exported
+  `FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS` with **34 pairs**: the 13
+  retained plus 21 Tier-1 additions, each with an explicit named read or
+  write in a release-critical journey — the same evidential bar as the
+  original 13. Derivation record:
+  `docs/architecture/S072_FRONTEND_CRITICAL_CONTRACT.md` (matrix action
+  or live route, reading code, adding migration per pair; Tier-2
+  exclusions with rationale; the expense pairs are route-justified, not
+  matrix-justified, because the S051 matrix predates the expense
+  tables). `scripts/validate-s072-schema-contract.mjs` keeps the record
+  and the code in lockstep (wired into `npm run pr:test`). Probe
+  unchanged: one transaction, 5 s statement timeout, 5 s race.
+  `/ready` gains the additive `checks.schema.checkedColumns` field (34);
+  the S071 identity contract reads only status/database/projectRef and
+  its tests pass unchanged.
+- **Build-time migration manifest**
+  (`app/prisma/migration-manifest.json`, 92 entries) generated by
+  `scripts/generate-s072-migration-manifest.mjs` from the tracked
+  `app/prisma/migrations/` folders. `npm run s072:manifest:check` fails
+  the build on a stale manifest, never the deployment at runtime; wired
+  into `npm run pr:test`.
+- **Shared manifest-vs-ledger comparison**
+  (`scripts/compare-migration-ledger.mjs`): per-migration fail-closed —
+  pending, applied-untracked, unfinished, and duplicate-applied rows
+  fail; a historical rolled-back row with a later applied row does not.
+  Diagnostics carry migration names and counts only. The staging
+  orchestrator preflight and the staging deploy workflow's ledger step
+  are generalized onto it (the orchestrator's `preflight-static` job now
+  verifies the committed manifest instead of re-deriving a count, and no
+  longer emits `migration_count`).
+- **Production promotion path** (`.github/workflows/deploy-migrations.yml`,
+  previously no comparison): a pre-deploy gate in `pre-deploy` mode
+  plus a strict post-deploy verification. The pre-deploy mode is
+  deliberate: pending migrations are the deployment's work list, so a
+  strict gate before the deploy step would fail every deploy and could
+  never pass. Applied-untracked, unfinished, and duplicate-applied rows
+  still fail the pre-deploy gate; the post-deploy strict step closes the
+  loop. This closes the plan's recorded limit ("until that step exists,
+  production coverage is the `/ready` signal only") for the deployment
+  path. The one-time `reconcile-production-migration.yml` workflow is
+  unchanged (out of scope; it performs no comparison and this sprint
+  does not change it).
+- No migration applied, rolled back, or reordered; no runtime-role
+  ledger access widened (the runtime role's revoked access stands); no
+  new deployment pipeline, hosting change, or trust boundary; no new
+  secret handling (the comparison reuses the existing privileged
+  `DATABASE_ADMIN_URL` path); no new role/permission, auth/RBAC/RLS
+  policy, schema/migration, or production data change.
+
+### Evidence
+
+- Unit: `app/tests/health.test.ts` 12/12 (ready with all 34 pairs;
+  missing original/expense/generalized pairs fail closed;
+  `checkedColumns: 34` asserted). Script tests 14/14 (manifest) +
+  4/4 (contract validator) + 5/5 (workflow behavior) via
+  `npm run pr:test` wiring.
+- Disposable PostgreSQL (`app/tests/s072.readiness.integration.ts`,
+  5/5): subset database (prefix of migrations through
+  `20260811150000_restrict_costbook_equipment_writes`) reports
+  `not_ready` with the 31 missing contract columns listed; the ledger
+  comparison lists every pending migration by name and pre-deploy mode
+  allows them; a historical rolled-back row with a later applied row
+  does not fail; applied-untracked and unfinished rows fail closed;
+  the fully applied database reports `ready` through the runtime role
+  and the strict comparison matches the manifest. Rehearsed locally
+  against PostgreSQL 16 provisioned by the real
+  `deploy-migrations.sh` path (92/92 applied); the suite is
+  environment-gated to the disposable local tradeos_test database and
+  fails closed elsewhere. Note: the subset rehearsal applies migration
+  SQL directly with psql and records ledger rows itself (checksum =
+  sha256 of the migration file, as Prisma records); it is a rehearsal of
+  the gate, not of `prisma migrate deploy`.
+- Full validation recorded in the implementation report (exact-head CI
+  still owed on the PR).
+
+### Remaining risks / follow-ups (not in this sprint)
+
+- The contract list is deliberately not exhaustive: bare Prisma reads
+  make any column of a bare-queried model breaking, and whole tables
+  read via bare `include:` are invisible to any column list. The
+  migration-head gate is the scalable cover; converting detail reads to
+  explicit selects (the `#1093` queue pattern) is the durable follow-up.
+- Live staging `/ready` with a matching manifest reporting `ready`
+  still owed after merge + staging promotion; the negative case is
+  proven by the disposable-PostgreSQL rehearsal, not by mutating
+  staging — no staging database is ever left a migration behind.
+- The S051 matrix has no expense journey; extending it is follow-up,
+  not part of this sprint.

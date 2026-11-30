@@ -71,9 +71,43 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify production migration ledger (pre-deploy gate)
+        working-directory: .
+        env:
+          DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
+        run: |
+          set -euo pipefail
+          # S072: the shared manifest-vs-ledger comparison
+          # (scripts/compare-migration-ledger.mjs) in pre-deploy mode.
+          # Pending migrations are the deployment's work list and are
+          # allowed here — a strict gate before the deploy step would fail
+          # every deploy and could never pass. Applied-untracked,
+          # unfinished, and duplicate-applied rows still fail closed: a
+          # stuck or unexpected ledger state must be reconciled manually,
+          # not papered over by re-deploying. A target with no
+          # public._prisma_migrations relation at all is treated as zero
+          # applied migrations (the deploy step creates the ledger), so a
+          # first deployment or recovery onto a fresh target is not blocked
+          # here; connection and permission failures still fail closed.
+          # The strict post-deploy step below closes the loop. Read-only;
+          # no migration is applied, rolled back, or stamped by this step.
+          node scripts/compare-migration-ledger.mjs --mode pre-deploy
+
       - name: Deploy migrations and provision application role
         env:
           DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
           APP_DB_ROLE_PASSWORD: ${{ secrets.APP_DB_ROLE_PASSWORD }}
           APP_DB_ROLE_NAME: ${{ secrets.APP_DB_ROLE_NAME }}
         run: bash scripts/deploy-migrations.sh
+
+      - name: Verify production migration ledger (post-deploy)
+        working-directory: .
+        env:
+          DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
+        run: |
+          set -euo pipefail
+          # S072: strict mode — after the deploy, every tracked migration
+          # must be effectively applied and nothing else. A mismatch fails
+          # the workflow, so the production head is not accepted with a
+          # drifted ledger. Read-only.
+          node scripts/compare-migration-ledger.mjs
