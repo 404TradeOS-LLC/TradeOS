@@ -16,7 +16,7 @@ The response includes status, service name, application version, timestamp, proc
 
 ## `GET /ready`
 
-`/ready` is the traffic-readiness probe. It performs a minimal `SELECT 1` against the shared base Prisma client. Success returns HTTP 200 with `status: "ready"` and database latency. Failure returns HTTP 503 with `status: "not_ready"` and sanitized component status. Credentials, connection strings, hostnames, query details, and stack traces are never returned.
+`/ready` is the traffic-readiness probe. It performs a minimal `SELECT 1` against the shared base Prisma client, then probes `information_schema.columns` for the 34-pair frontend-critical schema contract (`FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS`, see `docs/architecture/S072_FRONTEND_CRITICAL_CONTRACT.md`). Success returns HTTP 200 with `status: "ready"` and database latency. Failure returns HTTP 503 with `status: "not_ready"` and sanitized component status. Credentials, connection strings, hostnames, query details, and stack traces are never returned.
 
 `checks.database` also carries `projectRef`, the public Supabase project ref of the configured data plane (derived from `DATABASE_URL` or `SUPABASE_URL`), so staging attestation can verify the deployment talks to the intended project before excusing missing bindings. It is an identifier, not a credential: no secret, connection string, or hostname is returned. When `DATABASE_URL` is explicitly configured but its PostgreSQL project identity cannot be validated (including a `host` override), readiness omits `projectRef` rather than trusting a separately configured `SUPABASE_URL`; the latter is used only when `DATABASE_URL` is absent.
 
