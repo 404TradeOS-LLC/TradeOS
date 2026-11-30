@@ -129,15 +129,29 @@ export function sanitizeReportForStdout(report: AbcCatalogImportReport): AbcCata
   return { ...report, error: error === "" ? null : error };
 }
 
+/**
+ * Provider request budget for the full catalog import. The ABC sandbox API
+ * degrades to 40–160 s per hierarchy page (observed 2026-11-30, runs
+ * 46478347416 / 46487898569 / 46499886501); the third run died on seed page
+ * 117/182 after both attempts timed out at 120 s. Three attempts at 180 s
+ * give a 540 s budget per page while staying inside the client's
+ * maxAttempts ≤ 5 guardrail. The 12 s interactive timeout is untouched —
+ * this budget applies to the import CLI only.
+ */
+export const ABC_CATALOG_IMPORT_CLIENT_OPTIONS = {
+  requestTimeoutMs: 180_000,
+  maxAttempts: 3,
+};
+
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   const config = loadAbcSupplyAuthConfig();
   if (!config) throw new Error("missing_sandbox_client_credentials");
   // 1000-item pages exceed the 12 s interactive timeout (Phase 0 measured
-  // p50 ~21.5 s / p95 ~28.2 s); the import gets the same 120 s budget.
+  // p50 ~21.5 s / p95 ~28.2 s); the import uses ABC_CATALOG_IMPORT_CLIENT_OPTIONS.
   const client = new AbcCatalogClient(
     { clientId: config.clientId, clientSecret: config.clientSecret },
-    fetch, Date.now, undefined, { requestTimeoutMs: 120_000, maxAttempts: 2 },
+    fetch, Date.now, undefined, ABC_CATALOG_IMPORT_CLIENT_OPTIONS,
   );
   const report: AbcCatalogImportReport = await runFullCatalogImport(basePrisma, client, {
     dryRun: args.dryRun,

@@ -1,4 +1,5 @@
 import { AbcCatalogClient, isCatalogEnabled, type AbcCatalogClientOptions } from "../modules/supplier-integration/abcCatalog";
+import { ABC_CATALOG_IMPORT_CLIENT_OPTIONS } from "../scripts/run-abc-catalog-import";
 
 const config = { clientId: "sandbox-app", clientSecret: "example-secret" };
 
@@ -196,6 +197,32 @@ describe("ABC Supply provider-backed catalog (#735)", () => {
     await expect(client.list({ pageNumber: 1, itemsPerPage: 25 }))
       .rejects.toThrow("ABC catalog provider request failed");
     expect(hanging).toHaveBeenCalledTimes(2);
+  });
+
+  it("recovers from two timed-out attempts within the import's attempt budget", async () => {
+    // Regression for run 46499886501 (2026-11-30): seed page 117/182 died
+    // after both attempts timed out. The import budget carries a third
+    // attempt, so a page that hangs twice and then answers must succeed.
+    // The timeout is shortened for the test; the attempt count comes from
+    // the CLI's budget constant, and the timeout value is pinned by the
+    // CLI test in supplier-integration.abc-catalog-import.test.ts.
+    const hanging = (_url: string, init?: RequestInit) => {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    };
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce(json({ access_token: "token", expires_in: 1800 }))
+      .mockImplementationOnce(hanging)
+      .mockImplementationOnce(hanging)
+      .mockResolvedValueOnce(json(page([])));
+    const client = clientWith(fetchFn, {
+      requestTimeoutMs: 50,
+      maxAttempts: ABC_CATALOG_IMPORT_CLIENT_OPTIONS.maxAttempts,
+    });
+    await expect(client.list({ pageNumber: 1, itemsPerPage: 25 }))
+      .resolves.toMatchObject({ items: [], pricing: "not-requested" });
+    expect(fetchFn).toHaveBeenCalledTimes(4);
   });
 
   it("rejects invalid client options before any provider request", () => {

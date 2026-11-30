@@ -188,7 +188,11 @@ Phase 2 builds the importer on the Phase 1 schema: service
 items — `list()` filters them out), paging at 1000/page in page order
 with the client's retry/backoff and 125 ms spacing; one-shot CLI
 `app/scripts/run-abc-catalog-import.ts` (`--dry-run`, `--max-pages`,
-`--resume <run-id>`, `--db-capacity-bytes`); manual workflow
+`--resume <run-id>`, `--db-capacity-bytes`) whose provider request budget
+is 3 attempts at 180 s per page (`ABC_CATALOG_IMPORT_CLIENT_OPTIONS`),
+raised from 2 × 120 s after the sandbox API degraded to 40–160 s per
+hierarchy page (runs 46478347416 / 46487898569 / 46499886501, 2026-11-30;
+the third died on seed page 117/182 at the old budget); manual workflow
 `.github/workflows/abc-sandbox-catalog-import.yml` (dispatch from `main`,
 `abc-sandbox` environment, exact confirmation
 `IMPORT_ABC_SANDBOX_CATALOG`, sanitized step-summary counts); runbook

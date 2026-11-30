@@ -12,7 +12,7 @@ import {
   type AbcCatalogImportCatalog,
   type AbcCatalogImportReport,
 } from "../modules/supplier-integration/abcCatalogImport";
-import { classifyImportError, formatImportFailure, parseArgs, sanitizeReportForStdout } from "../scripts/run-abc-catalog-import";
+import { ABC_CATALOG_IMPORT_CLIENT_OPTIONS, classifyImportError, formatImportFailure, parseArgs, sanitizeReportForStdout } from "../scripts/run-abc-catalog-import";
 
 // Unit tests for the Phase 2 importer (issue #735). The database is an
 // in-memory fake implementing exactly the Prisma calls the service makes;
@@ -923,6 +923,14 @@ describe("abc catalog import CLI (issue #735, Phase 2)", () => {
     });
     expect(() => parseArgs(["--bogus"])).toThrow("invalid_import_arguments");
     expect(() => parseArgs(["--max-pages", "-1"])).toThrow("invalid_import_arguments");
+  });
+
+  it("keeps the seed-resilient provider request budget (issue #735, Phase 2)", () => {
+    // Run 46499886501 (2026-11-30) died on seed page 117/182 after both
+    // attempts timed out at 120 s; sandbox pages were taking 40–160 s.
+    // The budget must outlast the slowest observed page: 3 attempts at
+    // 180 s, inside the client's maxAttempts ≤ 5 guardrail.
+    expect(ABC_CATALOG_IMPORT_CLIENT_OPTIONS).toEqual({ requestTimeoutMs: 180_000, maxAttempts: 3 });
   });
 
   it("classifies importer and provider failures without leaking detail", () => {
