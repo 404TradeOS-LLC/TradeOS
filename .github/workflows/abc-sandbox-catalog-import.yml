@@ -218,8 +218,15 @@ jobs:
               throw new Error("Import ended partial without a bounded stop: " + (p.error || "unknown"));
             }
             if (exit !== 0 && exit !== 2) throw new Error("Import failed with exit " + exit);
-            if (p.status === "succeeded" && p.itemsSeen !== p.providerTotalItems) {
-              throw new Error("Succeeded import items_seen " + p.itemsSeen + " does not reconcile with provider totalItems " + p.providerTotalItems);
+            // Reconciliation allows the documented provider drift (#735):
+            // the sandbox listing holds 3 fewer items than totalItems
+            // reports, all short on the final page. The importer records
+            // that shortfall as providerDriftItems; anything larger, or a
+            // shortfall the importer did not record, still fails here.
+            const drift = p.providerTotalItems - p.itemsSeen;
+            const driftOk = drift === 0 || (drift > 0 && drift <= 3 && drift === (p.providerDriftItems || 0));
+            if (p.status === "succeeded" && !driftOk) {
+              throw new Error("Succeeded import items_seen " + p.itemsSeen + " does not reconcile with provider totalItems " + p.providerTotalItems + " (documented drift is 3 items, #735)");
             }
             const rows = [
               "| Run id | " + (p.runId || "(dry run — no run row)") + " |",
@@ -227,6 +234,7 @@ jobs:
               "| Provider total items / pages | " + p.providerTotalItems + " / " + p.providerTotalPages + " |",
               "| Pages processed | " + p.pagesProcessed + " |",
               "| Items seen | " + p.itemsSeen + " |",
+              "| Provider drift (documented, #735) | " + (p.providerDriftItems || 0) + " |",
               "| Items added / updated / deactivated / failed | " + p.itemsAdded + " / " + p.itemsUpdated + " / " + p.itemsDeactivated + " / " + p.itemsFailed + " |",
               "| Hierarchy paths seen / added / updated / skipped | " + p.hierarchyPathsSeen + " / " + p.hierarchyAdded + " / " + p.hierarchyUpdated + " / " + p.hierarchySkipped + " |",
               "| Checkpoint page | " + p.checkpointPage + " |",
@@ -237,7 +245,7 @@ jobs:
               "## ABC shared-catalog import — Phase 2 (#735)\n\n" +
               "| Field | Result |\n|---|---|\n" + rows.join("\n") + "\n\n" +
               "Sandbox only. Counts only — no item content, tokens, or payloads. " +
-              "A succeeded full import reconciles items_seen with provider totalItems; " +
+              "A succeeded full import reconciles items_seen with provider totalItems within the documented 3-item provider drift (#735); " +
               "a bounded write run ends partial with a checkpoint and is resumed in this job with resume_to_completion " +
               "(or later, against a persistent database, with its run id).\n");
             fs.writeFileSync(process.argv[2], JSON.stringify({
@@ -285,7 +293,9 @@ jobs:
               throw new Error("Resume CLI exited " + process.env.RESUME_EXIT + " without writing a report, so no counts can be validated. The CLI failure is in the step log above — look for \x27ABC shared-catalog import failed: <code>\x27.");
             }
             const p = JSON.parse(reportRaw);
-            if (Number(process.env.RESUME_EXIT) !== 0 || p.status !== "succeeded" || p.itemsSeen !== p.providerTotalItems) {
+            const drift = p.providerTotalItems - p.itemsSeen;
+            const driftOk = drift === 0 || (drift > 0 && drift <= 3 && drift === (p.providerDriftItems || 0));
+            if (Number(process.env.RESUME_EXIT) !== 0 || p.status !== "succeeded" || !driftOk) {
               throw new Error("Resume did not complete the import: exit " + process.env.RESUME_EXIT + ", status " + p.status + ", seen " + p.itemsSeen + " of " + p.providerTotalItems + " (" + (p.error || "no error") + ")");
             }
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
@@ -293,6 +303,7 @@ jobs:
               "| Field | Result |\n|---|---|\n" +
               "| Run id | " + p.runId + " |\n" +
               "| Items seen | " + p.itemsSeen + " |\n" +
+              "| Provider drift (documented, #735) | " + (p.providerDriftItems || 0) + " |\n" +
               "| Items added / updated | " + p.itemsAdded + " / " + p.itemsUpdated + " |\n" +
               "| Checkpoint page | " + p.checkpointPage + " |\n");
             console.log("Resume completed run " + p.runId + ": " + p.itemsSeen + " items seen");
@@ -342,14 +353,17 @@ jobs:
               throw new Error("Second-run CLI exited " + process.env.SECOND_EXIT + " without writing a report, so no counts can be validated. The CLI failure is in the step log above — look for \x27ABC shared-catalog import failed: <code>\x27.");
             }
             const p = JSON.parse(reportRaw);
+            const drift = p.providerTotalItems - p.itemsSeen;
+            const driftOk = drift === 0 || (drift > 0 && drift <= 3 && drift === (p.providerDriftItems || 0));
             if (Number(process.env.SECOND_EXIT) !== 0 || p.status !== "succeeded" || p.itemsAdded !== 0 || p.itemsUpdated !== 0 ||
-                p.itemsDeactivated !== 0 || p.itemsSeen !== p.providerTotalItems) {
+                p.itemsDeactivated !== 0 || !driftOk) {
               throw new Error("Second identical run was not 0 adds / 0 updates: exit " + process.env.SECOND_EXIT + ", status " + p.status + ", added " + p.itemsAdded + ", updated " + p.itemsUpdated + ", seen " + p.itemsSeen + " of " + p.providerTotalItems);
             }
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
               "\n## Second identical run — 0 adds / 0 updates\n\n" +
               "| Field | Result |\n|---|---|\n" +
               "| Items seen | " + p.itemsSeen + " |\n" +
+              "| Provider drift (documented, #735) | " + (p.providerDriftItems || 0) + " |\n" +
               "| Items added / updated | 0 / 0 |\n");
             console.log("Second identical run: 0 adds / 0 updates over " + p.itemsSeen + " items");
           ' "${RUNNER_TEMP}/abc-catalog-import-second.json"

@@ -32,7 +32,16 @@ explicit 120 s budget (Prisma 6 defaults interactive transactions to
 hierarchy paths are batched per page (one read for all distinct paths).
 A page that returns fewer items than the provider's own totals say it
 should hold is a `partial` (`catalog_import_short_page`) — the checkpoint
-never advances past missing items. A run that failed before any page
+never advances past missing items. The one exception is the documented
+provider drift (#735): the sandbox listing holds 258,491 items while the
+provider reports 258,494, so the final page may be short by up to 3 items.
+A final-page shortfall within that documented drift is tolerated and
+recorded on the run report as `providerDriftItems` (and in the run row's
+finish note); anything larger, or any shortfall on a non-final page,
+still ends the run `partial`. If a run is interrupted after the final page
+committed but before the success update, resuming reconstructs the
+tolerated drift from the restored counts (checkpoint already equals total
+pages), so the resumed report still carries it. A run that failed before any page
 committed (checkpoint 0) restarts from page 1 under the same run id and
 revalidates the provider totals instead of restoring the failed
 attempt's totals. The stdout report carries counts only: failing item
@@ -173,7 +182,7 @@ ingestion flag, which only the importer sets inside its own transactions.
 |---|---|---|
 | `catalog_import_bounded_stop` (`partial`) | Operator-bounded run stopped at `max_pages`. A bounded dry run also ends `partial` (no run row is created). | Resume a write run with `--resume <run-id>`; re-dispatch a dry run without the bound to count everything. |
 | `catalog_import_pagination_drift` (`partial`) | Provider `totalItems`/`totalPages` changed mid-run. | Resume can continue only if the provider's original totals return — the run keeps its saved baseline and compares each page against it. If the totals remain changed, start a fresh full run instead (hash upsert makes it safe); do not keep resuming against the drifted totals. |
-| `catalog_import_short_page` (`partial`) | A page returned fewer items than the provider's own totals say it should hold. | Checkpoint preserved; resume with `--resume <run-id>`. (Skipped when the totals do not fit the 1000-item page contract at all — then there is no baseline to check against.) |
+| `catalog_import_short_page` (`partial`) | A page returned fewer items than the provider's own totals say it should hold — except a final-page shortfall within the documented 3-item provider drift (#735), which is tolerated and recorded as `providerDriftItems`. | Checkpoint preserved; resume with `--resume <run-id>`. (Skipped when the totals do not fit the 1000-item page contract at all — then there is no baseline to check against.) |
 | `catalog_import_empty_provider_response` (`failed`) | First page returned 0 items — treated as provider outage, not withdrawal. | Stored data is untouched. Re-run when the provider is back, or resume the failed run — a checkpoint-0 resume revalidates page 1 under the same run id instead of restoring the failed attempt's empty totals. |
 | `catalog_import_insufficient_headroom` (`failed`) | < ~2 GB free. | Free space or record a larger plan capacity from the dashboard; re-run. |
 | `catalog_import_headroom_unconfigured` (`failed`) | No capacity figure supplied. | Supply `ABC_CATALOG_DB_CAPACITY_BYTES` from the dashboard; re-run. |
