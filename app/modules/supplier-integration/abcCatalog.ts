@@ -21,6 +21,14 @@ const REQUEST_TIMEOUT_MS = 12_000;
 const TOKEN_EXPIRY_MARGIN_MS = 60_000;
 const MAX_ATTEMPTS = 3;
 const MIN_REQUEST_SPACING_MS = 125; // per-instance conservative throttle, not a global quota
+/**
+ * The exact denial message `callWithRetry` produces for an HTTP 401.
+ * A 401 mid-run almost always means the cached server token expired while
+ * a long page fetch was in flight (observed 2026-11-30, run 46520022960:
+ * 401 on seed page 134/182, ~31 min in). Only this status refreshes the
+ * token — other 4xx denials fail immediately.
+ */
+const UNAUTHORIZED_MESSAGE = "ABC catalog provider denied request: HTTP 401";
 
 const tokenSchema = z.object({
   access_token: z.string().min(1),
@@ -311,6 +319,36 @@ export class AbcCatalogClient {
     return parsed.access_token;
   }
 
+  /**
+   * Bearer-token provider request with a single token refresh on HTTP 401.
+   *
+   * The import runs for hours on one client instance and one cached token;
+   * a token minted at run start can expire while a slow page fetch is in
+   * flight (observed 2026-11-30, run 46520022960: 401 on seed page 134/182,
+   * ~31 min in). On a 401, drop the cached token, re-mint once, and retry
+   * the request once. A second 401 (or any other denial) fails immediately
+   * so a revoked credential can never spin, and a 401 from the token
+   * endpoint itself never reaches this path — `serverToken()` throws it
+   * before any page request is attempted.
+   */
+  private async callWithAuth(url: string, init: RequestInit): Promise<Response> {
+    const withToken = (token: string): RequestInit => ({
+      ...init,
+      headers: {
+        ...(init.headers as Record<string, string> | undefined),
+        authorization: "Bearer " + token,
+      },
+    });
+    const token = await this.serverToken();
+    try {
+      return await this.callWithRetry(url, withToken(token));
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== UNAUTHORIZED_MESSAGE) throw error;
+      this.token = null;
+      return await this.callWithRetry(url, withToken(await this.serverToken()));
+    }
+  }
+
   private async callWithRetry(url: string, init: RequestInit): Promise<Response> {
     for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
       const until = this.nextRequestAt - this.now();
@@ -353,10 +391,9 @@ export class AbcCatalogClient {
         (branchNumber !== undefined && !/^[0-9]{1,6}$/.test(branchNumber))) {
       throw new Error("Invalid ABC availability lookup");
     }
-    const token = await this.serverToken();
-    const response = await this.callWithRetry(
+    const response = await this.callWithAuth(
       AVAILABILITY_ITEMS_URL + "/" + encodeURIComponent(itemNumber) + "/branches",
-      { method: "GET", headers: { authorization: "Bearer " + token } },
+      { method: "GET" },
     );
     const raw = abcAvailabilitySchema.parse(await response.json());
     const all = raw.branches.map((branch) => {
@@ -393,10 +430,9 @@ export class AbcCatalogClient {
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(itemNumber)) {
       throw new Error("Invalid ABC item number");
     }
-    const token = await this.serverToken();
-    const response = await this.callWithRetry(
+    const response = await this.callWithAuth(
       ITEMS_URL + "/" + encodeURIComponent(itemNumber) + "?embed=variations&familyItems=true",
-      { method: "GET", headers: { authorization: "Bearer " + token } },
+      { method: "GET" },
     );
     const raw = detailSchema.parse(await response.json());
     if (raw.itemNumber !== itemNumber) {
@@ -427,10 +463,9 @@ export class AbcCatalogClient {
         !Number.isInteger(itemsPerPage) || itemsPerPage < 1 || itemsPerPage > 50) {
       throw new Error("Invalid ABC hierarchy pagination");
     }
-    const token = await this.serverToken();
     const params = new URLSearchParams({ itemsPerPage: String(itemsPerPage), pageNumber: String(pageNumber) });
-    const response = await this.callWithRetry(HIERARCHY_URL + "?" + params.toString(), {
-      method: "GET", headers: { authorization: "Bearer " + token },
+    const response = await this.callWithAuth(HIERARCHY_URL + "?" + params.toString(), {
+      method: "GET",
     });
     const parsed = abcHierarchySchema.parse(await response.json());
     if (parsed.pagination.pageNumber !== pageNumber ||
@@ -452,10 +487,9 @@ export class AbcCatalogClient {
         !Number.isInteger(itemsPerPage) || itemsPerPage < 1 || itemsPerPage > 50) {
       throw new Error("Invalid ABC hierarchy pagination");
     }
-    const token = await this.serverToken();
     const params = new URLSearchParams({ itemsPerPage: String(itemsPerPage), pageNumber: String(pageNumber) });
-    const response = await this.callWithRetry(HIERARCHY_URL + "?" + params.toString(), {
-      method: "GET", headers: { authorization: "Bearer " + token },
+    const response = await this.callWithAuth(HIERARCHY_URL + "?" + params.toString(), {
+      method: "GET",
     });
     const parsed = abcHierarchySchema.parse(await response.json());
     if (parsed.pagination.pageNumber !== pageNumber ||
@@ -501,10 +535,9 @@ export class AbcCatalogClient {
         !Number.isInteger(query.itemsPerPage) || query.itemsPerPage < 1 || query.itemsPerPage > 1000) {
       throw new Error("Invalid ABC catalog pagination");
     }
-    const token = await this.serverToken();
     const search = Boolean(query.q || query.familyId);
     let url = ITEMS_URL;
-    let init: RequestInit = { method: "GET", headers: { authorization: "Bearer " + token } };
+    let init: RequestInit = { method: "GET" };
 
     if (search) {
       url = SEARCH_URL;
@@ -518,7 +551,7 @@ export class AbcCatalogClient {
       });
       init = {
         method: "POST",
-        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ filters, pagination: { pageNumber: query.pageNumber, itemsPerPage: query.itemsPerPage } }),
       };
     } else {
@@ -529,7 +562,7 @@ export class AbcCatalogClient {
       url += "?" + params.toString();
     }
 
-    const response = await this.callWithRetry(url, init);
+    const response = await this.callWithAuth(url, init);
     const parsed = pageSchema.parse(await response.json());
     if (parsed.pagination.pageNumber !== query.pageNumber ||
         parsed.pagination.itemsPerPage !== query.itemsPerPage ||
