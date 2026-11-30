@@ -292,11 +292,9 @@ dependencies either; S072 is their dependency, not the reverse.
 ## Implementation status
 
 Implemented 2026-11-30 in branch `feat/s072-schema-drift-readiness-gate`
-(base main `54f2f7aa`), by the 03:00 sprint runner. S072 moves to
-`IN_REVIEW` on merge; live non-production evidence (staging `/ready`
-with a matching manifest reporting `ready`) still owed after merge +
-staging promotion. Merge evidence is recorded by the merge step, not
-here.
+(base main `54f2f7aa`), by the 03:00 sprint runner. Implementation PR #1186 merged 2026-11-30T09:46:50Z as squash `8de6b7e6` (head `71ed200b`, base main `54f2f7aa`); 37/37 exact-head checks green, 0 unresolved threads, CodeRabbit review dismissed after the TLS + missing-ledger repair (commits `ff1a5df6`, `71ed200b`).
+Live non-production evidence (staging `/ready` with a matching manifest
+reporting `ready`) still owed after staging promotion.
 
 ### Review repair (CodeRabbit, PR #1186, 2026-11-30)
 
