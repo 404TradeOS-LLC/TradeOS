@@ -5,6 +5,7 @@ import { loadAbcSupplyAuthConfig } from "../modules/supplier-integration/abcSupp
 import {
   AbcCatalogImportError,
   runFullCatalogImport,
+  sanitizeErrorMessage,
   type AbcCatalogImportReport,
 } from "../modules/supplier-integration/abcCatalogImport";
 
@@ -90,6 +91,28 @@ export function classifyImportError(error: unknown): string {
 }
 
 /**
+ * The step-log failure line: the generic code first (the workflow
+ * reconciliation matches on the `ABC shared-catalog import failed:
+ * <code>` prefix), then the underlying cause with its failure context.
+ * Previously only the code was printed, so a failed run left no
+ * diagnosable cause in the log (run 46478347416 failed in the hierarchy
+ * pre-pass with the bare `catalog_import_failed` code and no report).
+ * Importer errors were already sanitized at the throw site, so their
+ * message is printed as-is; raw provider/transport errors are sanitized
+ * here so tokens, credentials, and payload content never reach the log.
+ */
+export function formatImportFailure(error: unknown): string {
+  const code = classifyImportError(error);
+  const rawMessage = error instanceof Error ? error.message : "";
+  const detail = error instanceof AbcCatalogImportError ? rawMessage : sanitizeErrorMessage(rawMessage);
+  if (!detail || detail === code) return `ABC shared-catalog import failed: ${code}`;
+  if (detail.startsWith(`${code}:`) || detail.startsWith(`${code} `)) {
+    return `ABC shared-catalog import failed: ${detail}`;
+  }
+  return `ABC shared-catalog import failed: ${code}: ${detail}`;
+}
+
+/**
  * Stdout copy of the import report: counts only. The run row in the
  * database keeps the full audit detail (including failed item numbers);
  * the stdout line must never carry failed item numbers, even if a future
@@ -135,7 +158,7 @@ if (require.main === module) {
       process.exitCode = code;
     })
     .catch((error: unknown) => {
-      process.stderr.write("ABC shared-catalog import failed: " + classifyImportError(error) + "\n");
+      process.stderr.write(formatImportFailure(error) + "\n");
       process.exitCode = 1;
     })
     .finally(async () => {
