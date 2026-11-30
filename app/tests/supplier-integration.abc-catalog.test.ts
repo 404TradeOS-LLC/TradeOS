@@ -180,6 +180,48 @@ describe("ABC Supply provider-backed catalog (#735)", () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
+  it("refreshes the server token once and retries the page after a mid-run 401", async () => {
+    // Regression for run 46520022960 (2026-11-30): the full import died on
+    // seed page 134/182 with HTTP 401 ~31 min in — the token minted at run
+    // start had expired while slow page fetches were in flight. One refresh
+    // + one page retry must recover, and the retry must carry the fresh token.
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce(json({ access_token: "token-one", expires_in: 1800 }))
+      .mockResolvedValueOnce(json({ message: "unauthorized" }, 401))
+      .mockResolvedValueOnce(json({ access_token: "token-two", expires_in: 1800 }))
+      .mockResolvedValueOnce(json(page([])));
+    const result = await clientWith(fetchFn).list({ pageNumber: 1, itemsPerPage: 25 });
+    expect(result).toMatchObject({ items: [], pricing: "not-requested" });
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+    const firstPage = fetchFn.mock.calls[1][1] as RequestInit;
+    expect((firstPage.headers as Record<string, string>).authorization).toBe("Bearer token-one");
+    const retriedPage = fetchFn.mock.calls[3][1] as RequestInit;
+    expect((retriedPage.headers as Record<string, string>).authorization).toBe("Bearer token-two");
+  });
+
+  it("fails closed when the page still denies after one token refresh", async () => {
+    // Negative control: the refresh is exactly once — a revoked credential
+    // must fail, not spin.
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce(json({ access_token: "token-one", expires_in: 1800 }))
+      .mockResolvedValueOnce(json({ message: "unauthorized" }, 401))
+      .mockResolvedValueOnce(json({ access_token: "token-two", expires_in: 1800 }))
+      .mockResolvedValueOnce(json({ message: "unauthorized" }, 401));
+    await expect(clientWith(fetchFn).list({ pageNumber: 1, itemsPerPage: 25 }))
+      .rejects.toThrow("HTTP 401");
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not refresh the token for other provider denials", async () => {
+    // A 403 (or any other 4xx) is a real denial, not an expired token.
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce(json({ access_token: "token", expires_in: 1800 }))
+      .mockResolvedValueOnce(json({ message: "forbidden" }, 403));
+    await expect(clientWith(fetchFn).list({ pageNumber: 1, itemsPerPage: 25 }))
+      .rejects.toThrow("HTTP 403");
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
   it("rejects out-of-bounds page sizes before making any provider requests", async () => {
     const fetchFn = jest.fn();
     await expect(clientWith(fetchFn).list({ pageNumber: 1, itemsPerPage: 1001 }))

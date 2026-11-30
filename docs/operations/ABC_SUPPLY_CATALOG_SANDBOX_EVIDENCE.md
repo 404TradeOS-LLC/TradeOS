@@ -192,7 +192,11 @@ with the client's retry/backoff and 125 ms spacing; one-shot CLI
 is 3 attempts at 180 s per page (`ABC_CATALOG_IMPORT_CLIENT_OPTIONS`),
 raised from 2 × 120 s after the sandbox API degraded to 40–160 s per
 hierarchy page (runs 46478347416 / 46487898569 / 46499886501, 2026-11-30;
-the third died on seed page 117/182 at the old budget); manual workflow
+the third died on seed page 117/182 at the old budget); on an HTTP 401
+the client drops its cached server token, re-mints once, and retries the
+page once — run 46520022960 died on seed page 134/182 with a 401 ~31 min
+in because the token minted at run start expired mid-run, and a second 401
+(or any other 4xx denial) still fails immediately; manual workflow
 `.github/workflows/abc-sandbox-catalog-import.yml` (dispatch from `main`,
 `abc-sandbox` environment, exact confirmation
 `IMPORT_ABC_SANDBOX_CATALOG`, sanitized step-summary counts); runbook
