@@ -385,7 +385,11 @@ recorded on #735); the durable schema landed in Phase 1 (migration
 `20261127010000_add_abc_shared_catalog`) and the importer itself is built
 in Phase 2 (`abcCatalogImport.ts` + `run-abc-catalog-import.ts` + the
 manual `abc-sandbox-catalog-import.yml` workflow), while ingestion
-checkpoints containing payloads and image storage remain unbuilt. Existing
+checkpoints containing payloads and image storage remain unbuilt. The
+provider's final-page shortfall (258,491 listed vs 258,494 reported) is
+accepted as documented provider drift (founder decision 2026-11-30, #735):
+the importer tolerates a final-page shortfall of up to 3 items, recorded
+as `providerDriftItems` on the run report. Existing
 user-present `account.read`/`pricing.read` OAuth, review gates and historical
 estimate snapshots remain unchanged. This branch is not production access.
 Sources: https://apidocs.abcsupply.com/third-party-aggregator-integration-track/

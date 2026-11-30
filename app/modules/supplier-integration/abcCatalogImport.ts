@@ -44,6 +44,17 @@ export const ABC_CATALOG_IMPORT_ITEMS_PER_PAGE = 1000;
 export const ABC_CATALOG_IMPORT_HIERARCHY_PER_PAGE = 50;
 /** Minimum free database space required before an import may start. */
 export const ABC_CATALOG_IMPORT_MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024;
+/**
+ * Documented provider drift (issue #735): the sandbox listing holds
+ * 258,491 items while the provider reports totalItems 258,494 — three
+ * items short on the final page, deterministically (tail-probe run
+ * 45976808769, 2026-11-27: page 259 returned 491 of 494; the full import
+ * failed the same way twice). Accepted by the founder 2026-11-30 as
+ * documented provider drift. A final-page shortfall up to this many items
+ * is tolerated and recorded on the run report; anything larger — or any
+ * shortfall on a non-final page — still fails the run.
+ */
+export const ABC_CATALOG_DOCUMENTED_PROVIDER_DRIFT_ITEMS = 3;
 
 const HIERARCHY_KEYS = [
   "productGroup",
@@ -66,6 +77,8 @@ export interface AbcCatalogImportReport {
   providerTotalPages: number | null;
   pagesProcessed: number;
   itemsSeen: number;
+  /** Final-page items short of the provider total, within the documented drift (#735). 0 when the listing reconciles exactly. */
+  providerDriftItems: number;
   itemsAdded: number;
   itemsUpdated: number;
   itemsDeactivated: number;
@@ -323,6 +336,27 @@ export function expectedPageItemCount(
   return expected;
 }
 
+/**
+ * Tolerated shortfall for a page that returns fewer items than the
+ * provider's own totals expect. Returns the tolerated shortfall (0 when
+ * the page is complete) or null when the shortfall must fail the run:
+ * only the final page may be short, and only up to the documented
+ * provider drift.
+ */
+export function toleratedFinalPageDrift(
+  pageNumber: number,
+  totalPages: number,
+  expectedCount: number,
+  actualCount: number,
+): number | null {
+  if (actualCount === expectedCount) return 0;
+  const shortfall = expectedCount - actualCount;
+  if (shortfall <= 0) return null;
+  if (pageNumber !== totalPages) return null;
+  if (shortfall > ABC_CATALOG_DOCUMENTED_PROVIDER_DRIFT_ITEMS) return null;
+  return shortfall;
+}
+
 type ImportTx = Prisma.TransactionClient;
 
 async function setIngestionFlag(tx: ImportTx): Promise<void> {
@@ -398,6 +432,7 @@ export async function runFullCatalogImport(
     providerTotalPages: null,
     pagesProcessed: 0,
     itemsSeen: 0,
+    providerDriftItems: 0,
     itemsAdded: 0,
     itemsUpdated: 0,
     itemsDeactivated: 0,
@@ -640,18 +675,33 @@ export async function runFullCatalogImport(
       // A truncated page against consistent totals is a partial, never a
       // silent skip: the checkpoint must not advance past missing items.
       // (When the totals do not fit the 1000-item page contract at all,
-      // there is no baseline and the check is skipped.)
+      // there is no baseline and the check is skipped.) The one exception
+      // is the documented provider drift (#735): a final page short by at
+      // most ABC_CATALOG_DOCUMENTED_PROVIDER_DRIFT_ITEMS is tolerated and
+      // recorded, not failed.
       const expectedCount = expectedPageItemCount(
         pageNumber,
         report.providerTotalItems ?? pagination.totalItems,
         report.providerTotalPages ?? pagination.totalPages,
       );
-      if (expectedCount !== null && page.items.length !== expectedCount) {
-        await finishRun(
-          "partial",
-          `catalog_import_short_page: provider returned ${page.items.length} items on page ${pageNumber}, expected ${expectedCount} (totals ${report.providerTotalItems}/${report.providerTotalPages}); checkpoint ${report.checkpointPage} preserved`,
+      if (expectedCount !== null) {
+        const drift = toleratedFinalPageDrift(
+          pageNumber,
+          report.providerTotalPages ?? pagination.totalPages,
+          expectedCount,
+          page.items.length,
         );
-        return report;
+        if (drift === null) {
+          await finishRun(
+            "partial",
+            `catalog_import_short_page: provider returned ${page.items.length} items on page ${pageNumber}, expected ${expectedCount} (totals ${report.providerTotalItems}/${report.providerTotalPages}); checkpoint ${report.checkpointPage} preserved`,
+          );
+          return report;
+        }
+        if (drift > 0) {
+          report.providerDriftItems = drift;
+          log(`[abc-catalog-import] run ${run.id} page ${pageNumber}/${report.providerTotalPages}: final page short by ${drift} item(s) — within documented provider drift (#735); continuing`);
+        }
       }
 
       const mapped: MappedCatalogItem[] = [];
@@ -765,10 +815,13 @@ export async function runFullCatalogImport(
     const hierarchyNote = report.hierarchySkipped > 0
       ? `hierarchy_skipped: ${report.hierarchySkipped}`
       : null;
+    const driftNote = report.providerDriftItems > 0
+      ? `provider_drift: ${report.providerDriftItems} item(s) short of provider totalItems (documented, #735)`
+      : null;
     await finishRun(
       "succeeded",
-      [failureNote, hierarchyNote].filter(Boolean).join("; ") || null,
-      [failureNoteForReport, hierarchyNote].filter(Boolean).join("; ") || null,
+      [failureNote, hierarchyNote, driftNote].filter(Boolean).join("; ") || null,
+      [failureNoteForReport, hierarchyNote, driftNote].filter(Boolean).join("; ") || null,
     );
     return report;
   } catch (error) {
@@ -1040,12 +1093,21 @@ async function runDryCount(
       return report;
     }
     // Same truncated-page rule as the write path: a short page against
-    // consistent totals is a partial, never a silent skip.
+    // consistent totals is a partial, never a silent skip — except the
+    // documented provider drift (#735), which is tolerated on the final
+    // page and recorded on the report.
     const expectedCount = expectedPageItemCount(pageNumber, providerTotalItems, providerTotalPages);
-    if (expectedCount !== null && page.items.length !== expectedCount) {
-      report.status = "partial";
-      report.error = `catalog_import_short_page: provider returned ${page.items.length} items on page ${pageNumber}, expected ${expectedCount} (totals ${providerTotalItems}/${providerTotalPages}); no writes performed`;
-      return report;
+    if (expectedCount !== null) {
+      const drift = toleratedFinalPageDrift(pageNumber, providerTotalPages, expectedCount, page.items.length);
+      if (drift === null) {
+        report.status = "partial";
+        report.error = `catalog_import_short_page: provider returned ${page.items.length} items on page ${pageNumber}, expected ${expectedCount} (totals ${providerTotalItems}/${providerTotalPages}); no writes performed`;
+        return report;
+      }
+      if (drift > 0) {
+        report.providerDriftItems = drift;
+        deps.log(`[abc-catalog-import] page ${pageNumber}/${providerTotalPages} counted (dry run): final page short by ${drift} item(s) — within documented provider drift (#735)`);
+      }
     }
     const mapped: MappedCatalogItem[] = [];
     for (const rawItem of page.items) {

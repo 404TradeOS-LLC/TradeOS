@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import {
+  ABC_CATALOG_DOCUMENTED_PROVIDER_DRIFT_ITEMS,
   ABC_CATALOG_IMPORT_MIN_FREE_BYTES,
   AbcCatalogImportError,
   expectedPageItemCount,
@@ -7,6 +8,7 @@ import {
   mapCatalogItem,
   mapHierarchyLevels,
   runFullCatalogImport,
+  toleratedFinalPageDrift,
   type AbcCatalogImportCatalog,
   type AbcCatalogImportReport,
 } from "../modules/supplier-integration/abcCatalogImport";
@@ -548,7 +550,105 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     const report = await runImport(fake, catalog);
     expect(report.status).toBe("succeeded");
     expect(report.itemsSeen).toBe(1500);
+    expect(report.providerDriftItems).toBe(0);
     expect(report.checkpointPage).toBe(2);
+  });
+
+  it("tolerates only a final-page shortfall within the documented drift", () => {
+    expect(ABC_CATALOG_DOCUMENTED_PROVIDER_DRIFT_ITEMS).toBe(3);
+    expect(toleratedFinalPageDrift(1, 1, 1000, 1000)).toBe(0);
+    expect(toleratedFinalPageDrift(259, 259, 494, 491)).toBe(3);
+    expect(toleratedFinalPageDrift(259, 259, 494, 490)).toBeNull();
+    expect(toleratedFinalPageDrift(2, 3, 1000, 999)).toBeNull();
+    expect(toleratedFinalPageDrift(1, 1, 1000, 1001)).toBeNull();
+  });
+
+  it("succeeds when the final page is short by exactly the documented drift", async () => {
+    const fake = createFakeDb();
+    const page1 = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-X${String(i).padStart(4, "0")}`));
+    const page2 = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-Y${String(i).padStart(4, "0")}`));
+    const finalPage = [rawItem("ABC-Z01"), rawItem("ABC-Z02")];
+    const catalog = fakeCatalog([
+      { items: page1, totalItems: 2005, totalPages: 3 },
+      { items: page2, totalItems: 2005, totalPages: 3 },
+      { items: finalPage, totalItems: 2005, totalPages: 3 },
+    ]);
+    const report = await runImport(fake, catalog);
+    expect(report.status).toBe("succeeded");
+    expect(report.itemsSeen).toBe(2002);
+    expect(report.providerDriftItems).toBe(3);
+    expect(report.checkpointPage).toBe(3);
+    expect(fake.items.size).toBe(2002);
+  });
+
+  it("aborts as partial when the final page is short by more than the documented drift", async () => {
+    const fake = createFakeDb();
+    const page1 = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-X${String(i).padStart(4, "0")}`));
+    const page2 = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-Y${String(i).padStart(4, "0")}`));
+    const finalPage = [rawItem("ABC-Z01"), rawItem("ABC-Z02")];
+    const catalog = fakeCatalog([
+      { items: page1, totalItems: 2006, totalPages: 3 },
+      { items: page2, totalItems: 2006, totalPages: 3 },
+      { items: finalPage, totalItems: 2006, totalPages: 3 },
+    ]);
+    const report = await runImport(fake, catalog);
+    expect(report.status).toBe("partial");
+    expect(report.error).toMatch(/catalog_import_short_page/);
+    expect(report.providerDriftItems).toBe(0);
+    expect(report.checkpointPage).toBe(2);
+    expect(report.itemsSeen).toBe(2000);
+    expect(fake.items.size).toBe(2000);
+  });
+
+  it("aborts as partial when a non-final page is short by the drift amount", async () => {
+    const fake = createFakeDb();
+    const shortPage = Array.from({ length: 997 }, (_, i) => rawItem(`ABC-X${String(i).padStart(4, "0")}`));
+    const catalog = fakeCatalog([
+      { items: shortPage, totalItems: 2500, totalPages: 3 },
+      { items: shortPage, totalItems: 2500, totalPages: 3 },
+      { items: shortPage, totalItems: 2500, totalPages: 3 },
+    ]);
+    const report = await runImport(fake, catalog);
+    expect(report.status).toBe("partial");
+    expect(report.error).toMatch(/catalog_import_short_page/);
+    expect(report.providerDriftItems).toBe(0);
+    expect(report.checkpointPage).toBe(0);
+    expect(report.itemsSeen).toBe(0);
+    expect(fake.items.size).toBe(0);
+  });
+
+  it("dry-run tolerates a final page short by the documented drift", async () => {
+    const fake = createFakeDb();
+    const page1 = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-X${String(i).padStart(4, "0")}`));
+    const page2 = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-Y${String(i).padStart(4, "0")}`));
+    const finalPage = [rawItem("ABC-Z01"), rawItem("ABC-Z02")];
+    const catalog = fakeCatalog([
+      { items: page1, totalItems: 2005, totalPages: 3 },
+      { items: page2, totalItems: 2005, totalPages: 3 },
+      { items: finalPage, totalItems: 2005, totalPages: 3 },
+    ]);
+    const report = await runImport(fake, catalog, { dryRun: true });
+    expect(report.status).toBe("succeeded");
+    expect(report.itemsSeen).toBe(2002);
+    expect(report.providerDriftItems).toBe(3);
+    expect(fake.items.size).toBe(0);
+  });
+
+  it("dry-run aborts as partial when the final page is short beyond the drift", async () => {
+    const fake = createFakeDb();
+    const page1 = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-X${String(i).padStart(4, "0")}`));
+    const page2 = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-Y${String(i).padStart(4, "0")}`));
+    const finalPage = [rawItem("ABC-Z01"), rawItem("ABC-Z02")];
+    const catalog = fakeCatalog([
+      { items: page1, totalItems: 2006, totalPages: 3 },
+      { items: page2, totalItems: 2006, totalPages: 3 },
+      { items: finalPage, totalItems: 2006, totalPages: 3 },
+    ]);
+    const report = await runImport(fake, catalog, { dryRun: true });
+    expect(report.status).toBe("partial");
+    expect(report.error).toMatch(/catalog_import_short_page/);
+    expect(report.providerDriftItems).toBe(0);
+    expect(fake.items.size).toBe(0);
   });
 
   it("dry-run bounded by max-pages ends partial with a bounded stop", async () => {
@@ -765,6 +865,7 @@ describe("abc catalog import CLI (issue #735, Phase 2)", () => {
       providerTotalPages: 1,
       pagesProcessed: 1,
       itemsSeen: 3,
+      providerDriftItems: 0,
       itemsAdded: 2,
       itemsUpdated: 0,
       itemsDeactivated: 0,

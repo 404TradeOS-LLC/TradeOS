@@ -1337,6 +1337,11 @@ plus `app/scripts/run-abc-catalog-import.ts` and the manual
 `abc-sandbox-catalog-import.yml` workflow) — still not an HTTP endpoint.
 Express ABC storage permission for the stated shared-reference-copy use
 was received 2026-11-25 (Penny Simpson email, recorded on #735). The
+importer's stdout report carries `providerDriftItems` (0 when the listing
+reconciles exactly; 3 when the documented provider drift applies — the
+sandbox listing holds 258,491 items against a reported 258,494, accepted
+by the founder 2026-11-30), and a succeeded import reconciles items_seen
+with provider totalItems within that drift. The
 existing customer OAuth and price-review endpoints remain separate.
 Docs: https://apidocs.abcsupply.com/get-all-items/,
 https://apidocs.abcsupply.com/search-items/,
