@@ -123,24 +123,40 @@ function readGateEvidence(raw) {
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-  // GitHub's timeline retains a gate label's assignment and removal events.
-  // Read all pages, and fail the snapshot if any page cannot be fetched.
-  const timeline = readApi([
-    "--paginate", `repos/${repository}/issues/${number}/timeline?per_page=100`,
-    "--jq", '.[] | select(.event == "labeled" or .event == "unlabeled" or .event == "commented") | {event, label: .label.name, body, nodeId: .node_id}',
-  ]).trim();
-  const events = timeline ? timeline.split("\n").map((line) => JSON.parse(line)) : [];
-  const stagingProofRequired = raw.labels?.some((label) => label?.name?.toLowerCase() === STAGING_PROOF_LABEL) === true
-    || events.some((event) => event.label?.toLowerCase() === STAGING_PROOF_LABEL);
+  // Read one page at a time. Keep only gate history and short proof
+  // candidates so normal comment bodies cannot exhaust the subprocess buffer.
+  const pageSize = 100;
+  let stagingProofRequired = raw.labels?.some((label) => label?.name?.toLowerCase() === STAGING_PROOF_LABEL) === true;
+  const head = headVerdictKey(raw)?.toLowerCase();
+  const candidates = [];
+  for (let page = 1; ; page += 1) {
+    const timeline = JSON.parse(readApi([
+      `repos/${repository}/issues/${number}/timeline?per_page=${pageSize}&page=${page}`,
+      "--jq", `{
+        count: length,
+        gateSeen: any(.[]; (.event == "labeled" or .event == "unlabeled")
+          and ((.label.name // "" | ascii_downcase) == "${STAGING_PROOF_LABEL}")),
+        comments: [.[] | select(.event == "commented" and ((.body // "") | length <= 200))
+          | {body, nodeId: .node_id}]
+      }`,
+    ]));
+    if (!Number.isInteger(timeline.count) || timeline.count < 0 || timeline.count > pageSize
+        || typeof timeline.gateSeen !== "boolean" || !Array.isArray(timeline.comments)) {
+      throw new Error(`Invalid staging proof timeline page ${page} for PR #${number}`);
+    }
+    stagingProofRequired ||= timeline.gateSeen;
+    for (const comment of timeline.comments) {
+      if (head && comment.nodeId && parseStagingProof(comment.body)?.headSha === head) candidates.push(comment.nodeId);
+    }
+    if (timeline.count < pageSize) break;
+  }
 
   if (stagingProofRequired) {
-    const head = headVerdictKey(raw)?.toLowerCase();
-    for (const event of events.reverse()) {
-      if (event.event !== "commented" || !event.nodeId || parseStagingProof(event.body)?.headSha !== head) continue;
+    for (const nodeId of candidates.reverse()) {
       // REST timeline comments identify the original author. Read the body
       // and edit metadata together, and accept only a fresh admin comment.
       const comment = JSON.parse(readApi([
-        "graphql", "-f", `id=${event.nodeId}`, "-f",
+        "graphql", "-f", `id=${nodeId}`, "-f",
         "query=query($id: ID!) { node(id: $id) { ... on IssueComment { body lastEditedAt editor { login } author { __typename login } } } }",
         "--jq", ".data.node",
       ]));
