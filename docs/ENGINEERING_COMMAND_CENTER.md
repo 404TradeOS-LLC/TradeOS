@@ -434,6 +434,8 @@ TradeOS includes two governed maintenance workflows: CodeQL remediation runs on 
 
 ### PR Commander — autonomous PR coordination (live, armed) — 2026-11-10
 
+When a PR requires two-tenant staging evidence, apply `needs-staging-proof` before it becomes eligible for merge. [Record the passing run on the exact head](REPOSITORY_GOVERNANCE.md#pr-commander-staging-proof-and-holds) before handing it back to the queue. Keep `do-not-merge` in place while a founder hold is active.
+
 The [PR Commander](PR_COMMANDER.md) (`.github/workflows/pr-commander.yml`,
 merged as PR #964, squash `0526b61f`, main) adds a third, queue-wide
 automation lane: an hourly sweep at :17 UTC plus a read-only fast path on
