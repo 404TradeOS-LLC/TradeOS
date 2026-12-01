@@ -1,10 +1,7 @@
 import { PrismaClient } from "@prisma/client";
-import express from "express";
 import request from "supertest";
 import { signAuthToken } from "../backend/auth/jwt";
-import { requireAuth } from "../backend/middleware/auth";
-import { errorHandler } from "../backend/middleware/errorHandler";
-import { athenaChatRouter } from "../backend/routes/athena.routes";
+import { createServer } from "../backend/server";
 import { basePrisma, prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import { listCodeReferencesFromDb } from "../modules/costbook/codes/service";
@@ -181,10 +178,7 @@ describe("Codes & Permits registry RLS", () => {
       ATHENA_PROVIDER_MODE: "disabled",
     });
     try {
-      const app = express();
-      app.use(express.json());
-      app.use("/api/v1/athena", requireAuth, athenaChatRouter);
-      app.use(errorHandler);
+      const app = createServer();
 
       const token = signAuthToken({
         sub: "codes-rls-org-a",
