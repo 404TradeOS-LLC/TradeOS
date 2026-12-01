@@ -363,7 +363,18 @@ export class InvoicesService {
     });
     if (!row) throw new ApiError(404, `Invoice ${id} not found`);
 
-    const brand = await getDocumentBrand(orgId, row.project.organization?.name ?? "Your Company Name");
+    // An invoice derived from an accepted proposal carries that proposal's
+    // configured company name (beta item #3): the contractor corrected the
+    // name on the proposal form, and the invoice PDF must print the same
+    // name instead of the bare organization record name. Without a linked
+    // proposal the organization name stands, as before.
+    const linkedProposal = row.proposalId
+      ? await prisma.proposal.findFirst({
+          where: { id: row.proposalId, projectId: row.projectId, project: orgId ? { orgId } : undefined },
+          select: { companyName: true },
+        })
+      : null;
+    const brand = await getDocumentBrand(orgId, linkedProposal?.companyName ?? row.project.organization?.name ?? "Your Company Name");
     const logoImage = await loadOrganizationPdfLogo(orgId);
     const financials = calculateInvoiceFinancials(row.amount, row.status, row.payments);
     const buffer = await renderInvoicePdf(

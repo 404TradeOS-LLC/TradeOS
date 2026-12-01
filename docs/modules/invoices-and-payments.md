@@ -185,13 +185,25 @@ The owner dashboard's Revenue This Week KPI uses the same weekly Payment-ledger 
 
 Invoice PDFs resolve their company identity, contact rail, accent palette, and
 optional trust signals from the authenticated organization's canonical Brand
-Studio profile and document settings. This changes presentation only: invoice
+Studio profile and document settings. The company name follows the shared
+`getDocumentBrand` precedence: an explicitly configured Brand Studio display
+name or legacy settings company name wins, but a document's own configured
+name outranks the bare organization record name. An invoice derived from an
+accepted proposal therefore prints that proposal's stored `companyName`
+(`InvoicesService.getPdf` loads it through the invoice's `proposalId`, scoped
+to the same project and organization); an invoice with no linked proposal
+keeps the organization record name. This changes presentation only: invoice
 amounts, payment records, balance/status derivation, billing permissions,
 payment reconciliation, and organization/RLS boundaries are unchanged.
+Regression coverage: `app/tests/documents.pdf-company-name.test.ts` renders
+real proposal and invoice PDF bytes and asserts the printed company name
+(beta fix-list item #3: both PDFs printed "404 TradeOS LLC" while the
+proposal form said "Demo Contractor Co.").
 
 ## Tests
 
 - `app/tests/invoices.service.test.ts`
+- `app/tests/documents.pdf-company-name.test.ts` — rendered proposal/invoice PDF bytes carry the document company name (beta item #3)
 - `app/tests/invoices.controller.update.test.ts` — PATCH update authorization, payload forwarding, and validation
 - `app/tests/crm.service.test.ts` — payment validation, recorded-payment aggregation, partial-payment derivation, and payment-triggered paid reconciliation
 - `app/tests/invoices.void.test.ts` — regression coverage for raw `void` persistence plus canonical `invoice.voided` delivery/activity metadata

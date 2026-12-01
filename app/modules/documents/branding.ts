@@ -16,25 +16,41 @@ const DEFAULT_BRAND = {
 
 /**
  * Resolve document branding from the authenticated organization context.
- * A caller-provided company name is only a fallback when authenticated
- * organization context is absent; it never overrides persisted organization
- * brand data when an orgId is present.
+ *
+ * Company-name precedence (first non-empty wins):
+ *   1. an explicitly configured Brand Studio display name
+ *      (`BrandProfile.companyDisplayName` — the raw row, not the profile DTO,
+ *      whose display name is backfilled with the organization record name);
+ *   2. a legacy stored organization-settings company name;
+ *   3. a caller-supplied company name — the document's own configured name
+ *      (the proposal row's `companyName`, or an invoice's linked proposal);
+ *   4. the organization record name;
+ *   5. "Your Company Name".
+ *
+ * The document name (3) outranks the bare organization record name (4):
+ * the record name is the account name, not the contractor's configured
+ * trading name, and the Brand Studio backfill used to promote it into (1),
+ * silently discarding the name the user set on the document. Persisted
+ * organization brand data (1–2) still wins over the document name, so an
+ * org rebrand propagates to older documents whose stored name was only a
+ * form default.
  */
-export async function getDocumentBrand(orgId?: string, fallbackCompanyName = "Your Company Name"): Promise<DocumentFrameBrand> {
+export async function getDocumentBrand(orgId?: string, fallbackCompanyName?: string): Promise<DocumentFrameBrand> {
   if (!orgId) return fromFallback(fallbackCompanyName);
 
   const service = new BrandStudioService();
-  const [profile, settings, preview, organization, legacySettings] = await Promise.all([
+  const [profile, settings, preview, organization, legacySettings, brandProfile] = await Promise.all([
     service.getProfile(orgId),
     service.getDocumentSettings(orgId),
     service.getPreview(orgId),
     prisma.organization.findUnique({ where: { id: orgId }, select: { name: true, phone: true, email: true, address: true, logoUrl: true } }),
     prisma.organizationSettings.findUnique({ where: { orgId }, select: { settingsJson: true } }),
+    prisma.brandProfile.findUnique({ where: { organizationId: orgId }, select: { companyDisplayName: true } }),
   ]);
   const legacy = asStringRecord(legacySettings?.settingsJson);
 
   return {
-    companyName: firstNonEmpty(profile.companyDisplayName, legacy.companyName, organization?.name, fallbackCompanyName) || "Your Company Name",
+    companyName: firstNonEmpty(brandProfile?.companyDisplayName, legacy.companyName, fallbackCompanyName, organization?.name) || "Your Company Name",
     tagline: profile.tagline,
     logoUrl: safeAssetUrl(
       resolveDocumentLogoUrl(preview.resolvedLogoUrls.logoUrl, legacy.logoUrl, organization?.logoUrl),
@@ -64,7 +80,7 @@ export async function getDocumentBrand(orgId?: string, fallbackCompanyName = "Yo
   };
 }
 
-function fromFallback(companyName: string): DocumentFrameBrand {
+function fromFallback(companyName?: string): DocumentFrameBrand {
   return {
     companyName: companyName || "Your Company Name",
     tagline: "",
