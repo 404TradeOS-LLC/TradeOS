@@ -76,7 +76,12 @@ test("EditProjectForm offers a customer picker that can link and unlink", () => 
     "must use the canonical SelectField for the customer picker"
   );
   assert.match(source, /<SelectField/, "must render a SelectField for the customer");
-  assert.match(source, /defaultValue=\{project\.customerId \?\? ""\}/, "picker must default to the linked customer");
+  assert.match(
+    source,
+    /const initialCustomerId = project\.customerId \?\? ""/,
+    "picker state must start from the linked customer"
+  );
+  assert.match(source, /value=\{customerId\}/, "picker must be controlled by the selection state");
   assert.match(source, /<option value="">No customer linked<\/option>/, "picker must offer an explicit unlink option");
   assert.match(
     source,
@@ -86,8 +91,30 @@ test("EditProjectForm offers a customer picker that can link and unlink", () => 
   assert.match(source, /value=\{customer\.id\}/, "each option must submit the customer id");
 });
 
+test("EditProjectForm only submits customerId when the selection changes", () => {
+  const source = readSource("edit-form.tsx");
+  // A linked customer missing from the list (e.g. soft-deleted) must never be
+  // silently unlinked by an unrelated edit: the field is omitted unless the
+  // user changes the selection.
+  assert.match(
+    source,
+    /\{customerId !== initialCustomerId && <input type="hidden" name="customerId" value=\{customerId\} \/>\}/,
+    "customerId must be submitted only when the selection differs from the loaded link"
+  );
+  assert.match(
+    source,
+    /linkedCustomerMissing/,
+    "must detect a linked customer absent from the picker options"
+  );
+  assert.match(
+    source,
+    /<option value=\{project\.customerId \?\? ""\} disabled>/,
+    "a missing linked customer must stay visible as a disabled option, never as a silently dropped link"
+  );
+});
+
 test("updateProjectAction sends the picked customer (or an explicit unlink) to the project PATCH", () => {
   const source = readSource("../../../../app/actions/projects.ts");
-  assert.match(source, /formData\.get\("customerId"\)/, "must read the picked customerId from the form");
-  assert.match(source, /customerId: customerId \|\| null/, "an empty pick must send null (unlink), not omit the field");
+  assert.match(source, /formData\.has\("customerId"\)/, "must send customerId only when the picker changed");
+  assert.match(source, /customerId: customerId \|\| null/, "an explicit empty pick must send null (unlink), not omit the field");
 });

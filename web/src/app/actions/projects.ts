@@ -88,9 +88,12 @@ export async function updateProjectAction(_prev: FormActionState, formData: Form
   const jobType = String(formData.get("jobType") ?? "").trim();
   const siteAddress = String(formData.get("siteAddress") ?? "").trim();
   const simpleScope = String(formData.get("simpleScope") ?? "").trim();
-  // The customer picker submits the linked customer's id, or "" for
-  // "No customer linked" — an explicit unlink, not "leave unchanged".
-  const customerId = String(formData.get("customerId") ?? "").trim();
+  // The picker submits customerId only when the selection changed (the form
+  // carries the field solely on change). An untouched picker leaves the link
+  // alone — a linked customer missing from the list is never silently
+  // unlinked by an unrelated edit. An explicit "No customer linked" pick
+  // submits "" and unlinks.
+  const customerId = formData.has("customerId") ? String(formData.get("customerId") ?? "").trim() : undefined;
 
   if (!name) return { error: "Project name is required." };
 
@@ -103,7 +106,7 @@ export async function updateProjectAction(_prev: FormActionState, formData: Form
         jobType: jobType || undefined,
         siteAddress: siteAddress || undefined,
         simpleScope: simpleScope || undefined,
-        customerId: customerId || null,
+        ...(customerId !== undefined ? { customerId: customerId || null } : {}),
       }),
     });
   } catch (err) {
