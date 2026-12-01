@@ -1,3 +1,4 @@
+import { clientFetch } from "./clientApi";
 import type { EstimateScopeClarification } from "./estimate-scope-clarification";
 
 // ATHENA UNDERSTOOD (Option A, 2026-11-30): the saved scope
@@ -31,4 +32,21 @@ export interface SavedScopeInterpretation {
   clarification: EstimateScopeClarification | null;
   detectedTrade: string | null;
   confidenceScore: number;
+}
+
+// ATHENA UNDERSTOOD in the builder Scope stage (2026-11-30): client-side
+// read of the same endpoint the assist page reads server-side
+// (`GET /api/v1/estimates/:id/ai-estimator/interpretation`). No draft is
+// generated, nothing is persisted, and no LLM is called — the backend
+// replays the deterministic parse over the stored scope. Goes through the
+// same-origin proxy like the clarification read in
+// `./estimate-scope-clarification.ts`; the caller shows the same
+// nonblocking notice + retry as the clarification read on failure,
+// never a blocking error.
+export async function getSavedScopeInterpretation(estimateId: string) {
+  const response = await clientFetch<{ interpretation: SavedScopeInterpretation }>(
+    `/estimates/${encodeURIComponent(estimateId)}/ai-estimator/interpretation`,
+    { cache: "no-store" },
+  );
+  return response.interpretation;
 }

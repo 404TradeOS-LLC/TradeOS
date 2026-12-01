@@ -8,6 +8,7 @@ import { clientFetch } from "@/lib/clientApi";
 import { PageHeader } from "@/components/shared/page-header";
 import { EstimateScopeClarificationForm, ScopeClarificationSummary } from "@/components/estimate-assist/estimate-scope-clarification";
 import { getEstimateScopeClarification, type EstimateScopeClarification } from "@/lib/estimate-scope-clarification";
+import { getSavedScopeInterpretation, type SavedScopeInterpretation } from "@/lib/estimate-scope-interpretation";
 import { ContextualAthenaPanel } from "@/components/estimate-assist/contextual-athena-panel";
 import { assessCostItemMapping, type StarterCatalogComponent, type StarterCatalogTemplate } from "@/components/costbook/assembly-catalog-model";
 import { MappingResolveChecklist } from "@/components/costbook/mapping-resolve-checklist";
@@ -533,6 +534,23 @@ function EstimateStageFlow({
     enabled: Boolean(persistedScope.trim()),
     retry: false,
   });
+  // ATHENA UNDERSTOOD in the Scope stage (2026-11-30): the saved scope's
+  // interpretation, re-derived on read by the same endpoint the assist
+  // page reads server-side. Same failure rule as the clarification query
+  // — a failed read shows the same nonblocking notice + retry as the
+  // clarification's, never a blocking error state. Keyed on the trimmed
+  // persisted scope so a saved scope change re-derives the summary; the
+  // section is suppressed while the scope is dirty, so it never
+  // describes unsaved text. The render also requires the response's
+  // scopeOfWork to match the persisted scope, so a refetch can never
+  // show another scope's parse (CodeRabbit #1203).
+  const interpretationKey = ["estimate-scope-interpretation", estimateId, persistedScope.trim()];
+  const interpretation = useQuery({
+    queryKey: interpretationKey,
+    queryFn: () => getSavedScopeInterpretation(estimateId),
+    enabled: Boolean(persistedScope.trim()),
+    retry: false,
+  });
   const [openClarification, setOpenClarification] = useState<EstimateScopeClarification | null>(null);
   const scopeCheckTrigger = useRef<HTMLButtonElement>(null);
   const rememberClarification = (saved: EstimateScopeClarification) => {
@@ -710,6 +728,14 @@ function EstimateStageFlow({
               {clarification.isError && !scopeDirty ? (
                 <p className="text-sm text-destructive" role="alert">
                   Scope check could not load. <Button variant="link" className="min-h-11 px-1" onClick={() => void clarification.refetch()}>Retry scope check</Button>
+                </p>
+              ) : null}
+              {interpretation.data?.parsedScope && !scopeDirty && interpretation.data.scopeOfWork.trim() === persistedScope.trim() ? (
+                <ScopeInterpretationSummary interpretation={interpretation.data} />
+              ) : null}
+              {interpretation.isError && !scopeDirty ? (
+                <p className="text-sm text-destructive" role="alert">
+                  Athena summary could not load. <Button variant="link" className="min-h-11 px-1" onClick={() => void interpretation.refetch()}>Retry Athena summary</Button>
                 </p>
               ) : null}
               <EstimateCodesHints estimateId={estimateId} />
@@ -936,6 +962,59 @@ function EstimateFinalizationError({ message }: { message: string }) {
  * derives from the persisted DES-10-F1 clarification answer and it does
  * not gate finalization.
  */
+/**
+ * ATHENA UNDERSTOOD in the Scope stage (2026-11-30, Billy's word "Put it
+ * in the builder Scope stage too"): the saved scope's parsed-scope
+ * summary, re-derived on read by the same endpoint the assist route
+ * reads server-side. Read-only display of deterministic parse data —
+ * detected trade, quantities, materials, site constraints, missing
+ * information — in the Figma one-line style ("192 sq ft · demolition &
+ * disposal · PT framing and decking", frame 383:302). Quantities render
+ * from the parser's own source text so the wording stays the
+ * contractor's, never a re-mapped unit label. It never feeds
+ * suggestions or apply: no button, no mutation, no draft input. Renders
+ * nothing when the scope has no parsed scope or the parse carries
+ * nothing to summarize. A failed read is disclosed by the nonblocking
+ * notice at the call site (same pattern as the clarification's
+ * "Scope check could not load"); the summary itself never renders
+ * error UI.
+ */
+function ScopeInterpretationSummary({ interpretation }: { interpretation: SavedScopeInterpretation }) {
+  const parsed = interpretation.parsedScope;
+  if (parsed === null) return null;
+  const summaryParts = [
+    ...parsed.quantities.map((quantity) => (quantity.sourceText.trim() ? quantity.sourceText : `${quantity.value} ${quantity.unit}`)),
+    ...parsed.materials,
+  ];
+  const detectedTrade = parsed.detectedTrade ?? interpretation.detectedTrade;
+  if (
+    summaryParts.length === 0 &&
+    !detectedTrade &&
+    parsed.siteConstraints.length === 0 &&
+    parsed.missingInformation.length === 0
+  ) {
+    return null;
+  }
+  return (
+    <section aria-label="Athena understood" className="space-y-2 border-t border-border pt-3">
+      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-foreground">Athena understood</p>
+      {summaryParts.length > 0 ? <p className="text-sm">{summaryParts.join(" · ")}</p> : null}
+      {detectedTrade ? (
+        <p className="text-sm text-muted-foreground">
+          Detected trade: {detectedTrade}
+          {interpretation.confidenceScore ? ` · ${interpretation.confidenceScore}% confidence` : ""}
+        </p>
+      ) : null}
+      {parsed.siteConstraints.length > 0 ? (
+        <p className="text-sm text-muted-foreground">Site constraints: {parsed.siteConstraints.join("; ")}</p>
+      ) : null}
+      {parsed.missingInformation.length > 0 ? (
+        <p className="text-sm text-muted-foreground">Still to confirm: {parsed.missingInformation.join("; ")}</p>
+      ) : null}
+    </section>
+  );
+}
+
 /**
  * DES-10 Review item 02 — footing assumption (Figma 378:443 / 287:240).
  * A status row, not a third checkbox: the state derives from the
