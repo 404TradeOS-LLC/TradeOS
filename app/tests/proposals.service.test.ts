@@ -560,6 +560,53 @@ describe("ProposalsService", () => {
     await expect(service.send("proposal-1", "org-1")).rejects.toThrow("already been sent");
   });
 
+  it("rejects sending a proposal with no customer linked", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      ...proposalRow("draft"),
+      project: { orgId: "org-1", customer: null },
+    });
+
+    const service = new ProposalsService();
+    await expect(service.send("proposal-1", "org-1", "owner-1")).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.send("proposal-1", "org-1", "owner-1")).rejects.toThrow("Link a customer");
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+    expect(mockAthenaEventService.publish).not.toHaveBeenCalled();
+  });
+
+  it("rejects sending a proposal whose customer has no email address", async () => {
+    mockPrisma.proposal.findFirst
+      .mockResolvedValueOnce({
+        ...proposalRow("draft"),
+        project: { orgId: "org-1", customer: { id: "customer-1", email: null } },
+      })
+      .mockResolvedValueOnce({
+        ...proposalRow("draft"),
+        project: { orgId: "org-1", customer: { id: "customer-1", email: "   " } },
+      });
+
+    const service = new ProposalsService();
+    await expect(service.send("proposal-1", "org-1", "owner-1")).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.send("proposal-1", "org-1", "owner-1")).rejects.toThrow("Link a customer");
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+    expect(mockAthenaEventService.publish).not.toHaveBeenCalled();
+  });
+
+  it("rejects resending a proposal with no customer linked", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      ...proposalRow("sent"),
+      project: { orgId: "org-1", customer: null },
+    });
+
+    await expect(new ProposalsService().resend("proposal-1", "org-1", "owner-1")).rejects.toMatchObject({ statusCode: 409 });
+    expect(mockPrisma.proposal.update).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+  });
+
   it("accepts a sent proposal", async () => {
     mockPrisma.proposal.findFirst
       .mockResolvedValueOnce({

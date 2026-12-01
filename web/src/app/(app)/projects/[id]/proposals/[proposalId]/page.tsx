@@ -129,7 +129,7 @@ export default async function ProposalDetailPage({
             </CardContent>
           </Card>
 
-          <ProposalLifecyclePanel projectId={projectId} proposal={proposal} />
+          <ProposalLifecyclePanel projectId={projectId} proposal={proposal} customer={project.customer} />
           <ProposalAcceptanceCard proposal={proposal} />
 
           <ActivityTimeline title="Proposal activity" items={timeline} />

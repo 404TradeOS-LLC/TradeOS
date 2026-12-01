@@ -609,10 +609,27 @@ export class ProposalsService {
     });
   }
 
+  /**
+   * Beta fix-list item #6: a proposal must never flip to "sent" with no
+   * recipient. Send and resend both require a linked customer with an email
+   * address on the project; otherwise the status claims the customer
+   * received a proposal nobody got. The web UI disables Send and confirms
+   * the recipient first — this is the server-side backstop for older
+   * bundles and direct API callers.
+   */
+  private assertSendRecipient(row: { project?: { customer?: { email?: string | null } | null } | null }, id: string): void {
+    if (!row.project?.customer?.email?.trim()) {
+      throw new ApiError(409, `Link a customer with an email address to this project before sending proposal ${id}`);
+    }
+  }
+
   async send(id: string, orgId?: string, actorUserId?: string): Promise<ProposalDTO> {
     const row = await this.findOrThrow(id, orgId);
     if (row.status !== "draft") throw new ApiError(409, `Proposal ${id} has already been sent`);
     this.normalizePaymentSchedule(row.paymentScheduleJson);
+    // Recipient guard runs after the draft's own validation and before any
+    // mutation, so a malformed draft still reports its own defect first.
+    this.assertSendRecipient(row, id);
     // Sending and staff-recorded offline approval compete for the same draft.
     // Require the exact revision we validated so neither can overwrite the other.
     const updated = await prisma.proposal.updateMany({
@@ -959,6 +976,7 @@ export class ProposalsService {
     if (!["sent", "viewed"].includes(currentStatus)) {
       throw new ApiError(409, `Proposal ${id} cannot be resent from status ${currentStatus}`);
     }
+    this.assertSendRecipient(row, id);
 
     const updated = await prisma.proposal.update({
       where: { id },

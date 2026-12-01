@@ -5,6 +5,10 @@ import { readFileSync } from "node:fs";
 const panel = readFileSync(new URL("./proposal-lifecycle-panel.tsx", import.meta.url), "utf8");
 const actions = readFileSync(new URL("../../app/actions/proposals.ts", import.meta.url), "utf8");
 const timeline = readFileSync(new URL("../../lib/document-workflow.ts", import.meta.url), "utf8");
+const page = readFileSync(
+  new URL("../../app/(app)/projects/[id]/proposals/[proposalId]/page.tsx", import.meta.url),
+  "utf8",
+);
 
 test("draft proposals expose a separate confirmed offline acceptance form", () => {
   assert.match(panel, /proposal.status === "draft" && \(\s*<form action=\{offlineFormAction\}/);
@@ -25,4 +29,36 @@ test("offline approval posts to its dedicated endpoint, not the send or portal a
 test("offline approval is distinguished from delivery in the proposal timeline", () => {
   assert.match(timeline, /staff_recorded_offline/);
   assert.match(timeline, /Proposal accepted offline/);
+});
+
+// Beta fix-list item #6: a proposal must never flip to "sent" with no
+// recipient. The panel receives the project's linked customer, blocks Send
+// without one (or without an email), and confirms the recipient first.
+test("send is disabled without a linked customer and points at Edit project", () => {
+  assert.match(panel, /customer: \{ name: string; email: string \| null \} \| null/);
+  assert.match(panel, /const recipientEmail = customer\?\.email\?\.trim\(\) \|\| null/);
+  assert.match(panel, /<Button type="submit" className="w-full" disabled>\s*Send to customer/);
+  assert.match(panel, /Link a customer first/);
+  assert.match(panel, /Link a customer in Edit project/);
+  assert.match(panel, /href=\{`\/projects\/\$\{projectId\}\/edit`\}/);
+});
+
+test("send shows the recipient and asks for confirmation before submitting", () => {
+  assert.match(panel, /Sends to \{recipient\.name\} \(\{recipient\.email\}\)/);
+  assert.match(panel, /<Button type="button" className="w-full" disabled=\{isPending\} onClick=\{\(\) => setConfirmingSend\(true\)\}>/);
+  assert.match(panel, /Send this proposal to/);
+  assert.match(panel, /\{recipient\.name\}/);
+  assert.match(panel, /\{recipient\.email\}/);
+  assert.match(panel, /Confirm send/);
+  assert.match(panel, /onClick=\{\(\) => setConfirmingSend\(false\)\}>/);
+});
+
+test("resend is disabled without a recipient and names the recipient otherwise", () => {
+  assert.match(panel, /Resends to \{recipient\.name\} \(\{recipient\.email\}\)/);
+  assert.match(panel, /disabled=\{isPending \|\| !recipient\}>/);
+  assert.match(panel, /link a customer with an email before resending/);
+});
+
+test("staff proposal page passes the project's linked customer to the panel", () => {
+  assert.match(page, /<ProposalLifecyclePanel projectId=\{projectId\} proposal=\{proposal\} customer=\{project\.customer\} \/>/);
 });

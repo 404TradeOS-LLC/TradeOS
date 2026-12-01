@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import Link from "next/link";
 import { createContractAction } from "@/app/actions/contracts";
 import { acceptOfflineProposalAction, acceptProposalAction, duplicateProposalAction, rejectProposalAction, resendProposalAction, sendProposalAction } from "@/app/actions/proposals";
@@ -14,9 +14,13 @@ import { buildProposalTimeline, formatDateTime, getProposalDisplayStatus } from 
 interface ProposalLifecyclePanelProps {
   projectId: string;
   proposal: Proposal;
+  // The project's linked customer (from the detail page's project load).
+  // Send/resend are blocked without one — beta fix-list item #6: a proposal
+  // must never flip to "sent" with no recipient.
+  customer: { name: string; email: string | null } | null;
 }
 
-export function ProposalLifecyclePanel({ projectId, proposal }: ProposalLifecyclePanelProps) {
+export function ProposalLifecyclePanel({ projectId, proposal, customer }: ProposalLifecyclePanelProps) {
   const [sendState, sendFormAction, sendPending] = useActionState(sendProposalAction, undefined);
   const [resendState, resendFormAction, resendPending] = useActionState(resendProposalAction, undefined);
   const [acceptState, acceptFormAction, acceptPending] = useActionState(acceptProposalAction, undefined);
@@ -28,6 +32,12 @@ export function ProposalLifecyclePanel({ projectId, proposal }: ProposalLifecycl
   const isPending = sendPending || resendPending || acceptPending || offlinePending || rejectPending || contractPending || duplicatePending;
   const displayStatus = getProposalDisplayStatus(proposal);
   const timeline = buildProposalTimeline(proposal);
+  // Beta fix-list item #6: Send needs a real recipient. A linked customer
+  // without an email address is the same as no customer — there is nowhere
+  // to send the proposal to.
+  const recipientEmail = customer?.email?.trim() || null;
+  const recipient = customer && recipientEmail ? { name: customer.name, email: recipientEmail } : null;
+  const [confirmingSend, setConfirmingSend] = useState(false);
 
   return (
     <Card className="border-border/70">
@@ -52,9 +62,46 @@ export function ProposalLifecyclePanel({ projectId, proposal }: ProposalLifecycl
         {proposal.status === "draft" && (
           <form action={sendFormAction} className="space-y-3">
             <HiddenFields projectId={projectId} proposalId={proposal.id} />
-            <Button type="submit" className="w-full" disabled={isPending}>
-              {sendPending ? "Sending…" : "Send to customer"}
-            </Button>
+            {recipient ? (
+              confirmingSend ? (
+                <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-4">
+                  <p className="text-sm">
+                    Send this proposal to <span className="font-medium">{recipient.name}</span> (
+                    <span className="font-medium">{recipient.email}</span>)?
+                  </p>
+                  <div className="flex gap-2">
+                    <Button type="submit" className="flex-1" disabled={isPending}>
+                      {sendPending ? "Sending…" : "Confirm send"}
+                    </Button>
+                    <Button type="button" variant="outline" className="flex-1" disabled={isPending} onClick={() => setConfirmingSend(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <p className="text-sm text-muted-foreground">
+                    Sends to {recipient.name} ({recipient.email}).
+                  </p>
+                  <Button type="button" className="w-full" disabled={isPending} onClick={() => setConfirmingSend(true)}>
+                    Send to customer
+                  </Button>
+                </>
+              )
+            ) : (
+              <>
+                <Button type="submit" className="w-full" disabled>
+                  Send to customer
+                </Button>
+                <p className="text-sm text-muted-foreground">
+                  Link a customer first — this project has {customer ? "a customer with no email address" : "no customer linked"} to send
+                  to.{" "}
+                  <Link href={`/projects/${projectId}/edit`} className="font-medium text-foreground underline">
+                    Link a customer in Edit project
+                  </Link>
+                </p>
+              </>
+            )}
             {sendState?.error && <p className="text-sm text-destructive">{sendState.error}</p>}
           </form>
         )}
@@ -105,7 +152,19 @@ export function ProposalLifecyclePanel({ projectId, proposal }: ProposalLifecycl
           <div className="space-y-3">
             <form action={resendFormAction} className="space-y-3">
               <HiddenFields projectId={projectId} proposalId={proposal.id} />
-              <Button type="submit" variant="outline" className="w-full" disabled={isPending}>
+              {recipient ? (
+                <p className="text-sm text-muted-foreground">
+                  Resends to {recipient.name} ({recipient.email}).
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  The linked customer was removed or has no email address — link a customer with an email before resending.{" "}
+                  <Link href={`/projects/${projectId}/edit`} className="font-medium text-foreground underline">
+                    Link a customer in Edit project
+                  </Link>
+                </p>
+              )}
+              <Button type="submit" variant="outline" className="w-full" disabled={isPending || !recipient}>
                 {resendPending ? "Resending…" : "Resend proposal"}
               </Button>
               {resendState?.error && <p className="text-sm text-destructive">{resendState.error}</p>}
