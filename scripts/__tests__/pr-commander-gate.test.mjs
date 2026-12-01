@@ -521,8 +521,12 @@ test("workflow snapshot evidence retains removed gates and accepts only an admin
   writeFileSync(snapshotPath, JSON.stringify(raw));
   writeFileSync(join(dir, "gh"), `#!/usr/bin/env node
 const args = process.argv.slice(2);
-if (args[0] === "api" && args[1] === "--paginate" && args[2].endsWith("/timeline?per_page=100")) {
-  process.stdout.write(process.env.MOCK_TIMELINE);
+if (args[0] === "api" && args[1].includes("/timeline?per_page=100&page=")) {
+  if (!args[3].includes("length <= 200")) process.exit(1);
+  const page = Number(args[1].split("&page=")[1]);
+  const pages = JSON.parse(process.env.MOCK_TIMELINE);
+  if (!pages[page - 1]) process.exit(1);
+  console.log(JSON.stringify(pages[page - 1]));
 } else if (args[0] === "api" && args[1] === "graphql" && args.includes("id=fixture-comment")
     && args.some((arg) => arg.includes("lastEditedAt editor { login }"))) {
   console.log(process.env.MOCK_COMMENT);
@@ -533,23 +537,24 @@ if (args[0] === "api" && args[1] === "--paginate" && args[2].endsWith("/timeline
 }
 `, { mode: 0o755 });
   const cli = fileURLToPath(new URL("../pr-commander.mjs", import.meta.url));
-  const removed = { event: "unlabeled", label: "needs-staging-proof" };
-  const commentEvent = { event: "commented", nodeId: "fixture-comment", body: raw.body };
+  const unrelatedPage = { count: 100, gateSeen: false, comments: [] };
+  const removed = { count: 1, gateSeen: true, comments: [] };
+  const withProof = { ...removed, count: 2, comments: [{ nodeId: "fixture-comment", body: raw.body }] };
   const comment = { author: { login: "operator", __typename: "User" }, body: raw.body, lastEditedAt: null, editor: null };
-  for (const [events, currentComment, permission, expected] of [
-    [[removed], null, "admin", "BLOCKED"],
-    [[removed, commentEvent], comment, "read", "BLOCKED"],
-    [[removed, commentEvent], { ...comment, lastEditedAt: "2026-12-01T06:00:00Z" }, "admin", "BLOCKED"],
-    [[removed, commentEvent], { ...comment, editor: { login: "operator" } }, "admin", "BLOCKED"],
-    [[removed, commentEvent], { ...comment, body: `Staging proof: ${HEAD_B} ${PROOF_RUN}` }, "admin", "BLOCKED"],
-    [[removed, commentEvent], comment, "admin", "MERGE_READY"],
+  for (const [pages, currentComment, permission, expected] of [
+    [[unrelatedPage, removed], null, "admin", "BLOCKED"],
+    [[unrelatedPage, withProof], comment, "read", "BLOCKED"],
+    [[withProof], { ...comment, lastEditedAt: "2026-12-01T06:00:00Z" }, "admin", "BLOCKED"],
+    [[withProof], { ...comment, editor: { login: "operator" } }, "admin", "BLOCKED"],
+    [[withProof], { ...comment, body: `Staging proof: ${HEAD_B} ${PROOF_RUN}` }, "admin", "BLOCKED"],
+    [[unrelatedPage, withProof], comment, "admin", "MERGE_READY"],
   ]) {
     const result = spawnSync(process.execPath, [cli, "--gate-evidence", snapshotPath], {
       encoding: "utf8",
       env: {
         ...process.env,
         PATH: [dir, process.env.PATH].join(delimiter),
-        MOCK_TIMELINE: events.map((event) => JSON.stringify(event)).join("\n"),
+        MOCK_TIMELINE: JSON.stringify(pages),
         MOCK_COMMENT: JSON.stringify(currentComment),
         MOCK_PERMISSION: permission,
       },
