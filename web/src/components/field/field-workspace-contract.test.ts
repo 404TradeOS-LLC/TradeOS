@@ -64,7 +64,7 @@ test("field action controls remain bounded to the existing lifecycle transitions
   assert.match(actions, /pause/);
   assert.match(actions, /resume/);
   assert.match(actions, /complete/);
-  assert.match(actions, /fixed inset-x-4 bottom-\[calc\(env\(safe-area-inset-bottom\)\+5\.5rem\)\]/);
+  assert.match(actions, /fixed inset-x-4 bottom-\[var\(--control-dock-clearance\)\]/);
   assert.match(actions, /Completes field work\. Invoice handoff stays separate\./);
   assert.doesNotMatch(actions, /["'](?:schedule|assign|delete)["']/i);
 });

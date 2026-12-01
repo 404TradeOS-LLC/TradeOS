@@ -73,7 +73,7 @@ export function JobAthenaSheet({
       label={`Athena · ${jobTitle}`}
       closeLabel="Close Athena"
       onClose={handleClose}
-      panelClassName="inset-x-2 top-28 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] max-h-none rounded-2xl border pb-4"
+      panelClassName="inset-x-2 top-28 bottom-[var(--control-dock-height)] max-h-none rounded-2xl border pb-4"
     >
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">

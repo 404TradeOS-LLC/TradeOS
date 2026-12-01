@@ -589,7 +589,7 @@ export function AthenaWorkspace({
             ) : null}
           </div>
 
-          <form onSubmit={onSubmit} className={cn("border-t border-border/70 bg-card/95 p-4 sm:p-5", !compact && "sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] backdrop-blur 2xl:bottom-0", compact && stickyComposer && "sticky bottom-0 backdrop-blur")}>
+          <form onSubmit={onSubmit} className={cn("border-t border-border/70 bg-card/95 p-4 sm:p-5", !compact && "sticky bottom-[var(--control-dock-height)] backdrop-blur 2xl:bottom-[var(--control-dock-height)]", compact && stickyComposer && "sticky bottom-0 backdrop-blur")}>
             <label htmlFor="athena-message" className="sr-only">Ask Athena</label>
             <Textarea
               id="athena-message"
