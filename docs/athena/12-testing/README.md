@@ -103,3 +103,8 @@ scenarios. Measure model accuracy, grounding, latency and cost separately
 through an opt-in live suite with an explicit request and spend budget.
 Authenticated tenant isolation and full estimate acceptance require their
 respective integration and nonproduction runs.
+
+AIQ-03 converts KNW-003 into a normal passing assertion after whole-word
+matching in the existing Knowledge Runtime. All ten expected behaviors held
+after the change. The broader local Knowledge Runtime and benchmark run passed
+89 tests across nine suites.

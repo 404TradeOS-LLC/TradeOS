@@ -140,3 +140,7 @@ Route-level permission checks were added in `app/backend/controllers/aiEstimateA
 
 Estimate-assist generation, clarification and target IDs retain their existing UUID-shaped input contract through `z.guid()` under patched Zod 4. Scope defaults and the one-question interaction are unchanged. The upgrade adds no estimate approval, pricing mutation, regeneration or tenant access authority. See `docs/architecture/API_VALIDATION_RUNTIME_UPGRADE.md` for dependency versions, verification and rollback.
 
+
+Knowledge Runtime fallback retrieval matches complete words in catalog
+descriptions and word sequences in names and categories. A scope term such as
+`wall` does not select a wallpaper-only record on the basis of that substring.
