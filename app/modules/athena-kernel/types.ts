@@ -82,6 +82,12 @@ export interface AthenaVoiceConfirmationChallenge {
   prompt: string;
 }
 
+export interface AthenaContextUsedEntry {
+  providerId: string;
+  label: string;
+  itemCount: number;
+}
+
 export interface AthenaKernelResult {
   success: boolean;
   executionId: string;
@@ -91,6 +97,7 @@ export interface AthenaKernelResult {
   message: string | null;
   warnings: AthenaWarning[];
   followUps: AthenaFollowUp[];
+  contextUsed: AthenaContextUsedEntry[];
   telemetry: AthenaTelemetryReference;
   voiceConfirmation?: AthenaVoiceConfirmationChallenge;
   error?: AthenaToolError;

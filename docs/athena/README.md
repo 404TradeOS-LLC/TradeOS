@@ -106,7 +106,17 @@ The web product has two distinct Athena surfaces:
 
 The reusable browser client lives at `web/src/lib/athena-client.ts` and supports only the public chat contract: message, optional conversation id, optional selected scope, safe interaction metadata, and optional idempotency key. The current contractor workspace deliberately does not generate a `conversationId`, because the platform does not yet have a durable contractor conversation/session lifecycle behind that reference; visible turns are page-local UI history. The workspace renders only fields present in `AthenaKernelResult`. It does not infer hidden planner steps, tool arguments, provider payloads, or business-state changes.
 
-The current result contract has two visible product limits. First, it does not return a provider-by-provider context attribution list; the UI must not invent a “context used” panel beyond selected scope and generic trust boundaries. Second, `awaiting_approval` does not itself provide a contractor-ready confirmation payload; the UI reports that confirmation is required and leaves execution blocked rather than exposing operator IDs/hashes or inventing a direct write. A future contractor approval card must bind to the existing durable approval/risk/idempotency contract.
+The workspace's **Context used** section shows the latest response's
+`contextUsed` provider labels and item counts. An empty or older response
+with no attribution shows “No additional context used.” The job route
+reuses the same section in its desktop rail and compact mobile sheet. See
+[Context used in chat responses](07-context-engine/README.md#context-used-in-chat-responses)
+for how the kernel derives the list.
+
+An `awaiting_approval` envelope reports that confirmation is required and
+points authorized users to the approvals queue. A future contractor
+approval execution flow must bind to the durable approval, risk, and
+idempotency contract.
 
 Clarification follows the product behavior contract: when the kernel returns `needs_clarification`, the workspace presents one question at a time.
 

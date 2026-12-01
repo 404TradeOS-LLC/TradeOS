@@ -1,5 +1,5 @@
 import { scanContextSectionForInjection } from "../athena-security/contextTrust";
-import type { AthenaProviderSection, AthenaWarning } from "../athena-kernel/types";
+import type { AthenaContextUsedEntry, AthenaProviderSection, AthenaWarning } from "../athena-kernel/types";
 import { ATHENA_PROVIDER_AGGREGATE_BUDGET } from "./budget";
 import { AthenaContextCache, buildAthenaContextCacheKey } from "./cache";
 import {
@@ -20,6 +20,7 @@ import {
   AthenaContextAssemblyRequest,
   AthenaContextAssemblyResult,
   AthenaContextProviderDefinition,
+  AthenaContextProviderSnapshot,
   AthenaContextSectionName,
 } from "./types";
 
@@ -135,8 +136,9 @@ function cacheHitSection(section: AthenaProviderSection): AthenaProviderSection 
   return { ...section, freshness: { ...section.freshness, status: "fresh", cacheHit: true } };
 }
 
-export async function assembleAthenaContext(registry: AthenaContextRegistry, request: AthenaContextAssemblyRequest, cache: AthenaContextCache<AthenaProviderSection> = new AthenaContextCache()): Promise<AthenaContextAssemblyResult> {
+export async function assembleAthenaContext(registry: AthenaContextRegistry, request: AthenaContextAssemblyRequest, cache: AthenaContextCache<AthenaContextProviderSnapshot> = new AthenaContextCache()): Promise<AthenaContextAssemblyResult> {
   const sections: Partial<Record<AthenaContextSectionName, AthenaProviderSection>> = {};
+  const contextUsed: AthenaContextUsedEntry[] = [];
   const warnings: AthenaWarning[] = [];
   const audit: AthenaContextAssemblyAudit[] = [];
   let stoppedByCriticalFailure = false;
@@ -146,7 +148,7 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
 
   const tryIncludeProviderSection = (
     provider: AthenaContextProviderDefinition<unknown>,
-    section: AthenaProviderSection,
+    { section, itemCount }: AthenaContextProviderSnapshot,
     now: string
   ): boolean => {
     const sectionBytes = estimateBytes(section);
@@ -162,6 +164,9 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
     }
 
     sections[provider.section] = { ...section, estimatedTokens: sectionEstimatedTokens };
+    if (itemCount > 0 && section.data != null) {
+      contextUsed.push({ providerId: provider.id, label: provider.name, itemCount });
+    }
     providerCount += 1;
     aggregateBytes += sectionBytes;
     aggregateEstimatedTokens += sectionEstimatedTokens;
@@ -205,16 +210,16 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
       : undefined;
     const cached = cacheKey ? cache.get(cacheKey) : undefined;
     if (cached) {
-      const cachedSection = cacheHitSection(cached);
-      if (!tryIncludeProviderSection(provider, cachedSection, new Date().toISOString())) continue;
-      if (cached.injectionScan?.suspicious) warnings.push(athenaContextPossibleInjectionWarning(provider.id, cached.injectionScan.matchedPatternNames));
+      const cachedSection = cacheHitSection(cached.section);
+      if (!tryIncludeProviderSection(provider, { ...cached, section: cachedSection }, new Date().toISOString())) continue;
+      if (cachedSection.injectionScan?.suspicious) warnings.push(athenaContextPossibleInjectionWarning(provider.id, cachedSection.injectionScan.matchedPatternNames));
       audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: "activated" });
       continue;
     }
 
     const fetchedAt = new Date();
     const deadline = new Date(fetchedAt.getTime() + provider.timeoutMs);
-    let outcome: { ok: true; section: AthenaProviderSection } | { ok: false; reason: string };
+    let outcome: { ok: true; snapshot: AthenaContextProviderSnapshot } | { ok: false; reason: string };
     try {
       const result = await raceWithTimeout(
         (signal) => provider.provide({
@@ -262,9 +267,10 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
           estimatedTokens: Math.ceil(bytes / 4),
           injectionScan,
         };
-        if (cacheKey) cache.set(cacheKey, section, provider.freshnessTtlMs);
+        const snapshot = { section, itemCount: result.itemCount };
+        if (cacheKey) cache.set(cacheKey, snapshot, provider.freshnessTtlMs);
         if (injectionScan.suspicious) warnings.push(athenaContextPossibleInjectionWarning(provider.id, injectionScan.matchedPatternNames));
-        outcome = { ok: true, section };
+        outcome = { ok: true, snapshot };
       }
     } catch (error) {
       const reason = error instanceof AthenaContextProviderAbortedError ? error.reason : error instanceof AthenaContextProviderFetchError ? error.reason : "unexpected_error";
@@ -272,7 +278,7 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
     }
 
     if (outcome.ok) {
-      if (!tryIncludeProviderSection(provider, outcome.section, fetchedAt.toISOString())) continue;
+      if (!tryIncludeProviderSection(provider, outcome.snapshot, fetchedAt.toISOString())) continue;
       audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: "activated" });
       continue;
     }
@@ -288,5 +294,5 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
     audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: status });
   }
 
-  return { sections, warnings, audit, stoppedByCriticalFailure };
+  return { sections, contextUsed, warnings, audit, stoppedByCriticalFailure };
 }

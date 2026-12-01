@@ -23,7 +23,7 @@
     "jobs:athena-observability-export": "ts-node scripts/run-athena-observability-export.ts",
     "jobs:athena-observability-alerts": "ts-node scripts/run-athena-observability-alerts.ts",
     "demo:trainingless-estimate": "ts-node modules/trainingless-estimate-demo/demo.ts",
-    "test": "jest --runInBand",
+    "test": "node --max-old-space-size=4096 ./node_modules/jest/bin/jest.js --runInBand",
     "test:integration": "bash scripts/test-integration-db.sh",
     "athena:contracts": "jest --runInBand --testPathPatterns \"athena-(kernel|tool-registry|context-engine|permissions|planner|action-engine|memory|events|security|tool-sdk|plugin-sdk(?:\\.[a-z.-]+)?|mobile(?:-context)?|tools\\.[a-z.-]+)\\.(contracts|runtime|import-boundary)\\.test\\.ts$\"",
     "athena:smoke": "jest --runInBand --testPathPatterns \"athena-kernel\\.smoke\\.test\\.ts$\"",

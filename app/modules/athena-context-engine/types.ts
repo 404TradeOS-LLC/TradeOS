@@ -1,5 +1,5 @@
 import type { CanonicalRole } from "../../domain";
-import type { AthenaFreshnessEvidence, AthenaInteractionContext, AthenaProviderSection, AthenaSelectedScope, AthenaWarning } from "../athena-kernel/types";
+import type { AthenaContextUsedEntry, AthenaFreshnessEvidence, AthenaInteractionContext, AthenaProviderSection, AthenaSelectedScope, AthenaWarning } from "../athena-kernel/types";
 
 export type { AthenaFreshnessEvidence, AthenaProviderSection, AthenaSelectedScope };
 
@@ -68,8 +68,14 @@ export interface AthenaContextAssemblyRequest {
 
 export type AthenaContextSectionReasonCode = "activated" | "not_activated" | "denied" | "degraded" | "omitted" | "stopped_by_critical_failure";
 export interface AthenaContextAssemblyAudit { section: AthenaContextSectionName; providerId: string; version: string; reasonCode: AthenaContextSectionReasonCode; }
+export interface AthenaContextProviderSnapshot {
+  section: AthenaProviderSection;
+  itemCount: number;
+}
+
 export interface AthenaContextAssemblyResult {
   sections: Partial<Record<AthenaContextSectionName, AthenaProviderSection>>;
+  contextUsed: AthenaContextUsedEntry[];
   warnings: AthenaWarning[];
   audit: AthenaContextAssemblyAudit[];
   stoppedByCriticalFailure: boolean;

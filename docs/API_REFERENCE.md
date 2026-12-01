@@ -760,6 +760,8 @@ Project Athena A12 business tools (`app/modules/athena-tools/**`) add no new RES
   denied (2026-11-25 draft-refusal regression fix - plain schedule questions
   were previously denied as mutations or failed tool input validation).
 
+Each kernel response includes `contextUsed: Array<{ providerId: string; label: string; itemCount: number }>`. The array describes provider sections with a positive item count admitted to the assembled context for a generated draft or successful tool response. Requests without a contribution or without a draft or successful tool response return `[]`. The response exposes metadata only. HTTP errors generated before a kernel response retain their existing shape.
+
 The chat request body accepts `message`, optional `conversationId`, optional
 `selectedScope`, optional `idempotencyKey`, and the additive optional A14
 `interaction` object. `interaction.channel` is one of `text`, `mobile`, or

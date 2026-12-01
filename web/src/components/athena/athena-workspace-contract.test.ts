@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import vm from "node:vm";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import * as jsxRuntime from "react/jsx-runtime";
+import ts from "typescript";
+import type { AthenaKernelResult } from "../../lib/athena-client";
 
 async function readSource(path: string): Promise<string> {
   return readFile(new URL(path, import.meta.url), "utf8");
@@ -56,8 +62,6 @@ test("Athena workspace renders truthful kernel states without inventing context 
   assert.match(workspace, /jobWriteTarget/);
   assert.match(workspace, /onSaveJobNote/);
   assert.match(workspace, /Nothing is written until you confirm it/);
-  assert.match(workspace, /does not yet return a provider-by-provider “context used” list/);
-  assert.match(workspace, /This workspace does not invent one/);
   assert.doesNotMatch(workspace, /conversationId:/);
   assert.match(workspace, /Business changes remain behind registered Athena tools and existing service permissions/);
   assert.doesNotMatch(workspace, /result\.error\?\.retryable/);
@@ -69,6 +73,52 @@ test("Athena workspace renders truthful kernel states without inventing context 
   assert.doesNotMatch(workspace, /<main className=/);
   assert.match(workspace, /<section aria-labelledby="athena-workspace-heading"/);
   assert.doesNotMatch(workspace, /clientFetch\(|fetch\("\/api\/v1\/(jobs|projects|estimates|invoices|customers)/);
+});
+
+test("DES-4 displays the latest response's context in the desktop rail and compact job sheet", async () => {
+  const workspace = await readSource("./athena-workspace.tsx");
+  const jobWorkspace = await readSource("../../app/(app)/projects/[id]/jobs/[jobId]/athena/job-athena-workspace.tsx");
+  const jobSheet = await readSource("../../app/(app)/projects/[id]/jobs/[jobId]/athena/job-athena-sheet.tsx");
+
+  assert.match(workspace, /const latestResult = turns\[turns\.length - 1\]\?\.result/);
+  assert.match(workspace, /Selected context[\s\S]*scoped\.map[\s\S]*<AthenaContextUsed result=\{latestResult\}/);
+  assert.match(workspace, /compact && selectedScope\?\.jobId \? <AthenaContextUsed result=\{latestResult\}/);
+  assert.match(workspace, /label: "Job"[\s\S]*label: "Customer"[\s\S]*label: "Change order"[\s\S]*label: "Estimate"/);
+  assert.match(jobWorkspace, /<AthenaWorkspace[\s\S]*selectedScope=\{\{ jobId, projectId, customerId, estimateId \}\}/);
+  assert.match(jobSheet, /<JobAthenaWorkspace[\s\S]*\bcompact\b/);
+});
+
+test("Context used renders ordered labels and counts and handles empty and older responses", async () => {
+  const source = await readSource("./athena-context-used.tsx");
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  type Props = { result?: Pick<AthenaKernelResult, "contextUsed"> };
+  const exports: { AthenaContextUsed?: (props: Props) => ReturnType<typeof createElement> } = {};
+  vm.runInNewContext(compiled, {
+    exports,
+    require(specifier: string) {
+      assert.equal(specifier, "react/jsx-runtime");
+      return jsxRuntime;
+    },
+  });
+
+  const { AthenaContextUsed } = exports;
+  assert.ok(AthenaContextUsed);
+  const render = (props: Props) => renderToStaticMarkup(createElement(AthenaContextUsed, props));
+  const markup = render({ result: { contextUsed: [
+    { providerId: "tradeos.athena.context.estimates", label: "Estimate Context", itemCount: 1 },
+    { providerId: "tradeos.athena.context.customers", label: "Customer Context", itemCount: 2 },
+    { providerId: "tradeos.athena.context.mobile-field", label: "Mobile Field Context", itemCount: 3 },
+  ] } });
+  assert.match(markup, /Context used<\/h3>/);
+  assert.match(markup, /<ul[^>]*>[\s\S]*Mobile Field Context[\s\S]*3 items[\s\S]*Customer Context[\s\S]*2 items[\s\S]*Estimate Context[\s\S]*1 item<\/span>/);
+  assert.doesNotMatch(markup, /No additional context used/);
+  for (const props of [{ result: { contextUsed: [] } }, { result: {} }, {}]) {
+    const empty = render(props);
+    assert.match(empty, /<p[^>]*>No additional context used<\/p>/);
+    assert.doesNotMatch(empty, /<ul\b/);
+  }
 });
 
 test("Athena navigation is feature-gated and retries one transient capability failure", async () => {
