@@ -31,7 +31,12 @@ export function ChangeOrderCreateForm({
           <Label htmlFor="scheduleImpactDays">Schedule impact</Label>
           <Input id="scheduleImpactDays" name="scheduleImpactDays" type="number" min="0" placeholder="2" />
         </div>
-        <div className="grid gap-2 md:col-span-3">
+        <div className="grid gap-2">
+          <Label htmlFor="amount">Amount</Label>
+          <Input id="amount" name="amount" type="number" min="0" step="0.01" placeholder="65.00" />
+          <p className="text-xs text-muted-foreground">Optional. Creates one line item priced at this amount, so the change order is priced at creation instead of $0.</p>
+        </div>
+        <div className="grid gap-2 md:col-span-2">
           <Label htmlFor="estimateId">Original estimate</Label>
           <select
             id="estimateId"

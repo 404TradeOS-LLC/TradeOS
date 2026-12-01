@@ -435,8 +435,12 @@ export async function createChangeOrderAction(_prev: FormActionState, formData: 
   const estimateId = String(formData.get("estimateId") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
   const scheduleImpactDays = String(formData.get("scheduleImpactDays") ?? "").trim();
+  const amount = String(formData.get("amount") ?? "").trim();
 
   if (!description) return { error: "Change order description is required." };
+  if (amount && (!Number.isFinite(Number(amount)) || Number(amount) < 0)) {
+    return { error: "Amount must be a non-negative number." };
+  }
 
   try {
     await apiFetch(`/api/v1/change-orders`, {
@@ -447,6 +451,7 @@ export async function createChangeOrderAction(_prev: FormActionState, formData: 
         estimateId: estimateId || undefined,
         description,
         scheduleImpactDays: scheduleImpactDays ? Number(scheduleImpactDays) : undefined,
+        amount: amount ? Number(amount) : undefined,
       }),
     });
   } catch (err) {

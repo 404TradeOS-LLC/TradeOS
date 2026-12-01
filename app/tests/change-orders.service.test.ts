@@ -28,6 +28,9 @@ const transaction = {
     aggregate: jest.fn(),
     create: jest.fn(),
   },
+  changeOrderLineItem: {
+    create: jest.fn(),
+  },
 };
 
 const basePrisma = {
@@ -91,6 +94,120 @@ describe("ChangeOrdersService", () => {
     });
     expect(mockPrisma.changeOrder.aggregate).not.toHaveBeenCalled();
     expect(mockPrisma.changeOrder.create).not.toHaveBeenCalled();
+  });
+
+  it("creates a change order with a price as a single 1 x amount line item (beta: 1 x $65.00)", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    transaction.changeOrder.aggregate.mockResolvedValue({ _max: { coNumber: 0 } });
+    transaction.changeOrder.create.mockResolvedValue({
+      id: "co-1",
+      projectId: "project-1",
+      estimateId: null,
+      coNumber: 1,
+      description: "Replace storm-door closer (labor only)",
+      status: "draft",
+      amount: 65,
+    });
+    transaction.changeOrderLineItem.create.mockResolvedValue({
+      id: "co-li-1",
+      changeOrderId: "co-1",
+      costItemId: null,
+      description: "Replace storm-door closer (labor only)",
+      quantity: 1,
+      unitCost: 65,
+      lineCost: 65,
+      sortOrder: 1,
+    });
+
+    const service = new ChangeOrdersService();
+    const changeOrder = await service.create({
+      orgId: "org-1",
+      projectId: "project-1",
+      description: "Replace storm-door closer (labor only)",
+      amount: 65,
+    });
+
+    expect(changeOrder.amount).toBe(65);
+    expect(transaction.changeOrder.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ projectId: "project-1", coNumber: 1, amount: 65 }),
+    });
+    expect(transaction.changeOrderLineItem.create).toHaveBeenCalledWith({
+      data: {
+        changeOrderId: "co-1",
+        costItemId: null,
+        description: "Replace storm-door closer (labor only)",
+        quantity: 1,
+        unitCost: 65,
+        lineCost: 65,
+        sortOrder: 1,
+      },
+    });
+  });
+
+  it("creates an unpriced change order at $0 with no line item when no amount is given", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    transaction.changeOrder.aggregate.mockResolvedValue({ _max: { coNumber: 0 } });
+    transaction.changeOrder.create.mockResolvedValue({
+      id: "co-1",
+      projectId: "project-1",
+      estimateId: null,
+      coNumber: 1,
+      description: "Scope bump",
+      status: "draft",
+      amount: 0,
+    });
+
+    const service = new ChangeOrdersService();
+    const changeOrder = await service.create({
+      orgId: "org-1",
+      projectId: "project-1",
+      description: "Scope bump",
+    });
+
+    expect(changeOrder.amount).toBe(0);
+    expect(transaction.changeOrder.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ amount: 0 }),
+    });
+    expect(transaction.changeOrderLineItem.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a negative initial amount with 400 and creates nothing", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+
+    const service = new ChangeOrdersService();
+    await expect(
+      service.create({ orgId: "org-1", projectId: "project-1", description: "Scope bump", amount: -5 })
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(basePrisma.$transaction).not.toHaveBeenCalled();
+    expect(transaction.changeOrder.create).not.toHaveBeenCalled();
+    expect(transaction.changeOrderLineItem.create).not.toHaveBeenCalled();
+  });
+
+  it("rounds the initial amount to two decimals", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    transaction.changeOrder.aggregate.mockResolvedValue({ _max: { coNumber: 0 } });
+    transaction.changeOrder.create.mockResolvedValue({
+      id: "co-1",
+      projectId: "project-1",
+      estimateId: null,
+      coNumber: 1,
+      description: "Rounding case",
+      status: "draft",
+      amount: 10.13,
+    });
+
+    const service = new ChangeOrdersService();
+    const changeOrder = await service.create({
+      orgId: "org-1",
+      projectId: "project-1",
+      description: "Rounding case",
+      amount: 10.125,
+    });
+
+    expect(changeOrder.amount).toBe(10.13);
+    expect(transaction.changeOrderLineItem.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ unitCost: 10.13, lineCost: 10.13 }),
+    });
   });
 
   it("adds a priced line item and recalculates the change order amount", async () => {
