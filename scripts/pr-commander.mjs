@@ -127,7 +127,7 @@ function readGateEvidence(raw) {
   // Read all pages, and fail the snapshot if any page cannot be fetched.
   const timeline = readApi([
     "--paginate", `repos/${repository}/issues/${number}/timeline?per_page=100`,
-    "--jq", '.[] | select(.event == "labeled" or .event == "unlabeled" or .event == "commented") | {event, label: .label.name, body, login: .user.login, userType: .user.type}',
+    "--jq", '.[] | select(.event == "labeled" or .event == "unlabeled" or .event == "commented") | {event, label: .label.name, body, nodeId: .node_id}',
   ]).trim();
   const events = timeline ? timeline.split("\n").map((line) => JSON.parse(line)) : [];
   const stagingProofRequired = raw.labels?.some((label) => label?.name?.toLowerCase() === STAGING_PROOF_LABEL) === true
@@ -136,13 +136,21 @@ function readGateEvidence(raw) {
   if (stagingProofRequired) {
     const head = headVerdictKey(raw)?.toLowerCase();
     for (const event of events.reverse()) {
-      if (event.event !== "commented" || event.userType !== "User" || !/^[a-z\d-]+$/i.test(event.login ?? "")) continue;
-      const proof = parseStagingProof(event.body);
+      if (event.event !== "commented" || !event.nodeId || parseStagingProof(event.body)?.headSha !== head) continue;
+      // REST timeline comments identify the original author. Read the body
+      // and edit metadata together, and accept only a fresh admin comment.
+      const comment = JSON.parse(readApi([
+        "graphql", "-f", `id=${event.nodeId}`, "-f",
+        "query=query($id: ID!) { node(id: $id) { ... on IssueComment { body lastEditedAt editor { login } author { __typename login } } } }",
+        "--jq", ".data.node",
+      ]));
+      if (comment?.lastEditedAt !== null || comment.editor !== null || comment.author?.__typename !== "User") continue;
+      const login = comment.author.login;
+      if (!/^[a-z\d-]+$/i.test(login ?? "")) continue;
+      const proof = parseStagingProof(comment.body);
       if (!proof || proof.headSha !== head) continue;
-      // A PR author can edit the body and post comments. Check that the
-      // attestation comes from a repository administrator before accepting it.
       const permission = readApi([
-        `repos/${repository}/collaborators/${event.login}/permission`, "--jq", ".permission",
+        `repos/${repository}/collaborators/${login}/permission`, "--jq", ".permission",
       ]).trim();
       if (permission === "admin") return { stagingProofRequired, stagingProof: proof };
     }
