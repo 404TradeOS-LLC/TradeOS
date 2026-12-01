@@ -1,5 +1,11 @@
 import { PrismaClient } from "@prisma/client";
-import { prisma } from "../db/client";
+import express from "express";
+import request from "supertest";
+import { signAuthToken } from "../backend/auth/jwt";
+import { requireAuth } from "../backend/middleware/auth";
+import { errorHandler } from "../backend/middleware/errorHandler";
+import { athenaChatRouter } from "../backend/routes/athena.routes";
+import { basePrisma, prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import { listCodeReferencesFromDb } from "../modules/costbook/codes/service";
 
@@ -96,7 +102,7 @@ describe("Codes & Permits registry RLS", () => {
     try {
       await resetFixtures();
     } finally {
-      await Promise.all([appClient.$disconnect(), adminClient.$disconnect()]);
+      await Promise.all([appClient.$disconnect(), adminClient.$disconnect(), basePrisma.$disconnect()]);
     }
   });
 
@@ -163,6 +169,58 @@ describe("Codes & Permits registry RLS", () => {
     expect(marion.items.some((item) => item.citation === "Marion County UZO §1")).toBe(true);
     expect(marion.items.some((item) => item.county === "Vigo")).toBe(false);
   });
+
+  it("answers authenticated Athena chat from the reviewed registry and asks for missing jurisdiction", async () => {
+    const secret = "synthetic-codes-chat-integration-secret";
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      AUTH_JWT_SECRET: secret,
+      ATHENA_KERNEL_ENABLED: "true",
+      ATHENA_ROUTER_PLANNER_ENABLED: "true",
+      ATHENA_ACTION_ENGINE_ENABLED: "true",
+      ATHENA_PROVIDER_MODE: "disabled",
+    });
+    try {
+      const app = express();
+      app.use(express.json());
+      app.use("/api/v1/athena", requireAuth, athenaChatRouter);
+      app.use(errorHandler);
+
+      const token = signAuthToken({
+        sub: "codes-rls-org-a",
+        orgId: orgA,
+        iss: process.env.AUTH_JWT_ISSUER,
+        aud: process.env.AUTH_JWT_AUDIENCE,
+      }, secret);
+      const ask = (message: string) => request(app)
+        .post("/api/v1/athena/chat")
+        .set("Authorization", `Bearer ${token}`)
+        .send({ message });
+
+      const answer = await ask("What permits do I need for a deck in Marion County, Indiana?").expect(200);
+      expect(answer.body.state).toBe("succeeded");
+      expect(answer.body.message).toContain("Marion County UZO §1 — https://example.com/marion-uzo");
+      expect(answer.body.message).not.toContain("Vigo County UZO");
+      expect(answer.body.message).toContain("Verify current amendments");
+
+      const missing = await ask("What permits do I need for a deck?").expect(200);
+      expect(missing.body.state).toBe("needs_clarification");
+      expect(missing.body.followUps).toEqual([
+        { kind: "question", label: expect.stringContaining("Which state") },
+      ]);
+
+      const noSources = await ask("Find building code references in OR.").expect(200);
+      expect(noSources.body.message).toContain("No reviewed references matched");
+      expect(noSources.body.warnings).toContainEqual(expect.objectContaining({ code: "athena_costbook_codes_no_sources" }));
+
+      await request(app)
+        .post("/api/v1/athena/chat")
+        .send({ message: "Find permit references in Marion County, IN." })
+        .expect(401);
+    } finally {
+      env.restore();
+    }
+  }, 30_000);
 
   it("returns no rows without an authenticated session", async () => {
     const rows = await appClient.codesSource.findMany();
@@ -256,8 +314,8 @@ async function resetFixtures(): Promise<void> {
   await adminClient.codesJurisdiction.deleteMany({ where: { id: marionJurisdiction } });
   await adminClient.codesAuthority.deleteMany({ where: { id: marionAuthority } });
   await adminClient.organizationMembership.deleteMany({ where: { id: { in: [orgAMembership, orgBMembership] } } });
-  await adminClient.appUser.deleteMany({ where: { id: { in: [orgAOwner, orgBOwner] } } });
   await adminClient.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
+  await adminClient.appUser.deleteMany({ where: { id: { in: [orgAOwner, orgBOwner] } } });
 }
 
 function requiredEnvironment(name: string): string {

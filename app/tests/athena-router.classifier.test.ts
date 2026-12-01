@@ -168,3 +168,20 @@ describe("classifyAthenaIntent", () => {
     ]);
   });
 });
+
+describe("code and permit references", () => {
+  it.each([
+    "What permits do I need for a deck in Vigo County, Indiana?",
+    "Do I need a permit in IN?",
+    "Find electrical code references in IN.",
+  ])("routes %s to advisory references", (message) => {
+    expect(classifyAthenaIntent(message)).toMatchObject({ intent: "code_references", riskHint: "low" });
+  });
+
+  it.each(["Show my permits.", "What is my permit status?", "What is the error code?", "Submit a permit in IN."])(
+    "keeps %s outside code-reference retrieval",
+    (message) => {
+      expect(classifyAthenaIntent(message).intent).not.toBe("code_references");
+    },
+  );
+});

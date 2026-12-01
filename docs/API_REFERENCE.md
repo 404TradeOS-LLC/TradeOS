@@ -784,8 +784,8 @@ Project Athena A12 business tools (`app/modules/athena-tools/**`) add no new RES
   hash, plan id, and step id;
 - exposes no separate tool-specific mutation endpoints;
 - plans tools by router intent only: `dispatch_overview` discovers the read-only
-  dispatcher tools, every other non-mutation intent discovers zero tools and
-  fails soft to the draft path, and genuine mutation requests are still
+  dispatcher tools, `code_references` discovers the reviewed-reference tool,
+  and other read-only intents fall through to the draft path. Genuine mutations are still
   denied (2026-11-25 draft-refusal regression fix - plain schedule questions
   were previously denied as mutations or failed tool input validation).
 
@@ -1532,9 +1532,9 @@ After a successful invitation claim, the existing transaction-local provisioning
 
 Query: required two-letter alphabetic `state`, optional `county` (1–80 characters after trimming; omit when no county is selected), `topic` in `signage|permits|electrical|structural|right-of-way`, `q` (max 120). Unknown query fields are rejected. No caller-supplied tenant ID. Result: `{status:"advisory",disclaimer,total,items}`; each item includes source URL, issuer, citation, geographic scope, source/review dates, next verification action and `applicability:"unverified"`. Unknown jurisdictions return no local records; no fees, compliance, permit approval, or Estimate writes. Read-only source-backed Vigo/Indiana pilot, not yet deployed. [Pilot detail](architecture/COSTBOOK_CODES_PERMITS_PILOT.md).
 
-## Athena source research addendum (proposed 2026-11-08)
+## Athena reviewed code and permit references
 
-The registered Athena tool ID `tradeos.athena.tools.costbook.code.references` is available through the existing governed Athena tool-dispatch contract rather than a new ad-hoc HTTP endpoint. It requires `costbook.read` and accepts a two-letter `state`, optional `county`, optional `topic`, and bounded `q`; responses are advisory source references, a warning when county is omitted, and a separate warning when the selected county has no indexed local sources, independent of search filters. It cannot write prices, permits or estimates. Production invocation/browser verification remains pending.
+With the kernel, router/planner, and action engine enabled, `POST /api/v1/athena/chat` routes explicit code and permit questions through `tradeos.athena.tools.costbook.code.references`, gated by `costbook.read`. End the question with a US state name or uppercase abbreviation, optionally preceded by a county, as in “What permits do I need in Vigo County, IN?”. A missing or unrecognized state returns one clarification. A state-only request returns statewide references and a county warning. The response lists up to three reviewed source citations and URLs, with county entries first. Results remain advisory and include verification guidance. An empty search reports the gap in the existing chat envelope.
 
 
 Refresh rotation records the replacement refresh-row UUID in `replaced_by_id`, while the opaque token hash remains only in `token_hash`. The conditional single-use rotation and replacement row creation remain in one transaction; replay and logout continue to reject revoked refresh sessions.

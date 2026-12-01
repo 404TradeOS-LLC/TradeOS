@@ -76,7 +76,7 @@ Proof is executable, not just asserted: `app/tests/costbook-codes-registry.migra
 2. A partial unique index enforces the `(authority_id, code_family, citation)` singleton when `version_label IS NULL`. PostgreSQL treats NULLs as distinct in the specified `UNIQUE (authority_id, code_family, citation, version_label)`, so without it two unversioned rows for the same citation could coexist.
 3. `CodeReference.state` / `county` were widened from the pilot literals (`"IN"` / `"Vigo"`) to `string` / `string | null`: the DB registry serves any state/county the seed holds.
 4. The API `id` is now the seeded row's stable UUID instead of the pilot slug. Shape is identical; values are stable across environments.
-5. Known remaining parallel read: the Athena tool `tradeos.athena.tools.costbook.code.references` still reads the in-code registry directly. No Athena tool touches the database today, and moving it needs session/contract design owned by TODO 7. Its rows are the seed verbatim — never a second source of truth — and this exception is recorded here rather than claimed away.
+5. The Athena reference tool uses the same reviewed database service as the HTTP API. The in-code registry remains the seed reference.
 
 ### Sibling TODOs
 
@@ -107,7 +107,7 @@ These later changes may require schema/migrations and separate founder/staging s
 
 ## Athena integration supplement (proposed)
 
-A single read-only Athena SDK tool is registered in `app/modules/athena-tools/registry.ts`: `tradeos.athena.tools.costbook.code.references`. It uses the Costbook reference function without direct database access, scoped by the caller-supplied state/county and the existing `costbook.read` permission. Since #946 TODO 2 this is the one remaining read path on the in-code registry (the HTTP API is DB-backed); migrating it to the DB service is TODO 7 work, because no Athena tool touches the database today. The tool emits only `advisory` items, warns when county is omitted, and separately warns when **unfiltered** county coverage is absent; topic-specific statewide-only results do not falsely imply the county has no indexed zoning references. It never supplies a legal determination or fee. `app/tests/athena-tools.costbook.code-references.contracts.test.ts` verifies registration contract, source content, strict inputs and warning behavior. This is not an automatically injected estimator-stage advice provider.
+The read-only Athena SDK tool `tradeos.athena.tools.costbook.code.references` calls the reviewed Costbook service under the existing authenticated action transaction. Chat supplies the explicitly named state and optional county and topic. The tool requires `costbook.read` and checks unfiltered county coverage before warning that local references are unindexed. HTTP integration exercises a reviewed county row absent from the pilot seed.
 
 ## Hosted repository verification — 2026-11-08
 

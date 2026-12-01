@@ -135,6 +135,16 @@ Issue #518 remains the tracker for the remaining product scope.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+## AIQ-03 reviewed code and permit references
+
+This slice routes explicit Athena code and permit questions to the existing
+reviewed Costbook registry through the permission-gated action transaction.
+The PostgreSQL fixture exercises authenticated chat and a county citation
+absent from the static pilot. Staging evidence and the separate project-level
+jurisdiction determination remain pending. Keep publisher ingestion under the
+existing source review process and use [#759](https://github.com/404TradeOS-LLC/TradeOS/issues/759)
+for the authenticated nonproduction acceptance dependency.
+
 ## Next Eligible Sprint
 
 Sprint ID: NONE

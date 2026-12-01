@@ -1,3 +1,4 @@
+import { isCodeReferenceRequest } from "./codeReferences";
 import { AthenaRouterResult, AthenaRoutingStrategy } from "./types";
 
 // Deterministic, non-LLM intent classification (docs/athena/04-system-architecture/
@@ -49,6 +50,9 @@ function matchesAny(message: string, patterns: readonly RegExp[]): boolean {
 export function classifyAthenaIntent(message: string): AthenaRouterResult {
   if (matchesAny(message, DISPATCH_OVERVIEW_PHRASES)) {
     return { intent: "dispatch_overview", riskHint: "low", requestedContextIntents: ["dispatch_overview"], reasonCode: "athena_router_dispatch_overview_matched" };
+  }
+  if (isCodeReferenceRequest(message)) {
+    return { intent: "code_references", riskHint: "low", requestedContextIntents: [], reasonCode: "athena_router_code_references_matched" };
   }
   if (matchesAny(message, KNOWLEDGE_LOOKUP_PHRASES)) {
     return { intent: "knowledge_lookup", riskHint: "low", requestedContextIntents: ["knowledge_lookup", "costbook_lookup"], reasonCode: "athena_router_knowledge_lookup_matched" };
