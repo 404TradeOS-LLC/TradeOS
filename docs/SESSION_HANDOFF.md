@@ -12,6 +12,11 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Customer portal proposal signature display (DES-10-F7, 2026-11-30)
+
+- Branch `feat/f7-portal-signature-image` starts from `d3d62444`. The accepted proposal view displays the recorded signature beside the existing acceptance line. Legacy accepted proposals without a signature still show the text alone.
+- Portal render tests cover both variants. The existing proposal and contract link contract remains covered by the project-portal test. Review and merge follow the regular PR queue.
+
 ## Estimate builder — 2026-11-30: ATHENA UNDERSTOOD summary renders in the builder Scope stage
 
 - Billy's word 2026-11-30 ~22:09 EST (tap "Put it in the builder Scope stage too"): the "Athena understood" parsed-scope summary renders in the builder Scope stage as well as the assist route. `ScopeInterpretationSummary` in `builder.tsx` reads the same `GET /api/v1/estimates/:id/ai-estimator/interpretation` endpoint client-side through the proxy (`getSavedScopeInterpretation` in `web/src/lib/estimate-scope-interpretation.ts`), keyed on the trimmed persisted scope and failure-tolerant — a failed read shows a nonblocking "Athena summary could not load" notice with retry (the clarification section's pattern), never a blocking error. The section is suppressed while the scope is dirty, and renders only when the response's `scopeOfWork` matches the persisted scope, so a refetch can never show another scope's parse (CodeRabbit #1203). It sits alongside the F1 clarification summary and shows the parsed scope in the Figma one-line style (quantities from the parser's own source text, materials, detected trade + confidence, site constraints, missing information). No new endpoint, no migration, no LLM call; the interpretation never feeds suggestions or apply. Contract coverage in `estimate-scope-interpretation-contract.test.ts`. Staging acceptance + four-width checks owed after merge + promotion (DES-4).

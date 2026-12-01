@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as jsxRuntime from "react/jsx-runtime";
 import ts from "typescript";
@@ -23,9 +23,13 @@ function nullComponent() {
   return null;
 }
 
+function cardContents({ children }: { children: ReactNode }) {
+  return children;
+}
+
 function stubRequire(specifier: string) {
   if (specifier === "react/jsx-runtime") return jsxRuntime;
-  if (specifier === "next/link") return { default: nullComponent };
+  if (specifier === "next/link") return { __esModule: true, default: nullComponent };
   if (specifier === "lucide-react") {
     return new Proxy({}, { get: () => nullComponent });
   }
@@ -33,14 +37,14 @@ function stubRequire(specifier: string) {
   if (specifier === "@/components/ui/badge") return { Badge: nullComponent };
   if (specifier === "@/components/ui/button") return { buttonVariants: () => "", Button: nullComponent };
   if (specifier === "@/components/ui/card") {
-    return { Card: nullComponent, CardContent: nullComponent, CardHeader: nullComponent, CardTitle: nullComponent };
+    return { Card: cardContents, CardContent: cardContents, CardHeader: nullComponent, CardTitle: nullComponent };
   }
   if (specifier === "@/components/shared/activity-timeline") return { ActivityTimeline: nullComponent };
   if (specifier === "@/components/proposals/proposal-selections-allowances-readonly") {
     return { ProposalSelectionsAllowancesReadonly: nullComponent };
   }
   if (specifier === "@/components/proposals/portal-proposal-approval-form") {
-    return { PortalProposalApprovalForm: nullComponent };
+    return { PortalProposalApprovalForm: () => createElement("form") };
   }
   if (specifier === "@/lib/api") {
     const expiredSession = async () => {
@@ -56,7 +60,9 @@ function stubRequire(specifier: string) {
     };
   }
   if (specifier === "@/lib/document-workflow") {
-    return new Proxy({}, { get: () => () => "" });
+    return new Proxy({ formatDateTime: (value: string) => value }, {
+      get: (target, key) => key === "formatDateTime" ? target.formatDateTime : () => "",
+    });
   }
   if (specifier === "@/lib/utils") return { cn: (...parts: Array<unknown>) => parts.filter(Boolean).join(" ") };
   if (specifier === "@/app/(app)/projects/[id]/contracts/[contractId]/sign-form") {
@@ -65,7 +71,7 @@ function stubRequire(specifier: string) {
   throw new Error(`Unexpected import: ${specifier}`);
 }
 
-async function renderPage(pagePath: string, props: Record<string, unknown>) {
+async function renderPage(pagePath: string, props: Record<string, unknown>, api?: object) {
   const source = await readFile(new URL(pagePath, import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -74,7 +80,7 @@ async function renderPage(pagePath: string, props: Record<string, unknown>) {
   vm.runInNewContext(compiled, {
     module: { exports: moduleExports },
     exports: moduleExports,
-    require: stubRequire,
+    require: (specifier: string) => specifier === "@/lib/api" && api ? api : stubRequire(specifier),
   });
   const page = moduleExports.default as (input: Record<string, unknown>) => Promise<ReturnType<typeof createElement>>;
   return renderToStaticMarkup(await page(props));
@@ -102,6 +108,43 @@ test("portal proposal detail renders the access-required state when the session 
     params: Promise.resolve({ proposalId: "proposal-1" }),
   });
   assertAccessRequired(markup, "Proposal review");
+});
+
+const SIGNATURE_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
+const ACCEPTANCE_LINE = "<p class=\"text-muted-foreground\">Accepted by Taylor Rivera on 2026-11-30.</p>";
+
+function renderAcceptedProposal(signatureDataUrl?: string) {
+  return renderPage("./proposals/[proposalId]/page.tsx", {
+    params: Promise.resolve({ proposalId: "proposal-1" }),
+  }, {
+    getPortalProposal: async () => ({
+      id: "proposal-1",
+      projectId: "project-1",
+      status: "accepted",
+      signerName: "Taylor Rivera",
+      signedAt: "2026-11-30",
+      ...(signatureDataUrl ? { signatureDataUrl } : {}),
+    }),
+    getPortalProject: async () => ({ id: "project-1", name: "Deck repair" }),
+  });
+}
+
+test("accepted portal proposal displays the recorded signature and acceptance line", async () => {
+  const markup = await renderAcceptedProposal(SIGNATURE_DATA_URL);
+
+  assert.ok(markup.includes(ACCEPTANCE_LINE));
+  const signatureImage = markup.match(/<img\b[^>]*>/)?.[0];
+  assert.ok(signatureImage);
+  assert.ok(signatureImage.includes(`src="${SIGNATURE_DATA_URL}"`));
+  assert.ok(signatureImage.includes('alt="Captured customer signature"'));
+  assert.doesNotMatch(markup, /<form\b/);
+});
+
+test("legacy accepted portal proposal displays only acceptance text in the approval section", async () => {
+  const markup = await renderAcceptedProposal();
+
+  assert.ok(markup.includes(ACCEPTANCE_LINE));
+  assert.doesNotMatch(markup, /<img\b|<form\b|The signature is recorded/);
 });
 
 test("portal invoice detail renders the access-required state when the session is expired", async () => {

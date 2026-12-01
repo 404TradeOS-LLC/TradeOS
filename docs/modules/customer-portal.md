@@ -85,9 +85,9 @@ customer re-reviews before answering; the decline form carries it too. A
 separate decline form takes an optional reason (≤ 500 chars). Once answered,
 the page renders the recorded response instead of the form (signed by +
 date, or declined + reason), so a refresh cannot re-submit it. The accepted
-state states that the signature was recorded only when a signature is
-actually recorded — an older API can return an accepted proposal without the
-signature fields, and that renders a neutral acceptance line instead.
+state displays the recorded signature image alongside the acceptance line when
+the proposal includes a signature. Older accepted proposals without a
+signature display only the acceptance line.
 
 The server path is `acceptPortalProposalAction` /
 `declinePortalProposalAction` (`web/src/app/actions/proposals.ts`) →
