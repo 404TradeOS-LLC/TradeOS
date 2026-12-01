@@ -289,7 +289,7 @@ jobs:
           # required-check rollup, changed files, reviews. Review threads come
           # from GraphQL — `gh pr view` does not expose them.
           gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json \
-            number,isDraft,mergeStateStatus,mergeable,reviewDecision,headRefOid,baseRefName,headRefName,files,reviews,statusCheckRollup,body \
+            number,isDraft,mergeStateStatus,mergeable,reviewDecision,headRefOid,baseRefName,headRefName,files,reviews,statusCheckRollup,body,labels \
             > snapshot.json
           owner="${GITHUB_REPOSITORY%%/*}"
           repo="${GITHUB_REPOSITORY##*/}"
@@ -303,7 +303,9 @@ jobs:
             echo "::error::Review-thread evidence is paginated/incomplete for PR #$PR_NUMBER; refusing to evaluate on partial evidence."
             exit 1
           fi
-          jq --argjson threads "$threads" '. + {reviewThreads: $threads}' snapshot.json > snapshot.tmp
+          gate_evidence=$(node scripts/pr-commander.mjs --gate-evidence snapshot.json)
+          jq --argjson threads "$threads" --argjson gate "$gate_evidence" \
+            '. + {reviewThreads: $threads} + $gate' snapshot.json > snapshot.tmp
           mv snapshot.tmp snapshot.json
           head_sha=$(jq -r '.headRefOid' snapshot.json)
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
@@ -633,7 +635,7 @@ jobs:
           build_snapshot() {
             local pr="$1"
             gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json \
-              number,isDraft,mergeStateStatus,mergeable,reviewDecision,headRefOid,baseRefName,headRefName,files,reviews,statusCheckRollup,body \
+              number,isDraft,mergeStateStatus,mergeable,reviewDecision,headRefOid,baseRefName,headRefName,files,reviews,statusCheckRollup,body,labels \
               > fresh.json
             local owner="${GITHUB_REPOSITORY%%/*}" repo="${GITHUB_REPOSITORY##*/}"
             local threads
@@ -647,7 +649,10 @@ jobs:
               echo "::error::Review-thread evidence incomplete for PR #$pr; skipping."
               return 1
             fi
-            jq --argjson threads "$threads" '. + {reviewThreads: $threads}' fresh.json > fresh.tmp
+            local gate_evidence
+            gate_evidence=$(node scripts/pr-commander.mjs --gate-evidence fresh.json) || return 1
+            jq --argjson threads "$threads" --argjson gate "$gate_evidence" \
+              '. + {reviewThreads: $threads} + $gate' fresh.json > fresh.tmp
             mv fresh.tmp fresh.json
           }
 
