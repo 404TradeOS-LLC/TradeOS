@@ -34,7 +34,7 @@ import { classifyAthenaCapability, evaluateAthenaPolicy } from "./policy";
 import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, resolveAthenaProvider } from "./provider";
 import { getDailySpendStatus, parseDailySpendCapUsd } from "./spendCap";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
-import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
+import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaContextUsedEntry, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
 
 export const ATHENA_MAX_MESSAGE_LENGTH = 4_000;
 const DEFAULT_REQUEST_DEADLINE_MS = 15_000;
@@ -356,6 +356,7 @@ export class AthenaKernelService {
       throwIfAborted();
       await applyTransition("context_building", "context_assembly_started");
       const contextStart = Date.now();
+      let contextUsed: AthenaContextUsedEntry[] = [];
       let context = buildMinimalAthenaContext({ requestId: input.requestId, traceId, executionId, actor, request: input.request });
       await emitSpan("context", "ok", Date.now() - contextStart, {
         sectionsIncluded: ["request", "organization", "user", "permissions", "selectedScope", "telemetry", ...(context.conversation ? ["conversation"] : [])],
@@ -422,6 +423,7 @@ export class AthenaKernelService {
             })
           );
           context = { ...context, ...assemblyResult.sections };
+          contextUsed = assemblyResult.contextUsed;
           await emitSpan("context", assemblyResult.stoppedByCriticalFailure ? "degraded" : "ok", Date.now() - liveContextStart, {
             sectionsIncluded: Object.keys(assemblyResult.sections),
             requestedIntents: routerResult.requestedContextIntents,
@@ -447,7 +449,7 @@ export class AthenaKernelService {
         // successful result is kept and combined below - returning only
         // the last one let the active-job list overwrite the day's
         // schedule summary.
-        const successfulToolResults: AthenaKernelResult[] = [];
+        const successfulToolResults: Pick<AthenaKernelResult, "summary" | "warnings" | "followUps">[] = [];
 
         if (plan.status === "needs_clarification") {
           const decision = evaluateAthenaPolicy({ rawRole: input.actor.role, orgId: actor.orgId, userId: actor.userId, capability: "mutate_business_record" });
@@ -633,17 +635,7 @@ export class AthenaKernelService {
             return failure;
           }
 
-          successfulToolResults.push({
-            success: true,
-            executionId,
-            traceId,
-            state: "succeeded",
-            summary: actionOutcome.result.toolResult.summary,
-            message: actionOutcome.result.toolResult.summary,
-            warnings: actionOutcome.result.toolResult.warnings,
-            followUps: actionOutcome.result.toolResult.followUps,
-            telemetry: { traceId, executionId },
-          });
+          successfulToolResults.push(actionOutcome.result.toolResult);
           await recordAudit("execution_completed", { toolId: step.toolId, planId: plan.planId, stepId: step.stepId, summary: actionOutcome.result.toolResult.summary });
           await recordSecurityAudit("sensitive_action_completed", "succeeded", { decision: stepDecision.decision, planId: plan.planId, stepId: step.stepId, toolId: step.toolId, toolVersion: step.toolVersion, riskLevel: tool.risk }, { actionId: actionAuditId, approvalId: input.approvalId });
 
@@ -679,6 +671,7 @@ export class AthenaKernelService {
             message: successfulToolResults.map((result) => result.summary).join("\n"),
             warnings: successfulToolResults.flatMap((result) => result.warnings),
             followUps: successfulToolResults.flatMap((result) => result.followUps),
+            contextUsed,
             telemetry: { traceId, executionId },
           };
           await applyTransition("succeeded", "tool_action_completed");
@@ -708,7 +701,7 @@ export class AthenaKernelService {
 
       await applyTransition("succeeded", "draft_response_completed");
       await executionStore.finalizeExecutionRecord({ executionId, safeSummary: draftResult.summary });
-      return { success: true, executionId, traceId, state: "succeeded", summary: draftResult.summary, message: draftResult.message, warnings: draftResult.warnings, followUps: [], telemetry: { traceId, executionId } };
+      return { success: true, executionId, traceId, state: "succeeded", summary: draftResult.summary, message: draftResult.message, warnings: draftResult.warnings, followUps: [], contextUsed: draftResult.message === null ? [] : contextUsed, telemetry: { traceId, executionId } };
     } catch (error) {
       if (error instanceof AthenaAbortedError) {
         const isExpired = error.reason === "deadline_exceeded";
@@ -761,6 +754,7 @@ export class AthenaKernelService {
       summary: "Athena needs more detail before it can help.",
       message: null,
       warnings: [],
+      contextUsed: [],
       followUps: [{ kind: "question", label: "Can you share more detail about what you'd like help with?" }],
       telemetry: { traceId, executionId },
     };
@@ -774,6 +768,7 @@ export class AthenaKernelService {
       state: "needs_clarification",
       summary: challenge.prompt,
       message: null,
+      contextUsed: [],
       warnings: [{ code: "athena_voice_confirmation_required", message: "No business change was made. Explicit voice confirmation is required." }],
       followUps: [{ kind: "action", label: `Confirm ${challenge.toolId}@${challenge.toolVersion}` }],
       telemetry: { traceId, executionId },
@@ -783,11 +778,11 @@ export class AthenaKernelService {
 
   private buildDeniedResult(executionId: string, traceId: string, reasonCode: string): AthenaKernelResult {
     const error: AthenaToolError = { code: reasonCode, category: "authorization", retryable: false, safeSummary: "Athena can't perform that action yet.", correlationId: traceId };
-    return { success: false, executionId, traceId, state: "denied", summary: error.safeSummary, message: null, warnings: [], followUps: [{ kind: "question", label: "Ask Athena a question instead of requesting a change." }], telemetry: { traceId, executionId }, error };
+    return { success: false, executionId, traceId, state: "denied", summary: error.safeSummary, message: null, warnings: [], contextUsed: [], followUps: [{ kind: "question", label: "Ask Athena a question instead of requesting a change." }], telemetry: { traceId, executionId }, error };
   }
 
   private buildErrorResult(executionId: string, traceId: string, state: AthenaKernelState, error: AthenaToolError): AthenaKernelResult {
-    return { success: false, executionId, traceId, state, summary: error.safeSummary, message: null, warnings: [], followUps: [], telemetry: { traceId, executionId }, error };
+    return { success: false, executionId, traceId, state, summary: error.safeSummary, message: null, warnings: [], contextUsed: [], followUps: [], telemetry: { traceId, executionId }, error };
   }
 
   private async produceDraftResponse(input: {

@@ -59,6 +59,18 @@ that Athena is enabled in production.
 - `workspace`, `dashboard`, `weather`, `calendar`, `inventory`, and
   `notifications` remain contract-recognized future sections.
 
+## Context used in chat responses
+
+The assembler records an attribution entry only when it admits a provider
+section with data and a positive provider-reported `itemCount` into the
+request context. Cache hits use the original item count and pass through the
+same inclusion budget. Empty, denied, failed, skipped, and omitted sections
+produce no entries. The kernel exposes this metadata as `contextUsed` on
+generated drafts and successful tool responses. The count describes items in
+the assembled context supplied to the tool or draft adapter. The Gemini
+adapter still serializes only its existing minimal scope and interaction
+metadata.
+
 ## Context Minimization
 
 The Context Engine defaults to least context. It should pass references,

@@ -115,6 +115,7 @@ import { AthenaKernelService } from "../modules/athena-kernel/service";
 import { AthenaProviderAdapter, GoogleGeminiAthenaProvider } from "../modules/athena-kernel/provider";
 import { AthenaKernelError, athenaCancellationError } from "../modules/athena-kernel/errors";
 import { AthenaActorContext } from "../modules/athena-kernel/types";
+import { createTestContextProvider } from "../modules/athena-context-engine/fixtures/testContextProvider";
 import { createAthenaContextRegistry } from "../modules/athena-context-engine/registry";
 import { createDispatchProvider } from "../modules/athena-context-engine/providers/dispatchProvider";
 import { createKnowledgeEngineProvider } from "../modules/athena-context-engine/providers/knowledgeEngineProvider";
@@ -298,6 +299,7 @@ describe("AthenaKernelService", () => {
 
     expect(result.success).toBe(true);
     expect(result.state).toBe("needs_clarification");
+    expect(result.contextUsed).toEqual([]);
     expect(result.followUps.length).toBeGreaterThan(0);
     expect(executions.get(result.executionId)?.roundTrips).toBe(1);
   });
@@ -402,6 +404,7 @@ describe("AthenaKernelService", () => {
     expect(result.state).toBe("cancelled");
     expect(result.error?.category).toBe("timeout");
     expect(result.error?.code).toBe("athena_provider_timeout");
+    expect(result.contextUsed).toEqual([]);
     // Terminal: a provider timeout must not invite a retry that re-spends
     // up to another full provider deadline.
     expect(result.error?.retryable).toBe(false);
@@ -687,6 +690,86 @@ describe("AthenaKernelService", () => {
       });
 
       expect(fetched).toBe(false);
+    });
+  });
+
+  describe("context used", () => {
+    const request = { message: "Show me the dispatch board", requestSource: "http" as const };
+    const env = { ...baseEnv, ATHENA_ROUTER_PLANNER_ENABLED: "true", ATHENA_DRAFT_RESPONSES_ENABLED: "true" };
+
+    it.each(["draft", "tool"] as const)("lists exactly the contributing providers on the %s path", async (path) => {
+      const contextRegistry = createAthenaContextRegistry();
+      const customer = createTestContextProvider({ id: "tradeos.athena.context.customers", name: "Customer Context", section: "customers", itemCount: 2, data: { customers: ["Private customer one", "Private customer two"] } });
+      const dispatch = createTestContextProvider({ id: "tradeos.athena.context.dispatch", name: "Dispatch Context", section: "dispatch", itemCount: 1 });
+      const emptyFetch = jest.fn();
+      const failedFetch = jest.fn(async () => { throw new Error("lookup failed"); });
+      const skippedFetch = jest.fn();
+      contextRegistry.register(customer);
+      contextRegistry.register(dispatch);
+      contextRegistry.register(createTestContextProvider({ id: "tradeos.athena.context.estimates", section: "estimates", itemCount: 0, data: { estimates: [] }, onFetch: emptyFetch }));
+      contextRegistry.register(createTestContextProvider({ id: "tradeos.athena.context.memory", section: "memory", provideImpl: failedFetch }));
+      contextRegistry.register(createTestContextProvider({ id: "tradeos.athena.context.mobile-field", section: "mobile", activation: "explicit_only", onFetch: skippedFetch }));
+      contextRegistry.register(createTestContextProvider({ id: "tradeos.athena.context.costbook", section: "costbook", maxBytes: 10 }));
+
+      const toolRegistry = createAthenaToolRegistry();
+      const toolExecuted = jest.fn();
+      const tool = createEchoFixtureTool({ onExecuted: toolExecuted });
+      toolRegistry.register(tool);
+      const generateDraft = jest.fn(async () => ({ text: "Draft from assembled context.", provider: "fixture", model: "test" }));
+
+      const result = await new AthenaKernelService().handleRequest({
+        request,
+        actor: actor(),
+        requestId: "req-context-used",
+        env: { ...env, ATHENA_ACTION_ENGINE_ENABLED: path === "tool" ? "true" : "false" },
+        contextRegistry,
+        provider: { generateDraft },
+        toolRegistry,
+        candidateTools: path === "tool"
+          ? [{ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: { message: "hi" } }]
+          : [],
+      });
+
+      expect(result.state).toBe("succeeded");
+      expect(result.message).toBe(path === "tool" ? "Echoed the provided message." : "Draft from assembled context.");
+      expect(toolExecuted).toHaveBeenCalledTimes(path === "tool" ? 1 : 0);
+      expect(generateDraft).toHaveBeenCalledTimes(path === "draft" ? 1 : 0);
+      expect(emptyFetch).toHaveBeenCalledTimes(1);
+      expect(failedFetch).toHaveBeenCalledTimes(1);
+      expect(skippedFetch).not.toHaveBeenCalled();
+      expect(result.contextUsed).toEqual([
+        { providerId: customer.id, label: customer.name, itemCount: 2 },
+        { providerId: dispatch.id, label: dispatch.name, itemCount: 1 },
+      ]);
+    });
+
+    it("returns an empty list for a generated draft when its only provider returned zero items", async () => {
+      const contextRegistry = createAthenaContextRegistry();
+      const onFetch = jest.fn();
+      contextRegistry.register(createTestContextProvider({ itemCount: 0, data: [], onFetch }));
+
+      const result = await new AthenaKernelService().handleRequest({
+        request, actor: actor(), requestId: "req-context-used-empty", env, contextRegistry,
+      });
+
+      expect(onFetch).toHaveBeenCalledTimes(1);
+      expect(result.message).toEqual(expect.any(String));
+      expect(result.contextUsed).toEqual([]);
+    });
+
+    it("returns an empty list when providers assembled items but the draft was disabled", async () => {
+      const contextRegistry = createAthenaContextRegistry();
+      const onFetch = jest.fn();
+      contextRegistry.register(createTestContextProvider({ onFetch }));
+
+      const result = await new AthenaKernelService().handleRequest({
+        request, actor: actor(), requestId: "req-context-used-disabled",
+        env: { ...env, ATHENA_DRAFT_RESPONSES_ENABLED: "false" }, contextRegistry,
+      });
+
+      expect(onFetch).toHaveBeenCalledTimes(1);
+      expect(result.message).toBeNull();
+      expect(result.contextUsed).toEqual([]);
     });
   });
 

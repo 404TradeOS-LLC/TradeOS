@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { ATHENA_ESTIMATE_DRAFT_KEY, makeAthenaEstimateDraft } from "@/lib/athena-estimate-handoff";
 import { AthenaConfirmationCard, type SaveJobNoteResult } from "./athena-confirmation-card";
+import { AthenaContextUsed } from "./athena-context-used";
 
 interface JobWriteTarget {
   jobId: string;
@@ -100,13 +101,13 @@ function scopeLabel(scope?: AthenaSelectedScope) {
 function scopeRows(scope?: AthenaSelectedScope, details?: Record<string, string>) {
   const rows: Array<{ label: string; detail: string }> = [];
   if (scope?.jobId) rows.push({ label: "Job", detail: details?.Job ?? "Selected Job attached" });
-  if (scope?.projectId) rows.push({ label: "Project", detail: details?.Project ?? "Owning Project attached" });
   if (scope?.customerId) rows.push({ label: "Customer", detail: details?.Customer ?? "Customer attached" });
   // Canonical rail order (Figma 289:2): Job, Customer, Change order,
   // Estimate. The row renders only when the route supplies a change order
   // detail — like "Field notes", it is details-gated, not scope-gated.
   if (details?.["Change order"]) rows.push({ label: "Change order", detail: details["Change order"] });
   if (scope?.estimateId) rows.push({ label: "Estimate", detail: details?.Estimate ?? "Estimate attached" });
+  if (scope?.projectId) rows.push({ label: "Project", detail: details?.Project ?? "Owning Project attached" });
   if (scope?.invoiceId) rows.push({ label: "Invoice", detail: details?.Invoice ?? "Invoice attached" });
   if (scope?.page) rows.push({ label: "Page", detail: details?.Page ?? "Current TradeOS page attached" });
   if (details?.["Field notes"]) rows.push({ label: "Field notes", detail: details["Field notes"] });
@@ -256,6 +257,7 @@ export function AthenaWorkspace({
   const [isSavingNote, setIsSavingNote] = useState(false);
   const nextTurnIdRef = useRef(1);
   const scoped = scopeRows(selectedScope, scopeDetails);
+  const latestResult = turns[turns.length - 1]?.result;
 
   // Tracks a note POST while it is in flight. A new chat request replaces
   // the visible exchange (and its confirmation card), so submitting during a
@@ -460,6 +462,7 @@ export function AthenaWorkspace({
                   <p className="mt-0.5 text-xs text-muted-foreground">{row.detail}</p>
                 </div>
               ))}
+              <AthenaContextUsed result={latestResult} />
             </div>
           </section>
 
@@ -553,6 +556,8 @@ export function AthenaWorkspace({
               )
             )}
 
+            {compact && selectedScope?.jobId ? <AthenaContextUsed result={latestResult} /> : null}
+
             {retrySubmission && !isSending ? (
               <div className="rounded-2xl border border-warning/30 bg-warning/10 p-4" role="alert">
                 <p className="text-sm font-medium text-foreground">This request is safe to retry.</p>
@@ -629,12 +634,6 @@ export function AthenaWorkspace({
             </div>
           </section>
 
-          <section className="border-t border-border/70 pt-4">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Not exposed by this response</p>
-            <p className="mt-3 text-sm leading-6 text-muted-foreground">
-              The chat result does not yet return a provider-by-provider “context used” list. This workspace does not invent one. Degraded context appears only when the kernel reports it.
-            </p>
-          </section>
         </aside> : null}
       </div>
     </div>

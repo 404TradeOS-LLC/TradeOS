@@ -44,6 +44,12 @@ export interface AthenaFollowUp {
   label: string;
 }
 
+export interface AthenaContextUsedEntry {
+  providerId: string;
+  label: string;
+  itemCount: number;
+}
+
 export interface AthenaKernelResult {
   success: boolean;
   executionId: string;
@@ -53,6 +59,8 @@ export interface AthenaKernelResult {
   message: string | null;
   warnings: AthenaWarning[];
   followUps: AthenaFollowUp[];
+  // Older kernel responses omit this field.
+  contextUsed?: AthenaContextUsedEntry[];
   telemetry: {
     traceId: string;
     executionId: string;

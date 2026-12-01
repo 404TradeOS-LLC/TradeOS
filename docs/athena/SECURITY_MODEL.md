@@ -219,6 +219,15 @@ Athena may summarize or route on that input, but it may not:
   domains and selected-scope support rather than hydrating every recognized
   context section.
 
+## Chat context attribution
+
+`contextUsed` exposes registered provider IDs and labels plus the bounded
+item counts of admitted sections. The assembler derives the list after
+provider permission, activation, validation, and budget checks. The response
+omits record content and identities, freshness details, and denial reasons.
+Attribution stays in the chat response and creates no persisted event or
+model input.
+
 ## Intent-matched tool discovery (2026-11-25)
 
 The kernel offers discovered tools by router intent and never invents a
