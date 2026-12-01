@@ -184,9 +184,18 @@ export interface AIEstimatorCostBreakdown {
 
 export interface StructuredEstimateDraftLineItem {
   draftLineItemId: string;
-  source: "knowledge-runtime";
+  /**
+   * Where the line came from. "knowledge-runtime" lines are Knowledge
+   * Engine package/cost-item candidates; "scope-parse" lines are the
+   * contractor's own described items, transcribed from the scope text
+   * with each item's own quantity. Scope lines have no costbook target
+   * (`targetId` null), no price yet (`unitCost` 0), and no review token —
+   * they apply as custom estimate lines and are priced in the builder.
+   */
+  source: "knowledge-runtime" | "scope-parse";
   reviewToken: string | null;
-  targetKind: AIEstimateSuggestionKind;
+  /** Null on scope lines, which have no costbook target. */
+  targetKind: AIEstimateSuggestionKind | null;
   targetId: string | null;
   targetCode: string | null;
   targetName: string | null;
@@ -269,6 +278,12 @@ export interface ReviewedStructuredEstimateLineItemInput {
   targetKind?: AIEstimateSuggestionKind;
   description?: string;
   quantity: number;
+  /**
+   * Required for accepted scope lines (no target): the unit the custom
+   * estimate line is created with. Ignored for targeted lines, whose
+   * unit comes from the resolved cost item or assembly.
+   */
+  unitOfMeasure?: string;
 }
 
 export interface ApplyStructuredEstimateInput {

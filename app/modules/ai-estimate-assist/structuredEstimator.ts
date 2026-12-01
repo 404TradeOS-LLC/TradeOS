@@ -68,6 +68,15 @@ export class StructuredAIEstimatorService {
       throw new ApiError(503, "Knowledge Runtime is unavailable for AI estimator draft generation");
     }
     const parsedScope = parseContractorScope(scopeOfWork, knowledgeMatch.detectedTrade, knowledgeMatch.missingInformation);
+    // Beta item #4: the scope itself is the first source of draft lines.
+    // A punch list the Knowledge Engine has no package for ("cleaning 11
+    // windows; ...; 8x8 patio") used to draft zero usable lines, and the
+    // packages that did match inherited a scope-global quantity — the
+    // patio's 64 SF landed on a kitchen package. Scope items are parsed
+    // per clause, each with only its own quantities, and lead the draft;
+    // package candidates may only draw a quantity from a clause they
+    // actually attach to (see resolveCandidateQuantity).
+    const scopeItems = parseScopeItems(scopeOfWork);
     toolRuns.push({
       name: "scope.parse",
       status: parsedScope.quantities.length > 0 ? "passed" : "warning",
@@ -91,17 +100,19 @@ export class StructuredAIEstimatorService {
       .sort((a, b) => b.confidence - a.confidence || a.name.localeCompare(b.name))
       .slice(0, input.limit ?? DEFAULT_DRAFT_LIMIT);
 
-    const lineItems: StructuredEstimateDraftLineItem[] = [];
+    const scopeLines = scopeItems.map((item) => toScopeDraftLineItem(item));
+    const lineItems: StructuredEstimateDraftLineItem[] = [...scopeLines];
     for (const candidate of candidateResults) {
-      const lineItem = await this.toDraftLineItem(candidate, parsedScope, input.estimateId, input.orgId);
+      const lineItem = await this.toDraftLineItem(candidate, parsedScope, scopeItems, input.estimateId, input.orgId);
       lineItems.push(lineItem);
     }
 
-    const resolvedCount = lineItems.filter((lineItem) => lineItem.targetId).length;
+    const knowledgeLines = lineItems.filter((lineItem) => lineItem.source === "knowledge-runtime");
+    const resolvedCount = knowledgeLines.filter((lineItem) => lineItem.targetId).length;
     toolRuns.push({
       name: "costbook.resolve-targets",
       status: resolvedCount > 0 ? "passed" : "failed",
-      summary: `Resolved ${resolvedCount} of ${lineItems.length} candidate(s) to existing TradeOS estimate targets.`,
+      summary: `Resolved ${resolvedCount} of ${knowledgeLines.length} candidate(s) to existing TradeOS estimate targets.`,
     });
     toolRuns.push({
       name: "costbook.retrieve-pricing",
@@ -115,10 +126,20 @@ export class StructuredAIEstimatorService {
         ? "Verify the saved footing field note before including replacement in the estimate."
         : "Confirm existing footings at the site before pricing replacement."] : []),
       ...lineItems.flatMap((lineItem) => lineItem.reviewWarnings),
-      ...(resolvedCount === 0 ? ["No generated line item is currently tied to an existing estimate target."] : []),
+      ...(scopeLines.length > 0
+        ? ["Scope lines have no pricing yet — add a unit price for each line in the estimate builder after applying."]
+        : []),
+      ...(scopeLines.length > 0 && knowledgeLines.length > 0
+        ? ["Review for overlap: scope lines and package suggestions may cover the same work — accept one or the other for the same work, not both."]
+        : []),
+      ...(resolvedCount === 0 && scopeLines.length === 0 ? ["No generated line item is currently tied to an existing estimate target."] : []),
     ];
     const missingInformation = [...new Set([...parsedScope.missingInformation, ...knowledgeMatch.missingInformation])];
-    const validationStatus = resolvedCount === 0 ? "blocked" : missingInformation.length > 0 || warnings.length > 0 ? "needs_review" : "ready_for_review";
+    // "blocked" means nothing in the draft can be applied: no resolved
+    // target and no scope line. A draft with scope lines is reviewable
+    // (needs_review) even when nothing resolves — the scope lines apply
+    // as $0 custom lines priced in the builder.
+    const validationStatus = resolvedCount === 0 && scopeLines.length === 0 ? "blocked" : missingInformation.length > 0 || warnings.length > 0 ? "needs_review" : "ready_for_review";
     toolRuns.push({
       name: "estimate.validate",
       status: validationStatus === "blocked" ? "failed" : validationStatus === "needs_review" ? "warning" : "passed",
@@ -180,8 +201,9 @@ export class StructuredAIEstimatorService {
         engineVersion: ENGINE_VERSION,
         validationStatus,
         lineItemCount: lineItems.length,
+        scopeLineCount: scopeLines.length,
         resolvedCount,
-        unresolvedCount: lineItems.length - resolvedCount,
+        unresolvedCount: knowledgeLines.length - resolvedCount,
         missingInformationCount: missingInformation.length,
         warningCount: warnings.length,
         scopeCharacterCount: scopeOfWork.length,
@@ -279,11 +301,12 @@ export class StructuredAIEstimatorService {
     const seenAcceptedLineKeys = new Set<string>();
     const pendingApplies: Array<{
       draftLineItemId: string;
-      targetKind: AIEstimateSuggestionKind;
-      targetId: string;
+      targetKind: AIEstimateSuggestionKind | null;
+      targetId: string | null;
       quantity: number;
       description: string;
       sourceKey: string;
+      unitOfMeasure?: string;
     }> = [];
 
     for (const lineItem of input.lineItems) {
@@ -302,6 +325,67 @@ export class StructuredAIEstimatorService {
           draftLineItemId: lineItem.draftLineItemId,
           status: lineItem.status,
           reason: lineItem.status === "rejected" ? "Rejected during human review." : "Left pending during human review.",
+        });
+        continue;
+      }
+
+      // Scope lines carry neither a target nor a review token: there is no
+      // priced target for the token to bind, and the description, quantity,
+      // and unit are already reviewer-editable — the same custom line can
+      // be created directly in the estimate builder. They apply as $0
+      // custom lines through the same Estimate Engine path.
+      if (!lineItem.targetId && !lineItem.targetKind) {
+        const description = lineItem.description?.trim();
+        if (!description) {
+          skipped.push({
+            draftLineItemId: lineItem.draftLineItemId,
+            status: lineItem.status,
+            reason: "Accepted scope line is missing a description.",
+          });
+          continue;
+        }
+        const unitOfMeasure = normalizeScopeLineUnit(lineItem.unitOfMeasure);
+        if (!unitOfMeasure) {
+          skipped.push({
+            draftLineItemId: lineItem.draftLineItemId,
+            status: lineItem.status,
+            reason: "Accepted scope line has an unsupported unit of measure.",
+          });
+          continue;
+        }
+        const sourceKey = buildScopeLineSourceKey(lineItem.draftLineItemId, description, lineItem.quantity, unitOfMeasure);
+        const acceptedLineKey = buildScopeAcceptedLineKey(lineItem.quantity, unitOfMeasure, description);
+        if (seenAcceptedLineKeys.has(acceptedLineKey)) {
+          skipped.push({
+            draftLineItemId: lineItem.draftLineItemId,
+            status: lineItem.status,
+            reason: "Duplicate accepted scope line in review payload.",
+          });
+          continue;
+        }
+        seenAcceptedLineKeys.add(acceptedLineKey);
+
+        const existingSourceLine = await this.findReviewedSourceLine(input.estimateId, input.orgId, sourceKey);
+        if (existingSourceLine) {
+          skipped.push({
+            draftLineItemId: lineItem.draftLineItemId,
+            status: lineItem.status,
+            reason: "Matching reviewed line already exists; skipped for idempotency.",
+            lineItemId: existingSourceLine.id,
+            quantity: existingSourceLine.quantity,
+            description: existingSourceLine.description,
+          });
+          continue;
+        }
+
+        pendingApplies.push({
+          draftLineItemId: lineItem.draftLineItemId,
+          targetKind: null,
+          targetId: null,
+          quantity: lineItem.quantity,
+          description,
+          sourceKey,
+          unitOfMeasure,
         });
         continue;
       }
@@ -391,14 +475,25 @@ export class StructuredAIEstimatorService {
     }
 
     for (const lineItem of pendingApplies) {
-      const created = await this.estimateEngine.addLineItem({
-        estimateId: input.estimateId,
-        orgId: input.orgId,
-        quantity: lineItem.quantity,
-        description: lineItem.description,
-        sourceKey: lineItem.sourceKey,
-        ...(lineItem.targetKind === "assembly" ? { assemblyId: lineItem.targetId } : { costItemId: lineItem.targetId }),
-      });
+      const created =
+        lineItem.targetKind && lineItem.targetId
+          ? await this.estimateEngine.addLineItem({
+              estimateId: input.estimateId,
+              orgId: input.orgId,
+              quantity: lineItem.quantity,
+              description: lineItem.description,
+              sourceKey: lineItem.sourceKey,
+              ...(lineItem.targetKind === "assembly" ? { assemblyId: lineItem.targetId } : { costItemId: lineItem.targetId }),
+            })
+          : await this.estimateEngine.addLineItem({
+              estimateId: input.estimateId,
+              orgId: input.orgId,
+              quantity: lineItem.quantity,
+              description: lineItem.description,
+              sourceKey: lineItem.sourceKey,
+              unitOfMeasure: lineItem.unitOfMeasure ?? "EA",
+              unitCost: 0,
+            });
 
       applied.push({
         draftLineItemId: lineItem.draftLineItemId,
@@ -513,19 +608,25 @@ export class StructuredAIEstimatorService {
       metadata?: Record<string, unknown>;
     },
     parsedScope: ParsedContractorScope,
+    scopeItems: ScopeItem[],
     estimateId: string,
     orgId: string
   ): Promise<StructuredEstimateDraftLineItem> {
     const targetResolution = await this.resolveTarget(candidate.type, candidate.id, candidate.name, candidate.unitOfMeasure, orgId);
     const target = targetResolution.target;
     const unitOfMeasure = target?.unitOfMeasure ?? candidate.unitOfMeasure ?? "EA";
-    const quantity = deriveQuantityForUnit(parsedScope.quantities, unitOfMeasure);
+    // Beta item #4: a candidate may only draw a quantity from a scope
+    // clause it attaches to. Unattached candidates default to 1 — the
+    // scope-global first match (e.g. a patio's 64 SF stamped on a kitchen
+    // package) is never carried across items.
+    const quantityResolution = resolveCandidateQuantity(parsedScope.quantities, scopeItems, candidate.name, unitOfMeasure);
+    const quantity = quantityResolution.quantity;
     const reviewWarnings: string[] = [];
 
     if (!target) {
       reviewWarnings.push("No existing costbook target was resolved for this candidate.");
     }
-    if (quantity === 1 && !["EA", "JOB"].includes(unitOfMeasure.toUpperCase())) {
+    if (!quantityResolution.attributed || (quantity === 1 && !["EA", "JOB"].includes(unitOfMeasure.toUpperCase()))) {
       reviewWarnings.push(`Quantity defaulted to 1 ${unitOfMeasure}; confirm measurement before applying.`);
     }
 
@@ -722,7 +823,7 @@ function extractQuantities(scope: string): ParsedScopeQuantity[] {
   collectMatches(quantities, lower, HOURS_UNITS, "hours", "HR");
   collectMatches(quantities, lower, COUNT_UNITS, "count", "EA");
 
-  for (const match of lower.matchAll(/\b(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\b/g)) {
+  for (const match of lower.matchAll(/\b(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\b/g)) {
     const width = parseBoundedQuantity(match[1]);
     const length = parseBoundedQuantity(match[2]);
     quantities.push({ type: "dimension", value: parseBoundedQuantity(round2(width * length)), unit: "SF", sourceText: match[0] });
@@ -817,20 +918,218 @@ function parseBoundedQuantity(value: string | number) {
   return quantity;
 }
 
-function deriveQuantityForUnit(quantities: ParsedScopeQuantity[], unitOfMeasure: string): number {
+/**
+ * One described item from the scope, with only the quantities written in
+ * that item's own clause. Beta item #4: quantities must never cross from
+ * one item into another, so scope parsing is per clause, not per scope.
+ */
+interface ScopeItem {
+  /** 1-based clause position, used for stable draft line IDs. */
+  index: number;
+  /** Clause text as written (trimmed). */
+  text: string;
+  /** Quantities found in this clause only. */
+  quantities: ParsedScopeQuantity[];
+  /** The clause's primary quantity (area first, then the first other). */
+  quantity: number;
+  unit: ParsedScopeQuantity["unit"];
+}
+
+/**
+ * Split a scope into its described items. Clauses are separated by
+ * semicolons, commas, or newlines — the separators contractors actually
+ * type between punch-list items. A clause becomes a scope item only when
+ * it carries its own quantity; a quantity-less clause ("repair an unknown
+ * roof leak", "asdf qwer zxcv") yields nothing, so uncertain or
+ * suspicious input stays review-blocked with zero lines, as before.
+ */
+function parseScopeItems(scopeOfWork: string): ScopeItem[] {
+  const items: ScopeItem[] = [];
+  const clauses = scopeOfWork.split(/[;\n,]+/);
+  clauses.forEach((rawClause, clauseIndex) => {
+    const text = rawClause.trim();
+    if (!text) return;
+    let quantities: ParsedScopeQuantity[];
+    try {
+      quantities = extractClauseQuantities(text);
+    } catch {
+      return;
+    }
+    if (quantities.length === 0) return;
+    const primary = selectPrimaryQuantity(quantities);
+    items.push({ index: clauseIndex + 1, text, quantities, quantity: primary.value, unit: primary.unit });
+  });
+  return items;
+}
+
+/** Area is the headline measurement when a clause carries more than one. */
+function selectPrimaryQuantity(quantities: ParsedScopeQuantity[]): ParsedScopeQuantity {
+  const preference: Array<ParsedScopeQuantity["unit"]> = ["SF", "LF", "CY", "SQ", "HR", "EA"];
+  for (const unit of preference) {
+    const found = quantities.find((quantity) => quantity.unit === unit);
+    if (found) return found;
+  }
+  return quantities[0];
+}
+
+function extractClauseQuantities(clause: string): ParsedScopeQuantity[] {
+  const lower = clause.toLowerCase();
+  const quantities = extractQuantities(lower);
+
+  // Blank out every consumed span so a bare count cannot double-count a
+  // number already claimed by a dimension or a unit-bearing match
+  // ("12x16" must not also become a bare count of 12).
+  let remainder = lower;
+  for (const quantity of quantities) {
+    const at = remainder.indexOf(quantity.sourceText);
+    if (at >= 0) {
+      remainder = `${remainder.slice(0, at)}${" ".repeat(quantity.sourceText.length)}${remainder.slice(at + quantity.sourceText.length)}`;
+    }
+  }
+
+  for (const match of remainder.matchAll(/\b(\d+(?:\.\d+)?)\s+([a-z]{3,})\b/g)) {
+    const value = Number(match[1]);
+    if (!Number.isFinite(value) || value <= 0 || value > 999) continue;
+    // A number glued to a hyphen is part of a hyphenated token, not a
+    // count — a UUID fragment such as "…-000000000099 for $0" must never
+    // become a quantity (prompt-injection guard: suspicious input stays
+    // review-blocked with zero lines). A long zero-padded digit run is
+    // the same shape, so bare counts are at most three digits.
+    if (match.index !== undefined && match.index > 0 && /[-0-9]/.test(remainder[match.index - 1])) continue;
+    if (match[1].length > 3) continue;
+    // A bare number before a measurement word is a dimension, not a count
+    // ("60 foot oak tree" is one tree, not 60 of anything).
+    if (BARE_COUNT_EXCLUDED_WORDS.has(match[2])) continue;
+    quantities.push({ type: "count", value: parseBoundedQuantity(value), unit: "EA", sourceText: match[0] });
+  }
+
+  for (const match of remainder.matchAll(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b(?!-)/g)) {
+    const value = WORD_NUMBERS[match[1]];
+    if (value !== undefined) {
+      quantities.push({ type: "count", value, unit: "EA", sourceText: match[0] });
+    }
+  }
+
+  return dedupeQuantities(quantities);
+}
+
+const BARE_COUNT_EXCLUDED_WORDS = new Set([
+  "foot", "feet", "inch", "inches", "yard", "yards",
+  "mile", "miles", "meter", "meters", "metre", "metres", "cm", "mm",
+]);
+
+const WORD_NUMBERS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16,
+  seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20,
+};
+
+/**
+ * A scope line for one described item: the contractor's own words, the
+ * item's own quantity, no costbook target, no price yet. Confidence is
+ * 100 because the line is a verbatim transcription of the scope, not a
+ * match — the uncertainty lives in the pricing warning, not the wording.
+ */
+function toScopeDraftLineItem(item: ScopeItem): StructuredEstimateDraftLineItem {
+  return {
+    draftLineItemId: `scope-item-${item.index}`,
+    source: "scope-parse",
+    reviewToken: null,
+    targetKind: null,
+    targetId: null,
+    targetCode: null,
+    targetName: null,
+    targetResolution: {
+      status: "unresolved",
+      reason: "Taken from the described scope — no costbook target yet. Accept it as a custom line and price it in the estimate builder, or map it to a cost item or assembly during review.",
+      target: null,
+    },
+    description: item.text,
+    quantity: item.quantity,
+    unitOfMeasure: item.unit,
+    unitCost: 0,
+    lineCost: 0,
+    confidence: 100,
+    rationale: `Described in your scope as "${item.text}". Quantity ${item.quantity} ${item.unit} was read from that item alone — never borrowed from another item.`,
+    reviewWarnings: ["No pricing yet — add a unit price in the estimate builder after applying."],
+    costBreakdown: null,
+    provenanceStatus: "placeholder",
+  };
+}
+
+// Content words for candidate-to-clause attachment: at least four letters
+// and not a function word. A candidate attaches to a clause only when
+// they share one of these — "and", "two", "one", and other short or
+// structural tokens can never attach a package to an item.
+const SCOPE_CONTENT_STOPWORDS = new Set([
+  "with", "from", "that", "this", "will", "into", "over", "under", "each",
+  "your", "their", "them", "then", "than", "when", "where", "which",
+  "about", "after", "before", "between", "through", "during", "without",
+]);
+
+function contentTokens(text: string): Set<string> {
+  return new Set(
+    normalizeText(text)
+      .split(" ")
+      .filter((token) => token.length >= 4 && !SCOPE_CONTENT_STOPWORDS.has(token))
+  );
+}
+
+function findAttachedScopeItem(candidateName: string, scopeItems: ScopeItem[]): ScopeItem | null {
+  const candidateTokens = contentTokens(candidateName);
+  if (candidateTokens.size === 0) return null;
+  for (const item of scopeItems) {
+    const clauseTokens = contentTokens(item.text);
+    for (const token of candidateTokens) {
+      if (clauseTokens.has(token)) return item;
+    }
+  }
+  return null;
+}
+
+/**
+ * The quantity a knowledge candidate may use: only a quantity from a
+ * scope clause the candidate attaches to (shared content token with the
+ * clause text). Returns null — quantity defaults to 1 with a warning —
+ * when the candidate attaches to no clause, or its clause carries no
+ * quantity in the candidate's unit. A scope-global first match is never
+ * used: that is exactly how a patio's 64 SF ended up on a kitchen
+ * package in the Dec 1 beta run.
+ */
+function resolveCandidateQuantity(
+  parsedQuantities: ParsedScopeQuantity[],
+  scopeItems: ScopeItem[],
+  candidateName: string,
+  unitOfMeasure: string
+): { quantity: number; attributed: boolean } {
+  const attached = findAttachedScopeItem(candidateName, scopeItems);
+  if (!attached) return { quantity: 1, attributed: false };
+  const fromClause = findQuantityForUnit(attached.quantities, unitOfMeasure);
+  if (fromClause !== null) return { quantity: fromClause, attributed: true };
+  // Derived-volume fallback: the CY quantity is derived from an area in
+  // the attached clause while its thickness may sit in a later clause
+  // (e.g. the driveway scope's "4 inch slab" fragment after a comma).
+  if (unitOfMeasure.toUpperCase() === "CY") {
+    const areaInClause = parsedQuantities.find(
+      (quantity) => quantity.unit === "SF" && attached.text.toLowerCase().includes(quantity.sourceText)
+    );
+    const derived = parsedQuantities.find((quantity) => quantity.unit === "CY");
+    if (areaInClause && derived) return { quantity: derived.value, attributed: true };
+  }
+  return { quantity: 1, attributed: false };
+}
+
+/** Nullable version of the old scope-global derivation: null, not 1, when the given quantities carry nothing in the unit. */
+function findQuantityForUnit(quantities: ParsedScopeQuantity[], unitOfMeasure: string): number | null {
   const normalizedUnit = unitOfMeasure.toUpperCase();
   const matching = quantities.find((quantity) => quantity.unit === normalizedUnit);
   if (matching) return matching.value;
-  if (normalizedUnit === "CY") return quantities.find((quantity) => quantity.unit === "CY")?.value ?? 1;
-  if (normalizedUnit === "SF") return quantities.find((quantity) => quantity.unit === "SF")?.value ?? 1;
-  if (normalizedUnit === "LF") return quantities.find((quantity) => quantity.unit === "LF")?.value ?? 1;
   if (normalizedUnit === "SQ") {
     const squareQuantity = quantities.find((quantity) => quantity.unit === "SQ")?.value;
     const areaQuantity = quantities.find((quantity) => quantity.unit === "SF")?.value;
-    return squareQuantity ?? (areaQuantity ? round2(areaQuantity / 100) : 1);
+    return squareQuantity ?? (areaQuantity ? round2(areaQuantity / 100) : null);
   }
-  if (normalizedUnit === "HR") return quantities.find((quantity) => quantity.unit === "HR")?.value ?? 1;
-  return quantities.find((quantity) => quantity.unit === "EA")?.value ?? 1;
+  return null;
 }
 
 function buildSearchQueries(title: string) {
@@ -866,6 +1165,27 @@ function buildReviewedLineSourceKey(draftLineItemId: string, kind: AIEstimateSug
     .update([draftLineItemId, kind, targetId, normalizeQuantity(quantity), normalizeText(description)].join("|"))
     .digest("hex");
   return `ai-estimator:v1:${fingerprint}`;
+}
+
+// Units a scope line may be applied with. The parser only produces these;
+// anything else is rejected at apply time rather than stored verbatim.
+const SCOPE_LINE_UNITS = new Set(["EA", "SF", "LF", "CY", "SQ", "HR", "JOB"]);
+
+function normalizeScopeLineUnit(value: string | undefined): string | null {
+  if (!value) return "EA";
+  const normalized = value.trim().toUpperCase();
+  return SCOPE_LINE_UNITS.has(normalized) ? normalized : null;
+}
+
+function buildScopeLineSourceKey(draftLineItemId: string, description: string, quantity: number, unitOfMeasure: string) {
+  const fingerprint = createHash("sha256")
+    .update(["scope", draftLineItemId, normalizeQuantity(quantity), unitOfMeasure, normalizeText(description)].join("|"))
+    .digest("hex");
+  return `ai-estimator:scope:v1:${fingerprint}`;
+}
+
+function buildScopeAcceptedLineKey(quantity: number, unitOfMeasure: string, description: string) {
+  return `scope:${quantity}:${unitOfMeasure}:${normalizeText(description)}`;
 }
 
 interface ReviewTokenPayload {

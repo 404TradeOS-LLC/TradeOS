@@ -275,7 +275,9 @@ describe("StructuredAIEstimatorService", () => {
     });
 
     expect(result.validation.reviewRequired).toBe(true);
-    expect(result.lineItems[0]).toEqual(
+    // Scope lines lead the draft (beta item #4), so the resolved assembly
+    // line is found by source, not by position.
+    expect(result.lineItems.find((line) => line.source === "knowledge-runtime")).toEqual(
       expect.objectContaining({
         targetId: "assembly-db-1",
         reviewToken: expect.stringMatching(/^v1\./),
@@ -482,7 +484,9 @@ describe("StructuredAIEstimatorService", () => {
     });
 
     expect(mockCostDatabase.getUnitCost).toHaveBeenCalledWith("cost-item-1", 192, undefined, "org-1");
-    expect(result.lineItems[0]?.costBreakdown).toEqual({
+    // Scope lines lead the draft (beta item #4), so the priced cost-item
+    // line is found by source, not by position.
+    expect(result.lineItems.find((line) => line.source === "knowledge-runtime")?.costBreakdown).toEqual({
       laborCostPerUnit: 6,
       materialCostPerUnit: 12,
       equipmentCostPerUnit: 2,
@@ -624,7 +628,9 @@ describe("StructuredAIEstimatorService", () => {
     });
 
     expect(result.validation.reviewRequired).toBe(true);
-    expect(result.lineItems[0]).toEqual(
+    // Scope lines lead the draft (beta item #4), so the resolved
+    // cost-item line is found by source, not by position.
+    expect(result.lineItems.find((line) => line.source === "knowledge-runtime")).toEqual(
       expect.objectContaining({
         targetId: "cost-item-supported",
         reviewToken: expect.stringMatching(/^v1\./),

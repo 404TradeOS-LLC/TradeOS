@@ -64,6 +64,10 @@ interface SuggestionDraft extends AIEstimateSuggestion {
   selectedTarget: EstimateTargetOption | null;
   originalTargetId?: string | null;
   originalTargetKind?: "assembly" | "costItem" | null;
+  // Beta item #4: a line transcribed from the scope itself — no costbook
+  // target, no price yet. It applies as a custom line, so it is ready to
+  // apply once accepted, with no target to resolve.
+  isScopeLine: boolean;
 }
 
 interface ApplySuggestionsResponse {
@@ -140,6 +144,7 @@ function toDraft(suggestion: AIEstimateSuggestion): SuggestionDraft {
     description: suggestion.title,
     originalTargetId: suggestion.resolution.target?.id ?? null,
     originalTargetKind: suggestion.resolution.target?.kind ?? null,
+    isScopeLine: false,
     selectedTarget: suggestion.resolution.target
       ? {
           id: suggestion.resolution.target.id,
@@ -157,7 +162,7 @@ function toDraft(suggestion: AIEstimateSuggestion): SuggestionDraft {
 function structuredToDraft(line: StructuredAIEstimateDraftLineItem): SuggestionDraft {
   return {
     id: line.draftLineItemId,
-    kind: line.targetKind,
+    kind: line.targetKind ?? "costItem",
     code: line.targetCode ?? "UNRESOLVED",
     title: line.description,
     rationale: line.rationale,
@@ -171,8 +176,9 @@ function structuredToDraft(line: StructuredAIEstimateDraftLineItem): SuggestionD
     description: line.description,
     originalTargetId: line.targetId,
     originalTargetKind: line.targetKind,
+    isScopeLine: line.source === "scope-parse",
     selectedTarget: line.targetId && line.targetName && line.targetCode
-      ? { id: line.targetId, kind: line.targetKind, code: line.targetCode, name: line.targetName, unitOfMeasure: line.unitOfMeasure }
+      ? { id: line.targetId, kind: line.targetKind ?? "costItem", code: line.targetCode, name: line.targetName, unitOfMeasure: line.unitOfMeasure }
       : null,
   };
 }
@@ -254,8 +260,11 @@ export function AIEstimateAssist({
     const accepted = suggestions.filter((suggestion) => suggestion.status === "accepted");
     const rejected = suggestions.filter((suggestion) => suggestion.status === "rejected");
     const pending = suggestions.filter((suggestion) => suggestion.status === "pending");
-    const acceptedReady = accepted.filter((suggestion) => suggestion.selectedTarget);
-    const acceptedNeedsResolution = accepted.filter((suggestion) => !suggestion.selectedTarget);
+    // Scope lines apply as custom lines with no target to resolve, so an
+    // accepted scope line is ready; only accepted package suggestions
+    // without a target still need resolution.
+    const acceptedReady = accepted.filter((suggestion) => suggestion.isScopeLine || suggestion.selectedTarget);
+    const acceptedNeedsResolution = accepted.filter((suggestion) => !suggestion.isScopeLine && !suggestion.selectedTarget);
 
     return {
       acceptedCount: accepted.length,
@@ -326,6 +335,8 @@ export function AIEstimateAssist({
           description: suggestion.description,
           targetId: suggestion.selectedTarget?.id,
           targetKind: suggestion.selectedTarget?.kind,
+          // Scope lines apply as custom lines in the draft's unit.
+          unitOfMeasure: suggestion.isScopeLine ? suggestion.unit : undefined,
           reviewToken: suggestion.originalTargetId === suggestion.selectedTarget?.id && suggestion.originalTargetKind === suggestion.selectedTarget?.kind
             ? structuredDraft?.lineItems.find((line) => line.draftLineItemId === suggestion.id)?.reviewToken ?? undefined
             : undefined,
@@ -385,7 +396,7 @@ export function AIEstimateAssist({
     setSuggestions((current) => current.map((suggestion) => (suggestion.id === id ? updater(suggestion) : suggestion)));
   };
 
-  const acceptedReadyToApply = suggestions.some((suggestion) => suggestion.status === "accepted" && suggestion.selectedTarget && suggestion.originalTargetId === suggestion.selectedTarget.id && suggestion.originalTargetKind === suggestion.selectedTarget.kind);
+  const acceptedReadyToApply = suggestions.some((suggestion) => suggestion.status === "accepted" && (suggestion.isScopeLine || (suggestion.selectedTarget && suggestion.originalTargetId === suggestion.selectedTarget.id && suggestion.originalTargetKind === suggestion.selectedTarget.kind)));
   const reviewLocked = applyState === "pending" || applyState === "unconfirmed" || regenerateSuggestions.isPending;
 
   // Stable enough for the auto-run effect's dependency list: the mutation
@@ -630,7 +641,7 @@ export function AIEstimateAssist({
             ) : null}
 
             <p className="text-sm text-muted-foreground">
-              Resolved suggestions are added as estimate line items through the existing engine. Unresolved suggestions stay review-only until you map them manually.
+              Accepted scope lines are added as custom lines (price them in the estimate builder). Resolved suggestions are added as estimate line items through the existing engine. Unresolved suggestions stay review-only until you map them manually.
             </p>
 
             {applySummary ? (
@@ -645,7 +656,7 @@ export function AIEstimateAssist({
                     {applySummary.verified.map((line) => (
                       <li key={line.lineItemId} className="rounded-lg border border-emerald-600/50 bg-emerald-50/50 px-3 py-2 text-sm dark:bg-emerald-950/20">
                         <div className="font-medium text-foreground">{line.description}</div>
-                        <div className="text-muted-foreground">{line.quantity} {line.unitOfMeasure} · saved line matched the reviewed {line.targetKind === "assembly" ? "assembly" : "cost item"}</div>
+                        <div className="text-muted-foreground">{line.quantity} {line.unitOfMeasure} · {line.targetKind === null ? "saved as a custom line from your scope" : `saved line matched the reviewed ${line.targetKind === "assembly" ? "assembly" : "cost item"}`}</div>
                       </li>
                     ))}
                   </ul>
@@ -809,7 +820,11 @@ function SuggestionCard({
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline">{suggestion.kind === "assembly" ? "Assembly suggestion" : "Cost item suggestion"}</Badge>
+            {suggestion.isScopeLine ? (
+              <Badge variant="secondary">From your scope</Badge>
+            ) : (
+              <Badge variant="outline">{suggestion.kind === "assembly" ? "Assembly suggestion" : "Cost item suggestion"}</Badge>
+            )}
             <Badge variant={confidenceTone(suggestion.confidence)}>{suggestion.confidence}% confidence</Badge>
             <ProvenanceBadge status={suggestion.provenanceStatus} />
             <span className="text-xs uppercase tracking-[0.2em] text-muted-foreground">{suggestion.code}</span>

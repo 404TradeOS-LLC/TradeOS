@@ -859,9 +859,13 @@ export interface AIEstimateSuggestion {
 
 export interface StructuredAIEstimateDraftLineItem {
   draftLineItemId: string;
-  source: "knowledge-runtime";
+  // "scope-parse" lines are the contractor's own described items with each
+  // item's own quantity (beta item #4): no costbook target, no price yet,
+  // no review token — they apply as custom estimate lines.
+  source: "knowledge-runtime" | "scope-parse";
   reviewToken: string | null;
-  targetKind: "assembly" | "costItem";
+  // Null on scope lines, which have no costbook target.
+  targetKind: "assembly" | "costItem" | null;
   targetId: string | null;
   targetCode: string | null;
   targetName: string | null;

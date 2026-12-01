@@ -117,6 +117,9 @@ export const aiEstimateAssistController = {
           targetKind: z.enum(["assembly", "costItem"]).optional(),
           description: z.string().trim().max(500).optional(),
           quantity: z.coerce.number().finite().positive().max(1_000_000),
+          // Scope lines (no target) apply as custom lines in this unit;
+          // ignored for targeted lines, whose unit comes from the target.
+          unitOfMeasure: z.enum(["EA", "SF", "LF", "CY", "SQ", "HR", "JOB"]).optional(),
         }).strict()
       ).max(50),
     }).strict();
