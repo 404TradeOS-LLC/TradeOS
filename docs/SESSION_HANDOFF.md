@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-11-30
+last_verified: 2026-12-01
 source_of_truth: true
 related_docs:
   - docs/TRADEOS_BIBLE.md
@@ -11,6 +11,13 @@ related_docs:
   - docs/REPOSITORY_GOVERNANCE.md
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
+
+## ABC shared-catalog Phase 2 — full import succeeded (2026-12-01)
+
+- Run 46555597915 (head `a65485b7`) completed 2026-12-01 00:21 EST, conclusion success: provider total 258,494 items / 259 pages; 258,491 items seen (drift 3, within the documented provider drift Billy accepted 2026-11-30); resume-to-completion finished run `8e91cb0c-a5b4-41a7-a1c3-ebfcd430ce9b`; second identical run 0 adds / 0 updates. Phase 2 acceptance (full import + second-run 0/0) is met.
+- The 00:40Z provider-denial diagnosis is superseded — the denial was transient (re-probe 46555344176 succeeded in ~62 s; this run completed with no 401). Posted to #735 as issuecomment-7302094306.
+- Evidence record: `docs/architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md`. Phase 3 stays gated on Billy placing ABC sandbox credentials in the `staging` GitHub environment + Supabase headroom numbers on #735.
+- Autonomy reconciliation: `NEW_WORK_REQUIRED` — open PRs #1148 (Figma docs draft, founder hold) and #1209 (Athena docs follow-up) are disjoint; live Codex lanes (ENG-13 workflow, PR-6 proof-gate fix) touch neither the evidence log nor this record; no existing branch implements a Phase 2 evidence record.
 
 ## Customer portal proposal signature display (DES-10-F7, 2026-11-30)
 
