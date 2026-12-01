@@ -81,6 +81,20 @@
   --font-sans: var(--font-inter);
   --font-heading-base: var(--font-space-grotesk);
   --font-mono-base: var(--font-ibm-plex-mono);
+  /* Control Dock geometry — single source of truth (beta fix-list item #8,
+     Dec 1, 2026). The dock renders ~76.5px tall at a 390px viewport
+     (measured in tests/components/mobile-bottom-nav-overlap.spec.ts):
+     the 11px dock labels + 20px icons + pill padding + 0.75rem safe-area
+     bottom padding. --control-dock-height rounds that up to 5rem so every
+     element parked above the dock clears it with margin; the old code
+     assumed 4.5rem in three places and 5.5rem in the layout, so parked
+     bars (StickyTaskAction, Athena composer, job Athena sheet) rode ~4.5px
+     too low and slid under the dock pill. --control-dock-clearance is the
+     content padding that keeps in-flow page bottoms above the dock.
+     Everything that offsets from the dock must reference these tokens,
+     never a hardcoded rem value. */
+  --control-dock-height: calc(5rem + env(safe-area-inset-bottom));
+  --control-dock-clearance: calc(var(--control-dock-height) + 0.75rem);
   --copper: #b87333;
   /* White-on-copper is only 3.79:1 (fails WCAG AA's 4.5:1 for normal text -
      confirmed by a real accessibility audit against the deployed preview).

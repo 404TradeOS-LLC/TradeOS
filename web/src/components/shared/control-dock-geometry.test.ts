@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+// Guards the Control Dock geometry contract (beta fix-list item #8, Dec 1,
+// 2026): one measured dock height lives in globals.css and every shell
+// element that offsets from the dock references it. Before this contract
+// the shell carried two different hardcoded assumptions — 5.5rem of bottom
+// padding on the (app) `<main>` but 4.5rem under every element parked above
+// the dock — while the dock actually renders ~76.5px tall at a 390px
+// viewport (measured in tests/components/mobile-bottom-nav-overlap.spec.ts),
+// so parked bars rode ~4.5px too low and slid under the dock pill.
+const root = new URL("../../", import.meta.url);
+const read = (rel: string) => readFileSync(new URL(rel, root), "utf8");
+
+test("globals.css defines the dock height and clearance tokens", () => {
+  const css = read("app/globals.css");
+  const height = css.match(
+    /--control-dock-height:\s*calc\(([\d.]+)rem \+ env\(safe-area-inset-bottom\)\);/,
+  );
+  assert.ok(
+    height,
+    "globals.css :root must define --control-dock-height as calc(<n>rem + env(safe-area-inset-bottom))",
+  );
+  // Measured dock height at 390px is ~76.5px (4.78rem); the token rounds up
+  // to 5rem so parked elements clear the dock with margin on any font.
+  assert.ok(
+    Number(height[1]) >= 4.75,
+    `--control-dock-height must be >= 4.75rem (measured dock ~76.5px), got ${height[1]}rem`,
+  );
+  assert.ok(
+    css.includes(
+      "--control-dock-clearance: calc(var(--control-dock-height) + 0.75rem);",
+    ),
+    "globals.css :root must define --control-dock-clearance as the dock height + 0.75rem",
+  );
+});
+
+test("(app) layout clears page content by the dock-clearance token", () => {
+  const layout = read("app/(app)/layout.tsx");
+  assert.ok(
+    layout.includes("pb-[var(--control-dock-clearance)]"),
+    "(app)/layout.tsx <main> must pad its bottom by var(--control-dock-clearance)",
+  );
+  assert.ok(
+    !layout.includes("5.5rem"),
+    "(app)/layout.tsx must not carry the old hardcoded 5.5rem dock offset",
+  );
+});
+
+test("parked action bars sit above the dock by the dock-height token", () => {
+  const sticky = read("components/shared/sticky-task-action.tsx");
+  const composer = read("components/athena/athena-workspace.tsx");
+  const sheet = read("app/(app)/projects/[id]/jobs/[jobId]/athena/job-athena-sheet.tsx");
+  for (const [name, source] of [
+    ["sticky-task-action.tsx", sticky],
+    ["athena-workspace.tsx", composer],
+    ["job-athena-sheet.tsx", sheet],
+  ] as const) {
+    assert.ok(
+      source.includes("bottom-[var(--control-dock-height)]"),
+      `${name} must park above the dock with bottom-[var(--control-dock-height)]`,
+    );
+    assert.ok(
+      !source.includes("4.5rem"),
+      `${name} must not carry the old hardcoded 4.5rem dock assumption`,
+    );
+  }
+  // The Athena page composer also parked at viewport bottom-0 on wide
+  // screens, but the dock is fixed at every width — it must clear the dock
+  // there too. The compact sheet composer keeps bottom-0: it sticks inside
+  // the sheet, whose own panel already clears the dock.
+  assert.ok(
+    !composer.includes("2xl:bottom-0"),
+    "athena-workspace.tsx must not park the page composer at 2xl:bottom-0 under the dock",
+  );
+});
+
+test("fixed and sheet content clear the dock by the clearance token", () => {
+  const fieldActions = read("components/field/field-job-actions.tsx");
+  assert.ok(
+    fieldActions.includes("bottom-[var(--control-dock-clearance)]"),
+    "field-job-actions.tsx must float above the dock with bottom-[var(--control-dock-clearance)]",
+  );
+  const sheet = read("components/ui/bottom-sheet.tsx");
+  assert.ok(
+    sheet.includes("pb-[var(--control-dock-clearance)]"),
+    "bottom-sheet.tsx must pad scrollable sheet content by var(--control-dock-clearance)",
+  );
+});

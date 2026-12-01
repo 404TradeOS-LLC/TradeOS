@@ -9,13 +9,13 @@ async function readSource(path: string) {
 test("StickyTaskAction sticks above the Control Dock with safe-area clearance", async () => {
   const source = await readSource("./sticky-task-action.tsx");
 
-  assert.match(source, /sticky bottom-\[calc\(4\.5rem\+env\(safe-area-inset-bottom\)\)\]/);
+  assert.match(source, /sticky bottom-\[var\(--control-dock-height\)\]/);
   assert.match(source, /z-10/);
   assert.match(source, /backdrop-blur/);
   assert.match(source, /border-t border-border\/70 bg-card\/95/);
 });
 
-test("StickyTaskAction goes static on desktop where there is no Control Dock", async () => {
+test("StickyTaskAction goes static on desktop", async () => {
   const source = await readSource("./sticky-task-action.tsx");
 
   assert.match(source, /md:static/);
@@ -77,11 +77,11 @@ test("Athena workspace composer stays inline — StickyTaskAction does not fit (
   // scope-disclosure text — not one dominant action. StickyTaskAction
   // renders exactly one Button plus an optional hint and has no slot for
   // the input; its shell wraps only the action, while the composer sticks
-  // as a whole form; and it expresses one sticky mode (dock-clearance
-  // bottom, static at md+) while the composer has two (page mode with a
-  // 2xl:bottom-0 override, sheet mode at bottom-0). Migrating would split
+  // as a whole form; and it expresses one sticky mode (dock-height bottom,
+  // static at md+) while the composer has two (page mode above the dock at
+  // every width, sheet mode at bottom-0). Migrating would split
   // the form, change the mobile layout (full-width Send, disclosure below),
   // or gut the component with a children slot. Keep the inline composer.
-  assert.match(workspace, /sticky bottom-\[calc\(4\.5rem\+env\(safe-area-inset-bottom\)\)\] backdrop-blur 2xl:bottom-0/);
+  assert.match(workspace, /sticky bottom-\[var\(--control-dock-height\)\] backdrop-blur 2xl:bottom-\[var\(--control-dock-height\)\]/);
   assert.doesNotMatch(workspace, /StickyTaskAction/);
 });
