@@ -97,3 +97,20 @@ test("project-file deletion ignores submitted storage paths and delegates author
   assert.doesNotMatch(source, /formData\.get\("storagePath"\)/, "storage path must never come from the submitted form");
   assert.match(source, /deleteAuthorizedProjectFileStorage\(/);
 });
+
+test("change-order create forwards an optional amount so a priced order is created in one step", () => {
+  const source = readActionSource("createChangeOrderAction");
+
+  assert.match(source, /const amount = String\(formData\.get\("amount"\) \?\? ""\)\.trim\(\)/);
+  assert.match(source, /Amount must be a non-negative number\./);
+  assert.match(source, /amount: amount \? Number\(amount\) : undefined/);
+  assert.match(source, /apiFetch\(`\/api\/v1\/change-orders`/);
+});
+
+test("change-order create leaves the amount out when the field is blank", () => {
+  const source = readActionSource("createChangeOrderAction");
+
+  // A blank amount must not become 0 via Number("") — it stays undefined so
+  // the backend keeps the previous $0-draft behavior.
+  assert.match(source, /amount: amount \? Number\(amount\) : undefined/);
+});

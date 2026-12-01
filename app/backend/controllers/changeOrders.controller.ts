@@ -10,6 +10,9 @@ const createSchema = z.object({
   estimateId: z.guid().optional(),
   description: z.string().min(1),
   scheduleImpactDays: z.coerce.number().int().min(0).optional(),
+  // Optional price at creation; a positive amount creates the change order
+  // with a single 1 x amount line item so the total is priced immediately.
+  amount: z.coerce.number().nonnegative().optional(),
 });
 
 const updateSchema = z.object({
