@@ -344,3 +344,54 @@ test("GPU failure and blocked storage retain a skippable vector fallback", async
     page.getByRole("heading", { name: "Welcome back." }),
   ).toBeFocused();
 });
+
+test("narrow viewport keeps the fallback logo inside the frame through the exit beat", async ({
+  page,
+}) => {
+  // Beta Dec 1: on a 390px phone the intro's exit beat blew the logo to
+  // 1.7x its fitted size — the wordmark was cut off on both sides while
+  // the film faded over the sign-in form ("cut off or jumbled"). The
+  // narrow-viewport keyframes hold the logo at its fitted size, so seek
+  // the film animations to the exit beat (92.5% of 4s) with a negative
+  // delay and assert both logo parts stay inside the viewport. WebGL is
+  // blocked so the vector fallback is the visible path.
+  await page.addInitScript(() => {
+    const native = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
+      ...args: Parameters<typeof native>
+    ) {
+      if (String(args[0]).startsWith("webgl")) return null;
+      return Reflect.apply(native, this, args);
+    } as typeof native;
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await open(page);
+  const intro = page.getByRole("dialog", { name: "TradeOS introduction" });
+  await expect(intro).toBeVisible();
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll(
+      ".film-logo, .film-emblem, .film-word",
+    )) {
+      (el as HTMLElement).style.animationDelay = "-3700ms";
+    }
+  });
+  await page.waitForTimeout(100);
+  const boxes = await page.evaluate(() => {
+    const box = (sel: string) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    };
+    return { emblem: box(".film-emblem"), word: box(".film-word") };
+  });
+  for (const [name, b] of Object.entries(boxes)) {
+    expect(b, `${name} box`).not.toBeNull();
+    expect(b!.x, `${name} left edge`).toBeGreaterThanOrEqual(-1);
+    expect(b!.x + b!.w, `${name} right edge`).toBeLessThanOrEqual(391);
+    expect(b!.y, `${name} top edge`).toBeGreaterThanOrEqual(-1);
+    expect(b!.y + b!.h, `${name} bottom edge`).toBeLessThanOrEqual(845);
+  }
+});

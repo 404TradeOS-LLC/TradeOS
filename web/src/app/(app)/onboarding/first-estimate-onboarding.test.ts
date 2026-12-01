@@ -84,6 +84,26 @@ test("dashboard bypass sends only a brand-new org to onboarding and fails open",
   assert.match(firstRun, /\} catch \{\s*return false;\s*\}/);
 });
 
+test("beta feedback Dec 1: the two steps read as now, deferred setup as later; region looks empty; the trade requirement is explicit", () => {
+  const form = read("first-estimate-onboarding-form.tsx");
+  // (a) The header promises two things; the rail must label which card is
+  // the two steps and which card is the later setup, so the four deferred
+  // items never read as part of the two.
+  assert.match(form, /Now · 2 steps/);
+  assert.match(form, /Later · after your first estimate/);
+  assert.match(form, /Deferred setup/);
+  // (b) The region placeholder must not look like a prefilled value.
+  assert.match(form, /placeholder="City, State"/);
+  assert.ok(!form.includes('placeholder="Terre Haute, IN"'), "no place-looking region placeholder");
+  // (c) The trade requirement is visible next to the chips, a picked trade
+  // shows a checkmark, and Continue still gates on at least one pick.
+  assert.match(form, /Trade types — pick at least one to continue/);
+  assert.match(form, /Pick at least one trade above — Continue stays off until you do\./);
+  assert.match(form, /selected — Continue is ready\./);
+  assert.match(form, /selected \? "✓ " : ""/);
+  assert.match(form, /disabled=\{!step1Valid\}/);
+});
+
 test("login still lands on the dashboard; onboarding is a dashboard decision, not an auth one", () => {
   const auth = read("../../actions/auth.ts");
   assert.match(auth, /redirect\("\/dashboard"\)/);

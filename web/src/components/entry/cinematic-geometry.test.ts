@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { DOMParser } from "@xmldom/xmldom";
 import { Box3, Matrix4 } from "three";
 import { markSource, wordSource } from "./logo-sources.ts";
-import { createLogoParts } from "./cinema-geometry.ts";
+import { createLogoParts, exitPushForAspect } from "./cinema-geometry.ts";
 // SVGLoader requests gradient selectors; the official assets use solid fills.
 // This shim intentionally supports only these known solid-fill fixtures.
 Object.assign(globalThis, {
@@ -91,4 +91,30 @@ test("vector fallback preserves the exact supplied logo paths and transforms", a
     walk(embedded.documentElement);
     assert.deepEqual(actual, expected, "embedded renderer SVG must match official paths");
   }
+});
+
+test("exit-beat camera push keeps the wordmark inside a narrow frame", () => {
+  // Beta Dec 1: on a 390×844 phone the full 0.53 exit push left only
+  // 3.8 units visible against a ~7.2-unit wordmark — cut off on both
+  // sides while the film faded over the sign-in form.
+  assert.equal(exitPushForAspect(390 / 844), 0.08);
+  assert.equal(exitPushForAspect(1), 0.08);
+  // Wide viewports keep the approved 0.53 "fly into the logo" beat.
+  assert.equal(exitPushForAspect(1440 / 900), 0.53);
+  assert.equal(exitPushForAspect(844 / 390), 0.53);
+  // Framing check: visible width at full exit on a phone still fits the
+  // wordmark. Visible width = 2 × fit × 0.92 × (1 − push) × tan(18°) ×
+  // aspect; with the aspect-driven fit this is 8.096 × (1 − push).
+  const tanHalfFov = Math.tan(Math.PI / 10);
+  const aspect = 390 / 844;
+  const fit = Math.max(9.6, 4.4 / (tanHalfFov * aspect));
+  const visibleAtExit =
+    2 * fit * 0.92 * (1 - exitPushForAspect(aspect)) * tanHalfFov * aspect;
+  assert.ok(
+    visibleAtExit > 7.2,
+    `visible width ${visibleAtExit} must fit the 7.2-unit wordmark`,
+  );
+  // And the uncapped push would have clipped it (regression guard).
+  const visibleUncapped = 2 * fit * 0.92 * (1 - 0.53) * tanHalfFov * aspect;
+  assert.ok(visibleUncapped < 7.2, `uncapped width ${visibleUncapped}`);
 });
