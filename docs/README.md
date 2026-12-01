@@ -106,6 +106,8 @@ include `merge_group`, and Docs consistency uses the group's immutable base SHA.
 
 ## PR Commander — autonomous PR coordination (live, armed)
 
+The [staging proof and holds procedure](REPOSITORY_GOVERNANCE.md#pr-commander-staging-proof-and-holds) describes how to make a staging requirement visible to the merge evaluator and record the exact-head evidence.
+
 The [PR Commander](PR_COMMANDER.md) (`.github/workflows/pr-commander.yml`,
 merged as PR #964) sweeps every open pull request hourly at :17 UTC,
 evaluates each against the unchanged merge bar (non-draft, four required
