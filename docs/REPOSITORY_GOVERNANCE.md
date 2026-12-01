@@ -113,6 +113,16 @@ The production GitHub Environment's reviewer approval is enforced by GitHub on B
 
 The ADR-009 record is still written in the PR body for protected categories (migrations, auth, RLS, secrets, production, workflow-permission changes), citing the 2026-11-21 blanket authorization and this 2026-11-26 permanent extension instead of a per-item word.
 
+### PR Commander staging proof and holds
+
+Apply `needs-staging-proof` when a PR requires two-tenant staging verification. The Commander reads current labels and paginated GitHub label history, so removing the label leaves the proof requirement in effect. After verifying a passing staging run for the exact PR head, a repository administrator records it in a standalone PR comment:
+
+```text
+Staging proof: <full head SHA> https://github.com/404TradeOS-LLC/TradeOS/actions/runs/<run ID>
+```
+
+A new head requires its own attestation. The Commander includes the accepted run URL in its verdict artifact and comment. A current `do-not-merge` label remains a hard stop even when staging proof is recorded.
+
 ### PR Commander boundary
 
 The PR Commander workflow itself still has no undraft or migration-apply path — it escalates those for an agent lane to handle under this section. Nothing here grants the Commander new write paths.
