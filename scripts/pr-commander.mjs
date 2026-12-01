@@ -19,12 +19,12 @@
 //   { number, headSha, isDraft, mergeStateStatus, mergeable, reviewDecision,
 //     checks: [{ name, conclusion, status? }], threads: { total, unresolved },
 //     reviews: [{ state }], baseRefName, headRefName, files[], attempts?,
-//     adr009Record?, prOnlyCategory? }
+//     labels[], stagingProofRequired?, stagingProof?, adr009Record?, prOnlyCategory? }
 //
 // Usage:
 //   node scripts/pr-commander.mjs --help
 //   node scripts/pr-commander.mjs --snapshot pr-921.json
-//   gh pr view 921 --json number,isDraft,mergeStateStatus,mergeable,reviewDecision,headRefOid,baseRefName,headRefName,files,reviews,statusCheckRollup | node scripts/pr-commander.mjs --stdin
+//   gh pr view 921 --json number,isDraft,mergeStateStatus,mergeable,reviewDecision,headRefOid,baseRefName,headRefName,files,reviews,statusCheckRollup,body,labels | node scripts/pr-commander.mjs --stdin
 //   node scripts/pr-commander.mjs --pr 921 --mode dry-run
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -34,11 +34,13 @@ import {
   COMMANDER_MARKER,
   FOUNDER_LABEL,
   MAX_REPAIR_ATTEMPTS,
+  STAGING_PROOF_LABEL,
   evaluateGate,
   headVerdictKey,
   isArmed,
   nextRetryDelayMs,
   normalizeSnapshot,
+  parseStagingProof,
 } from "./pr-commander-lib.mjs";
 
 const MODES = ["audit", "dry-run", "armed"];
@@ -51,12 +53,14 @@ function helpText() {
     "  node scripts/pr-commander.mjs --snapshot <file> [--mode audit|dry-run|armed] [--attempts N]",
     "  node scripts/pr-commander.mjs --stdin [--mode audit|dry-run|armed] [--attempts N]",
     "  node scripts/pr-commander.mjs --pr <number> [--mode audit|dry-run|armed]",
+    "  node scripts/pr-commander.mjs --gate-evidence <file>",
     "  node scripts/pr-commander.mjs --help",
     "",
     "Options:",
     "  --snapshot <file>   Read the snapshot JSON from a file.",
     "  --stdin             Read the snapshot JSON from stdin.",
     "  --pr <number>       Fetch a live snapshot with `gh pr view` (read-only).",
+    "  --gate-evidence <file>  Read a gh snapshot and emit its GitHub gate evidence only.",
     "  --mode <mode>       audit | dry-run (default) | armed. Only changes how",
     "                      the plan is worded; this CLI never performs writes.",
     "  --attempts <n>      Repair attempts already made on this head (default 0).",
@@ -74,15 +78,16 @@ function helpText() {
 }
 
 function parseArgs(argv) {
-  const args = { snapshot: null, stdin: false, pr: null, mode: "dry-run", attempts: null, help: false };
+  const args = { snapshot: null, stdin: false, pr: null, gateEvidence: null, mode: "dry-run", attempts: null, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i];
     if (value === "--help" || value === "-h") args.help = true;
     else if (value === "--stdin") args.stdin = true;
-    else if (value === "--snapshot" || value === "--pr" || value === "--mode" || value === "--attempts") {
+    else if (value === "--gate-evidence" || value === "--snapshot" || value === "--pr" || value === "--mode" || value === "--attempts") {
       const next = argv[i + 1];
       if (next === undefined || next.startsWith("--")) throw new Error(`${value} requires a value`);
-      if (value === "--snapshot") args.snapshot = next;
+      if (value === "--gate-evidence") args.gateEvidence = next;
+      else if (value === "--snapshot") args.snapshot = next;
       else if (value === "--pr") args.pr = next;
       else if (value === "--mode") args.mode = next;
       else args.attempts = next;
@@ -102,18 +107,54 @@ function parseArgs(argv) {
     args.attempts = n;
   }
   if (args.pr !== null && !/^\d+$/.test(args.pr)) throw new Error("--pr must be a PR number");
-  const sources = [args.snapshot, args.stdin, args.pr, args.positional].filter(Boolean).length;
+  const sources = [args.snapshot, args.stdin, args.pr, args.gateEvidence, args.positional].filter(Boolean).length;
   if (!args.help && sources !== 1) {
-    throw new Error("Provide exactly one snapshot source: --snapshot, --stdin, --pr, or a JSON argument.");
+    throw new Error("Provide exactly one snapshot source: --snapshot, --stdin, --pr, --gate-evidence, or a JSON argument.");
   }
   return args;
+}
+
+function readGateEvidence(raw) {
+  const number = raw.number;
+  if (!Number.isSafeInteger(number) || number < 1) throw new Error("Invalid PR number in snapshot");
+  const repository = process.env.GITHUB_REPOSITORY ?? "404TradeOS-LLC/TradeOS";
+  const readApi = (args) => execFileSync("gh", ["api", ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  // GitHub's timeline retains a gate label's assignment and removal events.
+  // Read all pages, and fail the snapshot if any page cannot be fetched.
+  const timeline = readApi([
+    "--paginate", `repos/${repository}/issues/${number}/timeline?per_page=100`,
+    "--jq", '.[] | select(.event == "labeled" or .event == "unlabeled" or .event == "commented") | {event, label: .label.name, body, login: .user.login, userType: .user.type}',
+  ]).trim();
+  const events = timeline ? timeline.split("\n").map((line) => JSON.parse(line)) : [];
+  const stagingProofRequired = raw.labels?.some((label) => label?.name?.toLowerCase() === STAGING_PROOF_LABEL) === true
+    || events.some((event) => event.label?.toLowerCase() === STAGING_PROOF_LABEL);
+
+  if (stagingProofRequired) {
+    const head = headVerdictKey(raw)?.toLowerCase();
+    for (const event of events.reverse()) {
+      if (event.event !== "commented" || event.userType !== "User" || !/^[a-z\d-]+$/i.test(event.login ?? "")) continue;
+      const proof = parseStagingProof(event.body);
+      if (!proof || proof.headSha !== head) continue;
+      // A PR author can edit the body and post comments. Check that the
+      // attestation comes from a repository administrator before accepting it.
+      const permission = readApi([
+        `repos/${repository}/collaborators/${event.login}/permission`, "--jq", ".permission",
+      ]).trim();
+      if (permission === "admin") return { stagingProofRequired, stagingProof: proof };
+    }
+  }
+  return { stagingProofRequired, stagingProof: null };
 }
 
 function fetchLiveSnapshot(prNumber) {
   const fields = [
     "number", "isDraft", "mergeStateStatus", "mergeable", "reviewDecision",
     "headRefOid", "baseRefName", "headRefName", "files", "reviews",
-    "statusCheckRollup", "body",
+    "statusCheckRollup", "body", "labels",
   ].join(",");
   let out;
   try {
@@ -146,7 +187,7 @@ function fetchLiveSnapshot(prNumber) {
     // and evaluateGate blocks merge readiness. Never invent zero threads.
     // The workflow also fetches complete thread evidence before any write.
   }
-  return normalizeSnapshot(raw);
+  return normalizeSnapshot({ ...raw, ...readGateEvidence(raw) });
 }
 
 function readStdin() {
@@ -207,12 +248,17 @@ function main(argv) {
   }
   let raw;
   try {
+    if (args.gateEvidence) {
+      const input = JSON.parse(fs.readFileSync(args.gateEvidence, "utf8"));
+      process.stdout.write(`${JSON.stringify(readGateEvidence(input))}\n`);
+      return 0;
+    }
     if (args.snapshot) raw = JSON.parse(fs.readFileSync(args.snapshot, "utf8"));
     else if (args.stdin) raw = JSON.parse(readStdin());
     else if (args.positional) raw = JSON.parse(args.positional);
     else raw = fetchLiveSnapshot(Number(args.pr));
   } catch (error) {
-    process.stderr.write(`error: could not read snapshot: ${error.message}\n`);
+    process.stderr.write(`error: could not read snapshot: ${(error.stderr || error.message).trim()}\n`);
     return 1;
   }
   let snapshot;
