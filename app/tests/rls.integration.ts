@@ -57,6 +57,11 @@ const adminMembership = "10000000-0000-0000-0000-000000000031";
 const viewerMembership = "10000000-0000-0000-0000-000000000032";
 const technicianMembership = "10000000-0000-0000-0000-000000000034";
 const otherMembership = "20000000-0000-0000-0000-000000000041";
+
+// Beta item #7: staff acceptance requires a signer name plus a drawn
+// signature — the same minimal real PNG the portal acceptance tests use
+// (8 PNG magic bytes, passes the shared signature validation rule).
+const staffAcceptInput = { signerName: "Jamie Carter", signatureDataUrl: "data:image/png;base64,iVBORw0KGgo=" };
 const estimatorMembership = "10000000-0000-0000-0000-000000000033";
 const disabledMembership = "10000000-0000-0000-0000-000000000035";
 const divisionA = "10000000-0000-0000-0000-000000000051";
@@ -2467,15 +2472,15 @@ describe("live organization row-level security", () => {
 
     const sent = await inSession(adminUser, orgA, "admin", async () => new ProposalsService().send(proposal.id, orgA));
     expect(sent.status).toBe("sent");
-    const accepted = await inSession(adminUser, orgA, "admin", async () => new ProposalsService().accept(proposal.id, orgA));
+    const accepted = await inSession(adminUser, orgA, "admin", async () => new ProposalsService().accept(proposal.id, orgA, adminUser, staffAcceptInput));
     expect(accepted.status).toBe("accepted");
     expect(accepted.deliveries.map((delivery) => delivery.eventType)).toEqual(["proposal.accepted", "proposal.sent"]);
 
     await expect(
-      inSession(otherUser, orgB, "owner", async () => new ProposalsService().accept(proposal.id, orgB, otherUser))
+      inSession(otherUser, orgB, "owner", async () => new ProposalsService().accept(proposal.id, orgB, otherUser, staffAcceptInput))
     ).rejects.toMatchObject({ statusCode: 404 });
     await expect(
-      inSession(adminUser, orgA, "admin", async () => new ProposalsService().accept(proposal.id, orgA, adminUser))
+      inSession(adminUser, orgA, "admin", async () => new ProposalsService().accept(proposal.id, orgA, adminUser, staffAcceptInput))
     ).rejects.toMatchObject({ statusCode: 409 });
 
     const visibleDeliveries = await inSession(adminUser, orgA, "admin", async () =>
@@ -3097,7 +3102,7 @@ describe("live organization row-level security", () => {
       });
 
       const transitionResults = await Promise.allSettled([
-        inSession(adminUser, orgA, "admin", async () => new ProposalsService().accept(proposalConcurrencyA, orgA, adminUser)),
+        inSession(adminUser, orgA, "admin", async () => new ProposalsService().accept(proposalConcurrencyA, orgA, adminUser, staffAcceptInput)),
         inSession(adminUser, orgA, "admin", async () => new ProposalsService().reject(proposalConcurrencyA, orgA, adminUser)),
       ]);
       expect(transitionResults.filter((result) => result.status === "fulfilled")).toHaveLength(1);

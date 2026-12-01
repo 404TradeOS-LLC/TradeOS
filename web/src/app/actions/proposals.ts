@@ -442,9 +442,27 @@ export async function acceptProposalAction(_prev: FormActionState, formData: For
   const id = String(formData.get("proposalId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
   const portal = String(formData.get("portal") ?? "") === "true";
+  // Beta fix-list item #7 (first slice): the staff "Mark accepted" was a
+  // one-click submit with no signer captured, so the acceptance carried
+  // no proof of who accepted. Staff acceptance now requires the same
+  // record the governed portal path writes (DES-10-F7): the customer's
+  // printed name plus a drawn signature, and staff confirmation that the
+  // customer provided them. The server re-checks every requirement; the
+  // signer email is resolved server-side from the linked customer
+  // record, never a form value.
+  const signerName = String(formData.get("signerName") ?? "").trim();
+  const signatureDataUrl = String(formData.get("signatureDataUrl") ?? "").trim();
+  const confirmed = formData.get("confirmed") === "true";
+  if (!confirmed || !signerName || !signatureDataUrl.startsWith("data:image/") || !isValidSignatureDataUrl(signatureDataUrl)) {
+    return { error: "Enter the customer's full name, capture their drawn signature, and confirm the customer provided it." };
+  }
 
   try {
-    await apiFetch(`/api/v1/proposals/${id}/accept`, { method: "POST", token: token ?? undefined });
+    await apiFetch(`/api/v1/proposals/${id}/accept`, {
+      method: "POST",
+      token: token ?? undefined,
+      body: JSON.stringify({ signerName, signatureDataUrl }),
+    });
   } catch (err) {
     return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
   }
@@ -461,8 +479,20 @@ export async function acceptProposalSubmit(formData: FormData): Promise<void> {
   const id = String(formData.get("proposalId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
   const portal = String(formData.get("portal") ?? "") === "true";
+  // Same staff-acceptance proof as acceptProposalAction: a signer name
+  // plus a drawn signature, confirmed as customer-provided.
+  const signerName = String(formData.get("signerName") ?? "").trim();
+  const signatureDataUrl = String(formData.get("signatureDataUrl") ?? "").trim();
+  const confirmed = formData.get("confirmed") === "true";
+  if (!confirmed || !signerName || !signatureDataUrl.startsWith("data:image/") || !isValidSignatureDataUrl(signatureDataUrl)) {
+    throw new Error("Enter the customer's full name, capture their drawn signature, and confirm the customer provided it.");
+  }
 
-  await apiFetch(`/api/v1/proposals/${id}/accept`, { method: "POST", token: token ?? undefined });
+  await apiFetch(`/api/v1/proposals/${id}/accept`, {
+    method: "POST",
+    token: token ?? undefined,
+    body: JSON.stringify({ signerName, signatureDataUrl }),
+  });
 
   revalidatePath(`/projects/${projectId}/proposals/${id}`);
   if (portal) {

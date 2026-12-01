@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { z } from "zod";
+import { isValidSignatureDataUrl } from "../../modules/proposals/signatureValidation";
 import { TransactionalProposalsService } from "../../modules/athena-events/transactionalPublishers";
 import { requireAuthContext, requireOrgId, requirePermissions } from "../requestContext";
 import { commaSeparatedEnum, strictOptionalBoolean } from "../queryParams";
@@ -62,6 +63,22 @@ const offlineAcceptanceSchema = z.object({
   channel: z.enum(["in_person", "phone", "signed_document"]),
   note: z.string().trim().min(10).max(500),
   confirmed: z.literal(true),
+}).strict();
+
+// Beta fix-list item #7 (first slice): staff acceptance of a sent/viewed
+// proposal requires the customer's printed name plus a drawn signature,
+// the same record the governed portal path writes (DES-10-F7). A typed
+// name alone is not attributable, so the signature must be a base64
+// raster image that decodes to bytes starting with the magic bytes of
+// the declared type (see modules/proposals/signatureValidation.ts). The
+// signer email is re-derived server-side from the linked customer
+// record, never a request value.
+const acceptProposalSchema = z.object({
+  signerName: z.string().trim().min(1).max(200),
+  signatureDataUrl: z
+    .string()
+    .max(2_000_000)
+    .refine(isValidSignatureDataUrl, { message: "A drawn signature is required" }),
 }).strict();
 
 // DES-10-F8: Copperline proposal sections 03 (selections) and 04
@@ -205,7 +222,8 @@ export const proposalsController = {
   },
   async accept(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
-    res.json(await service.accept(req.params.id, requireOrgId(req), requireAuthContext(req).userId));
+    const { signerName, signatureDataUrl } = acceptProposalSchema.parse(req.body);
+    res.json(await service.accept(req.params.id, requireOrgId(req), requireAuthContext(req).userId, { signerName, signatureDataUrl }));
   },
   async acceptOffline(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);

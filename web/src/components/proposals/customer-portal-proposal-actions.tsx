@@ -1,7 +1,8 @@
 "use client";
 
 import { useActionState } from "react";
-import { acceptProposalAction, markProposalViewedAction, rejectProposalAction } from "@/app/actions/proposals";
+import { markProposalViewedAction, rejectProposalAction } from "@/app/actions/proposals";
+import { StaffProposalAcceptanceForm } from "@/components/proposals/staff-proposal-acceptance-form";
 import { Button } from "@/components/ui/button";
 import type { Proposal } from "@/lib/api";
 
@@ -12,9 +13,8 @@ interface CustomerPortalProposalActionsProps {
 
 export function CustomerPortalProposalActions({ projectId, proposal }: CustomerPortalProposalActionsProps) {
   const [viewState, viewAction, viewPending] = useActionState(markProposalViewedAction, undefined);
-  const [acceptState, acceptAction, acceptPending] = useActionState(acceptProposalAction, undefined);
   const [rejectState, rejectAction, rejectPending] = useActionState(rejectProposalAction, undefined);
-  const isPending = viewPending || acceptPending || rejectPending;
+  const isPending = viewPending || rejectPending;
 
   return (
     <div className="flex flex-col gap-3">
@@ -30,13 +30,7 @@ export function CustomerPortalProposalActions({ projectId, proposal }: CustomerP
 
       {(proposal.status === "sent" || proposal.status === "viewed") && (
         <>
-          <form action={acceptAction}>
-            <PortalProposalFields projectId={projectId} proposalId={proposal.id} />
-            <Button type="submit" className="w-full" disabled={isPending}>
-              {acceptPending ? "Saving…" : "Accept proposal"}
-            </Button>
-            {acceptState?.error && <p className="mt-2 text-sm text-destructive">{acceptState.error}</p>}
-          </form>
+          <StaffProposalAcceptanceForm projectId={projectId} proposalId={proposal.id} portal submitLabel="Accept proposal" />
 
           <form action={rejectAction}>
             <PortalProposalFields projectId={projectId} proposalId={proposal.id} />

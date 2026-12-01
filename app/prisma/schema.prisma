@@ -1236,7 +1236,10 @@ model Proposal {
   // DES-10-F7: governed public-portal approval + signature. The portal
   // accept path records the drawn signature + printed name attributed to
   // the token holder's email on file; the portal decline path records an
-  // optional reason. Staff accept()/reject() leave these null.
+  // optional reason. Staff accept() records the same name + drawn
+  // signature (beta item #7) with the linked customer email on file and
+  // no signer IP/user-agent (those would be the staff member's);
+  // reject() and offline acceptance leave these null.
   signerName       String?   @map("signer_name")
   signerEmail      String?   @map("signer_email")
   signatureDataUrl String?   @map("signature_data_url")

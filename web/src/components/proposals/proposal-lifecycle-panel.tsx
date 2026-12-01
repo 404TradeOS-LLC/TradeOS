@@ -3,7 +3,8 @@
 import { useActionState, useState } from "react";
 import Link from "next/link";
 import { createContractAction } from "@/app/actions/contracts";
-import { acceptOfflineProposalAction, acceptProposalAction, duplicateProposalAction, rejectProposalAction, resendProposalAction, sendProposalAction } from "@/app/actions/proposals";
+import { acceptOfflineProposalAction, duplicateProposalAction, rejectProposalAction, resendProposalAction, sendProposalAction } from "@/app/actions/proposals";
+import { StaffProposalAcceptanceForm } from "@/components/proposals/staff-proposal-acceptance-form";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Timeline } from "@/components/shared/timeline";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -23,13 +24,12 @@ interface ProposalLifecyclePanelProps {
 export function ProposalLifecyclePanel({ projectId, proposal, customer }: ProposalLifecyclePanelProps) {
   const [sendState, sendFormAction, sendPending] = useActionState(sendProposalAction, undefined);
   const [resendState, resendFormAction, resendPending] = useActionState(resendProposalAction, undefined);
-  const [acceptState, acceptFormAction, acceptPending] = useActionState(acceptProposalAction, undefined);
   const [offlineState, offlineFormAction, offlinePending] = useActionState(acceptOfflineProposalAction, undefined);
   const [rejectState, rejectFormAction, rejectPending] = useActionState(rejectProposalAction, undefined);
   const [contractState, contractFormAction, contractPending] = useActionState(createContractAction, undefined);
   const [duplicateState, duplicateFormAction, duplicatePending] = useActionState(duplicateProposalAction, undefined);
 
-  const isPending = sendPending || resendPending || acceptPending || offlinePending || rejectPending || contractPending || duplicatePending;
+  const isPending = sendPending || resendPending || offlinePending || rejectPending || contractPending || duplicatePending;
   const displayStatus = getProposalDisplayStatus(proposal);
   const timeline = buildProposalTimeline(proposal);
   // Beta fix-list item #6: Send needs a real recipient. A linked customer
@@ -169,13 +169,7 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
               </Button>
               {resendState?.error && <p className="text-sm text-destructive">{resendState.error}</p>}
             </form>
-            <form action={acceptFormAction} className="space-y-3">
-              <HiddenFields projectId={projectId} proposalId={proposal.id} />
-              <Button type="submit" className="w-full" disabled={isPending}>
-                {acceptPending ? "Saving…" : "Mark accepted"}
-              </Button>
-              {acceptState?.error && <p className="text-sm text-destructive">{acceptState.error}</p>}
-            </form>
+            <StaffProposalAcceptanceForm projectId={projectId} proposalId={proposal.id} />
             <form action={rejectFormAction} className="space-y-3">
               <HiddenFields projectId={projectId} proposalId={proposal.id} />
               <Button type="submit" variant="outline" className="w-full" disabled={isPending}>
