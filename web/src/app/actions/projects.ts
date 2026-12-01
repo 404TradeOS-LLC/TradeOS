@@ -88,6 +88,9 @@ export async function updateProjectAction(_prev: FormActionState, formData: Form
   const jobType = String(formData.get("jobType") ?? "").trim();
   const siteAddress = String(formData.get("siteAddress") ?? "").trim();
   const simpleScope = String(formData.get("simpleScope") ?? "").trim();
+  // The customer picker submits the linked customer's id, or "" for
+  // "No customer linked" — an explicit unlink, not "leave unchanged".
+  const customerId = String(formData.get("customerId") ?? "").trim();
 
   if (!name) return { error: "Project name is required." };
 
@@ -100,6 +103,7 @@ export async function updateProjectAction(_prev: FormActionState, formData: Form
         jobType: jobType || undefined,
         siteAddress: siteAddress || undefined,
         simpleScope: simpleScope || undefined,
+        customerId: customerId || null,
       }),
     });
   } catch (err) {
