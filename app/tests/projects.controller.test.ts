@@ -7,6 +7,9 @@ const mockPrisma = {
     create: jest.fn(),
     update: jest.fn(),
   },
+  customer: {
+    findFirst: jest.fn(),
+  },
 };
 
 jest.mock("../db/client", () => ({ prisma: mockPrisma }));
@@ -130,6 +133,7 @@ describe("projectsController customer association and scope persistence", () => 
       simpleScope: "Replace rotted deck boards",
     };
     mockPrisma.project.create.mockResolvedValue({ id: "project-1", orgId: "org-1", ...body, status: "lead" });
+    mockPrisma.customer.findFirst.mockResolvedValue({ id: body.customerId, orgId: "org-1" });
     recordActivityMock.mockResolvedValue({});
     const { req, res } = mockReqRes("org-1", "project-1");
     req.body = body;
@@ -159,6 +163,68 @@ describe("projectsController customer association and scope persistence", () => 
 
     expect(mockPrisma.project.findFirst).toHaveBeenCalledWith({ where: { id: "project-1", orgId: "org-1" } });
     expect(mockPrisma.project.update).toHaveBeenCalledWith({ where: { id: "project-1" }, data: req.body });
+  });
+
+  it("links a same-organization customer on update after verifying it exists", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    mockPrisma.customer.findFirst.mockResolvedValue({ id: "22222222-2222-4222-8222-222222222222", orgId: "org-1" });
+    mockPrisma.project.update.mockResolvedValue({
+      id: "project-1",
+      orgId: "org-1",
+      customerId: "22222222-2222-4222-8222-222222222222",
+    });
+    const { req, res } = mockReqRes("org-1", "project-1");
+    req.body = { customerId: "22222222-2222-4222-8222-222222222222" };
+
+    await projectsController.update(req, res);
+
+    expect(mockPrisma.customer.findFirst).toHaveBeenCalledWith({
+      where: { id: "22222222-2222-4222-8222-222222222222", orgId: "org-1", deletedAt: null },
+    });
+    expect(mockPrisma.project.update).toHaveBeenCalledWith({
+      where: { id: "project-1" },
+      data: { customerId: "22222222-2222-4222-8222-222222222222" },
+    });
+  });
+
+  it("unlinks the customer when customerId is null, without a customer lookup", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    mockPrisma.project.update.mockResolvedValue({ id: "project-1", orgId: "org-1", customerId: null });
+    const { req, res } = mockReqRes("org-1", "project-1");
+    req.body = { customerId: null };
+
+    await projectsController.update(req, res);
+
+    expect(mockPrisma.customer.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.project.update).toHaveBeenCalledWith({
+      where: { id: "project-1" },
+      data: { customerId: null },
+    });
+  });
+
+  it("refuses to link a missing or foreign-organization customer without mutating", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    mockPrisma.customer.findFirst.mockResolvedValue(null);
+    const { req } = mockReqRes("org-1", "project-1");
+    req.body = { customerId: "33333333-3333-4333-8333-333333333333" };
+
+    await expect(projectsController.update(req, { json: jest.fn() } as unknown as Response)).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    expect(mockPrisma.customer.findFirst).toHaveBeenCalledWith({
+      where: { id: "33333333-3333-4333-8333-333333333333", orgId: "org-1", deletedAt: null },
+    });
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses to create a project linked to a missing or foreign-organization customer", async () => {
+    mockPrisma.customer.findFirst.mockResolvedValue(null);
+    const { req, res } = mockReqRes("org-1", "project-1");
+    req.body = { name: "Deck repair", customerId: "33333333-3333-4333-8333-333333333333" };
+    res.status = jest.fn().mockReturnValue(res);
+
+    await expect(projectsController.create(req, res)).rejects.toMatchObject({ statusCode: 404 });
+    expect(mockPrisma.project.create).not.toHaveBeenCalled();
   });
 
   it("denies foreign-organization project updates without mutating", async () => {
