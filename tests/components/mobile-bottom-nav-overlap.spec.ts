@@ -48,6 +48,17 @@ test.beforeAll(async () => {
   }
   mainClass = mainMatch[1];
 
+  // CodeQL js/bad-code-sanitization: mainClass is read from the repo's own
+  // layout source and embedded in the generated harness entry below. It must
+  // only ever hold Tailwind class names, so reject anything outside that
+  // alphabet before it reaches the generated code. (JSON.stringify already
+  // emits it as an escaped string literal; this is the allowlist on top.)
+  if (!/^[A-Za-z0-9 _\-/:.\[\]#%()+]+$/.test(mainClass)) {
+    throw new Error(
+      "(app)/layout.tsx: extracted <main> className holds characters outside the Tailwind class alphabet — refusing to embed it in the harness entry.",
+    );
+  }
+
   directory = mkdtempSync(join(tmpdir(), "tradeos-bottom-nav-"));
   writeFileSync(
     join(directory, "entry.tsx"),
