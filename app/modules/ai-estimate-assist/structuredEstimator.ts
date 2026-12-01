@@ -812,7 +812,7 @@ function parseContractorScope(scope: string, detectedTrade: string | null, runti
   };
 }
 
-function extractQuantities(scope: string): ParsedScopeQuantity[] {
+export function extractQuantities(scope: string): ParsedScopeQuantity[] {
   const quantities: ParsedScopeQuantity[] = [];
   const lower = scope.toLowerCase();
 
@@ -910,7 +910,7 @@ function collectMatches(
   }
 }
 
-function parseBoundedQuantity(value: string | number) {
+export function parseBoundedQuantity(value: string | number) {
   const quantity = Number(value);
   if (!Number.isFinite(quantity) || quantity <= 0 || quantity > MAX_REVIEW_QUANTITY) {
     throw new ApiError(400, `Parsed quantities must be finite, positive, and no greater than ${MAX_REVIEW_QUANTITY}`);
@@ -1152,7 +1152,7 @@ function scoreNameMatch(source: string, target: string) {
   return Math.round((overlap / Math.max(sourceTokens.size, targetTokens.size, 1)) * 100);
 }
 
-function normalizeText(value: string) {
+export function normalizeText(value: string) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
@@ -1290,7 +1290,7 @@ async function lockEstimateApply(orgId: string, estimateId: string) {
   await prisma.$executeRaw(Prisma.sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`);
 }
 
-function normalizeQuantity(quantity: number) {
+export function normalizeQuantity(quantity: number) {
   return Number(quantity).toFixed(4);
 }
 
@@ -1307,7 +1307,7 @@ function dedupeTargets(targets: AIEstimateSuggestionTarget[]) {
   return [...seen.values()];
 }
 
-function dedupeQuantities(quantities: ParsedScopeQuantity[]) {
+export function dedupeQuantities(quantities: ParsedScopeQuantity[]) {
   const seen = new Set<string>();
   return quantities.filter((quantity) => {
     const key = `${quantity.type}:${quantity.unit}:${quantity.value}:${quantity.sourceText}`;
