@@ -537,10 +537,13 @@ function EstimateStageFlow({
   // ATHENA UNDERSTOOD in the Scope stage (2026-11-30): the saved scope's
   // interpretation, re-derived on read by the same endpoint the assist
   // page reads server-side. Same failure rule as the clarification query
-  // — a failed read renders nothing extra, never a blocking error state.
-  // Keyed on the trimmed persisted scope so a saved scope change
-  // re-derives the summary; the section is suppressed while the scope
-  // is dirty, so it never describes unsaved text.
+  // — a failed read shows the same nonblocking notice + retry as the
+  // clarification's, never a blocking error state. Keyed on the trimmed
+  // persisted scope so a saved scope change re-derives the summary; the
+  // section is suppressed while the scope is dirty, so it never
+  // describes unsaved text. The render also requires the response's
+  // scopeOfWork to match the persisted scope, so a refetch can never
+  // show another scope's parse (CodeRabbit #1203).
   const interpretationKey = ["estimate-scope-interpretation", estimateId, persistedScope.trim()];
   const interpretation = useQuery({
     queryKey: interpretationKey,
@@ -727,8 +730,13 @@ function EstimateStageFlow({
                   Scope check could not load. <Button variant="link" className="min-h-11 px-1" onClick={() => void clarification.refetch()}>Retry scope check</Button>
                 </p>
               ) : null}
-              {interpretation.data?.parsedScope && !scopeDirty ? (
+              {interpretation.data?.parsedScope && !scopeDirty && interpretation.data.scopeOfWork.trim() === persistedScope.trim() ? (
                 <ScopeInterpretationSummary interpretation={interpretation.data} />
+              ) : null}
+              {interpretation.isError && !scopeDirty ? (
+                <p className="text-sm text-destructive" role="alert">
+                  Athena summary could not load. <Button variant="link" className="min-h-11 px-1" onClick={() => void interpretation.refetch()}>Retry Athena summary</Button>
+                </p>
               ) : null}
               <EstimateCodesHints estimateId={estimateId} />
               <StickyTaskAction label={scopeSavePending ? "Saving scope…" : "Continue to items"} onClick={advance} disabled={scopeSavePending} />
@@ -965,9 +973,11 @@ function EstimateFinalizationError({ message }: { message: string }) {
  * from the parser's own source text so the wording stays the
  * contractor's, never a re-mapped unit label. It never feeds
  * suggestions or apply: no button, no mutation, no draft input. Renders
- * nothing when the scope has no parsed scope, when the parse carries
- * nothing to summarize, or when the read fails — the Scope stage then
- * renders exactly as it did before this section existed.
+ * nothing when the scope has no parsed scope or the parse carries
+ * nothing to summarize. A failed read is disclosed by the nonblocking
+ * notice at the call site (same pattern as the clarification's
+ * "Scope check could not load"); the summary itself never renders
+ * error UI.
  */
 function ScopeInterpretationSummary({ interpretation }: { interpretation: SavedScopeInterpretation }) {
   const parsed = interpretation.parsedScope;

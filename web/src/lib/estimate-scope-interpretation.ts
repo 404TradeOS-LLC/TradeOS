@@ -40,8 +40,9 @@ export interface SavedScopeInterpretation {
 // generated, nothing is persisted, and no LLM is called — the backend
 // replays the deterministic parse over the stored scope. Goes through the
 // same-origin proxy like the clarification read in
-// `./estimate-scope-clarification.ts`; the caller treats a failure as
-// "no interpretation to show", never as a blocking error.
+// `./estimate-scope-clarification.ts`; the caller shows the same
+// nonblocking notice + retry as the clarification read on failure,
+// never a blocking error.
 export async function getSavedScopeInterpretation(estimateId: string) {
   const response = await clientFetch<{ interpretation: SavedScopeInterpretation }>(
     `/estimates/${encodeURIComponent(estimateId)}/ai-estimator/interpretation`,

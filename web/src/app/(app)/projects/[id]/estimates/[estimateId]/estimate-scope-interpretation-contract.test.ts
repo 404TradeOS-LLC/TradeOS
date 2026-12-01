@@ -41,26 +41,32 @@ test("Scope stage fetches the saved-scope interpretation through the existing en
   );
 });
 
-test("Scope stage renders the Athena understood summary alongside the clarification, and nothing on a failed read", async () => {
+test("Scope stage renders the Athena understood summary alongside the clarification, and a nonblocking notice on a failed read", async () => {
   const builder = await readSource("./builder.tsx");
   const scopeStage = builder.slice(
     builder.indexOf('<div hidden={activeStage !== "scope"}'),
     builder.indexOf('<div hidden={activeStage !== "items"}'),
   );
 
-  // Rendered only when the scope parsed and the scope is not dirty, so
-  // the summary never describes unsaved text.
+  // Rendered only when the scope parsed, the scope is not dirty, and the
+  // response's scopeOfWork matches the persisted scope — so the summary
+  // never describes unsaved text or another scope's parse (CodeRabbit
+  // #1203: a refetch of the unchanged key could otherwise return a
+  // different saved scope's parse).
   assert.match(
     scopeStage,
-    /\{interpretation\.data\?\.parsedScope && !scopeDirty \? \(\s*<ScopeInterpretationSummary interpretation=\{interpretation\.data\} \/>\s*\) : null\}/,
+    /\{interpretation\.data\?\.parsedScope && !scopeDirty && interpretation\.data\.scopeOfWork\.trim\(\) === persistedScope\.trim\(\) \? \(\s*<ScopeInterpretationSummary interpretation=\{interpretation\.data\} \/>\s*\) : null\}/,
   );
   // Alongside the F1 clarification summary, after it in the stage.
   assert.ok(scopeStage.indexOf("<ScopeClarificationSummary") < scopeStage.indexOf("<ScopeInterpretationSummary"));
-  // Failure-tolerant: the only alert in the Scope stage is the
-  // clarification's; the interpretation has no error UI and no retry.
-  assert.equal((scopeStage.match(/role="alert"/g) ?? []).length, 1);
-  assert.doesNotMatch(scopeStage, /interpretation\.refetch/);
-  assert.doesNotMatch(scopeStage, /interpretation\.isError/);
+  // Failure-tolerant but disclosed: a failed read shows the same
+  // nonblocking notice + retry pattern as the clarification's, and
+  // nothing blocks the builder. The two alerts in the Scope stage are
+  // the clarification's and the interpretation's.
+  assert.equal((scopeStage.match(/role="alert"/g) ?? []).length, 2);
+  assert.match(scopeStage, /Athena summary could not load\./);
+  assert.match(scopeStage, /interpretation\.isError && !scopeDirty/);
+  assert.match(scopeStage, /onClick=\{\(\) => void interpretation\.refetch\(\)\}>Retry Athena summary<\//);
 });
 
 test("ScopeInterpretationSummary renders the Figma-style summary and nothing when there is nothing to summarize", async () => {
@@ -95,11 +101,12 @@ test("The interpretation never feeds suggestions or apply", async () => {
   const builder = await readSource("./builder.tsx");
 
   // The interpretation query result is only ever handed to the summary
-  // component; it never reaches a suggestion or apply call.
+  // component or its failure notice; it never reaches a suggestion or
+  // apply call.
   const interpretationUses = builder.match(/interpretation\.[a-zA-Z]+/g) ?? [];
   for (const use of interpretationUses) {
     assert.ok(
-      ["interpretation.data", "interpretation.parsedScope", "interpretation.detectedTrade", "interpretation.confidenceScore"].includes(use),
+      ["interpretation.data", "interpretation.parsedScope", "interpretation.detectedTrade", "interpretation.confidenceScore", "interpretation.isError", "interpretation.refetch"].includes(use),
       `unexpected interpretation use: ${use}`,
     );
   }
