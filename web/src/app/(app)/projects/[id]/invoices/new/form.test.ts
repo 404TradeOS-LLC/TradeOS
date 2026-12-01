@@ -86,3 +86,16 @@ test("NewInvoiceForm announces the unsaved state from the persistent status regi
   const source = readNewInvoiceFormSource();
   assert.match(source, /<p role="status" className="sr-only">\{isPending \? "Saving invoice draft" : confirmed \? "Invoice draft saved" : showNotSavedBadge \? "Not saved — unsaved changes" : ""\}<\/p>/);
 });
+
+// Beta fix-list item #2: approved change orders are added to an
+// estimate-derived invoice as lines by the backend, so the form must show
+// them before the contractor saves — never a surprise on the saved draft.
+// Manual (estimate-less) invoices do not add them.
+test("NewInvoiceForm lists approved change orders when an estimate is selected", () => {
+  const source = readNewInvoiceFormSource();
+  assert.match(source, /const approvedChangeOrders = changeOrders\.filter\(\(changeOrder\) => changeOrder\.status === "approved"\);/);
+  assert.match(source, /!\s*manualMode && approvedChangeOrders\.length > 0/);
+  assert.match(source, /aria-label="Approved change orders"/);
+  assert.match(source, /Added to this invoice as lines\./);
+  assert.match(source, /Change order #\{changeOrder\.coNumber\} · \$\{Number\(changeOrder\.amount\)\.toFixed\(2\)\}/);
+});

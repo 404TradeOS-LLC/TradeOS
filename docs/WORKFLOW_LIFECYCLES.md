@@ -332,6 +332,7 @@ Current enforced transitions:
 
 - `draft -> sent`
 - `sent|overdue -> paid`
+- an estimate-derived draft invoice appends one line per approved change order on the project (`Change order #<coNumber> — <description>`, at the persisted change-order amount, scaled by `percentComplete` on progress invoices); draft/rejected change orders are never included, and manual line-item invoices are left alone — a change order approved after the invoice exists belongs to the next invoice
 - a draft invoice may be edited: line replacement plus total recompute for manual full drafts, due-date-only edits for progress and estimate-linked drafts; non-drafts are not editable
 - a recorded-payment reconciliation may transition an eligible `sent` invoice, or an existing raw `overdue` invoice for historical compatibility, to persisted `paid` when recorded payments fully cover the invoice
 - non-paid invoices that have not already been voided may be voided; voiding an already-void invoice returns 409 and records no duplicate event

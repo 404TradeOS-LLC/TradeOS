@@ -9,6 +9,9 @@ const mockPrisma = {
   proposal: {
     findFirst: jest.fn(),
   },
+  changeOrder: {
+    findMany: jest.fn(),
+  },
   invoice: {
     aggregate: jest.fn(),
     create: jest.fn(),
@@ -44,6 +47,7 @@ describe("InvoicesService", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockPrisma.proposal.findFirst.mockResolvedValue(null);
+    mockPrisma.changeOrder.findMany.mockResolvedValue([]);
   });
 
   it("creates a full invoice from custom line items and numbers it sequentially", async () => {
@@ -306,6 +310,146 @@ describe("InvoicesService", () => {
     const created = mockPrisma.invoice.create.mock.calls[0][0].data;
     expect(created).toEqual(expect.objectContaining({ proposalId: "proposal-1", amount: 6800 }));
     expect(created.lineItems.create.reduce((sum: number, line: { lineTotal: number }) => sum + line.lineTotal, 0)).toBe(6800);
+  });
+
+  // Beta fix-list item #2: an estimate-derived invoice must pull in approved
+  // change orders as lines. Staging evidence: estimate v1 $604.00, accepted
+  // proposal $604.00, approved CO-1 $65.00, invoice #1 Draft $604.00 —
+  // the invoice underbilled by $65 because resolveLineItems only looked at
+  // estimate lines.
+  describe("approved change orders on estimate-derived invoices", () => {
+    const betaEstimate = {
+      id: "estimate-1",
+      projectId: "project-1",
+      orgId: "org-1",
+      status: "ready",
+      subtotalCost: 604,
+      totalPrice: 604,
+      taxPct: 0,
+      taxAmount: 0,
+      lineItems: [{ description: "Condo turnover", quantity: 1, unitOfMeasure: "job", unitCost: 604, lineCost: 604 }],
+    };
+    const betaProposal = {
+      id: "proposal-1",
+      projectId: "project-1",
+      estimateId: "estimate-1",
+      status: "accepted",
+      finalPrice: 604,
+    };
+    const betaChangeOrder = {
+      id: "co-1",
+      projectId: "project-1",
+      coNumber: 1,
+      description: "Replace storm-door closer (labor only)",
+      status: "approved",
+      amount: 65,
+    };
+
+    function mockBetaInvoiceRow(amount: number, lines: Array<Record<string, unknown>>) {
+      mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+      mockPrisma.proposal.findFirst.mockResolvedValue(betaProposal);
+      mockPrisma.estimate.findFirst.mockResolvedValue(betaEstimate);
+      mockPrisma.changeOrder.findMany.mockResolvedValue([betaChangeOrder]);
+      mockPrisma.invoice.aggregate.mockResolvedValue({ _max: { invoiceNumber: null } });
+      mockPrisma.invoice.create.mockResolvedValue({
+        id: "invoice-1", projectId: "project-1", estimateId: "estimate-1", proposalId: "proposal-1",
+        invoiceNumber: 1, type: "full", status: "draft", percentComplete: null, amount,
+        dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(),
+      });
+      mockPrisma.invoice.findFirst.mockResolvedValue({
+        id: "invoice-1", projectId: "project-1", estimateId: "estimate-1", proposalId: "proposal-1",
+        invoiceNumber: 1, type: "full", status: "draft", percentComplete: null, amount,
+        dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(),
+        lineItems: lines, deliveries: [],
+      });
+    }
+
+    it("adds an approved change order as a line: $604 estimate + $65 CO-1 = $669", async () => {
+      mockBetaInvoiceRow(669, [
+        { id: "li-1", description: "Condo turnover", quantity: 1, unitOfMeasure: "job", unitPrice: 604, lineTotal: 604, sortOrder: 0 },
+        { id: "li-2", description: "Change order #1 — Replace storm-door closer (labor only)", quantity: 1, unitOfMeasure: "job", unitPrice: 65, lineTotal: 65, sortOrder: 1 },
+      ]);
+
+      await new InvoicesService().create({
+        orgId: "org-1", actorRole: "admin", projectId: "project-1",
+        estimateId: "estimate-1", proposalId: "proposal-1",
+      });
+
+      // Only approved change orders in the caller's org are billable.
+      expect(mockPrisma.changeOrder.findMany).toHaveBeenCalledWith({
+        where: { projectId: "project-1", status: "approved", project: { orgId: "org-1" } },
+        orderBy: { coNumber: "asc" },
+      });
+      const created = mockPrisma.invoice.create.mock.calls[0][0].data;
+      expect(created).toEqual(expect.objectContaining({ amount: 669, subtotal: 669, taxAmount: 0 }));
+      expect(created.lineItems.create).toEqual([
+        expect.objectContaining({ description: "Condo turnover", lineTotal: 604, sortOrder: 0 }),
+        expect.objectContaining({
+          description: "Change order #1 — Replace storm-door closer (labor only)",
+          quantity: 1, unitOfMeasure: "job", unitPrice: 65, lineTotal: 65, sortOrder: 1,
+        }),
+      ]);
+      expect(created.lineItems.create.reduce((sum: number, line: { lineTotal: number }) => sum + line.lineTotal, 0)).toBe(669);
+      expect(mockPrisma.invoiceDelivery.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ metadataJson: expect.objectContaining({ changeOrderIds: ["co-1"] }) }) })
+      );
+    });
+
+    it("scales approved change orders by percentComplete on progress invoices", async () => {
+      mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+      mockPrisma.estimate.findFirst.mockResolvedValue({
+        id: "estimate-1", projectId: "project-1", status: "ready",
+        subtotalCost: 1000, totalPrice: 1000, taxPct: 0, taxAmount: 0,
+        lineItems: [{ description: "Turnover", quantity: 1, unitOfMeasure: "job", unitCost: 1000, lineCost: 1000 }],
+      });
+      mockPrisma.changeOrder.findMany.mockResolvedValue([{ ...betaChangeOrder, amount: 100 }]);
+      mockPrisma.invoice.aggregate.mockResolvedValue({ _max: { invoiceNumber: null } });
+      mockPrisma.invoice.create.mockResolvedValue({
+        id: "invoice-1", projectId: "project-1", estimateId: "estimate-1", proposalId: null,
+        invoiceNumber: 1, type: "progress", status: "draft", percentComplete: 50, amount: 550,
+        dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(),
+      });
+      mockPrisma.invoice.findFirst.mockResolvedValue({
+        id: "invoice-1", projectId: "project-1", estimateId: "estimate-1", proposalId: null,
+        invoiceNumber: 1, type: "progress", status: "draft", percentComplete: 50, amount: 550,
+        dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(), lineItems: [], deliveries: [],
+      });
+
+      await new InvoicesService().create({
+        orgId: "org-1", actorRole: "admin", projectId: "project-1",
+        estimateId: "estimate-1", type: "progress", percentComplete: 50,
+      });
+
+      const created = mockPrisma.invoice.create.mock.calls[0][0].data;
+      expect(created).toEqual(expect.objectContaining({ amount: 550, subtotal: 550 }));
+      expect(created.lineItems.create).toEqual([
+        expect.objectContaining({ description: "Turnover", lineTotal: 500 }),
+        expect.objectContaining({ description: expect.stringContaining("Change order #1"), lineTotal: 50 }),
+      ]);
+    });
+
+    it("does not pull change orders into manual (caller-supplied) line items", async () => {
+      mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+      mockPrisma.invoice.aggregate.mockResolvedValue({ _max: { invoiceNumber: null } });
+      mockPrisma.invoice.create.mockResolvedValue({
+        id: "invoice-1", projectId: "project-1", estimateId: null, proposalId: null,
+        invoiceNumber: 1, type: "full", status: "draft", percentComplete: null, amount: 2450,
+        dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(),
+      });
+      mockPrisma.invoice.findFirst.mockResolvedValue({
+        id: "invoice-1", projectId: "project-1", estimateId: null, proposalId: null,
+        invoiceNumber: 1, type: "full", status: "draft", percentComplete: null, amount: 2450,
+        dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(), lineItems: [], deliveries: [],
+      });
+
+      await new InvoicesService().create({
+        orgId: "org-1", actorRole: "admin", projectId: "project-1",
+        lineItems: [{ description: "Deck replacement", quantity: 1, unitOfMeasure: "job", unitPrice: 2450 }],
+      });
+
+      expect(mockPrisma.changeOrder.findMany).not.toHaveBeenCalled();
+      expect(mockPrisma.invoice.create.mock.calls[0][0].data.amount).toBe(2450);
+    });
   });
 
   it("rejects invoice creation from a draft estimate", async () => {

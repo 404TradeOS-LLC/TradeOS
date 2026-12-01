@@ -146,6 +146,7 @@ export class InvoicesService {
         invoiceNumber: row.invoiceNumber,
         type: row.type,
         amount,
+        ...(pricing.changeOrderIds?.length ? { changeOrderIds: pricing.changeOrderIds } : {}),
       },
     });
     return this.getById(row.id, input.orgId);
@@ -711,19 +712,59 @@ export class InvoicesService {
     const subtotal = roundCurrency(amount - taxAmount);
     const allocations = allocateInvoiceLineCosts(lines.map((line) => line.directCost), subtotalCost, subtotal);
 
+    const estimateLines: InvoiceLineItemInput[] = lines.map((line, index) => ({
+      description: line.description,
+      quantity: line.quantity,
+      unitOfMeasure: line.unitOfMeasure,
+      // InvoiceLineItem.unitPrice/lineTotal carry selling price, not direct cost.
+      unitPrice: line.quantity > 0 ? roundUnitCost(allocations[index] / line.quantity) : 0,
+      lineTotal: allocations[index],
+    }));
+
+    // Beta fix-list item #2: an approved change order is billable scope the
+    // estimate never contained, so an estimate-derived invoice that ignores
+    // it underbills (staging Demo Unit A: $604 invoice for a $604 estimate
+    // plus an approved $65 CO-1). Append one line per approved change order
+    // on the project, after the estimate lines. Change orders carry no tax
+    // basis of their own, so their amount lands in the subtotal untouched
+    // and the estimate's tax composition is unchanged; the line-total sum
+    // still reconciles with the subtotal. Progress invoices scale change
+    // orders by the same percentComplete as the estimate lines. Manual
+    // (caller-supplied) line items are an explicit direct-input path and
+    // are left alone — the caller owns those lines in full.
+    const approvedChangeOrders = await this.resolveApprovedChangeOrders(input);
+    const changeOrderLines: InvoiceLineItemInput[] = approvedChangeOrders.map((changeOrder) => {
+      const changeOrderTotal = roundCurrency(Number(changeOrder.amount) * scale);
+      return {
+        description: `Change order #${changeOrder.coNumber} — ${changeOrder.description}`,
+        quantity: 1,
+        unitOfMeasure: "job",
+        unitPrice: changeOrderTotal,
+        lineTotal: changeOrderTotal,
+      };
+    });
+    const changeOrderTotal = roundCurrency(changeOrderLines.reduce((sum, line) => sum + (line.lineTotal ?? 0), 0));
+
     return {
-      amount,
-      lineItems: lines.map((line, index) => ({
-        description: line.description,
-        quantity: line.quantity,
-        unitOfMeasure: line.unitOfMeasure,
-        // InvoiceLineItem.unitPrice/lineTotal carry selling price, not direct cost.
-        unitPrice: line.quantity > 0 ? roundUnitCost(allocations[index] / line.quantity) : 0,
-        lineTotal: allocations[index],
-      })),
+      amount: roundCurrency(amount + changeOrderTotal),
+      lineItems: [...estimateLines, ...changeOrderLines],
       taxPct,
       taxAmount,
+      changeOrderIds: approvedChangeOrders.map((changeOrder) => changeOrder.id),
     };
+  }
+
+  /**
+   * Approved change orders on the project, oldest first, scoped to the
+   * caller's organization through the project (same shape as the
+   * change-orders service's listByProject). Draft and rejected change
+   * orders are not billable and are never included.
+   */
+  private async resolveApprovedChangeOrders(input: CreateInvoiceInput) {
+    return prisma.changeOrder.findMany({
+      where: { projectId: input.projectId, status: "approved", project: { orgId: input.orgId } },
+      orderBy: { coNumber: "asc" },
+    });
   }
 }
 
@@ -732,6 +773,8 @@ interface InvoicePricing {
   amount: number;
   taxPct: number;
   taxAmount: number;
+  /** Approved change orders appended as lines (estimate-derived invoices only). */
+  changeOrderIds?: string[];
 }
 
 function roundCurrency(value: number): number {

@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SelectField } from "@/components/ui/select-field";
-import type { Estimate, Proposal } from "@/lib/api";
+import type { ChangeOrder, Estimate, Proposal } from "@/lib/api";
 
 interface ManualLine {
   description: string;
@@ -19,7 +19,7 @@ interface ManualLine {
 
 const EMPTY_LINE: ManualLine = { description: "", quantity: "1", unitPrice: "" };
 
-export function NewInvoiceForm({ projectId, projectName, customerName, estimates, proposals, createRequestKey }: { projectId: string; projectName: string; customerName: string; estimates: Estimate[]; proposals: Proposal[]; createRequestKey: string }) {
+export function NewInvoiceForm({ projectId, projectName, customerName, estimates, proposals, changeOrders, createRequestKey }: { projectId: string; projectName: string; customerName: string; estimates: Estimate[]; proposals: Proposal[]; changeOrders: ChangeOrder[]; createRequestKey: string }) {
   const router = useRouter();
   const attempt = useRef<InvoiceAttempt | null>(null);
   const errorContext = useRef<HTMLDivElement>(null);
@@ -41,6 +41,12 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
   const acceptedProposals = proposals.filter(
     (proposal) => proposal.status === "accepted" && proposal.finalPrice !== null && proposal.estimateId === estimateId
   );
+  // Beta fix-list item #2: approved change orders are added to an
+  // estimate-derived invoice as lines by the backend. Show them here so the
+  // contractor sees the extra billing before saving — never a surprise on
+  // the saved draft. Manual (estimate-less) invoices do not add them; the
+  // caller owns those lines in full.
+  const approvedChangeOrders = changeOrders.filter((changeOrder) => changeOrder.status === "approved");
   // The estimate is optional: with no estimate selected, the invoice is built
   // from the manual line items below instead of an estimate's priced scope.
   const manualMode = estimateId === "";
@@ -131,6 +137,19 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
                   </option>
                 ))}
               </SelectField>
+            ) : null}
+            {!manualMode && approvedChangeOrders.length > 0 ? (
+              <section className="space-y-1 rounded-lg border p-3.5" aria-label="Approved change orders">
+                <h2 className="font-semibold">Approved change orders</h2>
+                <p className="text-xs text-muted-foreground">Added to this invoice as lines.</p>
+                <ul className="space-y-1 text-sm">
+                  {approvedChangeOrders.map((changeOrder) => (
+                    <li key={changeOrder.id}>
+                      Change order #{changeOrder.coNumber} · ${Number(changeOrder.amount).toFixed(2)}
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ) : null}
             {manualMode && (
               <div className="flex flex-col gap-3">
