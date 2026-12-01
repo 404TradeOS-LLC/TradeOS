@@ -105,5 +105,9 @@ test("NewInvoiceForm lists approved change orders when an estimate is selected",
   assert.match(source, /!\s*manualMode && approvedChangeOrders\.length > 0/);
   assert.match(source, /aria-label="Approved change orders"/);
   assert.match(source, /Added to this invoice as lines\./);
-  assert.match(source, /Change order #\{changeOrder\.coNumber\} · \$\{Number\(changeOrder\.amount\)\.toFixed\(2\)\}/);
+  // A progress invoice bills only percentComplete of each change order, so
+  // the preview shows the scaled amount (same scale + rounding as the
+  // backend) — never the full approved amount.
+  assert.match(source, /const changeOrderScale = type === "progress" \? \(Number\(percentComplete\) \|\| 0\) \/ 100 : 1;/);
+  assert.match(source, /Change order #\{changeOrder\.coNumber\} · \$\{changeOrderDisplayAmount\(changeOrder\.amount\)\}/);
 });

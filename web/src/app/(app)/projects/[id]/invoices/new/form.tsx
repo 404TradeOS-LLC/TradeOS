@@ -47,6 +47,13 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
   // the saved draft. Manual (estimate-less) invoices do not add them; the
   // caller owns those lines in full.
   const approvedChangeOrders = changeOrders.filter((changeOrder) => changeOrder.status === "approved");
+  // A progress invoice bills only percentComplete of each approved change
+  // order — the backend scales CO lines by the same factor
+  // (app/modules/invoices/service.ts). The preview must show that scaled
+  // amount, not the full approved amount, or it misstates the saved line.
+  const changeOrderScale = type === "progress" ? (Number(percentComplete) || 0) / 100 : 1;
+  const changeOrderDisplayAmount = (amount: number | string): string =>
+    (Math.round((Number(amount) * changeOrderScale + Number.EPSILON) * 100) / 100).toFixed(2);
   // The estimate is optional: with no estimate selected, the invoice is built
   // from the manual line items below instead of an estimate's priced scope.
   const manualMode = estimateId === "";
@@ -145,7 +152,7 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
                 <ul className="space-y-1 text-sm">
                   {approvedChangeOrders.map((changeOrder) => (
                     <li key={changeOrder.id}>
-                      Change order #{changeOrder.coNumber} · ${Number(changeOrder.amount).toFixed(2)}
+                      Change order #{changeOrder.coNumber} · ${changeOrderDisplayAmount(changeOrder.amount)}
                     </li>
                   ))}
                 </ul>
