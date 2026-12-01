@@ -19,7 +19,7 @@ interface ManualLine {
 
 const EMPTY_LINE: ManualLine = { description: "", quantity: "1", unitPrice: "" };
 
-export function NewInvoiceForm({ projectId, projectName, customerName, estimates, proposals, changeOrders, createRequestKey }: { projectId: string; projectName: string; customerName: string; estimates: Estimate[]; proposals: Proposal[]; changeOrders: ChangeOrder[]; createRequestKey: string }) {
+export function NewInvoiceForm({ projectId, projectName, customerName, estimates, proposals, changeOrders = [], createRequestKey }: { projectId: string; projectName: string; customerName: string; estimates: Estimate[]; proposals: Proposal[]; changeOrders?: ChangeOrder[]; createRequestKey: string }) {
   const router = useRouter();
   const attempt = useRef<InvoiceAttempt | null>(null);
   const errorContext = useRef<HTMLDivElement>(null);

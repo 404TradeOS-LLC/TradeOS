@@ -87,10 +87,18 @@ test("NewInvoiceForm announces the unsaved state from the persistent status regi
   assert.match(source, /<p role="status" className="sr-only">\{isPending \? "Saving invoice draft" : confirmed \? "Invoice draft saved" : showNotSavedBadge \? "Not saved — unsaved changes" : ""\}<\/p>/);
 });
 
-// Beta fix-list item #2: approved change orders are added to an
-// estimate-derived invoice as lines by the backend, so the form must show
-// them before the contractor saves — never a surprise on the saved draft.
-// Manual (estimate-less) invoices do not add them.
+// Beta fix-list item #2: the approved-change-orders notice must not break
+// callers that render the form without change orders — the isolated
+// component spec (tests/components/invoice-draft-recovery.spec.ts) mounts
+// NewInvoiceForm with only estimates/proposals, and a required changeOrders
+// prop throws during render (changeOrders.filter of undefined) so the whole
+// form fails to mount. The prop defaults to [].
+test("NewInvoiceForm does not require changeOrders", () => {
+  const source = readNewInvoiceFormSource();
+  assert.match(source, /changeOrders = \[\]/);
+  assert.match(source, /changeOrders\?: ChangeOrder\[\]/);
+});
+
 test("NewInvoiceForm lists approved change orders when an estimate is selected", () => {
   const source = readNewInvoiceFormSource();
   assert.match(source, /const approvedChangeOrders = changeOrders\.filter\(\(changeOrder\) => changeOrder\.status === "approved"\);/);
