@@ -70,9 +70,21 @@ contract PDF generation. The shared resolver applies canonical company
 identity, safe validated colors, contact details, and configured trust-signal
 visibility; missing optional branding falls back deterministically, including
 compatibility contact values from the organization shell or legacy settings
-snapshot. A caller cannot replace persisted organization branding by supplying
-a company name when authenticated `orgId` context is available. No schema,
-asset lifecycle, storage, authorization, or public-branding behavior changes.
+snapshot. Company-name precedence in `getDocumentBrand`
+(`app/modules/documents/branding.ts`) is: explicitly configured
+`BrandProfile.companyDisplayName` (read from the raw row — the profile DTO
+backfills an unconfigured display name with the organization record name, so
+it cannot tell the two apart), then a legacy stored organization-settings
+company name, then a caller-supplied document company name (the proposal
+row's `companyName`, or an invoice's linked proposal), then the organization
+record name, then "Your Company Name". A caller therefore cannot replace
+persisted organization branding, but a document's own configured name does
+outrank the bare organization record name: before this fix the record name
+("404 TradeOS LLC" on the beta org, which had no BrandProfile row) shadowed
+the name the user set on the proposal form ("Demo Contractor Co."), so both
+the proposal and invoice PDFs printed the wrong company (beta fix-list
+item #3). No schema, asset lifecycle, storage, authorization, or
+public-branding behavior changes.
 
 ## Implementation notes
 
@@ -93,6 +105,7 @@ permissions, fallbacks, and route shapes remain intact.
 - `app/tests/brand-studio.migration.test.ts`
 - `app/tests/document-frame.test.ts`
 - `app/tests/documents.branding.test.ts`
+- `app/tests/documents.pdf-company-name.test.ts`
 
 ## Known limitations
 

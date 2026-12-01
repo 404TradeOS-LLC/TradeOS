@@ -39,6 +39,10 @@ Trusted logo rendering is a presentation-only PDFKit option. Estimate/proposal/c
 
 The accepted estimate to proposal to signature and invoice lifecycle is unchanged. The customer-facing PDF header now avoids forced TradeOS platform labeling so the organization's branding and explicit `showPoweredByTradeOS` preference remain authoritative. Proposal state transitions, pricing, expiry, permission checks, storage and delivery behavior are unaffected. Real tenant PDF visual acceptance and uploaded-logo embedding remain separate follow-up work.
 
+## Customer PDFs print the document company name — beta item #3 (branch `fix/pdf-company-name`)
+
+Proposal and invoice PDFs printed the bare organization record name ("404 TradeOS LLC") even when the contractor had set the company name to "Demo Contractor Co." on the proposal form. The shared brand resolver now ranks the document's own configured company name above the organization record name, while an explicitly configured Brand Studio display name (or legacy settings company name) still wins; an invoice derived from an accepted proposal inherits that proposal's stored company name. Presentation only: no proposal, invoice, pricing, acceptance, signature, payment, or authorization behavior changes. Staging acceptance (render both PDFs on the staging project and confirm "Demo Contractor Co.") remains owed after merge and promotion.
+
 This file defines canonical display states and the current compatibility layer for persisted values.
 
 ## Current operational relationship

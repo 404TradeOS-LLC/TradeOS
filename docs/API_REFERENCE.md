@@ -35,6 +35,10 @@ Invoice PDF responses keep the summary heading and totals together when line ite
 
 Existing proposal PDF generation endpoints and request/response contracts are unchanged. Generated PDF headers use the authenticated organization's Brand Studio name and colors, and no longer print an unconditional platform TRADEOS wordmark. The optional `showPoweredByTradeOS` footer remains under existing organization document settings. No new parameters, authorization changes, or new endpoints are introduced. PDF attachment/body and tenant-specific logo embedding are unchanged; PDFKit supports bounded logo image bytes, but staging has no current logo record and protected backend credentials remain unverified.
 
+## Document company-name precedence — beta item #3 (branch `fix/pdf-company-name`)
+
+No endpoint, parameter, or tenant-access change. `getDocumentBrand` (`app/modules/documents/branding.ts`) resolves the printed company name as: explicitly configured `BrandProfile.companyDisplayName`, then a legacy organization-settings company name, then the caller-supplied document company name, then the organization record name, then "Your Company Name". Proposal PDFs already passed the proposal row's stored `companyName`; it used to be discarded because the Brand Studio profile DTO backfills an unconfigured display name with the organization record name, promoting the bare record name ("404 TradeOS LLC") above the document name ("Demo Contractor Co."). Invoice PDFs now inherit the linked proposal's stored `companyName` through the invoice's `proposalId` (same project and organization); invoices with no linked proposal keep the organization record name. An explicitly configured Brand Studio display name still wins over any document name, so an org rebrand propagates to older documents. Pinned by `app/tests/documents.branding.test.ts` and `app/tests/documents.pdf-company-name.test.ts`, which render real PDF bytes and assert the printed name.
+
 ## Openings/appliance assembly API addendum (PR #774, pending)
 
 The unchanged `GET /api/v1/{costbook/}assemblies/starter-catalog`
