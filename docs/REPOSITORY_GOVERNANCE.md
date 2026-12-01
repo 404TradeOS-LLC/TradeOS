@@ -121,7 +121,7 @@ Apply `needs-staging-proof` when a PR requires two-tenant staging verification. 
 Staging proof: <full head SHA> https://github.com/404TradeOS-LLC/TradeOS/actions/runs/<run ID>
 ```
 
-A new head requires its own attestation. The Commander includes the accepted run URL in its verdict artifact and comment. A current `do-not-merge` label remains a hard stop even when staging proof is recorded.
+Only unedited attestations count. Post a fresh comment for corrections or a new head. The Commander includes the accepted run URL in its verdict artifact and comment. A current `do-not-merge` label remains a hard stop even when staging proof is recorded.
 
 ### PR Commander boundary
 
