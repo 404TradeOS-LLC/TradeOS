@@ -20,7 +20,7 @@ related_code:
 
 S048 must prepare and execute controlled onboarding for the one named beta
 tester — Billy Showalter (founder-as-tester), start December 1, 2026, in
-a fresh isolated contractor account (staytrue201@gmail.com) — and produce
+a fresh isolated contractor account (email recorded privately by the founder) — and produce
 the four acceptance artifacts: onboarding checklist, support path,
 feedback capture, and rollback plan.
 
@@ -45,7 +45,7 @@ schema change, a new trust boundary, or a launch decision.
   founder selection is needed for this sprint. Tester CHANGED
   2026-11-28 ~20:01 EST (Billy's word, tap "Just me instead of
   Mike"): Billy is the Dec 1 tester himself in a fresh isolated
-  contractor account (staytrue201@gmail.com); Mike Lockler's onboarding
+  contractor account (email recorded privately by the founder); Mike Lockler's onboarding
   is deferred, not cancelled — he is first in line for the
   outside-contractor proof (Gate B).
 - Live GitHub overlap rechecked 2026-11-27: open PRs are #1158

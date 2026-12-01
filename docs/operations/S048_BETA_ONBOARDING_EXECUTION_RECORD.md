@@ -26,7 +26,7 @@ never in this file beyond noting that the private record exists.
 
 | Field | Value |
 | --- | --- |
-| Contractor | Billy Showalter — founder-as-tester (founder's word 2026-11-28 ~20:01 EST, tap "Just me instead of Mike"); fresh isolated contractor account, staytrue201@gmail.com |
+| Contractor | Billy Showalter — founder-as-tester (founder's word 2026-11-28 ~20:01 EST, tap "Just me instead of Mike"); fresh isolated contractor account, email recorded privately by the founder |
 | Start date | December 1, 2026 (founder's word 2026-11-26 ~21:33 EST: beta starts Dec 1; tester changed 2026-11-28 ~20:01 EST to Billy himself) |
 | Outside-contractor proof (Gate B) | Mike Lockler — onboarding deferred, not cancelled; first in line when a real outsider onboards. Gate B stays open until then. |
 | Scope | Free beta: Customer → Project → Estimate → Proposal → contractor-branded PDF delivered outside TradeOS. Jobs, dispatch, field work, invoicing, subscriptions, customer-portal acceptance deferred. |

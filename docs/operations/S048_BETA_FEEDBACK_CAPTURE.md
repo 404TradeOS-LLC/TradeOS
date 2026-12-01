@@ -16,7 +16,7 @@ related_docs:
 How the beta tester's findings reach engineering, how often they are
 triaged, and where they are recorded. One named tester only:
 **Billy Showalter (founder-as-tester), start December 1, 2026** — fresh
-isolated contractor account (staytrue201@gmail.com). Mike Lockler's
+isolated contractor account (email recorded privately by the founder). Mike Lockler's
 onboarding is deferred, not cancelled — he is first in line for the
 outside-contractor proof (Gate B).
 
