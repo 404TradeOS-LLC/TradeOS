@@ -57,12 +57,26 @@ const DO_NOT_MERGE_LABEL = "do-not-merge";
 export const ARMED_VARIABLE = "TRADEOS_PR_COMMANDER_WRITE_ENABLED";
 
 const VALID_SHA = /^[0-9a-f]{40}$/i;
-const STAGING_RUN_URL = /^https:\/\/github\.com\/404TradeOS-LLC\/TradeOS\/actions\/runs\/[1-9]\d*$/i;
+const STAGING_RUN_ORIGIN = "https://github.com";
+const STAGING_RUN_PATH = /^\/404TradeOS-LLC\/TradeOS\/actions\/runs\/[1-9]\d*$/;
+
+function isStagingRunUrl(value) {
+  if (typeof value !== "string") return false;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  return url?.origin === STAGING_RUN_ORIGIN
+    && STAGING_RUN_PATH.test(url.pathname)
+    && value === STAGING_RUN_ORIGIN + url.pathname;
+}
 const STAGING_PROOF_LINE = /^Staging proof: ([0-9a-f]{40}) (\S+)$/i;
 
 export function parseStagingProof(body) {
   const match = typeof body === "string" && STAGING_PROOF_LINE.exec(body.trim());
-  return match && STAGING_RUN_URL.test(match[2])
+  return match && isStagingRunUrl(match[2])
     ? { headSha: match[1].toLowerCase(), runUrl: match[2] }
     : null;
 }
@@ -430,11 +444,11 @@ export function evaluateGate(snapshot, opts = {}) {
 
   if (snapshot?.stagingProofRequired || snapshot?.labels?.includes(STAGING_PROOF_LABEL)) {
     const proof = snapshot.stagingProof;
-    if (headSha && proof?.headSha === headSha.toLowerCase() && STAGING_RUN_URL.test(proof.runUrl)) {
+    if (headSha && proof?.headSha === headSha.toLowerCase() && isStagingRunUrl(proof.runUrl)) {
       reasons.push(`Staging proof recorded for head ${headSha}: ${proof.runUrl}`);
     } else {
       reasons.push("Two-tenant staging proof is outstanding for the exact PR head.");
-      nextActions.push("After verifying the staging result, have a repository admin comment with Staging proof: <head SHA> <TradeOS Actions run URL>.");
+      nextActions.push("After verifying the staging result, have a repository admin post a fresh comment with Staging proof: <head SHA> <TradeOS Actions run URL>.");
       founderItems.push(`PR #${snapshot.number ?? "?"}: record verified two-tenant staging proof for head ${headSha ?? "unknown"}.`);
       demote("BLOCKED");
     }
