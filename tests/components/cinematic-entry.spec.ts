@@ -378,6 +378,11 @@ test("GPU failure and blocked storage retain a skippable vector fallback", async
 test("skip intro is tappable at 390px with the live film running", async ({
   browser,
 }) => {
+  // Same headroom as the keyboard test above: the 30s default budget is
+  // tight on loaded/shared machines (tap dispatch alone took 3.5s under
+  // load). No assertion is relaxed — the timer is neutralized, so extra
+  // wall clock cannot let the timer pass the test.
+  test.setTimeout(120_000);
   // Beta Dec 1 (Billy's iPhone, staging): the "Skip intro" button was
   // unclickable and the intro had to finish on its own — a forced wait on
   // every login. Reproduction, pre-fix, at 390px with WebGL live:
@@ -407,14 +412,45 @@ test("skip intro is tappable at 390px with the live film running", async ({
   // (Playwright's own waits advance it), so the test instead spends as
   // little of the 4s fuse as possible before the tap — one evaluate for
   // the hit-target probe, the animated-ancestor guard, and the button
-  // rect, then a single tap dispatch. If the tap misses, the intro stays
-  // mounted and the test fails instead of passing on the timer.
+  // rect, then a single tap dispatch. The tap and the 4s timer call the
+  // same onComplete, so the timer is NEUTRALIZED for this test (see the
+  // init script below): a default-timeout toBeHidden() (5s) would pass
+  // on the timer at ~4s and prove nothing about the tap (Codex P2,
+  // #1223). In-page timing bounds were tried first and rejected: under
+  // load this harness cannot beat the 4s fuse — tap dispatch alone took
+  // 3.5s and the main thread blocked for 4s+ — so any bound measured
+  // against the fuse is flaky for harness reasons, not button reasons.
+  // With the timer deferred, the tap is the only dismissal path left,
+  // so a pass proves the tap. The 4s duration itself is covered by the
+  // wall-clock test above and the keyboard test (animation-duration 4s).
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
   });
   const mob = await context.newPage();
   try {
+    // Neutralize the intro's auto-dismiss timer for this test only:
+    // the exactly-4000ms setTimeout is deferred to 60s, so the timer
+    // cannot fire while the test runs and the tap becomes the ONLY
+    // dismissal path. The only setTimeout in the entry path is the exit
+    // timer (cinematic-intro.tsx, ENTRY_TIMING.first = 4000), so the
+    // override touches nothing else; clearTimeout is untouched and the
+    // component's cleanup still works (the wrapper returns the native
+    // timeout id). The interception is counted and asserted after the
+    // tap, so a product change to the duration fails loudly instead of
+    // silently reopening the hole Codex flagged.
+    await mob.addInitScript(() => {
+      const w = window as unknown as { __neutralizedExitTimers: number };
+      w.__neutralizedExitTimers = 0;
+      const nativeSetTimeout = window.setTimeout.bind(window);
+      window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+        if (timeout === 4000) {
+          w.__neutralizedExitTimers += 1;
+          timeout = 60000;
+        }
+        return nativeSetTimeout(handler, timeout, ...args);
+      }) as typeof window.setTimeout;
+    });
     await mob.emulateMedia({ reducedMotion: "no-preference" });
     await open(mob);
     const intro = mob.getByRole("dialog", { name: "TradeOS introduction" });
@@ -460,10 +496,24 @@ test("skip intro is tappable at 390px with the live film running", async ({
     expect(probe.rect, "skip button box").not.toBeNull();
     const { x, y, width, height } = probe.rect!;
     await mob.touchscreen.tap(x + width / 2, y + height / 2);
+    // With the exit timer deferred to 60s, the ONLY way the dialog hides
+    // within the default 5s wait is the tap's onComplete. If the tap
+    // misses, the dialog stays and this times out instead of passing on
+    // the timer.
     await expect(intro).toBeHidden();
     await expect(
       mob.getByRole("heading", { name: "Welcome back." }),
     ).toBeFocused();
+    // Self-check: the exit timer really was neutralized — otherwise the
+    // toBeHidden() above could have passed on the 4s timer.
+    const neutralized = await mob.evaluate(() => {
+      const w = window as unknown as { __neutralizedExitTimers: number };
+      return w.__neutralizedExitTimers;
+    });
+    expect(
+      neutralized,
+      "no 4000ms exit timer was intercepted — the neutralization did not apply (did the intro duration change?)",
+    ).toBeGreaterThan(0);
   } finally {
     await context.close();
   }
