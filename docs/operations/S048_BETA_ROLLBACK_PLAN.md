@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-11-28
+last_verified: 2026-11-30
 source_of_truth: true
 related_docs:
   - docs/operations/INVITED_BETA.md
@@ -15,9 +15,12 @@ related_docs:
 
 # S048 — Beta Rollback Plan
 
-How the one named beta contractor (**Mike Lockler, start December 1,
-2026**) is removed from the beta without losing or leaking their data,
-and what the rollback target is. This plan removes a *tenant from the
+How the one named beta tester (**Billy Showalter, founder-as-tester,
+start December 1, 2026** — fresh isolated contractor account,
+email recorded privately by the founder) is removed from the beta without losing or
+leaking their data, and what the rollback target is. Mike Lockler's
+onboarding is deferred, not cancelled — he is first in line for the
+outside-contractor proof (Gate B). This plan removes a *tenant from the
 beta*; it does not roll application code back, and it never authorizes
 destructive database commands.
 

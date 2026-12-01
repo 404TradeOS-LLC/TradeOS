@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-11-28
+last_verified: 2026-11-30
 source_of_truth: true
 related_docs:
   - docs/operations/INVITED_BETA.md
@@ -13,9 +13,12 @@ related_docs:
 
 # S048 — Beta Feedback Capture
 
-How the beta contractor's findings reach engineering, how often they are
-triaged, and where they are recorded. One named contractor only:
-**Mike Lockler, start December 1, 2026**.
+How the beta tester's findings reach engineering, how often they are
+triaged, and where they are recorded. One named tester only:
+**Billy Showalter (founder-as-tester), start December 1, 2026** — fresh
+isolated contractor account (email recorded privately by the founder). Mike Lockler's
+onboarding is deferred, not cancelled — he is first in line for the
+outside-contractor proof (Gate B).
 
 ## Channel
 

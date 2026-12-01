@@ -12,6 +12,12 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Governance — 2026-11-30: S048 beta-tester record corrected (Billy is the Dec 1 tester)
+
+- Tester change (founder's word 2026-11-28 ~20:01 EST, tap "Just me instead of Mike"): Billy is the Dec 1 beta tester himself in a fresh isolated contractor account (email recorded privately by the founder), separate from his hello@ owner account — not Mike Lockler. Mike's onboarding is deferred, not cancelled; he is first in line for the outside-contractor proof (Gate B), which stays open until a real outsider onboards. The repo record still named Mike as the tester (backlog §S048, S048 plan, all five ops docs, Bible, Command Center); this governance-only PR corrects it before the Dec 1 execution. No code change; S048 stays IN_REVIEW; no dates, procedures, or acceptance state changed. Historical Nov 26/27 decision records are preserved as written, with dated 2026-11-30 updates appended where they name Mike as the tester.
+- Autonomy reconciliation: the helper returned `NO_ACTION_REQUIRED` (it matched the S048 implementation history #1172/#1173/#1174 as the work being done); overridden with evidence — the tester-change decision (2026-11-28 ~20:01 EST) postdates all of those PRs and live `main` still named Mike Lockler as the tester. Classification: `NEW_WORK_REQUIRED`. Live overlap rechecked 2026-11-30: sole open PR is draft #1148 (Figma token/component drift audit, disjoint scope, founder hold); no S048 tester-update branch or live lane.
+- Source of truth: the S048 beta acceptance sheet (`~/workspace/goals/tradeos-founder-dogfooding-first-beta-launch/files/s048-beta-acceptance-sheet.md`), already rewritten for Billy-as-tester.
+
 ## Sprint implementation — 2026-11-30: S072 implemented and merged (PR #1186); S072 DONE
 
 - Base: main `54f2f7aa` (governance PR #1185). S072 was `READY` (sole READY; S071 DONE 2026-11-28). Implementation in branch `feat/s072-schema-drift-readiness-gate`; PR #1186 merged 2026-11-30T09:46:50Z as squash `8de6b7e6` (head `71ed200b`, base main `54f2f7aa`); 37/37 exact-head checks green, 0 unresolved threads, CodeRabbit review dismissed after repair. S072 is `DONE` (merge evidence recorded in the backlog by follow-up governance PR).

@@ -1,7 +1,7 @@
 ---
 status: ready
 owner: platform
-last_verified: 2026-11-27
+last_verified: 2026-11-30
 source_of_truth: true
 related_docs:
   - docs/SPRINT_BACKLOG.md
@@ -19,9 +19,10 @@ related_code:
 ## Outcome
 
 S048 must prepare and execute controlled onboarding for the one named beta
-contractor — Mike Lockler, start December 1, 2026 — and produce the four
-acceptance artifacts: onboarding checklist, support path, feedback capture,
-and rollback plan.
+tester — Billy Showalter (founder-as-tester), start December 1, 2026, in
+a fresh isolated contractor account (email recorded privately by the founder) — and produce
+the four acceptance artifacts: onboarding checklist, support path,
+feedback capture, and rollback plan.
 
 This sprint is operations + documentation + verification work over the
 onboarding surfaces that already exist on current `main`. It is **not** a
@@ -41,7 +42,12 @@ schema change, a new trust boundary, or a launch decision.
   starts December 1 with 1 outside contractor; contractor named
   2026-11-26 ~21:58 EST — Mike Lockler. The founder decision field
   ("select beta tenants and rollout date") is answered; no further
-  founder selection is needed for this sprint.
+  founder selection is needed for this sprint. Tester CHANGED
+  2026-11-28 ~20:01 EST (Billy's word, tap "Just me instead of
+  Mike"): Billy is the Dec 1 tester himself in a fresh isolated
+  contractor account (email recorded privately by the founder); Mike Lockler's onboarding
+  is deferred, not cancelled — he is first in line for the
+  outside-contractor proof (Gate B).
 - Live GitHub overlap rechecked 2026-11-27: open PRs are #1158
   (Athena alert email delivery, disjoint scope) and draft #1148 (Figma
   token/component drift audit, disjoint scope, founder hold). No remote
@@ -56,8 +62,10 @@ schema change, a new trust boundary, or a launch decision.
   - The invited-beta runbook (`docs/operations/INVITED_BETA.md`):
     founder owns cohort selection, onboarding, support, incident
     disposition, and GO/HOLD; engineering owns repairs and evidence.
-    Its cohort gate is now named (Mike Lockler, December 1) rather than
-    open.
+    Its cohort gate is now named (Billy Showalter, founder-as-tester,
+    December 1) rather than open. Mike Lockler's onboarding is deferred,
+    not cancelled — he is first in line for the outside-contractor proof
+    (Gate B).
   - The staging test world: TEST Org with synthetic owner/admin/
     technician identities and the S052 inactive/admin members
     provisioned (PR #1151).
@@ -73,9 +81,9 @@ schema change, a new trust boundary, or a launch decision.
   - The rollback plan: the trigger, the approved rollback target, and
     the procedure for removing the contractor from the beta without
     losing or leaking their data.
-  - The onboarding execution for Mike Lockler: his account/tenant
-    setup, consent confirmation, and limitations + data-policy
-    confirmation per the runbook cohort gate.
+  - The onboarding execution for Billy Showalter (founder-as-tester):
+    his account/tenant setup, consent confirmation, and limitations +
+    data-policy confirmation per the runbook cohort gate.
 
 ## Authoritative scope discovery
 
@@ -118,14 +126,16 @@ Each onboarding step must record:
 - the rollback trigger, the approved rollback target, and the
   procedure;
 - the contractor's consent, limitations, and data-policy confirmation
-  for the named beta (Mike Lockler), recorded privately, not in a
+  for the named beta tester (Billy Showalter), recorded privately, not in a
   public document.
 
 ## Bounds
 
-- One named beta contractor only (Mike Lockler, start December 1,
-  2026). No second tenant, no wider cohort, no rollout-date change is
-  authorized by this promotion.
+- One named beta tester only (Billy Showalter, founder-as-tester, start
+  December 1, 2026). No second tenant, no wider cohort, no rollout-date
+  change is authorized by this promotion. Mike Lockler's onboarding is
+  deferred, not cancelled — he is first in line for the
+  outside-contractor proof (Gate B).
 - No migration, role/permission, auth/RBAC/RLS policy, schema, or
   production change. No billing, entitlement, or pricing change. No
   production data mutation; staging/synthetic fixtures only.

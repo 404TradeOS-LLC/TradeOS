@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-11-28
+last_verified: 2026-11-30
 source_of_truth: true
 related_docs:
   - docs/operations/INVITED_BETA.md
@@ -13,8 +13,12 @@ related_docs:
 
 # S048 — Beta Support Path
 
-Who the beta contractor contacts, how, and what response to expect.
-One named contractor only: **Mike Lockler, start December 1, 2026**.
+Who the beta tester contacts, how, and what response to expect.
+One named tester only: **Billy Showalter (founder-as-tester), start
+December 1, 2026** — fresh isolated contractor account
+(email recorded privately by the founder). Mike Lockler's onboarding is deferred, not
+cancelled — he is first in line for the outside-contractor proof
+(Gate B).
 
 ## Support owner
 
@@ -28,7 +32,7 @@ not own contractor support contact.
   account address and the existing alert recipient for Athena alerts.
 - **Phone:** 812-562-8504 — the founder's number on record.
 - **In person / on site:** the founder's guided onboarding (Dec 1) and
-  any site visit he arranges with the contractor.
+  any site visit he arranges for the beta.
 
 The founder confirms this contact path at the Dec 1 onboarding
 (checklist step 1) and records it privately with the contractor. If the

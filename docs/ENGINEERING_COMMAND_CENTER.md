@@ -158,6 +158,8 @@ Re-check (2026-11-26, 03:00 sprint runner, main `4f51fa84`): dependencies still 
 
 Update 2026-11-27: the founder decision is resolved (beta starts Dec 1, Mike Lockler) and S048 is promoted to READY by governance-only PR; see the S048 readiness section above. S048 is the next eligible sprint.
 
+Update 2026-11-30: tester CHANGED — Billy is the Dec 1 tester himself (founder's word 2026-11-28 ~20:01 EST, tap "Just me instead of Mike"), in a fresh isolated contractor account (email recorded privately by the founder); Mike Lockler's onboarding is deferred, not cancelled — he is first in line for the outside-contractor proof (Gate B), which stays open until a real outsider onboards. S048 stays IN_REVIEW; the Nov 26/27 record naming Mike as the tester is superseded.
+
 
 Costbook Data Foundation (merged 2026-10-04): founder-authorized non-numbered PR #628 landed on `main` as `8d37fdbe146a4b45c40c1d58a4c1e5678eee14cf`, extending the existing Costbook supplier-evidence, canonical-key, BLS research-candidate, forced-RLS, Assembly, and Estimate snapshot boundaries. It does not create a second Costbook or change the numbered-sprint selector.
 
