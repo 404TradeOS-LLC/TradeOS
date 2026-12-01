@@ -191,6 +191,11 @@ for (const width of [390, 768, 1024, 1440]) {
 test("first and returning intro complete on schedule and support keyboard skip", async ({
   page,
 }) => {
+  // Two full intro cycles plus a reload under a software renderer: the
+  // 30s default budget is tight on loaded/shared machines (this test
+  // has been observed at 34s under load 26 with every assertion otherwise
+  // passing), so allow 120s of wall clock. No assertion is relaxed.
+  test.setTimeout(120_000);
   // Deterministic timing: install Playwright's virtual clock before the
   // page loads, so both intro exit timers run on fake time. Advancing the
   // clock replaces the wall-clock race this test used to have (a real 4s
@@ -202,24 +207,49 @@ test("first and returning intro complete on schedule and support keyboard skip",
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await open(page);
   const intro = page.getByRole("dialog", { name: "TradeOS introduction" });
-  await expect(intro).toHaveCSS("animation-duration", "4s");
+  // The exit animation lives on the `.intro-film` layer inside the dialog
+  // wrapper (the skip control was lifted out of it so no animation runs
+  // on any of its ancestors); assert the duration there, not on the
+  // dialog itself.
+  const film = intro.locator(".intro-film");
+  await expect(film).toHaveCSS("animation-duration", "4s");
   await expect(page.getByRole("button", { name: "Skip intro" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Skip intro" })).toBeFocused();
   await page.clock.runFor(4000);
   await expect(intro).toBeHidden();
   await expect(page.getByLabel("Email", { exact: true })).toBeEnabled();
-  await page.reload();
-  // The virtual clock stays installed across the reload (verified: a
-  // reloaded page's timer still answers to runFor), so the returning intro
-  // cannot dismiss itself before Escape is exercised. Never add a
-  // waitForTimeout here: it advances the fake clock and would fire the
-  // returning timer.
-  await expect(intro).toHaveCSS("animation-duration", "2.5s");
+  // Resume the clock before the reload so the returning leg runs on real
+  // time. The virtual clock does NOT freeze the exit timer across a
+  // reload: it advances during Playwright's own waits, and the reload
+  // wait alone can advance it past the 2.5s returning timer — the intro
+  // then dismisses during the reload, before any post-reload assertion
+  // observes it (proven by probe: mount, load 3.4s later, removal 112ms
+  // after that). Freezing with pauseAt is not an alternative: the intro
+  // only opens inside a requestAnimationFrame callback and a paused clock
+  // never fires rAF, so it never mounts at all. With the clock resumed,
+  // the returning timer runs 2.5s of real time from mount and the
+  // post-reload expects — which resolve in well under a second —
+  // comfortably beat it. Never add a waitForTimeout here: it advances
+  // the fake clock and would fire the returning timer.
+  await page.clock.resume();
+  // Resolve the reload on DOMContentLoaded, not on `load`: the intro
+  // mounts (via rAF) seconds BEFORE the load event fires — the dynamic
+  // cinema chunk delays `load` — so by the time a default reload
+  // resolves, the 2.5s returning timer has already fired and the intro
+  // is gone before any post-reload assertion observes it (proven by
+  // probe: mount, load 3.4s later, removal 112ms after that). Returning
+  // on DOMContentLoaded lets the expects poll for the dialog as it
+  // mounts, inside its 2.5s window, instead of racing a timer that
+  // started before the wait ended.
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(film).toHaveCSS("animation-duration", "2.5s");
   await expect(page.getByRole("button", { name: "Skip intro" })).toBeFocused();
   await expect(intro).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(intro).toBeHidden();
+  // Flush the focus-restore rAF deterministically.
+  await page.clock.runFor(100);
   await expect(
     page.getByRole("heading", { name: "Welcome back." }),
   ).toBeFocused();
@@ -345,6 +375,151 @@ test("GPU failure and blocked storage retain a skippable vector fallback", async
   ).toBeFocused();
 });
 
+test("skip intro is tappable at 390px with the live film running", async ({
+  browser,
+}) => {
+  // Same headroom as the keyboard test above: the 30s default budget is
+  // tight on loaded/shared machines (tap dispatch alone took 3.5s under
+  // load). No assertion is relaxed — the timer is neutralized, so extra
+  // wall clock cannot let the timer pass the test.
+  test.setTimeout(120_000);
+  // Beta Dec 1 (Billy's iPhone, staging): the "Skip intro" button was
+  // unclickable and the intro had to finish on its own — a forced wait on
+  // every login. Reproduction, pre-fix, at 390px with WebGL live:
+  // elementFromPoint at the button centre WAS the button and a raw pointer
+  // click dismissed the intro, so no film layer overlays it and the
+  // handler works — but a plain locator click failed intermittently (1 in
+  // 3 immediate clicks lost the race): its multi-round-trip actionability
+  // sequence — "visible, enabled and stable", then "scrolling into view"
+  // — ran against the 4s auto-dismiss fuse, and the intro detached before
+  // the click dispatched. The button also sat a flat 20px from the
+  // viewport bottom with no safe-area clearance, inside the
+  // home-indicator / gesture-navigation zone on notched phones.
+  //
+  // The fix lifts the skip control out of the `film-exit`-animated
+  // `.intro-film` section into its own non-animated top layer of the same
+  // dialog (no animated ancestor, no film layer above it), marks the film
+  // canvas and timeline `pointer-events: none`, gives the button
+  // `touch-action: manipulation`, and clears the safe area on phones.
+  //
+  // This test drives the control the way a finger does: a real touch tap
+  // at the button's centre in a touch-capable 390px viewport, with WebGL
+  // live. A locator click is deliberately NOT used: under the live 4s
+  // fuse its actionability round-trips race the auto-dismiss and the test
+  // would flake on a slow renderer even when the button is fine (proven
+  // pre-fix). The virtual clock is deliberately NOT used either: it does
+  // not deterministically freeze the exit timer in this harness
+  // (Playwright's own waits advance it), so the test instead spends as
+  // little of the 4s fuse as possible before the tap — one evaluate for
+  // the hit-target probe, the animated-ancestor guard, and the button
+  // rect, then a single tap dispatch. The tap and the 4s timer call the
+  // same onComplete, so the timer is NEUTRALIZED for this test (see the
+  // init script below): a default-timeout toBeHidden() (5s) would pass
+  // on the timer at ~4s and prove nothing about the tap (Codex P2,
+  // #1223). In-page timing bounds were tried first and rejected: under
+  // load this harness cannot beat the 4s fuse — tap dispatch alone took
+  // 3.5s and the main thread blocked for 4s+ — so any bound measured
+  // against the fuse is flaky for harness reasons, not button reasons.
+  // With the timer deferred, the tap is the only dismissal path left,
+  // so a pass proves the tap. The 4s duration itself is covered by the
+  // wall-clock test above and the keyboard test (animation-duration 4s).
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+  });
+  const mob = await context.newPage();
+  try {
+    // Neutralize the intro's auto-dismiss timer for this test only:
+    // the exactly-4000ms setTimeout is deferred to 60s, so the timer
+    // cannot fire while the test runs and the tap becomes the ONLY
+    // dismissal path. The only setTimeout in the entry path is the exit
+    // timer (cinematic-intro.tsx, ENTRY_TIMING.first = 4000), so the
+    // override touches nothing else; clearTimeout is untouched and the
+    // component's cleanup still works (the wrapper returns the native
+    // timeout id). The interception is counted and asserted after the
+    // tap, so a product change to the duration fails loudly instead of
+    // silently reopening the hole Codex flagged.
+    await mob.addInitScript(() => {
+      const w = window as unknown as { __neutralizedExitTimers: number };
+      w.__neutralizedExitTimers = 0;
+      const nativeSetTimeout = window.setTimeout.bind(window);
+      window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+        if (timeout === 4000) {
+          w.__neutralizedExitTimers += 1;
+          timeout = 60000;
+        }
+        return nativeSetTimeout(handler, timeout, ...args);
+      }) as typeof window.setTimeout;
+    });
+    await mob.emulateMedia({ reducedMotion: "no-preference" });
+    await open(mob);
+    const intro = mob.getByRole("dialog", { name: "TradeOS introduction" });
+    await expect(intro).toBeVisible();
+    const probe = await mob.evaluate(() => {
+      const button = document.querySelector(
+        ".skip-film",
+      ) as HTMLElement | null;
+      if (!button)
+        return { hit: "no .skip-film in DOM", animated: ["missing"], rect: null };
+      const r = button.getBoundingClientRect();
+      const el = document.elementFromPoint(
+        r.x + r.width / 2,
+        r.y + r.height / 2,
+      );
+      const hit =
+        !el
+          ? "elementFromPoint returned null"
+          : el === button || button.contains(el)
+            ? "skip button"
+            : `${el.tagName.toLowerCase()}.${String(el.className).split(" ").join(".")}`;
+      const animated: string[] = [];
+      for (
+        let node: HTMLElement | null = button;
+        node;
+        node = node.parentElement as HTMLElement | null
+      ) {
+        for (const a of node.getAnimations()) {
+          if (a.playState === "running")
+            animated.push(
+              `${node.tagName.toLowerCase()}.${String(node.className).split(" ").join(".")}:${(a as CSSAnimation).animationName}`,
+            );
+        }
+      }
+      return {
+        hit,
+        animated,
+        rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+      };
+    });
+    expect(probe.hit).toBe("skip button");
+    expect(probe.animated).toEqual([]);
+    expect(probe.rect, "skip button box").not.toBeNull();
+    const { x, y, width, height } = probe.rect!;
+    await mob.touchscreen.tap(x + width / 2, y + height / 2);
+    // With the exit timer deferred to 60s, the ONLY way the dialog hides
+    // within the default 5s wait is the tap's onComplete. If the tap
+    // misses, the dialog stays and this times out instead of passing on
+    // the timer.
+    await expect(intro).toBeHidden();
+    await expect(
+      mob.getByRole("heading", { name: "Welcome back." }),
+    ).toBeFocused();
+    // Self-check: the exit timer really was neutralized — otherwise the
+    // toBeHidden() above could have passed on the 4s timer.
+    const neutralized = await mob.evaluate(() => {
+      const w = window as unknown as { __neutralizedExitTimers: number };
+      return w.__neutralizedExitTimers;
+    });
+    expect(
+      neutralized,
+      "no 4000ms exit timer was intercepted — the neutralization did not apply (did the intro duration change?)",
+    ).toBeGreaterThan(0);
+  } finally {
+    await context.close();
+  }
+});
+
+
 test("narrow viewport keeps the fallback logo inside the frame through the exit beat", async ({
   page,
 }) => {
@@ -395,3 +570,4 @@ test("narrow viewport keeps the fallback logo inside the frame through the exit 
     expect(b!.y + b!.h, `${name} bottom edge`).toBeLessThanOrEqual(845);
   }
 });
+

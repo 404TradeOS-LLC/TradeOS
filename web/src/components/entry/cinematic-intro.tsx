@@ -83,10 +83,26 @@ export function CinematicIntro({
       node.removeEventListener("cinema-unavailable", unavailable);
     };
   }, [duration, onComplete]);
+  // The skip control lives OUTSIDE the animated film section, in its own
+  // non-animated top layer of the same dialog. It used to sit inside
+  // `.intro-film`, which runs the `film-exit` opacity animation for the
+  // whole intro lifetime: on a real phone (beta Dec 1, Billy's iPhone) the
+  // button was unclickable and the intro had to finish on its own, and in
+  // automation a plain locator click failed intermittently — its
+  // multi-round-trip actionability sequence raced the 4s auto-dismiss
+  // fuse (1 in 3 immediate clicks lost the race, hanging at "visible,
+  // enabled and stable" or "scrolling into view" until the intro
+  // detached). A control nested in a continuously animating container is
+  // never reliably actionable; as a sibling of the film it has no animated
+  // ancestor, is the hit target by construction, and stays tappable for
+  // the full intro. The film itself keeps its exit fade; the skip row
+  // simply unmounts with the dialog (no fade of its own — a fade on the
+  // button would reintroduce the same hazard for its last 640ms).
+  // The dialog role, Tab trap, auto-focus, and Escape handling move to
+  // the wrapper so they still cover the skip control.
   return (
-    <section
-      className={`intro-film ${ready ? "has-webgl" : "vector-fallback"}`}
-      style={{ "--intro-time": `${duration}ms` } as CSSProperties}
+    <div
+      className="intro-overlay"
       role="dialog"
       aria-modal="true"
       aria-label="TradeOS introduction"
@@ -97,19 +113,28 @@ export function CinematicIntro({
         }
       }}
     >
-      <div ref={host} className="film-canvas" aria-hidden="true" />
-      <div className="film-fallback" aria-hidden="true">
-        <Schematics />
-        <div className="film-logo">
-          <MetalLogo variant="mark" className="film-emblem" />
-          <MetalLogo variant="logo" className="film-word" />
+      <section
+        className={`intro-film ${ready ? "has-webgl" : "vector-fallback"}`}
+        style={{ "--intro-time": `${duration}ms` } as CSSProperties}
+        aria-hidden="true"
+      >
+        <div ref={host} className="film-canvas" aria-hidden="true" />
+        <div className="film-fallback" aria-hidden="true">
+          <Schematics />
+          <div className="film-logo">
+            <MetalLogo variant="mark" className="film-emblem" />
+            <MetalLogo variant="logo" className="film-word" />
+          </div>
         </div>
-      </div>
-      <div className="film-vignette" aria-hidden="true" />
-      <div className="film-corner film-top" aria-hidden="true">
-        <span>TRADEOS</span>
-        <span>404 TRADEOS LLC</span>
-      </div>
+        <div className="film-vignette" aria-hidden="true" />
+        <div className="film-corner film-top" aria-hidden="true">
+          <span>TRADEOS</span>
+          <span>404 TRADEOS LLC</span>
+        </div>
+        <div className="film-timeline" aria-hidden="true">
+          <span />
+        </div>
+      </section>
       <div className="film-corner film-bottom">
         <span aria-hidden="true">404 TRADEOS LLC</span>
         <button
@@ -121,9 +146,6 @@ export function CinematicIntro({
           Skip intro <ArrowRight size={15} />
         </button>
       </div>
-      <div className="film-timeline" aria-hidden="true">
-        <span />
-      </div>
-    </section>
+    </div>
   );
 }

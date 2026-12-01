@@ -686,6 +686,30 @@ label reads "Email", matching Figma. `docs/design/ENTRY_CONTROL_PARITY.md`'s
 live in the entry module. Rendered geometry at 390/768/1024/1440 still needs
 browser evidence.
 
+Skip intro unclickable (2026-12-01, beta fix-list item #9): on the Dec 1
+staging run (Billy's iPhone, ~390px) tapping "Skip intro" did nothing and
+the intro had to finish on its own. Reproduction showed no film layer
+overlaying the button and the handler working — the button sat inside the
+`film-exit`-animated `.intro-film` section, and a plain locator click lost
+its multi-round-trip actionability race against the 4s auto-dismiss fuse
+(1 in 3 immediate clicks failed); the button also sat a flat 20px from the
+viewport bottom with no safe-area clearance, inside the home-indicator /
+gesture-navigation zone on notched phones. The fix lifts the skip control
+out of the animated section into its own non-animated top layer of the same
+dialog (`.intro-overlay` wrapper; dialog role, Tab trap, auto-focus and
+Escape move to the wrapper), marks the film canvas and timeline
+`pointer-events: none`, gives the button `touch-action: manipulation`, and
+clears the safe area on phones. The 4s/2.5s durations are unchanged (founder
+decision Dec 1). Regression test drives a real touch tap at the button's
+centre in a touch-capable 390px viewport with WebGL live, asserting the
+hit target, no animated ancestor, dismissal, and focus restoration. The
+existing keyboard timing test needed the same treatment for its returning
+leg: the virtual clock advances during Playwright's own waits, so the 2.5s
+timer can fire during the reload (and a paused clock never fires the rAF
+that opens the intro) — it now resumes the clock and reloads on
+DOMContentLoaded so the expects poll for the dialog as it mounts. Staging
+acceptance on a real phone after merge + promotion is still owed.
+
 ## Field authorization evidence — PR #702
 
 The Field page now has executable denied-role tests, alongside its static
