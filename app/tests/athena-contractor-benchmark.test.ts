@@ -73,9 +73,7 @@ describe("AIQ contractor benchmark (deterministic application services)", () => 
     expect(results[0]).toMatchObject({ id: wallCovering.id, provenanceStatus: "unverified-legacy" });
   });
 
-  // Isolate the false positive at the production search seam. Jest treats a
-  // future unexpected pass as a failure so the baseline cannot silently drift.
-  test.failing("KNW-003 searching for wall should exclude wallpaper-only records", () => {
+  test("KNW-003 searching for wall should exclude wallpaper-only records", () => {
     expect(searchKnowledgeRecords([wallCovering], "wall", 3)).toEqual([]);
   });
 });

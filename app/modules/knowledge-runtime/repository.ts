@@ -103,13 +103,16 @@ export function searchKnowledgeRecords(
   query: string,
   limit: number
 ): KnowledgeSearchResult[] {
-  const normalizedQuery = normalizeText(query);
-  const queryKeywords = tokenize(normalizedQuery);
+  const queryWords = tokenizeToWords(query);
+  if (queryWords.length === 0) return [];
+
+  const queryKeywords = tokenize(query);
 
   return records
     .map((record) => {
-      const matchedKeywords = queryKeywords.filter((keyword) => record.keywords.includes(keyword) || normalizeText(record.description).includes(keyword));
-      const confidence = scoreRecord(record, normalizedQuery, queryKeywords, matchedKeywords);
+      const descriptionWords = new Set(tokenizeToWords(record.description));
+      const matchedKeywords = queryKeywords.filter((keyword) => record.keywords.includes(keyword) || descriptionWords.has(keyword));
+      const confidence = scoreRecord(record, queryWords, queryKeywords, matchedKeywords, descriptionWords);
       return {
         id: record.id,
         type: "metadata" in record && "lineItemsCount" in record.metadata ? "assembly" : "costItem",
@@ -494,22 +497,19 @@ function buildTradeKeywords(trade: string, notes?: string) {
 
 function scoreRecord(
   record: KnowledgeAssemblyRecord | KnowledgeCostItemRecord,
-  normalizedQuery: string,
+  queryWords: string[],
   queryKeywords: string[],
-  matchedKeywords: string[]
+  matchedKeywords: string[],
+  descriptionWords: ReadonlySet<string>
 ) {
-  if (!normalizedQuery.trim()) {
-    return 0;
-  }
-
   let score = matchedKeywords.length * 14;
-  if (normalizeText(record.name).includes(normalizedQuery)) score += 30;
-  if (normalizeText(record.category).includes(normalizedQuery)) score += 12;
+  if (containsSubsequence(tokenizeToWords(record.name), queryWords)) score += 30;
+  if (containsSubsequence(tokenizeToWords(record.category), queryWords)) score += 12;
   if (record.trade != null) {
     const trade = record.trade;
     if (queryKeywords.some((keyword) => buildTradeKeywords(trade).includes(keyword))) score += 10;
   }
-  if (queryKeywords.some((keyword) => normalizeText(record.description).includes(keyword))) score += 6;
+  if (queryKeywords.some((keyword) => descriptionWords.has(keyword))) score += 6;
 
   return Math.min(99, score);
 }
