@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-11-28
+last_verified: 2026-11-30
 source_of_truth: true
 related_docs:
   - docs/architecture/S048_BETA_TENANT_ONBOARDING_PLAN.md
@@ -15,12 +15,15 @@ related_docs:
 
 # S048 — Beta Tenant Onboarding Checklist
 
-Ordered steps that take the one named beta contractor — **Mike Lockler,
-start December 1, 2026** — from first sign-in to real customer work on
-production. One named contractor only. No second tenant, no rollout-date
-change, no launch approval (S050 owns it), no production code or
-configuration change, no migration, role/permission, auth/RBAC/RLS policy,
-or billing change.
+Ordered steps that take the one named beta tester — **Billy Showalter
+(founder-as-tester), start December 1, 2026** — from first sign-in to real
+customer work on production. The tester signs up in a fresh isolated
+contractor account (staytrue201@gmail.com), separate from his hello@
+owner account. One named tester only. Mike Lockler's onboarding is
+deferred, not cancelled — he is first in line for the outside-contractor
+proof (Gate B). No second tenant, no rollout-date change, no launch
+approval (S050 owns it), no production code or configuration change, no
+migration, role/permission, auth/RBAC/RLS policy, or billing change.
 
 Each step names its owner and the completion evidence that proves it
 happened — a record, a confirmation, or a run receipt, not a claim.
@@ -43,7 +46,7 @@ does not record a GO/HOLD decision itself.
 | --- | --- | --- | --- |
 | 1 | Founder confirms the support contact (address/phone) for the beta and records it privately. | Founder | Support contact recorded in `S048_BETA_ONBOARDING_EXECUTION_RECORD.md`; see `S048_BETA_SUPPORT_PATH.md` for the path. |
 | 2 | Founder records privately the contractor's business name and contact email. | Founder | Private record held by the founder; the execution record notes only that it exists, never the values. |
-| 3 | Founder confirms consent, limitations, and data policy with Mike Lockler (free beta scope, review-before-apply/send, no automatic supplier-price or AI approval). | Founder | Private confirmation record; execution record notes date and that consent was confirmed. |
+| 3 | Founder confirms consent, limitations, and data policy for the founder-as-tester account (Billy Showalter, staytrue201@gmail.com) (free beta scope, review-before-apply/send, no automatic supplier-price or AI approval). | Founder | Private confirmation record; execution record notes date and that consent was confirmed. |
 | 4 | Founder and release operator agree the retention/deletion policy that applies on offboarding. | Founder + release operator | Policy recorded privately; execution record notes it exists. |
 | 5 | Release operator verifies the production deployment in service and records the rollback target: `GET https://api.404tradeos.com/health` (commit SHA) and `GET https://api.404tradeos.com/ready` (database + schema green). | Release operator | `/health` + `/ready` output retained in the execution record. Verified 2026-11-28 ~03:02 EST: production serves `355f0ff3` (= current `main`), `/ready` green, DB project `kssaceuetdjwfqnbzhly`, schema ok. |
 | 6 | Engineering runs the two suites that actually exercise the release candidate — exact-head CI does **not** run either of them. Dispatch `rc-smoke.yml` (the S047 release-candidate authenticated smoke suite) against the approved non-production target, and dispatch `beta-evidence.yml` with `mode: full` for the required scenario. A `preflight` Beta Evidence run passes without capturing evidence and does not satisfy this step. | Engineering | Both workflow run URLs recorded in the execution record. `rc-smoke.yml` and `beta-evidence.yml` are `workflow_dispatch`-only; neither runs on pull requests. |
