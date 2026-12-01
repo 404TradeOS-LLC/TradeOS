@@ -75,7 +75,7 @@ export function FirstEstimateOnboardingForm({ initialState }: { initialState?: O
         <aside className="flex flex-col gap-6 lg:w-72 lg:shrink-0">
           <Card>
             <CardHeader>
-              <p className="text-xs font-semibold tracking-[0.14em] text-muted-foreground uppercase">Get started</p>
+              <p className="text-xs font-semibold tracking-[0.14em] text-muted-foreground uppercase">Now · 2 steps</p>
               <CardTitle className="text-base">Step {step} of 2</CardTitle>
               <CardDescription>{STEP_TITLES[step - 1]}</CardDescription>
             </CardHeader>
@@ -120,7 +120,7 @@ export function FirstEstimateOnboardingForm({ initialState }: { initialState?: O
 
           <Card>
             <CardHeader>
-              <p className="text-xs font-semibold tracking-[0.14em] text-muted-foreground uppercase">After first value</p>
+              <p className="text-xs font-semibold tracking-[0.14em] text-muted-foreground uppercase">Later · after your first estimate</p>
               <CardTitle className="text-base">Deferred setup</CardTitle>
             </CardHeader>
             <CardContent>
@@ -154,7 +154,7 @@ export function FirstEstimateOnboardingForm({ initialState }: { initialState?: O
                     </p>
                   </div>
                   <fieldset>
-                    <legend className="sr-only">Trade types</legend>
+                    <legend className="mb-2 text-sm font-medium">Trade types — pick at least one to continue</legend>
                     <div className="flex flex-wrap gap-2">
                       {ONBOARDING_WORK_TYPES.map((workType) => {
                         const selected = workTypes.includes(workType);
@@ -166,6 +166,7 @@ export function FirstEstimateOnboardingForm({ initialState }: { initialState?: O
                             aria-pressed={selected}
                             onClick={() => toggleWorkType(workType)}
                           >
+                            {selected ? "✓ " : ""}
                             {workType}
                           </Button>
                         );
@@ -179,7 +180,7 @@ export function FirstEstimateOnboardingForm({ initialState }: { initialState?: O
                       id="regionField"
                       type="text"
                       maxLength={120}
-                      placeholder="Terre Haute, IN"
+                      placeholder="City, State"
                       value={region}
                       onChange={(event) => setRegion(event.target.value)}
                     />
@@ -189,8 +190,10 @@ export function FirstEstimateOnboardingForm({ initialState }: { initialState?: O
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-xs text-muted-foreground">
-                      {step1Valid ? `${workTypes.length} selected` : "Choose at least one type of work."}
+                    <p className="text-sm font-medium" aria-live="polite">
+                      {step1Valid
+                        ? `${workTypes.length} selected — Continue is ready.`
+                        : "Pick at least one trade above — Continue stays off until you do."}
                     </p>
                     <Button
                       type="button"
