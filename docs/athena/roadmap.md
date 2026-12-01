@@ -41,3 +41,9 @@ claim that the milestones are complete.
   minimal trace/cost telemetry, and named Athena validation gates documented.
 - Do not load all context sections eagerly; providers activate by intent,
   selected scope, permissions, freshness, and budget.
+
+## Athena Intelligence Upgrade
+
+The [AIQ capability matrix and roadmap](roadmap/aiq-intelligence.md) tracks
+runtime evidence and the dependency order for contractor intelligence improvements
+against these platform milestones.
