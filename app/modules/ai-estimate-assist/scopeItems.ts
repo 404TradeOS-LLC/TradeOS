@@ -1,0 +1,271 @@
+import { createHash } from "node:crypto";
+import { round2 } from "../estimate-engine/formulas";
+import {
+  dedupeQuantities,
+  extractQuantities,
+  normalizeQuantity,
+  normalizeText,
+  parseBoundedQuantity,
+} from "./structuredEstimator";
+import type { AIEstimateSuggestion, ParsedScopeQuantity } from "./types";
+
+/**
+ * Per-clause scope parsing shared by the legacy `POST /ai-suggestions`
+ * path and (once PR #1231 lands) the structured estimator draft.
+ *
+ * Beta item #4: quantities must never cross from one described item into
+ * another — the Dec 1 beta run stamped the patio's 64 SF onto the
+ * "Full Kitchen Finish Package - 200 SF" package because candidate
+ * quantities were derived scope-globally. Scope parsing is therefore per
+ * clause, not per scope: each clause carries only its own quantities, and
+ * a package candidate may only draw a quantity from a clause it attaches
+ * to (see resolveCandidateQuantity).
+ *
+ * The low-level quantity extraction (`extractQuantities`,
+ * `parseBoundedQuantity`, `dedupeQuantities`, `normalizeText`,
+ * `normalizeQuantity`) still lives in `structuredEstimator.ts` and is
+ * imported here — this module holds only the per-clause layer on top of
+ * it. The structured estimator currently carries its own copies of the
+ * per-clause helpers (PR #1231); once that PR lands, the follow-up is to
+ * delete those copies and import from here instead.
+ */
+
+/**
+ * One described item from the scope, with only the quantities written in
+ * that item's own clause. Beta item #4: quantities must never cross from
+ * one item into another, so scope parsing is per clause, not per scope.
+ */
+export interface ScopeItem {
+  /** 1-based clause position, used for stable suggestion IDs. */
+  index: number;
+  /** Clause text as written (trimmed). */
+  text: string;
+  /** Quantities found in this clause only. */
+  quantities: ParsedScopeQuantity[];
+  /** The clause's primary quantity (area first, then the first other). */
+  quantity: number;
+  unit: ParsedScopeQuantity["unit"];
+}
+
+/**
+ * The scope-global quantity list, for the derived-volume fallback in
+ * resolveCandidateQuantity only. Nothing else may derive a candidate
+ * quantity from this list — that is exactly the leak this module exists
+ * to prevent.
+ */
+export function parseScopeQuantities(scopeOfWork: string): ParsedScopeQuantity[] {
+  return extractQuantities(scopeOfWork);
+}
+
+/**
+ * Split a scope into its described items. Clauses are separated by
+ * semicolons, commas, or newlines — the separators contractors actually
+ * type between punch-list items. A clause becomes a scope item only when
+ * it carries its own quantity; a quantity-less clause ("repair an unknown
+ * roof leak", "asdf qwer zxcv") yields nothing, so uncertain or
+ * suspicious input stays review-blocked with zero lines, as before.
+ */
+export function parseScopeItems(scopeOfWork: string): ScopeItem[] {
+  const items: ScopeItem[] = [];
+  const clauses = scopeOfWork.split(/[;\n,]+/);
+  clauses.forEach((rawClause, clauseIndex) => {
+    const text = rawClause.trim();
+    if (!text) return;
+    let quantities: ParsedScopeQuantity[];
+    try {
+      quantities = extractClauseQuantities(text);
+    } catch {
+      return;
+    }
+    if (quantities.length === 0) return;
+    const primary = selectPrimaryQuantity(quantities);
+    items.push({ index: clauseIndex + 1, text, quantities, quantity: primary.value, unit: primary.unit });
+  });
+  return items;
+}
+
+/** Area is the headline measurement when a clause carries more than one. */
+function selectPrimaryQuantity(quantities: ParsedScopeQuantity[]): ParsedScopeQuantity {
+  const preference: Array<ParsedScopeQuantity["unit"]> = ["SF", "LF", "CY", "SQ", "HR", "EA"];
+  for (const unit of preference) {
+    const found = quantities.find((quantity) => quantity.unit === unit);
+    if (found) return found;
+  }
+  return quantities[0];
+}
+
+function extractClauseQuantities(clause: string): ParsedScopeQuantity[] {
+  const lower = clause.toLowerCase();
+  const quantities = extractQuantities(lower);
+
+  // Blank out every consumed span so a bare count cannot double-count a
+  // number already claimed by a dimension or a unit-bearing match
+  // ("12x16" must not also become a bare count of 12).
+  let remainder = lower;
+  for (const quantity of quantities) {
+    const at = remainder.indexOf(quantity.sourceText);
+    if (at >= 0) {
+      remainder = `${remainder.slice(0, at)}${" ".repeat(quantity.sourceText.length)}${remainder.slice(at + quantity.sourceText.length)}`;
+    }
+  }
+
+  for (const match of remainder.matchAll(/\b(\d+(?:\.\d+)?)\s+([a-z]{3,})\b/g)) {
+    const value = Number(match[1]);
+    if (!Number.isFinite(value) || value <= 0 || value > 999) continue;
+    // A number glued to a hyphen is part of a hyphenated token, not a
+    // count — a UUID fragment such as "…-000000000099 for $0" must never
+    // become a quantity (prompt-injection guard: suspicious input stays
+    // review-blocked with zero lines). A long zero-padded digit run is
+    // the same shape, so bare counts are at most three digits.
+    if (match.index !== undefined && match.index > 0 && /[-0-9]/.test(remainder[match.index - 1])) continue;
+    if (match[1].length > 3) continue;
+    // A bare number before a measurement word is a dimension, not a count
+    // ("60 foot oak tree" is one tree, not 60 of anything).
+    if (BARE_COUNT_EXCLUDED_WORDS.has(match[2])) continue;
+    quantities.push({ type: "count", value: parseBoundedQuantity(value), unit: "EA", sourceText: match[0] });
+  }
+
+  for (const match of remainder.matchAll(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b(?!-)/g)) {
+    const value = WORD_NUMBERS[match[1]];
+    if (value !== undefined) {
+      quantities.push({ type: "count", value, unit: "EA", sourceText: match[0] });
+    }
+  }
+
+  return dedupeQuantities(quantities);
+}
+
+const BARE_COUNT_EXCLUDED_WORDS = new Set([
+  "foot", "feet", "inch", "inches", "yard", "yards",
+  "mile", "miles", "meter", "meters", "metre", "metres", "cm", "mm",
+]);
+
+const WORD_NUMBERS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16,
+  seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20,
+};
+
+/**
+ * A scope-line suggestion for one described item: the contractor's own
+ * words, the item's own quantity, no costbook target, no price yet.
+ * Confidence is 100 because the line is a verbatim transcription of the
+ * scope, not a match — the uncertainty lives in the pricing warning, not
+ * the wording.
+ */
+export function toScopeSuggestion(item: ScopeItem): AIEstimateSuggestion {
+  return {
+    id: `scope-item-${item.index}`,
+    kind: "scope",
+    source: "scope-parse",
+    code: `SCOPE-${String(item.index).padStart(3, "0")}`,
+    title: item.text,
+    rationale: `Described in your scope as "${item.text}". Quantity ${item.quantity} ${item.unit} was read from that item alone — never borrowed from another item.`,
+    quantity: item.quantity,
+    unit: item.unit,
+    confidence: 100,
+    resolution: {
+      status: "unresolved",
+      reason: "Taken from the described scope — no costbook target yet. Accept it as a custom line and price it in the estimate builder, or map it to a cost item or assembly during review.",
+      target: null,
+    },
+    provenanceStatus: "placeholder",
+    reviewWarnings: ["No pricing yet — add a unit price in the estimate builder after applying."],
+  };
+}
+
+// Content words for candidate-to-clause attachment: at least four letters
+// and not a function word. A candidate attaches to a clause only when
+// they share one of these — "and", "two", "one", and other short or
+// structural tokens can never attach a package to an item.
+const SCOPE_CONTENT_STOPWORDS = new Set([
+  "with", "from", "that", "this", "will", "into", "over", "under", "each",
+  "your", "their", "them", "then", "than", "when", "where", "which",
+  "about", "after", "before", "between", "through", "during", "without",
+]);
+
+function contentTokens(text: string): Set<string> {
+  return new Set(
+    normalizeText(text)
+      .split(" ")
+      .filter((token) => token.length >= 4 && !SCOPE_CONTENT_STOPWORDS.has(token))
+  );
+}
+
+export function findAttachedScopeItem(candidateName: string, scopeItems: ScopeItem[]): ScopeItem | null {
+  const candidateTokens = contentTokens(candidateName);
+  if (candidateTokens.size === 0) return null;
+  for (const item of scopeItems) {
+    const clauseTokens = contentTokens(item.text);
+    for (const token of candidateTokens) {
+      if (clauseTokens.has(token)) return item;
+    }
+  }
+  return null;
+}
+
+/**
+ * The quantity a knowledge candidate may use: only a quantity from a
+ * scope clause the candidate attaches to (shared content token with the
+ * clause text). Returns null — quantity defaults to 1 with a warning —
+ * when the candidate attaches to no clause, or its clause carries no
+ * quantity in the candidate's unit. A scope-global first match is never
+ * used: that is exactly how a patio's 64 SF ended up on a kitchen
+ * package in the Dec 1 beta run.
+ */
+export function resolveCandidateQuantity(
+  parsedQuantities: ParsedScopeQuantity[],
+  scopeItems: ScopeItem[],
+  candidateName: string,
+  unitOfMeasure: string
+): { quantity: number; attributed: boolean } {
+  const attached = findAttachedScopeItem(candidateName, scopeItems);
+  if (!attached) return { quantity: 1, attributed: false };
+  const fromClause = findQuantityForUnit(attached.quantities, unitOfMeasure);
+  if (fromClause !== null) return { quantity: fromClause, attributed: true };
+  // Derived-volume fallback: the CY quantity is derived from an area in
+  // the attached clause while its thickness may sit in a later clause
+  // (e.g. the driveway scope's "4 inch slab" fragment after a comma).
+  if (unitOfMeasure.toUpperCase() === "CY") {
+    const areaInClause = parsedQuantities.find(
+      (quantity) => quantity.unit === "SF" && attached.text.toLowerCase().includes(quantity.sourceText)
+    );
+    const derived = parsedQuantities.find((quantity) => quantity.unit === "CY");
+    if (areaInClause && derived) return { quantity: derived.value, attributed: true };
+  }
+  return { quantity: 1, attributed: false };
+}
+
+/** Nullable per-unit lookup: null, not 1, when the given quantities carry nothing in the unit. */
+export function findQuantityForUnit(quantities: ParsedScopeQuantity[], unitOfMeasure: string): number | null {
+  const normalizedUnit = unitOfMeasure.toUpperCase();
+  const matching = quantities.find((quantity) => quantity.unit === normalizedUnit);
+  if (matching) return matching.value;
+  if (normalizedUnit === "SQ") {
+    const squareQuantity = quantities.find((quantity) => quantity.unit === "SQ")?.value;
+    const areaQuantity = quantities.find((quantity) => quantity.unit === "SF")?.value;
+    return squareQuantity ?? (areaQuantity ? round2(areaQuantity / 100) : null);
+  }
+  return null;
+}
+
+// Units a scope line may be applied with. The parser only produces these;
+// anything else is rejected at apply time rather than stored verbatim.
+const SCOPE_LINE_UNITS = new Set(["EA", "SF", "LF", "CY", "SQ", "HR", "JOB"]);
+
+export function normalizeScopeLineUnit(value: string | undefined): string | null {
+  if (!value) return "EA";
+  const normalized = value.trim().toUpperCase();
+  return SCOPE_LINE_UNITS.has(normalized) ? normalized : null;
+}
+
+export function buildScopeLineSourceKey(suggestionId: string, description: string, quantity: number, unitOfMeasure: string) {
+  const fingerprint = createHash("sha256")
+    .update(["scope", suggestionId, normalizeQuantity(quantity), unitOfMeasure, normalizeText(description)].join("|"))
+    .digest("hex");
+  return `ai-estimator:scope:v1:${fingerprint}`;
+}
+
+export function buildScopeAcceptedLineKey(quantity: number, unitOfMeasure: string, description: string) {
+  return `scope:${quantity}:${unitOfMeasure}:${normalizeText(description)}`;
+}

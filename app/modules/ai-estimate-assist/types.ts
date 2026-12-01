@@ -53,6 +53,15 @@ export function extractProvenanceDetail(metadata: Record<string, unknown> | unde
 export type AIEstimateSuggestionKind = "assembly" | "costItem";
 export type AIEstimateSuggestionStatus = "pending" | "accepted" | "rejected";
 
+/**
+ * Where a suggestion came from. "knowledge-runtime" lines are Knowledge
+ * Engine package/cost-item candidates; "scope-parse" lines are the
+ * contractor's own described items, transcribed from the scope text with
+ * each item's own quantity (beta item #4). Scope lines have no costbook
+ * target, no price yet, and apply as custom estimate lines.
+ */
+export type AIEstimateSuggestionSource = "knowledge-runtime" | "scope-parse";
+
 export interface AIEstimateSuggestionTarget {
   id: string;
   kind: AIEstimateSuggestionKind;
@@ -71,7 +80,13 @@ export interface AIEstimateSuggestionResolution {
 
 export interface AIEstimateSuggestion {
   id: string;
-  kind: AIEstimateSuggestionKind;
+  /**
+   * "scope" lines are scope-parse transcriptions of the contractor's own
+   * described items (beta item #4): no costbook target, no price yet.
+   * Target-bearing kinds stay "assembly" | "costItem"; the target type on
+   * `resolution.target` is unchanged.
+   */
+  kind: AIEstimateSuggestionKind | "scope";
   code: string;
   title: string;
   rationale: string;
@@ -86,6 +101,18 @@ export interface AIEstimateSuggestion {
   // Item-level source citation, when the matched record carries one. Additive
   // field, present only when the underlying record has real provenance metadata.
   provenanceDetail?: AIEstimateProvenanceDetail;
+  /**
+   * Absent on suggestions produced before the scope-lines slice; those
+   * are knowledge candidates. Scope lines always carry "scope-parse".
+   */
+  source?: AIEstimateSuggestionSource;
+  /**
+   * Human-review notes for this suggestion, e.g. a quantity that
+   * defaulted to 1 because no scope clause it attaches to carries a
+   * quantity in its unit. Scope lines always warn that pricing is not
+   * set yet.
+   */
+  reviewWarnings?: string[];
 }
 
 export type EstimateClarificationAnswer =
@@ -115,13 +142,25 @@ export interface GenerateAIEstimateSuggestionsInput {
 
 export interface ReviewedAIEstimateSuggestionInput {
   id: string;
-  kind: AIEstimateSuggestionKind;
+  kind: AIEstimateSuggestionKind | "scope";
   title: string;
   quantity: number;
   status: AIEstimateSuggestionStatus;
   description?: string;
   targetId?: string;
   targetKind?: AIEstimateSuggestionKind;
+  /**
+   * "scope-parse" marks an accepted scope line (no target): it applies as
+   * a $0 custom line in the reviewed unit instead of being skipped for
+   * having no target.
+   */
+  source?: AIEstimateSuggestionSource;
+  /**
+   * Required for accepted scope lines (no target): the unit the custom
+   * estimate line is created with. Ignored for targeted lines, whose
+   * unit comes from the resolved cost item or assembly. Defaults to EA.
+   */
+  unit?: string;
 }
 
 export interface ApplyAIEstimateSuggestionsInput {
@@ -142,6 +181,14 @@ export interface SkippedAIEstimateSuggestion {
   title: string;
   status: AIEstimateSuggestionStatus;
   reason: string;
+  /**
+   * Set only on an idempotent skip for an already-saved line, so the
+   * caller can point at the saved line instead of re-applying. Other
+   * skips do not claim a saved-line ID.
+   */
+  lineItemId?: string;
+  quantity?: number;
+  description?: string;
 }
 
 export type AIEstimatorToolName =

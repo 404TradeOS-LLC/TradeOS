@@ -833,7 +833,7 @@ export interface AIEstimateProvenanceDetail {
 
 export interface AIEstimateSuggestion {
   id: string;
-  kind: "assembly" | "costItem";
+  kind: "assembly" | "costItem" | "scope";
   code: string;
   title: string;
   rationale: string;
@@ -855,6 +855,14 @@ export interface AIEstimateSuggestion {
   };
   provenanceStatus: CostDataProvenanceStatus;
   provenanceDetail?: AIEstimateProvenanceDetail;
+  /**
+   * Absent on suggestions produced before the scope-lines slice; those
+   * are knowledge candidates. "scope-parse" lines are the contractor's
+   * own described items (beta item #4): no costbook target, no price yet.
+   */
+  source?: "knowledge-runtime" | "scope-parse";
+  /** Human-review notes, e.g. a quantity that defaulted to 1. */
+  reviewWarnings?: string[];
 }
 
 export interface StructuredAIEstimateDraftLineItem {
@@ -934,13 +942,15 @@ export function applyAIEstimateSuggestions(
   estimateId: string,
   suggestions: Array<{
     id: string;
-    kind: "assembly" | "costItem";
+    kind: "assembly" | "costItem" | "scope";
     title: string;
     quantity: number;
     status: "pending" | "accepted" | "rejected";
     description?: string;
     targetId?: string;
     targetKind?: "assembly" | "costItem";
+    source?: "knowledge-runtime" | "scope-parse";
+    unit?: string;
   }>
 ) {
   return apiFetch<{

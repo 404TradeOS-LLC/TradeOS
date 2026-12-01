@@ -144,7 +144,10 @@ function toDraft(suggestion: AIEstimateSuggestion): SuggestionDraft {
     description: suggestion.title,
     originalTargetId: suggestion.resolution.target?.id ?? null,
     originalTargetKind: suggestion.resolution.target?.kind ?? null,
-    isScopeLine: false,
+    // Legacy scope lines are scope lines too: mark them from their
+    // source so the workspace badges them "From your scope" and applies
+    // them with their reviewed unit, like structured scope lines.
+    isScopeLine: suggestion.source === "scope-parse",
     selectedTarget: suggestion.resolution.target
       ? {
           id: suggestion.resolution.target.id,
@@ -782,7 +785,11 @@ function SuggestionCard({
   onAccept: () => void;
   onReject: () => void;
 }) {
-  const [targetSearchMode, setTargetSearchMode] = useState<"assembly" | "costItem">(suggestion.selectedTarget?.kind ?? suggestion.kind);
+  const [targetSearchMode, setTargetSearchMode] = useState<"assembly" | "costItem">(
+    // Scope lines have no costbook target; the search tab is only for
+    // mapping one manually, so it defaults to assemblies for them.
+    suggestion.selectedTarget?.kind ?? (suggestion.kind === "scope" ? "assembly" : suggestion.kind)
+  );
   const [targetSearchQuery, setTargetSearchQuery] = useState("");
   const [targetSearchResults, setTargetSearchResults] = useState<EstimateTargetOption[]>([]);
 

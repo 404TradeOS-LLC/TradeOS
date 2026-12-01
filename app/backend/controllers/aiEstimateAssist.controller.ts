@@ -51,13 +51,19 @@ export const aiEstimateAssistController = {
       suggestions: z.array(
         z.object({
           id: z.string().min(1),
-          kind: z.enum(["assembly", "costItem"]),
+          kind: z.enum(["assembly", "costItem", "scope"]),
           title: z.string().min(1),
           quantity: z.coerce.number().positive(),
           status: z.enum(["pending", "accepted", "rejected"]),
           description: z.string().optional(),
           targetId: z.guid().optional(),
           targetKind: z.enum(["assembly", "costItem"]).optional(),
+          // "scope-parse" marks an accepted scope line (no target): it
+          // applies as a $0 custom line instead of being skipped.
+          source: z.enum(["knowledge-runtime", "scope-parse"]).optional(),
+          // Unit for an accepted scope line; defaults to EA in the
+          // service. Ignored for targeted lines.
+          unit: z.string().trim().min(1).max(40).optional(),
         })
       ),
     });

@@ -11,7 +11,7 @@ import { isEstimateScopeReviewCurrent, type EstimateScopeReview } from "@/lib/es
 
 interface ContextualSuggestion {
   id: string;
-  kind: "assembly" | "costItem";
+  kind: "assembly" | "costItem" | "scope";
   code: string;
   title: string;
   rationale: string;
@@ -23,6 +23,14 @@ interface ContextualSuggestion {
     target: { id: string; kind: "assembly" | "costItem"; name: string; code: string; unitOfMeasure: string } | null;
     reason: string;
   };
+  /**
+   * "scope-parse" lines are the contractor's own described items (beta
+   * item #4): no costbook target, no price yet — they add as $0 custom
+   * lines. Absent on suggestions produced before the scope-lines slice.
+   */
+  source?: "knowledge-runtime" | "scope-parse";
+  /** Human-review notes, e.g. a quantity that defaulted to 1. */
+  reviewWarnings?: string[];
 }
 
 interface SuggestionsResponse {
@@ -61,7 +69,10 @@ export function ContextualAthenaPanel({
   const canApplySuggestions = isDraft && state === "ready" && reviewIsCurrent && addingId === null;
 
   async function addSuggestion(suggestion: ContextualSuggestion) {
-    if (!canApplySuggestions || !suggestion.resolution.target || addedIds.has(suggestion.id)) return;
+    const isScopeLine = suggestion.source === "scope-parse";
+    const target = suggestion.resolution.target;
+    if (!canApplySuggestions || addedIds.has(suggestion.id)) return;
+    if (!isScopeLine && !target) return;
     // Capture the pre-write total before the add runs: a refresh that
     // lands before the write resolves would otherwise snapshot the new
     // total as the previous total.
@@ -69,17 +80,42 @@ export function ContextualAthenaPanel({
     setAddingId(suggestion.id);
     setError(null);
     try {
-      await clientFetch(`/estimates/${estimateId}/line-items`, {
-        method: "POST",
-        body: JSON.stringify({
-          [suggestion.kind === "assembly" ? "assemblyId" : "costItemId"]: suggestion.resolution.target.id,
+      // Scope lines have no costbook target: they add as $0 custom lines
+      // (description + unit + unit cost are all required for a custom
+      // line), priced in the builder afterwards. Targeted suggestions
+      // keep the existing catalog-item add.
+      let requestBody: Record<string, unknown>;
+      if (isScopeLine) {
+        requestBody = {
+          description: suggestion.title,
+          quantity: suggestion.quantity,
+          unitOfMeasure: suggestion.unit,
+          unitCost: 0,
+          section: "Athena suggestions",
+          sourceKey: `athena:suggestion-scope:${suggestion.id}`,
+        };
+      } else if (target) {
+        requestBody = {
+          [suggestion.kind === "assembly" ? "assemblyId" : "costItemId"]: target.id,
           quantity: suggestion.quantity,
           section: "Athena suggestions",
           sourceKey: `athena:suggestion:${suggestion.id}`,
-        }),
+        };
+      } else {
+        return;
+      }
+      await clientFetch(`/estimates/${estimateId}/line-items`, {
+        method: "POST",
+        body: JSON.stringify(requestBody),
       });
       setAddedIds((current) => new Set(current).add(suggestion.id));
-      onAdded?.("Athena suggestion added", previousTotalMinor);
+      // Each add carries its own repricing reason (adapter 2 contract):
+      // a scope line is a custom line priced later in the builder.
+      if (isScopeLine) {
+        onAdded?.("Scope line added as a custom line — add a unit price in the builder", previousTotalMinor);
+      } else {
+        onAdded?.("Athena suggestion added", previousTotalMinor);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Athena suggestion could not be added.");
     } finally {
@@ -141,21 +177,25 @@ export function ContextualAthenaPanel({
       {suggestions.length > 0 ? (
         <div className="mt-4 divide-y divide-primary/20 border-t border-primary/20">
           {suggestions.slice(0, 4).map((suggestion) => {
+            const isScopeLine = suggestion.source === "scope-parse";
             const setupRequired = suggestion.kind === "assembly" && !suggestion.resolution.target;
             return (
               <div key={suggestion.id} className="space-y-2 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium text-foreground">{suggestion.title}</span>
-                  <Badge variant="outline">{suggestion.kind === "assembly" ? "Assembly" : "Cost item"}</Badge>
+                  <Badge variant="outline">{isScopeLine ? "Scope" : suggestion.kind === "assembly" ? "Assembly" : "Cost item"}</Badge>
                   <Badge variant="outline">{suggestion.confidence}%</Badge>
                 </div>
                 <p className="text-sm text-muted-foreground">{suggestion.rationale}</p>
+                {suggestion.reviewWarnings?.map((warning) => (
+                  <p key={warning} className="text-xs text-warning" role="status">{warning}</p>
+                ))}
                 <div className={cn("text-xs", setupRequired ? "text-warning" : "text-muted-foreground")}>
                   {setupRequired ? "Assembly available — setup required." : suggestion.resolution.target ? `Matched to ${suggestion.resolution.target.name} · ${suggestion.resolution.target.code}` : suggestion.resolution.reason}
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <p className="text-xs text-muted-foreground">{suggestion.quantity} {suggestion.unit} suggested · review before adding</p>
-                  {isDraft && suggestion.resolution.target ? (
+                  {isDraft && (isScopeLine || suggestion.resolution.target) ? (
                     <Button
                       type="button"
                       size="sm"

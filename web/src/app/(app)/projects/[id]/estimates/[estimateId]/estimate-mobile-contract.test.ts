@@ -282,7 +282,12 @@ test("Athena stays review-first and Review preserves finalize-before-proposal li
   assert.equal(contextualPanelBlocks.length, 1);
   assert.ok(contextualPanelBlocks.every((block) => block.includes("isDraft={isDraft}")));
   assert.ok(contextualAthena.includes("isDraft: boolean"));
-  assert.ok(contextualAthena.includes("isDraft && suggestion.resolution.target"));
+  // Add is offered on drafts only, for a resolved-target suggestion or
+  // for a scope line (beta item #4b): a scope line is a verbatim
+  // transcription of the reviewed scope, shown for review before adding
+  // — not an unreviewed catalog match — so it may be added as a $0
+  // custom line while an unresolved package still may not.
+  assert.ok(contextualAthena.includes("isDraft && (isScopeLine || suggestion.resolution.target)"));
 });
 
 
