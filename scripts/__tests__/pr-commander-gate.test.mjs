@@ -474,11 +474,25 @@ test("exact-head proof clears the staging gate and exposes the evidence in reaso
   for (const [armed, expected] of [[false, "DRY_RUN_ONLY"], [true, "MERGE_READY"]]) {
     const verdict = evaluateGate(snapshot, { armed });
     assert.equal(verdict.verdict, expected);
-    assert.ok(verdict.reasons.some((reason) => reason.includes(PROOF_RUN)));
+    assert.ok(verdict.reasons.some((reason) => reason === `Staging proof recorded for head ${HEAD_A}: ${PROOF_RUN}`));
     assert.deepEqual(verdict.founderItems, []);
   }
   assert.equal(evaluateGate({ ...snapshot, headSha: HEAD_B }).verdict, "BLOCKED");
   assert.equal(evaluateGate({ ...snapshot, stagingProof: { headSha: HEAD_A } }).verdict, "BLOCKED");
+});
+
+test("staging proof requires a canonical TradeOS Actions run URL", () => {
+  for (const runUrl of [
+    "https://example.test/404TradeOS-LLC/TradeOS/actions/runs/12",
+    "https://github.com/404TradeOS-LLC/TradeOS/actions/runs/12?download=1",
+    "https://github.com/404TradeOS-LLC/AnotherRepo/actions/runs/12",
+  ]) {
+    const snapshot = normalizeSnapshot(rawGhSnapshot({
+      labels: gatedLabels,
+      stagingProof: { headSha: HEAD_A, runUrl },
+    }));
+    assert.equal(evaluateGate(snapshot).verdict, "BLOCKED");
+  }
 });
 
 test("do-not-merge blocks even with valid staging proof", () => {
@@ -509,6 +523,9 @@ test("workflow snapshot evidence retains removed gates and accepts only an admin
 const args = process.argv.slice(2);
 if (args[0] === "api" && args[1] === "--paginate" && args[2].endsWith("/timeline?per_page=100")) {
   process.stdout.write(process.env.MOCK_TIMELINE);
+} else if (args[0] === "api" && args[1] === "graphql" && args.includes("id=fixture-comment")
+    && args.some((arg) => arg.includes("lastEditedAt editor { login }"))) {
+  console.log(process.env.MOCK_COMMENT);
 } else if (args[0] === "api" && args[1].endsWith("/collaborators/operator/permission")) {
   console.log(process.env.MOCK_PERMISSION);
 } else {
@@ -517,11 +534,15 @@ if (args[0] === "api" && args[1] === "--paginate" && args[2].endsWith("/timeline
 `, { mode: 0o755 });
   const cli = fileURLToPath(new URL("../pr-commander.mjs", import.meta.url));
   const removed = { event: "unlabeled", label: "needs-staging-proof" };
-  const comment = { event: "commented", userType: "User", login: "operator", body: raw.body };
-  for (const [events, permission, expected] of [
-    [[removed], "admin", "BLOCKED"],
-    [[removed, comment], "read", "BLOCKED"],
-    [[removed, comment], "admin", "MERGE_READY"],
+  const commentEvent = { event: "commented", nodeId: "fixture-comment", body: raw.body };
+  const comment = { author: { login: "operator", __typename: "User" }, body: raw.body, lastEditedAt: null, editor: null };
+  for (const [events, currentComment, permission, expected] of [
+    [[removed], null, "admin", "BLOCKED"],
+    [[removed, commentEvent], comment, "read", "BLOCKED"],
+    [[removed, commentEvent], { ...comment, lastEditedAt: "2026-12-01T06:00:00Z" }, "admin", "BLOCKED"],
+    [[removed, commentEvent], { ...comment, editor: { login: "operator" } }, "admin", "BLOCKED"],
+    [[removed, commentEvent], { ...comment, body: `Staging proof: ${HEAD_B} ${PROOF_RUN}` }, "admin", "BLOCKED"],
+    [[removed, commentEvent], comment, "admin", "MERGE_READY"],
   ]) {
     const result = spawnSync(process.execPath, [cli, "--gate-evidence", snapshotPath], {
       encoding: "utf8",
@@ -529,6 +550,7 @@ if (args[0] === "api" && args[1] === "--paginate" && args[2].endsWith("/timeline
         ...process.env,
         PATH: [dir, process.env.PATH].join(delimiter),
         MOCK_TIMELINE: events.map((event) => JSON.stringify(event)).join("\n"),
+        MOCK_COMMENT: JSON.stringify(currentComment),
         MOCK_PERMISSION: permission,
       },
     });
