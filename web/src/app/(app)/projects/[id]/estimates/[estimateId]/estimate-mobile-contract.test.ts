@@ -216,6 +216,21 @@ test("Review readiness checklist gates Finalize until exclusions and price sourc
   // finalizing a $0 estimate, so an empty line list must not disable it.
   assert.match(builder, /disabled=\{finalizePending \|\| !reviewChecklistComplete\}/);
   assert.match(builder, /Checklist complete — Finalize estimate is available/);
+  // Beta item #13 (Dec 1, 2026): each attestation saves independently.
+  // The two boxes shared one mutation and both were disabled while
+  // either save was pending, so a fast tap on the second box was
+  // silently swallowed. Each box is now disabled only while its own
+  // save is pending, with a per-item "Saving…" status, so a tick on
+  // either box registers and shows as saved without a reload (proven
+  // at runtime by tests/components/estimate-finalize-checklist.spec.ts).
+  const checklist = builder.slice(builder.indexOf("function EstimateReviewChecklist"));
+  assert.match(checklist, /const saveExclusions = useMutation/);
+  assert.match(checklist, /const savePriceSources = useMutation/);
+  assert.match(checklist, /disabled=\{saveExclusions\.isPending\}/);
+  assert.match(checklist, /disabled=\{savePriceSources\.isPending\}/);
+  assert.doesNotMatch(checklist, /saveReview\.isPending/);
+  assert.match(checklist, /saveExclusions\.isPending \? <p role="status"[^>]*>Saving…<\/p>/);
+  assert.match(checklist, /savePriceSources\.isPending \? <p role="status"[^>]*>Saving…<\/p>/);
 });
 
 test("failed finalization preserves the saved estimate and offers a retry without inventing success", async () => {

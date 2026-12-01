@@ -955,6 +955,19 @@ function EstimateFinalizationError({ message }: { message: string }) {
  * survives a reload. A failed save leaves the checkbox at the server
  * value — never an optimistic checked state.
  *
+ * Each attestation saves independently (beta item #13, Dec 1 2026):
+ * the two boxes used to share one mutation and both were disabled
+ * while either save was pending, so a fast tap on the second box
+ * while the first save was still in flight was silently swallowed —
+ * no PATCH, no checkmark, no feedback — and the box looked unsaved
+ * until a reload. Each box now has its own mutation and is disabled
+ * only while its own save is pending, with a per-item "Saving…"
+ * state so every tap produces visible feedback; the server-confirmed
+ * refresh then shows the tick as saved without a reload. The backend
+ * updates only the field present in the PATCH and concurrent PATCHes
+ * serialize on the estimate row lock, so two overlapping saves are
+ * safe.
+ *
  * Shipped items only. Figma item 01 (reconcile the $1,670 difference)
  * depends on DES-10-F4 (no imported-draft concept exists). Item 02
  * (review the footing assumption) is the `FootingAssumptionReview`
@@ -1106,20 +1119,39 @@ function EstimateReviewChecklist({
   const exclusionsId = useId();
   const priceSourcesId = useId();
 
-  const saveReview = useMutation({
-    mutationFn: ({ field, reviewed }: { field: "exclusions" | "priceSources"; reviewed: boolean }) =>
+  // Shared save outcome: both mutations confirm through the same
+  // server-confirmed refresh (see refreshEstimateQuery). Shared here so
+  // the post-mutation refresh call stays a single site; the mutations
+  // themselves stay per-field so one box's pending save never disables
+  // the other (beta item #13).
+  const onSaveSuccess = () => {
+    setError(null);
+    // Same browser-cache bypass as the builder's invalidate(): the
+    // checklist PATCH must be followed by a fresh read, not the
+    // HTTP-cached pre-save estimate.
+    void refreshEstimateQuery(queryClient, estimateId).catch(() => undefined);
+  };
+  const onSaveError = (err: unknown) =>
+    setError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again.");
+
+  const saveExclusions = useMutation({
+    mutationFn: (reviewed: boolean) =>
       clientFetch(`/estimates/${estimateId}`, {
         method: "PATCH",
-        body: JSON.stringify(field === "exclusions" ? { exclusionsReviewed: reviewed } : { priceSourcesReviewed: reviewed }),
+        body: JSON.stringify({ exclusionsReviewed: reviewed }),
       }),
-    onSuccess: () => {
-      setError(null);
-      // Same browser-cache bypass as the builder's invalidate(): the
-      // checklist PATCH must be followed by a fresh read, not the
-      // HTTP-cached pre-save estimate.
-      void refreshEstimateQuery(queryClient, estimateId).catch(() => undefined);
-    },
-    onError: (err) => setError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again."),
+    onSuccess: onSaveSuccess,
+    onError: onSaveError,
+  });
+
+  const savePriceSources = useMutation({
+    mutationFn: (reviewed: boolean) =>
+      clientFetch(`/estimates/${estimateId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ priceSourcesReviewed: reviewed }),
+      }),
+    onSuccess: onSaveSuccess,
+    onError: onSaveError,
   });
 
   const complete = exclusionsReviewedAt != null && priceSourcesReviewedAt != null;
@@ -1135,26 +1167,28 @@ function EstimateReviewChecklist({
           <Checkbox
             id={exclusionsId}
             checked={exclusionsReviewedAt != null}
-            disabled={saveReview.isPending}
-            onCheckedChange={(checked) => saveReview.mutate({ field: "exclusions", reviewed: checked === true })}
+            disabled={saveExclusions.isPending}
+            onCheckedChange={(checked) => saveExclusions.mutate(checked === true)}
             className="mt-0.5"
           />
           <div className="min-w-0">
             <Label htmlFor={exclusionsId} className="text-sm font-medium">Exclusions reviewed</Label>
             <p className="mt-0.5 text-xs text-muted-foreground">Confirm the exclusions that will appear on the customer proposal have been reviewed. Exclusions are entered on the proposal form after finalizing.</p>
+            {saveExclusions.isPending ? <p role="status" className="mt-0.5 text-xs text-muted-foreground">Saving…</p> : null}
           </div>
         </div>
         <div className="flex items-start gap-3">
           <Checkbox
             id={priceSourcesId}
             checked={priceSourcesReviewedAt != null}
-            disabled={saveReview.isPending}
-            onCheckedChange={(checked) => saveReview.mutate({ field: "priceSources", reviewed: checked === true })}
+            disabled={savePriceSources.isPending}
+            onCheckedChange={(checked) => savePriceSources.mutate(checked === true)}
             className="mt-0.5"
           />
           <div className="min-w-0">
             <Label htmlFor={priceSourcesId} className="text-sm font-medium">Price sources reviewed</Label>
             <p className="mt-0.5 text-xs text-muted-foreground">Confirm each line&apos;s Costbook price source was reviewed in Items before adding.</p>
+            {savePriceSources.isPending ? <p role="status" className="mt-0.5 text-xs text-muted-foreground">Saving…</p> : null}
           </div>
         </div>
       </div>

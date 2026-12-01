@@ -40,11 +40,12 @@ test("post-mutation estimate refreshes bypass the browser HTTP cache", async () 
 
   // The review-checklist save uses the same bypass (it mutates the
   // estimate too): the fire-and-forget refresh appears once in
-  // invalidate() and once in saveReview's onSuccess.
+  // invalidate() and once in the checklist's shared onSaveSuccess, which
+  // both per-field mutations (beta item #13) confirm through.
   assert.equal(
     builder.match(/void refreshEstimateQuery\(queryClient, estimateId\)\.catch\(\(\) => undefined\);/g)?.length,
     2,
-    "invalidate() fallback path + ReviewReadinessChecklist saveReview",
+    "invalidate() fallback path + ReviewReadinessChecklist onSaveSuccess",
   );
 
   // The AI-apply verification read happens after a write, so it must also
