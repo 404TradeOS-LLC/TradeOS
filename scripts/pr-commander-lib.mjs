@@ -49,12 +49,24 @@ export const COMMANDER_MARKER = "<!-- tradeos-pr-commander -->";
 
 // Label applied (armed runs only) when a PR needs a genuine founder decision.
 export const FOUNDER_LABEL = "pr-commander:needs-founder";
+export const STAGING_PROOF_LABEL = "needs-staging-proof";
+const DO_NOT_MERGE_LABEL = "do-not-merge";
 
 // Repository variable that arms write-capable actions. The workflow and the
 // CLI treat anything other than exactly "true" as dry-run.
 export const ARMED_VARIABLE = "TRADEOS_PR_COMMANDER_WRITE_ENABLED";
 
 const VALID_SHA = /^[0-9a-f]{40}$/i;
+const STAGING_RUN_URL = /^https:\/\/github\.com\/404TradeOS-LLC\/TradeOS\/actions\/runs\/[1-9]\d*$/i;
+const STAGING_PROOF_LINE = /^Staging proof: ([0-9a-f]{40}) (\S+)$/i;
+
+export function parseStagingProof(body) {
+  const match = typeof body === "string" && STAGING_PROOF_LINE.exec(body.trim());
+  return match && STAGING_RUN_URL.test(match[2])
+    ? { headSha: match[1].toLowerCase(), runUrl: match[2] }
+    : null;
+}
+
 // GitHub reports SKIPPED/NEUTRAL for some optional checks. Those statuses
 // are harmless on optional checks, but cannot prove required validation ran.
 const GREEN_CONCLUSIONS = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
@@ -288,6 +300,11 @@ export function normalizeSnapshot(raw) {
   const reviews = Array.isArray(raw.reviews)
     ? raw.reviews.map((r) => ({ state: r?.state ?? null, author: r?.author?.login ?? r?.author ?? null }))
     : [];
+  const labels = Array.isArray(raw.labels)
+    ? raw.labels.map((label) => (typeof label === "string" ? label : label?.name))
+      .filter((label) => typeof label === "string")
+      .map((label) => label.toLowerCase())
+    : [];
   return {
     number: raw.number ?? null,
     headSha: raw.headSha ?? raw.headRefOid ?? null,
@@ -301,6 +318,9 @@ export function normalizeSnapshot(raw) {
     baseRefName: raw.baseRefName ?? null,
     headRefName: raw.headRefName ?? null,
     files,
+    labels,
+    stagingProofRequired: raw.stagingProofRequired === true || labels.includes(STAGING_PROOF_LABEL),
+    stagingProof: raw.stagingProof ?? null,
     attempts: Number.isInteger(raw.attempts) ? raw.attempts : undefined,
     // Prefer an explicit flag when a caller already computed one; otherwise
     // detect the record from the PR body (the workflow snapshot now carries
@@ -344,7 +364,7 @@ function checkState(check) {
 //   { number, headSha, isDraft, mergeStateStatus, mergeable, reviewDecision,
 //     checks: [{ name, conclusion, status? }], threads: { total, unresolved },
 //     reviews: [{ state, author? }], baseRefName, headRefName, files[],
-//     attempts?, adr009Record?, prOnlyCategory? }
+//     labels[], stagingProofRequired?, stagingProof?, attempts?, adr009Record?, prOnlyCategory? }
 //
 // Verdicts (worst-first precedence: BLOCKED_ESCALATED > BLOCKED >
 // REPAIRABLE > DRY_RUN_ONLY / MERGE_READY):
@@ -355,8 +375,8 @@ function checkState(check) {
 //                       review threads, or a behind branch (rebase).
 //   BLOCKED           — a hard stop: draft, conflict, missing/pending
 //                       required-check evidence, a standing CHANGES_REQUESTED
-//                       review, an ADR-009 record required but absent, or a
-//                       protected change needing a founder decision.
+//                       review, unresolved staging proof, a do-not-merge hold,
+//                       an absent ADR-009 record, or a protected change.
 //                       Never auto-mergeable from here.
 //   BLOCKED_ESCALATED — repair attempts exhausted (3 per head); stop.
 //
@@ -401,6 +421,24 @@ export function evaluateGate(snapshot, opts = {}) {
     };
     if (rank[candidate] > rank[verdict]) verdict = candidate;
   };
+
+  if (snapshot?.labels?.includes(DO_NOT_MERGE_LABEL)) {
+    reasons.push("GitHub has the do-not-merge hold label.");
+    founderItems.push(`PR #${snapshot.number ?? "?"}: decide when to lift the do-not-merge hold.`);
+    demote("BLOCKED");
+  }
+
+  if (snapshot?.stagingProofRequired || snapshot?.labels?.includes(STAGING_PROOF_LABEL)) {
+    const proof = snapshot.stagingProof;
+    if (headSha && proof?.headSha === headSha.toLowerCase() && STAGING_RUN_URL.test(proof.runUrl)) {
+      reasons.push(`Staging proof recorded for head ${headSha}: ${proof.runUrl}`);
+    } else {
+      reasons.push("Two-tenant staging proof is outstanding for the exact PR head.");
+      nextActions.push("After verifying the staging result, have a repository admin comment with Staging proof: <head SHA> <TradeOS Actions run URL>.");
+      founderItems.push(`PR #${snapshot.number ?? "?"}: record verified two-tenant staging proof for head ${headSha ?? "unknown"}.`);
+      demote("BLOCKED");
+    }
+  }
 
   if (!headSha) {
     reasons.push("Head SHA unavailable or invalid — no evidence can be trusted for this PR.");
