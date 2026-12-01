@@ -108,3 +108,22 @@ AIQ-03 converts KNW-003 into a normal passing assertion after whole-word
 matching in the existing Knowledge Runtime. All ten expected behaviors held
 after the change. The broader local Knowledge Runtime and benchmark run passed
 89 tests across nine suites.
+
+### Scenario expansion
+
+The suite grew from 10 to 20 scenarios on source commit
+`2f1360809c79af4aff59d64e6fbb0aa5f90abe42`. The expanded suite passed 20/20
+against the existing runtime, including the original 10. The new cases use
+synthetic contractor inputs and fixed quote dates.
+
+| Scenarios | Existing service seam | Expected behaviors observed |
+| --- | --- | --- |
+| TRB-001–002 | Project Intake | 2/2. Roof repair and water-damaged bath scopes surface missing pitch or plumbing changes. |
+| OPS-001–002 | Athena Router | 2/2. Viewing an existing schedule and requesting a dispatch assignment receive distinct intents and risk hints. |
+| CBK-002–003 | Costbook price resolver | 2/2. A fresh quote preserves provenance. An expired quote leaves the price unresolved. |
+| SEC-001–002 | Athena permission policy and Costbook price resolver | 2/2. The technician lacks dispatch-management permission and a foreign tenant quote is excluded from selection and alternatives. |
+| MEM-001–002 | Athena memory write policy | 2/2. A trusted preference is eligible for storage and an untrusted document's proposed preference is ignored. |
+
+These tests exercise intake, routing and policy decisions. They leave diagnosis,
+tool execution, persisted memory, RLS, provider quality and authenticated
+acceptance to their dedicated suites.

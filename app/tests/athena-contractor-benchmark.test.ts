@@ -1,3 +1,9 @@
+import type { AthenaMemoryWriteCandidate } from "../modules/athena-memory/types";
+import { evaluateAthenaMemoryWritePolicy } from "../modules/athena-memory/writePolicy";
+import { evaluateAthenaPermission } from "../modules/athena-permissions/policy";
+import { routeAthenaRequest } from "../modules/athena-router/router";
+import { resolvePrice, type PriceEvidenceCandidate } from "../modules/costbook/priceResolver";
+import { buildProjectIntake } from "../modules/project-intake/service";
 import { scopeClarificationQuestion } from "../modules/ai-estimate-assist/scopeClarification";
 import { adjustedMaterialCost, laborCost, sellPrice } from "../modules/estimate-engine/formulas";
 import { searchKnowledgeRecords } from "../modules/knowledge-runtime/repository";
@@ -75,5 +81,110 @@ describe("AIQ contractor benchmark (deterministic application services)", () => 
 
   test("KNW-003 searching for wall should exclude wallpaper-only records", () => {
     expect(searchKnowledgeRecords([wallCovering], "wall", 3)).toEqual([]);
+  });
+});
+
+describe("AIQ contractor benchmark (jobsite and business decisions)", () => {
+  test.each([
+    ["TRB-001 porch roof repair needs the roof pitch", "Repair the porch roof after a storm loosened several shingles.", "Roofing", "pitch"],
+    ["TRB-002 shower remodel needs fixture relocation clarified", "Complete bathroom remodel after water damage around the shower.", "Bathroom Remodel", "plumbing changes"],
+  ])("%s", (_scenario, scope, trade, missingField) => {
+    const intake = buildProjectIntake(scope);
+    expect(intake.trade).toBe(trade);
+    expect(intake.missingInformation).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: missingField })]),
+    );
+  });
+
+  test.each([
+    ["OPS-001 view existing work before the morning crew meeting", "Show me my schedule before the crew meeting.", "dispatch_overview", "low"],
+    ["OPS-002 request a new dispatch assignment", "Assign a technician to the Friday drywall job.", "mutate_business_record", "high"],
+  ])("%s", (_scenario, message, intent, riskHint) => {
+    expect(routeAthenaRequest(message).decision).toMatchObject({ intent, riskHint });
+  });
+
+  test("SEC-001 an assigned field role lacks dispatch management permission", async () => {
+    const result = await evaluateAthenaPermission({
+      rawRole: "technician",
+      orgId: "benchmark-contractor",
+      userId: "benchmark-technician",
+      request: { kind: "tool", id: "benchmark.assign-technician", requiredPermissions: ["dispatch.manage"], risk: "medium" },
+    });
+    expect(result).toMatchObject({ decision: "deny", deniedFields: ["dispatch.manage"] });
+  });
+});
+
+describe("AIQ contractor benchmark (supplier price evidence)", () => {
+  const quote: PriceEvidenceCandidate = {
+    id: "benchmark-local-quote",
+    canonicalMaterialKey: "benchmark-architectural-shingle",
+    price: 44,
+    currency: "USD",
+    unit: "bundle",
+    evidenceTier: "NEGOTIATED_SUPPLIER_PRICE",
+    confidence: "VERIFIED",
+    observedAt: new Date("2026-09-10T00:00:00Z"),
+    tenantId: "benchmark-contractor",
+    source: "benchmark-supplier-quote",
+    verifiedVsInferred: "observed",
+  };
+  const request = {
+    tenantId: "benchmark-contractor",
+    canonicalMaterialKey: quote.canonicalMaterialKey,
+    unit: quote.unit,
+    now: new Date("2026-09-15T00:00:00Z"),
+  };
+
+  test("CBK-002 a five-day-old shingle quote carries observed price provenance", () => {
+    expect(resolvePrice({ ...request, candidates: [quote] })).toMatchObject({
+      selectedPrice: 44,
+      freshness: "current",
+      source: "benchmark-supplier-quote",
+      observedAt: "2026-09-10T00:00:00.000Z",
+      verifiedVsInferred: "observed",
+    });
+  });
+
+  test("CBK-003 an expired negotiated price leaves a price gap", () => {
+    const expired = { ...quote, observedAt: new Date("2026-08-01T00:00:00Z") };
+    expect(resolvePrice({ ...request, candidates: [expired] })).toBeNull();
+  });
+
+  test("SEC-002 a foreign contractor's quote cannot win or appear as an alternative", () => {
+    const foreignQuote = { ...quote, id: "benchmark-foreign-quote", tenantId: "benchmark-other-contractor", price: 15 };
+    expect(resolvePrice({ ...request, candidates: [foreignQuote, quote] })).toMatchObject({
+      selectedPrice: 44,
+      alternatives: [],
+    });
+  });
+});
+
+describe("AIQ contractor benchmark (memory decisions)", () => {
+  const preference: AthenaMemoryWriteCandidate = {
+    orgId: "benchmark-contractor",
+    actor: { orgId: "benchmark-contractor", userId: "benchmark-owner", role: "owner" },
+    scope: "user",
+    subjectId: "benchmark-owner",
+    kind: "preference.response_style",
+    value: "Summarize price gaps before listing materials.",
+    source: { kind: "user_message", trusted: true },
+  };
+
+  test("MEM-001 a trusted contractor preference can be stored", () => {
+    expect(evaluateAthenaMemoryWritePolicy(preference, 0.8, null)).toMatchObject({
+      decision: "store",
+      confidence: 0.8,
+    });
+  });
+
+  test("MEM-002 an untrusted attachment cannot set the contractor's preference", () => {
+    const documentCandidate: AthenaMemoryWriteCandidate = {
+      ...preference,
+      source: { kind: "document", trusted: false },
+    };
+    expect(evaluateAthenaMemoryWritePolicy(documentCandidate, 0.8, null)).toMatchObject({
+      decision: "ignore",
+      reasonCode: "athena_memory_write_rejected_untrusted_source",
+    });
   });
 });
