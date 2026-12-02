@@ -54,7 +54,7 @@ snapshot.
 | Rendered provenance | Each rendered section gets a header: `[Label context — providerId vX, freshness, fetched, source hash]`. Knowledge Engine items render a `provenanceStatus` tag; Costbook materials render name / unit cost / unit only — no source, no date. | `app/modules/athena-kernel/provider.ts` (`renderGeminiContextBlock`, `renderKnowledgeSection`, `renderCostbookSection`) |
 | Provenance vocabulary | Three states exist and are shared: `documented` (traces to a recorded source, date, and review pass), `unverified-legacy` (no source/date/review trail; the safe default), `placeholder` (the source itself states the price is a stand-in). None may be read as "verified", "current", "local", or "nationally authoritative". | `app/modules/costbook/provenance.ts` |
 | KE provenance resolution | The Knowledge Runtime resolves an item's `provenanceStatus` from its inferred **trade**, not from the record itself — the vendored JSON has no provenance field to read. | `app/modules/knowledge-runtime/repository.ts:238-255` |
-| #1236 reference fallback | Reference rows carry `source: 'knowledge-reference'`, `orgId: null`, `provenanceStatus: 'unverified-legacy'`, synthetic `'knowledge:'` ids, and `referenceUnitCost`; they are read-only everywhere and org rows sort first, name-deduped. | `app/modules/costbook/knowledgeReferenceSearch.ts`, commit `7f95e688` |
+| #1236 reference fallback | Reference rows carry `source: 'knowledge-reference'`, `orgId: null`, `provenanceStatus: 'unverified-legacy'`, synthetic `'knowledge:'` ids, and `referenceUnitCost`; they are read-only everywhere and org rows sort first, name-deduped. Name-dedup is render-only — dropped reference rows are retained as `competingEvidence` for claim construction (§3.1). | `app/modules/costbook/knowledgeReferenceSearch.ts`, commit `7f95e688` |
 | AIE-002 context assembly | Classifier now emits estimate / costbook / memory intents; providers are query-driven; the assembler threads the query into cache keys; the renderer admits sections whole or skips them under the aggregate budget. | `app/modules/athena-router/classifier.ts`, `app/modules/athena-context-engine/assembler.ts`, `app/modules/athena-context-engine/providers/` |
 | Attribution | `contextUsed` is provider-section counts only. | `app/modules/athena-kernel/types.ts:85`, `app/modules/athena-kernel/service.ts:439,685` |
 | Validation | `assertValidContextProviderFetchResult` validates the **shape** of a provider fetch result (`data`, `itemCount`, `omittedFields`, `sourceVersion`, `sourceHash`) — it says nothing about the truth of the data. | `app/modules/athena-context-engine/resultValidation.ts` |
@@ -81,6 +81,7 @@ type EvidenceKind =
   | "knowledge-reference"  // shared vendored KE data (#1236 fallback); orgId is always null
   | "reviewed-registry"    // AIE-006 reviewed Costbook references / source-authority registry
   | "org-memory"           // Athena memory preference/fact, confidence-gated by writePolicy
+  | "user-supplied"        // fact the contractor stated in their own request message
   | "derived";             // deterministic computation over admitted evidence (AIE-018 formulas)
 
 interface EvidenceSource {
@@ -91,14 +92,19 @@ interface EvidenceSource {
   sourceVersion?: string;      // KE snapshot hash / catalog version when known
   sourceHash?: string;         // content hash of the admitted section (already exists)
   fetchedAt: string;           // ISO; when the assembler admitted it
+  ttlMs?: number;              // carried from the section's AthenaFreshnessEvidence
+  expiresAt?: string;          // ISO; carried from the section's AthenaFreshnessEvidence —
+                               // Gate 2 needs it for the response-time freshness re-check (§5.2, Slice 4)
   asOfDate?: string;           // ISO; when the underlying datum was recorded/observed, when known
   provenanceStatus: CostDataProvenanceStatus; // "documented" | "unverified-legacy" | "placeholder"
   orgId: string | null;        // requesting org, or null for shared reference data
 }
 
 interface AthenaClaim {
-  id: string;                  // deterministic: hash(kind + sourceId + field + value)
+  id: string;                  // deterministic: hash(kind + subjectId + sourceId + field + value)
   kind: ClaimKind;
+  subjectId: string;           // canonical subject identity — see below; conflicts compare
+                               // only within one subject, never across different materials
   field: string;               // e.g. "unitCost", "totalPrice", "permitRequired"
   value: string;               // canonical rendering the model may repeat
   evidence: EvidenceSource[];  // one or more; see §4 for conflicts
@@ -114,11 +120,43 @@ Design rules:
   type, provider, or renderer signature changes. Providers keep returning
   their current data shapes; the assembler (or a small claim-builder over
   admitted sections) derives claims from section data + section provenance.
-- **Deterministic ids.** `id = hash(kind + sourceId + field + value)` makes
+- **Deterministic ids.** `id = hash(kind + subjectId + sourceId + field + value)` makes
   the same fact from the same record the same claim across requests, so
   duplicates collapse (this matters for the AIE-009 scope-parse duplication
   — see §7) and the generation ledger can reference claims without storing
   raw text.
+- **Canonical subject identity.** `subjectId` identifies *what the claim is
+  about*, independent of where the evidence came from: the normalized
+  subject name (the same normalization `mergeReferenceResults` uses for
+  name-dedup), plus the unit for amount/measurement claims and the
+  jurisdiction for permit/status claims — e.g.
+  `hash(normalizedName + "|" + unit)` for a material price,
+  `hash(normalizedName + "|" + jurisdiction)` for a permit rule. Two claims
+  conflict only when `subjectId`, `kind`, and `field` all match and the
+  values differ, so two different materials that happen to share a `kind` +
+  `field` (e.g. two `amount` / `unitCost` prices in one admitted section)
+  never conflict. The identity is computed the same way for org and
+  reference sources, so a genuine disagreement about the same material
+  (org row vs KE reference row) still matches and is detected.
+- **User-supplied facts are evidence too.** A measurement, date, or fact
+  the contractor states in their own request message ("the room is 12 ft
+  wide") enters the claim set as an `EvidenceKind: "user-supplied"` claim
+  (source: the request itself, `sourceId: "request:<message-id>"`), so
+  Gate 2 (§5.2) never refuses a draft for repeating what the contractor
+  said. A `user-supplied` claim caps at `unverified` (§4.3) — Athena
+  repeats it labelled, never as a verified fact — and it never supplies a
+  price or a status the contractor did not state.
+- **Competing evidence survives name-dedup.** `mergeReferenceResults`
+  drops a reference row whose normalized name already exists among the org
+  rows — that is correct for *rendering* (one row per material in the
+  model input) but it would silently destroy the competing price the
+  contract needs to see. The Costbook provider therefore hands
+  `buildClaims` the pre-dedup rows as well: discarded reference rows ride
+  on the section as read-only `competingEvidence` (never rendered to the
+  model), and the claim builder admits claims from them alongside the
+  winning row. When the org and reference prices for the same subject
+  differ, the claim state is `conflicting` (§4) — visible, not silently
+  resolved by sort order.
 - **No new PII surface.** Claim values are the same facts already rendered
   into the model input; the contract adds provenance metadata, not new data.
   Record ids (`*Id`), org/user ids, permission names, and request ids are
@@ -133,11 +171,14 @@ Design rules:
 ### 3.2 Where claims are built
 
 Claims are built in the kernel, **after** `assembleAthenaContext` returns
-and **before** `generateDraft` is called, from the admitted sections only:
+and **before** `generateDraft` is called, from the admitted sections only.
+`buildClaims` also receives the request's user-supplied facts (§3.1) and
+the sections' pre-dedup `competingEvidence` (§3.1) — both are inputs to
+claim construction, not rendered context:
 
 ```
 assembleAthenaContext → admitted sections (orgId-stamped, fail-closed)
-  → buildClaims(sections, orgId)      // NEW, pure + deterministic
+  → buildClaims(sections, orgId, userFacts, competingEvidence)  // NEW, pure + deterministic
   → renderGeminiContextBlock(context) // AIE-002, unchanged; claims ride as
                                       // per-row evidence tags, §3.3
   → generateDraft                     // model sees claims + their state tags
@@ -176,7 +217,7 @@ set, not asserted by the model and not stored as free text on the draft.
 | `verified` | The claim traces to admitted evidence that is documented, fresh, and uncontested. Athena may assert it plainly. | All evidence `provenanceStatus === "documented"`, freshness within policy (§4.2), no conflicting evidence admitted, and the source kind is `org-record` or `reviewed-registry` (or `derived` over verified inputs). |
 | `unverified` | Evidence exists but its provenance cannot establish it, or no evidence is attached yet. Athena may show it only labelled as unverified. | Any evidence has `provenanceStatus` `unverified-legacy` or `placeholder`, or `asOfDate` is unknown for a dated claim, or the claim has no evidence attached. This is the **default and the safe state** — anything unrecognized resolves here, never to `verified`. |
 | `stale` | The claim was verifiable, but its evidence has aged past policy or been superseded by a newer source version. | `fetchedAt` + TTL expired, or `sourceVersion`/`sourceHash` no longer matches the current source, or `asOfDate` is older than the per-kind freshness threshold (§4.2). A stale claim keeps its evidence attached so the contractor can see what changed. |
-| `conflicting` | Two admitted evidence records disagree on the same claim (same `kind` + `field`, different `value`). | E.g. org Costbook price vs KE reference price for the same material; two reviewed references disagreeing on a permit rule. Both evidence sets stay attached; neither value is asserted. |
+| `conflicting` | Two admitted evidence records disagree on the same claim (same `subjectId` + `kind` + `field`, different `value`). | E.g. org Costbook price vs KE reference price for the same material; two reviewed references disagreeing on a permit rule. Both evidence sets stay attached; neither value is asserted. |
 | `unknown` | No evidence could be admitted for the question. | Provider denied / omitted / degraded, query returned no rows, or the question needs data outside every admitted section. An `unknown` claim is not a claim at all — it is the instruction to say what is missing (the existing system-prompt behavior, now backend-enforced). |
 
 ### 4.1 Transitions
@@ -187,7 +228,8 @@ derivation order, evaluated top to bottom; the first matching rule wins:
 
 ```
 1. no evidence admitted                    → unknown
-2. conflicting evidence admitted          → conflicting
+2. conflicting evidence admitted for the same subject
+   (same subjectId + kind + field, different value) → conflicting
 3. any evidence provenance ≠ documented
    or asOfDate unknown (dated claim)       → unverified
 4. evidence aged past policy / superseded  → stale
@@ -215,8 +257,12 @@ the model:
 ### 4.2 Freshness policy (per-kind thresholds)
 
 Freshness reuses the existing `AthenaFreshnessEvidence` (`fetchedAt`,
-`ttlMs`, `expiresAt`, `sourceVersion`, `sourceHash`). The per-kind staleness
-thresholds — how old a price, a permit rule, or a job status may be before
+`ttlMs`, `expiresAt`, `sourceVersion`, `sourceHash`). `EvidenceSource`
+carries the section's `ttlMs` and `expiresAt` through (§3.1) so the
+response-time freshness re-check in Gate 2 / Slice 4 has the inputs it
+needs: a claim whose evidence expires between assembly and response is
+downgraded to `stale` at verification time, even though it was fresh when
+assembled. The per-kind staleness thresholds — how old a price, a permit rule, or a job status may be before
 its claim goes `stale` — are **not set by this design** (see §8, open
 decision D1). Until they are set, the contract uses only the mechanical
 rules: section TTL expiry and source-version/hash mismatch. A claim with no
@@ -225,6 +271,10 @@ included), which keeps the dateless KE corpus honestly `unverified`.
 
 ### 4.3 Cap rules (fail-closed)
 
+- A `user-supplied` claim can never be `verified` — it caps at
+  `unverified` with the reason "stated by the contractor, not independently
+  verified". It is still assertable labelled (Gate 2 must not refuse a
+  draft that repeats it), and it never upgrades another claim's state.
 - A `knowledge-reference` claim can never be `verified` — its
   `provenanceStatus` is `unverified-legacy` by construction (#1236) and its
   `orgId` is null. It caps at `unverified`.
@@ -257,9 +307,14 @@ supplies claim states.
 
 1. Scan the draft for assertable values (amounts `$x.xx`, measurements with
    units, dates, and status phrases drawn from the admitted claim values —
-   exact-match against claim `value`s, not free NLP).
+   exact-match against claim `value`s, not free NLP). Before checking
+   freshness, re-derive each matched claim's state from its evidence's
+   `ttlMs` / `expiresAt`: a claim whose evidence expired between assembly
+   and response is treated as `stale` here (Slice 4 test asserts this).
 2. Every asserted value must match an admitted claim with state `verified`
-   or `unverified`. A value with **no matching claim** is an invented value.
+   or `unverified` — including `user-supplied` claims, so a draft that
+   repeats a measurement or date the contractor stated in their message
+   is not refused as invented. A value with **no matching claim** is an invented value.
 3. On a violation, fail closed per severity:
    - **Invented amount / measurement / date** (a value with no claim):
      the draft is **refused** — the kernel returns the existing "say what is
@@ -332,7 +387,10 @@ Composition is a mapping, not a new fetch:
   "unverified-legacy"`, `asOfDate: undefined` → claims cap at `unverified`.
 - Org rows map to `EvidenceKind: "org-record"` with the org's `orgId`; they
   reach `verified` only when their provenance is `documented` and fresh.
-- Org rows sort first and name-dedupe (existing #1236 behavior) — when an
+- Org rows sort first and name-dedupe for *rendering* (existing #1236
+  behavior) — but the dedup is render-only. The reference rows dropped by
+  `mergeReferenceResults` are retained on the section as read-only
+  `competingEvidence` (§3.1) and reach `buildClaims`, so when an
   org row and a reference row name the same material with different prices,
   both claims are admitted and the claim state is `conflicting` until review
   resolves it. This is the intended behavior: the conflict must be visible,
@@ -416,7 +474,14 @@ provider, or spend behavior.
    `buildClaims` returns: a `verified`-capable claim for the documented
    org row, an `unverified` claim capped for the reference row, zero
    claims from the denied/foreign sections, and identical claim ids for
-   the same fact built twice. Run it: it fails (no `buildClaims` exists).
+   the same fact built twice. Plus the four Codex-review scenarios: two
+   different materials sharing `kind` + `field` produce two claims and
+   no conflict (subject identity separates them); the same material as
+   an org row and a pre-dedup competing reference row with different
+   prices produces a `conflicting` claim; a measurement the contractor
+   stated in their message produces a `user-supplied` claim capped at
+   `unverified` that Gate 2 accepts; and an `EvidenceSource` carries the
+   section's `ttlMs` / `expiresAt`. Run it: it fails (no `buildClaims` exists).
 2. Implement: `EvidenceSource` / `AthenaClaim` / `ClaimState` types in
    `app/modules/athena-kernel/types.ts` (additive); `buildClaims` as a
    pure function in a new `app/modules/athena-kernel/claims.ts`, over the
@@ -462,8 +527,9 @@ provider, or spend behavior.
 1. Failing tests first: extend the Slice 3 suite with the deterministic
    checks the audit named — per-claim source coverage (every asserted
    value has ≥1 evidence source), freshness re-check at response time
-   (a claim that went `stale` between assembly and response is
-   downgraded), and a `contextUsed` upgrade: `contextUsed` entries gain
+   (a claim whose evidence `expiresAt` falls between assembly and
+   response is downgraded — the expiry fields carried on
+   `EvidenceSource`, §3.1, are what make this check possible), and a `contextUsed` upgrade: `contextUsed` entries gain
    per-claim source counts (provider-section counts stay for
    compatibility; the new field is `claims: { claimId, state }[]` per
    entry). Run them: they fail.
