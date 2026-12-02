@@ -104,7 +104,7 @@ model to repeat a number only as shown with its tag and never upgrade an
 gates) a draft is verified before it returns, for the supported assertion forms only (amounts; measurements only when measurement claims are admitted; statuses from the closed lifecycle vocabulary only when status claims are admitted): invented or `conflicting`
 values refuse it, `unverified` / `stale` values asserted as certain
 downgrade it with the qualifier appended, and the verdict + per-claim
-ledger land on the generation record (see the design doc §5). Dates and named facts are NOT scanned in Slice 3 — an invented date or named fact does not necessarily refuse the draft; that is AIE-005's scope. The D1/D2 decisions the tags depend on
+ledger land on the generation record (see the design doc §5). Dates and named facts are NOT scanned in Slice 3 — an invented date or named fact does not necessarily refuse the draft; that remains AIE-005 follow-up scope. Since Slice 4 (AIE-005, 2026-12-02) each `contextUsed` entry carries the claims built from its section (`claims: { claimId, state }[]`, attached by the kernel after `buildClaims`; provider-section counts stay, and a section that yielded no claims omits the field), and the gate fails closed on source coverage: an asserted value whose matched claim carries zero evidence sources re-derives as `unknown` and the draft is refused. The D1/D2 decisions the tags depend on
 were made by the founder 2026-12-02: 90 days for supplier-influenced
 materials, 12 months for labor rates, a dated claim with no `asOfDate`
 caps at `unverified`; `unverified` claims are shown labelled "unverified

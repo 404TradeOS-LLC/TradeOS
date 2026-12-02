@@ -48,6 +48,14 @@ export interface AthenaContextUsedEntry {
   providerId: string;
   label: string;
   itemCount: number;
+  // AIE-005 Slice 4: the claims built from this provider's section —
+  // claim id + assembly state per claim. Optional: older responses and
+  // sections that yield no claims omit it. Claim ids are hashes; no raw
+  // text or internal source ids ride here.
+  claims?: Array<{
+    claimId: string;
+    state: "verified" | "unverified" | "stale" | "conflicting" | "unknown";
+  }>;
 }
 
 export interface AthenaKernelResult {

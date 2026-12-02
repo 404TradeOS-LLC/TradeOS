@@ -232,7 +232,11 @@ Athena may summarize or route on that input, but it may not:
 ## Chat context attribution
 
 `contextUsed` exposes registered provider IDs and labels plus the bounded
-item counts of admitted sections. The assembler derives the list after
+item counts of admitted sections. Since AIE-005 Slice 4 (2026-12-02) each
+entry also carries the claims built from its section (`claims:
+{ claimId, state }[]`); claim ids are deterministic hashes and states are
+enums, so the field adds no raw text, record ids, or internal source ids
+to the response. The assembler derives the list after
 provider permission, activation, validation, and budget checks. The response
 omits record content and identities, freshness details, and denial reasons.
 Attribution stays in the chat response and creates no persisted event or
@@ -259,7 +263,10 @@ returns — invented or `conflicting` values refuse the draft with a
 qualifier appended, and the verdict + per-claim ledger (claim ids,
 states, asserted values, evidence source ids, refusal code, `checkedAt`;
 no raw draft text) are recorded on the generation record's provenance.
-Dates and named facts are NOT scanned in Slice 3 — an invented date or named fact does not necessarily refuse the draft; that is AIE-005's scope.
+Since Slice 4 (AIE-005, 2026-12-02) the gate also fails closed on source
+coverage: an asserted value whose matched claim carries zero evidence
+sources re-derives as `unknown` and the draft is refused.
+Dates and named facts are NOT scanned in Slice 3 — an invented date or named fact does not necessarily refuse the draft; that remains AIE-005 follow-up scope.
 The `customer-estimate` destination refuses `unverified` and `stale`
 amounts outright (D2), so an unverified price can never reach a
 customer-facing estimate draft without review — but that destination is not wired into any send path yet: the kernel calls the verifier only for `contractor-chat`, so the D2 refusal is enforced only where the `customer-estimate` destination is passed. Wiring the customer destination into the estimate/proposal send path is a disclosed follow-up (the kernel has no customer-draft call site today; `applyReviewedDraft` is human-reviewed).

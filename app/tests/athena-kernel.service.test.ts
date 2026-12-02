@@ -581,8 +581,16 @@ describe("AthenaKernelService", () => {
 
       expect(result.success).toBe(true);
       expect(result.message).toEqual(expect.any(String));
+      // Slice 4 (AIE-005): each entry also carries the claims built from
+      // its section — claim id + assembly state — while the
+      // provider-section counts stay for compatibility.
       expect(result.contextUsed).toEqual([
-        { providerId: "tradeos.athena.context.knowledge-engine", label: "Knowledge Engine Context", itemCount: expect.any(Number) },
+        {
+          providerId: "tradeos.athena.context.knowledge-engine",
+          label: "Knowledge Engine Context",
+          itemCount: expect.any(Number),
+          claims: (result.claims ?? []).map((claim) => ({ claimId: claim.id, state: claim.state })),
+        },
       ]);
       // Claims are computed and attached, not yet rendered or enforced:
       // every KE reference row caps at unverified (unverified-legacy,

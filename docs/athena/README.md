@@ -123,7 +123,12 @@ enforcement: the kernel verifies every draft's supported assertions (amounts; me
 before it returns — invented or `conflicting` values refuse the draft,
 `unverified` / `stale` values asserted as certain downgrade it with the
 claim's qualifier appended — and records the verdict + per-claim ledger
-on the generation record. Dates and named facts are NOT scanned in Slice 3 — an invented date or named fact does not necessarily refuse the draft; that is AIE-005's scope. The workspace does not
+on the generation record. Since AIE-005 Slice 4 (2026-12-02) each
+`contextUsed` entry also carries the claims built from its section
+(`claims: { claimId, state }[]`; provider-section counts stay), and the
+gate fails closed on source coverage: an asserted value whose matched
+claim carries zero evidence sources re-derives as `unknown` and the draft
+is refused. Dates and named facts are NOT scanned in Slice 3 — an invented date or named fact does not necessarily refuse the draft; that remains AIE-005 follow-up scope. The workspace does not
 render claim states yet (AIE-029 evidence-aware UX); the field is present
 in `AthenaKernelResult` for later slices.
 

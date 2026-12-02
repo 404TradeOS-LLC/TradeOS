@@ -33,7 +33,7 @@ import { getAthenaFlags } from "./flags";
 import { assertTransition, getMaxRoundTrips, isTerminalState, nextRoundTripCount } from "./lifecycle";
 import { classifyAthenaCapability, evaluateAthenaPolicy } from "./policy";
 import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, resolveAthenaProvider, selectBudgetAdmittedSections } from "./provider";
-import { buildClaims, extractUserSuppliedFacts } from "./claims";
+import { attachClaimsToContextUsed, buildClaims, extractUserSuppliedFacts } from "./claims";
 import { getDailySpendStatus, parseDailySpendCapUsd } from "./spendCap";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
 import { verifyDraftClaims } from "./truthprotocol";
@@ -467,6 +467,13 @@ export class AthenaKernelService {
           orgId: actor.orgId,
           userFacts: extractUserSuppliedFacts(message, input.requestId),
         });
+        // AIE-005 Slice 4 — `contextUsed` upgrade (design §9): each entry
+        // carries the claims built from its section (`claims:
+        // { claimId, state }[]`); provider-section counts stay, and a
+        // section that yielded no claims keeps its existing shape. Both
+        // result paths below (tool-combined and draft) return this same
+        // `contextUsed`, so the attachment happens once, here.
+        contextUsed = attachClaimsToContextUsed(contextUsed, claims);
 
         throwIfAborted();
         await applyTransition("planning", "intent_classified", { intent: routerResult.intent, routingStrategy: routerDecision.strategyId, fallbackApplied: routerDecision.fallbackApplied });

@@ -110,6 +110,7 @@ jest.mock("../db/client", () => ({
 }));
 
 import { verifyDraftClaims, TRUTH_PROTOCOL_DECISION_TABLE } from "../modules/athena-kernel/truthprotocol";
+import { attachClaimsToContextUsed } from "../modules/athena-kernel/claims";
 import type { AthenaClaim, EvidenceSource } from "../modules/athena-kernel/types";
 import { AthenaKernelService } from "../modules/athena-kernel/service";
 import type { AthenaActorContext } from "../modules/athena-kernel/types";
@@ -745,6 +746,316 @@ describe("AIE-003 Slice 3 — verifyDraftClaims (Gate 2, exact-match-first)", ()
   });
 });
 
+describe("AIE-005 Slice 4 — claim-level verification", () => {
+  describe("freshness re-check at response time (controlled clock)", () => {
+    it("re-derives a verified claim as stale when its evidence expires exactly at response time", () => {
+      const expiring = amountClaim({
+        evidence: [evidence({ expiresAt: new Date(NOW.getTime() + 5 * 60 * 1000).toISOString() })],
+      });
+      // The boundary is inclusive: expiry at the response instant is expired.
+      const atExpiry = new Date(NOW.getTime() + 5 * 60 * 1000);
+      const result = verify("Copper Pipe is $8.25 per ft.", [expiring], { now: atExpiry });
+
+      expect(result.verdict).toBe("downgraded");
+      expect(result.text).toContain("stale");
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-copper-825", state: "verified", effectiveState: "stale" })
+      );
+    });
+
+    it("keeps a verified claim verified when its evidence is still fresh at response time", () => {
+      const expiring = amountClaim({
+        evidence: [evidence({ expiresAt: new Date(NOW.getTime() + 5 * 60 * 1000).toISOString() })],
+      });
+      const beforeExpiry = new Date(NOW.getTime() + 4 * 60 * 1000);
+      const result = verify("Copper Pipe is $8.25 per ft.", [expiring], { now: beforeExpiry });
+
+      expect(result.verdict).toBe("passed");
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-copper-825", state: "verified", effectiveState: "verified" })
+      );
+    });
+
+    it("keeps a derived total unverified when its unverified input's evidence expires by response time", () => {
+      const input = referenceClaim({
+        evidence: [
+          evidence({
+            kind: "knowledge-reference",
+            providerId: "tradeos.athena.context.knowledge-engine",
+            sourceId: "knowledge:b8feee9c-947e-44ba-821c-a4b796b6d49c",
+            provenanceStatus: "unverified-legacy",
+            orgId: null,
+            asOfDate: undefined,
+            expiresAt: new Date(NOW.getTime() + 5 * 60 * 1000).toISOString(),
+          }),
+        ],
+      });
+      const derived: AthenaClaim = {
+        id: "claim-estimate-total",
+        kind: "amount",
+        subjectId: "subject-estimate-total",
+        field: "totalPrice",
+        value: "Estimate total — $1.98",
+        evidence: [],
+        state: "unverified",
+        reason: "derived from unverified input",
+        derivedAt: NOW_ISO,
+        inputClaimIds: [input.id],
+      };
+      const later = new Date(NOW.getTime() + 10 * 60 * 1000);
+      const result = verify("Estimate total: $1.98", [input, derived], { now: later });
+
+      // Provenance wins over expiry for the derived claim too: it stays
+      // unverified, with the expiry surfaced in its reason.
+      expect(result.verdict).toBe("downgraded");
+      expect(result.text).toContain("evidence expired");
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-estimate-total", state: "unverified", effectiveState: "unverified" })
+      );
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-steel-stud-198", state: "unverified", effectiveState: "unverified" })
+      );
+    });
+
+    it("re-derives a derived total as conflicting when an input claim is conflicting", () => {
+      const input = amountClaim({
+        id: "claim-input-copper",
+        state: "conflicting",
+        reason: "evidence disagrees on this price",
+      });
+      const derived: AthenaClaim = {
+        id: "claim-estimate-total",
+        kind: "amount",
+        subjectId: "subject-estimate-total",
+        field: "totalPrice",
+        value: "Estimate total — $16.50",
+        evidence: [],
+        state: "conflicting",
+        reason: "derived from conflicting input",
+        derivedAt: NOW_ISO,
+        inputClaimIds: [input.id],
+      };
+      const result = verify("Estimate total: $16.50", [input, derived]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_conflict_refusal");
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-estimate-total", state: "conflicting", effectiveState: "conflicting" })
+      );
+    });
+
+    it("re-derives a derived total as unknown when an input claim has no evidence admitted", () => {
+      const input = amountClaim({
+        id: "claim-input-copper",
+        state: "unknown",
+        reason: "no evidence admitted",
+      });
+      // The derived claim was `verified` at assembly (its builder did not
+      // see the input go unknown); at response time it re-derives from
+      // the input's re-checked state under the §4.3 weakness order.
+      const derived: AthenaClaim = {
+        id: "claim-estimate-total",
+        kind: "amount",
+        subjectId: "subject-estimate-total",
+        field: "totalPrice",
+        value: "Estimate total — $16.50",
+        evidence: [],
+        state: "verified",
+        derivedAt: NOW_ISO,
+        inputClaimIds: [input.id],
+      };
+      const result = verify("Estimate total: $16.50", [input, derived]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_refusal");
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-estimate-total", state: "verified", effectiveState: "unknown" })
+      );
+    });
+
+    it("re-derives a derived total as unknown when an input claim id is missing from the admitted set", () => {
+      const derived: AthenaClaim = {
+        id: "claim-estimate-total",
+        kind: "amount",
+        subjectId: "subject-estimate-total",
+        field: "totalPrice",
+        value: "Estimate total — $16.50",
+        evidence: [],
+        state: "verified",
+        derivedAt: NOW_ISO,
+        inputClaimIds: ["claim-does-not-exist"],
+      };
+      const result = verify("Estimate total: $16.50", [derived]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_refusal");
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-estimate-total", state: "verified", effectiveState: "unknown" })
+      );
+    });
+
+    it("keeps a stale claim stale at response time — it is downgraded, not re-verified or refused", () => {
+      const stale = amountClaim({
+        state: "stale",
+        reason: "price older than 90 days",
+      });
+      const result = verify("Copper Pipe is $8.25 per ft.", [stale]);
+
+      expect(result.verdict).toBe("downgraded");
+      expect(result.text).toContain("stale — price older than 90 days");
+      expect(result.warnings).toContainEqual(
+        expect.objectContaining({ code: "truth_protocol_stale_claim" })
+      );
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-copper-825", state: "stale", effectiveState: "stale" })
+      );
+    });
+  });
+
+  describe("per-claim source coverage (fail closed)", () => {
+    it("refuses a draft asserting a verified claim that carries zero evidence sources", () => {
+      const sourceless = amountClaim({ evidence: [] });
+      const result = verify("Copper Pipe is $8.25 per ft.", [sourceless]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_refusal");
+      expect(result.text).not.toContain("Copper Pipe is $8.25 per ft.");
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-copper-825", state: "verified", effectiveState: "unknown" })
+      );
+      expect(result.ledger.refused).toContainEqual(
+        expect.objectContaining({
+          value: "Copper Pipe — $8.25 per ft",
+          reason: expect.stringContaining("no evidence source"),
+        })
+      );
+    });
+
+    it("refuses a derived total whose input claim carries zero evidence sources", () => {
+      const input = amountClaim({ id: "claim-input-copper", evidence: [] });
+      const derived: AthenaClaim = {
+        id: "claim-estimate-total",
+        kind: "amount",
+        subjectId: "subject-estimate-total",
+        field: "totalPrice",
+        value: "Estimate total — $16.50",
+        evidence: [],
+        state: "verified",
+        derivedAt: NOW_ISO,
+        inputClaimIds: [input.id],
+      };
+      const result = verify("Estimate total: $16.50", [input, derived]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_refusal");
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-estimate-total", state: "verified", effectiveState: "unknown" })
+      );
+    });
+
+    it("passes a derived total when every input claim carries at least one evidence source", () => {
+      const input = amountClaim({ id: "claim-input-copper" });
+      const derived: AthenaClaim = {
+        id: "claim-estimate-total",
+        kind: "amount",
+        subjectId: "subject-estimate-total",
+        field: "totalPrice",
+        value: "Estimate total — $16.50",
+        evidence: [],
+        state: "verified",
+        derivedAt: NOW_ISO,
+        inputClaimIds: [input.id],
+      };
+      const result = verify("Copper Pipe is $8.25 per ft.\nEstimate total: $16.50", [input, derived]);
+
+      expect(result.verdict).toBe("passed");
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-estimate-total", state: "verified", effectiveState: "verified" })
+      );
+    });
+
+    it("refuses a measurement assertion whose claim carries zero evidence sources", () => {
+      const sourceless = measurementClaim({ evidence: [] });
+      const result = verify("The room is 12 ft wide.", [sourceless]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_refusal");
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-measurement-12ft", state: "unverified", effectiveState: "unknown" })
+      );
+    });
+
+    it("refuses a status assertion whose claim carries zero evidence sources", () => {
+      const sourceless = statusClaim({ evidence: [] });
+      const result = verify("The job is completed.", [sourceless]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_refusal");
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-job-status", state: "verified", effectiveState: "unknown" })
+      );
+    });
+
+    it("does not refuse a draft with no assertions for a sourceless admitted claim — the ledger still records it as unknown", () => {
+      const sourceless = amountClaim({ evidence: [] });
+      const result = verify("Here is your draft.", [sourceless]);
+
+      expect(result.verdict).toBe("passed");
+      expect(result.ledger.admittedClaimStates).toContainEqual(
+        expect.objectContaining({ claimId: "claim-copper-825", state: "verified", effectiveState: "unknown" })
+      );
+    });
+  });
+
+  describe("contextUsed claim attachment (attachClaimsToContextUsed)", () => {
+    it("attaches each claim to the contextUsed entry of its evidence provider, keeping counts", () => {
+      const entries = attachClaimsToContextUsed(
+        [
+          { providerId: "tradeos.athena.context.costbook", label: "Costbook Context", itemCount: 1 },
+          { providerId: "tradeos.athena.context.knowledge-engine", label: "Knowledge Engine Context", itemCount: 1 },
+          { providerId: "tradeos.athena.context.weather", label: "Weather", itemCount: 2 },
+        ],
+        [amountClaim(), referenceClaim()]
+      );
+
+      expect(entries[0]).toEqual({
+        providerId: "tradeos.athena.context.costbook",
+        label: "Costbook Context",
+        itemCount: 1,
+        claims: [{ claimId: "claim-copper-825", state: "verified" }],
+      });
+      expect(entries[1].claims).toEqual([{ claimId: "claim-steel-stud-198", state: "unverified" }]);
+      // A section whose rows yield no claims keeps its existing shape —
+      // no empty `claims` field is added.
+      expect(entries[2]).toEqual({ providerId: "tradeos.athena.context.weather", label: "Weather", itemCount: 2 });
+      expect("claims" in entries[2]).toBe(false);
+    });
+
+    it("attaches a derived claim to its inputs' providers, and a user-supplied claim to no entry", () => {
+      const derived: AthenaClaim = {
+        id: "claim-estimate-total",
+        kind: "amount",
+        subjectId: "subject-estimate-total",
+        field: "totalPrice",
+        value: "Estimate total — $16.50",
+        evidence: [],
+        state: "verified",
+        derivedAt: NOW_ISO,
+        inputClaimIds: ["claim-copper-825"],
+      };
+      const entries = attachClaimsToContextUsed(
+        [{ providerId: "tradeos.athena.context.costbook", label: "Costbook Context", itemCount: 1 }],
+        [amountClaim(), derived, measurementClaim()]
+      );
+
+      expect(entries[0].claims).toEqual([
+        { claimId: "claim-copper-825", state: "verified" },
+        { claimId: "claim-estimate-total", state: "verified" },
+      ]);
+    });
+  });
+});
+
 describe("kernel wiring — Gate 2 runs after generateDraft, Gate 3 lands on the generation record", () => {
   const baseEnv = { ATHENA_PROVIDER_MODE: "fake" } as NodeJS.ProcessEnv;
 
@@ -872,5 +1183,80 @@ describe("kernel wiring — Gate 2 runs after generateDraft, Gate 3 lands on the
     expect((ledger.asserted as Array<Record<string, unknown>>)).toHaveLength(1);
     expect((ledger.asserted as Array<Record<string, unknown>>)[0].evidenceSourceIds).toContain("knowledge:b8feee9c-947e-44ba-821c-a4b796b6d49c");
     expect((ledger.asserted as Array<Record<string, unknown>>)[0].state).toBe("unverified");
+  });
+
+  it("lists the claim ids and states behind each asserted number on contextUsed, with counts kept", async () => {
+    const contextRegistry = createAthenaContextRegistry();
+    contextRegistry.register(createTestContextProvider({
+      id: "tradeos.athena.context.costbook",
+      name: "Costbook Context",
+      section: "costbook",
+      itemCount: 1,
+      data: { materials: [wiringOrgMaterial] },
+    }));
+    contextRegistry.register(createTestContextProvider({
+      id: "tradeos.athena.context.knowledge-engine",
+      name: "Knowledge Engine Context",
+      section: "knowledgeEngine",
+      itemCount: 1,
+      data: { results: [wiringReferenceResult] },
+    }));
+    const generateDraft = jest.fn(async () => ({
+      text: "3-5/8 Inch 20 Gauge Steel Stud Install is $1.98 per LF.",
+      provider: "fake",
+      model: "test",
+    }));
+    const result = await new AthenaKernelService().handleRequest({
+      request: { message: "What is the price of the steel stud install?", requestSource: "http" },
+      actor: actor(),
+      requestId: "req-truth-4",
+      env: { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true", ATHENA_ROUTER_PLANNER_ENABLED: "true" } as NodeJS.ProcessEnv,
+      provider: { generateDraft },
+      contextRegistry,
+    });
+
+    expect(result.success).toBe(true);
+    const costbook = result.contextUsed.find((entry) => entry.providerId === "tradeos.athena.context.costbook");
+    const knowledge = result.contextUsed.find((entry) => entry.providerId === "tradeos.athena.context.knowledge-engine");
+    // Provider-section counts stay for compatibility.
+    expect(costbook?.itemCount).toBe(1);
+    expect(knowledge?.itemCount).toBe(1);
+    const copper = (result.claims ?? []).find((claim) => claim.value === "Copper Pipe — $8.25 per ft");
+    const stud = (result.claims ?? []).find(
+      (claim) => claim.value === "3-5/8 Inch 20 Gauge Steel Stud Install — $1.98 per LF"
+    );
+    expect(copper).toBeDefined();
+    expect(stud).toBeDefined();
+    // Each entry carries the claims built from its section — claim id +
+    // assembly state. The copper state is compared against the claim set
+    // itself (not hardcoded) because its D1 staleness depends on the
+    // wall-clock date the suite runs on; the reference claim is
+    // unverified by construction, so its state is stable.
+    expect(costbook?.claims).toEqual([{ claimId: copper!.id, state: copper!.state }]);
+    expect(knowledge?.claims).toEqual([{ claimId: stud!.id, state: "unverified" }]);
+    // Claim ids are hashes and states are enums — no raw draft text,
+    // record ids, or internal source ids leak into `contextUsed`.
+    const contextUsedJson = JSON.stringify(result.contextUsed);
+    expect(contextUsedJson).not.toContain("material-copper-pipe");
+    expect(contextUsedJson).not.toContain("knowledge:b8feee9c-947e-44ba-821c-a4b796b6d49c");
+    expect(contextUsedJson).not.toContain("Steel Stud Install is $1.98 per LF.");
+  });
+
+  it("returns contextUsed without claim summaries when no context was assembled", async () => {
+    const generateDraft = jest.fn(async () => ({ text: "Here is your draft.", provider: "fake", model: "test" }));
+    const result = await new AthenaKernelService().handleRequest({
+      request: { message: "What is the price of copper pipe?", requestSource: "http" },
+      actor: actor(),
+      requestId: "req-truth-5",
+      env: { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+      provider: { generateDraft },
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.message).toBe("Here is your draft.");
+    // No assembly ran, so there is nothing to attach claims to — the
+    // response keeps the existing empty shapes.
+    expect(result.contextUsed).toEqual([]);
+    expect(result.claims).toEqual([]);
   });
 });

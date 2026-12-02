@@ -83,10 +83,31 @@ export interface AthenaVoiceConfirmationChallenge {
   prompt: string;
 }
 
+/**
+ * AIE-003 Slice 4 (AIE-005): one claim built from this provider's
+ * section — the claim id + the state it was built with. Claim ids are
+ * deterministic hashes and states are enums: no raw text, record ids,
+ * or internal source ids ride here.
+ */
+export interface AthenaContextUsedClaim {
+  claimId: string;
+  state: ClaimState;
+}
+
 export interface AthenaContextUsedEntry {
   providerId: string;
   label: string;
   itemCount: number;
+  /**
+   * AIE-003 Slice 4 (AIE-005): the claims built from this provider's
+   * section — claim id + assembly state per claim. Provider-section
+   * counts stay for compatibility; the field is optional so entries
+   * built before claims exist (assembler output, sections that yield
+   * no claims) keep their existing shape. States are assembly-time;
+   * the response-time effective states live in the Truth Protocol
+   * ledger (truthprotocol.ts), not in this summary.
+   */
+  claims?: AthenaContextUsedClaim[];
 }
 
 // AIE-003 Slice 1 — evidence contracts (design spike
