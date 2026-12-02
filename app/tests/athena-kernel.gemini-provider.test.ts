@@ -1,6 +1,8 @@
+import { ATHENA_PROVIDER_AGGREGATE_BUDGET } from "../modules/athena-context-engine/budget";
 import { AthenaKernelError } from "../modules/athena-kernel/errors";
-import { GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider } from "../modules/athena-kernel/provider";
-import type { AthenaAIContext, AthenaProviderSection } from "../modules/athena-kernel/types";
+import { buildClaims } from "../modules/athena-kernel/claims";
+import { GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, selectBudgetAdmittedSections } from "../modules/athena-kernel/provider";
+import type { AthenaAIContext, AthenaClaim, AthenaProviderSection } from "../modules/athena-kernel/types";
 
 // Deliberately fake key material: the adapter must never echo a key into an
 // error, log, or telemetry field, so every assertion below uses this value.
@@ -530,5 +532,268 @@ describe("GoogleGeminiAthenaProvider", () => {
       noKey.generateDraft({ message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000) }),
     ).rejects.toMatchObject({ code: "athena_provider_auth_failed", category: "provider", retryable: false });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  describe("AIE-003 Slice 2 — renderer claim tags (design §3.3, §9 Slice 2)", () => {
+    // Fixed "now" for claim construction so D1 staleness is deterministic:
+    // 2026-11-20 is 12 days old, fresh for a material price (90 days).
+    const NOW = new Date("2026-12-02T07:00:00.000Z");
+
+    function documentedOrgMaterial(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+      return {
+        materialId: "mat-copper-pipe",
+        name: "Copper Pipe",
+        unitOfMeasure: "ft",
+        unitCost: 8.25,
+        provenanceStatus: "documented",
+        lastPriceUpdate: "2026-11-20T00:00:00.000Z",
+        ...overrides,
+      };
+    }
+
+    function keReferenceRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+      return {
+        id: "ke-steel-stud",
+        type: "costItem",
+        name: "3-5/8 Inch 20 Gauge Steel Stud Install",
+        category: "Framing",
+        trade: "Carpentry",
+        unitOfMeasure: "LF",
+        description: "Standard interior partition stud",
+        confidence: 0.9,
+        matchedKeywords: ["steel", "stud"],
+        rationale: "keyword match",
+        metadata: {
+          source: "knowledge-engine",
+          laborCost: 1.05,
+          materialCost: 0.88,
+          equipmentCost: 0.05,
+          totalUnitCost: 1.98,
+          provenanceStatus: "unverified-legacy",
+        },
+        provenanceStatus: "unverified-legacy",
+        ...overrides,
+      };
+    }
+
+    /** Mirrors the kernel path: one budget decision, then claims, then the model call. */
+    async function draftWithClaims(context: AthenaAIContext, message: string): Promise<{ userText: string; systemPrompt: string; claims: AthenaClaim[] }> {
+      const { admitted } = selectBudgetAdmittedSections(context);
+      const claims = buildClaims({
+        sections: Object.fromEntries(admitted.map((entry) => [entry.key, entry.section])),
+        orgId: "org-123",
+        now: NOW,
+      });
+      let capturedBody = "";
+      global.fetch = jest.fn(async (_url: string, init: RequestInit) => {
+        capturedBody = String(init.body);
+        return geminiOkResponse(successPayload());
+      }) as unknown as typeof fetch;
+      await provider().generateDraft({
+        message,
+        context,
+        claims,
+        signal: new AbortController().signal,
+        deadline: new Date(Date.now() + 5_000),
+      });
+      const body = JSON.parse(capturedBody) as {
+        system_instruction: { parts: Array<{ text: string }> };
+        contents: Array<{ parts: Array<{ text: string }> }>;
+      };
+      const userText = body.contents.flatMap((content) => content.parts.map((part) => part.text)).join("\n");
+      return { userText, systemPrompt: body.system_instruction.parts[0].text, claims };
+    }
+
+    it("tags an admitted KE reference row unverified with the D2(a) label and a documented org row verified", async () => {
+      const context = makeContext({
+        knowledgeEngine: makeSection({
+          sensitivity: "public",
+          source: { providerId: "tradeos.athena.context.knowledge-engine", providerVersion: "1.0.0" },
+          data: { results: [keReferenceRow()] },
+        }),
+        costbook: makeSection({
+          source: { providerId: "tradeos.athena.context.costbook", providerVersion: "1.0.0" },
+          data: { materials: [documentedOrgMaterial()] },
+        }),
+      });
+
+      const { userText, systemPrompt } = await draftWithClaims(context, "What does the steel stud install cost?");
+
+      // The KE price is now rendered (Slice 2 owns the renderer change) with
+      // the D2(a) label: shown, labelled, never as a verified fact.
+      expect(userText).toContain("3-5/8 Inch 20 Gauge Steel Stud Install");
+      expect(userText).toContain("$1.98 per LF");
+      expect(userText).toContain("[claim: unverified — reference data, confirm before quoting]");
+      expect(userText).toContain("Copper Pipe — $8.25 per ft [claim: verified]");
+      // One additive system-prompt sentence (§3.3): the prompt stays a
+      // backstop; enforcement is backend-side (Slice 3). The rule is
+      // scoped to tagged values — untagged figures such as estimate
+      // totals stay repeatable as supplied context.
+      expect(systemPrompt).toContain("Repeat a tagged number, date, or status only as shown with its claim tag");
+      expect(systemPrompt).toContain("never upgrade an 'unverified' or 'stale' claim to a certain statement");
+    });
+
+    it("a section withheld by budget renders no rows and no claim tags (one budget decision, §3.1)", async () => {
+      const context = makeContext({
+        costbook: makeSection({
+          source: { providerId: "tradeos.athena.context.costbook", providerVersion: "1.0.0" },
+          data: { materials: [{ materialId: "mat-huge", name: "X".repeat(100_000), unitOfMeasure: "ft", unitCost: 1 }] },
+        }),
+        knowledgeEngine: makeSection({
+          sensitivity: "public",
+          source: { providerId: "tradeos.athena.context.knowledge-engine", providerVersion: "1.0.0" },
+          data: { results: [keReferenceRow()] },
+        }),
+      });
+
+      const { userText, claims } = await draftWithClaims(context, "What does the steel stud install cost?");
+
+      // The oversized costbook section is withheld: no claims from it, no
+      // rows rendered, no tags for it. The small knowledge section renders
+      // with its tag.
+      expect(claims.every((claim) => !claim.value.includes("X".repeat(100)))).toBe(true);
+      expect(userText).not.toContain("X".repeat(100));
+      expect(userText).not.toContain("$1.00");
+      expect(userText).toContain("[claim: unverified — reference data, confirm before quoting]");
+      expect(userText.match(/\[claim:/g)).toHaveLength(1);
+    });
+
+    it("a documented material price older than 90 days renders stale with the D1 reason", async () => {
+      const context = makeContext({
+        costbook: makeSection({
+          source: { providerId: "tradeos.athena.context.costbook", providerVersion: "1.0.0" },
+          data: { materials: [documentedOrgMaterial({ lastPriceUpdate: "2026-08-20T00:00:00.000Z" })] },
+        }),
+      });
+
+      const { userText } = await draftWithClaims(context, "What does copper pipe cost?");
+
+      expect(userText).toContain("Copper Pipe — $8.25 per ft [claim: stale — price older than 90 days]");
+    });
+
+    it("a documented org row that conflicts with a reference price renders conflicting, never asserted", async () => {
+      const context = makeContext({
+        costbook: makeSection({
+          source: { providerId: "tradeos.athena.context.costbook", providerVersion: "1.0.0" },
+          data: {
+            materials: [documentedOrgMaterial({ materialId: "mat-steel-stud", name: "3-5/8 Inch 20 Gauge Steel Stud Install", unitOfMeasure: "LF", unitCost: 2.5 })],
+            competingEvidence: [
+              {
+                materialId: "knowledge:ke-steel-stud",
+                name: "3-5/8 Inch 20 Gauge Steel Stud Install",
+                unitOfMeasure: "LF",
+                referenceUnitCost: 1.98,
+                source: "knowledge-reference",
+                orgId: null,
+                provenanceStatus: "unverified-legacy",
+              },
+            ],
+          },
+        }),
+      });
+
+      const { userText, claims } = await draftWithClaims(context, "What does the steel stud install cost?");
+
+      expect(claims).toHaveLength(2);
+      expect(claims.every((claim) => claim.state === "conflicting")).toBe(true);
+      // The rendered org row carries the conflict tag; the competing
+      // reference row is never rendered to the model.
+      expect(userText).toContain("3-5/8 Inch 20 Gauge Steel Stud Install — $2.50 per LF [claim: conflicting — evidence disagrees on this price]");
+      expect(userText).not.toContain("$1.98");
+    });
+
+    it("a zero-cost KE row renders no price and no tag, matching the builder", async () => {
+      const context = makeContext({
+        knowledgeEngine: makeSection({
+          sensitivity: "public",
+          source: { providerId: "tradeos.athena.context.knowledge-engine", providerVersion: "1.0.0" },
+          data: {
+            results: [
+              keReferenceRow({
+                metadata: {
+                  source: "knowledge-engine",
+                  laborCost: 0,
+                  materialCost: 0,
+                  equipmentCost: 0,
+                  totalUnitCost: 0,
+                  provenanceStatus: "unverified-legacy",
+                },
+              }),
+            ],
+          },
+        }),
+      });
+
+      const { userText, claims } = await draftWithClaims(context, "What does the steel stud install cost?");
+
+      // The builder creates no amount claim for a non-positive total, so
+      // the renderer must not show an untagged $0.00 either.
+      expect(claims).toHaveLength(0);
+      expect(userText).toContain("3-5/8 Inch 20 Gauge Steel Stud Install");
+      expect(userText).not.toContain("$0.00");
+      expect(userText).not.toContain("[claim:");
+    });
+
+    it("a priced KE row without a unit still renders its price with its tag", async () => {
+      const context = makeContext({
+        knowledgeEngine: makeSection({
+          sensitivity: "public",
+          source: { providerId: "tradeos.athena.context.knowledge-engine", providerVersion: "1.0.0" },
+          data: { results: [keReferenceRow({ unitOfMeasure: undefined })] },
+        }),
+      });
+
+      const { userText } = await draftWithClaims(context, "What does the steel stud install cost?");
+
+      expect(userText).toContain("3-5/8 Inch 20 Gauge Steel Stud Install");
+      expect(userText).toContain("$1.98");
+      expect(userText).toContain("[claim: unverified — reference data, confirm before quoting]");
+      expect(userText).not.toContain("per LF");
+    });
+
+    it("admission does not depend on tag bytes: a section near the aggregate budget is admitted identically with and without claims", async () => {
+      // Size the KE description so the untagged section lands 30 bytes
+      // under the aggregate budget and the tagged rendering lands over
+      // it: without the untagged-measurement rule the provider's second
+      // admission pass would withhold the section the kernel built claims
+      // for (and keep claims the model never received). Sizes are
+      // measured from a probe, not hand-computed.
+      const maxBytes = ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes;
+      const keSection = (descriptionLength: number) =>
+        makeSection({
+          sensitivity: "public",
+          source: { providerId: "tradeos.athena.context.knowledge-engine", providerVersion: "1.0.0" },
+          data: { results: [keReferenceRow({ description: "x".repeat(descriptionLength) })] },
+        });
+      const costbookSection = makeSection({
+        source: { providerId: "tradeos.athena.context.costbook", providerVersion: "1.0.0" },
+        data: { materials: [documentedOrgMaterial()] },
+      });
+      const probe = makeContext({ costbook: costbookSection, knowledgeEngine: keSection(1000) });
+      const probeAdmitted = selectBudgetAdmittedSections(probe).admitted;
+      const costbookBytes = Buffer.byteLength(probeAdmitted.find((entry) => entry.key === "costbook")?.rendered ?? "", "utf8");
+      const keBytes = Buffer.byteLength(probeAdmitted.find((entry) => entry.key === "knowledgeEngine")?.rendered ?? "", "utf8");
+      const targetKeBytes = maxBytes - costbookBytes - 30;
+      const descriptionLength = 1000 + (targetKeBytes - keBytes);
+      expect(descriptionLength).toBeGreaterThan(1000);
+
+      const context = makeContext({ costbook: costbookSection, knowledgeEngine: keSection(descriptionLength) });
+      const withoutClaims = selectBudgetAdmittedSections(context);
+      expect(withoutClaims.admitted.map((entry) => entry.key)).toEqual(["costbook", "knowledgeEngine"]);
+      const claims = buildClaims({
+        sections: Object.fromEntries(withoutClaims.admitted.map((entry) => [entry.key, entry.section])),
+        orgId: "org-123",
+        now: NOW,
+      });
+      const withClaims = selectBudgetAdmittedSections(context, claims);
+      expect(withClaims.admitted.map((entry) => entry.key)).toEqual(withoutClaims.admitted.map((entry) => entry.key));
+      expect(withClaims.withheld).toBe(withoutClaims.withheld);
+
+      const { userText } = await draftWithClaims(context, "What does the steel stud install cost?");
+      expect(userText).toContain("3-5/8 Inch 20 Gauge Steel Stud Install");
+      expect(userText).toContain("$1.98 per LF");
+      expect(userText).toContain("[claim: unverified — reference data, confirm before quoting]");
+      expect(userText).toContain("Copper Pipe — $8.25 per ft [claim: verified]");
+    });
   });
 });

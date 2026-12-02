@@ -135,6 +135,11 @@ export interface AthenaClaim {
   value: string;               // canonical rendering the model may repeat
   evidence: EvidenceSource[];  // one or more; see claims.ts for conflicts
   state: ClaimState;           // derived, see claims.ts
+  reason?: string;             // AIE-003 Slice 2: the one-phrase reason for
+                               // the state, decided at build time by
+                               // deriveClaimState — the renderer tag carries
+                               // it verbatim and never invents wording.
+                               // Absent on `verified` claims.
   derivedAt: string;           // ISO; when the state was computed
   inputClaimIds?: string[];    // for a derived claim: the input claim ids it
                                // was computed from — Slice 4 re-derives the

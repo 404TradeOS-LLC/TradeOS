@@ -17,10 +17,13 @@
 // are not priced facts in the renderer allowlist, and no §9 test requires
 // them. Derived claims (AIE-018) do not exist yet either.
 //
-// Founder decisions D1/D2 are NOT decided here. Until D1 sets per-kind
-// staleness thresholds, the contract uses only the mechanical rules:
-// section TTL expiry. A claim with no `asOfDate` can never be `verified`
-// for a dated kind (amount prices included).
+// Founder decisions D1/D2 — DECIDED by Billy 2026-12-02 (recorded in the
+// PR body and in docs/athena/roadmap/aie-003-evidence-contracts-design.md
+// §8). D1: 90 days for supplier-influenced materials, 12 months for labor
+// rates; any dated claim with no `asOfDate` caps at `unverified`. D2(a):
+// `unverified` claims are shown, labelled "unverified — reference data,
+// confirm before quoting"; they must never appear in an estimate draft
+// that could be sent to a customer without review (enforced in Slice 3).
 import { createHash } from "node:crypto";
 import { normalizeCostDataProvenanceStatus } from "../costbook/provenance";
 import type { CostDataProvenanceStatus } from "../costbook/provenance";
@@ -165,37 +168,115 @@ function amountValue(name: string, price: number, unit: string | undefined): str
 /** Dated kinds need an `asOfDate` to reach `verified` (§4.2). */
 const DATED_KINDS: ReadonlySet<ClaimKind> = new Set(["amount", "measurement", "date"]);
 
+// D1 — price-staleness thresholds (founder decision 2026-12-02): 90 days
+// for supplier-influenced materials, 12 months for labor rates. Twelve
+// months is approximated as 365 days so the threshold is a single
+// deterministic day count, not a calendar computation.
+export const MATERIAL_PRICE_STALENESS_DAYS = 90;
+export const LABOR_RATE_STALENESS_DAYS = 365;
+
+// D2(a) — the label an `unverified` knowledge-reference claim is shown
+// with (founder decision 2026-12-02). The wording is the founder's, not
+// the design's §3.3 example ("no recorded source/date"): the label tells
+// the contractor what to do with the number.
+export const UNVERIFIED_REFERENCE_LABEL = "reference data, confirm before quoting";
+
+/** Which D1 threshold applies to an amount claim. */
+export type PriceKind = "material" | "labor";
+
+/**
+ * Classifies a priced row as a material price or a labor rate from its
+ * unit, after the existing unit normalization. Labor is billed per hour
+ * or per day; anything else is a supplier-influenced material price. The
+ * Costbook provider returns materials only today, so live rows are
+ * materials — a labor row reaches this code from a time-unit row (a future
+ * labor-rate provider, or an hourly-billed item). When labor rates gain
+ * their own provider rows (AIE-006/AIE-015), classify on an explicit
+ * record-kind field instead of the unit.
+ */
+export function priceKindForUnit(unit: string | undefined): PriceKind {
+  const normalized = normalizeUnit(unit);
+  return normalized === "hr" || normalized === "day" ? "labor" : "material";
+}
+
+function stalenessThresholdDays(priceKind: PriceKind): number {
+  return priceKind === "labor" ? LABOR_RATE_STALENESS_DAYS : MATERIAL_PRICE_STALENESS_DAYS;
+}
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function formatExpiryDate(iso: string): string {
+  return iso.slice(0, 10);
+}
+
 /**
  * Claim-state derivation (§4.1), evaluated top to bottom; the first
  * matching rule wins. Conflict is handled by the conflict pass in
  * `buildClaims`, not here. `unknown` is never emitted: a claim with no
  * evidence admitted does not exist — the empty claim set is the signal to
  * say what is missing.
+ *
+ * The returned `reason` is the one-phrase reason the renderer tag carries
+ * (§3.3). It is computed here, where the state is decided, so the renderer
+ * never re-derives it. `verified` claims carry no reason.
  */
-function deriveClaimState(kind: ClaimKind, evidence: EvidenceSource[], now: Date): ClaimState {
+function deriveClaimState(
+  kind: ClaimKind,
+  evidence: EvidenceSource[],
+  now: Date,
+  priceKind: PriceKind = "material"
+): { state: ClaimState; reason?: string } {
   // §4.3 caps (fail-closed). A user-supplied claim can never be verified —
   // it caps at unverified even if a caller passed documented provenance
   // with it. A knowledge-reference claim is unverified-legacy by
   // construction, so the provenance rule below catches it; the explicit
   // cap keeps that true if the construction ever changes.
-  if (evidence.some((source) => source.kind === "user-supplied")) return "unverified";
-  if (evidence.some((source) => source.kind === "knowledge-reference")) return "unverified";
+  if (evidence.some((source) => source.kind === "user-supplied")) {
+    return { state: "unverified", reason: "stated by the contractor, not independently verified" };
+  }
+  if (evidence.some((source) => source.kind === "knowledge-reference")) {
+    return { state: "unverified", reason: UNVERIFIED_REFERENCE_LABEL };
+  }
   // Rule 3: any evidence provenance ≠ documented → unverified. A
   // placeholder is unverified with the reason "source states this is a
   // stand-in" — the state is the same; the reason rides on the evidence.
   // A missing field never reads as documented: the builder normalizes
   // unknown/missing provenance to "unverified-legacy" at read time.
-  if (evidence.some((source) => source.provenanceStatus !== "documented")) return "unverified";
+  if (evidence.some((source) => source.provenanceStatus === "placeholder")) {
+    return { state: "unverified", reason: "source states this is a stand-in" };
+  }
+  if (evidence.some((source) => source.provenanceStatus !== "documented")) {
+    return { state: "unverified", reason: "no recorded source/date" };
+  }
   // Rule 3 (continued): a dated claim with no asOfDate caps at unverified.
-  if (DATED_KINDS.has(kind) && evidence.some((source) => !source.asOfDate)) return "unverified";
-  // Rule 4: mechanical staleness only until founder decision D1 sets
-  // per-kind thresholds. Provenance wins over expiry (§4.1): an
-  // undocumented claim never reaches this line, so it can never go stale.
-  if (evidence.some((source) => source.expiresAt !== undefined && Date.parse(source.expiresAt) <= now.getTime())) {
-    return "stale";
+  if (DATED_KINDS.has(kind) && evidence.some((source) => !source.asOfDate)) {
+    return { state: "unverified", reason: "no recorded source/date" };
+  }
+  // Rule 4: D1 per-kind staleness (founder decision 2026-12-02) — an
+  // amount claim whose datum is older than its price-kind threshold goes
+  // stale. Provenance wins over expiry (§4.1): an undocumented claim
+  // never reaches this line, so it can never go stale.
+  if (kind === "amount") {
+    const thresholdMs = stalenessThresholdDays(priceKind) * MS_PER_DAY;
+    const oldestAsOf = evidence
+      .map((source) => (source.asOfDate ? Date.parse(source.asOfDate) : Number.NaN))
+      .filter((parsed) => Number.isFinite(parsed));
+    if (oldestAsOf.length > 0 && Math.max(...oldestAsOf) < now.getTime() - thresholdMs) {
+      return {
+        state: "stale",
+        reason: priceKind === "labor" ? "rate older than 12 months" : "price older than 90 days",
+      };
+    }
+  }
+  // Rule 4 (continued): mechanical staleness — section TTL expiry.
+  const expired = evidence.find(
+    (source) => source.expiresAt !== undefined && Date.parse(source.expiresAt) <= now.getTime()
+  );
+  if (expired?.expiresAt !== undefined) {
+    return { state: "stale", reason: `evidence expired ${formatExpiryDate(expired.expiresAt)}` };
   }
   // Rule 5: all evidence documented + fresh + uncontested → verified.
-  return "verified";
+  return { state: "verified" };
 }
 
 interface PricedRow {
@@ -205,6 +286,8 @@ interface PricedRow {
   sourceId: string;
   provenanceStatus: CostDataProvenanceStatus;
   asOfDate: string | undefined;
+  /** D1: which staleness threshold applies to this row's price. */
+  priceKind: PriceKind;
 }
 
 /**
@@ -270,6 +353,7 @@ function readCostbookRow(entry: unknown, orgId: string): { row: PricedRow; tenan
       sourceId,
       provenanceStatus: normalizeCostDataProvenanceStatus(entry.provenanceStatus),
       asOfDate: asText(entry.lastPriceUpdate),
+      priceKind: priceKindForUnit(asText(entry.unitOfMeasure)),
     },
     tenant,
   };
@@ -300,6 +384,9 @@ function readKnowledgeRow(entry: unknown, orgId: string): { row: PricedRow; tena
       // exists: `metadata.sourceDate` is present only when the raw record
       // carries one, so this is undefined for the corpus today.
       asOfDate: metadata ? asText(metadata.sourceDate) : undefined,
+      // A KE row is a blended material+labor+equipment total, but it caps
+      // at `unverified` before rule 4, so its D1 threshold never applies.
+      priceKind: priceKindForUnit(asText(entry.unitOfMeasure)),
     },
     tenant,
   };
@@ -312,9 +399,10 @@ function toClaim(
   subjectId: string,
   sourceId: string,
   evidence: EvidenceSource[],
-  now: Date
+  now: Date,
+  priceKind: PriceKind = "material"
 ): AthenaClaim {
-  const state = deriveClaimState(kind, evidence, now);
+  const { state, reason } = deriveClaimState(kind, evidence, now, priceKind);
   return {
     id: claimIdFor(kind, subjectId, sourceId, field, value),
     kind,
@@ -323,8 +411,20 @@ function toClaim(
     value,
     evidence,
     state,
+    reason,
     derivedAt: now.toISOString(),
   };
+}
+
+/**
+ * Renders a claim as the inline tag the renderer appends to its row
+ * (§3.3): `[claim: verified]` for a verified claim, `[claim: <state> —
+ * <reason>]` otherwise. The reason is the one decided at build time by
+ * `deriveClaimState`; the renderer never invents wording. A claim with no
+ * reason renders without one — that is the `verified` case only.
+ */
+export function formatClaimTag(claim: AthenaClaim): string {
+  return claim.reason ? `[claim: ${claim.state} — ${claim.reason}]` : `[claim: ${claim.state}]`;
 }
 
 function evidenceForRow(
@@ -363,7 +463,7 @@ function buildClaimsFromSection(
       const subjectId = subjectIdForMaterial(row.name, row.unit);
       const value = amountValue(row.name, row.price, row.unit);
       out.push(
-        toClaim("amount", "unitCost", value, subjectId, row.sourceId, [evidenceForRow(section, orgId, tenant, row)], now)
+        toClaim("amount", "unitCost", value, subjectId, row.sourceId, [evidenceForRow(section, orgId, tenant, row)], now, row.priceKind)
       );
     }
     return;
@@ -378,7 +478,7 @@ function buildClaimsFromSection(
       const subjectId = subjectIdForMaterial(row.name, row.unit);
       const value = amountValue(row.name, row.price, row.unit);
       out.push(
-        toClaim("amount", "unitCost", value, subjectId, row.sourceId, [evidenceForRow(section, orgId, tenant, row)], now)
+        toClaim("amount", "unitCost", value, subjectId, row.sourceId, [evidenceForRow(section, orgId, tenant, row)], now, row.priceKind)
       );
     }
     return;
@@ -424,7 +524,7 @@ function buildClaimsFromCompetingEvidence(
     const group = groups.get(groupKey);
     if (!group || group.length === 0) continue;
     if (group.some((claim) => claim.value === value)) continue;
-    const claim = toClaim("amount", "unitCost", value, subjectId, row.sourceId, [evidenceForRow(section, orgId, tenant, row)], now);
+    const claim = toClaim("amount", "unitCost", value, subjectId, row.sourceId, [evidenceForRow(section, orgId, tenant, row)], now, row.priceKind);
     claims.push(claim);
     group.push(claim);
   }
@@ -446,7 +546,10 @@ function applyConflicts(claims: AthenaClaim[]): void {
   }
   for (const group of groups.values()) {
     if (new Set(group.map((claim) => claim.value)).size <= 1) continue;
-    for (const claim of group) claim.state = "conflicting";
+    for (const claim of group) {
+      claim.state = "conflicting";
+      claim.reason = "evidence disagrees on this price";
+    }
   }
 }
 

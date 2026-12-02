@@ -161,6 +161,13 @@ Design rules:
   and the renderer. A budget-withheld section never reaches either, so
   Gate 2 can never accept a value the model never received. Slice 2
   asserts a withheld section yields no claims in the attached claim set.
+  Admission measures the **untagged** rendering (Slice 2, CodeRabbit
+  review on #1254): the kernel builds claims from one admission pass and
+  the provider renders from a second, and tags add bytes — measuring the
+  tagged rendering would let the second pass withhold a section the first
+  pass admitted (keeping claims the model never received) or admit a
+  later section with no claims. The rendered block may exceed the
+  measured budget by the tags' bytes (one short tag per priced row).
 - **Competing evidence survives name-dedup.** `mergeReferenceResults`
   drops a reference row whose normalized name already exists among the org
   rows — that is correct for *rendering* (one row per material in the
@@ -223,8 +230,12 @@ claim-state tag, e.g.
 
 The tag is the state (§4) plus a one-phrase reason. The system prompt gains
 one additive sentence (no other prompt change in this design): *"Repeat a
-number, date, or status only as shown with its claim tag; never upgrade an
-'unverified' or 'stale' claim to a certain statement."* The prompt stays a
+tagged number, date, or status only as shown with its claim tag; never upgrade an
+'unverified' or 'stale' claim to a certain statement."* The rule is scoped
+to tagged values — estimate totals and other untagged figures render
+without a claim tag and stay repeatable as supplied context (narrowed from
+"a number, date, or status" during Slice 2 review on #1254, because the
+unscoped wording could make the model omit valid untagged figures). The prompt stays a
 backstop; enforcement is backend-side (§5), never prompt-only.
 
 ## 4. Claim states
@@ -297,9 +308,10 @@ needs: a claim that was `verified` at assembly and whose evidence expires
 between assembly and response is downgraded to `stale` at verification
 time, even though it was fresh when assembled; an `unverified` claim stays
 `unverified` with the expiry surfaced in its reason (§4.1). The per-kind staleness thresholds — how old a price, a permit rule, or a job status may be before
-its claim goes `stale` — are **not set by this design** (see §8, open
-decision D1). Until they are set, the contract uses only the mechanical
-rules: section TTL expiry and source-version/hash mismatch. A claim with no
+its claim goes `stale` — are set by founder decision D1 (see §8, decided
+2026-12-02): 90 days for supplier-influenced materials, 12 months for
+labor rates. The contract applies those thresholds on top of the
+mechanical rules: section TTL expiry and source-version/hash mismatch. A claim with no
 `asOfDate` can never be `verified` for a dated kind (`amount` prices
 included), which keeps the dateless KE corpus honestly `unverified`.
 
@@ -498,11 +510,13 @@ the contract is designed to compose with the gap rather than stall on it:
   The AIE-009 scope-parse dedup should still land, but the contract does
   not depend on it.
 
-## 8. Open decisions (founder-only)
+## 8. Decisions (founder-only — D1/D2 decided 2026-12-02)
 
 These are product decisions only Billy can settle. They are recorded here,
 not invented. Forge's recommendation is stated for each; the implementation
-lanes must not pick them unilaterally.
+lanes must not pick them unilaterally. D1 and D2 were **decided by Billy
+2026-12-02** (his tap on the options presented that morning); Slice 2
+implements them verbatim.
 
 - **D1 — Price-staleness threshold.** How old must a price be before its
   claim goes `stale` (e.g. 90 days? 12 months? per trade?) — and does a
@@ -510,7 +524,9 @@ lanes must not pick them unilaterally.
   `unverified`? *Forge's recommendation:* 90 days for supplier-influenced
   materials, 12 months for labor rates, and any dated claim with no
   `asOfDate` caps at `unverified` — a date you cannot show is a date you
-  cannot trust.
+  cannot trust. **Decided 2026-12-02: 90 days for supplier-influenced
+  materials, 12 months for labor rates; any dated claim with no
+  `asOfDate` caps at `unverified`.**
 - **D2 — May `unverified` claims be shown at all?** Option (a): show them
   labelled "unverified — reference data, confirm before quoting" (keeps
   Athena useful on fresh orgs with empty catalogs). Option (b): withhold
@@ -519,7 +535,10 @@ lanes must not pick them unilaterally.
   the #1236 fallback exists precisely because empty catalogs made Athena
   useless, and a labelled number the contractor can check beats silence;
   but `unverified` amounts must never appear in an estimate draft that
-  could be sent to a customer without review.
+  could be sent to a customer without review. **Decided 2026-12-02:
+  option (a) — show them labelled "unverified — reference data, confirm
+  before quoting"; `unverified` amounts must never appear in an estimate
+  draft that could be sent to a customer without review.**
 
 ## 9. Failing-test-first implementation plan
 
@@ -661,14 +680,14 @@ public API change. Use these checks when reviewing the implementation slices.
   does not establish that two prices are comparable. Keep the dateless
   reference price from becoming verified pending AIE-006/AIE-015.
 - **Slice 2 and Gate 2 release — Product policy (§4, §5.2, §8).**
-  Resolve D1 (including the treatment of documented prices with no date)
-  and D2 before exposing claim states or shipping draft behavior that
-  depends on those decisions. Gate 2 currently permits labelled unverified
-  values and describes warning-only handling for stale values, even though
-  its allowlist excludes stale values. Agree on a state-by-destination
-  decision table and test contractor drafts and customer-facing estimates
-  separately; verify that copying a draft into an estimate cannot drop
-  the required qualification or review.
+  D1 and D2 are decided (2026-12-02; see §8) and Slice 2 implements them.
+  Before shipping draft behavior that depends on those decisions, agree
+  on a state-by-destination decision table and test contractor drafts and
+  customer-facing estimates separately; verify that copying a draft into
+  an estimate cannot drop the required qualification or review. Gate 2
+  currently permits labelled unverified values and describes
+  warning-only handling for stale values, even though its allowlist
+  excludes stale values.
 - **Slice 3 — Assertion coverage (§5.2).** Define the supported assertion
   forms and how Gate 2 handles ambiguous or unsupported forms. A subject
   and value appearing on the same line do not establish which field the
@@ -701,7 +720,7 @@ public API change. Use these checks when reviewing the implementation slices.
 - [ ] Slice 1–4 plans are executable by a lane without re-deriving the
   contract (types, states, transitions, gate behavior, and test files are
   all named here).
-- [ ] D1/D2 are answered by Billy before Slice 2 renders claim tags to
+- [x] D1/D2 are answered by Billy (decided 2026-12-02) before Slice 2 renders claim tags to
   contractors (Slice 1 can land without them — it only computes and
   attaches).
 - [ ] No slice in §9 changes model, provider, spend cap, or any user-visible

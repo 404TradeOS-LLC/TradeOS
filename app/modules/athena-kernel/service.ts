@@ -455,7 +455,9 @@ export class AthenaKernelService {
         // (§3.1): the same budget-admitted set goes to `buildClaims` and
         // (inside the provider) to the renderer, so a budget-withheld
         // section contributes zero claims and Gate 2 can never accept a
-        // value the model never received. The builder also receives the
+        // value the model never received. Admission measures the untagged
+        // rendering (Slice 2), so the claim tags the provider adds never
+        // change the admitted set. The builder also receives the
         // request's user-supplied facts. Claims are computed and attached
         // only — not yet rendered or enforced.
         const { admitted } = selectBudgetAdmittedSections(context);
@@ -716,6 +718,7 @@ export class AthenaKernelService {
       const draftResult = await this.produceDraftResponse({
         message,
         context,
+        claims,
         flags,
         orgId: actor.orgId,
         dailySpendCapUsd: parseDailySpendCapUsd(env),
@@ -824,6 +827,12 @@ export class AthenaKernelService {
   private async produceDraftResponse(input: {
     message: string;
     context: AthenaAIContext;
+    /**
+     * AIE-003 Slice 2: the claim set built from the same budget-admitted
+     * sections as `context` — passed through to the provider so the
+     * renderer tags each rendered priced row with its claim state.
+     */
+    claims: AthenaClaim[];
     flags: ReturnType<typeof getAthenaFlags>;
     orgId: string;
     dailySpendCapUsd: number;
@@ -890,7 +899,7 @@ export class AthenaKernelService {
     });
 
     try {
-      const result = await Promise.race([input.provider.generateDraft({ message: input.message, context: input.context, signal: input.signal, deadline: providerDeadline }), providerTimeoutPromise]);
+      const result = await Promise.race([input.provider.generateDraft({ message: input.message, context: input.context, claims: input.claims, signal: input.signal, deadline: providerDeadline }), providerTimeoutPromise]);
       clearTimeout(providerTimeoutTimer);
       providerTimeoutTimer = undefined;
       const cost: AthenaTelemetryCost | undefined = input.flags.costTrackingEnabled

@@ -92,9 +92,20 @@ renderer budget contributes zero claims. The Costbook provider retains the
 reference rows dropped by the #1236 name-dedup as read-only
 `competingEvidence` on the section (never rendered); a competing row can
 establish a `conflicting` claim for the same material but never authorizes a
-model assertion on its own. Claims are computed and attached only in Slice
-1: no claim tag is rendered and no draft is refused or downgraded yet
-(Slices 2–3).
+model assertion on its own. Since Slice 2 (2026-12-02) the renderer tags
+each rendered priced row that has a claim with its claim's state (`formatClaimTag` in
+`claims.ts`: `[claim: verified]`, or `[claim: <state> — <one-phrase
+reason>]`), from the same budget-admitted claim set the kernel built — a
+section withheld by the renderer budget yields no claims and no tags.
+Knowledge Engine reference rows now render their reference unit cost with
+the tag, and the system prompt carries one additive sentence telling the
+model to repeat a number only as shown with its tag and never upgrade an
+`unverified` or `stale` claim. No draft is refused or downgraded yet
+(Slice 3, Truth Protocol gates). The D1/D2 decisions the tags depend on
+were made by the founder 2026-12-02: 90 days for supplier-influenced
+materials, 12 months for labor rates, a dated claim with no `asOfDate`
+caps at `unverified`; `unverified` claims are shown labelled "unverified
+— reference data, confirm before quoting".
 
 The kernel threads the user's message through as the assembly query
 (`AthenaContextAssemblyRequest.query`, included in the provider cache key so
