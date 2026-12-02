@@ -218,6 +218,90 @@ function statusClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
   };
 }
 
+/**
+ * AIE-005 follow-up — a subject-bound date claim, as `buildClaims`
+ * produces it from a dispatch job's `scheduledStart`: the canonical
+ * value form is "<subject> — <ISO date>", so the gate can bind a draft
+ * date token to subject + field + value the same way amounts bind
+ * subject + cents.
+ */
+function dateClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
+  return {
+    id: "claim-job-1042-start",
+    kind: "date",
+    subjectId: "subject-job-1042",
+    field: "scheduledStart",
+    value: "Job 1042 Roof repair — 2026-12-15",
+    evidence: [
+      evidence({
+        kind: "org-record",
+        providerId: "tradeos.athena.context.dispatch",
+        sourceId: "job-1042",
+        provenanceStatus: "documented",
+      }),
+    ],
+    state: "verified",
+    derivedAt: NOW_ISO,
+    ...overrides,
+  };
+}
+
+/**
+ * AIE-005 follow-up — a named-fact claim. No admitted section builds
+ * `fact` claims yet (the AIE-006 reviewed registry is the design-named
+ * first source); the verifier is source-agnostic, the same precedent as
+ * Slice 3 status claims. The canonical value form is
+ * "<subject> — <fact phrase>", and the phrase is the matchable value —
+ * in the natural form the draft repeats ("a permit is required for
+ * roofing", not the telegraphic "permit required for roofing"): Gate 2
+ * is exact-match-first, so the phrase must be the wording the model
+ * repeats verbatim.
+ */
+function factClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
+  return {
+    id: "claim-permit-vigo",
+    kind: "fact",
+    subjectId: "subject-vigo-county",
+    field: "permitRequired",
+    value: "Vigo County, IN — a permit is required for roofing",
+    evidence: [
+      evidence({
+        kind: "reviewed-registry",
+        providerId: "tradeos.athena.context.code-references",
+        sourceId: "code-ref-vigo-roofing",
+        provenanceStatus: "documented",
+      }),
+    ],
+    state: "verified",
+    derivedAt: NOW_ISO,
+    ...overrides,
+  };
+}
+
+/** A date the contractor stated in their own message — bare ISO value, no subject. */
+function userDateClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
+  return {
+    id: "claim-user-date-1215",
+    kind: "date",
+    subjectId: "subject-user-date-1215",
+    field: "date",
+    value: "2026-12-15",
+    evidence: [
+      evidence({
+        kind: "user-supplied",
+        providerId: "tradeos.athena.kernel.request",
+        sourceId: "request:req-user-fact-1",
+        provenanceStatus: "unverified-legacy",
+        asOfDate: undefined,
+      }),
+    ],
+    state: "unverified",
+    reason: "stated by the contractor, not independently verified",
+    derivedAt: NOW_ISO,
+    ...overrides,
+  };
+}
+
 function verify(
   draftText: string,
   claims: AthenaClaim[],
@@ -563,19 +647,202 @@ describe("AIE-003 Slice 3 — verifyDraftClaims (Gate 2, exact-match-first)", ()
   });
 
   describe("supported assertion forms (post-merge risk: define them, don't imply more)", () => {
-    it("does not scan dates or named facts in Slice 3 — they are AIE-005's scope", () => {
-      // A draft inventing a date passes the Slice 3 gate: dates are not a
-      // supported assertion form yet. This test pins the gap so a later
-      // slice cannot silently claim coverage it does not have.
+    it("refuses a draft inventing a date — dates are scanned in AIE-005 (follow-up to Slice 3)", () => {
+      // AIE-005 follow-up: the Slice 3 gap test pinned dates as unscanned.
+      // A draft asserting a date with no matching date claim is now
+      // refused, the same way an invented price is — the ledger records
+      // the normalized date token, never the draft sentence.
       const result = verify("The permit was issued on 2026-11-01.", [amountClaim()]);
 
-      expect(result.verdict).toBe("passed");
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_refusal");
+      expect(result.ledger.refused).toContainEqual(
+        expect.objectContaining({ value: "2026-11-01", reason: "no matching claim" })
+      );
+      expect(JSON.stringify(result.ledger)).not.toContain("The permit was issued on 2026-11-01.");
     });
 
     it("does not refuse a measurement when no measurement claim is admitted — the kind is unscanned then", () => {
       const result = verify("The patio is 200 SF.", [amountClaim()]);
 
       expect(result.verdict).toBe("passed");
+    });
+  });
+
+  describe("AIE-005 follow-up — date and named-fact scanning (Gate 2)", () => {
+    it("refuses a date asserted for a different subject at the same value — a bare value never validates another subject", () => {
+      // The admitted date (2026-12-15) belongs to Job 1042; the same date
+      // asserted about Job 1043 is invented.
+      const result = verify("Job 1043 Gutter install starts 2026-12-15.", [dateClaim()]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_refusal");
+      expect(result.ledger.refused).toContainEqual(
+        expect.objectContaining({ value: "2026-12-15", reason: "no matching claim" })
+      );
+    });
+
+    it("refuses a different date asserted about the same subject", () => {
+      const result = verify("Job 1042 Roof repair starts December 16, 2026.", [dateClaim()]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_refusal");
+    });
+
+    it("passes a draft asserting an admitted date, untouched, in ISO, slash, and long forms", () => {
+      expect(verify("Job 1042 Roof repair starts 2026-12-15.", [dateClaim()]).verdict).toBe("passed");
+      const slash = verify("Job 1042 Roof repair starts 12/15/2026.", [dateClaim()]);
+      expect(slash.verdict).toBe("passed");
+      expect(slash.text).toBe("Job 1042 Roof repair starts 12/15/2026.");
+      const long = verify("Job 1042 Roof repair starts December 15, 2026.", [dateClaim()]);
+      expect(long.verdict).toBe("passed");
+      // A rendered dispatch datetime repeats the same day — the time
+      // suffix does not hide the date from the gate.
+      expect(verify("Job 1042 Roof repair starts 2026-12-15T09:00:00.000Z.", [dateClaim()]).verdict).toBe("passed");
+      expect(verify("Job 1042 Roof repair starts 2026-12-16T09:00:00.000Z.", [dateClaim()]).verdict).toBe("refused");
+      expect(long.ledger.asserted).toContainEqual(
+        expect.objectContaining({
+          claimId: "claim-job-1042-start",
+          field: "scheduledStart",
+          value: "Job 1042 Roof repair — 2026-12-15",
+        })
+      );
+    });
+
+    it("binds the date field from the assertion's wording — starts matches scheduledStart, ends does not", () => {
+      expect(verify("Job 1042 Roof repair starts December 15, 2026.", [dateClaim()]).verdict).toBe("passed");
+      // The same date asserted as an end date does not validate against
+      // a scheduledStart claim.
+      expect(verify("Job 1042 Roof repair ends December 15, 2026.", [dateClaim()]).verdict).toBe("refused");
+      // A date with no field signal asserts no field and matches either.
+      expect(verify("Job 1042 Roof repair — December 15, 2026.", [dateClaim()]).verdict).toBe("passed");
+      // And the end form validates against an end claim.
+      const endClaim = dateClaim({
+        id: "claim-job-1042-end",
+        field: "scheduledEnd",
+        value: "Job 1042 Roof repair — 2026-12-15",
+      });
+      expect(verify("Job 1042 Roof repair ends December 15, 2026.", [endClaim]).verdict).toBe("passed");
+      expect(verify("Job 1042 Roof repair starts December 15, 2026.", [endClaim]).verdict).toBe("refused");
+    });
+
+    it("passes a user-supplied date repeated plainly — the contractor's own words need no qualifier or subject", () => {
+      const result = verify("We start on 2026-12-15.", [userDateClaim()]);
+
+      expect(result.verdict).toBe("passed");
+      expect(result.text).toBe("We start on 2026-12-15.");
+      // The slash form normalizes to the same ISO date.
+      expect(verify("We start on 12/15/2026.", [userDateClaim()]).verdict).toBe("passed");
+    });
+
+    it("refuses a named fact asserted about a different jurisdiction", () => {
+      // "Permit required for roofing" is admitted for Vigo County, IN —
+      // the same requirement asserted about Clay County is invented.
+      const result = verify("A permit is required for roofing in Clay County, IN.", [factClaim()]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_refusal");
+      expect(result.text).toContain("a permit is required for roofing");
+    });
+
+    it("passes a draft asserting an admitted named fact, untouched", () => {
+      const draft = "In Vigo County, IN, a permit is required for roofing.";
+      const result = verify(draft, [factClaim()]);
+
+      expect(result.verdict).toBe("passed");
+      expect(result.text).toBe(draft);
+      expect(result.ledger.asserted).toContainEqual(
+        expect.objectContaining({
+          claimId: "claim-permit-vigo",
+          field: "permitRequired",
+          value: "Vigo County, IN — a permit is required for roofing",
+        })
+      );
+    });
+
+    it("refuses a named fact asserted with no subject — the phrase alone does not bind", () => {
+      // Design §5.2: a draft assertion matches a claim only when the
+      // claim's value appears together with its subject's rendered name.
+      const result = verify("A permit is required for roofing.", [factClaim()]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_refusal");
+    });
+
+    it("does not scan a named fact when no fact claim is admitted — the kind is unscanned then", () => {
+      // Facts have no closed vocabulary of their own: the phrases are
+      // drawn from the admitted fact claims, so with none admitted there
+      // is nothing to scan for — the same precedent as measurements and
+      // statuses in Slice 3.
+      const result = verify("A permit is required for roofing in Vigo County, IN.", [amountClaim()]);
+
+      expect(result.verdict).toBe("passed");
+    });
+
+    it("downgrades an unverified date in contractor chat and refuses it in a customer-facing draft", () => {
+      const unverifiedDate = dateClaim({
+        state: "unverified",
+        reason: "no recorded source/date",
+      });
+      const draft = "Job 1042 Roof repair starts December 15, 2026.";
+      const chat = verify(draft, [unverifiedDate]);
+      expect(chat.verdict).toBe("downgraded");
+      expect(chat.text).toContain("unverified — no recorded source/date");
+      expect(chat.warnings).toContainEqual(
+        expect.objectContaining({ code: "truth_protocol_unverified_claim" })
+      );
+      const customer = verify(draft, [unverifiedDate], { destination: "customer-estimate" });
+      expect(customer.verdict).toBe("refused");
+      expect(customer.refusalCode).toBe("truth_protocol_refusal");
+      expect(customer.text).toContain("2026-12-15");
+    });
+
+    it("downgrades an unverified named fact in contractor chat and refuses it in a customer-facing draft", () => {
+      const unverifiedFact = factClaim({
+        state: "unverified",
+        reason: "reference data, confirm before quoting",
+      });
+      const draft = "In Vigo County, IN, a permit is required for roofing.";
+      expect(verify(draft, [unverifiedFact]).verdict).toBe("downgraded");
+      expect(verify(draft, [unverifiedFact], { destination: "customer-estimate" }).verdict).toBe("refused");
+    });
+
+    it("downgrades a stale date in contractor chat and refuses it in a customer-facing draft", () => {
+      const staleDate = dateClaim({
+        state: "stale",
+        reason: "evidence expired 2026-12-01",
+      });
+      const draft = "Job 1042 Roof repair starts December 15, 2026.";
+      const chat = verify(draft, [staleDate]);
+      expect(chat.verdict).toBe("downgraded");
+      expect(chat.text).toContain("stale");
+      expect(chat.warnings).toContainEqual(
+        expect.objectContaining({ code: "truth_protocol_stale_claim" })
+      );
+      expect(verify(draft, [staleDate], { destination: "customer-estimate" }).verdict).toBe("refused");
+    });
+
+    it("refuses a draft asserting a conflicting date, presenting both dates with no winner selected", () => {
+      const first = { ...dateClaim(), state: "conflicting" as const, reason: "evidence disagrees on this date" };
+      const second = dateClaim({
+        id: "claim-job-1042-start-2",
+        value: "Job 1042 Roof repair — 2026-12-16",
+        state: "conflicting",
+        reason: "evidence disagrees on this date",
+      });
+      const result = verify("Job 1042 Roof repair starts December 15, 2026.", [first, second]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_conflict_refusal");
+      expect(result.text).toContain("2026-12-15");
+      expect(result.text).toContain("2026-12-16");
+    });
+
+    it("does not refuse a draft with no date or fact assertions for an admitted date claim", () => {
+      const result = verify("Here is your draft.", [dateClaim(), factClaim()]);
+
+      expect(result.verdict).toBe("passed");
+      expect(result.ledger.admittedClaimIds).toEqual(["claim-job-1042-start", "claim-permit-vigo"]);
     });
   });
 

@@ -68,6 +68,57 @@ function knowledgeSection(
   };
 }
 
+function dispatchSection(
+  data: Record<string, unknown>,
+  overrides: Partial<AthenaProviderSection> = {}
+): AthenaProviderSection {
+  return {
+    status: "available",
+    freshness: baseFreshness(),
+    sensitivity: "internal",
+    source: { providerId: "tradeos.athena.context.dispatch", providerVersion: "1.0.0" },
+    data,
+    omittedFields: [],
+    maxItems: 25,
+    maxBytes: 65_536,
+    orgId: ORG_ID,
+    ...overrides,
+  };
+}
+
+function mobileSection(
+  data: Record<string, unknown>,
+  overrides: Partial<AthenaProviderSection> = {}
+): AthenaProviderSection {
+  return {
+    status: "available",
+    freshness: baseFreshness(),
+    sensitivity: "internal",
+    source: { providerId: "tradeos.athena.context.mobile", providerVersion: "1.0.0" },
+    data,
+    omittedFields: [],
+    maxItems: 1,
+    maxBytes: 16_384,
+    orgId: ORG_ID,
+    ...overrides,
+  };
+}
+
+/** A dispatch job, as the dispatch provider returns it. */
+function dispatchJob(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    jobId: "job-1042",
+    jobNumber: "1042",
+    title: "Roof repair",
+    status: "scheduled",
+    priority: "normal",
+    scheduledStart: "2026-12-15T09:00:00.000Z",
+    scheduledEnd: null,
+    projectName: "Condo Two",
+    ...overrides,
+  };
+}
+
 function orgMaterial(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     materialId: "material-copper-pipe",
@@ -305,6 +356,91 @@ describe("AIE-003 Slice 1 — buildClaims", () => {
 
     const claims = build({}, { userFacts: facts });
     expect(claims).toEqual([]);
+  });
+
+  it("a date the contractor stated in their message produces a user-supplied date claim capped at unverified", () => {
+    const facts = extractUserSuppliedFacts(
+      "We start on 2026-12-15 and the inspection is 12/18/2026. The permit was issued December 1, 2026. The crew arrives 2026-12-20T09:00:00.000Z.",
+      "req-user-fact-3"
+    );
+    expect(facts).toHaveLength(4);
+
+    const claims = build({}, { userFacts: facts });
+
+    expect(claims).toHaveLength(4);
+    for (const claim of claims) {
+      expect(claim.kind).toBe("date");
+      expect(claim.field).toBe("date");
+      expect(claim.state).toBe("unverified");
+      expect(claim.evidence[0].kind).toBe("user-supplied");
+      expect(claim.evidence[0].sourceId).toBe("request:req-user-fact-3");
+    }
+    // Every form canonicalizes to the ISO date.
+    expect(claims.map((claim) => claim.value).sort()).toEqual(["2026-12-01", "2026-12-15", "2026-12-18", "2026-12-20"]);
+  });
+
+  it("an invalid or dateless date in the contractor's message produces no user-supplied claim", () => {
+    const facts = extractUserSuppliedFacts(
+      "Meet on 2026-02-30 or 13/40/2026, or just Dec 15 with no year.",
+      "req-user-fact-4"
+    );
+    expect(facts).toEqual([]);
+  });
+
+  it("a dispatch job's scheduled start produces a date claim — the renderer shows the date, so the gate must be able to check it", () => {
+    const claims = build({ dispatch: dispatchSection({ jobs: [dispatchJob()] }) });
+
+    expect(claims).toHaveLength(1);
+    const [claim] = claims;
+    expect(claim.kind).toBe("date");
+    expect(claim.field).toBe("scheduledStart");
+    expect(claim.value).toBe("1042 Roof repair — 2026-12-15");
+    expect(claim.evidence[0]).toMatchObject({
+      kind: "org-record",
+      providerId: "tradeos.athena.context.dispatch",
+      sourceId: "job-1042",
+    });
+    // A job row carries no provenance or asOfDate, so a dated kind caps
+    // at unverified — the date is repeatable labelled, never as verified.
+    expect(claim.state).toBe("unverified");
+    expect(claim.reason).toBe("no recorded source/date");
+  });
+
+  it("a mobile field job's scheduled start produces the same date claim as the dispatch section", () => {
+    const claims = build({
+      mobile: mobileSection({
+        job: {
+          jobId: "job-1042",
+          jobNumber: "1042",
+          title: "Roof repair",
+          status: "scheduled",
+          schedule: { scheduledStart: "2026-12-15T09:00:00.000Z", scheduledEnd: null },
+        },
+      }),
+    });
+
+    expect(claims).toHaveLength(1);
+    expect(claims[0].kind).toBe("date");
+    expect(claims[0].field).toBe("scheduledStart");
+    expect(claims[0].value).toBe("1042 Roof repair — 2026-12-15");
+    expect(claims[0].evidence[0].providerId).toBe("tradeos.athena.context.mobile");
+    expect(claims[0].state).toBe("unverified");
+  });
+
+  it("a dispatch job with no scheduled start, or an unparsable one, yields no date claim", () => {
+    expect(build({ dispatch: dispatchSection({ jobs: [dispatchJob({ scheduledStart: null })] }) })).toEqual([]);
+    expect(build({ dispatch: dispatchSection({ jobs: [dispatchJob({ scheduledStart: "next Tuesday" })] }) })).toEqual([]);
+  });
+
+  it("two dispatch jobs starting on different dates are different subjects and never conflict", () => {
+    const claims = build({
+      dispatch: dispatchSection({
+        jobs: [dispatchJob(), dispatchJob({ jobId: "job-1043", jobNumber: "1043", title: "Gutter install", scheduledStart: "2026-12-16T09:00:00.000Z" })],
+      }),
+    });
+
+    expect(claims).toHaveLength(2);
+    expect(claims.every((claim) => claim.state === "unverified")).toBe(true);
   });
 
   it("a competing row with no org counterpart authorizes no claim — hidden data never asserts", () => {

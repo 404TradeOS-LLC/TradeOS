@@ -256,7 +256,7 @@ not a new data flow: it repeats the state the kernel already derived from
 the same budget-admitted sections, and no new identifiers reach the model
 (the tag carries only the state and a one-phrase reason). Since Slice 3
 (2026-12-02, Truth Protocol gates, AIE-004) claims are enforced for the supported assertion forms only: the
-kernel verifies every draft's amounts, measurements (only when measurement claims are admitted), and statuses (closed lifecycle vocabulary, only when status claims are admitted) against the attached claims before it
+kernel verifies every draft's amounts, measurements (only when measurement claims are admitted), statuses (closed lifecycle vocabulary, only when status claims are admitted), dates, and named facts (phrases from admitted `fact` claims, only when fact claims are admitted) against the attached claims before it
 returns — invented or `conflicting` values refuse the draft with a
 `truth_protocol_refusal` / `truth_protocol_conflict_refusal` warning,
 `unverified` / `stale` values asserted as certain downgrade it with the
@@ -266,7 +266,7 @@ no raw draft text) are recorded on the generation record's provenance.
 Since Slice 4 (AIE-005, 2026-12-02) the gate also fails closed on source
 coverage: an asserted value whose matched claim carries zero evidence
 sources re-derives as `unknown` and the draft is refused.
-Dates and named facts are NOT scanned in Slice 3 — an invented date or named fact does not necessarily refuse the draft; that remains AIE-005 follow-up scope.
+Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims yet (the AIE-006 reviewed registry is the first source).
 The `customer-estimate` destination refuses `unverified` and `stale`
 amounts outright (D2), so an unverified price can never reach a
 customer-facing estimate draft without review — but that destination is not wired into any send path yet: the kernel calls the verifier only for `contractor-chat`, so the D2 refusal is enforced only where the `customer-estimate` destination is passed. Wiring the customer destination into the estimate/proposal send path is a disclosed follow-up (the kernel has no customer-draft call site today; `applyReviewedDraft` is human-reviewed).

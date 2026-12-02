@@ -13,9 +13,15 @@
 //
 // Scope of Slice 1: costbook + knowledgeEngine sections, plus
 // user-supplied measurements from the request message. Estimate, customer,
-// dispatch, memory, and mobile sections yield no claims yet — their rows
-// are not priced facts in the renderer allowlist, and no §9 test requires
-// them. Derived claims (AIE-018) do not exist yet either.
+// and memory sections yield no claims yet — their rows are not priced
+// facts in the renderer allowlist, and no §9 test requires them. Derived
+// claims (AIE-018) do not exist yet either.
+//
+// AIE-005 follow-up: dispatch + mobile sections yield `date` claims for a
+// job's rendered `scheduledStart`, and the extractor below yields
+// user-supplied `date` claims for closed-form dates in the request
+// message. No section builds `fact` claims yet (see
+// `buildClaimsFromSection`).
 //
 // Founder decisions D1/D2 — DECIDED by Billy 2026-12-02 (recorded in the
 // PR body and in docs/athena/roadmap/aie-003-evidence-contracts-design.md
@@ -50,7 +56,7 @@ export interface BuildClaimsInput {
 }
 
 export interface UserSuppliedFact {
-  kind: "measurement";
+  kind: "measurement" | "date";
   field: string;
   value: string;
   sourceId: string;
@@ -162,6 +168,92 @@ function subjectIdForMaterial(name: string, unit: string | undefined): string {
 
 function claimIdFor(kind: ClaimKind, subjectId: string, sourceId: string, field: string, value: string): string {
   return hash([kind, subjectId, sourceId, field, value].join("|"));
+}
+
+// AIE-005 follow-up — shared date canonicalization (used by the claim
+// builder, the user-fact extractor, and the Truth Protocol gate in
+// `truthprotocol.ts`, which imports these): one month table and one
+// validator, so a date means the same ISO day everywhere. A date is only
+// ever an exact calendar day — no fuzzy or relative dates ("next Tuesday"
+// is not a date claim).
+const MONTH_NAME_TO_NUMBER: Record<string, number> = {
+  january: 1, jan: 1,
+  february: 2, feb: 2,
+  march: 3, mar: 3,
+  april: 4, apr: 4,
+  may: 5,
+  june: 6, jun: 6,
+  july: 7, jul: 7,
+  august: 8, aug: 8,
+  september: 9, sep: 9, sept: 9,
+  october: 10, oct: 10,
+  november: 11, nov: 11,
+  december: 12, dec: 12,
+};
+
+/**
+ * Source for the ISO date/datetime token pattern, shared by the extractor
+ * below and the Truth Protocol gate (`truthprotocol.ts`): a `YYYY-MM-DD`
+ * day with an optional `T<time>` suffix — a rendered dispatch datetime
+ * ("starts 2026-12-15T09:00:00.000Z") repeats the same day, so the gate
+ * must see it as a date token, not miss it. The negative lookahead keeps
+ * `2026-12-15abc` from matching as a date. Both users compile it with
+ * the `i` flag: the gate scans normalized (lowercased) text, so the `T`
+ * and `Z` arrive lowercase.
+ */
+export const ISO_DATE_TOKEN_SOURCE =
+  "\\b(\\d{4})-(\\d{2})-(\\d{2})(?:T\\d{2}:\\d{2}(?::\\d{2})?(?:\\.\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})?)?(?!\\w)";
+
+/** Month number (1–12) for a full or abbreviated English month name. */
+export function monthNumberForName(name: string): number | undefined {
+  return MONTH_NAME_TO_NUMBER[name.trim().toLowerCase()];
+}
+
+/**
+ * Longest-first alternation of the English month names (full +
+ * abbreviated), for date-token patterns in the extractor below and in the
+ * Truth Protocol gate (`truthprotocol.ts`) — one table, one spelling.
+ */
+export const MONTH_NAME_ALTERNATION = Object.keys(MONTH_NAME_TO_NUMBER)
+  .sort((a, b) => b.length - a.length)
+  .join("|");
+
+/**
+ * Validates a calendar day and canonicalizes it to `YYYY-MM-DD`, or null
+ * when it is not a real date ("2026-02-30", month 13). The UTC round-trip
+ * is the validation: a constructed date that does not round-trip its own
+ * components was never a real day.
+ */
+export function canonicalIsoDate(year: number, month: number, day: number): string | null {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const constructed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    constructed.getUTCFullYear() !== year ||
+    constructed.getUTCMonth() !== month - 1 ||
+    constructed.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/**
+ * The `YYYY-MM-DD` date part of an ISO date or datetime
+ * ("2026-12-15T09:00:00.000Z" → "2026-12-15"), validated — or undefined
+ * when the value is not an ISO date at all. Section date claims use this
+ * so a datetime-valued field still yields the calendar day the model
+ * repeats.
+ */
+export function isoDatePart(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return undefined;
+  return canonicalIsoDate(Number(match[1]), Number(match[2]), Number(match[3])) ?? undefined;
+}
+
+function dateValue(subjectName: string, isoDate: string): string {
+  return `${subjectName} — ${isoDate}`;
 }
 
 function formatMoney(amount: number): string {
@@ -454,6 +546,54 @@ function evidenceForRow(
   };
 }
 
+/**
+ * AIE-005 follow-up — a `date` claim for a job's scheduled start. The
+ * renderer shows the date ("starts 2026-12-15…") so the gate must be able
+ * to check it; a rendered-but-unclaimed date is exactly the gap Gate 2
+ * exists to close. The claim value is "<subject> — <ISO date>", the same
+ * subject-first form as amount claims. A job row carries no provenance or
+ * `asOfDate`, so a dated kind caps at `unverified`
+ * ("no recorded source/date") — repeatable labelled, never as verified.
+ * Only the rendered `scheduledStart` is claimed: `scheduledEnd` is not in
+ * the renderer allowlist, so it yields no claim. The section stamp is the
+ * tenant boundary here (renderer parity — the renderer renders every row
+ * of an admitted section).
+ */
+function pushScheduledStartClaim(
+  subjectName: string,
+  scheduledStart: unknown,
+  sourceId: string | undefined,
+  provenanceStatus: unknown,
+  section: AthenaProviderSection,
+  orgId: string,
+  now: Date,
+  out: AthenaClaim[]
+): void {
+  if (!subjectName || !sourceId) return;
+  const isoDate = isoDatePart(typeof scheduledStart === "string" ? scheduledStart : undefined);
+  if (!isoDate) return;
+  const subjectId = hash(normalizeName(subjectName));
+  out.push(
+    toClaim(
+      "date",
+      "scheduledStart",
+      dateValue(subjectName, isoDate),
+      subjectId,
+      sourceId,
+      [
+        {
+          ...sectionEvidenceBase(section),
+          kind: "org-record",
+          sourceId,
+          provenanceStatus: normalizeCostDataProvenanceStatus(provenanceStatus),
+          orgId,
+        },
+      ],
+      now
+    )
+  );
+}
+
 function buildClaimsFromSection(
   key: string,
   section: AthenaProviderSection,
@@ -461,6 +601,43 @@ function buildClaimsFromSection(
   now: Date,
   out: AthenaClaim[]
 ): void {
+  if (key === "dispatch") {
+    const data = isRecord(section.data) ? section.data : undefined;
+    if (!data) return;
+    for (const entry of asArray(data.jobs)) {
+      if (!isRecord(entry)) continue;
+      const subjectName = [asText(entry.jobNumber), asText(entry.title)].filter(Boolean).join(" ");
+      pushScheduledStartClaim(
+        subjectName,
+        entry.scheduledStart,
+        asText(entry.jobId),
+        entry.provenanceStatus,
+        section,
+        orgId,
+        now,
+        out
+      );
+    }
+    return;
+  }
+  if (key === "mobile") {
+    const data = isRecord(section.data) ? section.data : undefined;
+    const job = data && isRecord(data.job) ? data.job : undefined;
+    if (!job) return;
+    const subjectName = [asText(job.jobNumber), asText(job.title)].filter(Boolean).join(" ");
+    const schedule = isRecord(job.schedule) ? job.schedule : undefined;
+    pushScheduledStartClaim(
+      subjectName,
+      schedule?.scheduledStart,
+      asText(job.jobId),
+      job.provenanceStatus,
+      section,
+      orgId,
+      now,
+      out
+    );
+    return;
+  }
   if (key === "costbook") {
     const data = isRecord(section.data) ? section.data : undefined;
     if (!data) return;
@@ -491,8 +668,13 @@ function buildClaimsFromSection(
     }
     return;
   }
-  // Slice 1 covers costbook + knowledgeEngine only (see header). Other
-  // sections yield no claims.
+  // Slice 1 covers costbook + knowledgeEngine (amounts) and dispatch +
+  // mobile (scheduled-start dates, AIE-005 follow-up). Other sections
+  // yield no claims. No section builds `fact` claims yet: no admitted
+  // section carries a canonical named fact in a renderer-allowlisted
+  // field — the AIE-006 reviewed registry is the design-named first
+  // source, and the verifier scans `fact` claims source-agnostically
+  // until it exists.
 }
 
 /**
@@ -587,7 +769,7 @@ export function buildClaims(input: BuildClaimsInput): AthenaClaim[] {
   // contractor states in their own request message enters the claim set
   // as an `EvidenceKind: "user-supplied"` claim, capped at `unverified`
   // (§4.3). It never supplies a price or a status the contractor did not
-  // state — the extractor below only ever yields measurements.
+  // state — the extractor below only ever yields measurements and dates.
   for (const fact of input.userFacts ?? []) {
     const subjectId = hash(`user-supplied|${fact.field}|${fact.value}`);
     const evidence: EvidenceSource = {
@@ -692,23 +874,37 @@ const MEASUREMENT_PATTERN = new RegExp(
 
 const MAX_USER_FACTS = 10;
 
+const ISO_DATE_PATTERN = new RegExp(ISO_DATE_TOKEN_SOURCE, "gi");
+const SLASH_DATE_PATTERN = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g;
+const LONG_DATE_PATTERN = new RegExp(
+  `\\b(${MONTH_NAME_ALTERNATION})\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s*(\\d{4})\\b`,
+  "gi"
+);
+const LONG_DATE_DAY_FIRST_PATTERN = new RegExp(
+  `\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_NAME_ALTERNATION})\\s+(\\d{4})\\b`,
+  "gi"
+);
+
 function canonicalNumber(raw: string): string {
   return String(parseFloat(raw));
 }
 
 /**
- * Extracts measurements the contractor stated in their own message, as
- * closed-pattern matches — no NLP, no inference. Supported forms are a
- * bare measurement ("12 ft", "9 inches") and a dimension pair
- * ("12x10 ft"). A number that is part of a fraction ("3-5/8 inch") is
- * not a measurement: the lookbehind keeps the denominator from becoming
- * a spurious claim. Prices, dates, and bare numbers never match — a
- * user-supplied claim never supplies a price or a status.
+ * Extracts measurements and dates the contractor stated in their own
+ * message, as closed-pattern matches — no NLP, no inference. Supported
+ * forms are a bare measurement ("12 ft", "9 inches"), a dimension pair
+ * ("12x10 ft"), and a calendar date ("2026-12-15", "12/15/2026",
+ * "December 15, 2026", "15 December 2026"). A number that is part of a
+ * fraction ("3-5/8 inch") is not a measurement: the lookbehind keeps the
+ * denominator from becoming a spurious claim. An invalid calendar day
+ * ("2026-02-30") and a dateless month ("Dec 15" with no year) never
+ * match. Prices and bare numbers never match — a user-supplied claim
+ * never supplies a price or a status.
  *
- * Limitation (documented, not hidden): the subject of the measurement is
- * not parsed from free text, so a user-supplied measurement never
- * conflicts with a catalog claim in Slice 1 — its subject is the
- * measurement itself. Broader fact extraction is out of scope.
+ * Limitation (documented, not hidden): the subject of the measurement or
+ * date is not parsed from free text, so a user-supplied measurement or
+ * date never conflicts with a catalog claim — its subject is the value
+ * itself. Broader fact extraction is out of scope.
  */
 export function extractUserSuppliedFacts(message: string, requestId: string): UserSuppliedFact[] {
   const facts: UserSuppliedFact[] = [];
@@ -727,6 +923,22 @@ export function extractUserSuppliedFacts(message: string, requestId: string): Us
     });
   };
 
+  // AIE-005 follow-up — dates, canonicalized to the ISO day so the gate
+  // can match any closed form the draft repeats ("12/15/2026",
+  // "December 15, 2026") against the one admitted value.
+  const addDate = (isoDate: string | null): void => {
+    if (isoDate === null) return;
+    if (facts.length >= MAX_USER_FACTS) return;
+    if (seen.has(isoDate)) return;
+    seen.add(isoDate);
+    facts.push({
+      kind: "date",
+      field: "date",
+      value: isoDate,
+      sourceId: `request:${requestId}`,
+    });
+  };
+
   for (const match of message.matchAll(DIMENSION_PAIR_PATTERN)) {
     const start = match.index ?? 0;
     const end = start + match[0].length;
@@ -739,6 +951,22 @@ export function extractUserSuppliedFacts(message: string, requestId: string): Us
     const start = match.index ?? 0;
     if (pairSpans.some(([pairStart, pairEnd]) => start >= pairStart && start < pairEnd)) continue;
     add(`${canonicalNumber(match[1])} ${normalizeUnit(match[2])}`);
+  }
+  for (const match of message.matchAll(ISO_DATE_PATTERN)) {
+    addDate(canonicalIsoDate(Number(match[1]), Number(match[2]), Number(match[3])));
+  }
+  for (const match of message.matchAll(SLASH_DATE_PATTERN)) {
+    addDate(canonicalIsoDate(Number(match[3]), Number(match[1]), Number(match[2])));
+  }
+  for (const match of message.matchAll(LONG_DATE_PATTERN)) {
+    const month = monthNumberForName(match[1]);
+    if (month === undefined) continue;
+    addDate(canonicalIsoDate(Number(match[3]), month, Number(match[2])));
+  }
+  for (const match of message.matchAll(LONG_DATE_DAY_FIRST_PATTERN)) {
+    const month = monthNumberForName(match[2]);
+    if (month === undefined) continue;
+    addDate(canonicalIsoDate(Number(match[3]), month, Number(match[1])));
   }
   return facts;
 }
