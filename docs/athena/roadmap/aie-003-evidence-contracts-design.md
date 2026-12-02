@@ -359,18 +359,21 @@ supplies claim states.
 `verifyDraftClaims(draftText, claims)` — deterministic, no LLM:
 
 1. Scan the draft for assertable values — amounts `$x.xx`, measurements
-   with units, dates, status phrases, and named facts — drawn from the
-   admitted claim values. Matching binds **subject + field + value**: a
+   with units, and status phrases — drawn from the admitted claim values.
+   (Dates and named facts are NOT scanned in Slice 3; see "Supported
+   assertion forms" below — they are AIE-005's scope.) Matching binds
+   **subject + field + value**: a
    draft assertion matches a claim only when the claim's `value` appears
    together with its subject's rendered name (same sentence or line) and
-   the `field` matches — a bare value admitted for one subject never
+   the `field` matches — the claim's value form carries its field (a
+   per-unit price value is a `unitCost` assertion; a total value is a
+   `totalPrice` assertion), so subject + cents is the exact-match binding
+   in Slice 3 — a bare value admitted for one subject never
    validates an assertion about another (an admitted copper price of
    `$2.10` does not validate a draft saying PVC costs `$2.10`). Status
-   and named-fact assertions are detected the same way: a draft status
-   phrase (lifecycle/status terms drawn from the admitted `status`
+   assertions are detected the same way: a draft status phrase (lifecycle/status terms drawn from the admitted `status`
    claims, plus the closed vocabulary of canonical lifecycle statuses)
-   or a named-fact assertion with no matching `status` / `fact` claim
-   for that subject + field is an invented value. Before checking
+   with no matching `status` claim for that subject + field is an invented value. Before checking
    freshness, re-derive each matched claim's state from its evidence's
    `ttlMs` / `expiresAt`, applying the §4.1 expiry rule (a claim that
    was `verified` at assembly and expired by response time re-derives as
@@ -382,7 +385,7 @@ supplies claim states.
    repeats a measurement or date the contractor stated in their message
    is not refused as invented. A value with **no matching claim** is an invented value.
 3. On a violation, fail closed per severity:
-   - **Invented amount / measurement / date / status / named fact** (a
+   - **Invented amount / measurement / status** (a
      value with no claim): the draft is **refused** — the kernel returns
      the existing "say what is missing" response naming the unsupported
      assertion, and the generation ledger records a
@@ -404,6 +407,46 @@ supplies claim states.
      assertable (§4).
 4. Values that match a `verified` claim pass through untouched.
 
+**Decision table (implemented in Slice 3, `TRUTH_PROTOCOL_DECISION_TABLE`).**
+The action depends on the claim state and on the destination. The kernel
+draft path is `contractor-chat`; `customer-estimate` is enforced by the
+verifier for the future estimate/proposal send path (D2: an `unverified`
+amount must never appear in a customer-sendable draft without review —
+Slice 3 is where that constraint gets enforced, and the verifier is the
+enforcement point; wiring the customer destination into the
+estimate/proposal send path is a disclosed follow-up, since the kernel has
+no customer-draft call site today and `applyReviewedDraft` is
+human-reviewed):
+
+| claim state | contractor-chat | customer-estimate |
+|---|---|---|
+| verified | pass | pass |
+| unverified | downgrade | refuse |
+| stale | downgrade | refuse |
+| conflicting | refuse | refuse |
+| unknown | refuse | refuse |
+
+A `derived` claim (e.g. an estimate total) follows its re-derived state:
+in the customer path it passes only when every input claim is `verified`
+(the derived-total rule). A subject-less money token next to a total word
+(`total`, `subtotal`, `tax`, `balance due`, `amount due`, `grand total`)
+passes in contractor-chat, and in the customer path only when at least one
+amount matched and all matched amounts are verified.
+
+**Supported assertion forms (implemented).** Amounts (`$` money tokens,
+bound to the nearest admitted subject name on the line — nearest preceding,
+else nearest following; subject + cents must match a claim), measurements
+(only when measurement claims are admitted; a user-supplied measurement
+repeated plainly passes with no qualifier), and statuses (only when status
+claims are admitted; closed vocabulary of lifecycle terms on lines naming a
+status subject). **Dates and named facts are NOT scanned in Slice 3** —
+that is AIE-005's scope, and the Slice 3 suite pins the gap with a test so
+a later slice cannot silently claim coverage it does not have. Amount
+matching is exact-match-first on cents; the unit must match when the claim
+carries one, and equivalent units match through the claim builder's unit
+synonyms (e.g. `SF` / `sq ft`). Source-version/hash mismatch cannot be
+detected from the assembly snapshot — out of scope, documented.
+
 Gate 2 is deliberately exact-match-first: the false-positive cost of a
 fuzzy matcher (flagging a legitimately reworded answer) is worse than the
 false-negative cost of a reworded invented number in the first slice.
@@ -412,13 +455,20 @@ precision from the AIE-031 benchmark.
 
 ### 5.3 Gate 3 — audit (ledger)
 
-The generation ledger (`athena-kernel/executionStore.ts`) records, per
-request: claim ids + states admitted, Gate 2 verdict
-(`passed` / `downgraded` / `refused`), and the evidence source ids behind
-each asserted value. No raw prompts or raw draft text are stored (existing
-telemetry rule). This gives the AIE-005 verification work and the AIE-035
-telemetry a per-claim audit trail without new storage: claim ids are hashes,
-evidence source ids are the existing record ids.
+The generation ledger records, on the generation record's `provenanceJson`
+under `truthProtocol`: the Gate 2 verdict (`passed` / `downgraded` /
+`refused`), the admitted claim ids, one entry per asserted value (claim id,
+state, field, value, evidence source ids), the refused assertions (value +
+reason), the downgraded values, the refusal code where applicable
+(`truth_protocol_refusal`, `truth_protocol_conflict_refusal`), and the
+`checkedAt` timestamp. No raw prompts or raw draft text are stored (existing
+telemetry rule) — the ledger carries ids, states, and values only, which is
+enough to reconstruct what was checked and why without the draft itself.
+The verdict is also stamped on the model span's metadata
+(`truthProtocolVerdict`, `truthProtocolCheckedClaims`). This gives the
+AIE-005 verification work and the AIE-035 telemetry a per-claim audit trail
+without new storage: claim ids are hashes, evidence source ids are the
+existing record ids.
 
 ### 5.4 What the protocol does NOT do
 

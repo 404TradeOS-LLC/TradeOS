@@ -250,9 +250,18 @@ claims. Since Slice 2 (2026-12-02) claim states are also rendered to the
 model as inline tags on the rows they describe — the tag is model input,
 not a new data flow: it repeats the state the kernel already derived from
 the same budget-admitted sections, and no new identifiers reach the model
-(the tag carries only the state and a one-phrase reason). Claims are still
-not enforced: no draft is refused or downgraded until Slice 3 (Truth
-Protocol gates).
+(the tag carries only the state and a one-phrase reason). Since Slice 3
+(2026-12-02, Truth Protocol gates, AIE-004) claims are enforced: the
+kernel verifies every draft against the attached claims before it
+returns — invented or `conflicting` values refuse the draft with a
+`truth_protocol_refusal` / `truth_protocol_conflict_refusal` warning,
+`unverified` / `stale` values asserted as certain downgrade it with the
+qualifier appended, and the verdict + per-claim ledger (claim ids,
+states, asserted values, evidence source ids, refusal code, `checkedAt`;
+no raw draft text) are recorded on the generation record's provenance.
+The `customer-estimate` destination refuses `unverified` and `stale`
+amounts outright (D2), so an unverified price can never reach a
+customer-facing estimate draft without review.
 
 ## Intent-matched tool discovery (2026-11-25)
 
