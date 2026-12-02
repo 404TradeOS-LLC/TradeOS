@@ -1,4 +1,4 @@
-export type EstimateCatalogKind = "costItem" | "assembly" | "starterAssembly" | null;
+export type EstimateCatalogKind = "costItem" | "assembly" | "starterAssembly" | "referenceCostItem" | "referenceAssembly" | null;
 
 /**
  * An estimate source must be explicitly selected and its current Costbook

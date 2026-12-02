@@ -765,7 +765,10 @@ export class StructuredAIEstimatorService {
 
     for (const query of queries) {
       if (kind === "assembly") {
-        const rows = await this.assembliesDatabase.search(query, orgId);
+        // Org rows only: a reference row's `knowledge:` id has no DB row
+        // behind it, so resolving it as a target fails pricing and apply
+        // cannot validate its synthetic id.
+        const rows = await this.assembliesDatabase.search(query, orgId, { includeReference: false });
         targets.push(
           ...rows.map((row) => ({
             id: row.id,
@@ -778,7 +781,7 @@ export class StructuredAIEstimatorService {
           }))
         );
       } else {
-        const rows = await this.costDatabase.search(query, orgId);
+        const rows = await this.costDatabase.search(query, orgId, { includeReference: false });
         targets.push(
           ...rows.map((row) => ({
             id: row.id,

@@ -115,7 +115,7 @@ export function encodeCatalogCursor(query: CatalogQuery, value: unknown, id: str
   return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
 }
 
-function decodeCatalogCursor(value: string): CatalogCursor {
+export function decodeCatalogCursor(value: string): CatalogCursor {
   try {
     const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as Partial<CatalogCursor>;
     if (

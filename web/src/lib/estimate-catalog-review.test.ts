@@ -9,6 +9,10 @@ test("Costbook or installed assembly needs an explicit selected source and resol
   assert.equal(canAddReviewedEstimateCatalogItem({ ...valid, kind: "assembly" }), true);
   assert.equal(canAddReviewedEstimateCatalogItem({ ...valid, kind: null }), false);
   assert.equal(canAddReviewedEstimateCatalogItem({ ...valid, kind: "starterAssembly" }), false);
+  // Reference rows carry `knowledge:` ids with no DB row behind them and
+  // can never be added, even with a reference unit cost in hand.
+  assert.equal(canAddReviewedEstimateCatalogItem({ ...valid, kind: "referenceCostItem" }), false);
+  assert.equal(canAddReviewedEstimateCatalogItem({ ...valid, kind: "referenceAssembly" }), false);
 });
 
 test("unresolved, invalid, or in-flight cost previews never authorize estimate Add", () => {

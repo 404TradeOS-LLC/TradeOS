@@ -801,8 +801,11 @@ function SuggestionCard({
           ? `/assemblies/search?q=${encodeURIComponent(targetSearchQuery.trim())}`
           : `/cost-database/cost-items/search?q=${encodeURIComponent(targetSearchQuery.trim())}`;
 
-      const rows = await clientFetch<Array<{ id: string; name: string; code: string; unitOfMeasure: string }>>(path);
-      return rows.map((row) => ({
+      const rows = await clientFetch<Array<{ id: string; name: string; code: string; unitOfMeasure: string; source?: "organization" | "knowledge-reference" }>>(path);
+      // A suggestion target must be a real catalog row: reference rows
+      // carry `knowledge:` ids with no DB row behind them and can never be
+      // committed to an estimate.
+      return rows.filter((row) => row.source !== "knowledge-reference").map((row) => ({
         id: row.id,
         kind: targetSearchMode,
         code: row.code,
