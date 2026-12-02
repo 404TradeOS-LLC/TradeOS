@@ -635,7 +635,66 @@ claim state is derived per request, not stored.
 - The ledger records claim ids, states, and source ids — never raw prompts,
   raw drafts, ids of other tenants, or secrets.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:846c1560702b8d2044e441e82155a699f0c00da61a2bf7d8304b37ad7159e7f1 -->
+
+## Post-merge implementation risks (#1243)
+
+The merge delivered a design only. It added no runtime gate, migration, or
+public API change. Use these checks when reviewing the implementation slices.
+
+- **Slice 1 — Evidence and tenant boundaries (§3, §10).** Require the
+  requesting org’s stamp on the enclosing section. Treat a null org on a
+  row as shared only when the row comes from the trusted Knowledge Engine
+  reference path. Test foreign, unstamped, denied, and budget-withheld
+  sections, including their competing rows. A competing row hidden by
+  deduplication can establish a conflict but must not authorize a model
+  assertion. Move the budget exclusion test into Slice 1 if it attaches
+  claims; in Slice 2, verify the final rendered size includes claim tags.
+- **Slice 1 — Conflict identity and retrieval (§3.1, §6.2).** The
+  Costbook context provider currently queries org materials; the existing
+  reference merge drops same-name rows and can stop at its result limit.
+  Test the real provider-to-builder path with a full org result page and
+  a competing reference price. Also test same-name materials with
+  different specifications and equivalent units; a display name alone
+  does not establish that two prices are comparable. Keep the dateless
+  reference price from becoming verified pending AIE-006/AIE-015.
+- **Slice 2 and Gate 2 release — Product policy (§4, §5.2, §8).**
+  Resolve D1 (including the treatment of documented prices with no date)
+  and D2 before exposing claim states or shipping draft behavior that
+  depends on those decisions. Gate 2 currently permits labelled unverified
+  values and describes warning-only handling for stale values, even though
+  its allowlist excludes stale values. Agree on a state-by-destination
+  decision table and test contractor drafts and customer-facing estimates
+  separately; verify that copying a draft into an estimate cannot drop
+  the required qualification or review.
+- **Slice 3 — Assertion coverage (§5.2).** Define the supported assertion
+  forms and how Gate 2 handles ambiguous or unsupported forms. A subject
+  and value appearing on the same line do not establish which field the
+  value describes. Test lines with multiple subjects or fields, an
+  unsupported named fact, and an unfamiliar value. Measure missed
+  assertions as well as incorrect refusals before describing the gate as
+  covering free-form drafts.
+- **Slices 3–4 — Freshness at delivery (§4.2–§4.3, §5.2, §9).**
+  Slice 3 already expects a derived total to reflect an expired input,
+  but Slice 4 lists the response-time recheck as new work. Assign the
+  recheck before Gate 2 ships with that guarantee. Use a controlled clock
+  to test expiration during generation for verified, unverified, and
+  derived claims; specify how a change in source version is detected if
+  the request only carries the assembly-time snapshot.
+- **Slices 1, 3, and 4 — API and audit scope (§5.1, §5.3, §9).**
+  Separate internal evidence from the fields serialized to clients.
+  Keep existing context provider counts and test the response with and
+  without optional claim summaries. For the generation ledger, verify
+  that the existing tenant-scoped provenance record can capture the final
+  verdict and approved identifiers without a migration. Test that raw
+  requests, drafts, and internal identifiers outside the approved ledger
+  fields stay out of client responses and stored audit data.
+
 ## 11. Acceptance criteria for the design
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 - [ ] AIE-003/AIE-004 rows in `aiq-intelligence.md` can move from "Pending"
   to "Design approved" on this doc, with no code claim made.
