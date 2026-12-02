@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { ActivityTimeline } from "@/components/shared/activity-timeline";
 import { ConnectionLine } from "@/components/motion/connection-line";
 import { ProposalAcceptanceCard } from "@/components/proposals/proposal-acceptance-card";
@@ -28,6 +29,10 @@ export default async function ProposalDetailPage({
   const [{ id: projectId, proposalId }, resolvedSearchParams] = await Promise.all([params, searchParams]);
   const token = await getSessionToken();
   const [project, proposal] = await Promise.all([getProject(token ?? "", projectId), getProposal(token ?? "", proposalId)]);
+  // A proposal belongs to exactly one project. A URL pairing project A with
+  // proposal B must not render A's customer in B's send confirmation — the
+  // lifecycle panel sends the loaded proposal, not the loaded project.
+  if (proposal.projectId !== project.id) notFound();
   const paymentSchedule = Array.isArray(proposal.paymentScheduleJson) ? proposal.paymentScheduleJson : [];
   const timeline = buildProposalTimeline(proposal);
   const displayStatus = getProposalDisplayStatus(proposal);
@@ -129,7 +134,7 @@ export default async function ProposalDetailPage({
             </CardContent>
           </Card>
 
-          <ProposalLifecyclePanel projectId={projectId} proposal={proposal} />
+          <ProposalLifecyclePanel projectId={projectId} proposal={proposal} customer={project.customer} />
           <ProposalAcceptanceCard proposal={proposal} />
 
           <ActivityTimeline title="Proposal activity" items={timeline} />

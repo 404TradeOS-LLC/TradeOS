@@ -184,6 +184,8 @@ Current enforced transitions:
 - `sent|viewed -> declined`
 - `sent|viewed -> sent` through resend
 
+`draft -> sent` and resend require a linked customer with an email address on the project; without one the request fails with 409 and the proposal keeps its current status, with no delivery event or project side effect.
+
 View, accept, and decline writes use organization-scoped conditional updates
 inside the existing request transaction. A competing transition can produce
 only one winning terminal result; the losing request fails closed without a
