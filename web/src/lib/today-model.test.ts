@@ -291,7 +291,7 @@ test("task mutation targets come from the source record and completed refreshes 
   const task = { id: "task-saved", projectId: "project-a", projectName: "Kitchen", title: "Inspect flashing", status: "blocked", priority: "high", assignedTo: "Office", dueDate: "2026-10-26T00:00:00.000Z", updatedAt: FIXTURE_NOW };
   const { run } = createLoader("dispatcher", { listOrganizationProjectTasks: async () => [task] });
   const before = (await run())!;
-  assert.deepEqual(JSON.parse(JSON.stringify(before.attention[0].task)), { taskId: task.id, projectId: task.projectId, status: "blocked", updatedAt: FIXTURE_NOW });
+  assert.deepEqual(JSON.parse(JSON.stringify(before.attention[0].task)), { taskId: task.id, projectId: task.projectId, projectName: task.projectName, status: "blocked", updatedAt: FIXTURE_NOW });
   assert.equal(before.attention[0].status, "blocked");
   assert.equal(before.work.find(item => item.id === `task-${task.id}`)?.task?.taskId, task.id);
   task.status = "completed";

@@ -66,12 +66,34 @@ test("Athena workspace renders truthful kernel states without inventing context 
   assert.match(workspace, /Business changes remain behind registered Athena tools and existing service permissions/);
   assert.doesNotMatch(workspace, /result\.error\?\.retryable/);
   assert.match(workspace, /server outcome is genuinely ambiguous/);
-  assert.match(workspace, /setRetrySubmission\(\{ message: trimmed, idempotencyKey \}\)/);
+  // Codex P2 1 (this PR): a retry replays the original operation, so it
+  // must reuse the scope the failed request was submitted with — not the
+  // picker's current state, which may have changed after the failure.
+  assert.match(workspace, /selectedScope\?: AthenaSelectedScope;/);
+  assert.match(workspace, /setRetrySubmission\(\{ message: trimmed, idempotencyKey, selectedScope: submittedScope \}\)/);
+  assert.match(workspace, /selectedScope: retrySubmission\.selectedScope/);
+  assert.match(workspace, /const submittedScope = options\.selectedScope \?\? effectiveScope/);
+  assert.match(workspace, /selectedScope: submittedScope,/);
   assert.match(workspace, /idempotencyKey: retrySubmission\.idempotencyKey/);
   assert.match(workspace, /addUserTurn: false/);
   assert.match(workspace, /Retry safely/);
   assert.doesNotMatch(workspace, /<main className=/);
-  assert.match(workspace, /<section aria-labelledby="athena-workspace-heading"/);
+  // 2026-12-02: the compact composer has no visible heading (Today's
+  // greeting is the page title), so it carries an accessible name instead
+  // of pointing at the non-compact heading.
+  assert.match(workspace, /aria-label=\{compact \? "Ask Athena" : undefined\} aria-labelledby=\{compact \? undefined : "athena-workspace-heading"\}/);
+  assert.match(workspace, /\/brand\/mark-copper-1024\.png/);
+  assert.match(workspace, /Add file/);
+  assert.match(workspace, /Add scope/);
+  // Codex P2 2 (this PR): the scope picker is a Today control — it renders
+  // only when the caller supplies scopeOptions. The job sheet passes a
+  // fixed job scope and no scopeOptions, so "Whole business" must never
+  // appear there claiming no record is attached while the job still applies.
+  assert.match(workspace, /const canOfferScope = scopeOptions !== undefined/);
+  assert.match(workspace, /\{canOfferScope \? \(/);
+  assert.match(workspace, /Attached files \(names only\)/);
+  assert.match(workspace, /scopeOverride/);
+  assert.match(workspace, /Only file names travel with your question — Athena cannot read file contents yet/);
   assert.doesNotMatch(workspace, /clientFetch\(|fetch\("\/api\/v1\/(jobs|projects|estimates|invoices|customers)/);
 });
 
@@ -82,9 +104,13 @@ test("DES-4 displays the latest response's context in the desktop rail and compa
 
   assert.match(workspace, /const latestResult = turns\[turns\.length - 1\]\?\.result/);
   assert.match(workspace, /Selected context[\s\S]*scoped\.map[\s\S]*<AthenaContextUsed result=\{latestResult\}/);
-  assert.match(workspace, /compact && selectedScope\?\.jobId \? <AthenaContextUsed result=\{latestResult\}/);
+  assert.match(workspace, /compact && effectiveScope\?\.jobId \? <AthenaContextUsed result=\{latestResult\}/);
   assert.match(workspace, /label: "Job"[\s\S]*label: "Customer"[\s\S]*label: "Change order"[\s\S]*label: "Estimate"/);
   assert.match(jobWorkspace, /<AthenaWorkspace[\s\S]*selectedScope=\{\{ jobId, projectId, customerId, estimateId \}\}/);
+  // Codex P2 2 (this PR): the job wrapper supplies a fixed job scope and
+  // no scopeOptions, so the Today scope picker cannot appear in the sheet.
+  assert.doesNotMatch(jobWorkspace, /scopeOptions/);
+  assert.doesNotMatch(jobSheet, /scopeOptions/);
   assert.match(jobSheet, /<JobAthenaWorkspace[\s\S]*\bcompact\b/);
 });
 

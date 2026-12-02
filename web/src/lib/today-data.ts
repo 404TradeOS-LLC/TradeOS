@@ -96,6 +96,8 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
       assignee: job.assignedTechnicians.map((tech) => tech.name).join(", ") || null, status: job.status,
       href: field ? `/field?job=${job.id}` : `/dispatch?view=all&q=${encodeURIComponent(job.jobNumber)}`,
       siteAddress: job.project?.siteAddress ?? null,
+      jobId: job.id, projectId: job.project?.id ?? null, projectName: job.project?.name ?? null,
+      customerId: job.customer?.id ?? null, customerName: job.customer?.name ?? null,
     });
     addOverdueJobs(todayJobs);
   });
@@ -173,6 +175,8 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
         assignee: job.assignedTechnicians.map((tech) => tech.name).join(", ") || null, status: job.status,
         href: field ? `/field?job=${job.id}` : `/dispatch?view=all&q=${encodeURIComponent(job.jobNumber)}`,
         siteAddress: job.project?.siteAddress ?? null,
+        jobId: job.id, projectId: job.project?.id ?? null, projectName: job.project?.name ?? null,
+        customerId: job.customer?.id ?? null, customerName: job.customer?.name ?? null,
       });
     }
   }));
@@ -188,7 +192,7 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
         if (task.status === "completed") continue;
         const jobId = "jobId" in task ? task.jobId : null;
         const href = field ? `/field?job=${encodeURIComponent(String(jobId))}` : `/projects/${task.projectId}?tab=tasks`;
-        const target = { projectId: task.projectId, taskId: task.id, status: task.status, updatedAt: task.updatedAt };
+        const target = { projectId: task.projectId, taskId: task.id, status: task.status, updatedAt: task.updatedAt, ...(task.projectName ? { projectName: task.projectName } : {}) };
         const personallyAssigned = field && task.canUpdateStatus === true && typeof task.assignedUserId === "string" && task.assignedUserId.length > 0 && typeof settings.currentUserId === "string" && task.assignedUserId === settings.currentUserId && typeof jobId === "string";
         const editable = field ? personallyAssigned ? { task: { ...target, access: "assigned-field" as const, jobId } } : {} : { task: target };
         const context = [task.projectName, field ? task.jobTitle : null].filter(Boolean).join(" · ");

@@ -16,12 +16,15 @@ interface StatusBadgeProps {
 // color the design system doesn't define. Neutral/closed states use muted.
 //
 // Uses --accent/--accent-foreground rather than --primary/--primary-foreground:
-// copper itself (--primary, #b87333) is only 3.74:1 as text on the card
-// surface - fails WCAG AA's 4.5:1 (confirmed by computing the real contrast
-// ratio, the same audit that caught --copper-foreground's failure on solid
-// copper buttons). --accent-foreground is a darker copper shade chosen
-// specifically to pass as text (6.12:1 light / 13.10:1 dark) while staying
-// in the same copper family.
+// copper itself (--primary, #b87333) is only 3.73:1 as text on the light
+// card and 4.23:1 on the dark accent - fails WCAG AA's 4.5:1 (confirmed by
+// computing the real contrast ratio, the same audit that caught
+// --copper-foreground's failure on solid copper buttons).
+// --accent-foreground passes as text on the accent surface it actually
+// sits on: 4.80:1 light (#94542f on #eee7df), 12.15:1 dark (#f2ddc2 on the
+// 16%-copper accent) - recomputed when dark --copper was unified to
+// #b87333. (The previous comment's 6.12:1 / 13.10:1 were text-on-card
+// figures, not the operative on-accent pair.)
 // Solid semantic fills use their paired foreground token so badge text stays
 // contrast-safe in both themes. The prior translucent fill/text combination
 // was readable on the page surface but did not guarantee 4.5:1 on the badge.
