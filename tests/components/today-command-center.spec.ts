@@ -56,13 +56,11 @@ for (const width of [390, 768, 1024, 1440]) {
       await expect(workspace).not.toBeVisible();
       await expect(timeline.getByRole('button', { name: /Synthetic kitchen framing/ })).toBeFocused();
 
-      const athena = page.getByRole('button', { name: /Athena Operations partner/ });
-      await expect(athena).toHaveAttribute('aria-expanded', 'true');
+      // The Athena toggle is gone by design: Today carries a composer card
+      // below the greeting, not a collapsible "Athena / Operations partner"
+      // header. With Athena unavailable the card is a plain fallback line.
+      await expect(page.getByRole('button', { name: /Athena Operations partner/ })).toHaveCount(0);
       await expect(page.getByText('Athena is unavailable for this workspace.', { exact: false })).toBeVisible();
-      await athena.click();
-      await expect(athena).toHaveAttribute('aria-expanded', 'false');
-      await athena.click();
-      await expect(athena).toHaveAttribute('aria-expanded', 'true');
 
       const dock = page.getByRole('navigation', { name: '404TradeOS Control Dock' });
       await expect(dock).toBeVisible();

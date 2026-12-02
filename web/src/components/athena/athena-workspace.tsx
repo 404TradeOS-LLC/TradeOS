@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, Fragment, useCallback, useRef, useState } from "react";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowRight, CheckCircle2, CircleSlash2, Layers, Paperclip, Sparkles, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -638,7 +637,14 @@ export function AthenaWorkspace({
                   }}
                 />
                 <div className="flex items-start gap-3">
-                  <Image src="/brand/mark-copper-1024.png" alt="" width={40} height={40} className="mt-1 shrink-0 rounded-lg border border-border" />
+                  {/* Plain img, not next/image: the component-test harness
+                    bundles this workspace in a plain webpack bundle with no
+                    `process` global, and next/image reads `process` at module
+                    evaluation (use-image-config), which unmounts the whole
+                    Today page there. A fixed 40px static mark needs no
+                    optimizer. */}
+                  {/* eslint-disable-next-line @next/next/no-img-element -- see comment above */}
+                  <img src="/brand/mark-copper-1024.png" alt="" width={40} height={40} className="mt-1 shrink-0 rounded-lg border border-border" />
                   <div className="min-w-0 flex-1">
                     <label htmlFor="athena-message" className="sr-only">Ask Athena</label>
                     <Textarea
