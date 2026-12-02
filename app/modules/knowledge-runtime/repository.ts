@@ -18,6 +18,24 @@ const TRADE_ALIASES: Record<string, string[]> = {
   Siding: ["siding", "soffit", "fascia", "hardie", "smartside"],
 };
 
+// AIE-009: function and question words that never identify a knowledge
+// record. Mirrors the house stopword list in the Athena costbook provider
+// (CATALOG_SEARCH_STOPWORDS in app/modules/athena-context-engine/providers/
+// costbookProvider.ts), extended for contractor scope text — "and" scored
+// 14 points per matched keyword before this list existed. Only words
+// tokenize() can emit (three letters or more) are listed.
+const KNOWLEDGE_SEARCH_STOPWORDS = new Set([
+  "about", "after", "all", "and", "any", "been", "before", "being", "between",
+  "but", "can", "cost", "costing", "costs", "could", "did", "does", "during",
+  "each", "find", "for", "from", "get", "give", "has", "have", "here", "how",
+  "into", "its", "look", "many", "much", "not", "over", "per", "please",
+  "price", "prices", "pricing", "show", "should", "tell", "than", "that",
+  "the", "their", "them", "then", "there", "they", "this", "through",
+  "under", "upon", "was", "were", "what", "whats", "when", "where", "which",
+  "who", "whom", "whose", "why", "will", "with", "within", "without", "would",
+  "you", "your",
+]);
+
 export function getKnowledgeRepositorySnapshot(): KnowledgeRepositorySnapshot {
   return getCachedKnowledgeRepositorySnapshot(() => {
     const source = loadKnowledgeEngineSnapshot();
@@ -106,7 +124,12 @@ export function searchKnowledgeRecords(
   const queryWords = tokenizeToWords(query);
   if (queryWords.length === 0) return [];
 
-  const queryKeywords = tokenize(query);
+  // AIE-009: function and question words never identify a record — "and"
+  // scored 14 points per matched keyword before this filter, so a scope
+  // full of connectives matched unrelated packages. Filter them from the
+  // keyword set only; queryWords stays whole so a real phrase such as
+  // "kitchen and bath" still earns its name/category phrase bonus below.
+  const queryKeywords = tokenize(query).filter((keyword) => !KNOWLEDGE_SEARCH_STOPWORDS.has(keyword));
 
   return records
     .map((record) => {
@@ -462,7 +485,10 @@ function pickDominantCandidateTrade(candidateTrades: string[]): string | null {
   return !second || topCount > second[1] ? topTrade : null;
 }
 
-function containsSubsequence(haystack: string[], needle: string[]): boolean {
+// Exported for matcher.ts (AIE-009): the rerank needs the same token and
+// phrase primitives the repository scores with, so a boost is judged on the
+// same words the search matched on.
+export function containsSubsequence(haystack: string[], needle: string[]): boolean {
   if (needle.length > haystack.length) return false;
   outer: for (let start = 0; start <= haystack.length - needle.length; start += 1) {
     for (let offset = 0; offset < needle.length; offset += 1) {
@@ -473,7 +499,7 @@ function containsSubsequence(haystack: string[], needle: string[]): boolean {
   return false;
 }
 
-function tokenizeToWords(value: string): string[] {
+export function tokenizeToWords(value: string): string[] {
   return normalizeText(value)
     .split(/[^a-z0-9]+/g)
     .filter((token) => token.length > 0);
@@ -503,8 +529,13 @@ function scoreRecord(
   descriptionWords: ReadonlySet<string>
 ) {
   let score = matchedKeywords.length * 14;
-  if (containsSubsequence(tokenizeToWords(record.name), queryWords)) score += 30;
-  if (containsSubsequence(tokenizeToWords(record.category), queryWords)) score += 12;
+  // AIE-009: the phrase bonus needs a content word — a stopword-only query
+  // such as "and" otherwise still scores +30 on any record whose name
+  // contains "and" as a word. "kitchen and bath" keeps its bonus: the
+  // phrase contains content words.
+  const hasContentWord = queryWords.some((word) => !KNOWLEDGE_SEARCH_STOPWORDS.has(word));
+  if (hasContentWord && containsSubsequence(tokenizeToWords(record.name), queryWords)) score += 30;
+  if (hasContentWord && containsSubsequence(tokenizeToWords(record.category), queryWords)) score += 12;
   if (record.trade != null) {
     const trade = record.trade;
     if (queryKeywords.some((keyword) => buildTradeKeywords(trade).includes(keyword))) score += 10;

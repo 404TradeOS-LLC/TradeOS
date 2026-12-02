@@ -1,6 +1,7 @@
 import { basePrisma, prisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
 import { resolveScopeClarification } from "./scopeClarification";
+import { scoreNameMatch } from "./nameMatching";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { EstimateEngineService } from "../estimate-engine/service";
 import { KnowledgeRuntimeService } from "../knowledge-runtime/service";
@@ -523,16 +524,3 @@ function normalizeText(value: string) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-function scoreNameMatch(source: string, target: string) {
-  const sourceNormalized = normalizeText(source);
-  const targetNormalized = normalizeText(target);
-  if (sourceNormalized === targetNormalized) return 100;
-  if (targetNormalized.includes(sourceNormalized) || sourceNormalized.includes(targetNormalized)) return 84;
-
-  const sourceTokens = new Set(sourceNormalized.split(" ").filter(Boolean));
-  const targetTokens = new Set(targetNormalized.split(" ").filter(Boolean));
-  const overlap = [...sourceTokens].filter((token) => targetTokens.has(token)).length;
-  const denominator = Math.max(sourceTokens.size, targetTokens.size, 1);
-
-  return Math.round((overlap / denominator) * 100);
-}

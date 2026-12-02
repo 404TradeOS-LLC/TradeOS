@@ -25,9 +25,11 @@ import type { AIEstimateSuggestion, ParsedScopeQuantity } from "./types";
  * `parseBoundedQuantity`, `dedupeQuantities`, `normalizeText`,
  * `normalizeQuantity`) still lives in `structuredEstimator.ts` and is
  * imported here — this module holds only the per-clause layer on top of
- * it. The structured estimator currently carries its own copies of the
- * per-clause helpers (PR #1231); once that PR lands, the follow-up is to
- * delete those copies and import from here instead.
+ * it. The structured estimator used to carry its own copies of the
+ * per-clause helpers; those were deleted in the AIE-009 remainder work
+ * and it now imports them from here instead (the cycle is safe under
+ * CJS: both modules use the imports only at call time, never at
+ * module-evaluation time).
  */
 
 /**
