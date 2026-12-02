@@ -1,9 +1,20 @@
 import Link from "next/link";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { ProposalPdfPreviewViewer } from "@/components/proposals/proposal-pdf-preview-viewer";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SummaryMetricCard } from "@/components/shared/summary-metric-card";
-import { getProject, getProposal } from "@/lib/api";
+import {
+  getBrandStudioProfile,
+  getEstimate,
+  getOrganizationSettings,
+  getProject,
+  getProposal,
+} from "@/lib/api";
+import {
+  deriveEstimateScope,
+  resolvePreviewCompanyName,
+} from "@/lib/proposal-preview";
 import { getSessionToken } from "@/lib/session";
 
 export default async function ProposalPreviewPage({
@@ -15,6 +26,42 @@ export default async function ProposalPreviewPage({
   const token = await getSessionToken();
   const [project, proposal] = await Promise.all([getProject(token ?? "", projectId), getProposal(token ?? "", proposalId)]);
   const pdfUrl = `/api/documents/proposals/${proposal.id}/pdf?disposition=inline`;
+
+  // Codex review repair (beta item #14): the phone view must print what
+  // the letter PDF prints. The PDF derives the scope from the estimate's
+  // line items, prints the estimate's creation date as the issued date,
+  // and resolves the company name through the brand precedence — none of
+  // which the bare proposal record carries. Load them here; every read is
+  // best-effort (allSettled) so a failed estimate/brand read degrades to
+  // the previous proposal-record rendering instead of breaking the page.
+  const [estimateResult, brandResult, settingsResult] =
+    await Promise.allSettled([
+      proposal.estimateId
+        ? getEstimate(token ?? "", proposal.estimateId)
+        : Promise.resolve(null),
+      getBrandStudioProfile(token ?? ""),
+      getOrganizationSettings(token ?? ""),
+    ]);
+  const estimate =
+    estimateResult.status === "fulfilled" ? estimateResult.value : null;
+  const estimateScope =
+    estimate != null && !proposal.scopeOfWork
+      ? deriveEstimateScope(
+          estimate.lineItems,
+          proposal.showLineItemDetail,
+        )
+      : null;
+  const resolvedCompanyName = resolvePreviewCompanyName({
+    brandDisplayName:
+      brandResult.status === "fulfilled"
+        ? brandResult.value.companyDisplayName
+        : null,
+    legacyCompanyName:
+      settingsResult.status === "fulfilled"
+        ? (settingsResult.value.settings.companyName ?? null)
+        : null,
+    proposalCompanyName: proposal.companyName,
+  });
 
   return (
     <div className="flex flex-col gap-6">
@@ -49,13 +96,22 @@ export default async function ProposalPreviewPage({
             />
             <SummaryMetricCard label="Timeline" value={proposal.timeline ?? "Not set"} />
           </div>
-          <div className="overflow-hidden rounded-2xl border border-border/70 bg-muted/20">
-            <iframe
-              src={pdfUrl}
-              title="Proposal PDF Preview"
-              className="h-[78vh] w-full bg-white"
-            />
-          </div>
+          {/* Beta item #14: on phones the preview renders the proposal as
+              reflowable HTML instead of the letter-width PDF iframe, which
+              ran off the right edge at ~390px. Desktop keeps the iframe. */}
+          <ProposalPdfPreviewViewer
+            proposal={proposal}
+            project={{
+              name: project.name,
+              siteAddress: project.siteAddress,
+              customerName: project.customer?.name ?? null,
+              customerEmail: project.customer?.email ?? null,
+            }}
+            pdfUrl={pdfUrl}
+            estimateScope={estimateScope}
+            estimateCreatedAt={estimate?.createdAt ?? null}
+            resolvedCompanyName={resolvedCompanyName}
+          />
         </CardContent>
       </Card>
     </div>
