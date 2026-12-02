@@ -29,6 +29,7 @@ import { normalizeCostDataProvenanceStatus } from "../costbook/provenance";
 import type { CostDataProvenanceStatus } from "../costbook/provenance";
 import type {
   AthenaClaim,
+  AthenaContextUsedEntry,
   AthenaProviderSection,
   ClaimKind,
   ClaimState,
@@ -603,6 +604,52 @@ export function buildClaims(input: BuildClaimsInput): AthenaClaim[] {
 
   applyConflicts(claims);
   return claims;
+}
+
+/**
+ * AIE-005 Slice 4 — `contextUsed` upgrade (design §9): attach the claims
+ * built from each provider's section to that section's `contextUsed`
+ * entry, as `{ claimId, state }[]`. Provider-section counts stay for
+ * compatibility; an entry whose section yielded no claims keeps its
+ * existing shape (no `claims` field is added). A claim attaches to every
+ * provider in its evidence set — for a derived claim, transitively
+ * through its `inputClaimIds`, since a derived claim carries no evidence
+ * of its own. A claim whose evidence names no context provider (e.g. a
+ * `user-supplied` claim from the request itself) attaches to no entry.
+ * States are assembly-time; the Truth Protocol ledger records the
+ * response-time effective states. Pure: the input entries are not
+ * mutated.
+ */
+export function attachClaimsToContextUsed(
+  contextUsed: AthenaContextUsedEntry[],
+  claims: AthenaClaim[]
+): AthenaContextUsedEntry[] {
+  const byId = new Map(claims.map((claim) => [claim.id, claim]));
+  const providerIdsFor = (claim: AthenaClaim, seen: ReadonlySet<string>): Set<string> => {
+    const providers = new Set<string>();
+    for (const source of claim.evidence) providers.add(source.providerId);
+    if (claim.inputClaimIds) {
+      const nextSeen = new Set(seen);
+      nextSeen.add(claim.id);
+      for (const inputId of claim.inputClaimIds) {
+        if (nextSeen.has(inputId)) continue;
+        const input = byId.get(inputId);
+        if (input) {
+          for (const providerId of providerIdsFor(input, nextSeen)) providers.add(providerId);
+        }
+      }
+    }
+    return providers;
+  };
+  const providersByClaim = new Map(
+    claims.map((claim) => [claim.id, providerIdsFor(claim, new Set())])
+  );
+  return contextUsed.map((entry) => {
+    const entryClaims = claims
+      .filter((claim) => providersByClaim.get(claim.id)?.has(entry.providerId))
+      .map((claim) => ({ claimId: claim.id, state: claim.state }));
+    return entryClaims.length > 0 ? { ...entry, claims: entryClaims } : entry;
+  });
 }
 
 // --- User-supplied facts -------------------------------------------------

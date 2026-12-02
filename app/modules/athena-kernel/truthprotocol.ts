@@ -183,15 +183,21 @@ interface EffectiveState {
 }
 
 /**
- * Re-derives each claim's effective state at response time. Two rules only
- * — this is the re-check Slice 3 owns (the post-merge risk note assigns it
- * here, before Gate 2 ships with the guarantee):
+ * Re-derives each claim's effective state at response time. Three rules —
+ * the first two are the re-check Slice 3 owns (the post-merge risk note
+ * assigns it here, before Gate 2 ships with that guarantee); the third is
+ * the Slice 4 (AIE-005) per-claim source-coverage check:
  * - A claim that was `verified` at assembly and whose evidence expired by
  *   response time re-derives as `stale`. A claim that was `unverified`
  *   stays `unverified` with the expiry appended to its reason (provenance
  *   wins over expiry: an undocumented claim was never verifiable).
  * - A derived claim re-derives from its `inputClaimIds`' re-checked
  *   states under the §4.3 weakness order.
+ * - A claim with no evidence source — no evidence attached and, for a
+ *   derived claim, no evidence behind any input — re-derives as
+ *   `unknown`, whatever its assembly state claimed. An asserted value
+ *   must have ≥1 evidence source; a `verified` label on a sourceless
+ *   claim never validates an assertion (fail closed).
  * Source-version / source-hash mismatch cannot be detected from the
  * assembly-time snapshot alone (no live source read at verification time)
  * — that stays out of scope; only TTL/expiry is re-checked here.
@@ -230,6 +236,13 @@ function rederiveEffectiveStates(claims: AthenaClaim[], now: Date): Map<string, 
           reason: weakest.reason ?? `derived from ${weakest.state} input`,
         };
       }
+    } else if (claim.evidence.length === 0) {
+      // Slice 4 source coverage: a non-derived claim with no evidence
+      // source cannot be verified, whatever its assembly state claimed.
+      // A derived claim never reaches this branch with an uncovered
+      // input — its inputs re-derive as `unknown` above and the
+      // weakness order carries that through.
+      result = { state: "unknown", reason: "no evidence source attached" };
     } else if (claim.state === "verified") {
       const expired = claim.evidence.find(
         (source) => source.expiresAt !== undefined && Date.parse(source.expiresAt) <= now.getTime()
@@ -801,7 +814,10 @@ export function verifyDraftClaims(
       })),
       ...unknownMatched.map((item) => ({
         value: item.claim.value,
-        reason: "no evidence admitted",
+        // The effective reason names the cause — "no evidence source
+        // attached" for a sourceless claim (Slice 4 coverage), the
+        // claim's own reason otherwise.
+        reason: item.effectiveState.reason ?? "no evidence admitted",
       })),
       ...customerBlocked.map((item) => ({
         value: item.claim.value,
