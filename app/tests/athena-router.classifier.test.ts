@@ -216,6 +216,31 @@ describe("parseCodeReferenceQuery", () => {
     expect(parseCodeReferenceQuery("Texas")).toEqual({ state: "TX" });
   });
 
+  it("finds the location when it is not the final segment", () => {
+    expect(parseCodeReferenceQuery("What permits do I need in Texas for electrical work?")).toEqual({
+      state: "TX",
+      topic: "electrical",
+    });
+    expect(parseCodeReferenceQuery("Do I need a permit in Texas for a deck?")).toEqual({ state: "TX" });
+    expect(parseCodeReferenceQuery("Do I need a permit for electrical work in Indiana?")).toEqual({
+      state: "IN",
+      topic: "electrical",
+    });
+  });
+
+  it("does not route conversational words to the lookup", () => {
+    // "Hi" and "Ok" coincide with the HI/OK codes; only an uppercase
+    // two-letter bare code counts. Full questions still resolve lowercase
+    // codes ("in tx?").
+    expect(parseCodeReferenceQuery("Hi")).toBeNull();
+    expect(parseCodeReferenceQuery("Ok")).toBeNull();
+    expect(parseCodeReferenceQuery("in")).toBeNull();
+    expect(classifyAthenaIntent("Hi").intent).toBe("draft_response");
+    expect(classifyAthenaIntent("Ok").intent).toBe("draft_response");
+    expect(parseCodeReferenceQuery("OK")).toEqual({ state: "OK" });
+    expect(classifyAthenaIntent("OK")).toMatchObject({ intent: "code_references" });
+  });
+
   it("returns null when no state can be resolved", () => {
     // No location at all, and a county with no state.
     expect(parseCodeReferenceQuery("Do I need a permit?")).toBeNull();

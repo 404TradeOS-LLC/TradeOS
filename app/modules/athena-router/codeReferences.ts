@@ -46,19 +46,26 @@ export function parseCodeReferenceQuery(message: string): { state: string; count
   // A bare location reply ("Vigo County, IN") carries no "in"/"for"
   // segment — see parseBareLocation below.
   if (segments.length < 2) return parseBareLocation(message);
-  const location = LOCATION_SUFFIX.exec(segments[segments.length - 1]);
-  if (!location) return null;
-
-  const [, county, rawState] = location;
-  const state = resolveStateCode(rawState.trim());
-  if (!state) return null;
-  const request = segments.slice(0, -1).join(" ");
-  const topics = SPECIFIC_TOPICS.filter(([, pattern]) => pattern.test(request));
-  return {
-    state,
-    ...(county ? { county: county.trim() } : {}),
-    ...(topics.length === 1 ? { topic: topics[0][0] } : {}),
-  };
+  // The location need not be the final segment: "What permits do I need
+  // in Texas for electrical work?" splits after both "in" and "for", and
+  // only the middle segment is the location. Try each segment in order;
+  // the first that resolves to a real state wins, and the topic is
+  // matched against the rest of the message.
+  for (let i = 1; i < segments.length; i++) {
+    const location = LOCATION_SUFFIX.exec(segments[i]);
+    if (!location) continue;
+    const [, county, rawState] = location;
+    const state = resolveStateCode(rawState.trim());
+    if (!state) continue;
+    const request = [...segments.slice(0, i), ...segments.slice(i + 1)].join(" ");
+    const topics = SPECIFIC_TOPICS.filter(([, pattern]) => pattern.test(request));
+    return {
+      state,
+      ...(county ? { county: county.trim() } : {}),
+      ...(topics.length === 1 ? { topic: topics[0][0] } : {}),
+    };
+  }
+  return null;
 }
 
 // State codes are uppercase in US_STATES; accept "tx" as well as "TX".
@@ -82,7 +89,17 @@ export function parseBareLocation(message: string): { state: string; county?: st
   const location = LOCATION_SUFFIX.exec(message.trim());
   if (!location) return null;
   const [, county, rawState] = location;
-  const state = resolveStateCode(rawState.trim());
+  const stateText = rawState.trim();
+  // CodeRabbit: "Hi" and "Ok" are conversational words, not Hawaii and
+  // Oklahoma. A two-letter bare code must be typed in uppercase to count
+  // as a code; full state names stay case-insensitive. (Inside a full
+  // question — "Do I need a permit in tx?" — lowercase codes still
+  // resolve through the segment path above; only the bare-reply path is
+  // strict.) Residual ambiguity: an all-caps "OK" acknowledgment would
+  // still route to the lookup; it is a read-only reference search, and
+  // blocking "OK" would break a real Oklahoma reply.
+  if (/^[a-z]{2}$/i.test(stateText) && stateText !== stateText.toUpperCase()) return null;
+  const state = resolveStateCode(stateText);
   if (!state) return null;
   return {
     state,
