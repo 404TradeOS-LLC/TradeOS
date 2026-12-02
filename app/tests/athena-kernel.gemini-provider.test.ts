@@ -1,3 +1,4 @@
+import { ATHENA_PROVIDER_AGGREGATE_BUDGET } from "../modules/athena-context-engine/budget";
 import { AthenaKernelError } from "../modules/athena-kernel/errors";
 import { buildClaims } from "../modules/athena-kernel/claims";
 import { GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, selectBudgetAdmittedSections } from "../modules/athena-kernel/provider";
@@ -625,7 +626,10 @@ describe("GoogleGeminiAthenaProvider", () => {
       expect(userText).toContain("[claim: unverified — reference data, confirm before quoting]");
       expect(userText).toContain("Copper Pipe — $8.25 per ft [claim: verified]");
       // One additive system-prompt sentence (§3.3): the prompt stays a
-      // backstop; enforcement is backend-side (Slice 3).
+      // backstop; enforcement is backend-side (Slice 3). The rule is
+      // scoped to tagged values — untagged figures such as estimate
+      // totals stay repeatable as supplied context.
+      expect(systemPrompt).toContain("Repeat a tagged number, date, or status only as shown with its claim tag");
       expect(systemPrompt).toContain("never upgrade an 'unverified' or 'stale' claim to a certain statement");
     });
 
@@ -696,6 +700,100 @@ describe("GoogleGeminiAthenaProvider", () => {
       // reference row is never rendered to the model.
       expect(userText).toContain("3-5/8 Inch 20 Gauge Steel Stud Install — $2.50 per LF [claim: conflicting — evidence disagrees on this price]");
       expect(userText).not.toContain("$1.98");
+    });
+
+    it("a zero-cost KE row renders no price and no tag, matching the builder", async () => {
+      const context = makeContext({
+        knowledgeEngine: makeSection({
+          sensitivity: "public",
+          source: { providerId: "tradeos.athena.context.knowledge-engine", providerVersion: "1.0.0" },
+          data: {
+            results: [
+              keReferenceRow({
+                metadata: {
+                  source: "knowledge-engine",
+                  laborCost: 0,
+                  materialCost: 0,
+                  equipmentCost: 0,
+                  totalUnitCost: 0,
+                  provenanceStatus: "unverified-legacy",
+                },
+              }),
+            ],
+          },
+        }),
+      });
+
+      const { userText, claims } = await draftWithClaims(context, "What does the steel stud install cost?");
+
+      // The builder creates no amount claim for a non-positive total, so
+      // the renderer must not show an untagged $0.00 either.
+      expect(claims).toHaveLength(0);
+      expect(userText).toContain("3-5/8 Inch 20 Gauge Steel Stud Install");
+      expect(userText).not.toContain("$0.00");
+      expect(userText).not.toContain("[claim:");
+    });
+
+    it("a priced KE row without a unit still renders its price with its tag", async () => {
+      const context = makeContext({
+        knowledgeEngine: makeSection({
+          sensitivity: "public",
+          source: { providerId: "tradeos.athena.context.knowledge-engine", providerVersion: "1.0.0" },
+          data: { results: [keReferenceRow({ unitOfMeasure: undefined })] },
+        }),
+      });
+
+      const { userText } = await draftWithClaims(context, "What does the steel stud install cost?");
+
+      expect(userText).toContain("3-5/8 Inch 20 Gauge Steel Stud Install");
+      expect(userText).toContain("$1.98");
+      expect(userText).toContain("[claim: unverified — reference data, confirm before quoting]");
+      expect(userText).not.toContain("per LF");
+    });
+
+    it("admission does not depend on tag bytes: a section near the aggregate budget is admitted identically with and without claims", async () => {
+      // Size the KE description so the untagged section lands 30 bytes
+      // under the aggregate budget and the tagged rendering lands over
+      // it: without the untagged-measurement rule the provider's second
+      // admission pass would withhold the section the kernel built claims
+      // for (and keep claims the model never received). Sizes are
+      // measured from a probe, not hand-computed.
+      const maxBytes = ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes;
+      const keSection = (descriptionLength: number) =>
+        makeSection({
+          sensitivity: "public",
+          source: { providerId: "tradeos.athena.context.knowledge-engine", providerVersion: "1.0.0" },
+          data: { results: [keReferenceRow({ description: "x".repeat(descriptionLength) })] },
+        });
+      const costbookSection = makeSection({
+        source: { providerId: "tradeos.athena.context.costbook", providerVersion: "1.0.0" },
+        data: { materials: [documentedOrgMaterial()] },
+      });
+      const probe = makeContext({ costbook: costbookSection, knowledgeEngine: keSection(1000) });
+      const probeAdmitted = selectBudgetAdmittedSections(probe).admitted;
+      const costbookBytes = Buffer.byteLength(probeAdmitted.find((entry) => entry.key === "costbook")?.rendered ?? "", "utf8");
+      const keBytes = Buffer.byteLength(probeAdmitted.find((entry) => entry.key === "knowledgeEngine")?.rendered ?? "", "utf8");
+      const targetKeBytes = maxBytes - costbookBytes - 30;
+      const descriptionLength = 1000 + (targetKeBytes - keBytes);
+      expect(descriptionLength).toBeGreaterThan(1000);
+
+      const context = makeContext({ costbook: costbookSection, knowledgeEngine: keSection(descriptionLength) });
+      const withoutClaims = selectBudgetAdmittedSections(context);
+      expect(withoutClaims.admitted.map((entry) => entry.key)).toEqual(["costbook", "knowledgeEngine"]);
+      const claims = buildClaims({
+        sections: Object.fromEntries(withoutClaims.admitted.map((entry) => [entry.key, entry.section])),
+        orgId: "org-123",
+        now: NOW,
+      });
+      const withClaims = selectBudgetAdmittedSections(context, claims);
+      expect(withClaims.admitted.map((entry) => entry.key)).toEqual(withoutClaims.admitted.map((entry) => entry.key));
+      expect(withClaims.withheld).toBe(withoutClaims.withheld);
+
+      const { userText } = await draftWithClaims(context, "What does the steel stud install cost?");
+      expect(userText).toContain("3-5/8 Inch 20 Gauge Steel Stud Install");
+      expect(userText).toContain("$1.98 per LF");
+      expect(userText).toContain("[claim: unverified — reference data, confirm before quoting]");
+      expect(userText).toContain("Copper Pipe — $8.25 per ft [claim: verified]");
     });
   });
 });

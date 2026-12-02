@@ -161,6 +161,13 @@ Design rules:
   and the renderer. A budget-withheld section never reaches either, so
   Gate 2 can never accept a value the model never received. Slice 2
   asserts a withheld section yields no claims in the attached claim set.
+  Admission measures the **untagged** rendering (Slice 2, CodeRabbit
+  review on #1254): the kernel builds claims from one admission pass and
+  the provider renders from a second, and tags add bytes — measuring the
+  tagged rendering would let the second pass withhold a section the first
+  pass admitted (keeping claims the model never received) or admit a
+  later section with no claims. The rendered block may exceed the
+  measured budget by the tags' bytes (one short tag per priced row).
 - **Competing evidence survives name-dedup.** `mergeReferenceResults`
   drops a reference row whose normalized name already exists among the org
   rows — that is correct for *rendering* (one row per material in the
@@ -223,8 +230,12 @@ claim-state tag, e.g.
 
 The tag is the state (§4) plus a one-phrase reason. The system prompt gains
 one additive sentence (no other prompt change in this design): *"Repeat a
-number, date, or status only as shown with its claim tag; never upgrade an
-'unverified' or 'stale' claim to a certain statement."* The prompt stays a
+tagged number, date, or status only as shown with its claim tag; never upgrade an
+'unverified' or 'stale' claim to a certain statement."* The rule is scoped
+to tagged values — estimate totals and other untagged figures render
+without a claim tag and stay repeatable as supplied context (narrowed from
+"a number, date, or status" during Slice 2 review on #1254, because the
+unscoped wording could make the model omit valid untagged figures). The prompt stays a
 backstop; enforcement is backend-side (§5), never prompt-only.
 
 ## 4. Claim states

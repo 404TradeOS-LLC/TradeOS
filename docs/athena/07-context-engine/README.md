@@ -93,7 +93,7 @@ reference rows dropped by the #1236 name-dedup as read-only
 `competingEvidence` on the section (never rendered); a competing row can
 establish a `conflicting` claim for the same material but never authorizes a
 model assertion on its own. Since Slice 2 (2026-12-02) the renderer tags
-each rendered priced row with its claim's state (`formatClaimTag` in
+each rendered priced row that has a claim with its claim's state (`formatClaimTag` in
 `claims.ts`: `[claim: verified]`, or `[claim: <state> — <one-phrase
 reason>]`), from the same budget-admitted claim set the kernel built — a
 section withheld by the renderer budget yields no claims and no tags.

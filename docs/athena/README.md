@@ -114,9 +114,9 @@ reuses the same section in its desktop rail and compact mobile sheet. See
 for how the kernel derives the list. The response also carries a `claims`
 set (AIE-003 Slice 1): per-fact evidence claims built from the
 budget-admitted sections. Since AIE-003 Slice 2 (2026-12-02) the model
-input tags each rendered priced row with its claim state (`[claim:
+input tags each rendered priced row that has a claim with its claim state (`[claim:
 verified]`, or `[claim: <state> — <one-phrase reason>]`), and the system
-prompt tells the model to repeat a number only as shown with its tag and
+prompt tells the model to repeat a tagged number only as shown with its tag and
 never upgrade an `unverified` or `stale` claim. The workspace does not
 render claim states yet (AIE-029 evidence-aware UX); the field is present
 in `AthenaKernelResult` for later slices.

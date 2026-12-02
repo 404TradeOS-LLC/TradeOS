@@ -83,8 +83,10 @@ const GEMINI_SYSTEM_PROMPT =
   "Never invent amounts, measurements, dates, or statuses. " +
   // AIE-003 Slice 2 (§3.3): one additive sentence — the prompt is a
   // backstop, not the enforcement. A claim tag states what may be
-  // repeated; the backend gate that enforces it is Slice 3.
-  "Repeat a number, date, or status only as shown with its claim tag; never upgrade an 'unverified' or 'stale' claim to a certain statement. " +
+  // repeated; the backend gate that enforces it is Slice 3. The rule is
+  // scoped to *tagged* values: estimate totals and other untagged figures
+  // render without a claim tag and stay repeatable as supplied context.
+  "Repeat a tagged number, date, or status only as shown with its claim tag; never upgrade an 'unverified' or 'stale' claim to a certain statement. " +
   "Never claim a business record was changed — drafts change nothing. " +
   "Never expose organization or user ids, tokens, or internal permission names. " +
   "When the question needs data that is not in the context, say what is missing instead of guessing. " +
@@ -240,10 +242,11 @@ function renderCostbookSection(data: unknown, claims?: Map<string, AthenaClaim>)
     if (!name) continue;
     const cost = formatMoney(entry.unitCost);
     const unit = asText(entry.unitOfMeasure);
-    // AIE-003 Slice 2 (§3.3): each rendered priced row carries its claim
-    // tag. The source id mirrors claims.ts `readCostbookRow` (materialId
-    // preferred, id as fallback) so the tag matches the claim the builder
-    // derived for this row; a row with no claim renders without a tag.
+    // AIE-003 Slice 2 (§3.3): each rendered priced row that has a claim
+    // carries its claim tag. The source id mirrors claims.ts
+    // `readCostbookRow` (materialId preferred, id as fallback) so the tag
+    // matches the claim the builder derived for this row; a row with no
+    // claim renders without a tag.
     const tag = claimTagFor(claims, asText(entry.materialId) ?? asText(entry.id));
     lines.push(`- ${name}${cost !== undefined ? ` — ${cost}` : ""}${unit ? ` per ${unit}` : ""}${tag ? ` ${tag}` : ""}`);
   }
@@ -285,12 +288,18 @@ function renderKnowledgeSection(data: unknown, claims?: Map<string, AthenaClaim>
     // AIE-003 Slice 2 (§3.3): a KE reference row renders its reference
     // unit cost — the price was in the section data all along, the
     // renderer dropped it — with its claim tag. The source id mirrors
-    // claims.ts `readKnowledgeRow` (`knowledge:<id>`).
+    // claims.ts `readKnowledgeRow` (`knowledge:<id>`). The price renders
+    // only when the total is a finite positive amount, exactly as the
+    // builder requires for a claim — a zero or negative total renders no
+    // price and no tag. The price renders on its own: a row with a price
+    // but no unit still shows the amount (the builder still claims it).
     const metadata = isRecord(entry.metadata) ? entry.metadata : undefined;
-    const price = metadata ? formatMoney(metadata.totalUnitCost) : undefined;
+    const amount = metadata ? asNumber(metadata.totalUnitCost) : undefined;
+    const price = amount !== undefined && amount > 0 ? formatMoney(amount) : undefined;
     const tag = claimTagFor(claims, asText(entry.id) ? `knowledge:${asText(entry.id) as string}` : undefined);
     const header = `${name}${type ? ` [${type}]` : ""}${category ? ` (${category}${trade ? `, ${trade}` : ""})` : ""}`;
-    lines.push(`- ${header}${description ? `: ${description}` : ""}${unit ? ` — ${price ? `${price} ` : ""}per ${unit}` : ""}${provenance ? ` [provenance: ${provenance}]` : ""}${tag ? ` ${tag}` : ""}`);
+    const pricing = price ? ` — ${price}${unit ? ` per ${unit}` : ""}` : unit ? ` — per ${unit}` : "";
+    lines.push(`- ${header}${description ? `: ${description}` : ""}${pricing}${provenance ? ` [provenance: ${provenance}]` : ""}${tag ? ` ${tag}` : ""}`);
   }
   if (lines.length === 0) {
     const stats = isRecord(data.stats) ? data.stats : undefined;
@@ -469,6 +478,14 @@ export function selectBudgetAdmittedSections(
   // AIE-003 Slice 2: the same admitted set goes to `buildClaims` and the
   // renderer (§3.1), so the tags render from the identical claim set the
   // kernel built — a withheld section yields no claims and no tags.
+  // Admission measures the UNTAGGED rendering: the kernel builds claims
+  // from one admission pass and the provider renders from a second, and
+  // tags add bytes — measuring the tagged rendering would let the second
+  // pass withhold a section the first pass admitted (keeping claims the
+  // model never received) or admit a later section with no claims. The
+  // stored rendering carries the tags; the admitted set is identical in
+  // both passes. The rendered block may exceed the measured budget by the
+  // tags' bytes — one short tag per priced row, bounded.
   const claimsById = claimsBySourceId(claims);
   let sectionBytes = 0;
   let withheld = 0;
@@ -476,14 +493,15 @@ export function selectBudgetAdmittedSections(
   for (const { key, label } of SECTION_DISPLAY_ORDER) {
     const section = context[key];
     if (!section) continue;
-    const rendered = renderProviderSection(key, label, section, orgId, claimsById);
-    if (!rendered) continue;
-    const bytes = Buffer.byteLength(rendered, "utf8");
-    if (sectionBytes + bytes > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes || minimalText.length + 2 + rendered.length > maxChars) {
+    const measured = renderProviderSection(key, label, section, orgId);
+    if (!measured) continue;
+    const bytes = Buffer.byteLength(measured, "utf8");
+    if (sectionBytes + bytes > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes || minimalText.length + 2 + measured.length > maxChars) {
       withheld += 1;
       continue;
     }
     sectionBytes += bytes;
+    const rendered = claimsById ? renderProviderSection(key, label, section, orgId, claimsById) ?? measured : measured;
     admitted.push({ key, section, rendered });
   }
   return { admitted, withheld };
@@ -502,7 +520,9 @@ function renderGeminiContextBlock(context: AthenaAIContext | undefined, claims?:
   // truncated mid-section — while the whole block stays inside the context
   // budget and the sections stay inside the provider aggregate budget.
   // The admission itself lives in `selectBudgetAdmittedSections` (AIE-003
-  // §3.1) so the kernel's claim builder sees the same admitted set.
+  // §3.1) so the kernel's claim builder sees the same admitted set; that
+  // function measures the untagged rendering, so the tags never change
+  // which sections are admitted.
   let text = minimalText;
   const { admitted, withheld } = selectBudgetAdmittedSections(context, claims);
   if (admitted.length > 0) {

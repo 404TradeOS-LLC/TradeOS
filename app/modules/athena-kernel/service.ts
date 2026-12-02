@@ -455,7 +455,9 @@ export class AthenaKernelService {
         // (§3.1): the same budget-admitted set goes to `buildClaims` and
         // (inside the provider) to the renderer, so a budget-withheld
         // section contributes zero claims and Gate 2 can never accept a
-        // value the model never received. The builder also receives the
+        // value the model never received. Admission measures the untagged
+        // rendering (Slice 2), so the claim tags the provider adds never
+        // change the admitted set. The builder also receives the
         // request's user-supplied facts. Claims are computed and attached
         // only — not yet rendered or enforced.
         const { admitted } = selectBudgetAdmittedSections(context);
