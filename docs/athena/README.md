@@ -111,7 +111,11 @@ The workspace's **Context used** section shows the latest response's
 with no attribution shows “No additional context used.” The job route
 reuses the same section in its desktop rail and compact mobile sheet. See
 [Context used in chat responses](07-context-engine/README.md#context-used-in-chat-responses)
-for how the kernel derives the list.
+for how the kernel derives the list. The response also carries a `claims`
+set (AIE-003 Slice 1): per-fact evidence claims built from the
+budget-admitted sections. The workspace does not render claim states yet
+(AIE-029 evidence-aware UX); the field is present in `AthenaKernelResult`
+for later slices.
 
 An `awaiting_approval` envelope reports that confirmation is required and
 points authorized users to the approvals queue. A future contractor

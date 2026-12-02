@@ -238,6 +238,17 @@ omits record content and identities, freshness details, and denial reasons.
 Attribution stays in the chat response and creates no persisted event or
 model input.
 
+`claims` (AIE-003 Slice 1) ride alongside `contextUsed`: per-claim evidence
+metadata — provider id/version, source record id, provenance status,
+fetched date, and TTL/expiry — for the requesting org's own rows, shared
+public reference rows, and the request itself. Claim values repeat facts
+already admitted to the model input; source ids name only the requester's
+own records, public vendored reference rows, or their own request id, never
+another tenant's records — claims inherit the section tenant boundary, so a
+foreign-tenant, unstamped, denied, or budget-withheld section yields zero
+claims. Claims are computed and attached only; they are not rendered to the
+model or enforced in Slice 1.
+
 ## Intent-matched tool discovery (2026-11-25)
 
 The kernel offers discovered tools by router intent and never invents a

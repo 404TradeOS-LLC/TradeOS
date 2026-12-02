@@ -32,10 +32,11 @@ import { AthenaKernelError, athenaValidationError, normalizeAthenaError } from "
 import { getAthenaFlags } from "./flags";
 import { assertTransition, getMaxRoundTrips, isTerminalState, nextRoundTripCount } from "./lifecycle";
 import { classifyAthenaCapability, evaluateAthenaPolicy } from "./policy";
-import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, resolveAthenaProvider } from "./provider";
+import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, resolveAthenaProvider, selectBudgetAdmittedSections } from "./provider";
+import { buildClaims, extractUserSuppliedFacts } from "./claims";
 import { getDailySpendStatus, parseDailySpendCapUsd } from "./spendCap";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
-import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaContextUsedEntry, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
+import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
 
 export const ATHENA_MAX_MESSAGE_LENGTH = 4_000;
 const DEFAULT_REQUEST_DEADLINE_MS = 15_000;
@@ -352,7 +353,10 @@ export class AthenaKernelService {
       await applyTransition("context_building", "context_assembly_started");
       const contextStart = Date.now();
       let contextUsed: AthenaContextUsedEntry[] = [];
-      let context = buildMinimalAthenaContext({ requestId: input.requestId, traceId, executionId, actor, request: input.request });
+      // AIE-003 Slice 1: the claim set built from the budget-admitted
+      // sections, attached alongside contextUsed on the draft and
+      // tool-combined results. Empty when no context was assembled.
+      let claims: AthenaClaim[] = [];      let context = buildMinimalAthenaContext({ requestId: input.requestId, traceId, executionId, actor, request: input.request });
       await emitSpan("context", "ok", Date.now() - contextStart, {
         sectionsIncluded: ["request", "organization", "user", "permissions", "selectedScope", "telemetry", ...(context.conversation ? ["conversation"] : [])],
         sectionsOmitted: ["weather", "calendar", "dispatch", "customers", "costbook", "knowledgeEngine", "inventory", "notifications", "mobile"],
@@ -445,6 +449,21 @@ export class AthenaKernelService {
             fallbackApplied: routerDecision.fallbackApplied,
           });
         }
+
+        // AIE-003 Slice 1 — build the claim set after assembly, before
+        // generateDraft (design §3.2). One budget decision, made once
+        // (§3.1): the same budget-admitted set goes to `buildClaims` and
+        // (inside the provider) to the renderer, so a budget-withheld
+        // section contributes zero claims and Gate 2 can never accept a
+        // value the model never received. The builder also receives the
+        // request's user-supplied facts. Claims are computed and attached
+        // only — not yet rendered or enforced.
+        const { admitted } = selectBudgetAdmittedSections(context);
+        claims = buildClaims({
+          sections: Object.fromEntries(admitted.map((entry) => [entry.key, entry.section])),
+          orgId: actor.orgId,
+          userFacts: extractUserSuppliedFacts(message, input.requestId),
+        });
 
         throwIfAborted();
         await applyTransition("planning", "intent_classified", { intent: routerResult.intent, routingStrategy: routerDecision.strategyId, fallbackApplied: routerDecision.fallbackApplied });
@@ -683,6 +702,7 @@ export class AthenaKernelService {
             warnings: successfulToolResults.flatMap((result) => result.warnings),
             followUps: successfulToolResults.flatMap((result) => result.followUps),
             contextUsed,
+            claims,
             telemetry: { traceId, executionId },
           };
           await applyTransition("succeeded", "tool_action_completed");
@@ -712,7 +732,7 @@ export class AthenaKernelService {
 
       await applyTransition("succeeded", "draft_response_completed");
       await executionStore.finalizeExecutionRecord({ executionId, safeSummary: draftResult.summary });
-      return { success: true, executionId, traceId, state: "succeeded", summary: draftResult.summary, message: draftResult.message, warnings: draftResult.warnings, followUps: [], contextUsed: draftResult.message === null ? [] : contextUsed, telemetry: { traceId, executionId } };
+      return { success: true, executionId, traceId, state: "succeeded", summary: draftResult.summary, message: draftResult.message, warnings: draftResult.warnings, followUps: [], contextUsed: draftResult.message === null ? [] : contextUsed, claims: draftResult.message === null ? [] : claims, telemetry: { traceId, executionId } };
     } catch (error) {
       if (error instanceof AthenaAbortedError) {
         const isExpired = error.reason === "deadline_exceeded";

@@ -791,6 +791,8 @@ Project Athena A12 business tools (`app/modules/athena-tools/**`) add no new RES
 
 Each kernel response includes `contextUsed: Array<{ providerId: string; label: string; itemCount: number }>`. The array describes provider sections with a positive item count admitted to the assembled context for a generated draft or successful tool response. Requests without a contribution or without a draft or successful tool response return `[]`. The response exposes metadata only. HTTP errors generated before a kernel response retain their existing shape.
 
+Each kernel response also includes `claims: Array<AthenaClaim>` (AIE-003 Slice 1, 2026-12-02): the evidence-claim set built from the budget-admitted sections — one claim per admitted priced fact, with its evidence sources (provider, source record id, provenance status, fetched date, TTL/expiry) and derived state (`verified` | `unverified` | `stale` | `conflicting`). Claims are computed and attached only in Slice 1: they are not rendered into the model input and not enforced. Requests without a draft or successful tool response return `claims: []` alongside `contextUsed: []`.
+
 The chat request body accepts `message`, optional `conversationId`, optional
 `selectedScope`, optional `idempotencyKey`, and the additive optional A14
 `interaction` object. `interaction.channel` is one of `text`, `mobile`, or
