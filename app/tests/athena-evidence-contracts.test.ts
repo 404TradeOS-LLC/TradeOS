@@ -447,6 +447,84 @@ describe("AIE-003 Slice 1 — buildClaims", () => {
     });
   });
 
+  describe("D1 price-staleness thresholds (founder decision 2026-12-02)", () => {
+    // D1: 90 days for supplier-influenced materials, 12 months for labor
+    // rates. A price is a labor rate when its unit is time-based (hr/day,
+    // after the claim builder's unit normalization); anything else is a
+    // material price. Provenance still wins over expiry (§4.1): an
+    // undocumented claim never goes stale, however old it is.
+    it("a documented material price older than 90 days goes stale", () => {
+      const claims = build({
+        costbook: costbookSection({
+          materials: [orgMaterial({ lastPriceUpdate: "2026-08-20T00:00:00.000Z" })],
+        }),
+      });
+      expect(claims).toHaveLength(1);
+      expect(claims[0].state).toBe("stale");
+    });
+
+    it("a documented material price within 90 days stays verified", () => {
+      const claims = build({
+        costbook: costbookSection({
+          materials: [orgMaterial({ lastPriceUpdate: "2026-09-13T00:00:00.000Z" })],
+        }),
+      });
+      expect(claims).toHaveLength(1);
+      expect(claims[0].state).toBe("verified");
+    });
+
+    it("a documented labor rate older than 12 months goes stale", () => {
+      const claims = build({
+        costbook: costbookSection({
+          materials: [
+            orgMaterial({
+              materialId: "labor-journeyman-carpenter",
+              name: "Journeyman Carpenter",
+              unitOfMeasure: "hr",
+              unitCost: 65,
+              lastPriceUpdate: "2025-11-01T00:00:00.000Z",
+            }),
+          ],
+        }),
+      });
+      expect(claims).toHaveLength(1);
+      expect(claims[0].state).toBe("stale");
+    });
+
+    it("a documented labor rate within 12 months stays verified — including at 100 days, stale as a material", () => {
+      const claims = build({
+        costbook: costbookSection({
+          materials: [
+            orgMaterial({
+              materialId: "labor-journeyman-carpenter",
+              name: "Journeyman Carpenter",
+              unitOfMeasure: "hr",
+              unitCost: 65,
+              lastPriceUpdate: "2026-08-24T00:00:00.000Z",
+            }),
+          ],
+        }),
+      });
+      expect(claims).toHaveLength(1);
+      expect(claims[0].state).toBe("verified");
+    });
+
+    it("an undocumented price never goes stale, however old — provenance wins over expiry", () => {
+      const claims = build({
+        costbook: costbookSection({
+          materials: [
+            orgMaterial({
+              provenanceStatus: "unverified-legacy",
+              lastPriceUpdate: "2025-01-01T00:00:00.000Z",
+            }),
+          ],
+        }),
+      });
+      expect(claims).toHaveLength(1);
+      expect(claims[0].state).toBe("unverified");
+    });
+  });
+
   describe("real provider-to-builder path", () => {
     function workspaceStub(orgId: string) {
       return {

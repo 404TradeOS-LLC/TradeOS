@@ -716,6 +716,7 @@ export class AthenaKernelService {
       const draftResult = await this.produceDraftResponse({
         message,
         context,
+        claims,
         flags,
         orgId: actor.orgId,
         dailySpendCapUsd: parseDailySpendCapUsd(env),
@@ -824,6 +825,12 @@ export class AthenaKernelService {
   private async produceDraftResponse(input: {
     message: string;
     context: AthenaAIContext;
+    /**
+     * AIE-003 Slice 2: the claim set built from the same budget-admitted
+     * sections as `context` — passed through to the provider so the
+     * renderer tags each rendered priced row with its claim state.
+     */
+    claims: AthenaClaim[];
     flags: ReturnType<typeof getAthenaFlags>;
     orgId: string;
     dailySpendCapUsd: number;
@@ -890,7 +897,7 @@ export class AthenaKernelService {
     });
 
     try {
-      const result = await Promise.race([input.provider.generateDraft({ message: input.message, context: input.context, signal: input.signal, deadline: providerDeadline }), providerTimeoutPromise]);
+      const result = await Promise.race([input.provider.generateDraft({ message: input.message, context: input.context, claims: input.claims, signal: input.signal, deadline: providerDeadline }), providerTimeoutPromise]);
       clearTimeout(providerTimeoutTimer);
       providerTimeoutTimer = undefined;
       const cost: AthenaTelemetryCost | undefined = input.flags.costTrackingEnabled

@@ -1,7 +1,8 @@
 import { ATHENA_CONTEXT_BUDGET, ATHENA_PROVIDER_AGGREGATE_BUDGET } from "../athena-context-engine/budget";
+import { formatClaimTag } from "./claims";
 import { AthenaKernelError, athenaCancellationError, athenaProviderError, athenaServiceError, athenaTimeoutError } from "./errors";
 import { getAthenaFlags } from "./flags";
-import type { AthenaAIContext, AthenaProviderSection } from "./types";
+import type { AthenaAIContext, AthenaClaim, AthenaProviderSection } from "./types";
 
 export interface AthenaProviderResult {
   text: string;
@@ -16,6 +17,13 @@ export interface AthenaProviderResult {
 export interface AthenaProviderCallInput {
   message: string;
   context?: AthenaAIContext;
+  /**
+   * AIE-003 Slice 2: the claim set the kernel built from the same
+   * budget-admitted sections (see claims.ts). The renderer tags each
+   * rendered priced row with its claim's state; the claims are never
+   * rendered as a list. Absent when no claims were built.
+   */
+  claims?: AthenaClaim[];
   signal: AbortSignal;
   deadline: Date;
 }
@@ -73,6 +81,10 @@ const GEMINI_SYSTEM_PROMPT =
   "You are Athena, a draft-only operations partner for a contractor using TradeOS. " +
   "Answer only from the user's message and the supplied context. " +
   "Never invent amounts, measurements, dates, or statuses. " +
+  // AIE-003 Slice 2 (§3.3): one additive sentence — the prompt is a
+  // backstop, not the enforcement. A claim tag states what may be
+  // repeated; the backend gate that enforces it is Slice 3.
+  "Repeat a number, date, or status only as shown with its claim tag; never upgrade an 'unverified' or 'stale' claim to a certain statement. " +
   "Never claim a business record was changed — drafts change nothing. " +
   "Never expose organization or user ids, tokens, or internal permission names. " +
   "When the question needs data that is not in the context, say what is missing instead of guessing. " +
@@ -203,7 +215,7 @@ function renderEstimatesSection(data: unknown): string[] {
   });
 }
 
-function renderCostbookSection(data: unknown): string[] {
+function renderCostbookSection(data: unknown, claims?: Map<string, AthenaClaim>): string[] {
   if (!isRecord(data)) return [];
   const lines: string[] = [];
   const workspace = isRecord(data.workspace) ? data.workspace : undefined;
@@ -228,7 +240,12 @@ function renderCostbookSection(data: unknown): string[] {
     if (!name) continue;
     const cost = formatMoney(entry.unitCost);
     const unit = asText(entry.unitOfMeasure);
-    lines.push(`- ${name}${cost !== undefined ? ` — ${cost}` : ""}${unit ? ` per ${unit}` : ""}`);
+    // AIE-003 Slice 2 (§3.3): each rendered priced row carries its claim
+    // tag. The source id mirrors claims.ts `readCostbookRow` (materialId
+    // preferred, id as fallback) so the tag matches the claim the builder
+    // derived for this row; a row with no claim renders without a tag.
+    const tag = claimTagFor(claims, asText(entry.materialId) ?? asText(entry.id));
+    lines.push(`- ${name}${cost !== undefined ? ` — ${cost}` : ""}${unit ? ` per ${unit}` : ""}${tag ? ` ${tag}` : ""}`);
   }
   return lines;
 }
@@ -252,7 +269,7 @@ function renderDispatchSection(data: unknown): string[] {
   });
 }
 
-function renderKnowledgeSection(data: unknown): string[] {
+function renderKnowledgeSection(data: unknown, claims?: Map<string, AthenaClaim>): string[] {
   if (!isRecord(data)) return [];
   const lines: string[] = [];
   for (const entry of asArray(data.results)) {
@@ -265,8 +282,15 @@ function renderKnowledgeSection(data: unknown): string[] {
     const description = asText(entry.description);
     const unit = asText(entry.unitOfMeasure);
     const provenance = asText(entry.provenanceStatus);
+    // AIE-003 Slice 2 (§3.3): a KE reference row renders its reference
+    // unit cost — the price was in the section data all along, the
+    // renderer dropped it — with its claim tag. The source id mirrors
+    // claims.ts `readKnowledgeRow` (`knowledge:<id>`).
+    const metadata = isRecord(entry.metadata) ? entry.metadata : undefined;
+    const price = metadata ? formatMoney(metadata.totalUnitCost) : undefined;
+    const tag = claimTagFor(claims, asText(entry.id) ? `knowledge:${asText(entry.id) as string}` : undefined);
     const header = `${name}${type ? ` [${type}]` : ""}${category ? ` (${category}${trade ? `, ${trade}` : ""})` : ""}`;
-    lines.push(`- ${header}${description ? `: ${description}` : ""}${unit ? ` — per ${unit}` : ""}${provenance ? ` [provenance: ${provenance}]` : ""}`);
+    lines.push(`- ${header}${description ? `: ${description}` : ""}${unit ? ` — ${price ? `${price} ` : ""}per ${unit}` : ""}${provenance ? ` [provenance: ${provenance}]` : ""}${tag ? ` ${tag}` : ""}`);
   }
   if (lines.length === 0) {
     const stats = isRecord(data.stats) ? data.stats : undefined;
@@ -317,7 +341,7 @@ function renderMobileSection(data: unknown): string[] {
   return [`- Field job ${parts.join(", ")}`];
 }
 
-const SECTION_BODY_RENDERERS: Record<AthenaProviderSectionKey, (data: unknown) => string[]> = {
+const SECTION_BODY_RENDERERS: Record<AthenaProviderSectionKey, (data: unknown, claims?: Map<string, AthenaClaim>) => string[]> = {
   customers: renderCustomersSection,
   estimates: renderEstimatesSection,
   costbook: renderCostbookSection,
@@ -327,12 +351,44 @@ const SECTION_BODY_RENDERERS: Record<AthenaProviderSectionKey, (data: unknown) =
   mobile: renderMobileSection,
 };
 
-function renderProviderSection(key: AthenaProviderSectionKey, label: string, section: AthenaProviderSection, orgId: string): string | undefined {
+/**
+ * AIE-003 Slice 2: indexes the kernel's claim set by the rendered row's
+ * source id so a section renderer can tag the row the claim was derived
+ * from. The id lives on the claim's evidence (`EvidenceSource.sourceId` —
+ * the material id, or `knowledge:<id>` for a reference row), not on the
+ * claim itself; every Slice 2 claim carries exactly one evidence source.
+ * The tag comes from `formatClaimTag` (claims.ts) — the renderer never
+ * invents wording. A row with no claim (no priced row in the builder,
+ * e.g. a workspace-counts line) renders without a tag.
+ */
+function claimsBySourceId(claims: AthenaClaim[] | undefined): Map<string, AthenaClaim> | undefined {
+  if (!claims || claims.length === 0) return undefined;
+  const map = new Map<string, AthenaClaim>();
+  for (const claim of claims) {
+    const sourceId = claim.evidence[0]?.sourceId;
+    if (sourceId) map.set(sourceId, claim);
+  }
+  return map;
+}
+
+function claimTagFor(claims: Map<string, AthenaClaim> | undefined, sourceId: string | undefined): string | undefined {
+  if (!claims || !sourceId) return undefined;
+  const claim = claims.get(sourceId);
+  return claim ? formatClaimTag(claim) : undefined;
+}
+
+function renderProviderSection(
+  key: AthenaProviderSectionKey,
+  label: string,
+  section: AthenaProviderSection,
+  orgId: string,
+  claims?: Map<string, AthenaClaim>
+): string | undefined {
   // Fail-closed tenant boundary: only an "available" section stamped with
   // this organization renders. Foreign-tenant, unstamped, denied, degraded,
   // and omitted sections contribute nothing to the model input.
   if (section.status !== "available" || section.orgId !== orgId || section.data == null) return undefined;
-  const body = SECTION_BODY_RENDERERS[key](section.data);
+  const body = SECTION_BODY_RENDERERS[key](section.data, claims);
   if (body.length === 0) return undefined;
   const freshness = section.freshness;
   const sourceHash = freshness.sourceHash ? `, source ${freshness.sourceHash}` : "";
@@ -402,18 +458,25 @@ export interface BudgetAdmissionResult {
 // admits the identical set when it re-applies the rule to the same
 // context. Sections that render nothing (foreign-tenant, unstamped,
 // denied, degraded, omitted) are not counted as withheld.
-export function selectBudgetAdmittedSections(context: AthenaAIContext | undefined): BudgetAdmissionResult {
+export function selectBudgetAdmittedSections(
+  context: AthenaAIContext | undefined,
+  claims?: AthenaClaim[]
+): BudgetAdmissionResult {
   if (!context) return { admitted: [], withheld: 0 };
   const { text: minimalText } = measureMinimalContextBlock(context);
   const maxChars = ATHENA_CONTEXT_BUDGET.maxEstimatedTokens * ESTIMATED_CHARS_PER_TOKEN;
   const orgId = context.organization.orgId;
+  // AIE-003 Slice 2: the same admitted set goes to `buildClaims` and the
+  // renderer (§3.1), so the tags render from the identical claim set the
+  // kernel built — a withheld section yields no claims and no tags.
+  const claimsById = claimsBySourceId(claims);
   let sectionBytes = 0;
   let withheld = 0;
   const admitted: BudgetAdmittedProviderSection[] = [];
   for (const { key, label } of SECTION_DISPLAY_ORDER) {
     const section = context[key];
     if (!section) continue;
-    const rendered = renderProviderSection(key, label, section, orgId);
+    const rendered = renderProviderSection(key, label, section, orgId, claimsById);
     if (!rendered) continue;
     const bytes = Buffer.byteLength(rendered, "utf8");
     if (sectionBytes + bytes > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes || minimalText.length + 2 + rendered.length > maxChars) {
@@ -426,7 +489,7 @@ export function selectBudgetAdmittedSections(context: AthenaAIContext | undefine
   return { admitted, withheld };
 }
 
-function renderGeminiContextBlock(context: AthenaAIContext | undefined): string {
+function renderGeminiContextBlock(context: AthenaAIContext | undefined, claims?: AthenaClaim[]): string {
   if (!context) return "";
   const { text: minimalText, scopeIds } = measureMinimalContextBlock(context);
   const maxChars = ATHENA_CONTEXT_BUDGET.maxEstimatedTokens * ESTIMATED_CHARS_PER_TOKEN;
@@ -441,7 +504,7 @@ function renderGeminiContextBlock(context: AthenaAIContext | undefined): string 
   // The admission itself lives in `selectBudgetAdmittedSections` (AIE-003
   // §3.1) so the kernel's claim builder sees the same admitted set.
   let text = minimalText;
-  const { admitted, withheld } = selectBudgetAdmittedSections(context);
+  const { admitted, withheld } = selectBudgetAdmittedSections(context, claims);
   if (admitted.length > 0) {
     text = `${text}\n\n${admitted.map((entry) => entry.rendered).join("\n\n")}`;
   }
@@ -478,7 +541,7 @@ export class GoogleGeminiAthenaProvider implements AthenaProviderAdapter {
         safeSummary: "Athena's model provider is not configured correctly.",
       });
     }
-    const contextBlock = renderGeminiContextBlock(input.context);
+    const contextBlock = renderGeminiContextBlock(input.context, input.claims);
     const userText = contextBlock ? `${contextBlock}\n\n${input.message}` : input.message;
     const url = `${GEMINI_API_BASE_URL}/v1beta/models/${encodeURIComponent(this.model)}:generateContent`;
     // Fetch-level cap at the provider deadline: the kernel races

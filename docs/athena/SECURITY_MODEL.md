@@ -246,8 +246,13 @@ already admitted to the model input; source ids name only the requester's
 own records, public vendored reference rows, or their own request id, never
 another tenant's records — claims inherit the section tenant boundary, so a
 foreign-tenant, unstamped, denied, or budget-withheld section yields zero
-claims. Claims are computed and attached only; they are not rendered to the
-model or enforced in Slice 1.
+claims. Since Slice 2 (2026-12-02) claim states are also rendered to the
+model as inline tags on the rows they describe — the tag is model input,
+not a new data flow: it repeats the state the kernel already derived from
+the same budget-admitted sections, and no new identifiers reach the model
+(the tag carries only the state and a one-phrase reason). Claims are still
+not enforced: no draft is refused or downgraded until Slice 3 (Truth
+Protocol gates).
 
 ## Intent-matched tool discovery (2026-11-25)
 
