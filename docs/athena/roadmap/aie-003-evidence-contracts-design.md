@@ -1,0 +1,513 @@
+---
+status: draft
+owner: platform
+last_verified: 2026-12-01
+source_of_truth: false
+---
+
+# AIE-003 / AIE-004 — Evidence Contracts & Truth Protocol (design spike)
+
+Joint design for AIE-003 (Evidence contracts) and AIE-004 (Truth Protocol).
+This is a **design spike only**: it defines the contract, the claim states, and
+the enforcement shape, and the failing-test-first plan to implement them. It
+changes no behavior, adds no migration, and introduces no new secret.
+
+- Base verified against: main `930efe11` (2026-12-01)
+- Depends on: AIE-002 (merged #1241), AIE-009 (partially implemented)
+- Unlocks: AIE-005 (Claim-level verification), AIE-020 (Structured response
+  contracts), AIE-029 (Evidence-aware UX)
+- Queue record: `docs/athena/roadmap/aiq-intelligence.md` (AIE-003 / AIE-004 rows)
+
+## 1. Problem
+
+Athena can now put real facts in front of the model (AIE-002: assembled
+context renders with provenance/freshness; #1236: Knowledge Engine reference
+data surfaces when the org catalog is empty), but nothing in the system can
+answer, per individual claim in a draft answer:
+
+1. **Where did this number come from?** — `contextUsed` (#1204) is
+   provider-section counts (`providerId`, `label`, `itemCount`), not
+   per-claim sources.
+2. **How old / how trusted is it?** — Knowledge Engine items carry no
+   provenance, date, or source fields (`costbook.json`: 8 fields only —
+   `category`, `equipmentCost`, `id`, `laborCost`, `materialCost`, `name`,
+   `notes`, `unit`).
+3. **May Athena assert it?** — the only truth rule today is a sentence in
+   `GEMINI_SYSTEM_PROMPT` ("Never invent amounts, measurements, dates, or
+   statuses") plus human review. A prompt instruction is not enforcement:
+   nothing backend-side checks a draft against the evidence it was given.
+
+The result is that a draft can state a price, a measurement, or a status
+with the same confidence whether it came from the contractor's own verified
+Costbook row, from an unverified legacy reference row, from a stale snapshot,
+or from nowhere at all.
+
+## 2. Verified current state (main `930efe11`)
+
+Every claim below was checked against current code, not the Nov 30 audit
+snapshot.
+
+| Surface | What exists today | File |
+| --- | --- | --- |
+| Section provenance | `AthenaProviderSection` carries `status`, `freshness` (`live` / `fresh` / `stale` / `unavailable`, `fetchedAt`, `sourceVersion`, `sourceHash`), `source` (`providerId`, `providerVersion`), and an assembler-stamped `orgId`. Section-level only — no per-row/per-claim evidence. | `app/modules/athena-kernel/types.ts:132` |
+| Tenant boundary | The renderer renders a section only when `status === "available"` AND the stamped `orgId` equals the requesting org. Foreign-tenant, unstamped, denied, degraded, and omitted sections render nothing (fail-closed). | `app/modules/athena-kernel/provider.ts` (`renderProviderSection`) |
+| Rendered provenance | Each rendered section gets a header: `[Label context — providerId vX, freshness, fetched, source hash]`. Knowledge Engine items render a `provenanceStatus` tag; Costbook materials render name / unit cost / unit only — no source, no date. | `app/modules/athena-kernel/provider.ts` (`renderGeminiContextBlock`, `renderKnowledgeSection`, `renderCostbookSection`) |
+| Provenance vocabulary | Three states exist and are shared: `documented` (traces to a recorded source, date, and review pass), `unverified-legacy` (no source/date/review trail; the safe default), `placeholder` (the source itself states the price is a stand-in). None may be read as "verified", "current", "local", or "nationally authoritative". | `app/modules/costbook/provenance.ts` |
+| KE provenance resolution | The Knowledge Runtime resolves an item's `provenanceStatus` from its inferred **trade**, not from the record itself — the vendored JSON has no provenance field to read. | `app/modules/knowledge-runtime/repository.ts:238-255` |
+| #1236 reference fallback | Reference rows carry `source: 'knowledge-reference'`, `orgId: null`, `provenanceStatus: 'unverified-legacy'`, synthetic `'knowledge:'` ids, and `referenceUnitCost`; they are read-only everywhere and org rows sort first, name-deduped. | `app/modules/costbook/knowledgeReferenceSearch.ts`, commit `7f95e688` |
+| AIE-002 context assembly | Classifier now emits estimate / costbook / memory intents; providers are query-driven; the assembler threads the query into cache keys; the renderer admits sections whole or skips them under the aggregate budget. | `app/modules/athena-router/classifier.ts`, `app/modules/athena-context-engine/assembler.ts`, `app/modules/athena-context-engine/providers/` |
+| Attribution | `contextUsed` is provider-section counts only. | `app/modules/athena-kernel/types.ts:85`, `app/modules/athena-kernel/service.ts:439,685` |
+| Validation | `assertValidContextProviderFetchResult` validates the **shape** of a provider fetch result (`data`, `itemCount`, `omittedFields`, `sourceVersion`, `sourceHash`) — it says nothing about the truth of the data. | `app/modules/athena-context-engine/resultValidation.ts` |
+| Truth rule today | `GEMINI_SYSTEM_PROMPT` only: "Answer only from the user's message and the supplied context. Never invent amounts, measurements, dates, or statuses… When the question needs data that is not in the context, say what is missing instead of guessing." Zero hits for "Truth Protocol" in code and `docs/athena/`. | `app/modules/athena-kernel/provider.ts` |
+| AIE-006 (#1225) | Code/permit questions are answered from reviewed Costbook references (`codeReferences.ts`) — the first reviewed-reference answering path. Its references are the natural first `verified`-capable source family for AIE-003 claims. | `app/modules/athena-router/codeReferences.ts` |
+
+## 3. The evidence contract
+
+### 3.1 One claim, one evidence set
+
+A **claim** is a single assertable fact in a draft answer: an amount, a
+measurement, a date, a status, or a named fact (e.g. "copper pipe is $2.10
+per LF", "the estimate total is $2,351.78", "permit X is required in Vigo
+County, IN"). Claims are **constructed by the backend from admitted
+evidence**, never extracted from free model text after the fact (see §5):
+the model may only repeat claim values the backend already holds.
+
+```ts
+// Additive types. Lives with the kernel types; no existing type changes.
+type ClaimKind = "amount" | "measurement" | "date" | "status" | "fact";
+
+type EvidenceKind =
+  | "org-record"           // contractor's own org-scoped row (Costbook, estimate, customer, job)
+  | "knowledge-reference"  // shared vendored KE data (#1236 fallback); orgId is always null
+  | "reviewed-registry"    // AIE-006 reviewed Costbook references / source-authority registry
+  | "org-memory"           // Athena memory preference/fact, confidence-gated by writePolicy
+  | "derived";             // deterministic computation over admitted evidence (AIE-018 formulas)
+
+interface EvidenceSource {
+  kind: EvidenceKind;
+  providerId: string;          // e.g. "tradeos.athena.context.costbook"
+  providerVersion: string;
+  sourceId: string;            // stable record id; "knowledge:<uuid>" for reference rows
+  sourceVersion?: string;      // KE snapshot hash / catalog version when known
+  sourceHash?: string;         // content hash of the admitted section (already exists)
+  fetchedAt: string;           // ISO; when the assembler admitted it
+  asOfDate?: string;           // ISO; when the underlying datum was recorded/observed, when known
+  provenanceStatus: CostDataProvenanceStatus; // "documented" | "unverified-legacy" | "placeholder"
+  orgId: string | null;        // requesting org, or null for shared reference data
+}
+
+interface AthenaClaim {
+  id: string;                  // deterministic: hash(kind + sourceId + field + value)
+  kind: ClaimKind;
+  field: string;               // e.g. "unitCost", "totalPrice", "permitRequired"
+  value: string;               // canonical rendering the model may repeat
+  evidence: EvidenceSource[];  // one or more; see §4 for conflicts
+  state: ClaimState;           // derived, see §4
+  derivedAt: string;           // ISO; when the state was computed
+  supersededBy?: string;       // claim id, when a conflicting claim was resolved
+}
+```
+
+Design rules:
+
+- **Additive.** `AthenaClaim` attaches alongside `contextUsed`; no existing
+  type, provider, or renderer signature changes. Providers keep returning
+  their current data shapes; the assembler (or a small claim-builder over
+  admitted sections) derives claims from section data + section provenance.
+- **Deterministic ids.** `id = hash(kind + sourceId + field + value)` makes
+  the same fact from the same record the same claim across requests, so
+  duplicates collapse (this matters for the AIE-009 scope-parse duplication
+  — see §7) and the generation ledger can reference claims without storing
+  raw text.
+- **No new PII surface.** Claim values are the same facts already rendered
+  into the model input; the contract adds provenance metadata, not new data.
+  Record ids (`*Id`), org/user ids, permission names, and request ids are
+  never rendered to the model — the existing renderer allowlist stands.
+- **Vendored data stays dateless.** KE `costbook.json` gains no
+  provenance/date/source fields in this design (that is an AIE-006 /
+  AIE-015 ingestion decision). Until ingestion exists, every KE-sourced
+  claim carries `asOfDate: undefined` and `provenanceStatus:
+  "unverified-legacy"`, which caps its state at `unverified` (§4). The
+  contract must never let a missing field silently read as documented.
+
+### 3.2 Where claims are built
+
+Claims are built in the kernel, **after** `assembleAthenaContext` returns
+and **before** `generateDraft` is called, from the admitted sections only:
+
+```
+assembleAthenaContext → admitted sections (orgId-stamped, fail-closed)
+  → buildClaims(sections, orgId)      // NEW, pure + deterministic
+  → renderGeminiContextBlock(context) // AIE-002, unchanged; claims ride as
+                                      // per-row evidence tags, §3.3
+  → generateDraft                     // model sees claims + their state tags
+  → verifyDraftClaims(draft, claims)  // AIE-004/AIE-005 gate, §5
+```
+
+`buildClaims` is pure: same admitted sections in, same claims out. It runs
+over the section renderers' allowlisted fields (the same fields the renderer
+already picks out), so a claim can only repeat a fact the model was already
+allowed to see. Tenant rule, unchanged from AIE-002: a section contributes
+claims only when its stamped `orgId` equals the requesting org, **or** it is
+shared reference data (`orgId: null` + `kind: "knowledge-reference"`).
+
+### 3.3 What the model sees
+
+The renderer gains one additive behavior: each rendered row carries its
+claim-state tag, e.g.
+
+```
+- 3-5/8 Inch 20 Gauge Steel Stud Install — $1.98 per LF [claim: unverified — reference data, no recorded source/date]
+```
+
+The tag is the state (§4) plus a one-phrase reason. The system prompt gains
+one additive sentence (no other prompt change in this design): *"Repeat a
+number, date, or status only as shown with its claim tag; never upgrade an
+'unverified' or 'stale' claim to a certain statement."* The prompt stays a
+backstop; enforcement is backend-side (§5), never prompt-only.
+
+## 4. Claim states
+
+Five states. States are **derived at claim-assembly time** from the evidence
+set, not asserted by the model and not stored as free text on the draft.
+
+| State | Meaning | Entry condition |
+| --- | --- | --- |
+| `verified` | The claim traces to admitted evidence that is documented, fresh, and uncontested. Athena may assert it plainly. | All evidence `provenanceStatus === "documented"`, freshness within policy (§4.2), no conflicting evidence admitted, and the source kind is `org-record` or `reviewed-registry` (or `derived` over verified inputs). |
+| `unverified` | Evidence exists but its provenance cannot establish it, or no evidence is attached yet. Athena may show it only labelled as unverified. | Any evidence has `provenanceStatus` `unverified-legacy` or `placeholder`, or `asOfDate` is unknown for a dated claim, or the claim has no evidence attached. This is the **default and the safe state** — anything unrecognized resolves here, never to `verified`. |
+| `stale` | The claim was verifiable, but its evidence has aged past policy or been superseded by a newer source version. | `fetchedAt` + TTL expired, or `sourceVersion`/`sourceHash` no longer matches the current source, or `asOfDate` is older than the per-kind freshness threshold (§4.2). A stale claim keeps its evidence attached so the contractor can see what changed. |
+| `conflicting` | Two admitted evidence records disagree on the same claim (same `kind` + `field`, different `value`). | E.g. org Costbook price vs KE reference price for the same material; two reviewed references disagreeing on a permit rule. Both evidence sets stay attached; neither value is asserted. |
+| `unknown` | No evidence could be admitted for the question. | Provider denied / omitted / degraded, query returned no rows, or the question needs data outside every admitted section. An `unknown` claim is not a claim at all — it is the instruction to say what is missing (the existing system-prompt behavior, now backend-enforced). |
+
+### 4.1 Transitions
+
+States are re-derived on every request from current evidence — they are not
+a stored lifecycle with manual transitions. The transition table is the
+derivation order, evaluated top to bottom; the first matching rule wins:
+
+```
+1. no evidence admitted                    → unknown
+2. conflicting evidence admitted          → conflicting
+3. any evidence provenance ≠ documented
+   or asOfDate unknown (dated claim)       → unverified
+4. evidence aged past policy / superseded  → stale
+5. all evidence documented + fresh + uncontested → verified
+```
+
+Promotion and resolution happen outside the chat path, by review — never by
+the model:
+
+- `unverified → verified`: a review pass records source + date and promotes
+  the underlying record to `documented` (the AIE-006 / AIE-015 review flow,
+  or a contractor confirming their own org row). The claim re-derives as
+  `verified` on the next request. The model never promotes.
+- `conflicting → verified`: review picks the winning source; the losing
+  claim is marked `supersededBy` the winner and is no longer assertable.
+  Until review resolves it, both values stay visible and neither is asserted.
+- `verified → stale`: time, TTL expiry, or a source-version change. No
+  review needed — re-derivation handles it. Re-validation re-promotes.
+- `verified → unverified`: the source's provenance is downgraded (e.g. a
+  `documented` record is found to rest on a bad source). Fail-closed: doubt
+  demotes, never the reverse.
+- `stale → verified`: the source is revalidated (fresh fetch, same value,
+  new `asOfDate`) — re-derivation, not a manual state edit.
+
+### 4.2 Freshness policy (per-kind thresholds)
+
+Freshness reuses the existing `AthenaFreshnessEvidence` (`fetchedAt`,
+`ttlMs`, `expiresAt`, `sourceVersion`, `sourceHash`). The per-kind staleness
+thresholds — how old a price, a permit rule, or a job status may be before
+its claim goes `stale` — are **not set by this design** (see §8, open
+decision D1). Until they are set, the contract uses only the mechanical
+rules: section TTL expiry and source-version/hash mismatch. A claim with no
+`asOfDate` can never be `verified` for a dated kind (`amount` prices
+included), which keeps the dateless KE corpus honestly `unverified`.
+
+### 4.3 Cap rules (fail-closed)
+
+- A `knowledge-reference` claim can never be `verified` — its
+  `provenanceStatus` is `unverified-legacy` by construction (#1236) and its
+  `orgId` is null. It caps at `unverified`.
+- A `placeholder` claim can never be `verified` or `stale` — it is
+  `unverified` with the reason "source states this is a stand-in".
+- A `derived` claim (AIE-018 computation) is only as strong as its weakest
+  input: `verified` only when every input claim is `verified`; one
+  `unverified` input makes the derived claim `unverified`; conflicting
+  inputs make it `conflicting`.
+- A denied / omitted / degraded section contributes zero claims. Absence of
+  evidence is `unknown`, never a silent omission.
+
+## 5. AIE-004 Truth Protocol — enforcement shape
+
+The Truth Protocol is the backend gate that makes §3–§4 real. It is three
+deterministic checks in the kernel, all after `generateDraft` returns and
+before the draft reaches the contractor. No model call, no model judge, no
+new provider.
+
+### 5.1 Gate 1 — claim attachment (construction-time)
+
+`buildClaims` (§3.2) attaches the claim set to the kernel result
+(alongside `contextUsed`). The workspace renders claim states from this
+backend-supplied set (AIE-029 UX consumes it later); the model never
+supplies claim states.
+
+### 5.2 Gate 2 — output verification (response-time)
+
+`verifyDraftClaims(draftText, claims)` — deterministic, no LLM:
+
+1. Scan the draft for assertable values (amounts `$x.xx`, measurements with
+   units, dates, and status phrases drawn from the admitted claim values —
+   exact-match against claim `value`s, not free NLP).
+2. Every asserted value must match an admitted claim with state `verified`
+   or `unverified`. A value with **no matching claim** is an invented value.
+3. On a violation, fail closed per severity:
+   - **Invented amount / measurement / date** (a value with no claim):
+     the draft is **refused** — the kernel returns the existing "say what is
+     missing" response naming the unsupported assertion, and the generation
+     ledger records a `truth_protocol_refusal` with the claim ids checked.
+     (Refusal, not silent redaction: a contractor must not receive a draft
+     that quietly dropped the number they asked for.)
+   - **Unverified claim asserted as certain** (draft states an `unverified`
+     value without its qualifier): the draft is **downgraded** — the kernel
+     appends the claim's qualifier and a warning (`AthenaWarning`,
+     `truth_protocol_unverified_claim`), and the ledger records it.
+   - **`stale` / `conflicting` value asserted**: same downgrade path, with
+     the stale/conflicting reason surfaced, so the contractor sees why the
+     number is hedged.
+4. Values that match a `verified` claim pass through untouched.
+
+Gate 2 is deliberately exact-match-first: the false-positive cost of a
+fuzzy matcher (flagging a legitimately reworded answer) is worse than the
+false-negative cost of a reworded invented number in the first slice.
+Fuzzy/structural matching is an AIE-005 follow-up, gated on measured
+precision from the AIE-031 benchmark.
+
+### 5.3 Gate 3 — audit (ledger)
+
+The generation ledger (`athena-kernel/executionStore.ts`) records, per
+request: claim ids + states admitted, Gate 2 verdict
+(`passed` / `downgraded` / `refused`), and the evidence source ids behind
+each asserted value. No raw prompts or raw draft text are stored (existing
+telemetry rule). This gives the AIE-005 verification work and the AIE-035
+telemetry a per-claim audit trail without new storage: claim ids are hashes,
+evidence source ids are the existing record ids.
+
+### 5.4 What the protocol does NOT do
+
+- It does not judge whether a `verified` claim is *right* — verification of
+  the underlying record is the review pipeline's job (AIE-006/AIE-015).
+- It does not call the model to check the model (no model-judge in this
+  slice; AIE-005 may add one as supplemental only, never as the gate).
+- It does not change the spend cap, the provider, the model, or the
+  single-call shape. It adds one pure builder + one deterministic checker
+  in the kernel path.
+
+## 6. Composition
+
+### 6.1 With AIE-002 (assembled context)
+
+The contract is additive on top of the AIE-002 assembly:
+
+- The assembler's fail-closed tenant boundary is unchanged and is the
+  contract's tenant boundary too: claims inherit the section's stamped
+  `orgId`; a claim from an unstamped or foreign section cannot exist.
+- The renderer's section-header provenance (`providerId`, version,
+  freshness, source hash) becomes the section-level half of the evidence;
+  the contract adds the per-row half (claim tags, §3.3).
+- The aggregate context budget is unchanged: claim tags are short
+  (`[claim: unverified — …]`), sections are still admitted whole or
+  skipped, and a section withheld by budget contributes zero claims.
+- The cache key already includes the query (AIE-002), so claims derived
+  from cached sections are query-scoped by construction.
+
+### 6.2 With the #1236 reference fallback
+
+The fallback already produces exactly the fields the contract needs
+(`source: 'knowledge-reference'`, `orgId: null`, `provenanceStatus:
+'unverified-legacy'`, synthetic `'knowledge:'` ids, `referenceUnitCost`).
+Composition is a mapping, not a new fetch:
+
+- Reference rows map to `EvidenceKind: "knowledge-reference"`, `orgId:
+  null`, `sourceId: "knowledge:<uuid>"`, `provenanceStatus:
+  "unverified-legacy"`, `asOfDate: undefined` → claims cap at `unverified`.
+- Org rows map to `EvidenceKind: "org-record"` with the org's `orgId`; they
+  reach `verified` only when their provenance is `documented` and fresh.
+- Org rows sort first and name-dedupe (existing #1236 behavior) — when an
+  org row and a reference row name the same material with different prices,
+  both claims are admitted and the claim state is `conflicting` until review
+  resolves it. This is the intended behavior: the conflict must be visible,
+  not silently resolved by sort order.
+- Reference rows stay read-only; the contract adds no import path and no
+  write path.
+
+### 6.3 With AIE-006 (#1225, reviewed references)
+
+Reviewed Costbook references are the first source family that can honestly
+produce `verified` claims: their registry entries carry a recorded source,
+date, and review pass. The contract treats `reviewed-registry` as
+`verified`-capable on the same terms as a `documented` org record. Until
+the Source Authority Registry (AIE-006 full scope) exists, only the #1225
+code-reference path qualifies.
+
+## 7. AIE-009 dependency — the gap this design must survive
+
+AIE-009 (Query-driven Knowledge Runtime) is only partially implemented, and
+the contract is designed to compose with the gap rather than stall on it:
+
+- **Landed:** #1220 fixed substring matching in `searchKnowledgeRecords`
+  only; the #1236 grounding fallback; the AIE-002 query-driven providers.
+- **Still open (verified 2026-12-01):** no stopword list in
+  `knowledge-runtime` (common words score ~14 pts each in matching); the
+  matcher family (`matcher.ts` rerank, `scoreNameMatch`) is still
+  substring-based; scope-parse logic is duplicated in
+  `structuredEstimator.ts` vs `scopeItems.ts`. (Note: the *Costbook
+  context provider* has its own stopword list,
+  `CATALOG_SEARCH_STOPWORDS` in `costbookProvider.ts` — the gap is
+  knowledge-runtime specifically.)
+- **Effect on this design:** none on correctness. Retrieval precision
+  affects *which* records get admitted (recall), not whether admitted
+  records carry evidence: every admitted record gets its evidence attached
+  at claim-build time regardless of how it was ranked. A poorly ranked
+  result still yields an honestly-labelled `unverified` claim; a missing
+  result yields `unknown`. The contract degrades gracefully as retrieval
+  improves.
+- **One contract requirement from the gap:** claim ids are deterministic
+  hashes (§3.1) so the duplicated scope-parse paths cannot create two
+  different claims for the same fact — duplicates collapse to one claim id.
+  The AIE-009 scope-parse dedup should still land, but the contract does
+  not depend on it.
+
+## 8. Open decisions (founder-only)
+
+These are product decisions only Billy can settle. They are recorded here,
+not invented. Forge's recommendation is stated for each; the implementation
+lanes must not pick them unilaterally.
+
+- **D1 — Price-staleness threshold.** How old must a price be before its
+  claim goes `stale` (e.g. 90 days? 12 months? per trade?) — and does a
+  `documented` price with no `asOfDate` stay `verified` or drop to
+  `unverified`? *Forge's recommendation:* 90 days for supplier-influenced
+  materials, 12 months for labor rates, and any dated claim with no
+  `asOfDate` caps at `unverified` — a date you cannot show is a date you
+  cannot trust.
+- **D2 — May `unverified` claims be shown at all?** Option (a): show them
+  labelled "unverified — reference data, confirm before quoting" (keeps
+  Athena useful on fresh orgs with empty catalogs). Option (b): withhold
+  `unverified` amounts from drafts entirely and answer "what is missing"
+  until the org's own catalog is seeded. *Forge's recommendation:* (a) —
+  the #1236 fallback exists precisely because empty catalogs made Athena
+  useless, and a labelled number the contractor can check beats silence;
+  but `unverified` amounts must never appear in an estimate draft that
+  could be sent to a customer without review.
+
+## 9. Failing-test-first implementation plan
+
+Order matters: contract types first, then claim construction, then the
+Truth Protocol gate, then claim-level verification (AIE-005). Each slice
+lands as its own PR through the hourly queue; no slice changes model,
+provider, or spend behavior.
+
+### Slice 1 — AIE-003: contract types + claim builder (pure)
+
+1. Failing tests first, in `app/tests/athena-evidence-contracts.test.ts`
+   (new): construct admitted sections (an org Costbook material with
+   `documented` provenance, a KE reference row with `unverified-legacy`,
+   a denied section, a foreign-tenant section) and assert
+   `buildClaims` returns: a `verified`-capable claim for the documented
+   org row, an `unverified` claim capped for the reference row, zero
+   claims from the denied/foreign sections, and identical claim ids for
+   the same fact built twice. Run it: it fails (no `buildClaims` exists).
+2. Implement: `EvidenceSource` / `AthenaClaim` / `ClaimState` types in
+   `app/modules/athena-kernel/types.ts` (additive); `buildClaims` as a
+   pure function in a new `app/modules/athena-kernel/claims.ts`, over the
+   renderer allowlist fields only; wire it into the kernel after assembly,
+   before `generateDraft`; attach the claim set to the kernel result
+   alongside `contextUsed`.
+3. Validate: the new suite, full kernel + context-engine suites, the
+   existing cross-tenant regression test, `athena:contracts`. No behavior
+   change: claims are computed and attached, not yet rendered or enforced.
+
+### Slice 2 — AIE-003: renderer claim tags
+
+1. Failing tests first, extend
+   `app/tests/athena-kernel.gemini-provider.test.ts`: an admitted KE
+   reference row renders with an `[claim: unverified …]` tag; an org row
+   with `documented` provenance renders with `[claim: verified]`; a
+   section withheld by budget renders no claim tag. Run it: it fails.
+2. Implement: per-row claim tags in the section renderers
+   (`provider.ts`), one additive system-prompt sentence (§3.3).
+3. Validate: provider suite, benchmark re-run
+   (`athena-contractor-benchmark`), staging chat call showing the tag on
+   a reference price.
+
+### Slice 3 — AIE-004: Truth Protocol gates
+
+1. Failing tests first, in `app/tests/athena-truth-protocol.test.ts`
+   (new): a draft asserting a price with no matching claim is refused
+   (`truth_protocol_refusal`); a draft asserting an `unverified` value as
+   certain is downgraded with a warning and the qualifier appended; a
+   draft asserting only `verified` values passes untouched; a draft
+   asserting a `conflicting` value is downgraded with the conflict reason.
+   Run it: it fails (no `verifyDraftClaims` exists).
+2. Implement: `verifyDraftClaims` (exact-match, deterministic) in a new
+   `app/modules/athena-kernel/truthProtocol.ts`; wire it into the kernel
+   after `generateDraft`, before the result returns; ledger entries for
+   verdict + claim ids (no raw text).
+3. Validate: the new suite, full kernel suite, benchmark re-run. Staging
+   evidence: a staging chat question answered with an invented number
+   (prompt-injection fixture) is refused, not delivered.
+
+### Slice 4 — AIE-005: claim-level verification
+
+1. Failing tests first: extend the Slice 3 suite with the deterministic
+   checks the audit named — per-claim source coverage (every asserted
+   value has ≥1 evidence source), freshness re-check at response time
+   (a claim that went `stale` between assembly and response is
+   downgraded), and a `contextUsed` upgrade: `contextUsed` entries gain
+   per-claim source counts (provider-section counts stay for
+   compatibility; the new field is `claims: { claimId, state }[]` per
+   entry). Run them: they fail.
+2. Implement: the response-time re-check in `verifyDraftClaims`, and the
+   `contextUsed` claim attachment in the kernel result. Model-judge, if
+   ever added, is supplemental scoring only — it never replaces the
+   deterministic gate.
+3. Validate: full Athena suites, benchmark re-run, `athena:eval` baseline
+   once AIE-031 lands it. Staging evidence: a staging chat answer's
+   `contextUsed` lists the claim ids and states behind each asserted
+   number.
+
+### Explicitly out of scope for these slices
+
+Model or provider change; new tools; external research (AIE-012/013);
+KE ingestion or provenance backfill (AIE-006/AIE-015); the AIE-009
+stopword/matcher fixes (parallel work, composes but does not block);
+conversation persistence (AIE-021); any migration or schema change —
+claim state is derived per request, not stored.
+
+## 10. Tenant isolation & security notes
+
+- Claims inherit the AIE-002 section boundary: only sections stamped with
+  the requesting `orgId`, plus shared reference data (`orgId: null`,
+  `kind: "knowledge-reference"`), can produce claims. No new data crosses
+  tenants; the contract adds metadata to facts already admitted.
+- Claim ids are hashes of kind + source id + field + value — they reveal
+  nothing about another tenant, and a foreign section contributes zero
+  claims by construction (Slice 1 tests assert this).
+- The Truth Protocol gate runs inside the kernel's existing request scope
+  (JWT → membership → forced RLS); it adds no new query path and no new
+  external call.
+- The ledger records claim ids, states, and source ids — never raw prompts,
+  raw drafts, ids of other tenants, or secrets.
+
+## 11. Acceptance criteria for the design
+
+- [ ] AIE-003/AIE-004 rows in `aiq-intelligence.md` can move from "Pending"
+  to "Design approved" on this doc, with no code claim made.
+- [ ] Slice 1–4 plans are executable by a lane without re-deriving the
+  contract (types, states, transitions, gate behavior, and test files are
+  all named here).
+- [ ] D1/D2 are answered by Billy before Slice 2 renders claim tags to
+  contractors (Slice 1 can land without them — it only computes and
+  attaches).
+- [ ] No slice in §9 changes model, provider, spend cap, or any user-visible
+  behavior before its own PR, tests, and queue review.
