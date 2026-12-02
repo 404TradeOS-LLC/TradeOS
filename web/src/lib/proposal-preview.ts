@@ -37,6 +37,88 @@ export function formatPreviewDate(value: string | null | undefined): string {
   return `${year}-${month}-${day}`;
 }
 
+// Mirrors formatDocumentNumber in app/modules/documents/format.ts:
+// en-US grouping, at most 2 fraction digits, "—" when not a finite number.
+export function formatPreviewNumber(value: unknown): string {
+  if (value == null) return "—";
+  const number = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(number)
+    ? new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(number)
+    : "—";
+}
+
+export interface PreviewEstimateLineItem {
+  description: string;
+  quantity: number;
+  unitOfMeasure: string;
+}
+
+// Derives the Scope of Work text for an estimate-backed proposal with no
+// explicit scopeOfWork, mirroring the projectSummary in
+// renderEstimateProposalPdf (app/modules/proposal-generator/service.ts):
+// with line-item detail the PDF prints "description — quantity unit" per
+// line; without it, a bullet list of descriptions. An empty result means
+// the estimate carries no line items, and the caller falls back to the
+// placeholder instead of printing an empty section.
+export function deriveEstimateScope(
+  lineItems: PreviewEstimateLineItem[],
+  showLineItemDetail: boolean,
+): string {
+  if (showLineItemDetail) {
+    return lineItems
+      .map(
+        (item) =>
+          `${item.description} — ${formatPreviewNumber(item.quantity)} ${item.unitOfMeasure}`,
+      )
+      .join("\n");
+  }
+  return lineItems.map((item) => `• ${item.description}`).join("\n");
+}
+
+// Resolves the contractor name the PDF header prints, mirroring
+// resolveCompanyNameFromRows in app/modules/documents/branding.ts: the
+// Brand Studio display name wins, then the legacy settings company name,
+// then the proposal's stored name. The organization-record name step is
+// not replicated — the web preview has no organization-name read — but the
+// stored proposal name already defaults to the organization name at
+// creation (proposal-generator service), so it is the effective
+// organization fallback here.
+export function resolvePreviewCompanyName(input: {
+  brandDisplayName?: string | null;
+  legacyCompanyName?: string | null;
+  proposalCompanyName?: string | null;
+}): string {
+  for (const candidate of [
+    input.brandDisplayName,
+    input.legacyCompanyName,
+    input.proposalCompanyName,
+  ]) {
+    if (candidate != null && candidate.trim() !== "") return candidate;
+  }
+  return "Your Company Name";
+}
+
+// Picks the date the PDF prints, mirroring the PDF date labels:
+// estimate-backed proposals print the estimate's creation date
+// ("Issued ..."); drafts print the proposal's ("Drafted ..."). When the
+// estimate could not be loaded, the proposal date is the closest available
+// value and the label stays "Issued" for an estimate-backed proposal.
+export function previewIssuedDate(input: {
+  estimateId: string | null;
+  estimateCreatedAt?: string | null;
+  proposalCreatedAt: string;
+}): { label: "Issued" | "Drafted"; date: string } {
+  if (input.estimateId) {
+    return {
+      label: "Issued",
+      date: formatPreviewDate(
+        input.estimateCreatedAt ?? input.proposalCreatedAt,
+      ),
+    };
+  }
+  return { label: "Drafted", date: formatPreviewDate(input.proposalCreatedAt) };
+}
+
 export function proposalPreviewTitle(
   proposal: Pick<Proposal, "estimateId">,
 ): string {

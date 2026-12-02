@@ -6,6 +6,7 @@ import type { Proposal } from "@/lib/api";
 import {
   formatPreviewDate,
   parseProposalPaymentSchedule,
+  previewIssuedDate,
   proposalPreviewPrice,
   proposalPreviewTitle,
 } from "@/lib/proposal-preview";
@@ -34,6 +35,22 @@ interface ProposalPdfPreviewViewerProps {
   proposal: Proposal;
   project: ProposalPdfPreviewProject;
   pdfUrl: string;
+  // Codex review repair (beta item #14): values the letter PDF derives
+  // from the estimate and the organization brand, which the bare proposal
+  // record does not carry. All optional: when the preview page could not
+  // load them, the viewer falls back to the proposal record exactly as
+  // before, so a failed estimate/brand read never breaks the preview.
+  // - estimateScope: scope text derived from the estimate's line items
+  //   (same derivation as renderEstimateProposalPdf), used only when the
+  //   proposal has no explicit scopeOfWork.
+  // - estimateCreatedAt: the estimate's creation date; the PDF prints it
+  //   as the issued date for estimate-backed proposals.
+  // - resolvedCompanyName: the brand-precedence company name the PDF
+  //   header prints (Brand Studio display name, then legacy settings,
+  //   then the stored proposal name).
+  estimateScope?: string | null;
+  estimateCreatedAt?: string | null;
+  resolvedCompanyName?: string | null;
 }
 
 // Same default as DEFAULT_TERMS in app/modules/proposal-generator/service.ts.
@@ -44,6 +61,9 @@ export function ProposalPdfPreviewViewer({
   proposal,
   project,
   pdfUrl,
+  estimateScope,
+  estimateCreatedAt,
+  resolvedCompanyName,
 }: ProposalPdfPreviewViewerProps) {
   const showPdf = useMediaQuery("(min-width: 768px)");
 
@@ -62,6 +82,24 @@ export function ProposalPdfPreviewViewer({
 
   const price = proposalPreviewPrice(proposal);
   const schedule = parseProposalPaymentSchedule(proposal.paymentScheduleJson);
+  const issued = previewIssuedDate({
+    estimateId: proposal.estimateId,
+    estimateCreatedAt: estimateCreatedAt ?? null,
+    proposalCreatedAt: proposal.createdAt,
+  });
+  // Same precedence as the PDF: Brand Studio / legacy settings name (when
+  // the page resolved one) wins over the proposal's stored name.
+  const companyName =
+    resolvedCompanyName ?? proposal.companyName ?? "Your Company Name";
+  // Same scope as the PDF: the explicit scope when set, else the
+  // estimate-derived summary for estimate-backed proposals, else the
+  // placeholder (also what the project-draft PDF prints).
+  const scopeOfWork =
+    proposal.scopeOfWork ??
+    (estimateScope != null && estimateScope.trim() !== ""
+      ? estimateScope
+      : null) ??
+    "Scope of work to be finalized after field verification.";
   const signed =
     proposal.signerName != null ||
     proposal.signedAt != null ||
@@ -86,15 +124,12 @@ export function ProposalPdfPreviewViewer({
       </p>
 
       <div className="min-w-0 space-y-1 break-words">
-        <p className="text-lg font-semibold leading-tight">
-          {proposal.companyName ?? "Your Company Name"}
-        </p>
+        <p className="text-lg font-semibold leading-tight">{companyName}</p>
         <p className="text-sm font-medium uppercase tracking-[0.14em] text-muted-foreground">
           {proposalPreviewTitle(proposal)}
         </p>
         <p className="text-xs text-muted-foreground">
-          {proposal.estimateId ? "Issued" : "Drafted"}{" "}
-          {formatPreviewDate(proposal.createdAt)}
+          {issued.label} {issued.date}
         </p>
       </div>
 
@@ -135,10 +170,7 @@ export function ProposalPdfPreviewViewer({
         </div>
       </div>
 
-      <ProposalSection title="Scope of Work">
-        {proposal.scopeOfWork ??
-          "Scope of work to be finalized after field verification."}
-      </ProposalSection>
+      <ProposalSection title="Scope of Work">{scopeOfWork}</ProposalSection>
       <ProposalSection title="Assumptions">
         {proposal.assumptions ??
           "This proposal assumes currently documented site conditions and available access."}
