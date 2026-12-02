@@ -236,5 +236,43 @@ describe("athena context assembler", () => {
 
       expect(fetchCount).toBe(3);
     });
+
+    it("does not reuse a cache entry across different queries (AIE-002)", async () => {
+      const registry = createAthenaContextRegistry();
+      let fetchCount = 0;
+      registry.register(createTestContextProvider({ cacheKeyPolicy: "tenant_actor_permission_input", onFetch: () => { fetchCount += 1; } }));
+      const cache = new AthenaContextCache<AthenaContextProviderSnapshot>();
+
+      await assembleAthenaContext(registry, buildRequest({ query: "window" }), cache);
+      await assembleAthenaContext(registry, buildRequest({ query: "copper pipe" }), cache);
+
+      expect(fetchCount).toBe(2);
+    });
+
+    it("reuses a cache entry for the same query (AIE-002)", async () => {
+      const registry = createAthenaContextRegistry();
+      let fetchCount = 0;
+      registry.register(createTestContextProvider({ cacheKeyPolicy: "tenant_actor_permission_input", onFetch: () => { fetchCount += 1; } }));
+      const cache = new AthenaContextCache<AthenaContextProviderSnapshot>();
+
+      await assembleAthenaContext(registry, buildRequest({ query: "window" }), cache);
+      await assembleAthenaContext(registry, buildRequest({ query: "window" }), cache);
+
+      expect(fetchCount).toBe(1);
+    });
+  });
+
+  describe("tenant stamping (AIE-002)", () => {
+    it("stamps available and denied sections with the requesting orgId", async () => {
+      const registry = createAthenaContextRegistry();
+      registry.register(createTestContextProvider({ activation: "eager_minimal" }));
+      registry.register(createTestContextProvider({ id: "tradeos.athena.context.fixture.denied", section: "customers", permissions: ["billing.write"] }));
+
+      const outcome = await assembleAthenaContext(registry, buildRequest({ orgId: "org-1", actor: { userId: "user-1", role: "technician" } }));
+
+      expect(outcome.sections.knowledgeEngine?.orgId).toBe("org-1");
+      expect(outcome.sections.customers?.status).toBe("denied");
+      expect(outcome.sections.customers?.orgId).toBe("org-1");
+    });
   });
 });

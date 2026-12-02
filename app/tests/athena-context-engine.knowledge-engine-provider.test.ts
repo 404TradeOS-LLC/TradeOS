@@ -30,6 +30,26 @@ describe("knowledgeEngine context provider", () => {
     expect(result.itemCount).toBe(result.data.trades.length);
   });
 
+  it("returns query-matched reference results alongside stats and trades (AIE-002)", async () => {
+    const provider = createKnowledgeEngineProvider();
+    const request = { orgId: "org-1", actor: { userId: "user-1", role: "owner" as const }, selectedScope: {}, deadline: new Date(Date.now() + 5_000), cancellationSignal: new AbortController().signal };
+
+    const withoutQuery = await provider.provide(request);
+    expect(withoutQuery.data.results).toBeUndefined();
+
+    const withQuery = await provider.provide({ ...request, query: "window" });
+
+    expect(() => assertValidContextProviderFetchResult(withQuery)).not.toThrow();
+    expect(withQuery.data.results).toBeDefined();
+    expect(withQuery.data.results!.length).toBeGreaterThan(0);
+    expect(withQuery.data.results!.length).toBeLessThanOrEqual(15);
+    expect(withQuery.data.results!.some((result) => result.name.toLowerCase().includes("window") || result.matchedKeywords.some((keyword) => keyword.toLowerCase().includes("window")))).toBe(true);
+    expect(withQuery.itemCount).toBe(withQuery.data.trades.length + withQuery.data.results!.length);
+    // Query-matched rows change the provenance hash, so a cached no-query
+    // snapshot can never stand in for a queried one.
+    expect(withQuery.sourceHash).not.toBe(withoutQuery.sourceHash);
+  });
+
   it("includes a real, deterministic sourceHash rather than a fabricated version string", async () => {
     const provider = createKnowledgeEngineProvider();
     const request = { orgId: "org-1", actor: { userId: "user-1", role: "owner" as const }, selectedScope: {}, deadline: new Date(Date.now() + 5_000), cancellationSignal: new AbortController().signal };

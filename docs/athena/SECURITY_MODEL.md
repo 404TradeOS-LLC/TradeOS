@@ -42,6 +42,16 @@ authentication, membership, and database-session model as the rest of the app.
 - identity: authenticated user or explicit system actor only;
 - tenant isolation: `orgId` is server-derived and carried through every Athena
   request, context provider, permission decision, audit event, and approval;
+  since AIE-002 (2026-12-01) the assembler also stamps every assembled
+  context section with the requesting `orgId`, and the model-provider boundary
+  renders only sections whose stamp equals that organization — a
+  foreign-tenant section or an unstamped section contributes nothing to the
+  model input. That stamp check is a last-hop defense-in-depth control, not
+  a proof of data provenance: it rejects a mismatched or missing stamp, but
+  it cannot detect a provider that returned another organization's data
+  stamped with the requesting `orgId`. Tenant isolation still depends on
+  organization-scoped provider reads and forced RLS; app-side filtering is
+  defense in depth, not a replacement for RLS;
 - permission policy: capability checks run outside the model through
   `athena-permissions`;
 - object scope: when a tool declares `resourceScope`, Athena resolves

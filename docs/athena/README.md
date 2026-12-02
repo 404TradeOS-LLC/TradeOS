@@ -243,11 +243,25 @@ staging draft latency p95 < 5,000 ms on ~20 requests; `app/vercel.json` sets
 no `functions.maxDuration`, and with Fluid Compute the platform default
 (300 s) is far above either deadline, so the platform cap is not the binding
 constraint.
-The prompt is rendered from the minimal A1 context only (role, selected-scope
-ids, channel metadata) and truncated to `ATHENA_CONTEXT_BUDGET`; scope ids are
-never silently dropped. Token counts come from the response `usageMetadata`
-only, and `estimatedUsd` is a telemetry estimate at the checked paid-tier
-rates ($0.30/1M input, $2.50/1M output, checked 2026-11-23), never the bill.
+The prompt is rendered from the minimal A1 context first (role, selected-scope
+ids, channel metadata), then — since AIE-002 (2026-12-01) — the admitted
+provider sections in a fixed order (customers, estimates, costbook, dispatch,
+knowledge, memory, field), each with a provenance/freshness header (provider
+id and version, freshness status, fetched time, source hash). Sections are
+admitted whole or skipped, never truncated mid-section, and share the
+`ATHENA_CONTEXT_BUDGET` with the minimal block while also staying inside the
+provider aggregate budget; scope ids are never silently dropped. The
+classifier now emits estimate, costbook, and memory intents where the question
+warrants them, and the kernel threads the user's message through as the
+assembly query, so the knowledge provider returns query-matched reference
+results and the costbook provider searches the org catalog by name/SKU
+instead of the first five materials. Tenant boundary at the provider: the
+assembler stamps every section with the requesting `orgId`, and the adapter
+renders only sections whose stamp equals that organization — a foreign-tenant
+or unstamped section contributes nothing to the model input. Token counts come
+from the response `usageMetadata` only, and `estimatedUsd` is a telemetry
+estimate at the checked paid-tier rates ($0.30/1M input, $2.50/1M output,
+checked 2026-11-23), never the bill.
 Known gap: `GET /api/v1/athena/capabilities` reports kernel state only and does
 not reflect provider health — a bad key still reports the kernel as enabled
 and the failure surfaces on the first chat call as a 502 with the safe summary

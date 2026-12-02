@@ -27,6 +27,16 @@ const DISPATCH_OVERVIEW_PHRASES: RegExp[] = [/\bdispatch board\b/i, /\bjob board
 
 const KNOWLEDGE_LOOKUP_PHRASES: RegExp[] = [/\bcost of\b/i, /\bprice of\b/i, /\blabor rate\b/i, /\bmaterial cost\b/i, /\bhow much does\b/i];
 
+// AIE-002: estimate and memory phrases are checked AFTER the mutation match
+// on purpose. "Please approve this estimate" must stay a mutation (the
+// approve verb wins); "What's the total on this estimate?" has no mutation
+// verb, so it reaches the estimate branch and activates the estimate and
+// costbook providers. Same for memory: "remember my preferred markup" is a
+// read-only preference question, not a record change.
+const ESTIMATE_REVIEW_PHRASES: RegExp[] = [/\bestimate\b/i, /\bquote\b/i, /\bchange order\b/i];
+
+const MEMORY_PREFERENCES_PHRASES: RegExp[] = [/\bremember\b/i, /\bmy preferences?\b/i, /\bI prefer\b/i, /\bwhat do you remember\b/i];
+
 const MUTATION_KEYWORDS = ["send", "delete", "remove", "cancel", "approve", "reject", "charge", "pay", "schedule", "dispatch", "assign", "create", "update", "sign", "book"];
 const MUTATION_KEYWORD_PATTERN = new RegExp(`\\b(?:${MUTATION_KEYWORDS.join("|")})\\b`, "i");
 
@@ -41,10 +51,29 @@ export function classifyAthenaIntent(message: string): AthenaRouterResult {
     return { intent: "dispatch_overview", riskHint: "low", requestedContextIntents: ["dispatch_overview"], reasonCode: "athena_router_dispatch_overview_matched" };
   }
   if (matchesAny(message, KNOWLEDGE_LOOKUP_PHRASES)) {
-    return { intent: "knowledge_lookup", riskHint: "low", requestedContextIntents: ["knowledge_lookup"], reasonCode: "athena_router_knowledge_lookup_matched" };
+    return { intent: "knowledge_lookup", riskHint: "low", requestedContextIntents: ["knowledge_lookup", "costbook_lookup"], reasonCode: "athena_router_knowledge_lookup_matched" };
   }
   if (MUTATION_KEYWORD_PATTERN.test(message)) {
     return { intent: "mutate_business_record", riskHint: "high", requestedContextIntents: [], reasonCode: "athena_router_mutation_keyword_matched" };
+  }
+  // AIE-002: estimate and memory intents activate the providers that could
+  // never fire before (the classifier only ever emitted dispatch_overview /
+  // knowledge_lookup). Checked after the mutation match so an approval or
+  // update verb still wins over the read-only phrase.
+  if (matchesAny(message, ESTIMATE_REVIEW_PHRASES)) {
+    // AIE-002 review repair: an estimate question that also asks about
+    // preferences ("What are my preferences for this estimate?") must
+    // still activate the memory provider — the estimate branch used to
+    // return before the memory branch could run, so the model never saw
+    // the saved preferences that were explicitly requested.
+    const requestedContextIntents = ["estimate_review", "costbook_lookup"];
+    if (matchesAny(message, MEMORY_PREFERENCES_PHRASES)) {
+      requestedContextIntents.push("memory_preferences");
+    }
+    return { intent: "knowledge_lookup", riskHint: "low", requestedContextIntents, reasonCode: "athena_router_estimate_review_matched" };
+  }
+  if (matchesAny(message, MEMORY_PREFERENCES_PHRASES)) {
+    return { intent: "draft_response", riskHint: "low", requestedContextIntents: ["memory_preferences"], reasonCode: "athena_router_memory_preferences_matched" };
   }
   return { intent: "draft_response", riskHint: "low", requestedContextIntents: [], reasonCode: "athena_router_default_draft_response" };
 }

@@ -141,6 +141,14 @@ export interface AthenaProviderSection<TData = unknown> {
   estimatedTokens?: number;
   truncationReason?: string;
   injectionScan?: { suspicious: boolean; matchedPatternNames: string[] };
+  /**
+   * Organization that owns this section's data, stamped by the assembler.
+   * The provider boundary renders a section only when this stamp equals the
+   * requesting organization. Sections without a stamp are dropped
+   * (fail-closed): a section that cannot prove its tenant never reaches the
+   * model. AIE-002.
+   */
+  orgId?: string;
 }
 
 export interface AthenaAIContext {

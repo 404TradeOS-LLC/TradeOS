@@ -1,7 +1,7 @@
-import { ATHENA_CONTEXT_BUDGET } from "../athena-context-engine/budget";
+import { ATHENA_CONTEXT_BUDGET, ATHENA_PROVIDER_AGGREGATE_BUDGET } from "../athena-context-engine/budget";
 import { AthenaKernelError, athenaCancellationError, athenaProviderError, athenaServiceError, athenaTimeoutError } from "./errors";
 import { getAthenaFlags } from "./flags";
-import type { AthenaAIContext } from "./types";
+import type { AthenaAIContext, AthenaProviderSection } from "./types";
 
 export interface AthenaProviderResult {
   text: string;
@@ -112,6 +112,234 @@ function geminiEmptyResponseError(usage?: { inputTokens?: number; outputTokens?:
   });
 }
 
+// AIE-002: admitted provider sections are rendered into the model input
+// after the minimal block. The renderers below are deliberately defensive
+// and allowlist-based: section data is treated as unknown and only
+// human-meaningful fields are picked out. Record ids (*Id), organization and
+// user ids, permission names, and request ids are never rendered — scope ids
+// are already carried by the minimal block. Sensitivity suppression stays
+// where it belongs: the assembler never admits a confidential/restricted
+// section on a field (mobile/voice) interaction, and the renderer never
+// re-admits one.
+//
+// Tenant boundary (fail-closed): a section renders only when its status is
+// "available" AND its assembler-stamped orgId equals the requesting
+// organization. A foreign-tenant section or an unstamped section renders
+// nothing. Sections are admitted whole or skipped, never truncated
+// mid-section, and share the context budget with the minimal block.
+type AthenaProviderSectionKey = "knowledgeEngine" | "dispatch" | "customers" | "estimates" | "costbook" | "memory" | "mobile";
+
+const SECTION_DISPLAY_ORDER: Array<{ key: AthenaProviderSectionKey; label: string }> = [
+  { key: "customers", label: "Customer" },
+  { key: "estimates", label: "Estimate" },
+  { key: "costbook", label: "Costbook" },
+  { key: "dispatch", label: "Dispatch" },
+  { key: "knowledgeEngine", label: "Knowledge Engine" },
+  { key: "memory", label: "Memory" },
+  { key: "mobile", label: "Field" },
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function asText(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function formatScalar(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (value === null || value === undefined) return undefined;
+  try {
+    const json = JSON.stringify(value);
+    return json.length > 200 ? `${json.slice(0, 200)}…` : json;
+  } catch {
+    return undefined;
+  }
+}
+
+function formatMoney(value: unknown): string | undefined {
+  const amount = asNumber(value);
+  return amount === undefined ? undefined : `$${amount.toFixed(2)}`;
+}
+
+function renderCustomersSection(data: unknown): string[] {
+  return asArray(isRecord(data) ? data.customers : undefined).flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+    const name = asText(entry.name);
+    if (!name) return [];
+    const parts = [name];
+    const email = asText(entry.email);
+    if (email) parts.push(email);
+    const phone = asText(entry.phone);
+    if (phone) parts.push(phone);
+    const projectCount = asNumber(entry.projectCount);
+    if (projectCount !== undefined) parts.push(`${projectCount} project(s)`);
+    return [`- ${parts.join(" — ")}`];
+  });
+}
+
+function renderEstimatesSection(data: unknown): string[] {
+  return asArray(isRecord(data) ? data.estimates : undefined).flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+    const total = formatMoney(entry.totalPrice);
+    const cost = formatMoney(entry.subtotalCost);
+    if (total === undefined && cost === undefined) return [];
+    const parts = [`Estimate v${asNumber(entry.version) ?? "?"} (${asText(entry.status) ?? "unknown"})`];
+    if (total !== undefined) parts.push(`total ${total}`);
+    if (cost !== undefined) parts.push(`cost ${cost}`);
+    const lineCount = asNumber(entry.lineItemCount);
+    if (lineCount !== undefined) parts.push(`${lineCount} line(s)`);
+    return [`- ${parts.join(", ")}`];
+  });
+}
+
+function renderCostbookSection(data: unknown): string[] {
+  if (!isRecord(data)) return [];
+  const lines: string[] = [];
+  const workspace = isRecord(data.workspace) ? data.workspace : undefined;
+  if (workspace) {
+    const counts = isRecord(workspace.counts) ? workspace.counts : undefined;
+    const parts: string[] = [];
+    const status = asText(workspace.status);
+    if (status) parts.push(status);
+    if (counts) {
+      const costItems = asNumber(counts.costItems);
+      if (costItems !== undefined) parts.push(`${costItems} cost items`);
+      const materials = asNumber(counts.materials);
+      if (materials !== undefined) parts.push(`${materials} materials`);
+      const assemblies = asNumber(counts.assemblies);
+      if (assemblies !== undefined) parts.push(`${assemblies} assemblies`);
+    }
+    if (parts.length > 0) lines.push(`Workspace: ${parts.join(", ")}`);
+  }
+  for (const entry of asArray(data.materials)) {
+    if (!isRecord(entry)) continue;
+    const name = asText(entry.name);
+    if (!name) continue;
+    const cost = formatMoney(entry.unitCost);
+    const unit = asText(entry.unitOfMeasure);
+    lines.push(`- ${name}${cost !== undefined ? ` — ${cost}` : ""}${unit ? ` per ${unit}` : ""}`);
+  }
+  return lines;
+}
+
+function renderDispatchSection(data: unknown): string[] {
+  return asArray(isRecord(data) ? data.jobs : undefined).flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+    const jobNumber = asText(entry.jobNumber);
+    const title = asText(entry.title);
+    if (!jobNumber && !title) return [];
+    const parts = [`${[jobNumber, title].filter(Boolean).join(" ")}`];
+    const status = asText(entry.status);
+    if (status) parts.push(status);
+    const priority = asText(entry.priority);
+    if (priority) parts.push(`${priority} priority`);
+    const start = asText(entry.scheduledStart);
+    if (start) parts.push(`starts ${start}`);
+    const projectName = asText(entry.projectName);
+    if (projectName) parts.push(projectName);
+    return [`- ${parts.join(", ")}`];
+  });
+}
+
+function renderKnowledgeSection(data: unknown): string[] {
+  if (!isRecord(data)) return [];
+  const lines: string[] = [];
+  for (const entry of asArray(data.results)) {
+    if (!isRecord(entry)) continue;
+    const name = asText(entry.name);
+    if (!name) continue;
+    const type = asText(entry.type);
+    const category = asText(entry.category);
+    const trade = asText(entry.trade);
+    const description = asText(entry.description);
+    const unit = asText(entry.unitOfMeasure);
+    const provenance = asText(entry.provenanceStatus);
+    const header = `${name}${type ? ` [${type}]` : ""}${category ? ` (${category}${trade ? `, ${trade}` : ""})` : ""}`;
+    lines.push(`- ${header}${description ? `: ${description}` : ""}${unit ? ` — per ${unit}` : ""}${provenance ? ` [provenance: ${provenance}]` : ""}`);
+  }
+  if (lines.length === 0) {
+    const stats = isRecord(data.stats) ? data.stats : undefined;
+    if (stats) {
+      const parts: string[] = [];
+      const assemblies = asNumber(stats.assembliesCount);
+      if (assemblies !== undefined) parts.push(`${assemblies} assemblies`);
+      const items = asNumber(stats.costItemsCount);
+      if (items !== undefined) parts.push(`${items} cost items`);
+      const trades = asNumber(stats.tradesCount);
+      if (trades !== undefined) parts.push(`${trades} trades`);
+      if (parts.length > 0) lines.push(`Reference catalog: ${parts.join(", ")}`);
+    }
+  }
+  return lines;
+}
+
+function renderMemorySection(data: unknown): string[] {
+  return asArray(isRecord(data) ? data.preferences : undefined).flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+    const kind = asText(entry.kind);
+    if (!kind) return [];
+    const value = formatScalar(entry.value);
+    if (value === undefined) return [];
+    const confidence = asNumber(entry.confidence);
+    return [`- ${kind}: ${value}${confidence !== undefined ? ` (confidence ${confidence})` : ""}`];
+  });
+}
+
+function renderMobileSection(data: unknown): string[] {
+  if (!isRecord(data)) return [];
+  const job = isRecord(data.job) ? data.job : undefined;
+  if (!job) return [];
+  const jobNumber = asText(job.jobNumber);
+  const title = asText(job.title);
+  if (!jobNumber && !title) return [];
+  const parts = [`${[jobNumber, title].filter(Boolean).join(" ")}`];
+  const status = asText(job.status);
+  if (status) parts.push(status);
+  const serviceArea = isRecord(job.serviceArea) ? job.serviceArea : undefined;
+  if (serviceArea) {
+    const area = [asText(serviceArea.city), asText(serviceArea.state)].filter(Boolean).join(", ");
+    if (area) parts.push(area);
+  }
+  const schedule = isRecord(job.schedule) ? job.schedule : undefined;
+  const start = schedule ? asText(schedule.scheduledStart) : undefined;
+  if (start) parts.push(`starts ${start}`);
+  return [`- Field job ${parts.join(", ")}`];
+}
+
+const SECTION_BODY_RENDERERS: Record<AthenaProviderSectionKey, (data: unknown) => string[]> = {
+  customers: renderCustomersSection,
+  estimates: renderEstimatesSection,
+  costbook: renderCostbookSection,
+  dispatch: renderDispatchSection,
+  knowledgeEngine: renderKnowledgeSection,
+  memory: renderMemorySection,
+  mobile: renderMobileSection,
+};
+
+function renderProviderSection(key: AthenaProviderSectionKey, label: string, section: AthenaProviderSection, orgId: string): string | undefined {
+  // Fail-closed tenant boundary: only an "available" section stamped with
+  // this organization renders. Foreign-tenant, unstamped, denied, degraded,
+  // and omitted sections contribute nothing to the model input.
+  if (section.status !== "available" || section.orgId !== orgId || section.data == null) return undefined;
+  const body = SECTION_BODY_RENDERERS[key](section.data);
+  if (body.length === 0) return undefined;
+  const freshness = section.freshness;
+  const sourceHash = freshness.sourceHash ? `, source ${freshness.sourceHash}` : "";
+  const header = `[${label} context — ${section.source.providerId} v${section.source.providerVersion}, freshness ${freshness.status}, fetched ${freshness.fetchedAt}${sourceHash}]`;
+  return `${header}\n${body.join("\n")}`;
+}
+
 // Renders the minimal A1 context into a compact block: role, selected-scope
 // ids, and interaction metadata only. Request/telemetry ids, organization and
 // user ids, and the permission list are never sent. The block is truncated to
@@ -151,6 +379,34 @@ function renderGeminiContextBlock(context: AthenaAIContext | undefined): string 
     if (dropped.length > 0) {
       throw athenaServiceError("Athena could not complete this request.", "athena_provider_context_too_large");
     }
+  }
+  // AIE-002: admitted provider sections follow the minimal block, in a
+  // fixed order. Each section is admitted whole or skipped — never
+  // truncated mid-section — while the whole block stays inside the context
+  // budget and the sections stay inside the provider aggregate budget.
+  const orgId = context.organization.orgId;
+  let sectionBytes = 0;
+  let withheld = 0;
+  const sectionTexts: string[] = [];
+  for (const { key, label } of SECTION_DISPLAY_ORDER) {
+    const section = context[key];
+    if (!section) continue;
+    const rendered = renderProviderSection(key, label, section, orgId);
+    if (!rendered) continue;
+    const bytes = Buffer.byteLength(rendered, "utf8");
+    if (sectionBytes + bytes > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes || text.length + 2 + rendered.length > maxChars) {
+      withheld += 1;
+      continue;
+    }
+    sectionBytes += bytes;
+    sectionTexts.push(rendered);
+  }
+  if (sectionTexts.length > 0) {
+    text = `${text}\n\n${sectionTexts.join("\n\n")}`;
+  }
+  if (withheld > 0) {
+    const note = `\n\nContext note: ${withheld} assembled section(s) withheld (context budget).`;
+    if (text.length + note.length <= maxChars) text = `${text}${note}`;
   }
   return text;
 }
