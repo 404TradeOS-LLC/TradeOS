@@ -1,15 +1,15 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-01
+last_verified: 2026-12-02
 source_of_truth: false
 ---
 
 # Athena Intelligence Upgrade
 
-Source inspected: TradeOS main at `1d298cbd766aad7ac7b689a567c153a3f09d510e`. The matrix separates reachable code from deployment and acceptance evidence. Test paths identify coverage to run. The existence of a test is not a pass result.
+Source inspected: TradeOS main at `8fafa23b62ed9c68e918e44c257aa21de12ad1e6`. The matrix separates reachable code from deployment and acceptance evidence. Test paths identify coverage to run. The existence of a test is not a pass result.
 
-Audit note 2026-12-01: the matrix rows above still reflect main `1d298cbd` (#1215). The Dec 1 evening merges (#1218–#1221, #1231–#1234) are recorded in the AIE implementation queue below; a full row-by-row matrix refresh to current main is the AIQ-01 next step. Two corrections from that audit: "293 assemblies" is 289 real assemblies + 4 synthetic assembly-index group records (`app/modules/knowledge-runtime/repository.ts:56-60`); the "293 / 1,795" counts come from the vendored Knowledge Engine dataset while Costbook search reads org-scoped DB tables only.
+Refresh note 2026-12-02: the matrix rows above now reflect main `8fafa23b` (#1249). The Dec 1 evening merges (#1218–#1221, #1231–#1234), the AIE-002 context-delivery fix (#1241), the AIE-006 code-reference fix (#1225), the grounding fallback (#1236), and the AIE-009 remainder (#1245) are recorded in the AIE implementation queue below. Two corrections applied from the 2026-12-01 audit: "293 assemblies" is 289 real assemblies + 4 synthetic assembly-index group records (`app/modules/knowledge-runtime/repository.ts:56-60`, verified against the vendored data on current main — `costbook.json` holds 289 assemblies and 1,795 cost items, `assembly-index.json` holds 4 group records); the "293 / 1,795" counts come from the vendored Knowledge Engine dataset, and Costbook search now falls back to that dataset as reference rows (#1236) instead of reading org-scoped DB tables only.
 
 ## AIQ-01 capability matrix
 
@@ -17,12 +17,12 @@ Audit note 2026-12-01: the matrix rows above still reflect main `1d298cbd` (#121
 | --- | --- | --- | --- |
 | Kernel and lifecycle | Implemented but unverified | [Chat controller](../../../app/backend/controllers/athena.controller.ts) validates input and supplies authenticated actor to `AthenaKernelService.handleRequest` in [service.ts](../../../app/modules/athena-kernel/service.ts). [Lifecycle tests](../../../app/tests/athena-kernel.lifecycle.test.ts) cover transitions. | Authenticated entry uses scoped DB transactions around persistence and application actions. Verify installed flags, API identity and chat behavior at staging. |
 | Provider and model selection | Partially implemented | [provider.ts](../../../app/modules/athena-kernel/provider.ts), `resolveAthenaProvider`, Gemini adapter, fake and disabled adapters. [Gemini tests](../../../app/tests/athena-kernel.gemini-provider.test.ts). | Environment selection and model override. No benchmark-driven per-request model routing. [Spend cap](../../../app/modules/athena-kernel/spendCap.ts) applies to Gemini. |
-| Prompt composition | Partially implemented | `GEMINI_SYSTEM_PROMPT` and request composition in [provider.ts](../../../app/modules/athena-kernel/provider.ts). [Provider tests](../../../app/tests/athena-kernel.gemini-provider.test.ts). | Text generation sees minimal scope and interaction metadata. No general evidence composer, tool calling or conversation transcript in this adapter. |
-| Context assembly and relevance | Partially implemented | [contextRegistry.ts](../../../app/modules/athena-kernel/contextRegistry.ts) registers Customer, Dispatch, Estimate, Knowledge Engine, Memory, Costbook and Mobile Field. [assembler.ts](../../../app/modules/athena-context-engine/assembler.ts), `assembleAthenaContext`, applies activation, permission, budget and cache rules. [Assembler tests](../../../app/tests/athena-context-engine.assembler.test.ts). | Intent and scope drive provider selection. The Knowledge Engine context provider supplies stats and trades. Contradiction resolution and model evidence use remain unverified. |
-| Attribution | Partially implemented | [Kernel](../../../app/modules/athena-kernel/service.ts) returns `contextUsed`. [Workspace tests](../../../web/src/components/athena/athena-workspace-contract.test.ts) cover rendering. | Counts describe admitted provider sections. See the acceptance and dependency evidence still owed below. |
+| Prompt composition | Partially implemented | `GEMINI_SYSTEM_PROMPT` and request composition in [provider.ts](../../../app/modules/athena-kernel/provider.ts). [Provider tests](../../../app/tests/athena-kernel.gemini-provider.test.ts). | Admitted provider sections now render into the model input with provenance and freshness metadata (AIE-002, #1241); the claim builder is the evidence composer (AIE-003 Slice 1, #1249). No tool calling or conversation transcript in this adapter. |
+| Context assembly and relevance | Partially implemented | [contextRegistry.ts](../../../app/modules/athena-kernel/contextRegistry.ts) registers Customer, Dispatch, Estimate, Knowledge Engine, Memory, Costbook and Mobile Field. [assembler.ts](../../../app/modules/athena-context-engine/assembler.ts), `assembleAthenaContext`, applies activation, permission, budget and cache rules. [Assembler tests](../../../app/tests/athena-context-engine.assembler.test.ts). | Intent and scope drive provider selection. The Knowledge Engine context provider supplies stats, trades, and query-matched reference results (#1241). Contradiction resolution and model evidence use remain unverified. |
+| Attribution | Partially implemented | [Kernel](../../../app/modules/athena-kernel/service.ts) returns `contextUsed`. [Workspace tests](../../../web/src/components/athena/athena-workspace-contract.test.ts) cover rendering. | Counts describe admitted provider sections; the kernel result also carries per-claim evidence from the claim builder (AIE-003 Slice 1, #1249). See the acceptance and dependency evidence still owed below. |
 | Tool registry and execution | Implemented but unverified | `createProductionAthenaToolRegistry` in [registry.ts](../../../app/modules/athena-tools/registry.ts) registers estimating, dispatch, field, office and Costbook tools. [Dispatcher tests](../../../app/tests/athena-tool-registry.dispatcher.test.ts). | Registered tools are subject to discovery, flags and action policy. Registration alone does not establish contractor chat reachability. |
 | Router and planner | Partially implemented | [classifier.ts](../../../app/modules/athena-router/classifier.ts), `classifyAthenaIntent`, and [planner.ts](../../../app/modules/athena-planner/planner.ts), `buildAthenaPlan`. [Planner tests](../../../app/tests/athena-planner.builder.test.ts). | Keyword intents and bounded tool selection. No verified adaptive multi-step reasoning and result verification loop. |
-| Knowledge Engine | Partially implemented | [KnowledgeRuntimeService](../../../app/modules/knowledge-runtime/service.ts) uses the loaded catalog through [repository.ts](../../../app/modules/knowledge-runtime/repository.ts) and deterministic [matcher.ts](../../../app/modules/knowledge-runtime/matcher.ts). [Service tests](../../../app/tests/knowledge-runtime.service.test.ts). | Keyword search, trade/type filters, provenance, and scope warnings exist. Authoritative document ingestion, jurisdiction and effective-date filtering, and hybrid retrieval lack verified runtime paths. |
+| Knowledge Engine | Partially implemented | [KnowledgeRuntimeService](../../../app/modules/knowledge-runtime/service.ts) uses the loaded catalog through [repository.ts](../../../app/modules/knowledge-runtime/repository.ts) and deterministic [matcher.ts](../../../app/modules/knowledge-runtime/matcher.ts). [Service tests](../../../app/tests/knowledge-runtime.service.test.ts). | Keyword search with a stopword list and whole-word/phrase matching (#1245), trade/type filters, provenance, and scope warnings exist. Authoritative document ingestion, jurisdiction and effective-date filtering, and hybrid retrieval lack verified runtime paths. |
 | Memory and persistence | Partially implemented | [Memory service](../../../app/modules/athena-memory/service.ts), `createAthenaMemoryService`, and [writePolicy.ts](../../../app/modules/athena-memory/writePolicy.ts). [Service tests](../../../app/tests/athena-memory.service.test.ts) and [RLS suite](../../../app/tests/athena-memory.rls.integration.ts). | Verify per-scope review, correction, deletion and retention journeys before expanding automatic memory. |
 | Conversation persistence | Missing | `conversationId` is accepted and carried in [kernel types](../../../app/modules/athena-kernel/types.ts). [Workspace contract](../../../web/src/components/athena/athena-workspace-contract.test.ts) expects no conversation ID in the workspace chat request. | Execution and generation records exist in [Prisma](../../../app/prisma/schema.prisma). This chat route lacks a durable contractor-visible conversation and transcript replay path. |
 | Estimating intelligence | Partially implemented | [AIEstimateAssistService](../../../app/modules/ai-estimate-assist/service.ts), [StructuredAIEstimatorService](../../../app/modules/ai-estimate-assist/structuredEstimator.ts), `scopeClarificationQuestion` in [scopeClarification.ts](../../../app/modules/ai-estimate-assist/scopeClarification.ts), and [Estimate Engine formulas](../../../app/modules/estimate-engine/formulas.ts). [Assist tests](../../../app/tests/ai-estimate-assist.service.test.ts). | Review-first estimate generation and a single deck-footing question exist. Full iPhone photo-to-reviewed-estimate acceptance remains blocked on approved nonproduction evidence. |
@@ -76,11 +76,7 @@ in CI / in staging / Released are separate states a slice earns only with
 that evidence. "Pending" means no implementation exists; "Missing" in the
 matrix means the same thing for a capability.
 
-Grounding lane delivered as PR #1236 (Dec 1 ~20:03 EST, open, CI pending) — branch
-`fix/costbook-knowledge-reference-fallback` (worktree
-`~/workspace/tradeos-costbook-reference-fallback`) — the item #5 retrieval
-fallback, Billy's word Dec 1 ~19:06 EST ("Grounding first"). It was the
-current highest-priority implementation task; the queue below starts after it.
+Grounding lane delivered as PR #1236, merged Dec 2 as `7f95e688` — branch `fix/costbook-knowledge-reference-fallback` — the item #5 retrieval fallback, Billy's word Dec 1 ~19:06 EST ("Grounding first"). It was the highest-priority implementation task at the time; the queue below starts after it.
 
 ### Actual runtime data flow (verified, not intended architecture)
 
@@ -96,7 +92,7 @@ flowchart TB
   A --> M[AthenaAIContext sections merged]
   M --> S{Spend cap $1/day/org}
   S --> G[GoogleGeminiAthenaProvider.generateDraft]
-  G --> RB[renderGeminiContextBlock — role + scope ids + interaction metadata ONLY]
+  G --> RB[renderGeminiContextBlock — minimal block + admitted sections with provenance/freshness (AIE-002, #1241)]
   RB --> LLM[Single stateless generateContent — gemini-3.5-flash-lite, temp 0.3, 1024 tokens, thinking LOW]
   LLM --> D[Draft text — returned, not stored]
   D --> T[Telemetry + generation ledger — no raw prompts/outputs]
@@ -113,22 +109,18 @@ flowchart TB
   KR -.->|counts only| CH
 ```
 
-The gap the diagram makes visible: the assembler builds seven provider
-sections, but `renderGeminiContextBlock` drops all of them before the model
-call, so the model answers from the user message plus role/scope/channel
-metadata only. Fixing retrieval (grounding lane) without fixing the renderer
-still leaves the model ungrounded.
+The gap the diagram used to make visible is closed: the assembler builds seven provider sections and `renderGeminiContextBlock` now renders the admitted ones into the model input with provenance and freshness metadata (AIE-002, #1241), and the kernel attaches per-claim evidence from the claim builder (AIE-003 Slice 1, #1249). The remaining gap is budget: sections that do not fit the context budget are withheld, and the "withheld" note is not yet surfaced in `contextUsed` (follow-up recorded in #1241).
 
 ### Priority 0 — establish truth and fix existing intelligence
 
 | AIE | Title | Status | Dependencies | Branch / PR | Verification evidence | Next action |
 | --- | --- | --- | --- | --- | --- | --- |
-| AIE-001 | Complete intelligence inventory | In progress | — | This audit (2026-12-01, main `a21043da`) | Three-track audit; matrix rows still reflect `1d298cbd` | Refresh matrix rows to current main; relabel "293 assemblies" (289 + 4 synthetic) |
-| AIE-002 | Repair context delivery | Pending | AIE-001 | None | AIE-002 re-verified: all 7 sub-claims CONFIRMED from source — `provider.ts:120-160` serializes role/scope/interaction only; `athena-kernel.gemini-provider.test.ts:86-100` asserts the minimal block; 3 of 7 providers unreachable live (classifier emits only `dispatch_overview` / `knowledge_lookup`) | Top task after grounding — failing-test-first plan below |
-| AIE-009 | Query-driven Knowledge Runtime | Partially implemented | AIE-001 | Merged: #1220 (`2f136080`), #1231 (`aaba4dc7`), #1233 (`86517377`); in progress: #1245 (AIE-009 remainder), `fix/costbook-knowledge-reference-fallback` (grounding lane) | Stopword list added to `searchKnowledgeRecords` (#1245: function/question words never score as matched keywords); `matcher.ts` rerank and `scoreNameMatch` now whole-word / whole-phrase only (shared `nameMatching.ts`); duplicated scope-parse copies in `structuredEstimator.ts` deleted in favor of `scopeItems.ts` | Land grounding fallback |
-| AIE-003 | Evidence contracts | Slice 1 in review (PR #1249, draft) | AIE-002, AIE-009 | Slice 1: [PR #1249](https://github.com/404TradeOS-LLC/TradeOS/pull/1249) (`feat/aie-003-slice1-evidence-claims`, `a2200429`); design [Merged design #1243](aie-003-evidence-contracts-design.md) (`f9d79dc1`) | Slice 1: `EvidenceSource` / `AthenaClaim` / `ClaimState` types + pure `buildClaims` in `app/modules/athena-kernel/claims.ts`, wired into the kernel after assembly and attached to the kernel result alongside `contextUsed`; `app/tests/athena-evidence-contracts.test.ts` (22 tests: documented org row → verified-capable, KE reference row → unverified cap, denied/foreign/unstamped/omitted → zero claims, conflicts, user-supplied cap, budget exclusion, real provider-to-builder path); full backend suite 403 suites / 4296 tests pass, `athena:contracts` 47 suites / 443 tests pass | Land Slice 1; Slice 2 waits on founder decisions D1/D2. See post-merge implementation risks |
-| AIE-004 | Truth Protocol | Pending implementation (design spike #1243 merged) | AIE-003 | [Merged design #1243](aie-003-evidence-contracts-design.md) (`f9d79dc1`) | Truth Protocol is documented; the prompt and human review remain the live safeguards | Implement Slice 3 per the design spike's §9 after the evidence contract; resolve Gate 2 policy and freshness risks before release |
-| AIE-005 | Claim-level verification | Pending | AIE-003, AIE-004 | None | `resultValidation.ts` is shape-only; `contextUsed` (#1204) is provider-section counts, not per-claim sources | Spike after AIE-002; deterministic checks first, model-judge only supplemental |
+| AIE-001 | Complete intelligence inventory | Implemented | — | Audit (2026-12-01, main `a21043da`); matrix refresh to main `8fafa23b` (this PR) | Three-track audit; "293 assemblies" relabeled as 289 real + 4 synthetic assembly-index group records, verified against the vendored data on current main | Re-refresh on the next audit base; no open items |
+| AIE-002 | Repair context delivery | Implemented | AIE-001 | Merged: #1241 (`e6c1db02`) | Renderer renders admitted sections after the minimal block in fixed order with provenance/freshness headers; assembler stamps sections with the requesting orgId and the renderer renders only matching-org sections; classifier emits estimate/costbook/memory intents; knowledge provider returns query-matched reference results, costbook provider searches by name/SKU | Follow-up: surface the "withheld (context budget)" note in `contextUsed` metadata |
+| AIE-009 | Query-driven Knowledge Runtime | Implemented | AIE-001 | Merged: #1220 (`2f136080`), #1231 (`aaba4dc7`), #1233 (`86517377`), #1236 (`7f95e688`), #1245 (`d1d6a161`) | Stopword list added to `searchKnowledgeRecords` (#1245: function/question words never score as matched keywords); `matcher.ts` rerank and `scoreNameMatch` now whole-word / whole-phrase only (shared `nameMatching.ts`); duplicated scope-parse copies in `structuredEstimator.ts` deleted in favor of `scopeItems.ts`; Costbook search falls back to vendored reference rows (#1236) | None — audit remainder complete; further retrieval work tracks under AIE-010 / AIE-031 |
+| AIE-003 | Evidence contracts | Implemented (Slice 1) | AIE-002, AIE-009 | Slice 1 merged: #1249 (`8fafa23b`); design [Merged design #1243](aie-003-evidence-contracts-design.md) (`f9d79dc1`) | Slice 1: `EvidenceSource` / `AthenaClaim` / `ClaimState` types + pure `buildClaims` in `app/modules/athena-kernel/claims.ts`, wired into the kernel after assembly and attached to the kernel result alongside `contextUsed`; `app/tests/athena-evidence-contracts.test.ts` (22 tests: documented org row → verified-capable, KE reference row → unverified cap, denied/foreign/unstamped/omitted → zero claims, conflicts, user-supplied cap, budget exclusion, real provider-to-builder path); full backend suite 403 suites / 4296 tests pass, `athena:contracts` 47 suites / 443 tests pass | Slice 2 unblocked: D1/D2 decided by Billy Dec 2 ~05:07 EST (D1: 90 days for supplier-influenced materials, 12 months for labor rates, no asOfDate caps at unverified; D2: show unverified claims labelled "unverified — reference data, confirm before quoting", never in a customer-facing estimate draft without review). Next slice: renderer claim tags. See post-merge implementation risks |
+| AIE-004 | Truth Protocol | Pending implementation (design spike #1243 merged) | AIE-003 | [Merged design #1243](aie-003-evidence-contracts-design.md) (`f9d79dc1`) | Truth Protocol is documented; the prompt and human review remain the live safeguards | Implement Slice 3 per the design spike's §9; evidence contract Slice 1 merged (#1249). Resolve Gate 2 policy and freshness risks before release |
+| AIE-005 | Claim-level verification | Pending | AIE-003, AIE-004 | None | `resultValidation.ts` is shape-only; claims now carry per-claim evidence (#1249), but no verification loop checks them yet | Spike after AIE-002; deterministic checks first, model-judge only supplemental |
 | AIE-031 | Expand contractor benchmark | Partially implemented | AIE-001 | Merged: #1219 (`55dd4c6e`), #1221 (`ad74c7d0`) | `athena-contractor-benchmark.test.ts`, ~17 deterministic scenarios; no live-model scoring, no retrieval precision/recall, no aggregate score, no `athena:eval` script | Add retrieval precision/recall + estimate-accuracy scenarios; implement `athena:eval` |
 | AIE-032 | Evaluation methodology | Partially implemented | AIE-031 | Same as AIE-031 | Same benchmark; no uncertainty intervals / sample-size reporting, no model-judge | Define metrics + reporting with AIE-031 |
 | AIE-033 | Release targets | Pending | AIE-031 | None | Targets exist only in the mission brief, not in repo docs | Record targets in Volume 12 after the AIE-031 baseline exists |
@@ -138,7 +130,7 @@ still leaves the model ungrounded.
 
 | AIE | Title | Status | Dependencies | Branch / PR | Verification evidence | Next action |
 | --- | --- | --- | --- | --- | --- | --- |
-| AIE-006 | Source Authority Registry | Partially implemented | AIE-009 | Draft: #1225 (`0409d51`, CI green) | #1225 connects code/permit questions to the reviewed Costbook registry; ABC catalog schema + import exist; BLS/INDOT static ingestions exist; no governed registry | Finish #1225: rebase onto current main, READY review, merge via queue |
+| AIE-006 | Source Authority Registry | Implemented | AIE-009 | Merged: #1225 (`930efe11`) | #1225 connects code/permit questions to the reviewed Costbook registry (state + optional county → advisory citations + official URLs, read-only tool, `costbook.read`); ABC catalog schema + import exist; BLS/INDOT static ingestions exist | Cross-source governed registry (beyond the reviewed Costbook registry) remains open follow-up |
 | AIE-007 | Construction taxonomy | Partially implemented | — | None | Trade taxonomy exists in Knowledge Engine (`trade-taxonomy/taxonomy.md`); UNSPSC never evaluated | Evaluate UNSPSC vs existing classifications before adding another taxonomy |
 | AIE-008 | Relationship intelligence | Pending | AIE-007 | None | No relationship graph or typed-relation store found | Unsequenced in the brief's Section 16 order (30 numbered items for 36 AIE tasks; AIE-008 is the one not placed) — sequenced here in Priority 1 after AIE-007 as its natural neighbor; design on existing relational infrastructure, graph infra only on measured need |
 | AIE-010 | Hybrid retrieval | Pending | AIE-009, AIE-031 | None | Plans only (`retrieval/semantic-search.md`, `vector-search-plan.md`); zero embeddings/pgvector in `app/modules/*`; `settings.embeddingsModel` field unused | Benchmark the lexical baseline first; evaluate pgvector only on measured gaps |
@@ -156,7 +148,7 @@ still leaves the model ungrounded.
 | --- | --- | --- | --- | --- | --- | --- |
 | AIE-018 | Calculation engine | Implemented (Verified in CI) | — | Merged via benchmark #1219/#1221 | `estimate-engine/formulas.ts`; benchmark EST-001–006; model never calculates — deterministic code does | None, except edge-case fixtures as found |
 | AIE-019 | Model evaluation / routing | Partially implemented | AIE-031, AIE-032 | None | Single provider (Gemini); fake/disabled adapters; no per-request routing; router is a deterministic keyword classifier | Evaluate candidates on contractor tasks before routing |
-| AIE-020 | Structured response contracts | Partially implemented | AIE-003 | None | `resultValidation.ts` shape validation only; no claim/evidence schemas | Provider-independent contracts for claims, plans, evidence |
+| AIE-020 | Structured response contracts | Partially implemented | AIE-003 | None | `resultValidation.ts` shape validation only; claim/evidence schemas now exist (`claims.ts`, #1249) but provider-independent plan contracts are still open | Provider-independent contracts for claims, plans, evidence |
 | AIE-021 | Working memory | Missing | AIE-006 (memory controls, A7) | None | No conversation/thread store; `conversationId` is a label, never reloaded | Durable transcript + replay design |
 | AIE-022 | Contractor-specific intelligence | Missing | AIE-021, AIE-024 (full activation only — the AIE-024 bootstrap slice lands first) | None | Zero production `remember()` callers (kernel hook only, tests only); no learning loop | Wire a single verified writer behind review, gated by the AIE-024 bootstrap slice |
 | AIE-023 | Estimate-vs-actual learning | Missing | Actual-cost persistence (outside Athena) | None | `intelligence/financialSummary.ts:119-121` states actuals unavailable | Blocked on actual-cost capture — do not start until jobs persist actuals |
@@ -165,48 +157,13 @@ still leaves the model ungrounded.
 | AIE-026 | Troubleshooting intelligence | Missing | AIE-006, AIE-025 | None | No diagnostics engine | Symptom → cause → test → conclusion flow on reviewed docs |
 | AIE-027 | Project intelligence | Partially implemented | AIE-006 | None | `athena-events/` service + dispatcher tools exist; action engine dormant by default; no proactive recommendations wired | Verify event consumers vs Today signals before adding notifications |
 | AIE-028 | Business intelligence | Partially implemented | AIE-023 | None | `intelligence/financialSummary.ts` exists; actuals unavailable | Metrics only from verified records; no projections from incomplete data |
-| AIE-029 | Evidence-aware UX | Partially implemented | AIE-003, AIE-004 | Merged: #1204 (`d1b4604a`) | `contextUsed` attribution + Trust Rail; no evidence status / source / freshness UI | Progressive-disclosure design after AIE-003/AIE-004 |
+| AIE-029 | Evidence-aware UX | Partially implemented | AIE-003, AIE-004 | Merged: #1204 (`d1b4604a`) | `contextUsed` attribution + Trust Rail; claim evidence is available in the kernel result (#1249) but no evidence status / source / freshness UI renders it yet | Progressive-disclosure design after AIE-003/AIE-004 |
 | AIE-030 | Research / degraded states | Partially implemented | AIE-029 | None | Error handling + degraded states exist (503s, warnings); no designed research states | Honest state designs per AIE-029 |
 | AIE-035 | Intelligence telemetry | Implemented | — | None | `telemetry.ts`, generation ledger, observability module, alert rules; observability dark by default (flags) | Verify trace completeness / cost under authorized requests |
 | AIE-036 | Resource optimization | Partially implemented | AIE-035 | None | $1/day spend cap (`spendCap.ts`), context budgets, KE snapshot cache; no duplicate-retrieval avoidance measured | Measure first, then optimize |
 
-### Top next task after grounding: AIE-002 (repair context delivery)
+### Top next task after grounding: AIE-002 — DONE
 
-Why this one: the audit proved the model currently receives no substantive
-context at all — the assembler builds it and the renderer drops it. Every
-later evidence/verification item (AIE-003/004/005) depends on context that
-actually reaches the model, and the grounding lane's retrieval fix is
-incomplete without it.
+AIE-002 is implemented and merged via #1241 (`e6c1db02`). The failing-test-first plan this section used to carry was executed by that lane: the renderer now renders admitted sections, the classifier emits the intents providers need, and providers select by query. The plan text is retained in git history (main `a21043da`) and is not repeated here.
 
-Failing-test-first plan (do not start implementation from this audit):
-
-1. Failing test first: extend
-   `app/tests/athena-kernel.gemini-provider.test.ts` — build an
-   `AthenaAIContext` with assembled provider sections (a knowledge item, a
-   costbook material with unit cost, a customer record), drive the provider,
-   and assert the captured outbound fetch body contains the query-relevant
-   facts and still does NOT contain org id, user id, permission names, or
-   request ids. Add a foreign-tenant section and assert it is absent from
-   the payload. Run it: it fails (the renderer drops everything).
-2. Implement, smallest slice first:
-   (a) classifier emits the intents providers need — extend
-   `app/modules/athena-router/classifier.ts` so estimate / costbook /
-   memory intents are reachable (today only `dispatch_overview` /
-   `knowledge_lookup` are ever emitted, so three of seven providers can
-   never activate on the live path);
-   (b) query-specific selection in providers —
-   `knowledgeEngineProvider.provide` takes the query instead of returning
-   stats/trades, `costbookProvider` searches by query instead of the first
-   5 unfiltered rows;
-   (c) `renderGeminiContextBlock` renders admitted sections under the
-   existing byte/token budgets with provenance + freshness metadata,
-   fail-closed truncation that never drops scope ids, and existing
-   sensitivity/confidential suppression (including mobile/voice rules).
-3. Validate: full kernel + context-engine suites, the new cross-tenant
-   regression test, benchmark re-run (`athena-contractor-benchmark`), then
-   a PR with the 11 `##` sections; merge via the hourly queue only on the
-   full bar. Staging evidence after promotion: a staging chat call with a
-   costbook query returns an answer citing the material it used.
-4. Explicitly out of scope for this slice: model change (stays
-   gemini-3.5-flash-lite), new tools, external research, evidence contracts
-   (AIE-003) — those follow once context provably reaches the model.
+Current top next task: AIE-003 Slice 2 (renderer claim tags), unblocked by Billy's Dec 2 ~05:07 EST decisions on D1 (90 days for supplier-influenced materials, 12 months for labor rates, no asOfDate caps at unverified) and D2 (show unverified claims labelled "unverified — reference data, confirm before quoting", never in a customer-facing estimate draft without review) — see the AIE-003 queue row. AIE-004 Slice 3 follows per the design spike's §9.
