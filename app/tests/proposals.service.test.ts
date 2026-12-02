@@ -44,6 +44,12 @@ const mockActivityRecord = jest.fn().mockResolvedValue(undefined);
 
 const proposalUpdatedAt = new Date("2026-11-13T12:00:00.000Z");
 
+// Beta item #7: staff acceptance requires a drawn signature. The fixture
+// is the same minimal real PNG the portal acceptance tests use — 8 PNG
+// magic bytes, so it passes the shared `isValidSignatureDataUrl` rule.
+const STAFF_SIGNATURE_DATA_URL = "data:image/png;base64,iVBORw0KGgo=";
+const STAFF_ACCEPT_INPUT = { signerName: "Jamie Carter", signatureDataUrl: STAFF_SIGNATURE_DATA_URL };
+
 function proposalRow(status: string) {
   return {
     id: "proposal-1",
@@ -636,6 +642,10 @@ describe("ProposalsService", () => {
         sentAt: new Date(),
         viewedAt: null,
         respondedAt: new Date(),
+        signerName: "Jamie Carter",
+        signerEmail: "customer@example.com",
+        signatureDataUrl: STAFF_SIGNATURE_DATA_URL,
+        signedAt: new Date(),
         createdAt: new Date(),
         deliveries: [],
         project: { orgId: "org-1", customer: { email: "customer@example.com" } },
@@ -643,17 +653,63 @@ describe("ProposalsService", () => {
     mockPrisma.proposal.updateMany.mockResolvedValue({ count: 1 });
 
     const service = new ProposalsService();
-    const proposal = await service.accept("proposal-1", "org-1", "owner-1");
+    const proposal = await service.accept("proposal-1", "org-1", "owner-1", STAFF_ACCEPT_INPUT);
 
     expect(proposal.status).toBe("accepted");
+    expect(proposal.signerName).toBe("Jamie Carter");
+    expect(proposal.signerEmail).toBe("customer@example.com");
+    expect(proposal.signatureDataUrl).toBe(STAFF_SIGNATURE_DATA_URL);
+    expect(proposal.signedAt).toBeInstanceOf(Date);
+    expect(mockPrisma.proposal.updateMany).toHaveBeenCalledWith({
+      where: { id: "proposal-1", status: "sent", project: { orgId: "org-1" } },
+      data: expect.objectContaining({
+        status: "accepted",
+        respondedAt: expect.any(Date),
+        signerName: "Jamie Carter",
+        signerEmail: "customer@example.com",
+        signatureDataUrl: STAFF_SIGNATURE_DATA_URL,
+        signedAt: expect.any(Date),
+      }),
+    });
     expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           eventType: "proposal.accepted",
+          metadataJson: {
+            previousStatus: "sent",
+            newStatus: "accepted",
+            signerName: "Jamie Carter",
+            source: "staff_recorded",
+          },
         }),
       })
     );
     expect(mockPrisma.project.update).toHaveBeenCalledWith({ where: { id: "project-1" }, data: { status: "awarded" } });
+  });
+
+  it("rejects staff acceptance without a signer name or a drawn signature", async () => {
+    const service = new ProposalsService();
+    for (const input of [
+      undefined,
+      { signerName: "", signatureDataUrl: STAFF_SIGNATURE_DATA_URL },
+      { signerName: "   ", signatureDataUrl: STAFF_SIGNATURE_DATA_URL },
+      { signerName: "Jamie Carter", signatureDataUrl: "" },
+      // A typed name alone is not attributable.
+      { signerName: "Jamie Carter", signatureDataUrl: "Jamie Carter" },
+      // One zero byte: decodes, but is not an image.
+      { signerName: "Jamie Carter", signatureDataUrl: "data:image/png;base64,AA==" },
+      // Base64-encoded prose: decodes, but has no PNG magic bytes.
+      { signerName: "Jamie Carter", signatureDataUrl: "data:image/png;base64,aGVsbG8gd29ybGQ=" },
+      // PNG bytes declared as JPEG: the magic bytes must match the type.
+      { signerName: "Jamie Carter", signatureDataUrl: "data:image/jpeg;base64,iVBORw0KGgo=" },
+    ]) {
+      // The service validates the signer record before loading the row,
+      // so no findFirst stub is needed for these rejections.
+      await expect(service.accept("proposal-1", "org-1", "owner-1", input as never)).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
   });
 
   it("marks a sent proposal viewed with an organization-scoped conditional transition", async () => {
@@ -686,17 +742,23 @@ describe("ProposalsService", () => {
     mockPrisma.proposalDelivery.create.mockResolvedValue({});
 
     const service = new ProposalsService();
-    await service.accept("proposal-1", "org-1", "owner-1");
+    await service.accept("proposal-1", "org-1", "owner-1", STAFF_ACCEPT_INPUT);
 
     expect(mockPrisma.proposal.updateMany).toHaveBeenCalledWith({
       where: { id: "proposal-1", status: "viewed", project: { orgId: "org-1" } },
-      data: expect.objectContaining({ status: "accepted", respondedAt: expect.any(Date) }),
+      data: expect.objectContaining({
+        status: "accepted",
+        respondedAt: expect.any(Date),
+        signerName: "Jamie Carter",
+        signatureDataUrl: STAFF_SIGNATURE_DATA_URL,
+        signedAt: expect.any(Date),
+      }),
     });
     expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           eventType: "proposal.accepted",
-          metadataJson: { previousStatus: "viewed", newStatus: "accepted" },
+          metadataJson: { previousStatus: "viewed", newStatus: "accepted", signerName: "Jamie Carter", source: "staff_recorded" },
         }),
       })
     );
@@ -784,7 +846,7 @@ describe("ProposalsService", () => {
     mockPrisma.proposal.findFirst.mockResolvedValue({ id: "proposal-1", status: "draft" });
 
     const service = new ProposalsService();
-    await expect(service.accept("proposal-1", "org-1")).rejects.toThrow("cannot be accepted");
+    await expect(service.accept("proposal-1", "org-1", undefined, STAFF_ACCEPT_INPUT)).rejects.toThrow("cannot be accepted");
   });
 
   it("persists a canonical declined status and emits a canonical decline event", async () => {
@@ -827,7 +889,7 @@ describe("ProposalsService", () => {
     mockPrisma.proposal.updateMany.mockResolvedValue({ count: 0 });
 
     const service = new ProposalsService();
-    await expect(service.accept("proposal-1", "org-1", "owner-1")).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.accept("proposal-1", "org-1", "owner-1", STAFF_ACCEPT_INPUT)).rejects.toMatchObject({ statusCode: 409 });
     expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
     expect(mockPrisma.project.update).not.toHaveBeenCalled();
   });

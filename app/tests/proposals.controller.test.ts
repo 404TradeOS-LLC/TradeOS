@@ -131,6 +131,39 @@ describe("proposalsController", () => {
     expect(acceptOfflineMock).toHaveBeenCalledTimes(1);
   });
 
+  it("requires manager document permission before recording staff acceptance", async () => {
+    const req = buildRequest("technician");
+    req.body = { signerName: "Jamie Carter", signatureDataUrl: "data:image/png;base64,iVBORw0KGgo=" };
+    await expect(proposalsController.accept(req, buildResponse())).rejects.toMatchObject({ statusCode: 403 });
+    expect(acceptMock).not.toHaveBeenCalled();
+  });
+
+  it("validates signer name and drawn signature then records a staff acceptance", async () => {
+    const req = buildRequest("owner");
+    const res = buildResponse();
+    req.body = { signerName: "Jamie Carter", signatureDataUrl: "data:image/png;base64,iVBORw0KGgo=" };
+    acceptMock.mockResolvedValue({ id: "proposal-1", status: "accepted" });
+    await proposalsController.accept(req, res);
+    expect(acceptMock).toHaveBeenCalledWith("proposal-1", "org-1", "user-1", {
+      signerName: "Jamie Carter",
+      signatureDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+    });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ status: "accepted" }));
+
+    for (const badBody of [
+      {},
+      { signerName: "Jamie Carter" },
+      { signerName: "", signatureDataUrl: "data:image/png;base64,iVBORw0KGgo=" },
+      // A typed name alone is not a drawn signature.
+      { signerName: "Jamie Carter", signatureDataUrl: "Jamie Carter" },
+      { signerName: "Jamie Carter", signatureDataUrl: "data:image/png;base64,AA==" },
+    ]) {
+      req.body = badBody;
+      await expect(proposalsController.accept(req, res)).rejects.toThrow();
+    }
+    expect(acceptMock).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects technician proposal sends", async () => {
     const req = buildRequest("technician");
     const res = buildResponse();

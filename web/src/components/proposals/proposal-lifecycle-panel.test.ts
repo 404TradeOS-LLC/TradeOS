@@ -62,3 +62,10 @@ test("resend is disabled without a recipient and names the recipient otherwise",
 test("staff proposal page passes the project's linked customer to the panel", () => {
   assert.match(page, /<ProposalLifecyclePanel projectId=\{projectId\} proposal=\{proposal\} customer=\{project\.customer\} \/>/);
 });
+
+test("sent/viewed proposals record acceptance with signer name and drawn signature, not a one-click button", () => {
+  assert.match(panel, /import \{ StaffProposalAcceptanceForm \} from "@\/components\/proposals\/staff-proposal-acceptance-form"/);
+  assert.match(panel, /<StaffProposalAcceptanceForm projectId=\{projectId\} proposalId=\{proposal\.id\} \/>/);
+  assert.doesNotMatch(panel, /Mark accepted/);
+  assert.doesNotMatch(panel, /acceptProposalAction/);
+});

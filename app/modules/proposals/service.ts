@@ -691,13 +691,52 @@ export class ProposalsService {
     return this.getById(row.id, orgId);
   }
 
-  async accept(id: string, orgId?: string, actorUserId?: string): Promise<ProposalDTO> {
+  /**
+   * Staff-recorded acceptance of a sent/viewed proposal (beta fix-list
+   * item #7, first slice). The beta run showed a one-click "Mark accepted"
+   * with no signer captured, so the acceptance carried no proof of who
+   * accepted. Staff accept now requires the same record the governed
+   * portal path writes (DES-10-F7, `acceptAsPortalCustomer`): the
+   * customer's printed name plus a drawn signature image, validated by
+   * the shared `isValidSignatureDataUrl` rule (magic bytes, ≤ 2,000,000
+   * chars) and by the migration trigger as the last line. The signer
+   * email is the linked customer record's email on file, never a request
+   * value — proposals with no linked customer record it as null. No
+   * signer IP/user-agent is recorded: those would be the staff member's,
+   * not the signer's. The delivery event carries `signerName` and
+   * `source: "staff_recorded"` so the timeline distinguishes this from a
+   * portal acceptance and from offline acceptance. Status rules,
+   * conditional-update concurrency, the `awarded` side effect, and the
+   * `documents.manage` boundary are unchanged. This is bounded in-app
+   * acceptance evidence (ADR-007), not a legal e-signature claim.
+   */
+  async accept(
+    id: string,
+    orgId?: string,
+    actorUserId?: string,
+    input?: { signerName: string; signatureDataUrl: string },
+  ): Promise<ProposalDTO> {
+    const signerName = input?.signerName?.trim() ?? "";
+    if (signerName.length < 1 || signerName.length > 200) {
+      throw new ApiError(400, "Signer name is required");
+    }
+    if (!isValidSignatureDataUrl(input?.signatureDataUrl) || (input?.signatureDataUrl?.length ?? 0) > 2_000_000) {
+      throw new ApiError(400, "A drawn signature is required to accept this proposal");
+    }
     const row = await this.findOrThrow(id, orgId);
     const currentStatus = normalizeProposalStatus(row.status);
     if (!["sent", "viewed"].includes(currentStatus)) throw new ApiError(409, `Proposal ${id} cannot be accepted from status ${currentStatus}`);
+    const now = new Date();
     const updated = await prisma.proposal.updateMany({
       where: { id, status: currentStatus, project: orgId ? { orgId } : undefined },
-      data: { status: "accepted", respondedAt: new Date() },
+      data: {
+        status: "accepted",
+        respondedAt: now,
+        signerName,
+        signerEmail: row.project.customer?.email ?? null,
+        signatureDataUrl: input?.signatureDataUrl,
+        signedAt: now,
+      },
     });
     if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before it could be accepted`);
     await this.recordDeliveryEvent({
@@ -707,7 +746,7 @@ export class ProposalsService {
       actorUserId,
       eventType: "proposal.accepted",
       recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: row.status, newStatus: "accepted" },
+      metadata: { previousStatus: row.status, newStatus: "accepted", signerName, source: "staff_recorded" },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "awarded" } });
     return this.getById(row.id, orgId);

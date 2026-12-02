@@ -158,6 +158,28 @@ each advance the parent proposal's `updatedAt` in the same transaction as
 the child write, so a staff change to either list after the page rendered
 invalidates the reviewed revision the same way a direct proposal edit does.
 
+Staff acceptance of a sent/viewed proposal (`POST
+/api/v1/proposals/:id/accept`, `ProposalsService.accept`,
+`documents.manage`) requires the same signer record since beta fix-list
+item #7 (first slice): `{ signerName, signatureDataUrl }` — the printed
+name (1–200 chars) plus a drawn signature image under the same
+magic-bytes rule and 2,000,000-char cap as the portal path, enforced at
+the HTTP boundary, in the service, and by the migration trigger. A
+request without them fails with `400` before any status check, so the
+one-click "Mark accepted" no longer exists on either staff surface (the
+proposal detail workflow panel and the staff portal preview). The signer
+email is the linked customer record's email on file (null when no
+customer is linked), never a request value, and no signer IP/user-agent
+is recorded — those would be the staff member's, not the signer's. The
+proposal stores `signerName`/`signerEmail`/`signatureDataUrl`/`signedAt`,
+the delivery event carries `signerName` with `source:
+"staff_recorded"`, and the project moves to `awarded`. The staff
+proposal page shows the record in the Acceptance card and the portal
+post-acceptance view shows the same record. Status rules (sent/viewed
+only), the conditional-update concurrency guard, and the permission
+boundary are unchanged. This is bounded in-app acceptance evidence
+(ADR-007), not a legal e-signature claim.
+
 Governance is three layers: the portal service asserts the proposal belongs
 to the session's customer (404 first); the conditional update requires
 `sent`/`viewed` and the org/customer project scope; migration
@@ -323,7 +345,7 @@ This is presentation of the existing `createFromEstimate`/`createFromProject` ru
 
 `tests/playwright/proposal-failure-retention.spec.ts` is an opt-in non-production matrix using `TRADEOS_PROPOSAL_RETENTION_PATH` and optional `TRADEOS_PROPOSAL_RETENTION_STATE` with existing safe target guards. An incomplete payment row deliberately reaches the real server action's validation before its backend create call; two failures at each of four widths preserve edits and focus. Local props are explicitly synthetic. Successful creation, database persistence and authenticated negative permission evidence remain separate.
 
-## Staff-recorded offline proposal acceptance (feature branch; not yet released)
+## Staff-recorded offline proposal acceptance
 
 For an approved written quote accepted face-to-face, by telephone, or by an
 externally signed copy, staff can record the approval without simulating a

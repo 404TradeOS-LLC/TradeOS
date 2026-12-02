@@ -444,6 +444,27 @@ SELECT policy — PostgreSQL rejects that cycle as infinite recursion). No
 Athena event is published and no email is sent. See the DES-10-F7 amendment
 in [ADR-010](decisions/ADR-010-customer-magic-link-portal.md).
 
+Staff proposal acceptance (beta fix-list item #7, first slice): `POST
+/api/v1/proposals/:id/accept` (`documents.manage`) now requires the same
+signer record the portal path writes — `{ signerName, signatureDataUrl }`
+(`signerName` 1–200 chars; `signatureDataUrl` a drawn base64 raster image
+with the magic bytes of the declared type, ≤ 2,000,000 chars, same
+validation rule and migration trigger as the portal path). A request
+without them fails with `400` before any status check; the one-click
+accept no longer exists. The signer email is the linked customer
+record's email on file (null when no customer is linked), never a
+request value, and no signer IP/user-agent is recorded — those would be
+the staff member's, not the signer's. The proposal stores
+`signerName`/`signerEmail`/`signatureDataUrl`/`signedAt`, the delivery
+event carries `signerName` with `source: "staff_recorded"`, and the
+project moves to `awarded`. The recorded signature renders in the same
+places as a portal acceptance: the staff proposal page Acceptance card,
+the portal post-acceptance view, and the proposal PDF Acceptance block.
+Status rules (sent/viewed only), the conditional-update concurrency
+guard, and the permission boundary are unchanged. Offline acceptance of
+drafts (`POST /api/v1/proposals/:id/accept-offline`) is unchanged:
+channel + note, no signature.
+
 After middleware validates a portal bearer session, the request transaction
 sets transaction-local `app.portal_session_hash` to the SHA-256 digest of that
 session, together with its organization, customer, and session IDs. Forced RLS
