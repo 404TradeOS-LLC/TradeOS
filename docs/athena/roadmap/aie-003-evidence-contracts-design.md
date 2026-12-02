@@ -110,6 +110,9 @@ interface AthenaClaim {
   evidence: EvidenceSource[];  // one or more; see §4 for conflicts
   state: ClaimState;           // derived, see §4
   derivedAt: string;           // ISO; when the state was computed
+  inputClaimIds?: string[];    // for a derived claim: the input claim ids it
+                               // was computed from — Gate 2 re-derives the
+                               // derived claim from these at response time (§4.3)
   supersededBy?: string;       // claim id, when a conflicting claim was resolved
 }
 ```
@@ -146,6 +149,18 @@ Design rules:
   said. A `user-supplied` claim caps at `unverified` (§4.3) — Athena
   repeats it labelled, never as a verified fact — and it never supplies a
   price or a status the contractor did not state.
+- **One budget decision, made once.** The aggregate context budget is
+  applied inside `renderGeminiContextBlock` today
+  (`app/modules/athena-kernel/provider.ts`, the byte/char budget loop) —
+  after assembly, and after `buildClaims` would run in the §3.2 pipeline.
+  A section the renderer withholds must contribute zero claims, but a
+  claim builder running before the renderer cannot see that decision. So
+  the budget is computed once, before claim construction: the kernel
+  applies the same budget rule to the assembled sections, producing the
+  **budget-admitted set**, and passes that one set to both `buildClaims`
+  and the renderer. A budget-withheld section never reaches either, so
+  Gate 2 can never accept a value the model never received. Slice 2
+  asserts a withheld section yields no claims in the attached claim set.
 - **Competing evidence survives name-dedup.** `mergeReferenceResults`
   drops a reference row whose normalized name already exists among the org
   rows — that is correct for *rendering* (one row per material in the
@@ -171,15 +186,20 @@ Design rules:
 ### 3.2 Where claims are built
 
 Claims are built in the kernel, **after** `assembleAthenaContext` returns
-and **before** `generateDraft` is called, from the admitted sections only.
-`buildClaims` also receives the request's user-supplied facts (§3.1) and
-the sections' pre-dedup `competingEvidence` (§3.1) — both are inputs to
-claim construction, not rendered context:
+and **before** `generateDraft` is called, from the budget-admitted sections
+only (§3.1 — one budget decision, made once). `buildClaims` also receives
+the request's user-supplied facts (§3.1) and the sections' pre-dedup
+`competingEvidence` (§3.1) — both are inputs to claim construction, not
+rendered context:
 
 ```
 assembleAthenaContext → admitted sections (orgId-stamped, fail-closed)
-  → buildClaims(sections, orgId, userFacts, competingEvidence)  // NEW, pure + deterministic
-  → renderGeminiContextBlock(context) // AIE-002, unchanged; claims ride as
+  → applyBudget(sections)                 // NEW: the one budget decision;
+                                          // the same set goes to both calls below
+  → buildClaims(budgetAdmitted, orgId, userFacts, competingEvidence)
+                                          // NEW, pure + deterministic
+  → renderGeminiContextBlock(budgetAdmitted) // AIE-002, unchanged except it
+                                      // renders the pre-budgeted set; claims ride as
                                       // per-row evidence tags, §3.3
   → generateDraft                     // model sees claims + their state tags
   → verifyDraftClaims(draft, claims)  // AIE-004/AIE-005 gate, §5
@@ -239,6 +259,19 @@ derivation order, evaluated top to bottom; the first matching rule wins:
 Promotion and resolution happen outside the chat path, by review — never by
 the model:
 
+**Expiry and provenance, when both hold:** provenance wins the state. A
+claim whose evidence is undocumented stays `unverified` even after its
+evidence expires, because it was never verifiable — `stale` means "was
+verifiable, aged past policy", and an undocumented claim cannot claim
+that history. The expiry is not hidden: the claim's reason carries both
+conditions ("unverified — no recorded source/date; evidence expired
+<date>"). The response-time re-check (§5.2) applies the same rule: a claim
+that was `verified` at assembly and whose evidence expired by response
+time re-derives as `stale`; a claim that was `unverified` stays
+`unverified` with the expiry appended to its reason. This is what §4.2's
+"expired evidence becomes `stale` at verification time" means — it is
+scoped to claims that were `verified` at assembly.
+
 - `unverified → verified`: a review pass records source + date and promotes
   the underlying record to `documented` (the AIE-006 / AIE-015 review flow,
   or a contractor confirming their own org row). The claim re-derives as
@@ -260,9 +293,10 @@ Freshness reuses the existing `AthenaFreshnessEvidence` (`fetchedAt`,
 `ttlMs`, `expiresAt`, `sourceVersion`, `sourceHash`). `EvidenceSource`
 carries the section's `ttlMs` and `expiresAt` through (§3.1) so the
 response-time freshness re-check in Gate 2 / Slice 4 has the inputs it
-needs: a claim whose evidence expires between assembly and response is
-downgraded to `stale` at verification time, even though it was fresh when
-assembled. The per-kind staleness thresholds — how old a price, a permit rule, or a job status may be before
+needs: a claim that was `verified` at assembly and whose evidence expires
+between assembly and response is downgraded to `stale` at verification
+time, even though it was fresh when assembled; an `unverified` claim stays
+`unverified` with the expiry surfaced in its reason (§4.1). The per-kind staleness thresholds — how old a price, a permit rule, or a job status may be before
 its claim goes `stale` — are **not set by this design** (see §8, open
 decision D1). Until they are set, the contract uses only the mechanical
 rules: section TTL expiry and source-version/hash mismatch. A claim with no
@@ -281,9 +315,16 @@ included), which keeps the dateless KE corpus honestly `unverified`.
 - A `placeholder` claim can never be `verified` or `stale` — it is
   `unverified` with the reason "source states this is a stand-in".
 - A `derived` claim (AIE-018 computation) is only as strong as its weakest
-  input: `verified` only when every input claim is `verified`; one
-  `unverified` input makes the derived claim `unverified`; conflicting
-  inputs make it `conflicting`.
+  input, under the weakness order `verified` > `unverified` > `stale` >
+  `unknown` > `conflicting` (strongest first): one `unverified` input
+  makes the derived claim `unverified`; a `stale` input makes it `stale`;
+  an `unknown` input (no evidence admitted for it) makes it `unknown` —
+  the total cannot be computed from a missing input, so the derived claim
+  is the instruction to say what is missing; a `conflicting` input makes
+  it `conflicting`. A derived claim is `verified` only when every input
+  claim is `verified`. The derived claim records its inputs in
+  `inputClaimIds` (§3.1) so Gate 2 can re-derive it at response time from
+  the re-checked input states instead of trusting the assembly-time state.
 - A denied / omitted / degraded section contributes zero claims. Absence of
   evidence is `unknown`, never a silent omission.
 
@@ -305,30 +346,50 @@ supplies claim states.
 
 `verifyDraftClaims(draftText, claims)` — deterministic, no LLM:
 
-1. Scan the draft for assertable values (amounts `$x.xx`, measurements with
-   units, dates, and status phrases drawn from the admitted claim values —
-   exact-match against claim `value`s, not free NLP). Before checking
+1. Scan the draft for assertable values — amounts `$x.xx`, measurements
+   with units, dates, status phrases, and named facts — drawn from the
+   admitted claim values. Matching binds **subject + field + value**: a
+   draft assertion matches a claim only when the claim's `value` appears
+   together with its subject's rendered name (same sentence or line) and
+   the `field` matches — a bare value admitted for one subject never
+   validates an assertion about another (an admitted copper price of
+   `$2.10` does not validate a draft saying PVC costs `$2.10`). Status
+   and named-fact assertions are detected the same way: a draft status
+   phrase (lifecycle/status terms drawn from the admitted `status`
+   claims, plus the closed vocabulary of canonical lifecycle statuses)
+   or a named-fact assertion with no matching `status` / `fact` claim
+   for that subject + field is an invented value. Before checking
    freshness, re-derive each matched claim's state from its evidence's
-   `ttlMs` / `expiresAt`: a claim whose evidence expired between assembly
-   and response is treated as `stale` here (Slice 4 test asserts this).
+   `ttlMs` / `expiresAt`, applying the §4.1 expiry rule (a claim that
+   was `verified` at assembly and expired by response time re-derives as
+   `stale`; an `unverified` claim stays `unverified` with the expiry in
+   its reason); a `derived` claim is re-derived from its `inputClaimIds`'
+   re-checked states under the §4.3 weakness order.
 2. Every asserted value must match an admitted claim with state `verified`
    or `unverified` — including `user-supplied` claims, so a draft that
    repeats a measurement or date the contractor stated in their message
    is not refused as invented. A value with **no matching claim** is an invented value.
 3. On a violation, fail closed per severity:
-   - **Invented amount / measurement / date** (a value with no claim):
-     the draft is **refused** — the kernel returns the existing "say what is
-     missing" response naming the unsupported assertion, and the generation
-     ledger records a `truth_protocol_refusal` with the claim ids checked.
-     (Refusal, not silent redaction: a contractor must not receive a draft
-     that quietly dropped the number they asked for.)
+   - **Invented amount / measurement / date / status / named fact** (a
+     value with no claim): the draft is **refused** — the kernel returns
+     the existing "say what is missing" response naming the unsupported
+     assertion, and the generation ledger records a
+     `truth_protocol_refusal` with the claim ids checked. (Refusal, not
+     silent redaction: a contractor must not receive a draft that quietly
+     dropped the number they asked for.)
    - **Unverified claim asserted as certain** (draft states an `unverified`
      value without its qualifier): the draft is **downgraded** — the kernel
      appends the claim's qualifier and a warning (`AthenaWarning`,
      `truth_protocol_unverified_claim`), and the ledger records it.
-   - **`stale` / `conflicting` value asserted**: same downgrade path, with
-     the stale/conflicting reason surfaced, so the contractor sees why the
-     number is hedged.
+   - **`stale` value asserted**: same downgrade path, with the stale
+     reason surfaced, so the contractor sees why the number is hedged.
+   - **`conflicting` value asserted**: the draft is **refused** — the
+     kernel returns the "say what is missing" response presenting the
+     disagreement (both values with their sources) without selecting a
+     winner, and the ledger records a
+     `truth_protocol_conflict_refusal`. A conflicting value is never
+     delivered with a warning appended: neither disputed value is
+     assertable (§4).
 4. Values that match a `verified` claim pass through untouched.
 
 Gate 2 is deliberately exact-match-first: the false-positive cost of a
@@ -369,9 +430,11 @@ The contract is additive on top of the AIE-002 assembly:
 - The renderer's section-header provenance (`providerId`, version,
   freshness, source hash) becomes the section-level half of the evidence;
   the contract adds the per-row half (claim tags, §3.3).
-- The aggregate context budget is unchanged: claim tags are short
+- The aggregate context budget is unchanged in size: claim tags are short
   (`[claim: unverified — …]`), sections are still admitted whole or
-  skipped, and a section withheld by budget contributes zero claims.
+  skipped, and a section withheld by budget contributes zero claims. The
+  budget decision itself is now made once, before claim construction, and
+  the same admitted set goes to both `buildClaims` and the renderer (§3.1).
 - The cache key already includes the query (AIE-002), so claims derived
   from cached sections are query-scoped by construction.
 
@@ -498,7 +561,9 @@ provider, or spend behavior.
    `app/tests/athena-kernel.gemini-provider.test.ts`: an admitted KE
    reference row renders with an `[claim: unverified …]` tag; an org row
    with `documented` provenance renders with `[claim: verified]`; a
-   section withheld by budget renders no claim tag. Run it: it fails.
+   section withheld by budget yields no claims in the claim set attached
+   to the result (the one-budget-decision rule, §3.1) and renders no
+   claim tag. Run it: it fails.
 2. Implement: per-row claim tags in the section renderers
    (`provider.ts`), one additive system-prompt sentence (§3.3).
 3. Validate: provider suite, benchmark re-run
@@ -512,8 +577,13 @@ provider, or spend behavior.
    (`truth_protocol_refusal`); a draft asserting an `unverified` value as
    certain is downgraded with a warning and the qualifier appended; a
    draft asserting only `verified` values passes untouched; a draft
-   asserting a `conflicting` value is downgraded with the conflict reason.
-   Run it: it fails (no `verifyDraftClaims` exists).
+   asserting a `conflicting` value is refused with both values presented
+   and no winner selected (`truth_protocol_conflict_refusal`); a draft
+   saying PVC costs `$2.10` when only a copper price of `$2.10` was
+   admitted is refused (subject + field binding, §5.2); a draft saying a
+   job is `complete` when only `in progress` was admitted is refused;
+   a derived total whose input went `stale` between assembly and response
+   re-derives as `stale` via its `inputClaimIds`. Run it: it fails (no `verifyDraftClaims` exists).
 2. Implement: `verifyDraftClaims` (exact-match, deterministic) in a new
    `app/modules/athena-kernel/truthProtocol.ts`; wire it into the kernel
    after `generateDraft`, before the result returns; ledger entries for
