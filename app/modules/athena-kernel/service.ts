@@ -36,6 +36,7 @@ import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider
 import { buildClaims, extractUserSuppliedFacts } from "./claims";
 import { getDailySpendStatus, parseDailySpendCapUsd } from "./spendCap";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
+import { verifyDraftClaims } from "./truthprotocol";
 import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
 
 export const ATHENA_MAX_MESSAGE_LENGTH = 4_000;
@@ -905,7 +906,15 @@ export class AthenaKernelService {
       const cost: AthenaTelemetryCost | undefined = input.flags.costTrackingEnabled
         ? { provider: result.provider, model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens, estimatedUsd: result.estimatedUsd }
         : undefined;
-      await input.emitSpan("model", "ok", Date.now() - modelStart, { provider: result.provider, model: result.model }, cost);
+      // AIE-004 Slice 3 — Truth Protocol Gate 2 (design §5.2): verify the
+      // draft against the attached claims before it reaches the
+      // contractor. A refusal replaces the draft with the "say what is
+      // missing" response; a downgrade appends the claim's qualifier and
+      // a warning. The verdict rides on the model span and on the
+      // generation record's provenance (Gate 3 ledger, §5.3) — claim ids
+      // + states, verdict, evidence source ids; no raw draft text.
+      const verification = verifyDraftClaims(result.text, input.claims, { destination: "contractor-chat" });
+      await input.emitSpan("model", "ok", Date.now() - modelStart, { provider: result.provider, model: result.model, truthProtocolVerdict: verification.verdict, truthProtocolCheckedClaims: input.claims.length }, cost);
       await persistGenerationWithinDeadline(
         () => input.persistGeneration({
           provider: result.provider,
@@ -916,7 +925,7 @@ export class AthenaKernelService {
           outputTokens: result.outputTokens,
           estimatedUsd: result.estimatedUsd,
           latencyMs: Date.now() - modelStart,
-          provenance: { source: "athena_kernel", executionState: "succeeded" },
+          provenance: { source: "athena_kernel", executionState: "succeeded", truthProtocol: verification.ledger },
           retentionExpiresAt: new Date(Date.now() + input.generationRetentionDays * 24 * 60 * 60 * 1000),
           completedAt: new Date(),
         }),
@@ -926,7 +935,11 @@ export class AthenaKernelService {
         input.getCancellationReason
       );
       if (input.signal.aborted) throw new AthenaAbortedError(input.getCancellationReason() ?? "shutdown");
-      return { summary: "Athena prepared a draft response.", message: result.text, warnings: [] };
+      return {
+        summary: verification.verdict === "refused" ? "Athena couldn't verify that draft against your records." : "Athena prepared a draft response.",
+        message: verification.text,
+        warnings: verification.warnings,
+      };
     } catch (error) {
       const errorCode = error instanceof AthenaAbortedError ? `athena_${error.reason}` : error instanceof AthenaKernelError ? error.code : "unknown";
       await input.emitSpan("model", "error", Date.now() - modelStart, { errorCode });

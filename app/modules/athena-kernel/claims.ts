@@ -117,6 +117,7 @@ const UNIT_SYNONYMS: Record<string, string> = {
   millimetres: "mm",
   "sq ft": "sq ft",
   sqft: "sq ft",
+  sf: "sq ft",
   "square foot": "sq ft",
   "square feet": "sq ft",
   lb: "lb",
@@ -133,7 +134,13 @@ const UNIT_SYNONYMS: Record<string, string> = {
   days: "day",
 };
 
-function normalizeUnit(unit: string | undefined): string {
+/**
+ * Unit normalization shared with the Truth Protocol gate
+ * (`truthprotocol.ts`): the same synonym table the claim builder uses for
+ * subject identity, so a draft measurement in equivalent units matches the
+ * admitted claim. Exported, not changed.
+ */
+export function normalizeUnit(unit: string | undefined): string {
   if (!unit) return "";
   const key = unit.trim().toLowerCase().replace(/\s+/g, " ");
   return UNIT_SYNONYMS[key] ?? key;
