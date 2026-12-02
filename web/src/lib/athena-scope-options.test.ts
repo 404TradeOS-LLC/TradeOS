@@ -92,7 +92,65 @@ test("task items contribute their project, never a guessed job", () => {
   const task: TodayWorkItem = {
     id: "task-66666666-6666-6666-6666-666666666666",
     title: "Order storm-door closer",
-    context: "Garden Quarter",
+    // The label comes from the task target, not the display context: the
+    // context here carries no project name at all.
+    context: "Unrelated display text",
+    kind: "task",
+    start: null,
+    end: null,
+    assignee: null,
+    status: "todo",
+    href: "/projects/22222222-2222-2222-2222-222222222222?tab=tasks",
+    task: {
+      projectId: "22222222-2222-2222-2222-222222222222",
+      projectName: "Garden Quarter",
+      taskId: "66666666-6666-6666-6666-666666666666",
+      status: "todo",
+      updatedAt: "2026-12-02T00:00:00.000Z",
+    },
+  };
+  const options = buildAthenaScopeOptions({ work: [task], attention: [], progress: [] });
+
+  assert.equal(options.length, 1);
+  assert.equal(options[0].kind, "project");
+  assert.deepEqual(options[0].scope, { projectId: "22222222-2222-2222-2222-222222222222" });
+  assert.equal(options[0].label, "Garden Quarter");
+});
+
+test("task project names containing the separator stay whole", () => {
+  const task: TodayWorkItem = {
+    id: "task-66666666-6666-6666-6666-666666666666",
+    title: "Order storm-door closer",
+    // Field-mode display context: "projectName · jobTitle". The old
+    // context-parse truncated the project name at the first separator.
+    context: "North · South Quarter · Fix the gate",
+    kind: "task",
+    start: null,
+    end: null,
+    assignee: null,
+    status: "todo",
+    href: "/projects/22222222-2222-2222-2222-222222222222?tab=tasks",
+    task: {
+      projectId: "22222222-2222-2222-2222-222222222222",
+      projectName: "North · South Quarter",
+      taskId: "66666666-6666-6666-6666-666666666666",
+      status: "todo",
+      updatedAt: "2026-12-02T00:00:00.000Z",
+    },
+  };
+  const options = buildAthenaScopeOptions({ work: [task], attention: [], progress: [] });
+
+  assert.equal(options.length, 1);
+  assert.equal(options[0].label, "North · South Quarter");
+});
+
+test("a task with no project name contributes no project option", () => {
+  const task: TodayWorkItem = {
+    id: "task-66666666-6666-6666-6666-666666666666",
+    title: "Fix the gate",
+    // Field-mode context falls back to the job title when the project has
+    // no name; that title must never label a project option.
+    context: "Fix the gate",
     kind: "task",
     start: null,
     end: null,
@@ -108,10 +166,7 @@ test("task items contribute their project, never a guessed job", () => {
   };
   const options = buildAthenaScopeOptions({ work: [task], attention: [], progress: [] });
 
-  assert.equal(options.length, 1);
-  assert.equal(options[0].kind, "project");
-  assert.deepEqual(options[0].scope, { projectId: "22222222-2222-2222-2222-222222222222" });
-  assert.equal(options[0].label, "Garden Quarter");
+  assert.deepEqual(options, []);
 });
 
 test("non-record hrefs and jobs without ids produce no options", () => {

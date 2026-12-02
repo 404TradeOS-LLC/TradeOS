@@ -79,12 +79,17 @@ export function buildAthenaScopeOptions(data: {
   }
 
   // Tasks carry no job id outside field mode, but their project id is
-  // real. The loader builds task context as "projectName · jobTitle", so
-  // the first segment is the project name.
+  // real. The project name rides on the task target — never parsed out of
+  // the display context, which is "projectName · jobTitle" in field mode
+  // (and just the job title when the project has no name), and which
+  // truncates names that contain " · " themselves.
   for (const item of data.work) {
     if (item.kind !== "task" || !item.task) continue;
     if (!isId(item.task.projectId)) continue;
-    const projectName = item.context.split(" · ")[0]?.trim();
+    const projectName = item.task.projectName?.trim();
+    // No name, no project option: a missing name must never fall back to
+    // the job title (the old context-parse did exactly that). The job
+    // option still carries the project id where the loader has one.
     if (!projectName) continue;
     push({
       kind: "project",

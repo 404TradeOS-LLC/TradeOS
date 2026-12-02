@@ -1,6 +1,6 @@
 import { getTaskDueBucket } from "../components/dashboard/dashboard-task-dates.ts";
 
-export interface TodayTaskTarget { access?: "assigned-field"; jobId?: string; projectId: string; taskId: string; status: string; updatedAt: string }
+export interface TodayTaskTarget { access?: "assigned-field"; jobId?: string; projectId: string; taskId: string; status: string; updatedAt: string; /** Owning project name, carried from the loader so the Today Athena composer can label the project option without parsing the display context. Absent when the loader has no name. */ projectName?: string }
 
 export type TodayPresentation = "owner" | "office" | "field";
 export interface TodayAttentionItem {
