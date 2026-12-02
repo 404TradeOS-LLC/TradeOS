@@ -7,6 +7,7 @@ import { buildProjectIntake } from "../modules/project-intake/service";
 import { scopeClarificationQuestion } from "../modules/ai-estimate-assist/scopeClarification";
 import { adjustedMaterialCost, laborCost, sellPrice } from "../modules/estimate-engine/formulas";
 import { searchKnowledgeRecords } from "../modules/knowledge-runtime/repository";
+import { searchReferenceAssemblies, searchReferenceCostItems } from "../modules/costbook/knowledgeReferenceSearch";
 import type { KnowledgeCostItemRecord } from "../modules/knowledge-runtime/types";
 import { KnowledgeRuntimeService } from "../modules/knowledge-runtime/service";
 
@@ -186,5 +187,29 @@ describe("AIQ contractor benchmark (memory decisions)", () => {
       decision: "ignore",
       reasonCode: "athena_memory_write_rejected_untrusted_source",
     });
+  });
+});
+
+describe("AIQ contractor benchmark (Knowledge Engine reference fallback)", () => {
+  test("CBK-004 reference rows carry knowledge-reference source, unverified provenance, and no org", () => {
+    const results = searchReferenceCostItems("window", 10);
+    expect(results.length).toBeGreaterThan(0);
+    for (const row of results) {
+      expect(row).toMatchObject({ source: "knowledge-reference", provenanceStatus: "unverified-legacy", orgId: null });
+      expect(row.id.startsWith("knowledge:")).toBe(true);
+    }
+  });
+
+  test("CBK-005 a window search on an empty org returns priced reference matches instead of nothing", () => {
+    const items = searchReferenceCostItems("window", 50);
+    expect(items.map((item) => item.name.toLowerCase())).toEqual(
+      expect.arrayContaining([expect.stringContaining("window")]),
+    );
+    expect(items.find((item) => item.name === "Window Rough Opening Frame-Out")?.referenceUnitCost).toBe(75);
+    const assemblies = searchReferenceAssemblies("window", 10);
+    expect(assemblies).toHaveLength(2);
+    expect(assemblies.map((assembly) => assembly.name)).toEqual(
+      expect.arrayContaining(["Full House Window & Entry Door Package", "Basement Egress Window - Per Opening"]),
+    );
   });
 });

@@ -11,6 +11,17 @@ export type CostItemCatalogRecord = {
   equipmentId: string | null;
   subcontractorId: string | null;
   isActive: boolean;
+  /**
+   * Where this row came from. Absent for org-owned rows. "knowledge-reference"
+   * rows are read-only shared Knowledge Engine reference data (beta item #5):
+   * no org id, no DB row behind the `knowledge:` id — never offer edit,
+   * deactivate, or add-to-estimate on them.
+   */
+  source?: "organization" | "knowledge-reference";
+  /** Trust state of a reference row's pricing; absent on org rows. */
+  provenanceStatus?: "documented" | "unverified-legacy" | "placeholder";
+  /** Knowledge Engine total unit cost for a reference row; null when the corpus carries no usable price. */
+  referenceUnitCost?: number | null;
 };
 
 export type CostItemCreatePayload = {

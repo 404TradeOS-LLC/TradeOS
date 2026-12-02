@@ -1,3 +1,5 @@
+import type { CostDataProvenanceStatus } from "../costbook/provenance";
+
 export interface CreateDivisionInput {
   orgId?: string;
   code: string;
@@ -57,6 +59,19 @@ export interface CostItemDTO {
   equipmentId: string | null;
   subcontractorId: string | null;
   isActive: boolean;
+  /**
+   * Where this row came from. Absent for rows owned by the caller's org.
+   * "knowledge-reference" rows are read-only shared Knowledge Engine
+   * reference data (beta item #5): no org id, no DB row behind the
+   * `knowledge:` id, and the UI must not offer edit, deactivate, or
+   * add-to-estimate on them. Additive and optional so existing org rows
+   * serialize exactly as before.
+   */
+  source?: "organization" | "knowledge-reference";
+  /** Trust state of a reference row's pricing; absent on org rows. */
+  provenanceStatus?: CostDataProvenanceStatus;
+  /** Knowledge Engine total unit cost for a reference row; null when the corpus carries no usable price. */
+  referenceUnitCost?: number | null;
 }
 
 export interface UnitCostBreakdown {

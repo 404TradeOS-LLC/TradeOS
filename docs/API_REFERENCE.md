@@ -871,7 +871,18 @@ supports them. No query parameter supplies an organization id.
 
 `/costbook/cost-items/search` and assembly search remain bounded plain-array
 typeahead compatibility routes for Estimate Builder and AI Estimate Assist;
-they are not complete catalog reads. Price history exposes independent
+they are not complete catalog reads. When the organization has fewer than 50
+matching rows, both searches fill the remainder from the vendored Knowledge
+Engine reference dataset (shared reference data, not tenant data): reference
+rows carry `source: "knowledge-reference"`, `orgId: null`,
+`provenanceStatus: "unverified-legacy"`, a synthetic `knowledge:` id, and
+`referenceUnitCost` (the corpus total unit cost, or null when the corpus
+carries no usable price). Reference rows are read-only — they cannot be
+edited, deactivated, mapped, or added to an estimate until imported into the
+organization Costbook. Blank queries return organization rows only. A bare
+text search on the Cost Items / Assemblies catalog pages that matches zero
+organization rows returns the reference rows as the page instead (no
+subcategory/component-type filter, active view only). Price history exposes independent
 `materialChanges` and `estimateSnapshots` catalog pages, each with its own
 cursor and total, so unrelated history streams cannot share an ambiguous
 cursor.
@@ -887,7 +898,7 @@ cursor.
 - `PATCH /api/v1/costbook/labor-rates/:id` — requires `costbook.write`; updates the same strict field set for the authenticated organization only.
 - `DELETE /api/v1/costbook/labor-rates/:id` — requires `costbook.manage`; soft-deactivates the labor-rate row by setting `active` to `false`.
 - `GET /api/v1/costbook/cost-items` — requires `costbook.read`; returns a catalog page for all organization-scoped CostItems. Search covers code/name/notes; `active`, `subcategoryId`, and supported component-type filters are server-side. Safe sorts are `code`, `name`, `createdAt`, and `updatedAt`.
-- `GET /api/v1/costbook/cost-items/search` — requires `costbook.read`; compatibility search alias under the unified namespace.
+- `GET /api/v1/costbook/cost-items/search` — requires `costbook.read`; compatibility search alias under the unified namespace. Fills to 50 results from the vendored Knowledge Engine reference dataset when the organization has fewer matching rows (see the typeahead note above); reference rows are read-only and carry `source: "knowledge-reference"`.
 - `GET /api/v1/costbook/cost-items/:id` — requires `costbook.read`; returns one CostItem in the authenticated organization or 404.
 - `GET /api/v1/costbook/cost-items/:id/unit-cost` — requires `costbook.read`; accepts optional positive `quantity` and optional same-organization `regionId` and returns the existing relationship-derived labor/material/equipment unit-cost breakdown.
 - `POST /api/v1/costbook/cost-items` — requires `costbook.write`; creates a CostItem for the authenticated organization. Strict required body fields: `subcategoryId`, `code`, `name`, `unitOfMeasure`. Optional fields: `productionRate`, `laborRateId`, `materialId`, `equipmentId`, `subcontractorId`, `notes`.

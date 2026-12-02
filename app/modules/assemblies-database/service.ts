@@ -31,6 +31,7 @@ import {
 } from "./tradeosCatalogAdapter";
 import { assessRecipeUpgrade } from "./recipeUpgrade";
 import { suggestBulkMapping, type MappingReuseCandidate } from "./mappingReuse";
+import { mergeReferenceResults, searchReferenceAssemblies } from "../costbook/knowledgeReferenceSearch";
 
 // Assemblies Database module: composes multiple cost items (and, recursively,
 // other assemblies) into a single sellable unit. Pricing is never duplicated;
@@ -59,7 +60,12 @@ export class AssembliesDatabaseService {
       orderBy: { name: "asc" },
       take: 50,
     });
-    return rows.map(toDTO);
+    const orgAssemblies = rows.map(toDTO);
+    // Beta item #5: same reference fallback as CostDatabaseService.search —
+    // org assemblies first, Knowledge Engine reference assemblies fill the
+    // remainder on a fresh (or thin) org.
+    if (orgAssemblies.length >= 50 || !query.trim()) return orgAssemblies;
+    return mergeReferenceResults(orgAssemblies, searchReferenceAssemblies(query, 50 - orgAssemblies.length), 50);
   }
 
   /** Common starting-point assemblies an org has marked for quick reuse on estimates. */
@@ -407,7 +413,7 @@ export class AssembliesDatabaseService {
       ...(query.filters.isTemplate !== undefined ? { isTemplate: query.filters.isTemplate } : {}),
     };
     const field = catalogField(query.sort, { code: "code", name: "name", createdAt: "createdAt", updatedAt: "updatedAt" });
-    return pageCatalogRows<any>({
+    const page = (await pageCatalogRows<any>({
       query,
       where,
       cursorField: field,
@@ -417,7 +423,23 @@ export class AssembliesDatabaseService {
       getCursorValue: (row) => row[field],
       getId: (row) => row.id,
       map: (row) => toDTO(row),
-    }) as Promise<CatalogPage<AssemblyDTO>>;
+    })) as CatalogPage<AssemblyDTO>;
+    // Beta item #5: same empty-page reference fallback as
+    // CostDatabaseService.listPage. Skipped for the template-only listing
+    // (listTemplatesPage sets isTemplate on the base where) and for
+    // inactive-only views — reference assemblies are active, non-template
+    // rows.
+    if (
+      query.q &&
+      page.total === 0 &&
+      query.filters.active !== false &&
+      (baseWhere as Record<string, unknown>).isActive !== false &&
+      (baseWhere as Record<string, unknown>).isTemplate !== true
+    ) {
+      const reference = searchReferenceAssemblies(query.q, query.limit);
+      if (reference.length > 0) return { items: reference, total: reference.length, nextCursor: null };
+    }
+    return page;
   }
 
   async getById(id: string, orgId: string): Promise<AssemblyDTO> {

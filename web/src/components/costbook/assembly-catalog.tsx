@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, CheckCircle2, Loader2, Plus, Search, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
@@ -109,6 +110,10 @@ export function AssemblyCatalog({ initialAssemblies, childAssemblies, costItems,
   const childOptions = useMemo(() => availableChildAssemblies.filter((item) => item.id !== selectedId), [availableChildAssemblies, selectedId]);
 
   function selectAssembly(id: string) {
+    // Reference rows have no DB row behind their `knowledge:` id — the
+    // detail queries below would 404. The list button is disabled for
+    // them; this guard keeps a stray call from selecting one.
+    if (assemblies.some((assembly) => assembly.id === id && assembly.source === "knowledge-reference")) return;
     selectedIdRef.current = id;
     setSelectedId(id);
     setError(null);
@@ -308,7 +313,7 @@ export function AssemblyCatalog({ initialAssemblies, childAssemblies, costItems,
 
       <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
         <div className="border-b border-border/70 px-4 py-3"><h2 className="font-semibold">Assemblies</h2></div>
-        {assemblies.length === 0 ? <div className="p-4 text-sm text-muted-foreground">No active assemblies.</div> : <div className="divide-y divide-border/70">{assemblies.map((assembly) => <button key={assembly.id} type="button" onClick={() => selectAssembly(assembly.id)} className={`w-full px-4 py-3 text-left text-sm outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 ${assembly.id === selectedId ? "bg-muted" : "hover:bg-muted/50"}`}><span className="block font-medium text-foreground">{assembly.name}</span><span className="font-mono text-xs text-muted-foreground">{assembly.code} · {assembly.unitOfMeasure}{assembly.isTemplate ? " · Template" : ""}</span></button>)}</div>}
+        {assemblies.length === 0 ? <div className="p-4 text-sm text-muted-foreground">No active assemblies.</div> : <div className="divide-y divide-border/70">{assemblies.map((assembly) => { const isReference = assembly.source === "knowledge-reference"; return <button key={assembly.id} type="button" disabled={isReference} title={isReference ? "Reference data — import it into your Costbook before it can be opened or installed." : undefined} onClick={() => selectAssembly(assembly.id)} className={`w-full px-4 py-3 text-left text-sm outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60 ${assembly.id === selectedId ? "bg-muted" : "hover:bg-muted/50"}`}><span className="flex flex-wrap items-center gap-2 font-medium text-foreground">{assembly.name}{isReference ? <Badge variant="outline">Reference</Badge> : null}</span><span className="font-mono text-xs text-muted-foreground">{assembly.code ? `${assembly.code} · ` : ""}{assembly.unitOfMeasure}{assembly.isTemplate ? " · Template" : ""}{isReference ? " · unverified pricing" : ""}</span></button>; })}</div>}
       </div>
     </aside>
 
@@ -718,7 +723,9 @@ export function CostItemSearchPicker({ initialOptions, valueId, valueItem, compo
   });
   const loading = search.isFetching;
   const searchError = search.isError;
-  const options = search.isError ? [] : (search.data ?? initialOptions);
+  // Reference rows cannot be mapped to a recipe slot: a slot needs a real
+  // org CostItem id, and a `knowledge:` id has no DB row behind it.
+  const options = search.isError ? [] : (search.data ?? initialOptions).filter((item) => item.source !== "knowledge-reference");
 
   return <div className="relative min-w-0">
     <Search className="pointer-events-none absolute left-3 top-2.5 z-10 size-4 text-muted-foreground" aria-hidden="true" />

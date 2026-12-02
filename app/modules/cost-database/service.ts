@@ -1,6 +1,7 @@
 import { prisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { pageCatalogRows, type CatalogPage, type CatalogQuery } from "../shared/catalog-query";
+import { mergeReferenceResults, searchReferenceCostItems } from "../costbook/knowledgeReferenceSearch";
 import { laborCost, adjustedMaterialCost, equipmentCost, round2 } from "../estimate-engine/formulas";
 import {
   BulkImportCostItemRow,
@@ -75,7 +76,13 @@ export class CostDatabaseService {
       orderBy: { name: "asc" },
       take: 50,
     });
-    return rows.map(toDTO);
+    const orgItems = rows.map(toDTO);
+    // Beta item #5: a fresh org has no CostItem rows, so a bare org-only
+    // search returns nothing even though the vendored Knowledge Engine
+    // dataset holds matches. Org rows stay first; reference rows only fill
+    // the remainder (and never duplicate an org row by name).
+    if (orgItems.length >= 50 || !query.trim()) return orgItems;
+    return mergeReferenceResults(orgItems, searchReferenceCostItems(query, 50 - orgItems.length), 50);
   }
 
   async listPage(query: CatalogQuery, orgId: string): Promise<CatalogPage<CostItemDTO>> {
@@ -95,7 +102,7 @@ export class CostDatabaseService {
       ...componentFilter,
     };
     const field = catalogField(query.sort, { code: "code", name: "name", createdAt: "createdAt", updatedAt: "updatedAt" });
-    return pageCatalogRows<any>({
+    const page = (await pageCatalogRows<any>({
       query,
       where,
       cursorField: field,
@@ -105,7 +112,23 @@ export class CostDatabaseService {
       getCursorValue: (row) => row[field],
       getId: (row) => row.id,
       map: (row) => toDTO(row),
-    }) as Promise<CatalogPage<CostItemDTO>>;
+    })) as CatalogPage<CostItemDTO>;
+    // Beta item #5: a bare text search on a fresh org finds no org rows.
+    // Show the Knowledge Engine reference matches as the page instead of
+    // an empty catalog — but only for a bare text search: a subcategory,
+    // component-type, or inactive-only filter must keep meaning "no org
+    // rows match", not "here is unrelated reference data".
+    if (
+      query.q &&
+      page.total === 0 &&
+      query.filters.active !== false &&
+      !query.filters.subcategoryId &&
+      !query.filters.componentType
+    ) {
+      const reference = searchReferenceCostItems(query.q, query.limit);
+      if (reference.length > 0) return { items: reference, total: reference.length, nextCursor: null };
+    }
+    return page;
   }
 
   async create(input: CreateCostItemInput): Promise<CostItemDTO> {

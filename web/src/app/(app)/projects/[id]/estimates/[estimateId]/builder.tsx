@@ -61,9 +61,18 @@ interface PickerResult {
   name: string;
   code: string;
   unitOfMeasure: string;
-  kind: "costItem" | "assembly" | "starterAssembly";
+  kind: "costItem" | "assembly" | "starterAssembly" | "referenceCostItem" | "referenceAssembly";
   description?: string | null;
   starterTemplate?: StarterCatalogTemplate;
+  /**
+   * Present on reference rows: shared Knowledge Engine reference data
+   * (beta item #5), read-only — a `knowledge:` id has no DB row behind it
+   * and can never be committed to an estimate until it is imported into
+   * the org Costbook.
+   */
+  source?: "organization" | "knowledge-reference";
+  /** Knowledge Engine total unit cost for a reference row; null when the corpus carries no usable price. */
+  referenceUnitCost?: number | null;
 }
 
 interface AssemblyPreviewData {
@@ -1407,10 +1416,10 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
     queryFn: async (): Promise<{ items: PickerResult[]; failedSources: string[] }> => {
       if (!debouncedQuery) return { items: [], failedSources: [] };
       const [costItemsResult, assembliesResult, starterCatalogResult] = await Promise.allSettled([
-        catalogKind === "costItems" ? clientFetch<{ id: string; name: string; code: string; unitOfMeasure: string }[]>(
+        catalogKind === "costItems" ? clientFetch<{ id: string; name: string; code: string; unitOfMeasure: string; source?: "organization" | "knowledge-reference"; referenceUnitCost?: number | null }[]>(
           `/cost-database/cost-items/search?q=${encodeURIComponent(debouncedQuery)}`
         ) : Promise.resolve([]),
-        catalogKind === "assemblies" ? clientFetch<Array<{ id: string; name: string; code: string; unitOfMeasure: string; description?: string | null }>>(
+        catalogKind === "assemblies" ? clientFetch<Array<{ id: string; name: string; code: string; unitOfMeasure: string; description?: string | null; source?: "organization" | "knowledge-reference" }>>(
           `/assemblies/search?q=${encodeURIComponent(debouncedQuery)}`
         ) : Promise.resolve([]),
         catalogKind === "assemblies" ? clientFetch<{
@@ -1431,7 +1440,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
             .slice(0, 12)
         : [];
       const items: PickerResult[] = [
-        ...assemblies.map((assembly) => ({ ...assembly, kind: "assembly" as const })),
+        ...assemblies.map((assembly) => ({ ...assembly, kind: (assembly.source === "knowledge-reference" ? "referenceAssembly" : "assembly") as PickerResult["kind"] })),
         ...starterAssemblies.map((template) => ({
           id: template.id,
           name: template.name,
@@ -1441,7 +1450,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
           kind: "starterAssembly" as const,
           starterTemplate: template,
         })),
-        ...costItems.map((costItem) => ({ ...costItem, kind: "costItem" as const })),
+        ...costItems.map((costItem) => ({ ...costItem, kind: (costItem.source === "knowledge-reference" ? "referenceCostItem" : "costItem") as PickerResult["kind"] })),
       ];
       if (
         items.length === 0 &&
@@ -1464,11 +1473,13 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   });
 
   const orderedResults = useMemo(() => {
-    const items = (searchData?.items ?? []).filter((item) => catalogKind === "costItems" ? item.kind === "costItem" : item.kind !== "costItem");
+    const items = (searchData?.items ?? []).filter((item) => catalogKind === "costItems" ? item.kind === "costItem" || item.kind === "referenceCostItem" : item.kind !== "costItem" && item.kind !== "referenceCostItem");
     return [
       ...items.filter((result) => result.kind === "assembly"),
       ...items.filter((result) => result.kind === "starterAssembly"),
+      ...items.filter((result) => result.kind === "referenceAssembly"),
       ...items.filter((result) => result.kind === "costItem"),
+      ...items.filter((result) => result.kind === "referenceCostItem"),
     ];
   }, [searchData, catalogKind]);
 
@@ -1554,6 +1565,10 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
       setError("Setup required. Map this starter recipe to your active Costbook items before it can be priced or added.");
       return;
     }
+    if (target.kind === "referenceCostItem" || target.kind === "referenceAssembly") {
+      setError("Reference data. Import this item into your Costbook before it can be priced or added.");
+      return;
+    }
     const qty = Number(quantity);
     if (!Number.isFinite(qty) || qty <= 0) {
       setError("Quantity must be a positive number");
@@ -1569,6 +1584,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   const addLineItem = useMutation({
     mutationFn: ({ item, quantity, section: itemSection, costType: itemCostType, taxable: itemTaxable, sourceKey }: { item: PickerResult; quantity: number; section: string; costType?: LineItem["costType"]; taxable: boolean; sourceKey: string }) => {
       if (item.kind === "starterAssembly") throw new Error("Starter assemblies must be mapped before they can be added.");
+      if (item.kind === "referenceCostItem" || item.kind === "referenceAssembly") throw new Error("Reference data must be imported into your Costbook before it can be added.");
       return clientFetch(`/estimates/${estimateId}/line-items`, {
         method: "POST",
         body: JSON.stringify({
@@ -1745,7 +1761,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
             onClick={() => commitLineItem()}
             disabled={!canAddReviewedLine}
           >
-            {addLineItem.isPending ? "Adding…" : selected?.kind === "starterAssembly" ? "Setup required" : "Add to estimate"}
+            {addLineItem.isPending ? "Adding…" : selected?.kind === "starterAssembly" ? "Setup required" : selected?.kind === "referenceCostItem" || selected?.kind === "referenceAssembly" ? "Reference data" : "Add to estimate"}
           </Button>
         </div>
 
@@ -1831,8 +1847,8 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
         {selected && (
           <div className="space-y-3 rounded-lg border border-border/70 bg-background px-3 py-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant={selected.kind === "assembly" ? "default" : selected.kind === "starterAssembly" ? "outline" : "secondary"}>
-                {selected.kind === "assembly" ? "Installed assembly" : selected.kind === "starterAssembly" ? "Starter assembly" : "Cost item"}
+              <Badge variant={selected.kind === "assembly" ? "default" : selected.kind === "starterAssembly" || selected.kind === "referenceCostItem" || selected.kind === "referenceAssembly" ? "outline" : "secondary"}>
+                {selected.kind === "assembly" ? "Installed assembly" : selected.kind === "starterAssembly" ? "Starter assembly" : selected.kind === "referenceCostItem" || selected.kind === "referenceAssembly" ? "Reference data" : "Cost item"}
               </Badge>
               <span className="font-medium">{selected.name}</span>
               <span className="text-muted-foreground">
@@ -1924,6 +1940,18 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Quantity</p>
                   <p className="mt-1 font-mono text-lg font-semibold tabular-nums">{quantity || "0"} {selected.unitOfMeasure}</p>
                 </div>
+              </div>
+            ) : null}
+
+            {(selected.kind === "referenceCostItem" || selected.kind === "referenceAssembly") ? (
+              <div className="space-y-1 rounded-lg border border-primary/20 bg-primary/5 p-3" aria-live="polite">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Reference data</p>
+                {selected.kind === "referenceCostItem" && selected.referenceUnitCost != null ? (
+                  <p className="text-sm"><strong className="font-medium">{formatCurrency(selected.referenceUnitCost)}</strong> / {selected.unitOfMeasure} reference cost · unverified pricing</p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">No reference price in the Knowledge Engine dataset for this row.</p>
+                )}
+                <p className="text-xs text-muted-foreground">Shared reference data, not your Costbook. Import it into your Costbook before it can be priced or added to this estimate.</p>
               </div>
             ) : null}
 
@@ -2263,7 +2291,7 @@ function StarterComponentMappingPicker({
   const displayValue = editing ? query : value ? `${value.code} · ${value.name}` : "";
   const assessment = value ? assessCostItemMapping(component, value) : null;
   const results = search.isError || search.isFetching || query.trim() !== debouncedQuery ? [] : search.data ?? [];
-  const selectableResults = results.filter((item) => !unavailableIds.has(item.id) && assessCostItemMapping(component, item).compatible);
+  const selectableResults = results.filter((item) => item.source !== "knowledge-reference" && !unavailableIds.has(item.id) && assessCostItemMapping(component, item).compatible);
   const activeItem = selectableResults.find((item) => item.id === activeId);
   const optionId = (id: string) => `${resultsId}-option-${id}`;
 
@@ -2341,12 +2369,18 @@ function StarterComponentMappingPicker({
               results.map((item) => {
                 const itemAssessment = assessCostItemMapping(component, item);
                 const unavailable = unavailableIds.has(item.id);
-                const selectable = !unavailable && itemAssessment.compatible;
+                // Reference rows cannot be mapped to a recipe slot: a slot
+                // needs a real org CostItem id, and a `knowledge:` id has
+                // no DB row behind it.
+                const isReference = item.source === "knowledge-reference";
+                const selectable = !unavailable && !isReference && itemAssessment.compatible;
                 const detail = unavailable
                   ? "Already mapped to another slot"
-                  : itemAssessment.compatible
-                    ? `${item.unitOfMeasure} · ${itemAssessment.kind}`
-                    : itemAssessment.reasons.join(" · ");
+                  : isReference
+                    ? "Reference data — import it into your Costbook before mapping"
+                    : itemAssessment.compatible
+                      ? `${item.unitOfMeasure} · ${itemAssessment.kind}`
+                      : itemAssessment.reasons.join(" · ");
                 return (
                   <button
                     key={item.id}
@@ -2655,8 +2689,8 @@ function ResultGroup({
                   {result.code} · {result.unitOfMeasure}
                 </div>
               </div>
-              <Badge variant={result.kind === "assembly" ? "default" : result.kind === "starterAssembly" ? "outline" : "secondary"} className="shrink-0">
-                {result.kind === "assembly" ? "Assembly" : result.kind === "starterAssembly" ? "Setup required" : "Cost item"}
+              <Badge variant={result.kind === "assembly" ? "default" : result.kind === "starterAssembly" || result.kind === "referenceCostItem" || result.kind === "referenceAssembly" ? "outline" : "secondary"} className="shrink-0">
+                {result.kind === "assembly" ? "Assembly" : result.kind === "starterAssembly" ? "Setup required" : result.kind === "referenceCostItem" || result.kind === "referenceAssembly" ? "Reference" : "Cost item"}
               </Badge>
             </button>
           );
