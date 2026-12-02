@@ -131,6 +131,7 @@ import type { JobsService } from "../modules/jobs/service";
 import type { DispatchSummaryDTO, JobSummaryDTO, PaginatedJobsDTO, ScheduleConflictResultDTO } from "../modules/jobs/types";
 import { createOptimizeDayTool } from "../modules/athena-tools/dispatcher/optimizeDay.tool";
 import { createActiveJobsTool } from "../modules/athena-tools/dispatcher/activeJobs.tool";
+import { createCostbookCodeReferencesTool } from "../modules/athena-tools/costbook/codeReferences.tool";
 import { createEstimateCreateTool } from "../modules/athena-tools/estimator/createEstimate.tool";
 import { getRolePermissions } from "../domain";
 
@@ -691,6 +692,27 @@ describe("AthenaKernelService", () => {
 
       expect(fetched).toBe(false);
     });
+  });
+
+  it("denies code-reference lookup when the authenticated grant omits costbook.read", async () => {
+    const tool = createCostbookCodeReferencesTool();
+    const execute = jest.fn(tool.execute);
+    const toolRegistry = createAthenaToolRegistry();
+    toolRegistry.register({ ...tool, execute });
+    const provider: AthenaProviderAdapter = { generateDraft: jest.fn() };
+
+    const result = await new AthenaKernelService().handleRequest({
+      request: { message: "What permits do I need in Vigo County, IN?", requestSource: "http" },
+      actor: actor({ permissions: ["crm.read"] }),
+      requestId: "codes-reference-denied",
+      env: { ...baseEnv, ATHENA_ROUTER_PLANNER_ENABLED: "true", ATHENA_ACTION_ENGINE_ENABLED: "true" },
+      toolRegistry,
+      provider,
+    });
+
+    expect(result.state).toBe("denied");
+    expect(execute).not.toHaveBeenCalled();
+    expect(provider.generateDraft).not.toHaveBeenCalled();
   });
 
   describe("context used", () => {

@@ -9,10 +9,7 @@
  * by migration 20261109220000_add_codes_authority_jurisdiction_source.
  * Do not add, remove or edit a reference here without the matching DB seed
  * change and review — this file is not a parallel runtime source for the
- * API. One documented exception remains: the Athena tool
- * (`tradeos.athena.tools.costbook.code.references`) still reads this file
- * directly until TODO 7 migrates it to the DB service; its rows are this
- * seed verbatim, never a second source of truth.
+ * API or Athena lookup.
  */
 export type CodeTopic = "signage" | "permits" | "electrical" | "structural" | "right-of-way";
 

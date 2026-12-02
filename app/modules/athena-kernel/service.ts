@@ -18,6 +18,7 @@ import { evaluateAthenaChannelToolPolicy } from "../athena-mobile/policy";
 import { buildAthenaPlan } from "../athena-planner/planner";
 import type { AthenaPlanCandidateTool } from "../athena-planner/types";
 import { evaluateAthenaPermission } from "../athena-permissions/policy";
+import { parseCodeReferenceQuery } from "../athena-router/codeReferences";
 import { routeAthenaRequest, toAthenaRouterResult } from "../athena-router/router";
 import { buildAthenaSecurityAuditMetadata } from "../athena-security/audit";
 import { evaluateAthenaSecurityRisk } from "../athena-security/riskEngine";
@@ -125,18 +126,10 @@ function buildApprovalActionId(toolId: string, toolVersion: string, planId: stri
   return [toolId, toolVersion, planId ?? "unknown-plan", stepId ?? "unknown-step", idempotencyKey ?? "missing-key"].join(":");
 }
 
-// 2026-11-25 draft-refusal regression: the kernel used to offer every
-// discovered tool as a candidate for every non-mutation intent, so the
-// planner emitted a tool_call step per tool with empty input and the first
-// step's input-schema validation failed (athena_action_invalid_input -
-// "Athena could not validate the input for this action.") for every plain
-// question once A12 registered real tools. Only dispatch_overview has
-// intent-matched read-only tools (both take empty input by design); every
-// other non-mutation intent discovers zero tools and fails soft to the
-// draft path - a question is never refused, and no tool the user did not
-// ask for ever executes. Explicitly supplied candidateTools (the DI seam
-// the A5/A6/A7 orchestration tests use) are honored as-is and never
-// filtered here - this selector applies to discovery only.
+// Discovery is restricted to intent-matched read-only tools. Dispatch tools
+// accept empty input. Code references require an explicit state and optionally
+// a county. Explicit candidateTools remain available to orchestration callers.
+const CODE_REFERENCES_TOOL_ID = "tradeos.athena.tools.costbook.code.references";
 const DISPATCH_OVERVIEW_TOOL_IDS: readonly string[] = [
   "tradeos.athena.tools.dispatcher.optimize-day",
   "tradeos.athena.tools.dispatcher.active-jobs",
@@ -145,13 +138,15 @@ const DISPATCH_OVERVIEW_TOOL_IDS: readonly string[] = [
 function selectDiscoveredCandidateTools(
   intent: string,
   toolRegistry: Pick<AthenaToolRegistry, "discover">,
-  actor: AthenaActorContext
+  actor: AthenaActorContext,
+  codeQuery: ReturnType<typeof parseCodeReferenceQuery>,
 ): AthenaPlanCandidateTool[] {
-  if (intent !== "dispatch_overview") return [];
+  const toolIds = codeQuery ? [CODE_REFERENCES_TOOL_ID] : intent === "dispatch_overview" ? DISPATCH_OVERVIEW_TOOL_IDS : [];
+  if (toolIds.length === 0) return [];
   return toolRegistry
     .discover({ role: actor.role, featureFlags: [] })
-    .filter((tool) => DISPATCH_OVERVIEW_TOOL_IDS.includes(tool.id))
-    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: {} }));
+    .filter((tool) => toolIds.includes(tool.id))
+    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery ?? {} }));
 }
 
 export interface AthenaKernelHandleInput {
@@ -397,6 +392,20 @@ export class AthenaKernelService {
         const routing = routeAthenaRequest(message);
         const routerDecision = routing.decision;
         const routerResult = toAthenaRouterResult(routerDecision);
+        const codeLookup = routerResult.intent === "code_references";
+        const codeQuery = codeLookup ? parseCodeReferenceQuery(message) : null;
+        const toolRegistry = input.toolRegistry ?? createAthenaToolRegistry();
+        const candidateTools = input.candidateTools ?? selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor, codeQuery);
+
+        if (codeLookup && (!codeQuery || !flags.actionEngineEnabled || candidateTools.length === 0)) {
+          const reason = !codeQuery ? "code_reference_location_required" : "code_reference_lookup_unavailable";
+          const clarification = !codeQuery
+            ? this.buildClarificationResult(executionId, traceId, "Which state is the job in? Include the county if you know it, for example Vigo County, IN.")
+            : this.buildClarificationResult(executionId, traceId, null, "Reviewed code references are unavailable for this request.");
+          await enterRoundTripState("needs_clarification", reason);
+          await executionStore.finalizeExecutionRecord({ executionId, safeSummary: clarification.summary });
+          return clarification;
+        }
 
         // A14: assemble all requested context before planning/execution so the
         // exact same authorized snapshot reaches tools and model generation.
@@ -440,8 +449,6 @@ export class AthenaKernelService {
         throwIfAborted();
         await applyTransition("planning", "intent_classified", { intent: routerResult.intent, routingStrategy: routerDecision.strategyId, fallbackApplied: routerDecision.fallbackApplied });
 
-        const toolRegistry = input.toolRegistry ?? createAthenaToolRegistry();
-        const candidateTools: AthenaPlanCandidateTool[] = input.candidateTools ?? selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor);
         const plan = buildAthenaPlan({ routerResult, candidateTools, toolRegistry });
         await recordAudit("tools_considered", { intent: routerResult.intent, toolIds: candidateTools.map((tool) => tool.toolId), planId: plan.planId, stepCount: plan.steps.length });
 
@@ -749,17 +756,22 @@ export class AthenaKernelService {
     try { await applyTransition(to, reasonCode); } catch {}
   }
 
-  private buildClarificationResult(executionId: string, traceId: string): AthenaKernelResult {
+  private buildClarificationResult(
+    executionId: string,
+    traceId: string,
+    question: string | null = "Can you share more detail about what you'd like help with?",
+    summary = "Athena needs more detail before it can help.",
+  ): AthenaKernelResult {
     return {
       success: true,
       executionId,
       traceId,
       state: "needs_clarification",
-      summary: "Athena needs more detail before it can help.",
+      summary,
       message: null,
       warnings: [],
       contextUsed: [],
-      followUps: [{ kind: "question", label: "Can you share more detail about what you'd like help with?" }],
+      followUps: question ? [{ kind: "question", label: question }] : [],
       telemetry: { traceId, executionId },
     };
   }

@@ -241,11 +241,9 @@ model input.
 ## Intent-matched tool discovery (2026-11-25)
 
 The kernel offers discovered tools by router intent and never invents a
-tool call: only `dispatch_overview` discovers tools (the read-only
-`optimize-day` and `active-jobs` dispatcher tools, both empty-input by
-design); every other non-mutation intent discovers zero tools and fails
-soft to the draft path, so a plain question is never refused for having no
-matching tool. The planner still plans every candidate it is offered (its
+tool call. `dispatch_overview` discovers the read-only dispatcher tools.
+`code_references` discovers the reviewed-reference tool with an explicit US
+state. General read-only questions fall through to draft generation. The planner still plans every candidate it is offered (its
 documented contract, covered by the builder tests); the filtering happens
 at discovery, and explicitly supplied candidate tools (the DI seam the
 A5/A6/A7 orchestration tests use) are honored as-is. A selected tool that
@@ -383,6 +381,6 @@ change does not turn an approval state into success or resubmit restricted
 actions. Action-engine dispatch is required for receipt guarantees; calling
 the service or tool handler directly does not provide deduplication.
 
-## Codes & Permits advisory lookup boundary (proposed 2026-11-08)
+## Codes & Permits advisory lookup boundary
 
-The `tradeos.athena.tools.costbook.code.references` tool is a permission-gated, low-risk, read-only reference lookup (`costbook.read`) over reviewed static public metadata. It does not read tenant documents or customer data, access Prisma, run external fetches, trigger code interpretation approval, write Estimate/Costbook/permit records, or mint a new authority status. It always retains `applicability:"unverified"` and advises human verification. Absence of local sources must not be treated as legal permission. No security, RLS or authentication policy change.
+The `tradeos.athena.tools.costbook.code.references` tool requires `costbook.read` and reads reviewed public reference rows through the Costbook service in the existing authenticated action transaction. The service filters by jurisdiction and optional topic. Authenticated identity and organization permissions come from the server session. Citations retain `applicability: "unverified"`. The tool opens no publisher connections and performs no permit, estimate, or pricing writes. Missing local coverage calls for direct verification with the authority.

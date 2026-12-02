@@ -1,13 +1,13 @@
 // A5 Router contracts (docs/athena/roadmap/A5-router-planner-implementation-plan.md,
 // docs/athena/04-system-architecture/README.md "Intent Router": "Classify
 // intent, domain, risk, and candidate tools" / must not "Authorize or
-// execute actions"). Four real values only - no speculative business-domain
+// execute actions"). Only implemented intents - no speculative business-domain
 // intents (customers/costbook/billing) with nothing backing them yet, and no
 // "needs clarification" intent, since AthenaKernelService already gates
 // short/ambiguous messages before the router ever runs (see
 // athena-kernel/service.ts's `message.length < 3` check, which happens
 // before the "routing" transition).
-export const ATHENA_ROUTER_INTENTS = ["draft_response", "dispatch_overview", "knowledge_lookup", "mutate_business_record"] as const;
+export const ATHENA_ROUTER_INTENTS = ["draft_response", "dispatch_overview", "knowledge_lookup", "code_references", "mutate_business_record"] as const;
 export type AthenaRouterIntent = (typeof ATHENA_ROUTER_INTENTS)[number];
 
 export interface AthenaRouterResult {
