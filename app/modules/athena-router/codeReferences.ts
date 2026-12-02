@@ -22,7 +22,15 @@ const RECORD_REQUEST = /\b(?:(?:my|our|existing) permits?|permit status)\b/i;
 const LOCATION_SUFFIX = /^(?:([a-z][a-z .'-]{0,72})\s+county,\s*)?([a-z][a-z ]{1,23})[?!.]*$/i;
 
 export function isCodeReferenceRequest(message: string): boolean {
-  return REFERENCE_REQUEST.test(message) && CODE_OR_PERMIT.test(message) && !RECORD_REQUEST.test(message);
+  return (
+    (REFERENCE_REQUEST.test(message) &&
+      CODE_OR_PERMIT.test(message) &&
+      !RECORD_REQUEST.test(message)) ||
+    // A bare location is the answer to the kernel's "Which state is the
+    // job in?" clarification; the chat route sends only the new reply, so
+    // the location alone must still route to the lookup.
+    parseBareLocation(message) !== null
+  );
 }
 
 const SPECIFIC_TOPICS = [
@@ -35,13 +43,14 @@ type SpecificTopic = (typeof SPECIFIC_TOPICS)[number][0];
 
 export function parseCodeReferenceQuery(message: string): { state: string; county?: string; topic?: SpecificTopic } | null {
   const segments = message.trim().split(/\b(?:in|for)\s+/i);
-  if (segments.length < 2) return null;
+  // A bare location reply ("Vigo County, IN") carries no "in"/"for"
+  // segment — see parseBareLocation below.
+  if (segments.length < 2) return parseBareLocation(message);
   const location = LOCATION_SUFFIX.exec(segments[segments.length - 1]);
   if (!location) return null;
 
   const [, county, rawState] = location;
-  const stateName = rawState.trim();
-  const state = US_STATES.has(stateName) ? stateName : STATE_CODES_BY_NAME.get(stateName.toLowerCase());
+  const state = resolveStateCode(rawState.trim());
   if (!state) return null;
   const request = segments.slice(0, -1).join(" ");
   const topics = SPECIFIC_TOPICS.filter(([, pattern]) => pattern.test(request));
@@ -49,5 +58,34 @@ export function parseCodeReferenceQuery(message: string): { state: string; count
     state,
     ...(county ? { county: county.trim() } : {}),
     ...(topics.length === 1 ? { topic: topics[0][0] } : {}),
+  };
+}
+
+// State codes are uppercase in US_STATES; accept "tx" as well as "TX".
+// The full-name lookup stays case-insensitive ("texas" -> "TX").
+function resolveStateCode(rawState: string): string | undefined {
+  return US_STATES.has(rawState.toUpperCase())
+    ? rawState.toUpperCase()
+    : STATE_CODES_BY_NAME.get(rawState.toLowerCase());
+}
+
+// Parses a bare location reply ("Vigo County, IN", "IN", "Texas") — the
+// answer to the kernel's "Which state is the job in?" clarification. The
+// chat route sends only the new reply to the kernel, so the original
+// permit question is gone; the location alone must still complete the
+// lookup (the code-reference tool accepts a topic-less {state, county}
+// input). Anchored: the whole message must be just a location, so
+// "What's the price of copper in Texas?" never matches here — and the
+// state resolution rejects non-state text, so "Submit a permit in IN."
+// stays out too.
+export function parseBareLocation(message: string): { state: string; county?: string } | null {
+  const location = LOCATION_SUFFIX.exec(message.trim());
+  if (!location) return null;
+  const [, county, rawState] = location;
+  const state = resolveStateCode(rawState.trim());
+  if (!state) return null;
+  return {
+    state,
+    ...(county ? { county: county.trim() } : {}),
   };
 }

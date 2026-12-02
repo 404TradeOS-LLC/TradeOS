@@ -1,4 +1,5 @@
 import { classifyAthenaIntent } from "../modules/athena-router/classifier";
+import { parseCodeReferenceQuery } from "../modules/athena-router/codeReferences";
 import { routeAthenaRequest } from "../modules/athena-router/router";
 import type { AthenaRoutingStrategy } from "../modules/athena-router/types";
 
@@ -174,6 +175,8 @@ describe("code and permit references", () => {
     "What permits do I need for a deck in Vigo County, Indiana?",
     "Do I need a permit in IN?",
     "Find electrical code references in IN.",
+    // CodeRabbit Minor: lowercase state codes resolve ("tx" -> "TX").
+    "Do I need a permit in tx?",
   ])("routes %s to advisory references", (message) => {
     expect(classifyAthenaIntent(message)).toMatchObject({ intent: "code_references", riskHint: "low" });
   });
@@ -184,4 +187,38 @@ describe("code and permit references", () => {
       expect(classifyAthenaIntent(message).intent).not.toBe("code_references");
     },
   );
+
+  // CodeRabbit Minor: a bare location reply is the answer to the kernel's
+  // "Which state is the job in?" clarification — the chat route sends only
+  // the new reply, so the location alone must still route to the lookup.
+  it.each(["Vigo County, IN", "IN", "Texas"])("routes bare location %s to advisory references", (message) => {
+    expect(classifyAthenaIntent(message)).toMatchObject({ intent: "code_references", riskHint: "low" });
+  });
+
+  it("does not route a priced question with a state in it to code references", () => {
+    expect(classifyAthenaIntent("What's the price of copper in Texas?").intent).toBe("knowledge_lookup");
+  });
+});
+
+describe("parseCodeReferenceQuery", () => {
+  it("normalizes lowercase state codes before the map lookup", () => {
+    expect(parseCodeReferenceQuery("Do I need a permit in tx?")).toEqual({ state: "TX" });
+    expect(parseCodeReferenceQuery("Do I need a permit in IN?")).toEqual({ state: "IN" });
+    expect(parseCodeReferenceQuery("What permits do I need for a deck in Vigo County, Indiana?")).toEqual({
+      state: "IN",
+      county: "Vigo",
+    });
+  });
+
+  it("parses a bare location reply with no topic", () => {
+    expect(parseCodeReferenceQuery("Vigo County, IN")).toEqual({ state: "IN", county: "Vigo" });
+    expect(parseCodeReferenceQuery("IN")).toEqual({ state: "IN" });
+    expect(parseCodeReferenceQuery("Texas")).toEqual({ state: "TX" });
+  });
+
+  it("returns null when no state can be resolved", () => {
+    // No location at all, and a county with no state.
+    expect(parseCodeReferenceQuery("Do I need a permit?")).toBeNull();
+    expect(parseCodeReferenceQuery("Vigo County")).toBeNull();
+  });
 });
