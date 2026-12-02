@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { AlertTriangle, ArrowRight, BriefcaseBusiness, CalendarClock, CheckCheck, ChevronRight, ClipboardList, Clock3, ExternalLink, Filter, ListTodo, MapPin, RefreshCw, Search, ShieldCheck, Users, WifiOff, X } from "lucide-react";
 import { AthenaWorkspace } from "@/components/athena/athena-workspace";
 import { buildAthenaScopeOptions } from "@/lib/athena-scope-options";
@@ -87,11 +87,12 @@ function WorkRow({ item, onOpen, timeZone, showDate = false }: { item: TodayWork
     <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{item.title}</span><span className="mt-1 block text-xs leading-5 text-muted-foreground">{item.context}</span><span className="text-xs text-muted-foreground">{item.assignee || "Unassigned"} · {item.status.replaceAll("_", " ")}</span></span><ChevronRight className="shrink-0 text-muted-foreground" size={16} />
   </button></li>;
 }
-function Timeline({ work, timeZone, onOpen }: { work: TodayWorkItem[]; timeZone: string; onOpen: (item: Selection) => void }) {
+function Timeline({ work, timeZone, onOpen, weather }: { work: TodayWorkItem[]; timeZone: string; onOpen: (item: Selection) => void; weather?: ReactNode }) {
   const scheduled = work.filter(item => item.start && Number.isFinite(Date.parse(item.start)));
   const pins = buildDayMapPins(work);
   return <section className="today-panel"><div className="today-panel-heading"><div><h2>Day timeline</h2><p>Scheduled work · {timeZone}</p></div></div>
     {pins.length ? <DayMap pins={pins} timeZone={timeZone} /> : null}
+    {weather}
     {scheduled.length ? <div className="today-timeline" tabIndex={0} aria-label="Scrollable daily timeline"><div className="today-timeline-inner">
       <div className="today-hours">{[0,4,8,12,16,20,24].map(hour => <span key={hour}>{hour === 0 || hour === 24 ? 12 : hour > 12 ? hour - 12 : hour}{hour >= 12 && hour < 24 ? " PM" : " AM"}</span>)}</div>
       {scheduled.map(item => {
@@ -123,7 +124,7 @@ function ContextWorkspace({ selected, onClose, timeZone, role, online, onTaskSav
     {selected ? <div className="today-context"><div className="flex items-start justify-between gap-4"><div><p className="today-eyebrow">{selected.source || "Work"} workspace</p><h2 id="today-context-title" className="mt-3 font-heading text-2xl font-semibold">{selected.title}</h2></div><button type="button" autoFocus disabled={saving} onClick={onClose} aria-label="Close workspace" className="today-icon-button"><X size={20} /></button></div><p className="mt-5 text-sm leading-7 text-muted-foreground">{selected.context}</p><dl className="my-6 grid grid-cols-2 gap-5 rounded-xl border border-border p-4 text-sm"><div><dt className="text-xs text-muted-foreground">Responsible party</dt><dd className="mt-1">{selected.assignee || "Not assigned"}</dd></div><div><dt className="text-xs text-muted-foreground">Status</dt><dd className="mt-1 capitalize">{selected.status?.replaceAll("_", " ") || "Requires review"}</dd></div>{selected.dueAt ? <div><dt className="text-xs text-muted-foreground">Due</dt><dd className="mt-1">{localDate(selected.dueAt, selected.task || ["task", "tasks", "job tasks"].includes(selected.source?.toLowerCase() || "") ? "UTC" : timeZone)}</dd></div> : null}</dl>{jobLifecycleState ? <div className="mt-6"><LifecycleLine label="Job progress" stages={JOB_LIFECYCLE_STAGES} current={jobLifecycleState.current} completed={jobLifecycleState.completed} /></div> : null}{selected.task && canUpdateTodayTask(role, selected.task) ? <TodayTaskEditor key={selected.task.taskId} task={selected.task} online={online} onBusy={setSaving} onSaved={onTaskSaved} /> : null}<Link href={selected.href} aria-disabled={saving || undefined} onClick={event => { if (saving) event.preventDefault(); else onClose(); }} className={buttonVariants({ className: "w-full min-h-11" })}>{selected.action}<ExternalLink size={16} /></Link><p className="mt-4 text-xs leading-6 text-muted-foreground">Review details, history, and permitted actions in the source workspace. Today refreshes from saved records; an item stays open until its source is resolved.</p></div> : null}
   </dialog>;
 }
-export function TodayExperience({ data, initialView = "today" }: { data: TodayData; initialView?: View }) {
+export function TodayExperience({ data, initialView = "today", weather }: { data: TodayData; initialView?: View; weather?: ReactNode }) {
   const router = useRouter();
   const [pending, refresh] = useTransition();
   const [selected, setSelected] = useState<Selection | null>(null);
@@ -201,7 +202,7 @@ export function TodayExperience({ data, initialView = "today" }: { data: TodayDa
       </section> : null}
       {initialView !== "attention" ? <section className="today-panel today-work"><div className="today-panel-heading"><div><h2>Today’s Work</h2><p>{data.viewer.presentation === "field" ? "Your assigned field work" : "Jobs, tasks, and site visits"}</p></div><Link href="/dispatch">Dispatch <ChevronRight size={14} /></Link></div><div className="today-work-tabs" role="group" aria-label="Filter today's work">{([["all", "All"], ["job", "Jobs"], ...(data.viewer.presentation !== "field" || data.work.some(item => item.kind === "task") ? [["task", "Tasks"]] : []), ...(data.work.some(item => item.kind === "visit") ? [["visit", "Site visits"]] : [])]).map(([value,label]) => <button type="button" aria-pressed={workKind === value} onClick={() => setWorkKind(value)} key={value}>{label}</button>)}</div>{work.length ? <ul>{work.slice(0, initialView === "today" ? 6 : undefined).map(item => <WorkRow key={item.id} item={item} timeZone={timeZone} onOpen={setSelected} />)}</ul> : <p className="today-empty">No {workKind === "all" ? "work" : workKind === "visit" ? "site visits" : `${workKind}s`} loaded for this view.</p>}<Link href={data.viewer.presentation === "field" ? "/field" : "/dispatch?view=all&status=unscheduled"} className="today-panel-footer">{data.viewer.presentation === "field" ? "Open my field day" : "Review unscheduled work"}<ArrowRight size={15} /></Link></section> : null}
       {initialView === "attention" ? <AttentionQueueSummary data={data} /> : null}
-      {initialView !== "attention" ? <Timeline work={work} timeZone={timeZone} onOpen={setSelected} /> : null}
+      {initialView !== "attention" ? <Timeline work={work} timeZone={timeZone} onOpen={setSelected} weather={weather} /> : null}
     </div>
     {initialView !== "attention" && data.upcoming?.length ? <section className="today-panel mt-4"><div className="today-panel-heading"><div><h2>Coming up</h2><p>Next commitments in the organization week</p></div><Link href="/dispatch?mode=week">View week <ChevronRight size={14} /></Link></div><ul>{data.upcoming.slice(0, 6).map(item => <WorkRow key={item.id} item={item} onOpen={setSelected} timeZone={timeZone} showDate />)}</ul></section> : null}
     {initialView === "today" && data.progress.length ? <section className="today-panel mt-4"><div className="today-panel-heading"><div><h2>Continue working</h2><p>Normal progression, ready when you are</p></div></div><div className="today-progress">{data.progress.slice(0, 4).map(item => <button type="button" key={item.id} onClick={() => setSelected(item)}><span className="text-xs text-muted-foreground">{item.source}</span><span className="mt-2 block text-sm font-medium">{item.title}</span><span className="mt-3 flex items-center gap-2 text-xs text-accent-foreground">{item.action}<ArrowRight size={14} /></span></button>)}</div></section> : null}

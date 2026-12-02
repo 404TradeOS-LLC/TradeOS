@@ -47,6 +47,7 @@ import { hasPermission, isSupportedRole, normalizeRole } from "../../../app/doma
 import * as attentionModel from "../components/dashboard/needs-attention-model.ts";
 import * as todayModel from "./today-model.ts";
 import * as todayMap from "./today-map.ts";
+import * as dashboardWeather from "./dashboard-weather.ts";
 import type { TodayData } from "./today-model.ts";
 
 const FIXTURE_NOW = "2026-10-26T12:00:00.000Z";
@@ -99,6 +100,7 @@ function createLoader(role = "owner", overrides: Record<string, (...args: unknow
         // module so the constant cannot drift from the stub.
         case "./geocode": return { geocodeAddress: async () => null };
         case "./today-map": return todayMap;
+        case "./dashboard-weather": return dashboardWeather;
         default: throw new Error(`Unstubbed dependency ${specifier}`);
       }
     },

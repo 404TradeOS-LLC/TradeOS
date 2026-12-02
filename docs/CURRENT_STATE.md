@@ -2000,9 +2000,9 @@ The callback attaches Supabase recovery session cookies directly to its redirect
 
 `/reset-password` verifies a valid recovery session server-side (the `tradeos-recovery` cookie set by `/auth/confirm`, or a legacy invite token) before ever rendering the password form. A missing session, or an `?error=` from a failed `/auth/confirm` exchange (expired, reused, or scanner-consumed link), renders a recovery-error card with a link back to `/forgot-password` instead of the form — the form is never shown to a caller without a valid session. `resetPasswordForEmail`, the `/auth/confirm` exchange, and `updateUser` each log their real Supabase error server-side (`console.error`) on failure while returning a generic, safe message to the client.
 
-## Dashboard weather compatibility seam
+## Today jobsite forecast
 
-The standing dashboard weather selector in `web/src/lib/dashboard-weather.ts` remains intentionally disabled until adverse-weather handling is owned by the scheduled exterior-job needs-attention queue. It preserves its typed input contract and returns `null` without issuing Census or NWS requests; the follow-up lint cleanup is behavior-neutral.
+The Today overview streams a National Weather Service forecast below the day map for the first active scheduled job with a site address, ordered by start instant from the viewer’s authorized daily schedule. It reuses the map’s Census geocode and sends rounded coordinates to NWS, with a shared ten-second provider deadline and 30-minute revalidation. The card labels the forecast period, temperature, conditions, and any reported precipitation chance and wind. Missing geocodes, provider failures, and expired periods show a local unavailable state. An empty jobsite schedule omits the card. See [Today implementation](architecture/TODAY_2_IMPLEMENTATION.md).
 
 ## RC beta evidence validation — 2026-09-05
 

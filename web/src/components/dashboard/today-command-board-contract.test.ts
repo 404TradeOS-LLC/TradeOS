@@ -8,7 +8,7 @@ test("all Today entry points share the authenticated loader and interactive expe
     const page = await read(`../../app/(app)/${route}`);
     assert.match(page, route.includes("needs-you") ? /await loadTodayData\(true\)/ : /await loadTodayData\(\)/);
     assert.match(page, /if \(!data\) return <TodayAccessState/);
-    assert.match(page, /TodayExperience data=\{data\}/);
+    assert.match(page, /TodayExperience\s+data=\{data\}/);
   }
 });
 test("day timeline shows a real map for scheduled work, never a hardcoded unavailable stub", async () => {
@@ -20,6 +20,18 @@ test("day timeline shows a real map for scheduled work, never a hardcoded unavai
   assert.doesNotMatch(ui, /Map unavailable/);
   assert.match(ui, /DayMap/);
   assert.match(ui, /buildDayMapPins\(work\)/);
+});
+test("Today streams the jobsite forecast into the timeline on the dashboard overview only", async () => {
+  const dashboard = await read("../../app/(app)/dashboard/page.tsx");
+  const timeline = await read("./today-experience.tsx");
+  const card = await read("./jobsite-weather.tsx");
+  assert.match(dashboard, /<Suspense fallback=\{null\}><JobsiteWeather work=\{data.work\}/);
+  assert.match(timeline, /<Timeline [^>]+weather=\{weather\}/);
+  assert.match(card, /getWeatherForCoordinates\(job.latitude, job.longitude\)/);
+  assert.match(card, /Forecast unavailable for this jobsite/);
+  for (const subpage of ["needs-you", "work"]) {
+    assert.doesNotMatch(await read(`../../app/(app)/dashboard/${subpage}/page.tsx`), /JobsiteWeather/);
+  }
 });
 test("Today geocodes scheduled job sites for the day map", async () => {
   const data = await read("../../lib/today-data.ts");
