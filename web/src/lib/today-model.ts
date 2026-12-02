@@ -25,6 +25,14 @@ export interface TodayWorkItem {
   context: string;
   kind: "job" | "task" | "visit";
   task?: TodayTaskTarget;
+  /** Record ids for job items, carried from the dispatch loader so the
+   *  Today Athena composer can offer them as explicit scope without a
+   *  second fetch. Null when the loader has no owning record. */
+  jobId?: string | null;
+  projectId?: string | null;
+  projectName?: string | null;
+  customerId?: string | null;
+  customerName?: string | null;
   dueAt?: string | null;
   start: string | null;
   end: string | null;

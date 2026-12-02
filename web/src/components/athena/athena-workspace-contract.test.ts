@@ -71,7 +71,16 @@ test("Athena workspace renders truthful kernel states without inventing context 
   assert.match(workspace, /addUserTurn: false/);
   assert.match(workspace, /Retry safely/);
   assert.doesNotMatch(workspace, /<main className=/);
-  assert.match(workspace, /<section aria-labelledby="athena-workspace-heading"/);
+  // 2026-12-02: the compact composer has no visible heading (Today's
+  // greeting is the page title), so it carries an accessible name instead
+  // of pointing at the non-compact heading.
+  assert.match(workspace, /aria-label=\{compact \? "Ask Athena" : undefined\} aria-labelledby=\{compact \? undefined : "athena-workspace-heading"\}/);
+  assert.match(workspace, /\/brand\/mark-copper-1024\.png/);
+  assert.match(workspace, /Add file/);
+  assert.match(workspace, /Add scope/);
+  assert.match(workspace, /Attached files \(names only\)/);
+  assert.match(workspace, /scopeOverride/);
+  assert.match(workspace, /Only file names travel with your question — Athena cannot read file contents yet/);
   assert.doesNotMatch(workspace, /clientFetch\(|fetch\("\/api\/v1\/(jobs|projects|estimates|invoices|customers)/);
 });
 
@@ -82,7 +91,7 @@ test("DES-4 displays the latest response's context in the desktop rail and compa
 
   assert.match(workspace, /const latestResult = turns\[turns\.length - 1\]\?\.result/);
   assert.match(workspace, /Selected context[\s\S]*scoped\.map[\s\S]*<AthenaContextUsed result=\{latestResult\}/);
-  assert.match(workspace, /compact && selectedScope\?\.jobId \? <AthenaContextUsed result=\{latestResult\}/);
+  assert.match(workspace, /compact && effectiveScope\?\.jobId \? <AthenaContextUsed result=\{latestResult\}/);
   assert.match(workspace, /label: "Job"[\s\S]*label: "Customer"[\s\S]*label: "Change order"[\s\S]*label: "Estimate"/);
   assert.match(jobWorkspace, /<AthenaWorkspace[\s\S]*selectedScope=\{\{ jobId, projectId, customerId, estimateId \}\}/);
   assert.match(jobSheet, /<JobAthenaWorkspace[\s\S]*\bcompact\b/);

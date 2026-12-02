@@ -96,6 +96,8 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
       assignee: job.assignedTechnicians.map((tech) => tech.name).join(", ") || null, status: job.status,
       href: field ? `/field?job=${job.id}` : `/dispatch?view=all&q=${encodeURIComponent(job.jobNumber)}`,
       siteAddress: job.project?.siteAddress ?? null,
+      jobId: job.id, projectId: job.project?.id ?? null, projectName: job.project?.name ?? null,
+      customerId: job.customer?.id ?? null, customerName: job.customer?.name ?? null,
     });
     addOverdueJobs(todayJobs);
   });
@@ -173,6 +175,8 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
         assignee: job.assignedTechnicians.map((tech) => tech.name).join(", ") || null, status: job.status,
         href: field ? `/field?job=${job.id}` : `/dispatch?view=all&q=${encodeURIComponent(job.jobNumber)}`,
         siteAddress: job.project?.siteAddress ?? null,
+        jobId: job.id, projectId: job.project?.id ?? null, projectName: job.project?.name ?? null,
+        customerId: job.customer?.id ?? null, customerName: job.customer?.name ?? null,
       });
     }
   }));
