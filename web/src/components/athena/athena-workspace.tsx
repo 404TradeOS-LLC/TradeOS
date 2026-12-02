@@ -77,6 +77,10 @@ interface ContractorNote {
 interface RetrySubmission {
   message: string;
   idempotencyKey: string;
+  /** Scope the failed request was actually submitted with. A retry replays
+   *  the original operation, so it must reuse this scope — not the picker's
+   *  current state, which the user may have changed after the failure. */
+  selectedScope?: AthenaSelectedScope;
 }
 
 function createAthenaIdempotencyKey(): string {
@@ -274,6 +278,12 @@ export function AthenaWorkspace({
   const [attachedFiles, setAttachedFiles] = useState<Array<{ name: string; type: string; size: number }>>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const effectiveScope = scopeOverride?.scope ?? selectedScope;
+  // The scope picker is a Today control: only Today supplies scopeOptions
+  // (records already loaded for the day). The job sheet renders the same
+  // compact composer with a fixed job scope and no scopeOptions — offering
+  // "Whole business" there would claim no record is attached while the job
+  // scope still applies, so the picker stays out of that workspace.
+  const canOfferScope = scopeOptions !== undefined;
 
   // Tracks a note POST while it is in flight. A new chat request replaces
   // the visible exchange (and its confirmation card), so submitting during a
@@ -339,12 +349,16 @@ export function AthenaWorkspace({
 
   const submitMessage = async (
     message: string,
-    options: { idempotencyKey?: string; addUserTurn?: boolean } = {}
+    options: { idempotencyKey?: string; addUserTurn?: boolean; selectedScope?: AthenaSelectedScope } = {}
   ) => {
     const trimmed = message.trim();
     if (!trimmed || isSending || isSavingNote) return;
 
     const idempotencyKey = options.idempotencyKey ?? createAthenaIdempotencyKey();
+    // A retry replays the scope the original request was submitted with
+    // (recorded in retrySubmission); a fresh submission uses the picker's
+    // current effective scope. Never silently re-scope a retry.
+    const submittedScope = options.selectedScope ?? effectiveScope;
     // A new request replaces the visible exchange, so a pending note draft
     // for the previous result closes with it.
     setPendingNote(null);
@@ -369,7 +383,7 @@ export function AthenaWorkspace({
     try {
       const result = await sendAthenaMessage({
         message: trimmed,
-        selectedScope: effectiveScope,
+        selectedScope: submittedScope,
         channel: "text",
         viewportClass: typeof window !== "undefined" && window.innerWidth < 768 ? "compact" : "regular",
         idempotencyKey,
@@ -385,7 +399,7 @@ export function AthenaWorkspace({
       // ambiguous/retryable. Validation, auth, feature-disabled, and conflict
       // responses require a changed input/session/deployment state instead.
       if (isAthenaRetryableClientError(error)) {
-        setRetrySubmission({ message: trimmed, idempotencyKey });
+        setRetrySubmission({ message: trimmed, idempotencyKey, selectedScope: submittedScope });
       } else {
         setRetrySubmission(null);
       }
@@ -605,6 +619,7 @@ export function AthenaWorkspace({
                     void submitMessage(retrySubmission.message, {
                       idempotencyKey: retrySubmission.idempotencyKey,
                       addUserTurn: false,
+                      selectedScope: retrySubmission.selectedScope,
                     })
                   }
                 >
@@ -710,9 +725,11 @@ export function AthenaWorkspace({
                   <Button type="button" variant="outline" size="sm" disabled={isSending || isSavingNote} onClick={() => fileInputRef.current?.click()}>
                     <Paperclip size={15} aria-hidden="true" /> Add file
                   </Button>
-                  <Button type="button" variant="outline" size="sm" disabled={isSending || isSavingNote} aria-expanded={scopePickerOpen} onClick={() => setScopePickerOpen((open) => !open)}>
-                    <Layers size={15} aria-hidden="true" /> Add scope
-                  </Button>
+                  {canOfferScope ? (
+                    <Button type="button" variant="outline" size="sm" disabled={isSending || isSavingNote} aria-expanded={scopePickerOpen} onClick={() => setScopePickerOpen((open) => !open)}>
+                      <Layers size={15} aria-hidden="true" /> Add scope
+                    </Button>
+                  ) : null}
                   <span className="flex-1" />
                   <Button type="submit" disabled={isSending || isSavingNote || draft.trim().length === 0}>
                     {isSending ? "Working…" : "Send"}
