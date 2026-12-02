@@ -83,6 +83,19 @@ only sections whose stamp equals that organization — a foreign-tenant or
 unstamped section renders nothing. Sections render whole or are skipped
 under the provider aggregate budget, never truncated mid-section.
 
+Since AIE-003 Slice 1 (2026-12-02) the kernel also attaches a `claims` set
+to the kernel result alongside `contextUsed`. Unlike `contextUsed`, which is
+assembly-level attribution, claims are built from the budget-admitted set
+only — the kernel applies the renderer's budget decision once, before claim
+construction (`selectBudgetAdmittedSections`), so a section withheld by the
+renderer budget contributes zero claims. The Costbook provider retains the
+reference rows dropped by the #1236 name-dedup as read-only
+`competingEvidence` on the section (never rendered); a competing row can
+establish a `conflicting` claim for the same material but never authorizes a
+model assertion on its own. Claims are computed and attached only in Slice
+1: no claim tag is rendered and no draft is refused or downgraded yet
+(Slices 2–3).
+
 The kernel threads the user's message through as the assembly query
 (`AthenaContextAssemblyRequest.query`, included in the provider cache key so
 one question never reuses another question's rows). The knowledge provider

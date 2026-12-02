@@ -1,6 +1,12 @@
 import type { AuthContext } from "../../../backend/auth/context";
 import { getRolePermissions } from "../../../domain";
 import { CostbookService } from "../../costbook/service";
+import {
+  KNOWLEDGE_REFERENCE_SOURCE,
+  mergeReferenceResults,
+  searchReferenceCostItems,
+} from "../../costbook/knowledgeReferenceSearch";
+import type { CostDataProvenanceStatus } from "../../costbook/provenance";
 import type { AthenaContextProviderDefinition, AthenaContextProviderFetchResult } from "../types";
 
 export interface AthenaCostbookContextData {
@@ -25,6 +31,31 @@ export interface AthenaCostbookContextData {
     name: string;
     unitOfMeasure: string;
     unitCost: number;
+    /**
+     * AIE-003 Slice 1: the datum's recorded date, carried to the claim
+     * builder as the evidence `asOfDate`. The renderer ignores it — its
+     * allowlist is unchanged — and org materials carry no provenance
+     * field, so the builder defaults them to `unverified-legacy` until
+     * AIE-006/AIE-015 provenance lands.
+     */
+    lastPriceUpdate?: string | null;
+  }>;
+  /**
+   * AIE-003 Slice 1 (§3.1, §6.2): reference rows dropped by the #1236
+   * name-dedup, retained read-only so the claim builder can see a
+   * competing price for the same material. Never rendered to the model
+   * (the renderer reads `materials` only) and never counted in
+   * `itemCount`. A competing row can establish a conflict but must not
+   * authorize a model assertion — see claims.ts.
+   */
+  competingEvidence?: Array<{
+    materialId: string;
+    name: string;
+    unitOfMeasure: string;
+    referenceUnitCost: number | null;
+    source: "knowledge-reference";
+    orgId: null;
+    provenanceStatus: CostDataProvenanceStatus;
   }>;
 }
 
@@ -156,12 +187,42 @@ export function createCostbookProvider(
       const searchMaterials = async () => {
         for (const term of searchTerms) {
           const page = await costbookService.listMaterialsPage(input.orgId, { limit: COSTBOOK_ITEM_LIMIT, q: term, sort: "name", order: "asc", filters: {} });
-          if (page.items.length > 0) return page.items;
+          if (page.items.length > 0) return { items: page.items, term };
         }
-        return [];
+        return { items: [], term: null as string | null };
       };
-      const materialsPromise = searchTerms.length > 0 ? searchMaterials() : costbookService.listMaterials(auth);
-      const [workspace, materials] = await Promise.all([costbookService.getWorkspace(auth), materialsPromise]);
+      const materialsPromise: Promise<{ items: Array<{ id: string; name: string; unitOfMeasure: string; unitCost: number; lastPriceUpdate: string | null }>; term: string | null }> =
+        searchTerms.length > 0 ? searchMaterials() : costbookService.listMaterials(auth).then((items) => ({ items, term: null as string | null }));
+      const [workspace, { items: materials, term: matchedTerm }] = await Promise.all([costbookService.getWorkspace(auth), materialsPromise]);
+      // AIE-003 Slice 1 (§6.2): retain the reference rows the #1236
+      // name-dedup drops, as read-only competing evidence for the claim
+      // builder. The merge runs with a take large enough that the page
+      // limit never drops a row — only a name collision with an org row
+      // removes a reference row from the merged set, so exactly the
+      // colliding rows land in `competingEvidence`. Reference rows that
+      // name something the org does not have are not competing evidence:
+      // they already reach the model (and the claim builder) through the
+      // Knowledge Engine section for the same query.
+      const competingEvidence =
+        matchedTerm === null
+          ? []
+          : (() => {
+              const referenceRows = searchReferenceCostItems(matchedTerm, 50);
+              if (referenceRows.length === 0) return [];
+              const merged = mergeReferenceResults<{ id: string; name: string }>(materials, referenceRows, materials.length + referenceRows.length);
+              const mergedIds = new Set(merged.map((row) => row.id));
+              return referenceRows
+                .filter((row) => !mergedIds.has(row.id))
+                .map((row) => ({
+                  materialId: row.id,
+                  name: row.name,
+                  unitOfMeasure: row.unitOfMeasure,
+                  referenceUnitCost: row.referenceUnitCost ?? null,
+                  source: KNOWLEDGE_REFERENCE_SOURCE,
+                  orgId: null as null,
+                  provenanceStatus: row.provenanceStatus ?? "unverified-legacy",
+                }));
+            })();
       return {
         data: {
           workspace: {
@@ -178,7 +239,9 @@ export function createCostbookProvider(
             name: material.name,
             unitOfMeasure: material.unitOfMeasure,
             unitCost: material.unitCost,
+            lastPriceUpdate: material.lastPriceUpdate,
           })),
+          ...(competingEvidence.length > 0 ? { competingEvidence } : {}),
         },
         itemCount: Math.min(materials.length, COSTBOOK_ITEM_LIMIT) + 1,
         omittedFields: ["materials.supplierName", "workspace.areas"],

@@ -566,6 +566,34 @@ describe("AthenaKernelService", () => {
       expect(result.success).toBe(true);
     });
 
+    it("attaches AIE-003 evidence claims to the draft result alongside contextUsed (Slice 1)", async () => {
+      const contextRegistry = createAthenaContextRegistry();
+      contextRegistry.register(createKnowledgeEngineProvider());
+
+      const service = new AthenaKernelService();
+      const result = await service.handleRequest({
+        request: { message: "What's the cost of drywall?", requestSource: "http" },
+        actor: actor(),
+        requestId: "req-a5-claims-1",
+        env: { ...routerEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+        contextRegistry,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.message).toEqual(expect.any(String));
+      expect(result.contextUsed).toEqual([
+        { providerId: "tradeos.athena.context.knowledge-engine", label: "Knowledge Engine Context", itemCount: expect.any(Number) },
+      ]);
+      // Claims are computed and attached, not yet rendered or enforced:
+      // every KE reference row caps at unverified (unverified-legacy,
+      // orgId null) in Slice 1.
+      expect(result.claims).toBeDefined();
+      expect(result.claims?.length).toBeGreaterThan(0);
+      expect(result.claims?.every((claim) => claim.state === "unverified")).toBe(true);
+      expect(result.claims?.every((claim) => claim.evidence[0]?.kind === "knowledge-reference")).toBe(true);
+      expect(result.claims?.every((claim) => claim.evidence[0]?.orgId === null)).toBe(true);
+    });
+
     it("denies a tool_call step using the resolved tool's real required permissions, never a hardcoded [] - and never calls the provider", async () => {
       const toolRegistry = createAthenaToolRegistry();
       toolRegistry.register(createEchoFixtureTool({ id: "tradeos.athena.fixture.needs-billing", permissions: ["billing.write"], risk: "low" }));

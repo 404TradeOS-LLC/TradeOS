@@ -345,8 +345,7 @@ function renderProviderSection(key: AthenaProviderSectionKey, label: string, sec
 // user ids, and the permission list are never sent. The block is truncated to
 // the context budget; scope ids are never silently dropped — if truncation
 // would remove one, the call fails instead.
-function renderGeminiContextBlock(context: AthenaAIContext | undefined): string {
-  if (!context) return "";
+function measureMinimalContextBlock(context: AthenaAIContext): { text: string; scopeIds: string[] } {
   const lines: string[] = [`Role: ${context.user.role}`];
   const scopeIds: string[] = [];
   const scope = context.selectedScope ?? {};
@@ -375,34 +374,76 @@ function renderGeminiContextBlock(context: AthenaAIContext | undefined): string 
   const maxChars = ATHENA_CONTEXT_BUDGET.maxEstimatedTokens * ESTIMATED_CHARS_PER_TOKEN;
   if (text.length > maxChars) {
     text = text.slice(0, maxChars);
-    const dropped = scopeIds.filter((id) => !text.includes(id));
-    if (dropped.length > 0) {
-      throw athenaServiceError("Athena could not complete this request.", "athena_provider_context_too_large");
-    }
   }
-  // AIE-002: admitted provider sections follow the minimal block, in a
-  // fixed order. Each section is admitted whole or skipped — never
-  // truncated mid-section — while the whole block stays inside the context
-  // budget and the sections stay inside the provider aggregate budget.
+  return { text, scopeIds };
+}
+
+export interface BudgetAdmittedProviderSection {
+  key: AthenaProviderSectionKey;
+  section: AthenaProviderSection;
+  rendered: string;
+}
+
+export interface BudgetAdmissionResult {
+  admitted: BudgetAdmittedProviderSection[];
+  withheld: number;
+}
+
+// AIE-003 Slice 1 — one budget decision, made once (design §3.1). The
+// aggregate context budget is applied inside `renderGeminiContextBlock`
+// today, after assembly and after `buildClaims` would run — so a section
+// the renderer withholds must contribute zero claims, but a claim builder
+// running before the renderer cannot see that decision. This helper is the
+// one decision: the kernel applies it to the assembled sections and passes
+// the admitted set to both `buildClaims` and the renderer. It shares the
+// exact admission loop the renderer used before this refactor (whole
+// sections, fixed display order, provider aggregate byte budget plus the
+// context max-chars check against the minimal block), so the renderer
+// admits the identical set when it re-applies the rule to the same
+// context. Sections that render nothing (foreign-tenant, unstamped,
+// denied, degraded, omitted) are not counted as withheld.
+export function selectBudgetAdmittedSections(context: AthenaAIContext | undefined): BudgetAdmissionResult {
+  if (!context) return { admitted: [], withheld: 0 };
+  const { text: minimalText } = measureMinimalContextBlock(context);
+  const maxChars = ATHENA_CONTEXT_BUDGET.maxEstimatedTokens * ESTIMATED_CHARS_PER_TOKEN;
   const orgId = context.organization.orgId;
   let sectionBytes = 0;
   let withheld = 0;
-  const sectionTexts: string[] = [];
+  const admitted: BudgetAdmittedProviderSection[] = [];
   for (const { key, label } of SECTION_DISPLAY_ORDER) {
     const section = context[key];
     if (!section) continue;
     const rendered = renderProviderSection(key, label, section, orgId);
     if (!rendered) continue;
     const bytes = Buffer.byteLength(rendered, "utf8");
-    if (sectionBytes + bytes > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes || text.length + 2 + rendered.length > maxChars) {
+    if (sectionBytes + bytes > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes || minimalText.length + 2 + rendered.length > maxChars) {
       withheld += 1;
       continue;
     }
     sectionBytes += bytes;
-    sectionTexts.push(rendered);
+    admitted.push({ key, section, rendered });
   }
-  if (sectionTexts.length > 0) {
-    text = `${text}\n\n${sectionTexts.join("\n\n")}`;
+  return { admitted, withheld };
+}
+
+function renderGeminiContextBlock(context: AthenaAIContext | undefined): string {
+  if (!context) return "";
+  const { text: minimalText, scopeIds } = measureMinimalContextBlock(context);
+  const maxChars = ATHENA_CONTEXT_BUDGET.maxEstimatedTokens * ESTIMATED_CHARS_PER_TOKEN;
+  const dropped = scopeIds.filter((id) => !minimalText.includes(id));
+  if (dropped.length > 0) {
+    throw athenaServiceError("Athena could not complete this request.", "athena_provider_context_too_large");
+  }
+  // AIE-002: admitted provider sections follow the minimal block, in a
+  // fixed order. Each section is admitted whole or skipped — never
+  // truncated mid-section — while the whole block stays inside the context
+  // budget and the sections stay inside the provider aggregate budget.
+  // The admission itself lives in `selectBudgetAdmittedSections` (AIE-003
+  // §3.1) so the kernel's claim builder sees the same admitted set.
+  let text = minimalText;
+  const { admitted, withheld } = selectBudgetAdmittedSections(context);
+  if (admitted.length > 0) {
+    text = `${text}\n\n${admitted.map((entry) => entry.rendered).join("\n\n")}`;
   }
   if (withheld > 0) {
     const note = `\n\nContext note: ${withheld} assembled section(s) withheld (context budget).`;

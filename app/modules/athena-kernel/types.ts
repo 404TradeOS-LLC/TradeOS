@@ -1,4 +1,5 @@
 import type { CanonicalRole } from "../../domain";
+import type { CostDataProvenanceStatus } from "../costbook/provenance";
 
 export const athenaKernelStates = [
   "created", "context_building", "routing", "planning", "policy_check", "awaiting_approval", "executing", "degraded", "needs_clarification", "partially_succeeded", "succeeded", "failed", "denied", "expired", "cancelled",
@@ -88,6 +89,59 @@ export interface AthenaContextUsedEntry {
   itemCount: number;
 }
 
+// AIE-003 Slice 1 — evidence contracts (design spike
+// docs/athena/roadmap/aie-003-evidence-contracts-design.md §3). Additive
+// types only: no existing type changes. A claim is a single assertable fact
+// in a draft answer, constructed by the backend from admitted evidence —
+// never extracted from free model text after the fact. Claims are computed
+// and attached in Slice 1; they are not yet rendered or enforced (Slices
+// 2–3). Founder decisions D1 (price-staleness threshold) and D2 (whether
+// unverified claims may be shown) are NOT decided here: until they are
+// set, the contract uses only the mechanical caps in claims.ts.
+export type ClaimKind = "amount" | "measurement" | "date" | "status" | "fact";
+
+export type EvidenceKind =
+  | "org-record"           // contractor's own org-scoped row (Costbook, estimate, customer, job)
+  | "knowledge-reference"  // shared vendored KE data (#1236 fallback); orgId is always null
+  | "reviewed-registry"    // AIE-006 reviewed Costbook references / source-authority registry
+  | "org-memory"           // Athena memory preference/fact, confidence-gated by writePolicy
+  | "user-supplied"        // fact the contractor stated in their own request message
+  | "derived";             // deterministic computation over admitted evidence (AIE-018 formulas)
+
+export interface EvidenceSource {
+  kind: EvidenceKind;
+  providerId: string;          // e.g. "tradeos.athena.context.costbook"
+  providerVersion: string;
+  sourceId: string;            // stable record id; "knowledge:<uuid>" for reference rows
+  sourceVersion?: string;      // KE snapshot hash / catalog version when known
+  sourceHash?: string;         // content hash of the admitted section (already exists)
+  fetchedAt: string;           // ISO; when the assembler admitted it
+  ttlMs?: number;              // carried from the section's AthenaFreshnessEvidence
+  expiresAt?: string;          // ISO; carried from the section's AthenaFreshnessEvidence —
+                               // Slice 4 needs it for the response-time freshness re-check
+  asOfDate?: string;           // ISO; when the underlying datum was recorded/observed, when known
+  provenanceStatus: CostDataProvenanceStatus; // "documented" | "unverified-legacy" | "placeholder"
+  orgId: string | null;        // requesting org, or null for shared reference data
+}
+
+export type ClaimState = "verified" | "unverified" | "stale" | "conflicting" | "unknown";
+
+export interface AthenaClaim {
+  id: string;                  // deterministic: hash(kind + subjectId + sourceId + field + value)
+  kind: ClaimKind;
+  subjectId: string;           // canonical subject identity — conflicts compare only
+                               // within one subject, never across different materials
+  field: string;               // e.g. "unitCost", "totalPrice", "permitRequired"
+  value: string;               // canonical rendering the model may repeat
+  evidence: EvidenceSource[];  // one or more; see claims.ts for conflicts
+  state: ClaimState;           // derived, see claims.ts
+  derivedAt: string;           // ISO; when the state was computed
+  inputClaimIds?: string[];    // for a derived claim: the input claim ids it
+                               // was computed from — Slice 4 re-derives the
+                               // derived claim from these at response time
+  supersededBy?: string;       // claim id, when a conflicting claim was resolved
+}
+
 export interface AthenaKernelResult {
   success: boolean;
   executionId: string;
@@ -98,6 +152,13 @@ export interface AthenaKernelResult {
   warnings: AthenaWarning[];
   followUps: AthenaFollowUp[];
   contextUsed: AthenaContextUsedEntry[];
+  /**
+   * AIE-003 Slice 1: the claim set built from the budget-admitted sections
+   * (see claims.ts), attached alongside contextUsed. Computed and attached
+   * only — not yet rendered or enforced. Absent when no context was
+   * assembled for the request; empty when nothing admitted yields a claim.
+   */
+  claims?: AthenaClaim[];
   telemetry: AthenaTelemetryReference;
   voiceConfirmation?: AthenaVoiceConfirmationChallenge;
   error?: AthenaToolError;
