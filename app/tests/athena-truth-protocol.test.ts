@@ -173,6 +173,50 @@ function referenceClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
   });
 }
 
+function measurementClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
+  return {
+    id: "claim-measurement-12ft",
+    kind: "measurement",
+    subjectId: "subject-measurement-12ft",
+    field: "measurement",
+    value: "12 ft",
+    evidence: [
+      evidence({
+        kind: "user-supplied",
+        providerId: "tradeos.athena.kernel.request",
+        sourceId: "request:req-user-fact-1",
+        provenanceStatus: "unverified-legacy",
+        asOfDate: undefined,
+      }),
+    ],
+    state: "unverified",
+    reason: "stated by the contractor, not independently verified",
+    derivedAt: NOW_ISO,
+    ...overrides,
+  };
+}
+
+function statusClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
+  return {
+    id: "claim-job-status",
+    kind: "status",
+    subjectId: "subject-job-1",
+    field: "status",
+    value: "completed",
+    evidence: [
+      evidence({
+        kind: "org-record",
+        providerId: "tradeos.athena.context.dispatch",
+        sourceId: "job-1",
+        provenanceStatus: "documented",
+      }),
+    ],
+    state: "verified",
+    derivedAt: NOW_ISO,
+    ...overrides,
+  };
+}
+
 function verify(
   draftText: string,
   claims: AthenaClaim[],
@@ -531,6 +575,64 @@ describe("AIE-003 Slice 3 — verifyDraftClaims (Gate 2, exact-match-first)", ()
       const result = verify("The patio is 200 SF.", [amountClaim()]);
 
       expect(result.verdict).toBe("passed");
+    });
+  });
+
+  describe("Codex P2 review findings (PR #1256)", () => {
+    it("refuses a draft repeating an admitted price with a different unit (unit is part of the match, §5.2)", () => {
+      // Verified `Copper Pipe — $8.25 per ft` must not validate `$8.25 per yard`.
+      expect(verify("Copper Pipe costs $8.25 per yard.", [amountClaim()]).verdict).toBe("refused");
+      // Equivalent units still match through the shared normalization (foot → ft).
+      expect(verify("Copper Pipe costs $8.25 per foot.", [amountClaim()]).verdict).toBe("passed");
+    });
+
+    it("does not treat dimensions inside an admitted material name as standalone measurements", () => {
+      const pvcPipe = amountClaim({
+        id: "claim-pvc-pipe-825",
+        subjectId: "subject-2inch-pvc-pipe",
+        value: "2 Inch PVC Pipe — $8.25 per ft",
+        evidence: [evidence({ sourceId: "material-pvc-pipe" })],
+      });
+      // The request's `12 ft` measurement claim is admitted, so the kind is
+      // scanned — but the `2 inch` inside the catalog name is grounded by
+      // the amount claim, not an invented measurement assertion.
+      const result = verify("2 Inch PVC Pipe — $8.25 per ft.", [pvcPipe, measurementClaim()]);
+
+      expect(result.verdict).toBe("passed");
+      expect(result.text).toBe("2 Inch PVC Pipe — $8.25 per ft.");
+    });
+
+    it("binds each price to the nearest preceding subject occurrence, not the first on the line", () => {
+      const copper = amountClaim();
+      const pvc = amountClaim({
+        id: "claim-pvc-210",
+        subjectId: "subject-pvc-pipe",
+        value: "PVC Pipe — $2.10 per ft",
+        evidence: [evidence({ sourceId: "material-pvc-pipe" })],
+      });
+
+      expect(
+        verify(
+          "Copper Pipe is $8.25 per ft. PVC Pipe is $2.10 per ft. Copper Pipe is $8.25 per ft.",
+          [copper, pvc]
+        ).verdict
+      ).toBe("passed");
+    });
+
+    it("matches complete status tokens, not substrings", () => {
+      const completed = statusClaim();
+      // `completed` must not be rescanned as the shorter `complete`.
+      expect(verify("The job is completed.", [completed]).verdict).toBe("passed");
+      expect(verify("The job is complete.", [completed]).verdict).toBe("refused");
+      const paid = statusClaim({
+        id: "claim-invoice-paid",
+        subjectId: "subject-invoice-1",
+        value: "paid",
+        evidence: [evidence({ sourceId: "invoice-1" })],
+      });
+      // `unpaid` must not validate as the supported `paid`.
+      expect(verify("The invoice is unpaid.", [paid]).verdict).toBe("refused");
+      expect(verify("The invoice is paid.", [paid]).verdict).toBe("passed");
     });
   });
 });
