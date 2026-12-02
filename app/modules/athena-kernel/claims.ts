@@ -117,6 +117,7 @@ const UNIT_SYNONYMS: Record<string, string> = {
   millimetres: "mm",
   "sq ft": "sq ft",
   sqft: "sq ft",
+  sf: "sq ft",
   "square foot": "sq ft",
   "square feet": "sq ft",
   lb: "lb",

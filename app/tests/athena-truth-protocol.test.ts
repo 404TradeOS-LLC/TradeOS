@@ -635,6 +635,114 @@ describe("AIE-003 Slice 3 — verifyDraftClaims (Gate 2, exact-match-first)", ()
       expect(verify("The invoice is paid.", [paid]).verdict).toBe("passed");
     });
   });
+
+  describe("CodeRabbit round-2 review findings (PR #1256)", () => {
+    it("does not let one assertion's qualifier cover a second price on the same line", () => {
+      const copper = amountClaim({
+        state: "unverified",
+        reason: "reference data, confirm before quoting",
+      });
+      const pvc = amountClaim({
+        id: "claim-pvc-210",
+        subjectId: "subject-pvc-pipe",
+        value: "PVC Pipe — $2.10 per ft",
+        evidence: [evidence({ sourceId: "material-pvc-pipe" })],
+        state: "unverified",
+        reason: "reference data, confirm before quoting",
+      });
+      // Only the copper price carries its qualifier; the PVC price on the
+      // same line must still be downgraded.
+      const draft =
+        "Copper Pipe is $8.25 per ft [claim: unverified — reference data, confirm before quoting] and PVC Pipe is $2.10 per ft.";
+      const result = verify(draft, [copper, pvc]);
+
+      expect(result.verdict).toBe("downgraded");
+      expect(result.ledger.downgraded).toHaveLength(1);
+      expect(result.ledger.downgraded[0].claimId).toBe("claim-pvc-210");
+    });
+
+    it("does not reuse an admitted subject for a different subject's price in the next sentence", () => {
+      const result = verify("Copper Pipe costs $8.25 per ft. PVC Pipe costs $8.25 per ft.", [
+        amountClaim(),
+      ]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_refusal");
+      // The valid Copper Pipe assertion stays matched; only the PVC price
+      // is refused.
+      expect(result.ledger.asserted).toHaveLength(1);
+      expect(result.ledger.refused).toHaveLength(1);
+      expect(result.ledger.refused[0].value).toBe("$8.25");
+    });
+
+    it("does not exempt an explicit per-unit price from the total exception", () => {
+      // A per-unit price needs an amount claim even when the line says
+      // "total".
+      expect(verify("Total cost: PVC Pipe is $9.99 per ft.", []).verdict).toBe("refused");
+      // A genuine subject-less total stays repeatable in contractor chat.
+      expect(verify("Total cost: $9.99.", []).verdict).toBe("passed");
+    });
+
+    it("does not let a unit-cost claim validate a total assertion", () => {
+      // Only a `unitCost` claim is admitted: "Copper Pipe total: $8.25"
+      // asserts a total, not a unit price.
+      expect(verify("Copper Pipe total: $8.25", [amountClaim()]).verdict).toBe("refused");
+      // A total claim validates a total assertion, and an ordinary
+      // per-unit assertion still validates against a unit-cost claim.
+      const totalClaim = amountClaim({
+        id: "claim-copper-total",
+        field: "totalPrice",
+        value: "Copper Pipe — $8.25",
+      });
+      expect(verify("Copper Pipe total: $8.25", [totalClaim]).verdict).toBe("passed");
+      expect(verify("Copper Pipe is $8.25 per ft.", [amountClaim()]).verdict).toBe("passed");
+    });
+
+    it("normalizes SF and sq ft to the same amount unit", () => {
+      const drywall = amountClaim({
+        id: "claim-drywall-200",
+        subjectId: "subject-drywall",
+        value: "Drywall — $2.00 per SF",
+        evidence: [evidence({ sourceId: "material-drywall" })],
+      });
+      expect(verify("Drywall costs $2.00 per sq ft.", [drywall]).verdict).toBe("passed");
+    });
+
+    it("records conflicting assertions in ledger.refused while keeping the asserted entry", () => {
+      const orgConflict = {
+        ...amountClaim(),
+        state: "conflicting" as const,
+        reason: "evidence disagrees on this price",
+      };
+      const referenceConflict = amountClaim({
+        id: "claim-copper-950",
+        value: "Copper Pipe — $9.50 per ft",
+        evidence: [
+          evidence({
+            kind: "knowledge-reference",
+            providerId: "tradeos.athena.context.knowledge-engine",
+            sourceId: "knowledge:b8feee9c-947e-44ba-821c-a4b796b6d49c",
+            provenanceStatus: "unverified-legacy",
+            orgId: null,
+            asOfDate: undefined,
+          }),
+        ],
+        state: "conflicting",
+        reason: "evidence disagrees on this price",
+      });
+      const result = verify("Copper Pipe is $8.25 per ft.", [orgConflict, referenceConflict]);
+
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_conflict_refusal");
+      expect(result.ledger.asserted).toHaveLength(1);
+      expect(result.ledger.refused).toContainEqual(
+        expect.objectContaining({
+          value: "Copper Pipe — $8.25 per ft",
+          reason: expect.stringContaining("conflict"),
+        })
+      );
+    });
+  });
 });
 
 describe("kernel wiring — Gate 2 runs after generateDraft, Gate 3 lands on the generation record", () => {

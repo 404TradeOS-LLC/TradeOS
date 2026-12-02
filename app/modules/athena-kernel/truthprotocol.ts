@@ -43,11 +43,15 @@
 // Supported assertion forms (exact-match-first; anything else is unscanned
 // in Slice 3 and the gap is stated, not hidden):
 //   - Amounts: `$` money tokens. A token binds to the nearest admitted
-//     subject name on its line (nearest preceding, else nearest following);
-//     it matches only a claim with that subject + the same cents + the
-//     same unit when the draft asserts one (equivalent units match
-//     through the shared synonyms, §5.2). A token
-//     with no admitted subject on its line is invented — except a total
+//     subject name in its sentence (nearest preceding, else nearest
+//     following) — a later sentence naming a different subject never
+//     reuses an earlier sentence's admitted subject; it matches only a
+//     claim with that subject + the same cents + the same unit when the
+//     draft asserts one (equivalent units match
+//     through the shared synonyms, §5.2) + the same field when the draft
+//     asserts one (a per-unit price asserts `unitCost`, a bare price in
+//     a total context asserts `totalPrice`). A token
+//     with no admitted subject in its sentence is invented — except a total
 //     figure (`total`, `subtotal`, `tax`, `balance due`, `amount due`,
 //     `grand total` on the line), which in contractor chat is repeatable
 //     as supplied context (the Slice 2 prompt narrowing: untagged figures
@@ -260,6 +264,16 @@ function rederiveEffectiveStates(claims: AthenaClaim[], now: Date): Map<string, 
 
 const MONEY_PATTERN = /\$\s?[\d,]+(?:\.\d{1,2})?/g;
 
+/**
+ * Split a raw draft line into sentences at a period followed by a capital
+ * letter — the next sentence naming its own subject. Abbreviations whose
+ * continuation is lowercase ("2 in. dia.") do not split, so a price keeps
+ * binding to a subject named earlier in the same sentence.
+ */
+function splitSentences(rawLine: string): string[] {
+  return rawLine.split(/(?<=\.)\s+(?=[A-Z])/);
+}
+
 /** A figure on the line that is a computed total, not a priced row. */
 const TOTAL_WORD_PATTERN = /\b(total|subtotal|tax|balance due|amount due|grand total)\b/;
 
@@ -382,6 +396,14 @@ interface MatchedAssertion {
   effectiveState: EffectiveState;
   /** The line the assertion was found on (normalized), for qualifier checks. */
   line: string;
+  /**
+   * Character span within `line` this assertion occupies, for qualifier
+   * checks: from its bound subject to the next subject mention on the
+   * line, so a qualifier labels only the assertion it belongs to
+   * (CodeRabbit round 2: two prices on one line, only the first labelled).
+   * Measurements and statuses span the whole line.
+   */
+  span: { start: number; end: number };
 }
 
 interface InventedAssertion {
@@ -430,9 +452,14 @@ function qualifierFor(claim: AthenaClaim, effective: EffectiveState): string {
   return `${claim.value} is ${effective.state} — ${reason}`;
 }
 
-function lineHasQualifier(line: string, effective: EffectiveState): boolean {
-  if (line.includes(effective.state)) return true;
-  if (effective.reason && line.includes(normalizeText(effective.reason))) return true;
+function lineHasQualifier(
+  line: string,
+  effective: EffectiveState,
+  span: { start: number; end: number }
+): boolean {
+  const text = line.slice(span.start, span.end);
+  if (text.includes(effective.state)) return true;
+  if (effective.reason && text.includes(normalizeText(effective.reason))) return true;
   return false;
 }
 
@@ -501,7 +528,7 @@ export function verifyDraftClaims(
   const amountSubjects = new Map<string, AmountSubject>();
   // Subject + cents index; each entry keeps the claim's unit so the
   // lookup can compare it against the unit the draft asserts (§5.2).
-  const amountClaimsBySubjectAndCents = new Map<string, Array<{ claim: AthenaClaim; unit: string }>>();
+  const amountClaimsBySubjectAndCents = new Map<string, Array<{ claim: AthenaClaim; unit: string; field: string }>>();
   for (const claim of claims) {
     if (claim.kind !== "amount") continue;
     if (claim.state === "unknown") continue;
@@ -513,7 +540,7 @@ export function verifyDraftClaims(
     amountSubjects.set(key, subject);
     const centsKey = `${key}|${parsed.cents}`;
     const entries = amountClaimsBySubjectAndCents.get(centsKey) ?? [];
-    entries.push({ claim, unit: parsed.unit });
+    entries.push({ claim, unit: parsed.unit, field: claim.field });
     amountClaimsBySubjectAndCents.set(centsKey, entries);
   }
 
@@ -529,60 +556,96 @@ export function verifyDraftClaims(
   for (const rawLine of draftLines) {
     const line = normalizeText(rawLine);
 
-    // Amounts: bind each money token to the nearest admitted subject name
-    // on its line (nearest preceding, else nearest following). A subject
-    // and a value on the same line do not establish the field by
+    // Amounts: scanned per sentence, not per line — a price binds only
+    // to a subject named in its own sentence, so a later sentence naming
+    // a different subject never reuses an earlier sentence's admitted
+    // subject (CodeRabbit round 2: "Copper Pipe costs $8.25 per ft. PVC
+    // Pipe costs $8.25 per ft." must refuse the PVC price). A subject
+    // and a value on the same sentence do not establish the field by
     // themselves — the binding is positional, and a token whose subject
     // has no claim at those cents is invented, not re-bound to another
     // subject's claim. Every occurrence of a subject name is tracked, so
     // a price after a repeated subject binds to that later occurrence.
     // A token matches only a claim with that subject + the same cents +
-    // the same unit when the draft asserts one (§5.2).
-    const presentSubjects: Array<{ name: string; key: string; index: number }> = [];
-    for (const [key, subject] of amountSubjects) {
-      let fromIndex = 0;
-      for (;;) {
-        const index = line.indexOf(key, fromIndex);
-        if (index < 0) break;
-        presentSubjects.push({ name: subject.name, key, index });
-        fromIndex = index + key.length;
-      }
-    }
-    MONEY_PATTERN.lastIndex = 0;
-    for (const moneyMatch of line.matchAll(MONEY_PATTERN)) {
-      const token = moneyMatch[0];
-      const tokenIndex = moneyMatch.index ?? 0;
-      const cents = parseMoneyCents(token);
-      const preceding = presentSubjects
-        .filter((subject) => subject.index <= tokenIndex)
-        .sort((a, b) => b.index - a.index)[0];
-      const following = presentSubjects
-        .filter((subject) => subject.index > tokenIndex)
-        .sort((a, b) => a.index - b.index)[0];
-      const bound = preceding ?? following;
-      if (!bound) {
-        if (TOTAL_WORD_PATTERN.test(line)) {
-          totals.push({ kind: "total", value: formatMoneyCents(cents), line });
-        } else {
-          invented.push({ kind: "amount", value: token });
+    // the same unit when the draft asserts one (§5.2) + the same field
+    // when the draft asserts one (a per-unit price asserts `unitCost`,
+    // a bare price in a total context asserts `totalPrice`).
+    for (const rawSentence of splitSentences(rawLine)) {
+      const sentence = normalizeText(rawSentence);
+      const sentenceSubjects: Array<{ name: string; key: string; index: number }> = [];
+      for (const [key, subject] of amountSubjects) {
+        let fromIndex = 0;
+        for (;;) {
+          const index = sentence.indexOf(key, fromIndex);
+          if (index < 0) break;
+          sentenceSubjects.push({ name: subject.name, key, index });
+          fromIndex = index + key.length;
         }
-        continue;
       }
-      const candidates = amountClaimsBySubjectAndCents.get(`${bound.key}|${cents}`) ?? [];
-      const assertedUnit = parseUnitAfterMoney(line.slice(tokenIndex + token.length));
-      const claim = candidates.find(
-        (entry) => entry.unit === "" || assertedUnit === "" || entry.unit === assertedUnit
-      )?.claim;
-      if (!claim) {
-        invented.push({ kind: "amount", subject: bound.name, value: token });
-        continue;
+      MONEY_PATTERN.lastIndex = 0;
+      for (const moneyMatch of sentence.matchAll(MONEY_PATTERN)) {
+        const token = moneyMatch[0];
+        const tokenIndex = moneyMatch.index ?? 0;
+        const cents = parseMoneyCents(token);
+        const preceding = sentenceSubjects
+          .filter((subject) => subject.index <= tokenIndex)
+          .sort((a, b) => b.index - a.index)[0];
+        const following = sentenceSubjects
+          .filter((subject) => subject.index > tokenIndex)
+          .sort((a, b) => a.index - b.index)[0];
+        const bound = preceding ?? following;
+        if (!bound) {
+          // An explicit per-unit price must require an amount claim —
+          // the total exception covers subject-less totals, not unit
+          // prices (CodeRabbit round 2: "Total cost: PVC Pipe is $9.99
+          // per ft." must refuse with no claims).
+          const assertedUnit = parseUnitAfterMoney(sentence.slice(tokenIndex + token.length));
+          if (assertedUnit !== "") {
+            invented.push({ kind: "amount", value: token });
+          } else if (TOTAL_WORD_PATTERN.test(sentence)) {
+            totals.push({ kind: "total", value: formatMoneyCents(cents), line: sentence });
+          } else {
+            invented.push({ kind: "amount", value: token });
+          }
+          continue;
+        }
+        const candidates = amountClaimsBySubjectAndCents.get(`${bound.key}|${cents}`) ?? [];
+        const assertedUnit = parseUnitAfterMoney(sentence.slice(tokenIndex + token.length));
+        // The asserted field, from the assertion's own region (bound
+        // subject through the token): a per-unit price asserts
+        // `unitCost`; a bare price next to a total word asserts
+        // `totalPrice`; a bare price with no field signal asserts no
+        // field and matches either (CodeRabbit round 2: "Copper Pipe
+        // total: $8.25" must not validate against a `unitCost` claim).
+        const fieldRegion = sentence.slice(
+          Math.min(bound.index, tokenIndex),
+          Math.max(tokenIndex + token.length, bound.index + bound.key.length)
+        );
+        const assertedField =
+          assertedUnit !== "" ? "unitCost" : TOTAL_WORD_PATTERN.test(fieldRegion) ? "totalPrice" : null;
+        const claim = candidates.find(
+          (entry) =>
+            (entry.unit === "" || assertedUnit === "" || entry.unit === assertedUnit) &&
+            (assertedField === null || entry.field === assertedField)
+        )?.claim;
+        if (!claim) {
+          invented.push({ kind: "amount", subject: bound.name, value: token });
+          continue;
+        }
+        const nextSubject = sentenceSubjects
+          .filter((subject) => subject.index > bound.index)
+          .sort((a, b) => a.index - b.index)[0];
+        matched.push({
+          kind: "amount",
+          claim,
+          effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+          line: sentence,
+          span: {
+            start: Math.min(bound.index, tokenIndex),
+            end: nextSubject ? nextSubject.index : sentence.length,
+          },
+        });
       }
-      matched.push({
-        kind: "amount",
-        claim,
-        effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
-        line,
-      });
     }
 
     // Measurements: scanned only when measurement claims exist. A token
@@ -592,6 +655,20 @@ export function verifyDraftClaims(
     // (e.g. `2 inch` in `2 Inch PVC Pipe`) are grounded by the amount
     // claim — they are not standalone measurement assertions.
     if (measurementClaims.length > 0) {
+      // Subject occurrences on the whole line, so dimensions inside an
+      // admitted catalog subject name (e.g. `2 inch` in `2 Inch PVC
+      // Pipe`) are grounded by the amount claim, not scanned as
+      // standalone measurement assertions.
+      const presentSubjects: Array<{ name: string; key: string; index: number }> = [];
+      for (const [key, subject] of amountSubjects) {
+        let fromIndex = 0;
+        for (;;) {
+          const index = line.indexOf(key, fromIndex);
+          if (index < 0) break;
+          presentSubjects.push({ name: subject.name, key, index });
+          fromIndex = index + key.length;
+        }
+      }
       const subjectSpans = presentSubjects.map((subject) => ({
         start: subject.index,
         end: subject.index + subject.key.length,
@@ -614,6 +691,7 @@ export function verifyDraftClaims(
           claim,
           effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
           line,
+          span: { start: 0, end: line.length },
         });
       }
     }
@@ -646,6 +724,7 @@ export function verifyDraftClaims(
             claim,
             effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
             line,
+            span: { start: 0, end: line.length },
           });
           break;
         }
@@ -712,6 +791,13 @@ export function verifyDraftClaims(
         ...(item.subject !== undefined ? { subject: item.subject } : {}),
         value: item.value,
         reason: "no matching claim",
+      })),
+      // A conflicting assertion is refused, but it was still asserted
+      // against a claim — the ledger keeps both the match and the
+      // refusal decision (CodeRabbit round 2).
+      ...conflictingMatched.map((item) => ({
+        value: item.claim.value,
+        reason: "conflicting claims disagree on this value",
       })),
       ...unknownMatched.map((item) => ({
         value: item.claim.value,
@@ -782,7 +868,7 @@ export function verifyDraftClaims(
     const action = decisionFor(item.effectiveState.state, destination);
     if (action !== "downgrade") continue;
     if (isUserSupplied(item.claim)) continue;
-    if (lineHasQualifier(item.line, item.effectiveState)) continue;
+    if (lineHasQualifier(item.line, item.effectiveState, item.span)) continue;
     if (seenDowngrades.has(item.claim.id)) continue;
     seenDowngrades.add(item.claim.id);
     const qualifier = qualifierFor(item.claim, item.effectiveState);
