@@ -171,6 +171,12 @@ Do not expose the repository-level `VERCEL_TOKEN` to an entire workflow job: use
 
 For staging deployment certification, Vercel Preview variable identity (API and web), staged database migrations/RLS, matching backend/frontend commits, authenticated multi-role workflow evidence and clean runtime checks are independent gates. A healthy old staging build or a path-based ignored build cannot satisfy them. If Vercel metadata reads return 403, stop rather than broadening production access, copying unverified secrets, or weakening deployment protection. The October 27 audit identified this explicit access blocker; resolve it through least-privilege authorized access before staging rollout.
 
+## Staging environment branch policy and workflow psql authoring — 2026-12-01
+
+The `staging` GitHub Environment's deployment branch policy allows only branches `main` and `staging`. A `workflow_dispatch` run of an environment-gated workflow from any other branch fails at startup before any step runs — no runner, no secrets, no logs (proven by run 46791876108 of the fixed S052 provisioning workflow from its fix branch). Do not add feature branches to the policy to work around a failed dispatch; re-run from `main` after the fix merges instead.
+
+Workflow authors using psql must never pass `:'variable'` interpolation inside a `psql -c` command string: psql sends the literal `:'variable'` to the server, which fails with `syntax error at or near ":"`. Use a heredoc/stdin query, as the insert steps of `.github/workflows/provision-staging-s052-identities.yml` already do. Proven by run 46789866855 (Dec 1, 2026): that run's foreign-membership verification count query used `-c` with `:'foreign_email'` and failed even though both inserts had committed; PR #1240 fixed the query to the heredoc pattern with the fail-closed count check unchanged.
+
 
 ## ABC supplier preview workflow security — 2026-10-09
 
