@@ -75,6 +75,16 @@ describe("classifyAthenaIntent", () => {
     }
   });
 
+  it("preserves the memory intent when a preference question mentions an estimate (AIE-002 review)", () => {
+    for (const message of ["What are my preferences for this estimate?", "What do you remember about my preferred quote markup?"]) {
+      const result = classifyAthenaIntent(message);
+      expect(result.intent).toBe("knowledge_lookup");
+      expect(result.requestedContextIntents).toEqual(["estimate_review", "costbook_lookup", "memory_preferences"]);
+      expect(result.riskHint).toBe("low");
+      expect(result.reasonCode).toBe("athena_router_estimate_review_matched");
+    }
+  });
+
   it("keeps an approval verb ahead of an estimate phrase, so approving an estimate is still a mutation (AIE-002)", () => {
     const result = classifyAthenaIntent("Please approve this estimate");
     expect(result.intent).toBe("mutate_business_record");

@@ -70,9 +70,12 @@ generated drafts and successful tool responses. The count describes items in
 the assembled context supplied to the tool or draft adapter.
 
 Since AIE-002 (2026-12-01) the Gemini adapter renders the admitted sections
-into the model input after the minimal scope block, so the `contextUsed`
-attribution and the prompt now agree: a section the kernel reports as used is
-a section the model actually received. Rendering is allowlist-based (only
+into the model input after the minimal scope block. `contextUsed` is
+assembly-level attribution: it lists the sections admitted into the assembled
+context, not a guarantee of what the model received. A section can still be
+withheld by the renderer's provider aggregate budget, in which case the
+prompt notes the withheld section(s) but `contextUsed` is not reconciled
+with what was actually sent. Rendering is allowlist-based (only
 human-meaningful fields; record ids, organization/user ids, permission
 names, and request ids never render) and fail-closed on tenant: the assembler
 stamps every section with the requesting `orgId`, and the adapter renders
@@ -84,11 +87,12 @@ The kernel threads the user's message through as the assembly query
 (`AthenaContextAssemblyRequest.query`, included in the provider cache key so
 one question never reuses another question's rows). The knowledge provider
 adds query-matched reference results (`searchCostItems`/`searchAssemblies`)
-on top of its stats/trades summary; the costbook provider searches the org
-catalog by name/SKU (`listMaterialsPage`) instead of returning the first five
-materials. The router classifier emits the intents that activate those
+on top of its stats/trades summary; the costbook provider extracts catalog
+search terms from the question and searches the org catalog by name/SKU
+(`listMaterialsPage`) instead of returning the first five materials. The router classifier emits the intents that activate those
 providers: knowledge questions request `knowledge_lookup` + `costbook_lookup`,
-estimate questions request `estimate_review` + `costbook_lookup`, memory
+estimate questions request `estimate_review` + `costbook_lookup` (plus
+`memory_preferences` when the question also asks about preferences), memory
 questions request `memory_preferences` — checked after the mutation match so
 "approve this estimate" stays a mutation.
 

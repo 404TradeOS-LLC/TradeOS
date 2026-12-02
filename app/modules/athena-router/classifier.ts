@@ -61,7 +61,16 @@ export function classifyAthenaIntent(message: string): AthenaRouterResult {
   // knowledge_lookup). Checked after the mutation match so an approval or
   // update verb still wins over the read-only phrase.
   if (matchesAny(message, ESTIMATE_REVIEW_PHRASES)) {
-    return { intent: "knowledge_lookup", riskHint: "low", requestedContextIntents: ["estimate_review", "costbook_lookup"], reasonCode: "athena_router_estimate_review_matched" };
+    // AIE-002 review repair: an estimate question that also asks about
+    // preferences ("What are my preferences for this estimate?") must
+    // still activate the memory provider — the estimate branch used to
+    // return before the memory branch could run, so the model never saw
+    // the saved preferences that were explicitly requested.
+    const requestedContextIntents = ["estimate_review", "costbook_lookup"];
+    if (matchesAny(message, MEMORY_PREFERENCES_PHRASES)) {
+      requestedContextIntents.push("memory_preferences");
+    }
+    return { intent: "knowledge_lookup", riskHint: "low", requestedContextIntents, reasonCode: "athena_router_estimate_review_matched" };
   }
   if (matchesAny(message, MEMORY_PREFERENCES_PHRASES)) {
     return { intent: "draft_response", riskHint: "low", requestedContextIntents: ["memory_preferences"], reasonCode: "athena_router_memory_preferences_matched" };
