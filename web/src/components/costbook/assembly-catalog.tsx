@@ -62,7 +62,11 @@ export function AssemblyCatalog({ initialAssemblies, childAssemblies, costItems,
   canWrite: boolean;
   canManage: boolean;
 }) {
-  const initialSelectedId = initialAssemblies.find((item) => item.isActive)?.id ?? "";
+  // Reference rows have no DB row behind their `knowledge:` id and their
+  // list button is disabled — never auto-select one, or the detail panel
+  // fires items/unit-cost requests that 404 and shows edit/deactivate
+  // controls for a read-only row.
+  const initialSelectedId = initialAssemblies.find((item) => item.isActive && item.source !== "knowledge-reference")?.id ?? "";
   const [assemblies, setAssemblies] = useState(initialAssemblies.filter((item) => item.isActive));
   const [availableChildAssemblies, setAvailableChildAssemblies] = useState(childAssemblies.filter((item) => item.isActive));
   const [selectedId, setSelectedId] = useState(initialSelectedId);

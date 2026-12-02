@@ -875,9 +875,10 @@ they are not complete catalog reads. When the organization has fewer than 50
 matching rows, both searches fill the remainder from the vendored Knowledge
 Engine reference dataset (shared reference data, not tenant data): reference
 rows carry `source: "knowledge-reference"`, `orgId: null`,
-`provenanceStatus: "unverified-legacy"`, a synthetic `knowledge:` id, and
-`referenceUnitCost` (the corpus total unit cost, or null when the corpus
-carries no usable price). Reference rows are read-only — they cannot be
+`provenanceStatus: "unverified-legacy"`, and a synthetic `knowledge:` id.
+Only cost-item reference rows also carry `referenceUnitCost` (the corpus
+total unit cost, or null when the corpus carries no usable price);
+assembly reference rows do not carry that field. Reference rows are read-only — they cannot be
 edited, deactivated, mapped, or added to an estimate until imported into the
 organization Costbook. Blank queries return organization rows only. A bare
 text search on the Cost Items / Assemblies catalog pages that matches zero

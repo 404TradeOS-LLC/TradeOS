@@ -1809,9 +1809,9 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
                 }}
               />
               <ResultGroup
-                title="Cost items"
-                description="Individual labor or material items"
-                results={orderedResults.filter((result) => result.kind === "costItem")}
+                title="Reference assemblies"
+                description="Shared reference data · import into your Costbook before use"
+                results={orderedResults.filter((result) => result.kind === "referenceAssembly")}
                 baseIndex={
                   orderedResults.filter((result) => result.kind === "assembly").length +
                   orderedResults.filter((result) => result.kind === "starterAssembly").length
@@ -1822,7 +1822,42 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
                   setActiveIndex(index);
                   setQuery(result.name);
                   setError(null);
+                }}
+              />
+              <ResultGroup
+                title="Cost items"
+                description="Individual labor or material items"
+                results={orderedResults.filter((result) => result.kind === "costItem")}
+                baseIndex={
+                  orderedResults.filter((result) => result.kind === "assembly").length +
+                  orderedResults.filter((result) => result.kind === "starterAssembly").length +
+                  orderedResults.filter((result) => result.kind === "referenceAssembly").length
+                }
+                activeIndex={activeResultIndex}
+                onSelect={(result, index) => {
+                  setSelected(result);
+                  setActiveIndex(index);
+                  setQuery(result.name);
+                  setError(null);
                   quantityInputRef.current?.focus();
+                }}
+              />
+              <ResultGroup
+                title="Reference cost items"
+                description="Shared reference data · import into your Costbook before use"
+                results={orderedResults.filter((result) => result.kind === "referenceCostItem")}
+                baseIndex={
+                  orderedResults.filter((result) => result.kind === "assembly").length +
+                  orderedResults.filter((result) => result.kind === "starterAssembly").length +
+                  orderedResults.filter((result) => result.kind === "referenceAssembly").length +
+                  orderedResults.filter((result) => result.kind === "costItem").length
+                }
+                activeIndex={activeResultIndex}
+                onSelect={(result, index) => {
+                  setSelected(result);
+                  setActiveIndex(index);
+                  setQuery(result.name);
+                  setError(null);
                 }}
               />
             </div>
