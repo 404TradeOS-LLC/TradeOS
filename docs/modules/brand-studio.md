@@ -86,6 +86,15 @@ the proposal and invoice PDFs printed the wrong company (beta fix-list
 item #3). No schema, asset lifecycle, storage, authorization, or
 public-branding behavior changes.
 
+The precedence lives in exactly one place — `resolveCompanyNameFromRows`
+(`app/modules/documents/branding.ts`), which `getDocumentBrand` calls on the
+rows it already fetched. `resolveOrganizationCompanyName` is the name-only
+entry point over the same precedence (three small queries: `BrandProfile`,
+organization settings, organization — no Brand Studio profile/preview,
+logos, or colors); the proposal form default uses it (beta fix-list item
+#11), so the company the form shows and the company the PDFs print cannot
+drift apart.
+
 ## Implementation notes
 
 S015 owns the compatibility boundary between this canonical Brand Studio

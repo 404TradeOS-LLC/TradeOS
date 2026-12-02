@@ -63,6 +63,18 @@ const mockPrisma = {
     findUnique: jest.fn(),
     delete: jest.fn(),
   },
+  // Beta item #11: ProposalsService.create resolves the org's configured
+  // company name from these three tables; they default to unconfigured
+  // (undefined) so the create stores the fallback company name.
+  organization: {
+    findUnique: jest.fn(),
+  },
+  organizationSettings: {
+    findUnique: jest.fn(),
+  },
+  brandProfile: {
+    findUnique: jest.fn(),
+  },
 };
 
 const mockCostDatabase = {

@@ -29,6 +29,15 @@ const mockPrisma = {
   contract: {
     findFirst: jest.fn(),
   },
+  organization: {
+    findUnique: jest.fn(),
+  },
+  organizationSettings: {
+    findUnique: jest.fn(),
+  },
+  brandProfile: {
+    findUnique: jest.fn(),
+  },
 };
 
 const mockProposalGenerator = {
@@ -105,6 +114,13 @@ describe("ProposalsService", () => {
       deliveriesCreated: 0,
       deduplicated: false,
     });
+    // Beta item #11: no brand configured anywhere by default, so the
+    // company default falls through to the organization record name (or
+    // the caller-supplied fallback). Tests opt into a configured name
+    // explicitly.
+    mockPrisma.organization.findUnique.mockResolvedValue(null);
+    mockPrisma.organizationSettings.findUnique.mockResolvedValue(null);
+    mockPrisma.brandProfile.findUnique.mockResolvedValue(null);
   });
 
   it("rejects proposal creation from a draft estimate", async () => {
@@ -1177,6 +1193,117 @@ describe("ProposalsService", () => {
     expect(preview.confidenceScore).toBe(90);
     expect(preview.aiQuestions).toContain("Will tear-off and disposal be included in the base proposal?");
     expect(preview.paymentSchedule).toHaveLength(3);
+  });
+
+  it("previews the org's configured Brand Studio company name instead of the organization record name (beta item #11)", async () => {
+    // Beta staging run Dec 1: the form defaulted to the organization
+    // record name ("404 TradeOS LLC") while the org trades as
+    // "Demo Contractor Co." — the same name the PDFs print after #1227.
+    // The form default and the PDF rendering must agree.
+    mockPrisma.project.findFirst.mockResolvedValue({
+      id: "project-1",
+      name: "Demo Unit A — Condo Turnover",
+      orgId: "org-1",
+      jobType: "remodel",
+      simpleScope: "Condo turnover punch list.",
+      siteAddress: "1 Demo Way",
+      organization: { name: "404 TradeOS LLC" },
+      customer: { name: "Demo Unit A" },
+      siteVisits: [],
+    });
+    mockPrisma.brandProfile.findUnique.mockResolvedValue({ companyDisplayName: "Demo Contractor Co." });
+    mockPrisma.organization.findUnique.mockResolvedValue({ name: "404 TradeOS LLC", phone: null, email: null, address: null, logoUrl: null });
+
+    const service = new ProposalsService();
+    const preview = await service.previewProjectDraft("project-1", "org-1");
+
+    expect(preview.companyName).toBe("Demo Contractor Co.");
+  });
+
+  it("previews the legacy settings company name when no Brand Studio name is configured (beta item #11)", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({
+      id: "project-1",
+      name: "Smith Residence Roof Replacement",
+      orgId: "org-1",
+      jobType: "roofing",
+      simpleScope: "Replace existing shingle roof and haul away debris.",
+      siteAddress: "123 Main St",
+      organization: { name: "404 TradeOS LLC" },
+      customer: { name: "Jane Smith" },
+      siteVisits: [],
+    });
+    mockPrisma.organizationSettings.findUnique.mockResolvedValue({ settingsJson: { companyName: "Demo Contractor Co." } });
+    mockPrisma.organization.findUnique.mockResolvedValue({ name: "404 TradeOS LLC", phone: null, email: null, address: null, logoUrl: null });
+
+    const service = new ProposalsService();
+    const preview = await service.previewProjectDraft("project-1", "org-1");
+
+    expect(preview.companyName).toBe("Demo Contractor Co.");
+  });
+
+  it("keeps an explicit company name ahead of the org default on preview (beta item #11)", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({
+      id: "project-1",
+      name: "Smith Residence Roof Replacement",
+      orgId: "org-1",
+      jobType: "roofing",
+      simpleScope: "Replace existing shingle roof and haul away debris.",
+      siteAddress: "123 Main St",
+      organization: { name: "404 TradeOS LLC" },
+      customer: { name: "Jane Smith" },
+      siteVisits: [],
+    });
+    mockPrisma.brandProfile.findUnique.mockResolvedValue({ companyDisplayName: "Demo Contractor Co." });
+
+    const service = new ProposalsService();
+    const preview = await service.previewProjectDraft("project-1", "org-1", "Acme Roofing");
+
+    expect(preview.companyName).toBe("Acme Roofing");
+    expect(mockPrisma.brandProfile.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("stores the org's configured company name on an estimate-backed create without one (beta item #11)", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      projectId: "project-1",
+      orgId: "org-1",
+      status: "ready",
+      totalPrice: 604,
+    });
+    mockPrisma.brandProfile.findUnique.mockResolvedValue({ companyDisplayName: "Demo Contractor Co." });
+    mockPrisma.organization.findUnique.mockResolvedValue({ name: "404 TradeOS LLC", phone: null, email: null, address: null, logoUrl: null });
+    mockPrisma.proposal.create.mockResolvedValue({ id: "proposal-1", projectId: "project-1", estimateId: "estimate-1", status: "draft", deliveries: [] });
+
+    const service = new ProposalsService();
+    await service.create({ orgId: "org-1", estimateId: "estimate-1" });
+
+    expect(mockPrisma.proposal.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ companyName: "Demo Contractor Co." }) }),
+    );
+  });
+
+  it("stores the org's configured company name on a project-first create without one (beta item #11)", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({
+      id: "project-1",
+      name: "Demo Unit A — Condo Turnover",
+      orgId: "org-1",
+      jobType: "remodel",
+      simpleScope: "Condo turnover punch list.",
+      siteAddress: "1 Demo Way",
+      organization: { name: "404 TradeOS LLC" },
+      customer: { name: "Demo Unit A" },
+      siteVisits: [],
+    });
+    mockPrisma.brandProfile.findUnique.mockResolvedValue({ companyDisplayName: "Demo Contractor Co." });
+    mockPrisma.organization.findUnique.mockResolvedValue({ name: "404 TradeOS LLC", phone: null, email: null, address: null, logoUrl: null });
+    mockPrisma.proposal.create.mockResolvedValue({ id: "proposal-1", projectId: "project-1", estimateId: null, status: "draft", deliveries: [] });
+
+    const service = new ProposalsService();
+    await service.create({ orgId: "org-1", projectId: "project-1" });
+
+    expect(mockPrisma.proposal.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ companyName: "Demo Contractor Co." }) }),
+    );
   });
 
   it("rejects sending a proposal when the payment schedule does not total 100 percent", async () => {

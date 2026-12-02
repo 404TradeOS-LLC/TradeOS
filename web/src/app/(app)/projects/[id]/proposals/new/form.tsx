@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { Estimate, ProposalDraftPreview } from "@/lib/api";
+import { resolveInitialProposalEstimateId } from "@/lib/proposal-form-defaults";
 import { buildStatusCheckUrl, getIdempotencyKeyStorage, readProposalIdempotencyKey, resolveProposalIdempotencyKey } from "@/lib/proposal-status-check";
 
 export function NewProposalForm({
@@ -48,7 +49,12 @@ export function NewProposalForm({
   }, [state]);
   const eligibleEstimates = estimates.filter((estimate) => estimate.status !== "draft");
   const hasEstimates = eligibleEstimates.length > 0;
-  const [selectedEstimateId, setSelectedEstimateId] = useState(initialEstimateId ?? "");
+  // Beta item #11: with no explicit estimate in the URL, preselect the
+  // latest ready version instead of opening on "Use project intake only"
+  // — a ready estimate is the finalized price the proposal should be
+  // built on. An explicit URL estimate still wins (even a draft id, which
+  // the form treats as intake because it is not submittable).
+  const [selectedEstimateId, setSelectedEstimateId] = useState(() => resolveInitialProposalEstimateId(estimates, initialEstimateId));
   const selectedEstimate = eligibleEstimates.find((estimate) => estimate.id === selectedEstimateId);
   // The estimate the form effectively submits for: the selected estimate,
   // or intake when none is selected (a draft estimate id in the URL is
