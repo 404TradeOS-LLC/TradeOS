@@ -101,10 +101,10 @@ Knowledge Engine reference rows now render their reference unit cost with
 the tag, and the system prompt carries one additive sentence telling the
 model to repeat a number only as shown with its tag and never upgrade an
 `unverified` or `stale` claim. Since Slice 3 (2026-12-02, Truth Protocol
-gates) a draft is verified before it returns: invented or `conflicting`
+gates) a draft is verified before it returns, for the supported assertion forms only (amounts; measurements only when measurement claims are admitted; statuses from the closed lifecycle vocabulary only when status claims are admitted): invented or `conflicting`
 values refuse it, `unverified` / `stale` values asserted as certain
 downgrade it with the qualifier appended, and the verdict + per-claim
-ledger land on the generation record (see the design doc §5). The D1/D2 decisions the tags depend on
+ledger land on the generation record (see the design doc §5). Dates and named facts are NOT scanned in Slice 3 — an invented date or named fact does not necessarily refuse the draft; that is AIE-005's scope. The D1/D2 decisions the tags depend on
 were made by the founder 2026-12-02: 90 days for supplier-influenced
 materials, 12 months for labor rates, a dated claim with no `asOfDate`
 caps at `unverified`; `unverified` claims are shown labelled "unverified

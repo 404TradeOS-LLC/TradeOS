@@ -251,17 +251,18 @@ model as inline tags on the rows they describe — the tag is model input,
 not a new data flow: it repeats the state the kernel already derived from
 the same budget-admitted sections, and no new identifiers reach the model
 (the tag carries only the state and a one-phrase reason). Since Slice 3
-(2026-12-02, Truth Protocol gates, AIE-004) claims are enforced: the
-kernel verifies every draft against the attached claims before it
+(2026-12-02, Truth Protocol gates, AIE-004) claims are enforced for the supported assertion forms only: the
+kernel verifies every draft's amounts, measurements (only when measurement claims are admitted), and statuses (closed lifecycle vocabulary, only when status claims are admitted) against the attached claims before it
 returns — invented or `conflicting` values refuse the draft with a
 `truth_protocol_refusal` / `truth_protocol_conflict_refusal` warning,
 `unverified` / `stale` values asserted as certain downgrade it with the
 qualifier appended, and the verdict + per-claim ledger (claim ids,
 states, asserted values, evidence source ids, refusal code, `checkedAt`;
 no raw draft text) are recorded on the generation record's provenance.
+Dates and named facts are NOT scanned in Slice 3 — an invented date or named fact does not necessarily refuse the draft; that is AIE-005's scope.
 The `customer-estimate` destination refuses `unverified` and `stale`
 amounts outright (D2), so an unverified price can never reach a
-customer-facing estimate draft without review.
+customer-facing estimate draft without review — but that destination is not wired into any send path yet: the kernel calls the verifier only for `contractor-chat`, so the D2 refusal is enforced only where the `customer-estimate` destination is passed. Wiring the customer destination into the estimate/proposal send path is a disclosed follow-up (the kernel has no customer-draft call site today; `applyReviewedDraft` is human-reviewed).
 
 ## Intent-matched tool discovery (2026-11-25)
 

@@ -119,11 +119,11 @@ verified]`, or `[claim: <state> — <one-phrase reason>]`), and the system
 prompt tells the model to repeat a tagged number only as shown with its tag and
 never upgrade an `unverified` or `stale` claim. Since AIE-003 Slice 3
 (2026-12-02, Truth Protocol gates) the prompt is a backstop, not the
-enforcement: the kernel verifies every draft against the attached claims
+enforcement: the kernel verifies every draft's supported assertions (amounts; measurements only when measurement claims are admitted; statuses from the closed lifecycle vocabulary only when status claims are admitted) against the attached claims
 before it returns — invented or `conflicting` values refuse the draft,
 `unverified` / `stale` values asserted as certain downgrade it with the
 claim's qualifier appended — and records the verdict + per-claim ledger
-on the generation record. The workspace does not
+on the generation record. Dates and named facts are NOT scanned in Slice 3 — an invented date or named fact does not necessarily refuse the draft; that is AIE-005's scope. The workspace does not
 render claim states yet (AIE-029 evidence-aware UX); the field is present
 in `AthenaKernelResult` for later slices.
 
