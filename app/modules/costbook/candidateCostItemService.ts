@@ -306,7 +306,10 @@ export class CostbookCandidateService {
   async matchPreview(auth: AuthContext, id: string): Promise<CandidateMatchAnalysis> {
     const candidate = await this.getById(auth, id);
 
-    const searchResults = await this.costDatabase.search(candidate.itemName, auth.orgId);
+    // Org rows only: this is duplicate detection against the persisted
+    // Costbook — a reference row is shared corpus data, not an existing
+    // organization item, and reporting it as one is a false duplicate.
+    const searchResults = await this.costDatabase.search(candidate.itemName, auth.orgId, { includeReference: false });
 
     const existingItems: ExistingCostbookItem[] = await Promise.all(
       searchResults.map(async (item) => {

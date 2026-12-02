@@ -1,7 +1,7 @@
 import { prisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { pageCatalogRows, type CatalogPage, type CatalogQuery } from "../shared/catalog-query";
-import { mergeReferenceResults, searchReferenceCostItems } from "../costbook/knowledgeReferenceSearch";
+import { mergeReferenceResults, pageReferenceResults, searchAllReferenceCostItems, searchReferenceCostItems } from "../costbook/knowledgeReferenceSearch";
 import { laborCost, adjustedMaterialCost, equipmentCost, round2 } from "../estimate-engine/formulas";
 import {
   BulkImportCostItemRow,
@@ -63,7 +63,7 @@ export class CostDatabaseService {
     return toDTO(row);
   }
 
-  async search(query: string, orgId?: string): Promise<CostItemDTO[]> {
+  async search(query: string, orgId?: string, options?: { includeReference?: boolean }): Promise<CostItemDTO[]> {
     const rows = await prisma.costItem.findMany({
       where: {
         orgId,
@@ -81,8 +81,17 @@ export class CostDatabaseService {
     // search returns nothing even though the vendored Knowledge Engine
     // dataset holds matches. Org rows stay first; reference rows only fill
     // the remainder (and never duplicate an org row by name).
-    if (orgItems.length >= 50 || !query.trim()) return orgItems;
-    return mergeReferenceResults(orgItems, searchReferenceCostItems(query, 50 - orgItems.length), 50);
+    //
+    // Internal matching callers (AI estimate target resolution, candidate
+    // duplicate preview) need persisted org rows only — a `knowledge:` id
+    // has no DB row behind it, so resolving one as a target fails pricing
+    // or reports a false duplicate. They pass includeReference: false.
+    if (orgItems.length >= 50 || !query.trim() || options?.includeReference === false) return orgItems;
+    // Fetch the full page of reference candidates, not just the remaining
+    // slots: name-dedup can drop up to one candidate per org row, so
+    // fetching only the remainder can silently under-return when the
+    // top-ranked reference duplicates an org row's name.
+    return mergeReferenceResults(orgItems, searchReferenceCostItems(query, 50), 50);
   }
 
   async listPage(query: CatalogQuery, orgId: string): Promise<CatalogPage<CostItemDTO>> {
@@ -117,7 +126,10 @@ export class CostDatabaseService {
     // Show the Knowledge Engine reference matches as the page instead of
     // an empty catalog — but only for a bare text search: a subcategory,
     // component-type, or inactive-only filter must keep meaning "no org
-    // rows match", not "here is unrelated reference data".
+    // rows match", not "here is unrelated reference data". The page
+    // reports the full reference match count and a continuation cursor,
+    // in the requested catalog order — the first page is not the whole
+    // result set.
     if (
       query.q &&
       page.total === 0 &&
@@ -125,8 +137,8 @@ export class CostDatabaseService {
       !query.filters.subcategoryId &&
       !query.filters.componentType
     ) {
-      const reference = searchReferenceCostItems(query.q, query.limit);
-      if (reference.length > 0) return { items: reference, total: reference.length, nextCursor: null };
+      const reference = searchAllReferenceCostItems(query.q);
+      if (reference.length > 0) return pageReferenceResults(reference, query);
     }
     return page;
   }

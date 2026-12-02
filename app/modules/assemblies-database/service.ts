@@ -31,7 +31,7 @@ import {
 } from "./tradeosCatalogAdapter";
 import { assessRecipeUpgrade } from "./recipeUpgrade";
 import { suggestBulkMapping, type MappingReuseCandidate } from "./mappingReuse";
-import { mergeReferenceResults, searchReferenceAssemblies } from "../costbook/knowledgeReferenceSearch";
+import { mergeReferenceResults, pageReferenceResults, searchAllReferenceAssemblies, searchReferenceAssemblies } from "../costbook/knowledgeReferenceSearch";
 
 // Assemblies Database module: composes multiple cost items (and, recursively,
 // other assemblies) into a single sellable unit. Pricing is never duplicated;
@@ -50,7 +50,7 @@ export class AssembliesDatabaseService {
     return this.pageAssemblies(query, { orgId });
   }
 
-  async search(query: string, orgId: string): Promise<AssemblyDTO[]> {
+  async search(query: string, orgId: string, options?: { includeReference?: boolean }): Promise<AssemblyDTO[]> {
     const rows = await prisma.assembly.findMany({
       where: {
         orgId,
@@ -63,9 +63,14 @@ export class AssembliesDatabaseService {
     const orgAssemblies = rows.map(toDTO);
     // Beta item #5: same reference fallback as CostDatabaseService.search —
     // org assemblies first, Knowledge Engine reference assemblies fill the
-    // remainder on a fresh (or thin) org.
-    if (orgAssemblies.length >= 50 || !query.trim()) return orgAssemblies;
-    return mergeReferenceResults(orgAssemblies, searchReferenceAssemblies(query, 50 - orgAssemblies.length), 50);
+    // remainder on a fresh (or thin) org. Internal matching callers pass
+    // includeReference: false — they need persisted org rows only.
+    if (orgAssemblies.length >= 50 || !query.trim() || options?.includeReference === false) return orgAssemblies;
+    // Fetch the full page of reference candidates, not just the remaining
+    // slots: name-dedup can drop up to one candidate per org row, so
+    // fetching only the remainder can silently under-return when the
+    // top-ranked reference duplicates an org row's name.
+    return mergeReferenceResults(orgAssemblies, searchReferenceAssemblies(query, 50), 50);
   }
 
   /** Common starting-point assemblies an org has marked for quick reuse on estimates. */
@@ -426,18 +431,22 @@ export class AssembliesDatabaseService {
     })) as CatalogPage<AssemblyDTO>;
     // Beta item #5: same empty-page reference fallback as
     // CostDatabaseService.listPage. Skipped for the template-only listing
-    // (listTemplatesPage sets isTemplate on the base where) and for
-    // inactive-only views — reference assemblies are active, non-template
-    // rows.
+    // (listTemplatesPage sets isTemplate on the base where) and for a
+    // template-filtered search (query.filters.isTemplate — the regular
+    // list endpoint passes the Templates filter there, not in baseWhere),
+    // and for inactive-only views — reference assemblies are active,
+    // non-template rows. The page reports the full reference match count
+    // and a continuation cursor, in the requested catalog order.
     if (
       query.q &&
       page.total === 0 &&
       query.filters.active !== false &&
+      query.filters.isTemplate !== true &&
       (baseWhere as Record<string, unknown>).isActive !== false &&
       (baseWhere as Record<string, unknown>).isTemplate !== true
     ) {
-      const reference = searchReferenceAssemblies(query.q, query.limit);
-      if (reference.length > 0) return { items: reference, total: reference.length, nextCursor: null };
+      const reference = searchAllReferenceAssemblies(query.q);
+      if (reference.length > 0) return pageReferenceResults(reference, query);
     }
     return page;
   }

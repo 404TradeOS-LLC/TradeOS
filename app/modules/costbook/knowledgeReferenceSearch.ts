@@ -1,5 +1,14 @@
+import { ApiError } from "../../backend/middleware/errorHandler";
 import { searchKnowledge } from "../knowledge-runtime/repository";
 import type { KnowledgeSearchResult } from "../knowledge-runtime/types";
+import {
+  catalogFilterKey,
+  decodeCatalogCursor,
+  encodeCatalogCursor,
+  type CatalogOrder,
+  type CatalogPage,
+  type CatalogQuery,
+} from "../shared/catalog-query";
 import type { CostDataProvenanceStatus } from "./provenance";
 import type { CostItemDTO } from "../cost-database/types";
 import type { AssemblyDTO } from "../assemblies-database/types";
@@ -115,6 +124,79 @@ export function searchReferenceCostItems(query: string, limit: number): CostItem
 export function searchReferenceAssemblies(query: string, limit: number): AssemblyDTO[] {
   if (!query.trim()) return [];
   return searchKnowledge({ query, type: "assembly", limit }).map(toReferenceAssembly);
+}
+
+/**
+ * Every Knowledge Engine match for a query, in confidence order. The
+ * corpus is vendored and in-memory (1,795 items / 289 assemblies), so
+ * fetching the full match set and paging in memory is cheap — and it is
+ * the only way to report a true total and a continuation cursor instead
+ * of silently treating the first page as the entire result set.
+ */
+export function searchAllReferenceCostItems(query: string): CostItemDTO[] {
+  if (!query.trim()) return [];
+  return searchKnowledge({ query, type: "costItem", limit: Number.MAX_SAFE_INTEGER }).map(toReferenceCostItem);
+}
+
+/** Every Knowledge Engine assembly match for a query, in confidence order. */
+export function searchAllReferenceAssemblies(query: string): AssemblyDTO[] {
+  if (!query.trim()) return [];
+  return searchKnowledge({ query, type: "assembly", limit: Number.MAX_SAFE_INTEGER }).map(toReferenceAssembly);
+}
+
+type ReferenceRow = { id: string; name: string; code: string };
+
+/**
+ * Apply the catalog page's requested ordering to reference rows. Name and
+ * code sort on the row values; `createdAt`/`updatedAt` have no meaning for
+ * reference rows (no DB row, no timestamps), so they degrade to name
+ * order rather than to the confidence order the corpus search returns.
+ * `id` is the deterministic tie-breaker, matching the org catalog pages.
+ */
+export function sortReferenceRows<T extends ReferenceRow>(rows: T[], sort: string, order: CatalogOrder): T[] {
+  const direction = order === "desc" ? -1 : 1;
+  const key = (row: T): string => (sort === "code" ? row.code : row.name);
+  return [...rows].sort((a, b) => {
+    const byKey = key(a).localeCompare(key(b));
+    if (byKey !== 0) return direction * byKey;
+    // Same key (e.g. every reference code is "") falls through to name,
+    // then to id — so the order is total and a cursor can resume it.
+    if (sort === "code") {
+      const byName = a.name.localeCompare(b.name);
+      if (byName !== 0) return direction * byName;
+    }
+    return direction * a.id.localeCompare(b.id);
+  });
+}
+
+/**
+ * Page a full reference match set the way `pageCatalogRows` pages org
+ * rows: true total, only the requested slice, and an opaque continuation
+ * cursor (same versioned format, bound to the same query) while more
+ * references remain. The cursor resumes after the (name, id) pair it
+ * encodes; a cursor from another query, sort, or direction is a 400,
+ * mirroring the org catalog behavior.
+ */
+export function pageReferenceResults<T extends ReferenceRow>(rows: T[], query: CatalogQuery): CatalogPage<T> {
+  const sorted = sortReferenceRows(rows, query.sort, query.order);
+  let start = 0;
+  if (query.cursor) {
+    const cursor = decodeCatalogCursor(query.cursor);
+    if (cursor.s !== query.sort || cursor.o !== query.order || cursor.f !== catalogFilterKey(query)) {
+      throw new ApiError(400, "Pagination cursor does not match the requested catalog query");
+    }
+    const index = sorted.findIndex((row) => row.id === cursor.i && row.name === cursor.k);
+    if (index === -1) throw new ApiError(400, "Invalid pagination cursor");
+    start = index + 1;
+  }
+  const pageRows = sorted.slice(start, start + query.limit);
+  const hasMore = start + query.limit < sorted.length;
+  const last = pageRows[pageRows.length - 1];
+  return {
+    items: pageRows,
+    total: sorted.length,
+    nextCursor: hasMore && last ? encodeCatalogCursor(query, last.name, last.id) : null,
+  };
 }
 
 function normalizeName(name: string): string {
