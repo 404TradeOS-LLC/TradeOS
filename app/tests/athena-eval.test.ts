@@ -8,7 +8,7 @@ import {
   microAverageRetrieval,
   scoreRetrieval,
 } from "../modules/athena-eval/scorer";
-import { formatEvalReport, runAthenaEval } from "../modules/athena-eval/runner";
+import { evalReportPasses, formatEvalReport, runAthenaEval } from "../modules/athena-eval/runner";
 
 /**
  * AIE-031 evaluation baseline — deterministic, no live model calls.
@@ -143,5 +143,25 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     expect(report.estimates.accuracy).toBeGreaterThanOrEqual(BASELINE_ESTIMATE_ACCURACY_FLOOR);
     expect(report.aggregate).toBeGreaterThanOrEqual(BASELINE_AGGREGATE_FLOOR);
     expect(report.passed).toBe(true);
+  });
+});
+
+describe("AIE-031 eval report verdict (provenance)", () => {
+  // Regression test for the CodeRabbit finding on PR #1258: a snapshot
+  // refresh can flip a returned row to `documented` provenance without
+  // moving any metric, so the verdict must require provenance too — a
+  // "provenance BAD" case must never print next to "Result: PASS".
+  const floors = { f1: 1, accuracy: 0.875, aggregate: 0.9375 };
+
+  test("passes when every floor holds and every case's provenance holds", () => {
+    expect(evalReportPasses({ ...floors, provenanceOk: [true, true] })).toBe(true);
+  });
+
+  test("fails when one case's provenance fails even though every floor holds", () => {
+    expect(evalReportPasses({ ...floors, provenanceOk: [true, false] })).toBe(false);
+  });
+
+  test("fails when a metric floor fails even though provenance holds", () => {
+    expect(evalReportPasses({ ...floors, f1: 0.9, provenanceOk: [true, true] })).toBe(false);
   });
 });

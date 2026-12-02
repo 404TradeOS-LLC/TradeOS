@@ -165,13 +165,17 @@ function runRetrievalCase(c: EvalRetrievalCase): {
       referenceTruePositives += 1;
     }
   }
+  const ok = provenanceOk(c, rows);
   return {
     result: {
       ...score,
+      // A case whose rows fail the provenance contract fails outright:
+      // its printed verdict must not read PASS with "provenance BAD".
+      passed: score.passed && ok,
       id: c.id,
       query: c.query,
       corpus: c.corpus,
-      provenanceOk: provenanceOk(c, rows),
+      provenanceOk: ok,
       retrievedCount: rows.length,
     },
     verifiedTruePositives,
@@ -249,6 +253,26 @@ function runEstimateCase(c: EvalEstimateCase): EvalEstimateCaseResult {
   };
 }
 
+/**
+ * Overall report verdict: every metric floor must hold AND every retrieval
+ * case's provenance contract must hold. A provenance failure fails the
+ * verdict even when the floors hold — "provenance BAD" with "Result: PASS"
+ * is a false pass (CodeRabbit review on PR #1258).
+ */
+export function evalReportPasses(args: {
+  f1: number;
+  accuracy: number;
+  aggregate: number;
+  provenanceOk: boolean[];
+}): boolean {
+  return (
+    args.f1 >= EVAL_RETRIEVAL_F1_FLOOR &&
+    args.accuracy >= EVAL_ESTIMATE_ACCURACY_FLOOR &&
+    args.aggregate >= EVAL_AGGREGATE_FLOOR &&
+    args.provenanceOk.every(Boolean)
+  );
+}
+
 export function runAthenaEval(): EvalReport {
   const retrievalCases: EvalRetrievalCaseResult[] = [];
   let verifiedTruePositives = 0;
@@ -268,10 +292,12 @@ export function runAthenaEval(): EvalReport {
   const accuracy = estimateCases.length === 0 ? 1 : passedCount / estimateCases.length;
 
   const aggregate = aggregateScore(micro.f1, accuracy);
-  const passed =
-    micro.f1 >= EVAL_RETRIEVAL_F1_FLOOR &&
-    accuracy >= EVAL_ESTIMATE_ACCURACY_FLOOR &&
-    aggregate >= EVAL_AGGREGATE_FLOOR;
+  const passed = evalReportPasses({
+    f1: micro.f1,
+    accuracy,
+    aggregate,
+    provenanceOk: retrievalCases.map((c) => c.provenanceOk),
+  });
   return {
     retrieval: { cases: retrievalCases, micro, unjudgedRetrieved, verifiedTruePositives, referenceTruePositives },
     estimates: { cases: estimateCases, passedCount, total: estimateCases.length, accuracy },
