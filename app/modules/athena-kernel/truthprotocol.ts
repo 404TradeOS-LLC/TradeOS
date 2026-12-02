@@ -44,7 +44,9 @@
 // in Slice 3 and the gap is stated, not hidden):
 //   - Amounts: `$` money tokens. A token binds to the nearest admitted
 //     subject name on its line (nearest preceding, else nearest following);
-//     it matches only a claim with that subject + the same cents. A token
+//     it matches only a claim with that subject + the same cents + the
+//     same unit when the draft asserts one (equivalent units match
+//     through the shared synonyms, §5.2). A token
 //     with no admitted subject on its line is invented — except a total
 //     figure (`total`, `subtotal`, `tax`, `balance due`, `amount due`,
 //     `grand total` on the line), which in contractor chat is repeatable
@@ -290,6 +292,10 @@ const STATUS_PHRASES = [
   "declined",
   "accepted",
   "paid",
+  // `unpaid` is a canonical invoice lifecycle status, not just the
+  // negation of `paid`: without it in the vocabulary, a draft asserting
+  // the contradictory status is unscanned and passes silently.
+  "unpaid",
   "overdue",
   "resolved",
   "blocked",
@@ -306,14 +312,56 @@ interface AmountSubject {
   claims: AthenaClaim[];
 }
 
-/** "Name — $X.XX per UNIT": the canonical amount-claim value form. */
-function parseAmountClaimValue(value: string): { subjectName: string; cents: number } | null {
+/** "Name — $X.XX per UNIT": the canonical amount-claim value form. The
+ * unit is normalized through the shared synonyms (§5.2: the unit must
+ * match when the claim carries one; `LF` and `ft` are the same unit).
+ * "" when the claim carries no unit (e.g. a derived total). */
+function parseAmountClaimValue(value: string): { subjectName: string; cents: number; unit: string } | null {
   const parts = value.split(" — ");
   if (parts.length < 2) return null;
   const subjectName = parts[0].trim();
   const money = parts[1].match(/\$\s?[\d,]+(?:\.\d{1,2})?/);
   if (!subjectName || !money) return null;
-  return { subjectName, cents: parseMoneyCents(money[0]) };
+  const afterMoney = parts[1].slice((money.index ?? 0) + money[0].length);
+  return {
+    subjectName,
+    cents: parseMoneyCents(money[0]),
+    unit: parseUnitAfterMoney(afterMoney),
+  };
+}
+
+/**
+ * Canonical units after the shared normalization — the values a
+ * two-word asserted unit may normalize to (`sq ft` is the one canonical
+ * two-word unit; `linear foot` normalizes to `ft`). A second word that
+ * does not form one of these belongs to the sentence, not the unit
+ * (`per ft and PVC Pipe ...` asserts `ft`, not `ft and`).
+ */
+const CANONICAL_UNITS = new Set([
+  "ft", "in", "yd", "ea", "m", "cm", "mm", "sq ft", "lb", "gal", "hr", "day",
+]);
+
+/**
+ * The unit asserted immediately after a money token (`$8.25 per ft`,
+ * `$8.25/ft`), normalized through the shared synonyms; "" when no unit
+ * is asserted. A bare price repeat asserts no unit, so it is not refused
+ * for lacking one — only an asserted unit that disagrees with the
+ * claim's unit is invented. An asserted word outside the shared
+ * vocabulary is returned as-is, so it still disagrees with a claim unit
+ * rather than being silently dropped.
+ */
+function parseUnitAfterMoney(text: string): string {
+  const match = text.match(/^\s*(?:per\s+|\/)\s*([a-z]+)(?:\s+([a-z]+))?/i);
+  if (!match) return "";
+  if (match[2]) {
+    const twoWord = normalizeUnit(`${match[1]} ${match[2]}`);
+    if (CANONICAL_UNITS.has(twoWord)) return twoWord;
+  }
+  return normalizeUnit(match[1]);
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function measurementUnit(unit: string): string {
@@ -451,7 +499,9 @@ export function verifyDraftClaims(
   // never validate an assertion (§4: it is the instruction to say what is
   // missing, not a claim at all).
   const amountSubjects = new Map<string, AmountSubject>();
-  const amountClaimsBySubjectAndCents = new Map<string, AthenaClaim>();
+  // Subject + cents index; each entry keeps the claim's unit so the
+  // lookup can compare it against the unit the draft asserts (§5.2).
+  const amountClaimsBySubjectAndCents = new Map<string, Array<{ claim: AthenaClaim; unit: string }>>();
   for (const claim of claims) {
     if (claim.kind !== "amount") continue;
     if (claim.state === "unknown") continue;
@@ -461,7 +511,10 @@ export function verifyDraftClaims(
     const subject = amountSubjects.get(key) ?? { name: parsed.subjectName, claims: [] };
     subject.claims.push(claim);
     amountSubjects.set(key, subject);
-    amountClaimsBySubjectAndCents.set(`${key}|${parsed.cents}`, claim);
+    const centsKey = `${key}|${parsed.cents}`;
+    const entries = amountClaimsBySubjectAndCents.get(centsKey) ?? [];
+    entries.push({ claim, unit: parsed.unit });
+    amountClaimsBySubjectAndCents.set(centsKey, entries);
   }
 
   const measurementClaims = claims.filter((claim) => claim.kind === "measurement" && claim.state !== "unknown");
@@ -481,11 +534,19 @@ export function verifyDraftClaims(
     // and a value on the same line do not establish the field by
     // themselves — the binding is positional, and a token whose subject
     // has no claim at those cents is invented, not re-bound to another
-    // subject's claim.
+    // subject's claim. Every occurrence of a subject name is tracked, so
+    // a price after a repeated subject binds to that later occurrence.
+    // A token matches only a claim with that subject + the same cents +
+    // the same unit when the draft asserts one (§5.2).
     const presentSubjects: Array<{ name: string; key: string; index: number }> = [];
     for (const [key, subject] of amountSubjects) {
-      const index = line.indexOf(key);
-      if (index >= 0) presentSubjects.push({ name: subject.name, key, index });
+      let fromIndex = 0;
+      for (;;) {
+        const index = line.indexOf(key, fromIndex);
+        if (index < 0) break;
+        presentSubjects.push({ name: subject.name, key, index });
+        fromIndex = index + key.length;
+      }
     }
     MONEY_PATTERN.lastIndex = 0;
     for (const moneyMatch of line.matchAll(MONEY_PATTERN)) {
@@ -507,7 +568,11 @@ export function verifyDraftClaims(
         }
         continue;
       }
-      const claim = amountClaimsBySubjectAndCents.get(`${bound.key}|${cents}`);
+      const candidates = amountClaimsBySubjectAndCents.get(`${bound.key}|${cents}`) ?? [];
+      const assertedUnit = parseUnitAfterMoney(line.slice(tokenIndex + token.length));
+      const claim = candidates.find(
+        (entry) => entry.unit === "" || assertedUnit === "" || entry.unit === assertedUnit
+      )?.claim;
       if (!claim) {
         invented.push({ kind: "amount", subject: bound.name, value: token });
         continue;
@@ -523,9 +588,19 @@ export function verifyDraftClaims(
     // Measurements: scanned only when measurement claims exist. A token
     // that matches an admitted measurement claim (normalized value
     // equality) is grounded; any other measurement token is invented.
+    // Dimensions inside an admitted catalog subject name on the line
+    // (e.g. `2 inch` in `2 Inch PVC Pipe`) are grounded by the amount
+    // claim — they are not standalone measurement assertions.
     if (measurementClaims.length > 0) {
+      const subjectSpans = presentSubjects.map((subject) => ({
+        start: subject.index,
+        end: subject.index + subject.key.length,
+      }));
       MEASUREMENT_PATTERN.lastIndex = 0;
       for (const match of line.matchAll(MEASUREMENT_PATTERN)) {
+        const matchStart = match.index ?? 0;
+        const matchEnd = matchStart + match[0].length;
+        if (subjectSpans.some((span) => matchStart < span.end && matchEnd > span.start)) continue;
         const canonical = canonicalMeasurement(match[1], match[2], match[3]);
         const claim = measurementClaims.find(
           (candidate) => normalizeText(candidate.value) === canonical
@@ -545,23 +620,35 @@ export function verifyDraftClaims(
 
     // Statuses: scanned only when status claims exist. A canonical status
     // phrase on a line naming a status subject must match an admitted
-    // status claim value, or it is invented.
+    // status claim value, or it is invented. Phrases match as complete
+    // tokens only, longest first, and a recognized longer phrase is
+    // never rescanned as a shorter one — so `completed` is not refused
+    // as `complete`, and `unpaid` never validates as `paid`.
     if (statusClaims.length > 0 && STATUS_SUBJECT_PATTERN.test(line)) {
-      for (const phrase of STATUS_PHRASES) {
-        if (!line.includes(phrase)) continue;
-        const claim = statusClaims.find(
-          (candidate) => normalizeText(candidate.value) === phrase
-        );
-        if (!claim) {
-          invented.push({ kind: "status", value: phrase });
-          continue;
+      const consumedSpans: Array<{ start: number; end: number }> = [];
+      const phrasesByLength = [...STATUS_PHRASES].sort((a, b) => b.length - a.length);
+      for (const phrase of phrasesByLength) {
+        const pattern = new RegExp(`\\b${escapeRegExp(phrase)}\\b`, "g");
+        for (const statusMatch of line.matchAll(pattern)) {
+          const start = statusMatch.index ?? 0;
+          const end = start + statusMatch[0].length;
+          if (consumedSpans.some((span) => start < span.end && end > span.start)) continue;
+          consumedSpans.push({ start, end });
+          const claim = statusClaims.find(
+            (candidate) => normalizeText(candidate.value) === phrase
+          );
+          if (!claim) {
+            invented.push({ kind: "status", value: phrase });
+            continue;
+          }
+          matched.push({
+            kind: "status",
+            claim,
+            effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+            line,
+          });
+          break;
         }
-        matched.push({
-          kind: "status",
-          claim,
-          effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
-          line,
-        });
       }
     }
   }
