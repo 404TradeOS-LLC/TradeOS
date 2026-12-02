@@ -133,7 +133,10 @@ const UNIT_SYNONYMS: Record<string, string> = {
   days: "day",
 };
 
-function normalizeUnit(unit: string | undefined): string {
+/** Normalizes a unit word to its canonical form (see UNIT_SYNONYMS).
+ *  Exported for the Truth Protocol gate (truthprotocol.ts), which matches
+ *  draft measurements against claim values in canonical form. */
+export function normalizeUnit(unit: string | undefined): string {
   if (!unit) return "";
   const key = unit.trim().toLowerCase().replace(/\s+/g, " ");
   return UNIT_SYNONYMS[key] ?? key;
@@ -600,7 +603,10 @@ export function buildClaims(input: BuildClaimsInput): AthenaClaim[] {
 
 // --- User-supplied facts -------------------------------------------------
 
-const MEASUREMENT_UNITS = [
+/** Unit words the user-supplied measurement extractor recognizes. Exported
+ *  for the Truth Protocol gate (truthprotocol.ts), which scans drafts for
+ *  the same measurement forms — one source of truth for the vocabulary. */
+export const MEASUREMENT_UNITS = [
   "feet",
   "foot",
   "inches",

@@ -100,8 +100,20 @@ section withheld by the renderer budget yields no claims and no tags.
 Knowledge Engine reference rows now render their reference unit cost with
 the tag, and the system prompt carries one additive sentence telling the
 model to repeat a number only as shown with its tag and never upgrade an
-`unverified` or `stale` claim. No draft is refused or downgraded yet
-(Slice 3, Truth Protocol gates). The D1/D2 decisions the tags depend on
+`unverified` or `stale` claim. Since Slice 3 (2026-12-02, AIE-004 Truth
+Protocol gates) the kernel verifies the draft against the claim set after
+`generateDraft` returns (`verifyDraftClaims` in
+`app/modules/athena-kernel/truthprotocol.ts`, deterministic exact-match, no
+model judge): a draft asserting a value with no matching claim is refused
+(`truth_protocol_refusal`); a draft asserting a `conflicting` value is
+refused with both values presented and no winner selected
+(`truth_protocol_conflict_refusal`); a draft asserting an `unverified` or
+`stale` value as certain is downgraded with the qualifier appended and a
+warning (`truth_protocol_unverified_claim` / `truth_protocol_stale_claim`);
+a draft asserting only `verified` values passes untouched. Matching binds
+subject + field + value in the same sentence or line, and a derived claim
+is re-derived at response time from its `inputClaimIds`' re-checked states.
+The D1/D2 decisions the tags depend on
 were made by the founder 2026-12-02: 90 days for supplier-influenced
 materials, 12 months for labor rates, a dated claim with no `asOfDate`
 caps at `unverified`; `unverified` claims are shown labelled "unverified

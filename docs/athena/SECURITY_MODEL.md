@@ -250,9 +250,14 @@ claims. Since Slice 2 (2026-12-02) claim states are also rendered to the
 model as inline tags on the rows they describe — the tag is model input,
 not a new data flow: it repeats the state the kernel already derived from
 the same budget-admitted sections, and no new identifiers reach the model
-(the tag carries only the state and a one-phrase reason). Claims are still
-not enforced: no draft is refused or downgraded until Slice 3 (Truth
-Protocol gates).
+(the tag carries only the state and a one-phrase reason). Since Slice 3
+(2026-12-02, AIE-004) the claims are enforced by the Truth Protocol gate
+(`verifyDraftClaims`, deterministic exact-match, no model judge): invented
+and `conflicting` assertions are refused, `unverified`/`stale` assertions
+are downgraded with a qualifier and a warning, and the generation ledger
+records the verdict plus claim ids and evidence source ids only — never
+raw prompts, raw drafts, or secrets. The gate adds no new query path and
+no new external call; it runs inside the kernel's existing request scope.
 
 ## Intent-matched tool discovery (2026-11-25)
 

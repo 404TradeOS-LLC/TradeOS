@@ -34,6 +34,7 @@ import { assertTransition, getMaxRoundTrips, isTerminalState, nextRoundTripCount
 import { classifyAthenaCapability, evaluateAthenaPolicy } from "./policy";
 import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, resolveAthenaProvider, selectBudgetAdmittedSections } from "./provider";
 import { buildClaims, extractUserSuppliedFacts } from "./claims";
+import { verifyDraftClaims } from "./truthprotocol";
 import { getDailySpendStatus, parseDailySpendCapUsd } from "./spendCap";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
 import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
@@ -905,7 +906,24 @@ export class AthenaKernelService {
       const cost: AthenaTelemetryCost | undefined = input.flags.costTrackingEnabled
         ? { provider: result.provider, model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens, estimatedUsd: result.estimatedUsd }
         : undefined;
-      await input.emitSpan("model", "ok", Date.now() - modelStart, { provider: result.provider, model: result.model }, cost);
+      // AIE-004 Truth Protocol — Gate 2 output verification (design §5.2):
+      // the deterministic gate runs after `generateDraft` returns and
+      // before the draft reaches the contractor. A refused draft is
+      // replaced by the "say what is missing" response; a downgraded draft
+      // keeps its text with the qualifier appended and a warning. The
+      // ledger records the verdict + claim ids only — no raw draft text —
+      // on both the model span and the generation record's provenance
+      // (§5.3). The provider call already happened, so the generation is
+      // still persisted as succeeded with the verdict attached.
+      const gate = verifyDraftClaims(result.text, input.claims);
+      const gateLedger = {
+        truthProtocolVerdict: gate.verdict,
+        ...(gate.refusalCode ? { truthProtocolRefusalCode: gate.refusalCode } : {}),
+        truthProtocolClaimIds: gate.claimIds,
+        truthProtocolAssertedClaimIds: gate.assertedClaimIds,
+        truthProtocolEvidenceSourceIds: gate.evidenceSourceIds,
+      };
+      await input.emitSpan("model", "ok", Date.now() - modelStart, { provider: result.provider, model: result.model, ...gateLedger }, cost);
       await persistGenerationWithinDeadline(
         () => input.persistGeneration({
           provider: result.provider,
@@ -916,7 +934,7 @@ export class AthenaKernelService {
           outputTokens: result.outputTokens,
           estimatedUsd: result.estimatedUsd,
           latencyMs: Date.now() - modelStart,
-          provenance: { source: "athena_kernel", executionState: "succeeded" },
+          provenance: { source: "athena_kernel", executionState: "succeeded", truthProtocol: gateLedger },
           retentionExpiresAt: new Date(Date.now() + input.generationRetentionDays * 24 * 60 * 60 * 1000),
           completedAt: new Date(),
         }),
@@ -926,6 +944,12 @@ export class AthenaKernelService {
         input.getCancellationReason
       );
       if (input.signal.aborted) throw new AthenaAbortedError(input.getCancellationReason() ?? "shutdown");
+      if (gate.verdict === "refused") {
+        return { summary: "Athena could not verify a value in the draft response.", message: gate.text, warnings: gate.warnings };
+      }
+      if (gate.verdict === "downgraded") {
+        return { summary: "Athena prepared a draft response.", message: gate.text, warnings: gate.warnings };
+      }
       return { summary: "Athena prepared a draft response.", message: result.text, warnings: [] };
     } catch (error) {
       const errorCode = error instanceof AthenaAbortedError ? `athena_${error.reason}` : error instanceof AthenaKernelError ? error.code : "unknown";

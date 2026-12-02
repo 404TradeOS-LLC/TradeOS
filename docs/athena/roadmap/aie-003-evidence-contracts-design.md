@@ -591,6 +591,8 @@ provider, or spend behavior.
 
 ### Slice 3 — AIE-004: Truth Protocol gates
 
+> Implemented 2026-12-02 on branch `feat/aie-004-truth-protocol-gates` (PR number recorded in `docs/CURRENT_STATE.md` and `docs/athena/roadmap/aiq-intelligence.md` once opened): `verifyDraftClaims` in `app/modules/athena-kernel/truthprotocol.ts`, wired into the kernel after `generateDraft`; `app/tests/athena-truth-protocol.test.ts` (10 tests: the seven scenarios below plus qualifier-labelled pass-through, status pass-through, ledger-ids-only) and 3 kernel wiring tests in `app/tests/athena-kernel.service.test.ts`. No product decision was needed: no §9 scenario required one, so no policy was invented — the fail-closed variants in §5.2 were implemented verbatim.
+
 1. Failing tests first, in `app/tests/athena-truth-protocol.test.ts`
    (new): a draft asserting a price with no matching claim is refused
    (`truth_protocol_refusal`); a draft asserting an `unverified` value as

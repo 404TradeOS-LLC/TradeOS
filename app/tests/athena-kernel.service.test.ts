@@ -823,6 +823,133 @@ describe("AthenaKernelService", () => {
     });
   });
 
+  // AIE-004 Truth Protocol — Gate 2 (AIE-003 Slice 3): the kernel verifies
+  // the draft against the claim set after `generateDraft` returns. The
+  // claim set here comes from the real assembler + `buildClaims` path, so
+  // these tests prove the wiring, not just the pure gate.
+  describe("Truth Protocol Gate 2", () => {
+    const gateEnv = { ...baseEnv, ATHENA_ROUTER_PLANNER_ENABLED: "true", ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv;
+
+    function costbookRegistry(): ReturnType<typeof createAthenaContextRegistry> {
+      const contextRegistry = createAthenaContextRegistry();
+      contextRegistry.register(
+        createTestContextProvider({
+          id: "tradeos.athena.context.costbook",
+          name: "Costbook Context",
+          section: "costbook",
+          itemCount: 1,
+          data: {
+            materials: [
+              {
+                materialId: "material-copper-pipe",
+                name: "Copper Pipe",
+                unitOfMeasure: "ft",
+                unitCost: 8.25,
+                provenanceStatus: "documented",
+                lastPriceUpdate: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+              },
+            ],
+          },
+        })
+      );
+      return contextRegistry;
+    }
+
+    function knowledgeRegistry(): ReturnType<typeof createAthenaContextRegistry> {
+      const contextRegistry = createAthenaContextRegistry();
+      contextRegistry.register(
+        createTestContextProvider({
+          id: "tradeos.athena.context.knowledge-engine",
+          name: "Knowledge Engine Context",
+          section: "knowledgeEngine",
+          itemCount: 1,
+          data: {
+            results: [
+              {
+                id: "b8feee9c-947e-44ba-821c-a4b796b6d49c",
+                type: "costItem",
+                name: "3-5/8 Inch 20 Gauge Steel Stud Install",
+                unitOfMeasure: "LF",
+                metadata: { source: "knowledge-engine", totalUnitCost: 1.98, provenanceStatus: "unverified-legacy" },
+                provenanceStatus: "unverified-legacy",
+              },
+            ],
+          },
+        })
+      );
+      return contextRegistry;
+    }
+
+    it("refuses a draft asserting an invented price and records the refusal in the ledger", async () => {
+      const generateDraft = jest.fn(async () => ({ text: "Copper Pipe costs $9.99 per ft.", provider: "fixture", model: "test" }));
+      const result = await new AthenaKernelService().handleRequest({
+        request: { message: "How much does copper pipe cost per foot?", requestSource: "http" },
+        actor: actor(),
+        requestId: "req-truth-refusal",
+        env: gateEnv,
+        contextRegistry: costbookRegistry(),
+        provider: { generateDraft },
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.state).toBe("succeeded");
+      expect(result.message).toMatch(/^I can't verify/);
+      expect(result.message).toContain("$9.99");
+      expect(result.summary).toBe("Athena could not verify a value in the draft response.");
+      expect(result.warnings.some((warning) => warning.code === "truth_protocol_refusal")).toBe(true);
+      // The claim set is attached: the verified copper claim was checked.
+      expect(result.claims).toHaveLength(1);
+      expect(result.claims?.[0].state).toBe("verified");
+      // Ledger: the generation record's provenance carries the verdict +
+      // claim ids (no raw draft text), and the model span does too.
+      const provenance = generationRows[0]?.provenanceJson as Record<string, unknown> | undefined;
+      const truthProtocol = provenance?.truthProtocol as Record<string, unknown> | undefined;
+      expect(truthProtocol?.truthProtocolVerdict).toBe("refused");
+      expect(truthProtocol?.truthProtocolClaimIds).toEqual([result.claims?.[0].id]);
+      expect(JSON.stringify(provenance)).not.toContain("9.99");
+      const modelSpan = telemetryRows.find((row) => row.spanType === "model");
+      expect((modelSpan?.metadataJson as Record<string, unknown> | undefined)?.truthProtocolVerdict).toBe("refused");
+    });
+
+    it("passes a draft asserting the admitted verified price untouched", async () => {
+      const generateDraft = jest.fn(async () => ({ text: "Copper Pipe costs $8.25 per ft.", provider: "fixture", model: "test" }));
+      const result = await new AthenaKernelService().handleRequest({
+        request: { message: "How much does copper pipe cost per foot?", requestSource: "http" },
+        actor: actor(),
+        requestId: "req-truth-pass",
+        env: gateEnv,
+        contextRegistry: costbookRegistry(),
+        provider: { generateDraft },
+      });
+
+      expect(result.message).toBe("Copper Pipe costs $8.25 per ft.");
+      expect(result.warnings).toEqual([]);
+      const provenance = generationRows[0]?.provenanceJson as Record<string, unknown> | undefined;
+      expect((provenance?.truthProtocol as Record<string, unknown> | undefined)?.truthProtocolVerdict).toBe("passed");
+    });
+
+    it("downgrades a draft asserting an unverified reference price as certain", async () => {
+      const generateDraft = jest.fn(async () => ({
+        text: "3-5/8 Inch 20 Gauge Steel Stud Install costs $1.98 per LF.",
+        provider: "fixture",
+        model: "test",
+      }));
+      const result = await new AthenaKernelService().handleRequest({
+        request: { message: "How much does a steel stud cost per linear foot?", requestSource: "http" },
+        actor: actor(),
+        requestId: "req-truth-downgrade",
+        env: gateEnv,
+        contextRegistry: knowledgeRegistry(),
+        provider: { generateDraft },
+      });
+
+      expect(result.message?.startsWith("3-5/8 Inch 20 Gauge Steel Stud Install costs $1.98 per LF.")).toBe(true);
+      expect(result.message).toContain("unverified — reference data, confirm before quoting");
+      expect(result.warnings.some((warning) => warning.code === "truth_protocol_unverified_claim")).toBe(true);
+      expect(result.claims?.[0].state).toBe("unverified");
+    });
+  });
+
   describe("A6 action engine orchestration (ATHENA_ACTION_ENGINE_ENABLED=true)", () => {
     const routerOnlyEnv = { ...baseEnv, ATHENA_ROUTER_PLANNER_ENABLED: "true" } as NodeJS.ProcessEnv;
     const actionEnv = { ...baseEnv, ATHENA_ROUTER_PLANNER_ENABLED: "true", ATHENA_ACTION_ENGINE_ENABLED: "true" } as NodeJS.ProcessEnv;

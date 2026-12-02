@@ -117,7 +117,14 @@ budget-admitted sections. Since AIE-003 Slice 2 (2026-12-02) the model
 input tags each rendered priced row that has a claim with its claim state (`[claim:
 verified]`, or `[claim: <state> — <one-phrase reason>]`), and the system
 prompt tells the model to repeat a tagged number only as shown with its tag and
-never upgrade an `unverified` or `stale` claim. The workspace does not
+never upgrade an `unverified` or `stale` claim. Since AIE-004 Slice 3
+(2026-12-02) the kernel enforces the claims with the Truth Protocol gate
+(`verifyDraftClaims` in `app/modules/athena-kernel/truthprotocol.ts`,
+deterministic exact-match, no model judge): a draft asserting a value with
+no matching claim, or a `conflicting` value, is refused with a "say what is
+missing" response; a draft asserting an `unverified` or `stale` value as
+certain is downgraded with the qualifier appended and a warning. The
+workspace does not
 render claim states yet (AIE-029 evidence-aware UX); the field is present
 in `AthenaKernelResult` for later slices.
 
