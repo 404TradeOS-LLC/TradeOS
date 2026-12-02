@@ -269,6 +269,10 @@ for the protected apply dependency, evidence capture and ordered rollout.
 - `/projects/[id]/proposals/[proposalId]/preview`
 - `/portal/proposals/[proposalId]`
 
+### New-proposal form defaults (beta fix-list item #11)
+
+`/projects/[id]/proposals/new` preselects the latest ready estimate version (highest version with status `ready`) when the URL names no estimate, instead of opening on "Use project intake only"; an explicit `?estimateId=` still wins, and with no ready estimate the form keeps its intake default. The company field defaults to the org's configured company — the same name the PDFs print (`resolveOrganizationCompanyName`, sharing the `getDocumentBrand` precedence: Brand Studio display name, legacy organization-settings company name, organization record name) — and both estimate-backed and project-first creates store that default when no company name is supplied, so the stored name agrees with the PDF. An explicitly entered company name still wins everywhere.
+
 ## Branded document generation
 
 Proposal PDF generation resolves branding from the authenticated organization
@@ -282,6 +286,7 @@ absent.
 ## Tests
 
 - `app/tests/proposals.service.test.ts`
+- `web/src/lib/proposal-form-defaults.test.ts` — beta item #11: latest-ready estimate preselection (highest ready version, URL estimate wins, intake fallback) and form wiring
 - `app/tests/proposals.selections-allowances.test.ts` — DES-10-F8: selection/allowance create/update/delete, org scoping, accepted-proposal immutability, display-only allowances total, duplication carry-over, parent row lock inside one transaction per child mutation
 - `app/tests/proposal-selections-allowances.migration.test.ts` — DES-10-F8: both tables, forced RLS, org-scoped policies, portal customer scope through the owning proposal, status/amount checks, cascade
 - `app/tests/rls.integration.ts` ("proposal selections and allowances RLS") — DES-10-F8: live tenant isolation, portal customer isolation within one org, viewer/portal write denial at the database boundary

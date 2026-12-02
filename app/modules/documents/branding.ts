@@ -15,25 +15,58 @@ const DEFAULT_BRAND = {
 } as const;
 
 /**
- * Resolve document branding from the authenticated organization context.
- *
- * Company-name precedence (first non-empty wins):
+ * Resolve only the organization company name, with the same precedence
+ * `getDocumentBrand` uses for the PDF header (first non-empty wins):
  *   1. an explicitly configured Brand Studio display name
  *      (`BrandProfile.companyDisplayName` — the raw row, not the profile DTO,
  *      whose display name is backfilled with the organization record name);
  *   2. a legacy stored organization-settings company name;
- *   3. a caller-supplied company name — the document's own configured name
- *      (the proposal row's `companyName`, or an invoice's linked proposal);
+ *   3. a caller-supplied company name — the document's own configured name;
  *   4. the organization record name;
  *   5. "Your Company Name".
  *
- * The document name (3) outranks the bare organization record name (4):
- * the record name is the account name, not the contractor's configured
- * trading name, and the Brand Studio backfill used to promote it into (1),
- * silently discarding the name the user set on the document. Persisted
- * organization brand data (1–2) still wins over the document name, so an
- * org rebrand propagates to older documents whose stored name was only a
- * form default.
+ * The pure row-level form keeps the precedence in exactly one place:
+ * `getDocumentBrand` calls it on the rows it already fetched, and the
+ * proposal form default calls the async form. The two must never drift
+ * apart (beta item #11): the form defaulted to the bare record name
+ * ("404 TradeOS LLC") while the org trades under its configured name.
+ * This resolver deliberately reads only the three name tables — no Brand
+ * Studio profile/preview (logos, colors, typography) — because the
+ * proposal create/preview path needs just the name.
+ */
+export function resolveCompanyNameFromRows(
+  brandProfile: { companyDisplayName: string | null } | null | undefined,
+  legacySettings: { settingsJson: unknown } | null | undefined,
+  organization: { name: string | null } | null | undefined,
+  fallbackCompanyName?: string,
+): string {
+  const legacy = asStringRecord(legacySettings?.settingsJson);
+  return (
+    firstNonEmpty(brandProfile?.companyDisplayName, legacy.companyName, fallbackCompanyName, organization?.name) ||
+    "Your Company Name"
+  );
+}
+
+export async function resolveOrganizationCompanyName(orgId: string, fallbackCompanyName?: string): Promise<string> {
+  const [brandProfile, legacySettings, organization] = await Promise.all([
+    prisma.brandProfile.findUnique({ where: { organizationId: orgId }, select: { companyDisplayName: true } }),
+    prisma.organizationSettings.findUnique({ where: { orgId }, select: { settingsJson: true } }),
+    prisma.organization.findUnique({ where: { id: orgId }, select: { name: true } }),
+  ]);
+  return resolveCompanyNameFromRows(brandProfile, legacySettings, organization, fallbackCompanyName);
+}
+
+/**
+ * Resolve document branding from the authenticated organization context.
+ *
+ * The company name follows `resolveCompanyNameFromRows` (see above). The
+ * document name outranks the bare organization record name: the record
+ * name is the account name, not the contractor's configured trading name,
+ * and the Brand Studio backfill used to promote it into the display-name
+ * slot, silently discarding the name the user set on the document.
+ * Persisted organization brand data still wins over the document name, so
+ * an org rebrand propagates to older documents whose stored name was only
+ * a form default.
  */
 export async function getDocumentBrand(orgId?: string, fallbackCompanyName?: string): Promise<DocumentFrameBrand> {
   if (!orgId) return fromFallback(fallbackCompanyName);
@@ -50,7 +83,7 @@ export async function getDocumentBrand(orgId?: string, fallbackCompanyName?: str
   const legacy = asStringRecord(legacySettings?.settingsJson);
 
   return {
-    companyName: firstNonEmpty(brandProfile?.companyDisplayName, legacy.companyName, fallbackCompanyName, organization?.name) || "Your Company Name",
+    companyName: resolveCompanyNameFromRows(brandProfile, legacySettings, organization, fallbackCompanyName),
     tagline: profile.tagline,
     logoUrl: safeAssetUrl(
       resolveDocumentLogoUrl(preview.resolvedLogoUrls.logoUrl, legacy.logoUrl, organization?.logoUrl),

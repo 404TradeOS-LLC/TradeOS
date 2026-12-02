@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../../db/client";
 import { getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 import { ApiError } from "../../backend/middleware/errorHandler";
+import { resolveOrganizationCompanyName } from "../documents/branding";
 import { ProposalGeneratorService } from "../proposal-generator/service";
 import { ProposalDocument } from "../proposal-generator/types";
 import { ProjectIntakeService } from "../project-intake/service";
@@ -516,11 +517,33 @@ export class ProposalsService {
     await this.bumpProposalRevision(proposalId);
   }
 
+  /**
+   * Beta item #11: the proposal form's company default must be the org's
+   * configured company, not the bare organization record name — the same
+   * name the PDFs print. `resolveOrganizationCompanyName` shares the
+   * `getDocumentBrand` precedence (Brand Studio display name → legacy
+   * organization-settings company name → caller-supplied name →
+   * organization record name → "Your Company Name"); the record name is
+   * the account name, not the contractor's trading name, so defaulting
+   * to it put "404 TradeOS LLC" on the form while the org trades as
+   * something else. The caller-supplied slot carries the project row's
+   * organization name so an org with no brand configured at all still
+   * resolves to its own record name. The name-only resolver is used
+   * here instead of the full `getDocumentBrand` on purpose: the
+   * proposal path needs just the name, not the Brand Studio profile,
+   * preview, logos, or colors.
+   */
+  private async resolveDefaultCompanyName(orgId: string | undefined, fallbackCompanyName?: string): Promise<string> {
+    if (!orgId) return fallbackCompanyName ?? "Your Company";
+    return resolveOrganizationCompanyName(orgId, fallbackCompanyName);
+  }
+
   async previewProjectDraft(projectId: string, orgId?: string, companyName?: string): Promise<ProposalDraftPreviewDTO> {
     const project = await this.getProjectDraftContext(projectId, orgId);
     const latestVisit = project.siteVisits[0];
+    const resolvedCompanyName = companyName ?? (await this.resolveDefaultCompanyName(orgId, project.organization?.name));
     const draft = this.projectIntake.buildProposalDraft({
-      companyName: companyName ?? project.organization?.name ?? "Your Company",
+      companyName: resolvedCompanyName,
       customerName: project.customer?.name,
       projectName: project.name,
       simpleScope: project.simpleScope,
@@ -532,7 +555,7 @@ export class ProposalsService {
     });
 
     return {
-      companyName: companyName ?? project.organization?.name ?? "Your Company",
+      companyName: resolvedCompanyName,
       normalizedJobType: draft.normalizedJobType,
       confidenceScore: latestVisit?.confidenceScore ? toNullableNumber(latestVisit.confidenceScore) : null,
       missingInfo: toStringArray(latestVisit?.missingInfoJson),
@@ -1200,12 +1223,16 @@ export class ProposalsService {
     }
     const finalizedEstimatePrice = estimate.totalPrice;
     const hasExplicitRange = input.priceLow != null || input.priceHigh != null;
+    // Beta item #11: a proposal created without a company name stores the
+    // org's configured company (the same default the form shows), not null,
+    // so the stored name agrees with what the PDF prints.
+    const resolvedCompanyName = input.companyName ?? (await this.resolveDefaultCompanyName(input.orgId, undefined));
 
     const proposal = await prisma.proposal.create({
       data: {
         projectId: estimate.projectId,
         estimateId: input.estimateId,
-        companyName: input.companyName,
+        companyName: resolvedCompanyName,
         showLineItemDetail: input.showLineItemDetail ?? false,
         scopeOfWork: input.scopeOfWork,
         assumptions: input.assumptions,
@@ -1230,8 +1257,13 @@ export class ProposalsService {
     const project = await this.getProjectDraftContext(input.projectId, input.orgId);
 
     const latestVisit = project.siteVisits[0];
+    // Beta item #11: same org-company default as the draft preview — a
+    // project-first create without a company name stores the org's
+    // configured company, not the bare organization record name (and not
+    // null), so the stored name agrees with what the PDF prints.
+    const resolvedCompanyName = input.companyName ?? (await this.resolveDefaultCompanyName(input.orgId, project.organization?.name));
     const draft = this.projectIntake.buildProposalDraft({
-      companyName: input.companyName ?? project.organization?.name ?? "Your Company",
+      companyName: resolvedCompanyName,
       customerName: project.customer?.name,
       projectName: project.name,
       simpleScope: project.simpleScope,
@@ -1246,7 +1278,7 @@ export class ProposalsService {
       data: {
         projectId: project.id,
         estimateId: null,
-        companyName: input.companyName ?? project.organization?.name ?? null,
+        companyName: resolvedCompanyName,
         showLineItemDetail: input.showLineItemDetail ?? false,
         scopeOfWork: input.scopeOfWork ?? draft.scopeOfWork,
         assumptions: input.assumptions ?? draft.assumptions,
