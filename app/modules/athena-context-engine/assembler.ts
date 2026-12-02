@@ -82,7 +82,7 @@ function estimateBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value) ?? "null", "utf8");
 }
 
-function buildDeniedSection(provider: AthenaContextProviderDefinition<unknown>, now: string): AthenaProviderSection {
+function buildDeniedSection(provider: AthenaContextProviderDefinition<unknown>, now: string, orgId: string): AthenaProviderSection {
   return {
     status: "denied",
     freshness: { status: "unavailable", fetchedAt: now, cacheHit: false },
@@ -92,10 +92,11 @@ function buildDeniedSection(provider: AthenaContextProviderDefinition<unknown>, 
     omittedFields: [],
     maxItems: provider.maxItems,
     maxBytes: provider.maxBytes,
+    orgId,
   };
 }
 
-function buildFailureSection(provider: AthenaContextProviderDefinition<unknown>, now: string, status: "degraded" | "omitted", truncationReason?: string): AthenaProviderSection {
+function buildFailureSection(provider: AthenaContextProviderDefinition<unknown>, now: string, status: "degraded" | "omitted", orgId: string, truncationReason?: string): AthenaProviderSection {
   return {
     status,
     freshness: { status: "unavailable", fetchedAt: now, cacheHit: false },
@@ -105,11 +106,12 @@ function buildFailureSection(provider: AthenaContextProviderDefinition<unknown>,
     omittedFields: [],
     maxItems: provider.maxItems,
     maxBytes: provider.maxBytes,
+    orgId,
     ...(truncationReason ? { truncationReason } : {}),
   };
 }
 
-function buildOmittedSection(provider: AthenaContextProviderDefinition<unknown>, now: string, truncationReason: string): AthenaProviderSection {
+function buildOmittedSection(provider: AthenaContextProviderDefinition<unknown>, now: string, truncationReason: string, orgId: string): AthenaProviderSection {
   return {
     status: "omitted",
     freshness: { status: "live", fetchedAt: now, cacheHit: false },
@@ -120,6 +122,7 @@ function buildOmittedSection(provider: AthenaContextProviderDefinition<unknown>,
     maxItems: provider.maxItems,
     maxBytes: provider.maxBytes,
     truncationReason,
+    orgId,
   };
 }
 
@@ -158,7 +161,7 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
       || aggregateBytes + sectionBytes > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes
       || aggregateEstimatedTokens + sectionEstimatedTokens > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxEstimatedTokens
     ) {
-      sections[provider.section] = buildOmittedSection(provider, now, "aggregate_context_budget_exceeded");
+      sections[provider.section] = buildOmittedSection(provider, now, "aggregate_context_budget_exceeded", request.orgId);
       audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: "omitted" });
       return false;
     }
@@ -184,19 +187,21 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
     }
     const authorized = hasAllRequiredPermissions(request.actor.role, provider.permissions) && hasAllRequiredFeatureFlags(provider.requiredFeatureFlags, request.featureFlags);
     if (!authorized) {
-      sections[provider.section] = buildDeniedSection(provider, new Date().toISOString());
+      sections[provider.section] = buildDeniedSection(provider, new Date().toISOString(), request.orgId);
       warnings.push(athenaContextProviderDeniedWarning(provider.section));
       audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: "denied" });
       continue;
     }
 
     if (providerCount >= ATHENA_PROVIDER_AGGREGATE_BUDGET.maxProviderCount) {
-      sections[provider.section] = buildOmittedSection(provider, new Date().toISOString(), "aggregate_context_provider_limit_exceeded");
+      sections[provider.section] = buildOmittedSection(provider, new Date().toISOString(), "aggregate_context_provider_limit_exceeded", request.orgId);
       audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: "omitted" });
       continue;
     }
 
-    const scopedInput = { selectedScope: request.selectedScope };
+    // AIE-002: the query is part of the cache key (via scopedInput) so a
+    // different question never reuses another question's provider rows.
+    const scopedInput = { selectedScope: request.selectedScope, ...(request.query ? { query: request.query } : {}) };
     const cacheKey = provider.cacheKeyPolicy === "tenant_actor_permission_input"
       ? buildAthenaContextCacheKey({
           orgId: request.orgId,
@@ -229,6 +234,7 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
           interaction: request.interaction,
           deadline,
           cancellationSignal: signal,
+          query: request.query,
         }),
         provider.timeoutMs,
         request.clientSignal
@@ -243,7 +249,7 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
       } else {
         const bytes = estimateBytes(result.data);
         if (bytes > provider.maxBytes) {
-          sections[provider.section] = buildOmittedSection(provider, fetchedAt.toISOString(), "max_bytes_exceeded");
+          sections[provider.section] = buildOmittedSection(provider, fetchedAt.toISOString(), "max_bytes_exceeded", request.orgId);
           audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: "omitted" });
           continue;
         }
@@ -266,6 +272,10 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
           maxBytes: provider.maxBytes,
           estimatedTokens: Math.ceil(bytes / 4),
           injectionScan,
+          // AIE-002: tenant stamp. The renderer only renders sections whose
+          // stamp equals the requesting organization; this is what makes the
+          // provider boundary fail-closed against foreign-tenant sections.
+          orgId: request.orgId,
         };
         const snapshot = { section, itemCount: result.itemCount };
         if (cacheKey) cache.set(cacheKey, snapshot, provider.freshnessTtlMs);
@@ -289,7 +299,7 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
       continue;
     }
     const status = provider.failureBehavior === "degrade" ? "degraded" : "omitted";
-    sections[provider.section] = buildFailureSection(provider, fetchedAt.toISOString(), status, `provider_${outcome.reason}`);
+    sections[provider.section] = buildFailureSection(provider, fetchedAt.toISOString(), status, request.orgId, `provider_${outcome.reason}`);
     warnings.push(warningForFailure(outcome.reason, provider.id));
     audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: status });
   }

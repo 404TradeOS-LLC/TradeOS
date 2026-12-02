@@ -32,7 +32,7 @@ const COSTBOOK_ITEM_LIMIT = 5;
 
 export function createCostbookProvider(
   overrides: Partial<AthenaContextProviderDefinition<AthenaCostbookContextData>> = {},
-  costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials"> = new CostbookService()
+  costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials" | "listMaterialsPage"> = new CostbookService()
 ): AthenaContextProviderDefinition<AthenaCostbookContextData> {
   return {
     id: "tradeos.athena.context.costbook",
@@ -41,7 +41,7 @@ export function createCostbookProvider(
     name: "Costbook Context",
     priority: 68,
     section: "costbook",
-    description: "Costbook workspace and sample material records from the Costbook service boundary.",
+    description: "Costbook workspace and material records from the Costbook service boundary. With a question, materials are searched by name/SKU; without one, the first materials are returned as a sample.",
     permissions: ["costbook.read"],
     activation: "lazy_intent",
     allowedIntents: ["costbook_lookup", "estimate_review", "estimate_update"],
@@ -61,7 +61,18 @@ export function createCostbookProvider(
         canonicalRole: input.actor.role,
         permissions: getRolePermissions(input.actor.role),
       };
-      const [workspace, materials] = await Promise.all([costbookService.getWorkspace(auth), costbookService.listMaterials(auth)]);
+      const query = input.query?.trim();
+      // AIE-002: with a question, search the org catalog by name/SKU
+      // instead of returning the first 5 materials regardless of what was
+      // asked. The search is org-scoped inside the Costbook service, so the
+      // tenant boundary is unchanged. Without a query, keep the first-5
+      // sample behavior.
+      const materialsPromise = query
+        ? costbookService
+            .listMaterialsPage(input.orgId, { limit: COSTBOOK_ITEM_LIMIT, q: query.slice(0, 200), sort: "name", order: "asc", filters: {} })
+            .then((page) => page.items)
+        : costbookService.listMaterials(auth);
+      const [workspace, materials] = await Promise.all([costbookService.getWorkspace(auth), materialsPromise]);
       return {
         data: {
           workspace: {

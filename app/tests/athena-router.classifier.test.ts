@@ -48,9 +48,38 @@ describe("classifyAthenaIntent", () => {
     for (const message of ["What's the cost of drywall?", "What's the price of a water heater?", "What's the labor rate for plumbing?", "What's the material cost for flooring?", "How much does a new roof cost?"]) {
       const result = classifyAthenaIntent(message);
       expect(result.intent).toBe("knowledge_lookup");
-      expect(result.requestedContextIntents).toEqual(["knowledge_lookup"]);
+      // AIE-002: a knowledge question also asks the org costbook, so the
+      // model sees the priced materials behind the reference answer.
+      expect(result.requestedContextIntents).toEqual(["knowledge_lookup", "costbook_lookup"]);
       expect(result.riskHint).toBe("low");
     }
+  });
+
+  it("classifies estimate questions as knowledge_lookup with estimate and costbook intents (AIE-002)", () => {
+    for (const message of ["What's the total on this estimate?", "Quote me a price for a new water heater", "What changed in change order 2?"]) {
+      const result = classifyAthenaIntent(message);
+      expect(result.intent).toBe("knowledge_lookup");
+      expect(result.requestedContextIntents).toEqual(["estimate_review", "costbook_lookup"]);
+      expect(result.riskHint).toBe("low");
+      expect(result.reasonCode).toBe("athena_router_estimate_review_matched");
+    }
+  });
+
+  it("classifies memory/preference questions as draft_response with the memory intent (AIE-002)", () => {
+    for (const message of ["Remember my preferred markup is 20%", "What are my preferences for estimates?", "I prefer copper over PEX"]) {
+      const result = classifyAthenaIntent(message);
+      expect(result.intent).toBe("draft_response");
+      expect(result.requestedContextIntents).toEqual(["memory_preferences"]);
+      expect(result.riskHint).toBe("low");
+      expect(result.reasonCode).toBe("athena_router_memory_preferences_matched");
+    }
+  });
+
+  it("keeps an approval verb ahead of an estimate phrase, so approving an estimate is still a mutation (AIE-002)", () => {
+    const result = classifyAthenaIntent("Please approve this estimate");
+    expect(result.intent).toBe("mutate_business_record");
+    expect(result.riskHint).toBe("high");
+    expect(result.requestedContextIntents).toEqual([]);
   });
 
   it("prefers dispatch-overview and knowledge-lookup phrases over the generic mutation match (specific beats generic)", () => {
@@ -82,6 +111,8 @@ describe("classifyAthenaIntent", () => {
   it("carries a distinct reasonCode per matched branch", () => {
     expect(classifyAthenaIntent("Show me the dispatch board").reasonCode).toBe("athena_router_dispatch_overview_matched");
     expect(classifyAthenaIntent("What's the cost of drywall?").reasonCode).toBe("athena_router_knowledge_lookup_matched");
+    expect(classifyAthenaIntent("What's the total on this estimate?").reasonCode).toBe("athena_router_estimate_review_matched");
+    expect(classifyAthenaIntent("Remember my preferred markup is 20%").reasonCode).toBe("athena_router_memory_preferences_matched");
     expect(classifyAthenaIntent("Send the invoice").reasonCode).toBe("athena_router_mutation_keyword_matched");
     expect(classifyAthenaIntent("What is the status of this project?").reasonCode).toBe("athena_router_default_draft_response");
   });

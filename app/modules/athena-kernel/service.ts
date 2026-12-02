@@ -420,6 +420,10 @@ export class AthenaKernelService {
               requestedIntents: routerResult.requestedContextIntents,
               explicitSections: mobileInteraction ? ["mobile"] : [],
               clientSignal: controller.signal,
+              // AIE-002: thread the user's message through so query-aware
+              // providers (knowledge, costbook) return rows for this
+              // question instead of an unfiltered first page.
+              query: message,
             })
           );
           context = { ...context, ...assemblyResult.sections };

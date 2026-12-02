@@ -3,7 +3,7 @@ import { assertValidContextProviderFetchResult } from "../modules/athena-context
 import { createCostbookProvider } from "../modules/athena-context-engine/providers/costbookProvider";
 import type { CostbookService } from "../modules/costbook/service";
 
-function baseInput(overrides: Partial<{ orgId: string; actor: { userId: string; role: "owner" | "admin" | "dispatcher" | "technician" } }> = {}) {
+function baseInput(overrides: Partial<{ orgId: string; actor: { userId: string; role: "owner" | "admin" | "dispatcher" | "technician" }; query?: string }> = {}) {
   return {
     orgId: "org-1",
     actor: { userId: "user-1", role: "owner" as const },
@@ -22,7 +22,7 @@ describe("costbook context provider", () => {
   });
 
   it("returns workspace state and a narrowed material sample", async () => {
-    const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials"> = {
+    const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials" | "listMaterialsPage"> = {
       async getWorkspace(auth) {
         expect(auth.orgId).toBe("org-1");
         return {
@@ -52,6 +52,9 @@ describe("costbook context provider", () => {
           },
         ] as never;
       },
+      async listMaterialsPage() {
+        throw new Error("listMaterialsPage must not be called without a query");
+      },
     };
     const provider = createCostbookProvider({}, costbookService);
 
@@ -61,5 +64,55 @@ describe("costbook context provider", () => {
     expect(result.data.workspace.status).toBe("active");
     expect(result.data.materials[0]).toMatchObject({ materialId: "material-1", name: "Copper Pipe" });
     expect(result.omittedFields).toContain("materials.supplierName");
+  });
+
+  it("searches materials by query instead of returning the first materials (AIE-002)", async () => {
+    const calls: Array<{ orgId: string; q?: string }> = [];
+    const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials" | "listMaterialsPage"> = {
+      async getWorkspace(auth) {
+        return {
+          organizationId: auth.orgId,
+          initialized: true,
+          status: "active",
+          permissions: { canRead: true, canWrite: true, canManage: false },
+          counts: { categories: 2, costItems: 10, laborRates: 3, materials: 7, equipment: 4, assemblies: 1 },
+          areas: [],
+        };
+      },
+      async listMaterials() {
+        throw new Error("listMaterials must not be called when a query is present");
+      },
+      async listMaterialsPage(orgId, query) {
+        calls.push({ orgId, q: query.q });
+        return {
+          items: [
+            {
+              id: "material-2",
+              organizationId: orgId,
+              sku: null,
+              name: "Copper Elbow",
+              unitOfMeasure: "ea",
+              unitCost: 3.5,
+              wasteFactorPct: 0,
+              supplierId: null,
+              supplierName: "Sensitive",
+              lastPriceUpdate: null,
+              createdAt: "2026-08-14T00:00:00.000Z",
+              updatedAt: "2026-08-14T00:00:00.000Z",
+            },
+          ],
+          total: 1,
+          nextCursor: null,
+        } as never;
+      },
+    };
+    const provider = createCostbookProvider({}, costbookService);
+
+    const result = await provider.provide(baseInput({ query: "copper elbow" }));
+
+    expect(() => assertValidContextProviderFetchResult(result)).not.toThrow();
+    expect(calls).toEqual([{ orgId: "org-1", q: "copper elbow" }]);
+    expect(result.data.materials).toHaveLength(1);
+    expect(result.data.materials[0]).toMatchObject({ materialId: "material-2", name: "Copper Elbow", unitCost: 3.5 });
   });
 });

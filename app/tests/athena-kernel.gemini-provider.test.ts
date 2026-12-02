@@ -1,6 +1,6 @@
 import { AthenaKernelError } from "../modules/athena-kernel/errors";
 import { GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider } from "../modules/athena-kernel/provider";
-import type { AthenaAIContext } from "../modules/athena-kernel/types";
+import type { AthenaAIContext, AthenaProviderSection } from "../modules/athena-kernel/types";
 
 // Deliberately fake key material: the adapter must never echo a key into an
 // error, log, or telemetry field, so every assertion below uses this value.
@@ -24,6 +24,24 @@ function makeContext(overrides: Partial<AthenaAIContext> = {}): AthenaAIContext 
     budget: { maxBytes: 131072, maxEstimatedTokens: 32768, maxProviderCount: 4 },
     telemetry: { traceId: "trace-1", executionId: "exec-1" },
     ...overrides,
+  };
+}
+
+// Builds one assembled provider section, stamped with the owning org unless
+// `orgId` is overridden (including `undefined` for an unstamped section).
+function makeSection(overrides: Partial<AthenaProviderSection> & { data: Record<string, unknown> }): AthenaProviderSection {
+  const { data, ...rest } = overrides;
+  return {
+    status: "available",
+    freshness: { status: "live", fetchedAt: "2026-12-01T00:00:00.000Z", cacheHit: false },
+    sensitivity: "internal",
+    source: { providerId: "test-provider", providerVersion: "1" },
+    data,
+    omittedFields: [],
+    maxItems: 10,
+    maxBytes: 10_000,
+    orgId: "org-123",
+    ...rest,
   };
 }
 
@@ -97,6 +115,178 @@ describe("GoogleGeminiAthenaProvider", () => {
     expect(userText).not.toContain("user-123");
     expect(userText).not.toContain("crm.read");
     expect(userText).not.toContain("req-1");
+  });
+
+  it("sends assembled provider facts to the model while still excluding ids, permissions, and request ids (AIE-002)", async () => {
+    let capturedBody = "";
+    global.fetch = jest.fn(async (_url: string, init: RequestInit) => {
+      capturedBody = String(init.body);
+      return geminiOkResponse(successPayload());
+    }) as unknown as typeof fetch;
+
+    const context = makeContext({
+      request: {
+        requestId: "req-1",
+        traceId: "trace-1",
+        executionId: "exec-1",
+        requestSource: "test",
+        receivedAt: new Date().toISOString(),
+        interaction: { channel: "text", platform: "web", viewportClass: "regular", connectivity: "online" },
+      },
+      knowledgeEngine: makeSection({
+        sensitivity: "public",
+        source: { providerId: "knowledgeEngine", providerVersion: "1" },
+        data: {
+          stats: {
+            readOnly: true,
+            assembliesCount: 289,
+            costItemsCount: 1795,
+            tradesCount: 3,
+            schemaCount: 1,
+            indexedKeywordCount: 10,
+            sourceFileCount: 2,
+            loadWarnings: [],
+            sources: { exportsDir: "", knowledgeDir: "", schemasDir: "" },
+          },
+          trades: ["Carpentry"],
+          results: [
+            {
+              id: "ke-1",
+              type: "costItem",
+              name: "Window Rough Opening Frame-Out",
+              category: "Windows",
+              trade: "Carpentry",
+              unitOfMeasure: "EA",
+              description: "Frame out a window rough opening.",
+              confidence: 0.9,
+              matchedKeywords: ["window"],
+              rationale: "keyword match",
+              metadata: {},
+              provenanceStatus: "unverified-legacy",
+            },
+          ],
+        },
+      }),
+      costbook: makeSection({
+        source: { providerId: "costbook", providerVersion: "1" },
+        data: {
+          workspace: {
+            organizationId: "org-123",
+            initialized: true,
+            status: "active",
+            counts: { categories: 2, costItems: 10, laborRates: 3, materials: 7, equipment: 4, assemblies: 1 },
+            canRead: true,
+            canWrite: false,
+            canManage: false,
+          },
+          materials: [{ materialId: "mat-1", name: "Copper Pipe", unitOfMeasure: "ft", unitCost: 8.25 }],
+        },
+      }),
+      customers: makeSection({
+        sensitivity: "confidential",
+        source: { providerId: "customers", providerVersion: "1" },
+        data: {
+          customers: [
+            { customerId: "cust-1", name: "Demo Unit A", email: "demo-unit-a@example.com", phone: "(555) 555-0100", projectCount: 1 },
+          ],
+          total: 1,
+        },
+      }),
+    });
+
+    await provider().generateDraft({
+      message: "What is the cost of copper pipe for the window job?",
+      context,
+      signal: new AbortController().signal,
+      deadline: new Date(Date.now() + 5_000),
+    });
+
+    const body = JSON.parse(capturedBody) as { contents: Array<{ parts: Array<{ text: string }> }> };
+    const userText = body.contents
+      .flatMap((content) => content.parts.map((part) => part.text))
+      .join("\n");
+
+    // Query-relevant facts reach the model.
+    expect(userText).toContain("Window Rough Opening Frame-Out");
+    expect(userText).toContain("unverified-legacy");
+    expect(userText).toContain("Copper Pipe");
+    expect(userText).toContain("8.25");
+    expect(userText).toContain("Demo Unit A");
+    expect(userText).toContain("demo-unit-a@example.com");
+
+    // Identifiers and permission names never reach the model.
+    expect(userText).not.toContain("org-123");
+    expect(userText).not.toContain("user-123");
+    expect(userText).not.toContain("crm.read");
+    expect(userText).not.toContain("estimates.write");
+    expect(userText).not.toContain("req-1");
+    expect(userText).not.toContain("mat-1");
+    expect(userText).not.toContain("cust-1");
+  });
+
+  it("never sends foreign-tenant or unstamped sections to the model (AIE-002 cross-tenant regression)", async () => {
+    let capturedBody = "";
+    global.fetch = jest.fn(async (_url: string, init: RequestInit) => {
+      capturedBody = String(init.body);
+      return geminiOkResponse(successPayload());
+    }) as unknown as typeof fetch;
+
+    const context = makeContext({
+      request: {
+        requestId: "req-1",
+        traceId: "trace-1",
+        executionId: "exec-1",
+        requestSource: "test",
+        receivedAt: new Date().toISOString(),
+        interaction: { channel: "text", platform: "web", viewportClass: "regular", connectivity: "online" },
+      },
+      costbook: makeSection({
+        source: { providerId: "costbook", providerVersion: "1" },
+        data: {
+          materials: [{ materialId: "mat-1", name: "Copper Pipe", unitOfMeasure: "ft", unitCost: 8.25 }],
+        },
+      }),
+      estimates: makeSection({
+        orgId: "org-999",
+        source: { providerId: "estimates", providerVersion: "1" },
+        data: {
+          estimates: [
+            { estimateId: "est-foreign", projectId: "proj-foreign", version: 1, status: "draft", subtotalCost: 99999, totalPrice: 99999 },
+          ],
+          total: 1,
+        },
+      }),
+      dispatch: makeSection({
+        orgId: undefined,
+        source: { providerId: "dispatch", providerVersion: "1" },
+        data: {
+          jobs: [
+            { jobId: "job-foreign", jobNumber: "JOB-UNSTAMPED-MARKER", title: "Unstamped job", status: "scheduled", priority: "normal", scheduledStart: null, scheduledEnd: null },
+          ],
+          total: 1,
+        },
+      }),
+    });
+
+    await provider().generateDraft({
+      message: "What is the estimate total?",
+      context,
+      signal: new AbortController().signal,
+      deadline: new Date(Date.now() + 5_000),
+    });
+
+    const body = JSON.parse(capturedBody) as { contents: Array<{ parts: Array<{ text: string }> }> };
+    const userText = body.contents
+      .flatMap((content) => content.parts.map((part) => part.text))
+      .join("\n");
+
+    // Same-org facts still reach the model.
+    expect(userText).toContain("Copper Pipe");
+
+    // Foreign-tenant facts and unstamped sections never reach the model.
+    expect(userText).not.toContain("99999");
+    expect(userText).not.toContain("JOB-UNSTAMPED-MARKER");
+    expect(userText).not.toContain("org-999");
   });
 
   it("uses ATHENA_GEMINI_MODEL when set and leaves token fields undefined without usageMetadata", async () => {
