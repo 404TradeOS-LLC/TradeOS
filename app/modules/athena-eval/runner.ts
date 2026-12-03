@@ -22,6 +22,20 @@
  * carries its sample size and a 95% Wilson score interval (see scorer).
  * The printed report shows n and the interval next to each rate; F1 and
  * aggregate intervals are derived from their components' endpoints.
+ *
+ * AIE-019 routing evaluation: the same harness scores the incumbent
+ * routing candidate — the deterministic keyword classifier
+ * (`athena-router`) — against `EVAL_ROUTING_CASES`, contractor messages
+ * with pinned intent / risk hint / requested context intents. Routing
+ * intent accuracy is a binomial rate (correct / total) with n + 95%
+ * Wilson interval, same as estimate accuracy; risk-hint and
+ * requested-context-intents accuracy are reported the same way but are
+ * NOT gated — only intent accuracy carries a floor. Routing is NOT part
+ * of the aggregate: the aggregate stays (retrieval micro-F1 + estimate
+ * accuracy) / 2, so the AIE-033 release targets RT-1–RT-3 are unchanged.
+ * A future candidate is scored on this same case set; see
+ * docs/athena/12-testing/README.md "Model evaluation / routing — AIE-019"
+ * for the comparison design and the live-scoring rules.
  */
 import { adjustedMaterialCost, laborCost, sellPrice } from "../estimate-engine/formulas";
 import { parseScopeItems } from "../ai-estimate-assist/scopeItems";
@@ -29,12 +43,15 @@ import { searchReferenceAssemblies, searchReferenceCostItems } from "../costbook
 import type { CostDataProvenanceStatus } from "../costbook/provenance";
 import { searchKnowledgeRecords } from "../knowledge-runtime/repository";
 import { KnowledgeRuntimeService } from "../knowledge-runtime/service";
+import { routeAthenaRequest } from "../athena-router/router";
 import {
   EVAL_ESTIMATE_CASES,
   EVAL_FIXTURE_CORPUS,
   EVAL_RETRIEVAL_CASES,
+  EVAL_ROUTING_CASES,
   type EvalEstimateCase,
   type EvalRetrievalCase,
+  type EvalRoutingCase,
 } from "./fixtures";
 import {
   aggregateScore,
@@ -51,6 +68,8 @@ import {
 export const EVAL_RETRIEVAL_F1_FLOOR = 1;
 export const EVAL_ESTIMATE_ACCURACY_FLOOR = 0.875;
 export const EVAL_AGGREGATE_FLOOR = 0.9375;
+/** AIE-019: incumbent keyword-router intent accuracy on EVAL_ROUTING_CASES. */
+export const EVAL_ROUTING_ACCURACY_FLOOR = 1;
 
 const knowledge = new KnowledgeRuntimeService();
 
@@ -80,6 +99,19 @@ export interface EvalEstimateCaseResult {
   detail: string;
 }
 
+export interface EvalRoutingCaseResult {
+  id: string;
+  message: string;
+  expectedIntent: EvalRoutingCase["expectedIntent"];
+  actualIntent: string;
+  intentCorrect: boolean;
+  riskHintCorrect: boolean;
+  contextIntentsCorrect: boolean;
+  /** True only when intent, risk hint, and context intents all match. */
+  passed: boolean;
+  detail: string;
+}
+
 export interface EvalReport {
   retrieval: {
     cases: EvalRetrievalCaseResult[];
@@ -95,6 +127,15 @@ export interface EvalReport {
     accuracy: number;
     /** Estimate accuracy as a binomial rate: passed / total, n = total. */
     accuracyReport: RateReport;
+  };
+  routing: {
+    cases: EvalRoutingCaseResult[];
+    /** Intent accuracy as a binomial rate: correct intents / total, n = total. */
+    intentAccuracyReport: RateReport;
+    /** Risk-hint accuracy, reported but not gated (see evalReportPasses). */
+    riskHintAccuracyReport: RateReport;
+    /** Requested-context-intents exact-set accuracy, reported but not gated. */
+    contextIntentsAccuracyReport: RateReport;
   };
   aggregate: number;
   /**
@@ -275,19 +316,61 @@ function runEstimateCase(c: EvalEstimateCase): EvalEstimateCaseResult {
  * case's provenance contract must hold. A provenance failure fails the
  * verdict even when the floors hold — "provenance BAD" with "Result: PASS"
  * is a false pass (CodeRabbit review on PR #1258).
+ *
+ * AIE-019: routing intent accuracy carries a floor (the incumbent
+ * keyword router must keep scoring every routing case). Risk-hint and
+ * context-intents accuracy are reported, not gated: a candidate can
+ * route the intent right while hinting the wrong risk, and that is
+ * diagnostic, not a regression of the routing decision itself.
  */
 export function evalReportPasses(args: {
   f1: number;
   accuracy: number;
   aggregate: number;
+  routingAccuracy: number;
   provenanceOk: boolean[];
 }): boolean {
   return (
     args.f1 >= EVAL_RETRIEVAL_F1_FLOOR &&
     args.accuracy >= EVAL_ESTIMATE_ACCURACY_FLOOR &&
     args.aggregate >= EVAL_AGGREGATE_FLOOR &&
+    args.routingAccuracy >= EVAL_ROUTING_ACCURACY_FLOOR &&
     args.provenanceOk.every(Boolean)
   );
+}
+
+/** Order-insensitive exact-set comparison for requested context intents. */
+function sameIntentSet(actual: readonly string[], expected: readonly string[]): boolean {
+  if (actual.length !== expected.length) return false;
+  const sortedActual = [...actual].sort();
+  const sortedExpected = [...expected].sort();
+  return sortedActual.every((value, index) => value === sortedExpected[index]);
+}
+
+/**
+ * AIE-019: runs one routing case against the real router
+ * (`routeAthenaRequest` with the default keyword strategy). No model
+ * call — the incumbent candidate is deterministic.
+ */
+function runRoutingCase(c: EvalRoutingCase): EvalRoutingCaseResult {
+  const decision = routeAthenaRequest(c.message).decision;
+  const intentCorrect = decision.intent === c.expectedIntent;
+  const riskHintCorrect = decision.riskHint === c.expectedRiskHint;
+  const contextIntentsCorrect = sameIntentSet(
+    decision.requestedContextIntents,
+    c.expectedRequestedContextIntents,
+  );
+  return {
+    id: c.id,
+    message: c.message,
+    expectedIntent: c.expectedIntent,
+    actualIntent: decision.intent,
+    intentCorrect,
+    riskHintCorrect,
+    contextIntentsCorrect,
+    passed: intentCorrect && riskHintCorrect && contextIntentsCorrect,
+    detail: `intent=${decision.intent} risk=${decision.riskHint} intents=[${decision.requestedContextIntents.join(", ")}] strategy=${decision.strategyId}${decision.fallbackApplied ? " (fallback)" : ""}`,
+  };
 }
 
 export function runAthenaEval(): EvalReport {
@@ -314,15 +397,29 @@ export function runAthenaEval(): EvalReport {
     lower: (micro.f1Interval.lower + accuracyReport.interval.lower) / 2,
     upper: (micro.f1Interval.upper + accuracyReport.interval.upper) / 2,
   };
+
+  const routingCases = EVAL_ROUTING_CASES.map(runRoutingCase);
+  const routingIntentCorrect = routingCases.filter((c) => c.intentCorrect).length;
+  const routingRiskCorrect = routingCases.filter((c) => c.riskHintCorrect).length;
+  const routingContextCorrect = routingCases.filter((c) => c.contextIntentsCorrect).length;
+  const routing = {
+    cases: routingCases,
+    intentAccuracyReport: rateReport(routingIntentCorrect, routingCases.length),
+    riskHintAccuracyReport: rateReport(routingRiskCorrect, routingCases.length),
+    contextIntentsAccuracyReport: rateReport(routingContextCorrect, routingCases.length),
+  };
+
   const passed = evalReportPasses({
     f1: micro.f1,
     accuracy,
     aggregate,
+    routingAccuracy: routing.intentAccuracyReport.rate,
     provenanceOk: retrievalCases.map((c) => c.provenanceOk),
   });
   return {
     retrieval: { cases: retrievalCases, micro, unjudgedRetrieved, verifiedTruePositives, referenceTruePositives },
     estimates: { cases: estimateCases, passedCount, total: estimateCases.length, accuracy, accuracyReport },
+    routing,
     aggregate,
     aggregateInterval,
     passed,
@@ -358,6 +455,13 @@ export function formatEvalReport(report: EvalReport): string {
   );
   for (const c of report.estimates.cases) {
     lines.push(`  ${c.id} [${c.kind}] — ${c.passed ? "PASS" : "FAIL"} (${c.detail})`);
+  }
+  const routing = report.routing;
+  lines.push(
+    `Routing (AIE-019, incumbent keyword classifier): intent accuracy ${formatNumber(routing.intentAccuracyReport.rate)} (n=${routing.intentAccuracyReport.n}, floor ${formatNumber(EVAL_ROUTING_ACCURACY_FLOOR)}, 95% CI ${formatInterval(routing.intentAccuracyReport.interval)}), risk-hint accuracy ${formatNumber(routing.riskHintAccuracyReport.rate)} (n=${routing.riskHintAccuracyReport.n}, 95% CI ${formatInterval(routing.riskHintAccuracyReport.interval)}), context-intents accuracy ${formatNumber(routing.contextIntentsAccuracyReport.rate)} (n=${routing.contextIntentsAccuracyReport.n}, 95% CI ${formatInterval(routing.contextIntentsAccuracyReport.interval)})`,
+  );
+  for (const c of routing.cases) {
+    lines.push(`  ${c.id} ${c.message} — ${c.passed ? "PASS" : "FAIL"} (expected ${c.expectedIntent}, ${c.detail})`);
   }
   lines.push(`Result: ${report.passed ? "PASS" : "FAIL"}`);
   return lines.join("\n");

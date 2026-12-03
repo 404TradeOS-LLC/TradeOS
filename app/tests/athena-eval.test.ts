@@ -1,6 +1,7 @@
 import {
   EVAL_ESTIMATE_CASES,
   EVAL_RETRIEVAL_CASES,
+  EVAL_ROUTING_CASES,
 } from "../modules/athena-eval/fixtures";
 import {
   aggregateScore,
@@ -24,6 +25,12 @@ import { evalReportPasses, formatEvalReport, runAthenaEval } from "../modules/at
  *   estimate assertion is exact-match-first (round2 numeric equality).
  * - Aggregate = (retrieval micro-F1 + estimate accuracy) / 2.
  * - Reference rows are never verified: verifiedTruePositives must stay 0.
+ * - AIE-019 routing: the incumbent keyword router is scored on 16
+ *   contractor messages (RO-001–RO-016) with pinned intent / risk hint /
+ *   requested context intents. Intent accuracy is a binomial rate with n
+ *   + 95% Wilson interval; risk-hint and context-intents accuracy are
+ *   reported the same way but not gated. Routing is NOT part of the
+ *   aggregate.
  */
 
 describe("AIE-031 eval scorer (pure, hand-computed)", () => {
@@ -179,6 +186,15 @@ describe("AIE-031 eval fixtures", () => {
     expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "assembly-match")).toHaveLength(3);
     expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "line-total")).toHaveLength(3);
   });
+
+  test("routing cases cover every router intent", () => {
+    expect(EVAL_ROUTING_CASES).toHaveLength(16);
+    const intents = EVAL_ROUTING_CASES.map((c) => c.expectedIntent);
+    for (const intent of ["draft_response", "dispatch_overview", "knowledge_lookup", "code_references", "mutate_business_record"]) {
+      expect(intents).toContain(intent);
+    }
+    expect(EVAL_ROUTING_CASES.filter((c) => c.expectedRiskHint === "high")).toHaveLength(3);
+  });
 });
 
 /**
@@ -196,6 +212,8 @@ describe("AIE-031 eval fixtures", () => {
 const BASELINE_RETRIEVAL_F1_FLOOR = 1;
 const BASELINE_ESTIMATE_ACCURACY_FLOOR = 0.875;
 const BASELINE_AGGREGATE_FLOOR = 0.9375;
+/** AIE-019: incumbent keyword-router intent accuracy on 16 routing cases. */
+const BASELINE_ROUTING_ACCURACY_FLOOR = 1;
 
 describe("AIE-031 eval baseline (full run, deterministic)", () => {
   test("athena:eval baseline meets its regression floors", () => {
@@ -206,6 +224,7 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
 
     expect(report.retrieval.cases).toHaveLength(EVAL_RETRIEVAL_CASES.length);
     expect(report.estimates.cases).toHaveLength(EVAL_ESTIMATE_CASES.length);
+    expect(report.routing.cases).toHaveLength(EVAL_ROUTING_CASES.length);
     expect(Number.isFinite(report.aggregate)).toBe(true);
 
     // Reference rows are never verified matches: no verified TPs, ever.
@@ -220,6 +239,7 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     expect(report.retrieval.micro.f1).toBeGreaterThanOrEqual(BASELINE_RETRIEVAL_F1_FLOOR);
     expect(report.estimates.accuracy).toBeGreaterThanOrEqual(BASELINE_ESTIMATE_ACCURACY_FLOOR);
     expect(report.aggregate).toBeGreaterThanOrEqual(BASELINE_AGGREGATE_FLOOR);
+    expect(report.routing.intentAccuracyReport.rate).toBeGreaterThanOrEqual(BASELINE_ROUTING_ACCURACY_FLOOR);
     expect(report.passed).toBe(true);
 
     // AIE-032: every aggregate rate carries its sample size and a 95%
@@ -248,15 +268,54 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     expect(report.aggregateInterval.upper).toBeCloseTo((1 + 0.977583) / 2, 5);
     expect(report.aggregateInterval.lower).toBeLessThanOrEqual(report.aggregate);
     expect(report.aggregate).toBeLessThanOrEqual(report.aggregateInterval.upper);
+
+    // AIE-019: the incumbent keyword router scores every routing case on
+    // intent (16/16). The Wilson lower bound is the honest statement at
+    // this n: 16/16 is 95% CI [0.8064, 1.0000], not certainty. Routing
+    // is not part of the aggregate, so it cannot move RT-3. Risk-hint
+    // and context-intents accuracy are diagnostic, not gated — a correct
+    // intent with a wrong hint must not fail this baseline (see the
+    // "routing diagnostics are reported, not gated" test below).
+    for (const result of report.routing.cases) {
+      expect(result.intentCorrect).toBe(true);
+    }
+    expect(report.routing.intentAccuracyReport).toEqual({
+      rate: 1,
+      n: 16,
+      interval: { lower: expect.closeTo(0.806387, 6), upper: 1 },
+    });
+  });
+
+  test("routing diagnostics are reported, not gated", () => {
+    const report = runAthenaEval();
+    // Diagnostic calculations are tested for consistency with the cases,
+    // not for perfection: each diagnostic report must carry n=16, a rate
+    // equal to the fraction of cases with that diagnostic correct, and a
+    // 95% interval bracketing that rate. A wrong risk hint on a right
+    // intent moves these numbers; it must never fail the baseline gate.
+    for (const [reportKey, correctKey] of [
+      ["riskHintAccuracyReport", "riskHintCorrect"],
+      ["contextIntentsAccuracyReport", "contextIntentsCorrect"],
+    ] as const) {
+      const diagnostic = report.routing[reportKey];
+      const correct = report.routing.cases.filter((c) => c[correctKey]).length;
+      expect(diagnostic.n).toBe(16);
+      expect(diagnostic.rate).toBe(correct / 16);
+      expect(diagnostic.interval.lower).toBeLessThanOrEqual(diagnostic.rate);
+      expect(diagnostic.rate).toBeLessThanOrEqual(diagnostic.interval.upper);
+    }
   });
 
   test("printed report shows sample sizes and 95% intervals next to every rate", () => {
     const text = formatEvalReport(runAthenaEval());
     expect(text).toContain("n=14");
     expect(text).toContain("n=8");
+    expect(text).toContain("n=16");
     expect(text).toContain("95% CI");
     expect(text).toContain("[0.7847, 1.0000]");
     expect(text).toContain("[0.5291, 0.9776]");
+    expect(text).toContain("[0.8064, 1.0000]");
+    expect(text).toContain("Routing (AIE-019");
     // Derived ranges (F1, aggregate) propagate component 95% endpoints, so
     // their joint coverage is only bounded below (Bonferroni) — they must
     // never be labelled a 95% CI.
@@ -270,7 +329,7 @@ describe("AIE-031 eval report verdict (provenance)", () => {
   // refresh can flip a returned row to `documented` provenance without
   // moving any metric, so the verdict must require provenance too — a
   // "provenance BAD" case must never print next to "Result: PASS".
-  const floors = { f1: 1, accuracy: 0.875, aggregate: 0.9375 };
+  const floors = { f1: 1, accuracy: 0.875, aggregate: 0.9375, routingAccuracy: 1 };
 
   test("passes when every floor holds and every case's provenance holds", () => {
     expect(evalReportPasses({ ...floors, provenanceOk: [true, true] })).toBe(true);
@@ -282,5 +341,9 @@ describe("AIE-031 eval report verdict (provenance)", () => {
 
   test("fails when a metric floor fails even though provenance holds", () => {
     expect(evalReportPasses({ ...floors, f1: 0.9, provenanceOk: [true, true] })).toBe(false);
+  });
+
+  test("fails when routing intent accuracy falls below its floor", () => {
+    expect(evalReportPasses({ ...floors, routingAccuracy: 15 / 16, provenanceOk: [true, true] })).toBe(false);
   });
 });

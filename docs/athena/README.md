@@ -440,6 +440,22 @@ here with the reason. The floors are duplicated in the test file and in
 `runner.ts` (`EVAL_RETRIEVAL_F1_FLOOR`, `EVAL_ESTIMATE_ACCURACY_FLOOR`,
 `EVAL_AGGREGATE_FLOOR`); if they ever drift apart, the test fails loudly.
 
+Routing baseline (AIE-019, measured Dec 2, 2026): the incumbent keyword
+router is scored on 16 contractor messages (RO-001–RO-016 in
+`app/modules/athena-eval/fixtures.ts`) with pinned intent, risk hint, and
+requested context intents. Intent accuracy 1.0 (16/16, n=16, 95% CI
+[0.8064, 1.0000]); risk-hint and context-intents accuracy also 1.0
+(16/16, same interval), reported but not gated. Routing intent accuracy
+carries its own floor, `EVAL_ROUTING_ACCURACY_FLOOR` 1.0, duplicated in
+the test file. Routing is NOT part of the aggregate — the aggregate stays
+(retrieval micro-F1 + estimate accuracy) / 2 — so a routing change can
+never move the release targets. The candidate comparison (incumbent
+keyword classifier vs a model-routed candidate), the decision rule, and
+the live-scoring design are recorded in Volume 12
+(`docs/athena/12-testing/README.md`, "Model evaluation / routing —
+AIE-019"); no live-model scoring ran in that lane, and live scoring is
+supplemental only, inside the existing Gemini $1/day cap, never the gate.
+
 Known gap (baseline): AM-003, "Install new windows and repair roof
 flashing", expects trade Windows and a window assembly in the top 5.
 `matchScope` detects Roofing and ranks no window assembly in its top 5.
