@@ -22,6 +22,7 @@ import {
   UpdateInvoiceInput,
 } from "./types";
 import { calculateInvoiceFinancials, toInvoicePaymentDTO } from "./presentation";
+import { changeOrderPreviewCharge } from "../../domain/changeOrderBilling";
 
 export class InvoicesService {
   private readonly activityService = new ActivityTimelineService();
@@ -572,30 +573,50 @@ export class InvoicesService {
 
   async void(id: string, orgId?: string, actorUserId?: string, actorRole?: string): Promise<InvoiceDTO> {
     assertInvoiceWriteAccess(actorRole);
-    const row = await this.findOrThrow(id, orgId);
-    if (row.status === "paid") throw new ApiError(409, `Invoice ${id} has already been paid and cannot be voided`);
-    if (row.status === "void") throw new ApiError(409, `Invoice ${id} has already been voided`);
-    // Option A design doc §6: void releases the invoice's change-order
-    // amounts for re-billing, but void reverses no recorded payment — a
-    // partially-paid invoice voided and re-billed would charge the customer
-    // twice for the same share. Block void while recorded payments exist.
-    // (Paid invoices are already blocked above; this covers partials.)
-    const recordedPayment = await prisma.payment.findFirst({
-      where: { invoiceId: id, status: "recorded" },
-      select: { id: true },
-    });
-    if (recordedPayment) {
-      throw new ApiError(409, `Invoice ${id} has a recorded payment and cannot be voided`);
-    }
-    const updated = await prisma.invoice.update({ where: { id }, data: { status: "void" } });
-    await this.recordDeliveryEvent({
-      orgId: orgId ?? row.project.orgId ?? undefined,
-      invoiceId: row.id,
-      projectId: row.projectId,
-      actorUserId,
-      eventType: "invoice.voided",
-      recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: row.status, newStatus: "voided", invoiceNumber: row.invoiceNumber },
+    // The status checks, the recorded-payment check, and the status update
+    // run in one transaction with the invoice row locked FIRST — the same
+    // idiom and lock order as the payment writer (`CrmService.createPayment`
+    // locks the row via `lockInvoiceForPaymentReconciliation` before
+    // creating the payment). A payment landing concurrently blocks on this
+    // lock until the void commits, and a void blocks on the payment
+    // writer's lock until the payment commits, so the checks read the row
+    // the update writes: no interleaving can void an invoice a payment
+    // just recorded against. Both writers take the invoice lock first, so
+    // no lock-order cycle (deadlock) is possible between them.
+    const updated = await runInDatabaseTransaction(basePrisma, async (tx) => {
+      const locked = await lockInvoiceForVoid(tx, orgId, id);
+      if (!locked) throw new ApiError(404, `Invoice ${id} not found`);
+      if (locked.status === "paid") throw new ApiError(409, `Invoice ${id} has already been paid and cannot be voided`);
+      if (locked.status === "void") throw new ApiError(409, `Invoice ${id} has already been voided`);
+      // Option A design doc §6: void releases the invoice's change-order
+      // amounts for re-billing, but void reverses no recorded payment — a
+      // partially-paid invoice voided and re-billed would charge the customer
+      // twice for the same share. Block void while recorded payments exist.
+      // (Paid invoices are already blocked above; this covers partials.)
+      const recordedPayment = await tx.payment.findFirst({
+        where: { invoiceId: id, status: "recorded" },
+        select: { id: true },
+      });
+      if (recordedPayment) {
+        throw new ApiError(409, `Invoice ${id} has a recorded payment and cannot be voided`);
+      }
+      const updatedRow = await tx.invoice.update({ where: { id }, data: { status: "void" } });
+      // The voided event is recorded inside the same transaction: the prisma
+      // proxy routes `recordDeliveryEvent`'s writes through the active
+      // transaction, so the status flip and the event (delivery + activity)
+      // commit — or roll back — together. Exactly once, never a voided
+      // invoice without its event; a failed event leaves the invoice
+      // un-voided, so a retry is safe.
+      await this.recordDeliveryEvent({
+        orgId: orgId ?? locked.org_id,
+        invoiceId: locked.id,
+        projectId: locked.project_id,
+        actorUserId,
+        eventType: "invoice.voided",
+        recipientEmail: locked.recipient_email,
+        metadata: { previousStatus: locked.status, newStatus: "voided", invoiceNumber: locked.invoice_number },
+      });
+      return updatedRow;
     });
     return this.getById(updated.id, orgId);
   }
@@ -821,7 +842,10 @@ export class InvoicesService {
     return approved
       .map((changeOrder) => {
         const remaining = roundCurrency(Number(changeOrder.amount) - (billed.get(changeOrder.id) ?? 0));
-        const charge = Math.min(remaining, roundCurrency(Number(changeOrder.amount) * scale));
+        // One rule for the charge, shared with the New invoice form preview
+        // (`changeOrderPreviewCharge`, app/domain/changeOrderBilling.ts):
+        // scale the approved amount, cap at the remainder.
+        const charge = changeOrderPreviewCharge(Number(changeOrder.amount), remaining, scale);
         return { changeOrder, charge };
       })
       .filter(({ charge }) => charge > 0);
@@ -859,6 +883,48 @@ export class InvoicesService {
       FOR UPDATE
     `);
   }
+}
+
+interface LockedInvoiceForVoid {
+  id: string;
+  project_id: string;
+  org_id: string;
+  invoice_number: number;
+  status: string;
+  recipient_email: string | null;
+}
+
+/**
+ * Locks one invoice row for voiding (`SELECT … FOR UPDATE OF i`), first and
+ * before any status or payment check — the same idiom as the payment
+ * writer's `lockInvoiceForPaymentReconciliation` (`app/modules/crm/
+ * service.ts`), which locks the same row first before creating a payment.
+ * Returns undefined when the invoice does not exist (or is outside the
+ * caller's organization when `orgId` is given). `orgId` is optional —
+ * `void()` keeps its unscoped-call signature — so the org filter is applied
+ * only when the caller supplies one.
+ */
+async function lockInvoiceForVoid(
+  transaction: Prisma.TransactionClient,
+  orgId: string | undefined,
+  invoiceId: string
+): Promise<LockedInvoiceForVoid | undefined> {
+  const rows = await transaction.$queryRaw<LockedInvoiceForVoid[]>(Prisma.sql`
+    select
+      i.id,
+      i.project_id,
+      p.org_id,
+      i.invoice_number,
+      i.status,
+      c.email as recipient_email
+    from invoices i
+    join projects p on p.id = i.project_id
+    left join customers c on c.id = p.customer_id
+    where i.id = ${invoiceId}::uuid
+      ${orgId ? Prisma.sql`and p.org_id = ${orgId}::uuid` : Prisma.empty}
+    for update of i
+  `);
+  return rows[0];
 }
 
 interface InvoicePricing {

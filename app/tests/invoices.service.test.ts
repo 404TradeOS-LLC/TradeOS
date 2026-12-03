@@ -44,7 +44,15 @@ jest.mock("../modules/intelligence/service", () => ({
 
 const mockExecuteRaw = jest.fn().mockResolvedValue(undefined);
 jest.mock("../db/requestSession", () => ({
-  runInDatabaseTransaction: (_client: unknown, operation: (tx: unknown) => unknown) => operation({ $executeRawUnsafe: mockExecuteRaw }),
+  runInDatabaseTransaction: (_client: unknown, operation: (tx: unknown) => unknown) =>
+    operation({
+      $executeRawUnsafe: mockExecuteRaw,
+      // `void()` locks the invoice row, checks payments, and updates the
+      // status through this same transaction client.
+      $queryRaw: mockPrisma.$queryRaw,
+      payment: { findFirst: mockPrisma.payment.findFirst },
+      invoice: { update: mockPrisma.invoice.update },
+    }),
 }));
 
 import { InvoicesService } from "../modules/invoices/service";
@@ -664,6 +672,51 @@ describe("InvoicesService", () => {
       expect(created.changeOrderBillings).toBeUndefined();
     });
 
+    it("caps the progress share at the remaining amount instead of scaling the remainder", async () => {
+      // The preview-cap rule, through the service: a $100 change order
+      // with $90 already billed has $10 remaining. A 50% progress invoice
+      // scales the APPROVED amount (100 × 0.5 = $50) and caps at the
+      // remainder, so it charges $10 — not $5 (scaling the remainder) and
+      // not $50 (ignoring the cap). Same rule the form preview shows via
+      // `changeOrderPreviewCharge`.
+      mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+      mockPrisma.estimate.findFirst.mockResolvedValue({
+        id: "estimate-1", projectId: "project-1", status: "ready",
+        subtotalCost: 1000, totalPrice: 1000, taxPct: 0, taxAmount: 0,
+        lineItems: [{ description: "Turnover", quantity: 1, unitOfMeasure: "job", unitCost: 1000, lineCost: 1000 }],
+      });
+      mockPrisma.changeOrder.findMany.mockResolvedValue([{ ...betaChangeOrder, amount: 100 }]);
+      mockPrisma.changeOrderBilling.groupBy.mockResolvedValue([
+        { changeOrderId: "co-1", _sum: { billedAmount: 90 } },
+      ]);
+      mockPrisma.invoice.aggregate.mockResolvedValue({ _max: { invoiceNumber: null } });
+      mockPrisma.invoice.create.mockResolvedValue({
+        id: "invoice-1", projectId: "project-1", estimateId: "estimate-1", proposalId: null,
+        invoiceNumber: 2, type: "progress", status: "draft", percentComplete: 50, amount: 510,
+        dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(),
+      });
+      mockPrisma.invoice.findFirst.mockResolvedValue({
+        id: "invoice-1", projectId: "project-1", estimateId: "estimate-1", proposalId: null,
+        invoiceNumber: 2, type: "progress", status: "draft", percentComplete: 50, amount: 510,
+        dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(), lineItems: [], deliveries: [],
+      });
+
+      await new InvoicesService().create({
+        orgId: "org-1", actorRole: "admin", projectId: "project-1",
+        estimateId: "estimate-1", type: "progress", percentComplete: 50,
+      });
+
+      const created = mockPrisma.invoice.create.mock.calls[0][0].data;
+      expect(created.amount).toBe(510);
+      expect(created.lineItems.create).toEqual([
+        expect.objectContaining({ description: "Turnover", lineTotal: 500 }),
+        expect.objectContaining({ description: expect.stringContaining("Change order #1"), lineTotal: 10 }),
+      ]);
+      expect(created.changeOrderBillings).toEqual({
+        create: [{ changeOrderId: "co-1", billedAmount: 10 }],
+      });
+    });
+
     it("reports billed and remaining amounts per change order for the form preview", async () => {
       mockPrisma.changeOrder.findMany.mockResolvedValue([
         { id: "co-1", amount: 65 },
@@ -1172,16 +1225,22 @@ describe("InvoicesService", () => {
   });
 
   it("rejects voiding a paid invoice", async () => {
-    mockPrisma.invoice.findFirst.mockResolvedValue({
-      id: "invoice-1",
-      projectId: "project-1",
-      status: "paid",
-      project: { orgId: "org-1", customer: { email: "billing@example.com" } },
-      deliveries: [],
-    });
+    // `void()` reads the status from the locked row inside the transaction,
+    // not from an unlocked `findFirst`.
+    mockPrisma.$queryRaw.mockResolvedValueOnce([
+      {
+        id: "invoice-1",
+        project_id: "project-1",
+        org_id: "org-1",
+        invoice_number: 1,
+        status: "paid",
+        recipient_email: "billing@example.com",
+      },
+    ]);
 
     const service = new InvoicesService();
     await expect(service.void("invoice-1", "org-1", "user-1", "admin")).rejects.toThrow("already been paid");
+    expect(mockPrisma.invoice.update).not.toHaveBeenCalled();
   });
 
   it("returns line items with the invoice on getById", async () => {

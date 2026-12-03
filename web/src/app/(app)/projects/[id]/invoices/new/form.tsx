@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createInvoiceAction, type CreateInvoiceResult } from "@/app/actions/invoices";
+import { changeOrderPreviewCharge } from "../../../../../../../../app/domain/changeOrderBilling";
 import { submitInvoiceDraft, type InvoiceAttempt } from "./submit-invoice-draft";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -59,12 +60,15 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
   const billableChangeOrders = approvedChangeOrders.filter((changeOrder) => remainingAmount(changeOrder) > 0);
   const fullyBilledChangeOrders = approvedChangeOrders.filter((changeOrder) => remainingAmount(changeOrder) <= 0);
   // A progress invoice bills only percentComplete of each change order's
-  // remaining amount — the backend scales CO lines by the same factor
-  // (app/modules/invoices/service.ts). The preview must show that scaled
-  // amount, not the full approved amount, or it misstates the saved line.
+  // APPROVED amount, capped at the remaining amount — the same rule the
+  // backend bills by (`changeOrderPreviewCharge`, app/domain/
+  // changeOrderBilling.ts, shared with the service so the preview can never
+  // drift from the saved line). Scaling the remainder instead would
+  // understate the charge: a $100 change order with $50 already billed
+  // shows $50 on a 50% progress invoice, not $25.
   const changeOrderScale = type === "progress" ? (Number(percentComplete) || 0) / 100 : 1;
-  const changeOrderDisplayAmount = (amount: number | string): string =>
-    (Math.round((Number(amount) * changeOrderScale + Number.EPSILON) * 100) / 100).toFixed(2);
+  const changeOrderDisplayAmount = (changeOrder: ChangeOrder): string =>
+    changeOrderPreviewCharge(Number(changeOrder.amount), remainingAmount(changeOrder), changeOrderScale).toFixed(2);
   // The estimate is optional: with no estimate selected, the invoice is built
   // from the manual line items below instead of an estimate's priced scope.
   const manualMode = estimateId === "";
@@ -163,7 +167,7 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
                 <ul className="space-y-1 text-sm">
                   {billableChangeOrders.map((changeOrder) => (
                     <li key={changeOrder.id}>
-                      Change order #{changeOrder.coNumber} · ${changeOrderDisplayAmount(remainingAmount(changeOrder))}
+                      Change order #{changeOrder.coNumber} · ${changeOrderDisplayAmount(changeOrder)}
                     </li>
                   ))}
                   {fullyBilledChangeOrders.map((changeOrder) => (

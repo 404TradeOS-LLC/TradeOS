@@ -238,7 +238,12 @@ export const projectsController = {
         ...changeOrder,
         amount: toNullableNumber(changeOrder.amount) ?? 0,
         billedAmount: billingByChangeOrderId.get(changeOrder.id)?.billedAmount ?? 0,
-        remainingAmount: billingByChangeOrderId.get(changeOrder.id)?.remainingAmount ?? (toNullableNumber(changeOrder.amount) ?? 0),
+        // `getChangeOrderBillingRemaining` maps over every change order on
+        // this same project, so the map cannot miss: a missing row would
+        // mean a change order appeared between the two reads, and the
+        // fail-closed preview is $0 remaining (excluded), never the full
+        // approved amount.
+        remainingAmount: billingByChangeOrderId.get(changeOrder.id)?.remainingAmount ?? 0,
         lineItems: (changeOrder.lineItems ?? []).map((lineItem) => ({
           ...lineItem,
           quantity: toNullableNumber(lineItem.quantity) ?? 0,

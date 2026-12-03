@@ -105,11 +105,13 @@ test("NewInvoiceForm lists approved change orders when an estimate is selected",
   assert.match(source, /!\s*manualMode && approvedChangeOrders\.length > 0/);
   assert.match(source, /aria-label="Approved change orders"/);
   assert.match(source, /Added to this invoice as lines\./);
-  // A progress invoice bills only percentComplete of each change order, so
-  // the preview shows the scaled amount (same scale + rounding as the
-  // backend) — never the full approved amount.
+  // A progress invoice bills only percentComplete of each change order's
+  // APPROVED amount, capped at the remaining amount — the preview shows
+  // that charge through the shared `changeOrderPreviewCharge` rule (same
+  // rule the backend bills by), never the full approved amount.
   assert.match(source, /const changeOrderScale = type === "progress" \? \(Number\(percentComplete\) \|\| 0\) \/ 100 : 1;/);
-  assert.match(source, /Change order #\{changeOrder\.coNumber\} · \$\{changeOrderDisplayAmount\(remainingAmount\(changeOrder\)\)\}/);
+  assert.match(source, /Change order #\{changeOrder\.coNumber\} · \$\{changeOrderDisplayAmount\(changeOrder\)\}/);
+  assert.match(source, /changeOrderPreviewCharge\(Number\(changeOrder\.amount\), remainingAmount\(changeOrder\), changeOrderScale\)\.toFixed\(2\)/);
 });
 
 // Option A ledger (PR #1222): an approved change order already billed on an
