@@ -447,3 +447,11 @@ Recorded as an AIE-009/AIE-010 follow-up. The AIE-005 date/named-fact
 scanning follow-up is gated on measured precision from this baseline; a
 model-judge, if ever added, is supplemental scoring only, never a
 replacement for the deterministic gate.
+
+Release targets for this eval are recorded in Volume 12
+(`docs/athena/12-testing/README.md`, "Release targets — AIE-033"): retrieval
+micro-F1 1.0, estimate accuracy 1.0 (8/8), aggregate 1.0, verified true
+positives 0, every quoted rate with its n and 95% interval, and the named
+Athena gates green on the release candidate. The baseline meets the
+retrieval, provenance, and reporting targets; estimate accuracy (0.875) and
+the aggregate (0.9375) do not yet meet theirs — the gap is AM-003.
