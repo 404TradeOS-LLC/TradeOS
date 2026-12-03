@@ -131,6 +131,89 @@ rule the floors carry in `docs/athena/README.md` ("Evaluation baseline").
 A model judge, if ever added, is supplemental scoring only and never
 replaces the deterministic gate or these targets.
 
+## Model evaluation / routing — AIE-019
+
+Recorded Dec 2, 2026. The roadmap row said to evaluate candidates on
+contractor tasks before routing. The deterministic half is now done and
+measured; the live half is designed below and not yet run — no live-model
+scoring happened in this lane, no provider, routing, token cap, spend cap,
+or production config changed, and no migration or schema change was made.
+
+### Candidates
+
+| # | Candidate | Status |
+| --- | --- | --- |
+| C0 | Keyword classifier — the incumbent (`app/modules/athena-router/classifier.ts`, strategy `keyword_classifier`); deterministic word-boundary matching, no model call | Measured (baseline below) |
+| C1 | Model-routed intent classification through the current provider (Gemini, `gemini-3.5-flash-lite`) as a second `AthenaRoutingStrategy` in the same `routeAthenaRequest` seam | Designed, not implemented, not scored |
+| C2 | A second provider's model as a routing candidate | No candidate named — no second provider adapter exists in the repo (only Fake, Disabled, and Gemini in `app/modules/athena-kernel/provider.ts`). Naming one is a future decision, not this lane's. |
+
+### Task sets
+
+- Routing: RO-001–RO-016 (`app/modules/athena-eval/fixtures.ts`,
+  `EVAL_ROUTING_CASES`) — 16 contractor messages with pinned intent,
+  risk hint, and requested context intents, covering all five router
+  intents (`draft_response`, `dispatch_overview`, `knowledge_lookup`,
+  `code_references`, `mutate_business_record`), the 2026-11-25
+  schedule-question regression, the AIE-002 estimate/memory ordering,
+  and the code-reference clarification reply. A future candidate is
+  scored on this same case set — same messages, same expected intents —
+  so candidates are compared on identical ground.
+- Retrieval + estimate: the AIE-031 sets reused unchanged (11 retrieval,
+  8 estimate cases). A routing candidate must not regress them; they run
+  in the same `npm run athena:eval` report.
+- Corpus target unchanged (see RT-7 above). The routing set is small on
+  purpose for the baseline; it must grow before any switch decision (see
+  the decision rule below).
+
+### Metrics
+
+- Routing intent accuracy: correct intents / total, a binomial rate with
+  n + 95% Wilson interval (AIE-032), floor 1.0
+  (`EVAL_ROUTING_ACCURACY_FLOOR` in `app/modules/athena-eval/runner.ts`).
+  Risk-hint accuracy and requested-context-intents exact-set accuracy
+  are reported the same way but are NOT gated — a candidate can route
+  the intent right while hinting the wrong risk, and that is diagnostic,
+  not a regression of the routing decision.
+- Retrieval micro-F1, estimate accuracy, and the aggregate are unchanged
+  by this lane. Routing is NOT part of the aggregate: aggregate stays
+  (retrieval micro-F1 + estimate accuracy) / 2, so the AIE-033 release
+  targets RT-1–RT-3 are unchanged.
+- Latency and cost are reported separately when a live candidate is
+  scored, never gated and never folded into the accuracy rates.
+
+### Incumbent baseline (measured Dec 2, 2026)
+
+`npm run athena:eval` 22/22 on branch `feat/aie-019-model-evaluation`:
+intent accuracy 1.0 (16/16, n=16, 95% CI [0.8064, 1.0000]), risk-hint
+accuracy 1.0 (16/16, same interval), context-intents accuracy 1.0
+(16/16, same interval). The interval is the honest statement at this n:
+16/16 is not certainty — the lower bound is 0.8064 — so no point rate
+from this eval may be quoted without its n and interval. The AIE-031
+baseline is unchanged by this lane (retrieval micro-F1 1.0, estimate
+accuracy 0.875, aggregate 0.9375).
+
+### Decision rule — when a candidate may replace the incumbent
+
+No routing change until a candidate beats C0 on the same deterministic
+case set with intent accuracy strictly higher AND non-overlapping 95%
+intervals, or a founder decision records the switch with the reason.
+At n=16 the intervals are too wide to prove superiority (a 16/16
+incumbent and a 15/16 challenger overlap), so the routing case set must
+grow first; a switch claim on 16 cases alone is not supported. The
+deterministic gate stays the gate: a model judge, if ever added, is
+supplemental scoring only (AIE-032), never the decision.
+
+### Live-scoring design (next step, not run)
+
+When C1 is scored live, the run stays inside the existing Gemini $1/day
+spend cap with no cap change, uses the same RO case set plus the grown
+routing set, and reports intent / risk-hint / context-intents accuracy
+with n + 95% intervals beside the deterministic numbers — live numbers
+are supplemental, never the gate, and a live run that exceeds the cap or
+the deterministic floor stops and is recorded as blocked, not retried
+with a bigger budget. Implementing C1 as a routing strategy and running
+that comparison is the next step after this lane.
+
 ## AIQ-02 contractor benchmark baseline
 
 From `app/`, run

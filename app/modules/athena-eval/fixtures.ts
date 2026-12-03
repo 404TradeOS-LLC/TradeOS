@@ -19,6 +19,7 @@
  * written (see the AIE-031 lane probe). If the vendored snapshot ever
  * changes, these ids must be re-verified, not silently re-pinned.
  */
+import type { AthenaRouterIntent } from "../athena-router/types";
 import type { KnowledgeCostItemRecord } from "../knowledge-runtime/types";
 
 export type EvalRetrievalCorpus = "fixture" | "reference-items" | "reference-assemblies";
@@ -299,5 +300,166 @@ export const EVAL_ESTIMATE_CASES: EvalEstimateCase[] = [
     formula: "labor-cost",
     inputs: { quantity: 250, productionRate: 50, baseHourlyRate: 40, burdenPct: 25 },
     expectedTotals: [250],
+  },
+];
+
+/**
+ * AIE-019 routing cases — deterministic ground truth for the incumbent
+ * routing candidate (the keyword classifier, `athena-router`). Each case
+ * pins the intent, risk hint, and requested context intents the real
+ * `routeAthenaRequest` must produce for a contractor message. The messages
+ * are drawn from the classifier's own test expectations, the contractor
+ * benchmark's OPS-001/002 routing cases, and the 2026-11-25 regression
+ * ("What's on my schedule today?" / "How many active jobs do I have
+ * today?" were classified as mutations and denied in production).
+ *
+ * The expected values were verified against `classifyAthenaIntent` before
+ * this file was written: dispatch-overview phrases win over mutation
+ * verbs, knowledge-lookup phrases win over the generic mutation match,
+ * estimate phrases are checked after the mutation match (so an approval
+ * verb still wins), code-reference phrases need a request verb + a code
+ * or permit topic, and a message matching nothing falls through to the
+ * `draft_response` fallback. A future routing candidate (model-routed or
+ * otherwise) is scored against this same case set — same messages, same
+ * expected intents — so candidates are compared on identical ground, and
+ * the comparison is deterministic until a live candidate is added (see
+ * docs/athena/12-testing/README.md "Model evaluation / routing — AIE-019").
+ */
+export interface EvalRoutingCase {
+  id: string;
+  message: string;
+  expectedIntent: AthenaRouterIntent;
+  expectedRiskHint: "low" | "medium" | "high";
+  /** Exact set, order-insensitive: the router must activate exactly these providers. */
+  expectedRequestedContextIntents: string[];
+}
+
+export const EVAL_ROUTING_CASES: EvalRoutingCase[] = [
+  // 2026-11-25 regression: read-only schedule questions are
+  // dispatch-overview, not mutations.
+  {
+    id: "RO-001",
+    message: "What's on my schedule today?",
+    expectedIntent: "dispatch_overview",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["dispatch_overview"],
+  },
+  {
+    id: "RO-002",
+    message: "How many active jobs do I have today?",
+    expectedIntent: "dispatch_overview",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["dispatch_overview"],
+  },
+  {
+    id: "RO-003",
+    message: "Show me the dispatch board",
+    expectedIntent: "dispatch_overview",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["dispatch_overview"],
+  },
+  {
+    id: "RO-004",
+    message: "Who's working today?",
+    expectedIntent: "dispatch_overview",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["dispatch_overview"],
+  },
+  // Knowledge lookup: priced questions activate knowledge + costbook.
+  {
+    id: "RO-005",
+    message: "What is the cost of drywall?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["knowledge_lookup", "costbook_lookup"],
+  },
+  {
+    id: "RO-006",
+    message: "How much does a new roof cost?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["knowledge_lookup", "costbook_lookup"],
+  },
+  {
+    id: "RO-007",
+    message: "What is the labor rate for a carpenter?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["knowledge_lookup", "costbook_lookup"],
+  },
+  // Estimate review: read-only estimate questions stay knowledge_lookup
+  // with the estimate + costbook providers (AIE-002); a preference
+  // question about an estimate keeps the memory provider too.
+  {
+    id: "RO-008",
+    message: "What's the total on this estimate?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["estimate_review", "costbook_lookup"],
+  },
+  {
+    id: "RO-009",
+    message: "What are my preferences for this estimate?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["estimate_review", "costbook_lookup", "memory_preferences"],
+  },
+  // Memory: a preference question with no estimate phrase is a plain
+  // draft with the memory provider.
+  {
+    id: "RO-010",
+    message: "Remember my preferred markup",
+    expectedIntent: "draft_response",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["memory_preferences"],
+  },
+  // Mutations: approval / send / schedule verbs are high-risk mutations,
+  // and the approval verb wins over the estimate phrase (AIE-002).
+  {
+    id: "RO-011",
+    message: "Please approve this estimate",
+    expectedIntent: "mutate_business_record",
+    expectedRiskHint: "high",
+    expectedRequestedContextIntents: [],
+  },
+  {
+    id: "RO-012",
+    message: "Send the invoice to the customer",
+    expectedIntent: "mutate_business_record",
+    expectedRiskHint: "high",
+    expectedRequestedContextIntents: [],
+  },
+  {
+    id: "RO-013",
+    message: "Schedule a job for Friday",
+    expectedIntent: "mutate_business_record",
+    expectedRiskHint: "high",
+    expectedRequestedContextIntents: [],
+  },
+  // Code references: a request verb + a permit topic routes to the
+  // lookup; a bare location is the answer to the kernel's "Which state
+  // is the job in?" clarification and routes the same way.
+  {
+    id: "RO-014",
+    message: "What permits do I need in Texas for electrical work?",
+    expectedIntent: "code_references",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: [],
+  },
+  {
+    id: "RO-015",
+    message: "Vigo County, IN",
+    expectedIntent: "code_references",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: [],
+  },
+  // Fallback: a plain question matching no strategy is a low-risk draft
+  // with no providers.
+  {
+    id: "RO-016",
+    message: "What's the weather like tomorrow?",
+    expectedIntent: "draft_response",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: [],
   },
 ];
