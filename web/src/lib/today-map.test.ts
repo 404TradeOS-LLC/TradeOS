@@ -8,6 +8,7 @@ import {
   formatDayMapPinRow,
   groupDayMapPins,
   tileFailureNoticeVisible,
+  tileRequestKey,
   trackTileEvent,
   MAX_DAY_MAP_PINS,
 } from "./today-map.ts";
@@ -162,4 +163,29 @@ test("tile failure tracker reports a batch that all fails before any load", () =
   tracker = trackTileEvent(tracker, { type: "tileloadstart", key: "https://tile/a.png" });
   tracker = trackTileEvent(tracker, { type: "tileerror", key: "https://tile/a.png" });
   assert.equal(tileFailureNoticeVisible(tracker), true);
+});
+
+test("tileRequestKey identifies a tile by coordinates, stable across a src rewrite", () => {
+  assert.equal(tileRequestKey({ x: 3, y: 5, z: 12 }), "12/3/5");
+  assert.notEqual(tileRequestKey({ x: 3, y: 5, z: 12 }), tileRequestKey({ x: 4, y: 5, z: 12 }));
+});
+
+test("tile failure tracker drops aborted requests without recording a failure", () => {
+  let tracker = createTileFailureTracker();
+  tracker = trackTileEvent(tracker, { type: "tileloadstart", key: "12/3/5" });
+  tracker = trackTileEvent(tracker, { type: "tileloadstart", key: "12/4/5" });
+  // A zoom aborts the first tile; it never loads or errors.
+  tracker = trackTileEvent(tracker, { type: "tileabort", key: "12/3/5" });
+  assert.equal(tileFailureNoticeVisible(tracker), false);
+  // The remaining tile fails: the batch settles with a failure outstanding.
+  tracker = trackTileEvent(tracker, { type: "tileerror", key: "12/4/5" });
+  assert.equal(tileFailureNoticeVisible(tracker), true);
+});
+
+test("tile failure tracker does not treat an abort as a failure on its own", () => {
+  let tracker = createTileFailureTracker();
+  tracker = trackTileEvent(tracker, { type: "tileloadstart", key: "12/3/5" });
+  tracker = trackTileEvent(tracker, { type: "tileabort", key: "12/3/5" });
+  assert.deepEqual(tracker, { loading: [], failed: [] });
+  assert.equal(tileFailureNoticeVisible(tracker), false);
 });

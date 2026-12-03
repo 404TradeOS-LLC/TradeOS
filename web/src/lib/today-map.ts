@@ -110,11 +110,21 @@ export function formatDayMapPinRow(pin: DayMapPin, timeLabel: string, statusLabe
   };
 }
 
-/** One basemap tile event, keyed by the tile's source URL. */
+/** One basemap tile event, keyed by the tile's coordinates. */
 export type TileLoadEvent =
   | { type: "tileloadstart"; key: string }
   | { type: "tileload"; key: string }
-  | { type: "tileerror"; key: string };
+  | { type: "tileerror"; key: string }
+  | { type: "tileabort"; key: string };
+
+/**
+ * Stable identity for one requested tile. Leaflet rewrites a tile's `src`
+ * before emitting `tileabort`, so the source URL cannot identify an aborted
+ * request — the tile coordinates are stable across its whole lifetime.
+ */
+export function tileRequestKey(coords: { x: number; y: number; z: number }): string {
+  return `${coords.z}/${coords.x}/${coords.y}`;
+}
 
 /**
  * Which tiles are still loading and which have failed and not recovered.
@@ -146,6 +156,13 @@ export function trackTileEvent(tracker: TileFailureTracker, event: TileLoadEvent
       return {
         loading: tracker.loading.filter((key) => key !== event.key),
         failed: tracker.failed.includes(event.key) ? tracker.failed : [...tracker.failed, event.key],
+      };
+    case "tileabort":
+      // The tile is no longer wanted, not failed: drop it from the pending
+      // set so a later failed batch can still settle and show the notice.
+      return {
+        ...tracker,
+        loading: tracker.loading.filter((key) => key !== event.key),
       };
   }
 }
