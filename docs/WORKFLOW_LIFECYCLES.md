@@ -373,6 +373,12 @@ Payment reconciliation:
 When an invoice is created from an estimate, the invoice amount is the
 persisted customer-facing `Estimate.totalPrice`, including persisted tax; an
 accepted proposal tied to the estimate supplies the agreed sell total instead.
+Approved change orders on the project add their remaining billable amounts on
+top (the per-invoice `change_order_billings` ledger caps each change order at
+its approved amount across invoices — a change order already billed in full on
+an earlier invoice contributes nothing to a later one, and progress invoices
+charge capped shares of the remainder; voiding an invoice releases its amounts,
+while void is blocked when recorded payments exist).
 The existing estimate line items remain the invoice scope; their customer
 line totals receive a proportional allocation of the pre-tax subtotal based on
 each persisted `lineCost` share of `Estimate.subtotalCost`. Persisted tax is

@@ -1246,7 +1246,11 @@ The existing AI Estimate Assist routes expose this contract:
 When `POST /api/v1/invoices` is created with an `estimateId`, the persisted
 final customer-facing `Estimate.totalPrice` is the invoice amount, including
 persisted tax, unless the project has an accepted proposal with a non-null
-`finalPrice`, which becomes the billing source. Draft estimates are rejected.
+`finalPrice`, which becomes the billing source — plus the remaining billable
+amount of each approved change order on the project (the per-invoice
+`change_order_billings` ledger caps each change order at its approved amount
+across invoices, so a second invoice from the same estimate does not re-bill
+an already-billed change order; see the invoice module doc). Draft estimates are rejected.
 The service allocates the selected total across the existing estimate lines in
 proportion to each persisted line `lineCost` share of `Estimate.subtotalCost`,
 rounds each allocation to cents, and assigns any rounding residual to the
