@@ -34,6 +34,12 @@ Authored test coverage includes bounded draft parsing/expiration, UI/form integr
 
 Queues are derived from persisted exception contracts. Opening an item never dismisses it. Mutations, history and audit remain in canonical record workspaces; refresh re-reads source truth. Unknown/truncated counts render unavailable. Distinct people scheduled are labeled as people rather than fabricated crew groups. Field data reads use assigned Jobs/RLS and omit commercial/organization Task reads.
 
+## Jobsite weather
+
+The Today overview displays the NWS forecast for the first scheduled job with a stored site address in the viewer’s authorized daily schedule. The Day Map’s Census geocoding already sends the stored address to Census. Weather reuses that result and sends only four-decimal coordinates to NWS. Requests are limited to the NWS points and grid forecast endpoints, share a ten-second deadline, and revalidate after 30 minutes. Forecasts are period estimates. Wind and precipitation are shown only when the provider reports them.
+
+The card streams independently of the main board. Missing geocodes and failed or expired forecasts show an unavailable message. With no addressed job, Today omits the card and makes no weather request. The card is scoped to one U.S. jobsite and leaves schedule, Needs You, and job records untouched.
+
 ## Reused architecture
 
 `web/src/lib/api.ts`, `session.ts`, domain `hasPermission`/role normalization, DispatchSummary organization ranges, schedule conflict preview, queue models, `dashboard-task-dates.ts`, `AthenaWorkspace`, `ThemeToggle`, source record routes, existing Control Dock focus/body-scroll handling, universal-create contracts, native Task form.

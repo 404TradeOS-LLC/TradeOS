@@ -12,6 +12,7 @@ import { getSession, getSessionToken } from "@/lib/session";
 import { buildAthenaEstimateIdentity } from "@/lib/athena-estimate-handoff";
 import { getStaleProposalCutoffIso, buildAttentionInvoiceRows, buildAttentionProposalRows } from "@/components/dashboard/needs-attention-model";
 import { geocodeAddress } from "./geocode";
+import { selectDashboardWeatherJob } from "./dashboard-weather";
 import { MAX_DAY_MAP_PINS } from "./today-map";
 import { prioritizeTodayAttention, safeTodayTimeZone, taskNeedsAttention, isTodayTask, type TodayAttentionItem, type TodayData, type TodaySource, type TodayWorkItem } from "./today-model";
 
@@ -115,9 +116,13 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
         Number.isFinite(Date.parse(item.start)) &&
         typeof item.siteAddress === "string" &&
         item.siteAddress.trim().length > 0
-    ).slice(0, MAX_DAY_MAP_PINS);
+    );
+    // Include the Today forecast’s site even if Dispatch returned a different order.
+    const firstWeatherJob = selectDashboardWeatherJob(candidates);
+    if (firstWeatherJob) candidates.splice(candidates.indexOf(firstWeatherJob), 1);
+    const mapJobs = (firstWeatherJob ? [firstWeatherJob, ...candidates] : candidates).slice(0, MAX_DAY_MAP_PINS);
     const byAddress = new Map<string, TodayWorkItem[]>();
-    for (const item of candidates) {
+    for (const item of mapJobs) {
       const key = item.siteAddress!.trim();
       const group = byAddress.get(key);
       if (group) group.push(item);

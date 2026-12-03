@@ -65,3 +65,17 @@ test("selectRelevantForecastPeriod ignores malformed rows and returns null when 
 
   assert.equal(result, null);
 });
+
+test("selectRelevantForecastPeriod will not display expired or undated weather as a live forecast", () => {
+  const past = {
+    name: "Overnight",
+    startTime: "2026-08-12T18:00:00-04:00",
+    endTime: "2026-08-13T06:00:00-04:00",
+    temperature: 68,
+    shortForecast: "Clear",
+  };
+  assert.equal(selectRelevantForecastPeriod(
+    [past, { ...past, endTime: undefined }],
+    new Date("2026-08-13T06:00:00-04:00"),
+  ), null);
+});

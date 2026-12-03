@@ -77,6 +77,10 @@ related_docs:
 - Coverage: 5 new D1 tests in `app/tests/athena-evidence-contracts.test.ts` (27/27), 7 new render tests in `app/tests/athena-kernel.gemini-provider.test.ts` (29/29), benchmark 22/22, `athena:contracts` 47 suites / 443 tests, full backend suite 403 suites / 4308 tests, lint and build pass, `docs:check` PASS, `docs:test` 44/44, `pr:test` 581/581. Integration tests not run locally (no Docker; CI covers it). CodeRabbit review (5 threads, all addressed) drove four fixes: the prompt rule narrowed to tagged values, zero-cost KE rows render no price, unit-less KE rows render their price, and admission measures the untagged rendering so tags never change the admitted set.
 - Staging acceptance owed after merge + promotion: a staging chat call showing the tag on a reference price. Next in the AIE queue after this: Slice 3 (Truth Protocol gates, AIE-004) and Slice 4 (AIE-005).
 
+## Today jobsite weather — 2026-12-02
+
+- Branch `feat/today-live-weather` reuses the Day Map geocode and existing NWS integration on `/dashboard`. It displays one authorized scheduled site’s forecast with a bounded provider deadline and local unavailable state. Reconciliation `NEW_WORK_REQUIRED`: earlier weather work is merged history and current main leaves the integration disconnected. Exact-head review and real authenticated preview acceptance are release evidence for this change.
+
 ## Sprint runner — 2026-12-02 03:00 EST: no READY sprint; promotion check exhaustive, none promotable
 
 - Main `7dfc7821` (PR #1246 merged 2026-12-02 07:15:15Z). No sprint is `READY`. Exhaustive promotion check over every `PLANNED` sprint in `docs/SPRINT_BACKLOG.md`: none has all `Dependencies:` `DONE`. S046 (S039/S045 BLOCKED); S050 (S048 IN_REVIEW); S054/S056/S060/S074/S081 (S052/S053/S059 IN_REVIEW); S055/S057/S058/S065/S070/S076/S077/S083/S084/S086/S087/S092–S100 (each blocked on an IN_REVIEW or PLANNED dependency — S064/S066–S069 IN_REVIEW, S082/S091 BLOCKED). No promotion PR opened; do not implement a `PLANNED` sprint without its own promotion.
