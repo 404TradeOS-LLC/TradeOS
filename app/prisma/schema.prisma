@@ -1191,9 +1191,33 @@ model ChangeOrder {
   project   Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
   estimate  Estimate?             @relation(fields: [estimateId], references: [id], onDelete: SetNull)
   lineItems ChangeOrderLineItem[]
+  billings  ChangeOrderBilling[]
 
   @@unique([projectId, coNumber])
   @@map("change_orders")
+}
+
+// Option A per-invoice change-order billing ledger (PR #1222, design doc
+// `docs/modules/invoice-change-order-billing-design.md` §3): one row per
+// (invoice, change order) recording how much of the change order that
+// invoice billed. The invoice stays a snapshot; this table is the billing
+// record of truth. Remaining = approved amount − sum over non-voided
+// invoices; void releases by exclusion (rows are kept as history, never
+// deleted). Written atomically with the invoice inside
+// `InvoicesService.create`.
+model ChangeOrderBilling {
+  id            String   @id @default(uuid())
+  invoiceId     String   @map("invoice_id")
+  changeOrderId String   @map("change_order_id")
+  billedAmount  Decimal  @map("billed_amount") @db.Decimal(14, 2)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  invoice     Invoice     @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  changeOrder ChangeOrder @relation(fields: [changeOrderId], references: [id], onDelete: Cascade)
+
+  @@unique([invoiceId, changeOrderId])
+  @@index([changeOrderId])
+  @@map("change_order_billings")
 }
 
 model ChangeOrderLineItem {
@@ -1781,6 +1805,7 @@ model Invoice {
   payments  Payment[]
   deliveries InvoiceDelivery[]
   warrantyRecords WarrantyRecord[]
+  changeOrderBillings ChangeOrderBilling[]
 
   @@unique([projectId, invoiceNumber])
   @@unique([projectId, createRequestKey], map: "invoices_project_create_request_key")

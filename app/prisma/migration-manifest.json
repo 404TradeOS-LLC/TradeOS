@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 92,
+  "count": 93,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",
@@ -95,6 +95,7 @@
     "20261125120000_add_organization_onboarding_state",
     "20261125150000_version_installed_assembly_recipes",
     "20261127010000_add_abc_shared_catalog",
-    "20261127050000_add_athena_org_daily_spend"
+    "20261127050000_add_athena_org_daily_spend",
+    "20261203050354_add_change_order_billings"
   ]
 }
