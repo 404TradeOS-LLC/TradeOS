@@ -340,11 +340,11 @@ function formatInterval(interval: ConfidenceInterval): string {
 export function formatEvalReport(report: EvalReport): string {
   const lines: string[] = [
     "AIE-031 Athena evaluation baseline (deterministic, no live model calls)",
-    "Uncertainty: 95% Wilson score intervals (AIE-032); n is the sample size behind each rate.",
-    `Aggregate: ${formatNumber(report.aggregate)} (floor ${formatNumber(EVAL_AGGREGATE_FLOOR)}, derived 95% CI ${formatInterval(report.aggregateInterval)})`,
+    "Uncertainty: 95% Wilson score intervals on the binomial rates (AIE-032); F1 and the aggregate carry derived ranges (component 95% endpoints propagated — joint coverage only bounded below); n is the sample size behind each rate.",
+    `Aggregate: ${formatNumber(report.aggregate)} (floor ${formatNumber(EVAL_AGGREGATE_FLOOR)}, derived range ${formatInterval(report.aggregateInterval)})`,
     `Retrieval: micro precision ${formatNumber(report.retrieval.micro.precision)} (n=${report.retrieval.micro.precisionReport.n}, 95% CI ${formatInterval(report.retrieval.micro.precisionReport.interval)}), recall ${formatNumber(
       report.retrieval.micro.recall,
-    )} (n=${report.retrieval.micro.recallReport.n}, 95% CI ${formatInterval(report.retrieval.micro.recallReport.interval)}), F1 ${formatNumber(report.retrieval.micro.f1)} (floor ${formatNumber(EVAL_RETRIEVAL_F1_FLOOR)}, derived 95% CI ${formatInterval(report.retrieval.micro.f1Interval)})`,
+    )} (n=${report.retrieval.micro.recallReport.n}, 95% CI ${formatInterval(report.retrieval.micro.recallReport.interval)}), F1 ${formatNumber(report.retrieval.micro.f1)} (floor ${formatNumber(EVAL_RETRIEVAL_F1_FLOOR)}, derived range ${formatInterval(report.retrieval.micro.f1Interval)})`,
     `  TP ${report.retrieval.micro.truePositives}, FP ${report.retrieval.micro.falsePositives}, FN ${report.retrieval.micro.falseNegatives}, unjudged ${report.retrieval.unjudgedRetrieved}`,
     `  verified true positives ${report.retrieval.verifiedTruePositives}, reference true positives ${report.retrieval.referenceTruePositives}`,
   ];

@@ -257,6 +257,11 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     expect(text).toContain("95% CI");
     expect(text).toContain("[0.7847, 1.0000]");
     expect(text).toContain("[0.5291, 0.9776]");
+    // Derived ranges (F1, aggregate) propagate component 95% endpoints, so
+    // their joint coverage is only bounded below (Bonferroni) — they must
+    // never be labelled a 95% CI.
+    expect(text).toContain("derived range");
+    expect(text).not.toContain("derived 95% CI");
   });
 });
 

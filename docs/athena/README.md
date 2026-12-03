@@ -418,14 +418,18 @@ never from a model judge, and no live-model scoring is involved.
   have no direct Wilson interval. F1 is monotone in precision and recall
   and the aggregate is monotone in F1 and accuracy, so each derived
   interval maps its components' interval endpoints through the same
-  formula; the printed report labels these "derived 95% CI".
+  formula; the printed report labels these "derived range". Joint coverage
+  is only bounded below (Bonferroni: at least 90% for F1, which uses
+  precision and recall, and at least 85% for the aggregate, which uses
+  precision, recall, and accuracy), so no 95% level is claimed for a
+  derived range.
 - n = 0 carries no information: the interval spans [0, 1] while the point
   rate keeps the vacuous-1 convention, so a vacuous 1 never reads as
   certain. The same small-n honesty applies to the baseline itself: with
   only 14 judged retrieval outcomes and 8 estimate cases, the intervals
   are wide — precision/recall 1.0 (n=14) is 95% CI [0.7847, 1.0000] and
   accuracy 0.875 (n=8) is 95% CI [0.5291, 0.9776], so the aggregate
-  0.9375 carries a derived 95% CI of [0.6569, 0.9888]. Do not quote a
+  0.9375 carries a derived range of [0.6569, 0.9888]. Do not quote a
   point rate from this eval without its n and interval.
 
 Regression floors (Dec 2, 2026 baseline, measured on origin/main `b8ea90b3`):
