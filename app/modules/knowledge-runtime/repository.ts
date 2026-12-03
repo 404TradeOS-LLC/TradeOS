@@ -134,7 +134,17 @@ export function searchKnowledgeRecords(
   return records
     .map((record) => {
       const descriptionWords = new Set(tokenizeToWords(record.description));
-      const matchedKeywords = queryKeywords.filter((keyword) => record.keywords.includes(keyword) || descriptionWords.has(keyword));
+      // AM-003: a keyword match counts only when the record's own NAME or
+      // CATEGORY names it. Assembly keywords also carry every linked
+      // line item's keywords, so a grab-bag "Remodel – Bathroom – 203"
+      // package matched "install, roof, flashing" at 14 points each
+      // through one flashing line item and outranked the package the
+      // scope actually names. The trade signal is not lost: the +10 trade
+      // bonus below still fires on the record's trade keywords.
+      const identityKeywords = new Set([...tokenize(record.name), ...tokenize(record.category)]);
+      const matchedKeywords = queryKeywords.filter((keyword) =>
+        [...identityKeywords].some((identityKeyword) => keywordsMatch(keyword, identityKeyword))
+      );
       const confidence = scoreRecord(record, queryWords, queryKeywords, matchedKeywords, descriptionWords);
       return {
         id: record.id,
@@ -538,11 +548,22 @@ function scoreRecord(
   if (hasContentWord && containsSubsequence(tokenizeToWords(record.category), queryWords)) score += 12;
   if (record.trade != null) {
     const trade = record.trade;
-    if (queryKeywords.some((keyword) => buildTradeKeywords(trade).includes(keyword))) score += 10;
+    if (queryKeywords.some((keyword) => buildTradeKeywords(trade).some((tradeKeyword) => keywordsMatch(keyword, tradeKeyword)))) score += 10;
   }
-  if (queryKeywords.some((keyword) => descriptionWords.has(keyword))) score += 6;
+  if (queryKeywords.some((keyword) => [...descriptionWords].some((word) => keywordsMatch(keyword, word)))) score += 6;
 
   return Math.min(99, score);
+}
+
+// AM-003: plural-insensitive keyword equality — a scope saying "windows"
+// must match a record keyworded "window" (and a description word "window").
+// Exact match first; otherwise a trailing-"s" singular/plural pair. No
+// stemming beyond that: "roofing" still does not match "roof".
+export function keywordsMatch(queryKeyword: string, candidateKeyword: string): boolean {
+  if (queryKeyword === candidateKeyword) return true;
+  if (queryKeyword.endsWith("s") && queryKeyword.slice(0, -1) === candidateKeyword) return true;
+  if (candidateKeyword.endsWith("s") && candidateKeyword.slice(0, -1) === queryKeyword) return true;
+  return false;
 }
 
 function buildSearchRationale(name: string, trade: string | null, matchedKeywords: string[]) {

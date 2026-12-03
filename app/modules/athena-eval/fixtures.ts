@@ -267,10 +267,11 @@ export const EVAL_ESTIMATE_CASES: EvalEstimateCase[] = [
     expectedTrade: "Windows",
     expectedAssemblyContains: "window",
   },
-  // KNOWN FAILURE (baseline 7/8): a mixed window + roof-flashing scope
-  // detects trade Roofing and ranks no window assembly in its top 5.
-  // Recorded as a gap, not hidden — AIE-009/AIE-010 follow-up. The
-  // 0.875 estimate-accuracy floor is set by this case, not in spite of it.
+  // Mixed window + roof-flashing scope: fixed Dec 2, 2026 (AM-003 lane).
+  // The classifier breaks the Roofing-2 vs Windows-1 near-tie by lead
+  // work, and retrieval scores only name/category keyword matches, so the
+  // "Remodel" grab-bag records no longer flood the candidates on linked-
+  // item keywords. Baseline is now 8/8.
   {
     id: "AM-003",
     kind: "assembly-match",

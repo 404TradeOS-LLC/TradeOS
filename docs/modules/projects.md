@@ -75,7 +75,7 @@ The default Project detail route has a bounded Project-backed Lead presentation 
 
 These states do not create a separate Lead model or qualification field. Once an Estimate exists, normal Project workspace presentation resumes.
 
-`/projects/[id]/intake` is the field capture surface for the current Site Visit contract. Photos, measurements, and notes are the primary mobile inputs; secondary timing/location/transcript/customer/material/safety/verification fields are progressively disclosed. Saving continues through the existing Site Visit action and intake-analysis backend path.
+`/projects/[id]/intake` is the field capture surface for the current Site Visit contract. Photos, measurements, and notes are the primary mobile inputs; secondary timing/location/transcript/customer/material/safety/verification fields are progressively disclosed. Saving continues through the existing Site Visit action and intake-analysis backend path. That path derives trade, project type, and category from the scope text via `classifyScope` (`app/modules/project-intake/classifier.ts`); since the AM-003 fix (Dec 2, 2026) a near-tie breaks by lead work — when the keyword-count winner leads the first-mentioned trade by at most one hit, the scope's own ordering decides, so "Install new windows and repair roof flashing." resolves to Windows, not Roofing; a clear winner (margin > 1) still wins outright.
 
 The supported handoff after a captured Site Visit is **Create Estimate** through the existing Project-linked Estimate action. The UI does not claim Site Visit context is automatically transformed into priced line items; the visit remains attached to the Project for estimator review.
 

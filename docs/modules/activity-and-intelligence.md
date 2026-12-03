@@ -90,6 +90,7 @@ See [RBAC_MATRIX.md](../RBAC_MATRIX.md).
 - the 2026-12-01 legacy scope-lines slice (beta item #4b, see `modules/ai-estimate-assist.md`) adds `source: "scope-parse"` suggestion lines to `POST /ai-suggestions` and applies accepted ones as $0 custom lines through the existing Estimate Engine path; it records no new activity event and introduces no new intelligence read/write path — the legacy path never recorded generation events, and this slice does not start doing so
 - the 2026-12-01 Costbook reference-fallback slice (beta item #5, see `modules/ai-estimate-assist.md`) keeps AI estimate target resolution org-only: suggestion and draft targets never resolve to Knowledge Engine reference rows, so no new activity event is recorded and no new intelligence read/write path is introduced
 - the AIE-009 remainder slice (see `modules/ai-estimate-assist.md`) makes knowledge matching whole-word only: stopwords never score as matched keywords in `searchKnowledgeRecords`, the rerank boosts and `scoreNameMatch` (now shared in `app/modules/ai-estimate-assist/nameMatching.ts`) match whole words and phrases only, and the duplicated scope-parse copies in `structuredEstimator.ts` are deleted in favor of `scopeItems.ts`; noted here only because this doc shares the same `DOC_OWNERSHIP.yml` grouping — it did not change activity events, notifications, or anything in `app/modules/intelligence/*`
+- the AM-003 fix (Dec 2, 2026, see `modules/ai-estimate-assist.md`) makes knowledge matching name/category-only: linked-item and trade keywords no longer earn 14-point matches in `searchKnowledgeRecords`, matching is plural-insensitive, and `classifyScope` breaks a near-tie by lead work; noted here only because this doc shares the same `DOC_OWNERSHIP.yml` grouping — it did not change activity events, notifications, or anything in `app/modules/intelligence/*`
 
 ## Known limitations
 
@@ -109,5 +110,7 @@ The patched Zod 4 runtime retains explicit string-key metadata records and legac
 
 
 The read-only Knowledge Runtime ranks catalog evidence using complete-word
-matches in descriptions and contiguous word sequences in names and categories.
+matches against the record's own name and category, plus contiguous word
+sequences in names and categories. Linked-item keywords no longer score, and
+matching is plural-insensitive ("windows" meets "window").
 This reduces unrelated catalog suggestions in advisory retrieval.

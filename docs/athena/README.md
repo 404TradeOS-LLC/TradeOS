@@ -428,12 +428,15 @@ never from a model judge, and no live-model scoring is involved.
   certain. The same small-n honesty applies to the baseline itself: with
   only 14 judged retrieval outcomes and 8 estimate cases, the intervals
   are wide — precision/recall 1.0 (n=14) is 95% CI [0.7847, 1.0000] and
-  accuracy 0.875 (n=8) is 95% CI [0.5291, 0.9776], so the aggregate
-  0.9375 carries a derived range of [0.6569, 0.9888]. Do not quote a
+  accuracy 1.0 (n=8) is 95% CI [0.6756, 1.0000], so the aggregate
+  1.0 carries a derived range of [0.7301, 1.0000]. Do not quote a
   point rate from this eval without its n and interval.
 
-Regression floors (Dec 2, 2026 baseline, measured on origin/main `b8ea90b3`):
-retrieval micro-F1 1.0, estimate accuracy 0.875 (7/8), aggregate 0.9375.
+Regression floors (set Dec 2, 2026 from the baseline measured on origin/main
+`b8ea90b3`): retrieval micro-F1 1.0, estimate accuracy 0.875 (7/8),
+aggregate 0.9375. Measured Dec 2, 2026 after the AM-003 fix: retrieval
+micro-F1 1.0, estimate accuracy 1.0 (8/8), aggregate 1.0 — above the
+floors, which are unchanged; raising a floor is a separate decision.
 Any later run below a floor fails: the eval is a regression gate, not a
 vibe check. Raising or lowering a floor requires recording the new numbers
 here with the reason. The floors are duplicated in the test file and in
@@ -461,10 +464,14 @@ the live-scoring design are recorded in Volume 12
 AIE-019"); no live-model scoring ran in that lane, and live scoring is
 supplemental only, inside the existing Gemini $1/day cap, never the gate.
 
-Known gap (baseline): AM-003, "Install new windows and repair roof
-flashing", expects trade Windows and a window assembly in the top 5.
-`matchScope` detects Roofing and ranks no window assembly in its top 5.
-Recorded as an AIE-009/AIE-010 follow-up. The AIE-005 date/named-fact
+Former gap, closed Dec 2, 2026 (AM-003): "Install new windows and repair
+roof flashing" expects trade Windows and a window assembly in the top 5.
+Two matcher fixes closed it — a clause-aware near-tie break in
+`classifyScope` (the secondary roof-flashing repair no longer outvotes the
+lead window work) and name/category-only keyword scoring in
+`searchKnowledgeRecords` (a "Remodel" grab-bag package no longer matches
+on linked-item keywords, and plural-insensitive matching lets "windows"
+meet "window"). The AIE-005 date/named-fact
 scanning follow-up is gated on measured precision from this baseline; a
 model-judge, if ever added, is supplemental scoring only, never a
 replacement for the deterministic gate.
@@ -474,5 +481,5 @@ Release targets for this eval are recorded in Volume 12
 micro-F1 1.0, estimate accuracy 1.0 (8/8), aggregate 1.0, verified true
 positives 0, every quoted rate with its n and 95% interval, and the named
 Athena gates green on the release candidate. The baseline meets the
-retrieval, provenance, and reporting targets; estimate accuracy (0.875) and
-the aggregate (0.9375) do not yet meet theirs — the gap is AM-003.
+retrieval, provenance, reporting, estimate-accuracy, and aggregate targets
+— AM-003 closed RT-2/RT-3 on Dec 2, 2026.
