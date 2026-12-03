@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { ArrowDownToLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -21,16 +20,15 @@ function downloadCsv(rows: ApprovedHoursRow[], type: Shift["worker_type"], perio
   window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-export function PayrollHandoff({ rows, busy, onReview }: {
+export function PayrollHandoff({ rows, busy, period, onPeriodChange, onReview }: {
   rows: ApprovedHoursRow[];
   busy: boolean;
+  // Controlled by the workspace so the selection survives navigating to
+  // timesheet review and back; the workspace resets it on company change.
+  period: PayPeriod;
+  onPeriodChange: (period: PayPeriod) => void;
   onReview: () => void;
 }) {
-  const [period, setPeriod] = useState<PayPeriod>(() => ({
-    from: "",
-    through: "",
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  }));
   const hours = getPayPeriodHours(rows, period);
   const fieldsComplete = period.from && period.through;
   const blocking = Boolean(hours?.needsApproval.length || hours?.crossesBoundary.length);
@@ -44,9 +42,9 @@ export function PayrollHandoff({ rows, busy, onReview }: {
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-3">
-          <label className="grid min-w-0 gap-1 text-sm">First day<input type="date" className={inputClass} value={period.from} max={period.through || undefined} onChange={(event) => setPeriod({ ...period, from: event.target.value })} /></label>
-          <label className="grid min-w-0 gap-1 text-sm">Last day<input type="date" className={inputClass} value={period.through} min={period.from || undefined} onChange={(event) => setPeriod({ ...period, through: event.target.value })} /></label>
-          <label className="grid min-w-0 gap-1 text-sm">Payroll time zone<input className={inputClass} value={period.timeZone} list="payroll-time-zones" spellCheck={false} onChange={(event) => setPeriod({ ...period, timeZone: event.target.value })} /></label>
+          <label className="grid min-w-0 gap-1 text-sm">First day<input type="date" className={inputClass} value={period.from} max={period.through || undefined} onChange={(event) => onPeriodChange({ ...period, from: event.target.value })} /></label>
+          <label className="grid min-w-0 gap-1 text-sm">Last day<input type="date" className={inputClass} value={period.through} min={period.from || undefined} onChange={(event) => onPeriodChange({ ...period, through: event.target.value })} /></label>
+          <label className="grid min-w-0 gap-1 text-sm">Payroll time zone<input className={inputClass} value={period.timeZone} list="payroll-time-zones" spellCheck={false} onChange={(event) => onPeriodChange({ ...period, timeZone: event.target.value })} /></label>
           <datalist id="payroll-time-zones">
             {[...new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])].map((zone) => <option key={zone} value={zone} />)}
           </datalist>

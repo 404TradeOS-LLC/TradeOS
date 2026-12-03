@@ -10,7 +10,7 @@ import { useTeamTimeWorkspace } from "@/components/team-time/use-team-time-works
 
 const fmt = (value: string | null) => value ? new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Now";
 export function TeamTimeWorkspace() {
-  const { data, setData, orgId, setOrgId, mode, setMode, jobId, setJobId, note, setNote, busy, error, setError, notice, editing, setEditing, correctionTrigger, load, act } = useTeamTimeWorkspace();
+  const { data, setData, orgId, setOrgId, mode, setMode, jobId, setJobId, note, setNote, busy, error, setError, notice, editing, setEditing, correctionTrigger, load, act, payPeriod, setPayPeriod } = useTeamTimeWorkspace();
 
   const jobs = data?.jobs ?? [];
   const assigned = jobs.filter((job) => (data?.assignedJobIds ?? []).includes(job.id));
@@ -64,7 +64,7 @@ export function TeamTimeWorkspace() {
 
     {mode === "team" && data.supervisor && <><div className="flex items-center gap-3"><Users className="size-5 text-primary"/><div><h2 className="font-semibold">Set each person’s worker type</h2><p className="text-sm text-muted-foreground">This determines how approved hours are grouped for export.</p></div></div><div className="divide-y rounded-xl border bg-card">{workers.map((worker) => <article key={worker.id} className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-medium">{worker.name}</p><p className="text-sm text-muted-foreground">{worker.role} · {worker.workerType === "employee" ? "W-2 employee" : worker.workerType === "subcontractor" ? "Subcontractor" : "Setup needed"}</p></div><div className="flex gap-2">{(["employee", "subcontractor"] as const).map((type) => <Button key={type} size="sm" variant={worker.workerType === type ? "secondary" : "outline"} disabled={busy || worker.workerType === type} onClick={() => act("configure_profile", { workerId: worker.id, workerType: type })}>{type === "employee" ? "W-2 employee" : "Subcontractor"}</Button>)}</div></article>)}</div><p className="text-sm text-muted-foreground">TradeOS records approved hours. It does not collect tax forms or submit payroll.</p></>}
 
-    {mode === "handoff" && data.supervisor && <PayrollHandoff key={orgId} rows={rows} busy={busy} onReview={() => setMode("review")} />}
+    {mode === "handoff" && data.supervisor && <PayrollHandoff rows={rows} busy={busy} period={payPeriod} onPeriodChange={setPayPeriod} onReview={() => setMode("review")} />}
 
     {editing && <CorrectionDialog shift={editing} onClose={() => setEditing(null)} onSave={(fields) => act("correct", fields)} busy={busy} returnFocusRef={correctionTrigger} />}
     <p className="text-xs text-muted-foreground">Signed-in team access · Server-validated membership · No location verification or payroll submission</p>

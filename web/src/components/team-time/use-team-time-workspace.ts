@@ -2,9 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { teamTimeRequest, type TeamTimeAction } from "@/lib/team-time-api";
-import type { Shift, WorkspaceData } from "@/lib/team-time-model";
+import type { PayPeriod, Shift, WorkspaceData } from "@/lib/team-time-model";
 
 export type TeamTimeMode = "myday" | "review" | "team" | "handoff";
+
+const defaultPayPeriod = (): PayPeriod => ({
+  from: "",
+  through: "",
+  timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+});
 
 const ACTION_NOTICES: Partial<Record<TeamTimeAction, string>> = {
   clock_in: "Clocked in to the assigned job.", break_start: "Break started.", break_end: "Break ended.",
@@ -22,8 +28,20 @@ export function useTeamTimeWorkspace() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [editing, setEditing] = useState<Shift | null>(null);
+  // Payroll selection lives here so navigating to timesheet review (which
+  // unmounts PayrollHandoff) does not discard the chosen dates/time zone.
+  const [payPeriod, setPayPeriod] = useState<PayPeriod>(defaultPayPeriod);
   const correctionTrigger = useRef<HTMLButtonElement | null>(null);
   const loadSequence = useRef(0);
+  const orgIdRef = useRef("");
+
+  // Switching companies resets the payroll selection; same-org reloads
+  // (for example after approving a shift) preserve it.
+  const setOrgIdAndResetPayroll = useCallback((next: string) => {
+    if (next !== orgIdRef.current) setPayPeriod(defaultPayPeriod());
+    orgIdRef.current = next;
+    setOrgId(next);
+  }, []);
 
   const load = useCallback(async (selectedOrg = "") => {
     const sequence = ++loadSequence.current;
@@ -31,7 +49,7 @@ export function useTeamTimeWorkspace() {
       const result = await teamTimeRequest<WorkspaceData>("bootstrap", selectedOrg ? { orgId: selectedOrg } : {});
       if (sequence !== loadSequence.current) return null;
       setData(result);
-      if (result.orgId) setOrgId(result.orgId);
+      if (result.orgId) setOrgIdAndResetPayroll(result.orgId);
       setJobId((current) => result.assignedJobIds?.includes(current) ? current : "");
       setError("");
       return result;
@@ -39,7 +57,7 @@ export function useTeamTimeWorkspace() {
       if (sequence === loadSequence.current) setError(cause instanceof Error ? cause.message : "Team & Time could not load.");
       return null;
     }
-  }, []);
+  }, [setOrgIdAndResetPayroll]);
 
   useEffect(() => {
     let current = true;
@@ -64,5 +82,5 @@ export function useTeamTimeWorkspace() {
     } finally { setBusy(false); }
   }, [load, orgId]);
 
-  return { data, setData, orgId, setOrgId, mode, setMode, jobId, setJobId, note, setNote, busy, error, setError, notice, editing, setEditing, correctionTrigger, load, act };
+  return { data, setData, orgId, setOrgId: setOrgIdAndResetPayroll, mode, setMode, jobId, setJobId, note, setNote, busy, error, setError, notice, editing, setEditing, correctionTrigger, load, act, payPeriod, setPayPeriod };
 }
