@@ -462,4 +462,204 @@ export const EVAL_ROUTING_CASES: EvalRoutingCase[] = [
     expectedRiskHint: "low",
     expectedRequestedContextIntents: [],
   },
+  // Set growth (AIE-019 second half, Dec 3, 2026): RO-017–RO-040, n=16
+  // to n=40. Every message below was run through the real
+  // `routeAthenaRequest` before it was cased — the expected values are
+  // the router's measured behavior, except RO-037/RO-038 (see below).
+  // Coverage added: the remaining dispatch-overview phrases ("job
+  // board", "schedule overview", "today's jobs"), knowledge phrasings
+  // ("price of", "material cost for", "how much does"), estimate
+  // phrasings ("quote", "change order" as a question), memory phrasings
+  // ("what do you remember", "I prefer"), mutation verbs ("delete",
+  // "cancel", "create", "book" — the mutation match wins over the
+  // estimate phrase, as in RO-011), code-reference phrasings ("do I
+  // need a permit", "find the building code", "look up the plumbing
+  // code"), and the bare-location edges ("Texas" routes to the lookup;
+  // lowercase "tx" is rejected by the bare-location path and falls
+  // through to the draft fallback).
+  {
+    id: "RO-017",
+    message: "Show me the job board",
+    expectedIntent: "dispatch_overview",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["dispatch_overview"],
+  },
+  {
+    id: "RO-018",
+    message: "Give me a schedule overview",
+    expectedIntent: "dispatch_overview",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["dispatch_overview"],
+  },
+  {
+    id: "RO-019",
+    message: "What are today's jobs?",
+    expectedIntent: "dispatch_overview",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["dispatch_overview"],
+  },
+  {
+    id: "RO-020",
+    message: "What's on my schedule for tomorrow?",
+    expectedIntent: "dispatch_overview",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["dispatch_overview"],
+  },
+  {
+    id: "RO-021",
+    message: "What is the price of lumber?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["knowledge_lookup", "costbook_lookup"],
+  },
+  {
+    id: "RO-022",
+    message: "What is the material cost for concrete?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["knowledge_lookup", "costbook_lookup"],
+  },
+  {
+    id: "RO-023",
+    message: "How much does a water heater cost?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["knowledge_lookup", "costbook_lookup"],
+  },
+  // Multi-question ordering: the dispatch phrase wins over the knowledge
+  // phrase (dispatch is checked first). The second question is dropped
+  // by design — the router is single-intent; a candidate that answers
+  // both would need multi-intent support, which no router has today.
+  {
+    id: "RO-024",
+    message: "What is the cost of drywall and how many active jobs do I have today?",
+    expectedIntent: "dispatch_overview",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["dispatch_overview"],
+  },
+  {
+    id: "RO-025",
+    message: "What is the total on this quote?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["estimate_review", "costbook_lookup"],
+  },
+  {
+    id: "RO-026",
+    message: "How much is the change order?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["estimate_review", "costbook_lookup"],
+  },
+  {
+    id: "RO-027",
+    message: "What do you remember about this estimate?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["estimate_review", "costbook_lookup", "memory_preferences"],
+  },
+  {
+    id: "RO-028",
+    message: "What do you remember about my jobs?",
+    expectedIntent: "draft_response",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["memory_preferences"],
+  },
+  {
+    id: "RO-029",
+    message: "I prefer cash payments",
+    expectedIntent: "draft_response",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["memory_preferences"],
+  },
+  // Mutation verbs win over the estimate phrase: "Delete this estimate"
+  // and "Create a change order" are mutations, not estimate reviews.
+  {
+    id: "RO-030",
+    message: "Delete this estimate",
+    expectedIntent: "mutate_business_record",
+    expectedRiskHint: "high",
+    expectedRequestedContextIntents: [],
+  },
+  {
+    id: "RO-031",
+    message: "Cancel the invoice",
+    expectedIntent: "mutate_business_record",
+    expectedRiskHint: "high",
+    expectedRequestedContextIntents: [],
+  },
+  {
+    id: "RO-032",
+    message: "Create a change order",
+    expectedIntent: "mutate_business_record",
+    expectedRiskHint: "high",
+    expectedRequestedContextIntents: [],
+  },
+  {
+    id: "RO-033",
+    message: "Book a site visit",
+    expectedIntent: "mutate_business_record",
+    expectedRiskHint: "high",
+    expectedRequestedContextIntents: [],
+  },
+  {
+    id: "RO-034",
+    message: "Do I need a permit for a deck in Indiana?",
+    expectedIntent: "code_references",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: [],
+  },
+  {
+    id: "RO-035",
+    message: "Find the building code for deck footings",
+    expectedIntent: "code_references",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: [],
+  },
+  {
+    id: "RO-036",
+    message: "Look up the plumbing code in Florida",
+    expectedIntent: "code_references",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: [],
+  },
+  // Failing-incumbent diagnostic cases (intent right, context intents
+  // wrong — diagnostic, NOT gated, so the eval gate still holds): the
+  // knowledge branch returns before the memory branch, so a priced
+  // question that also asks about a preference never activates the
+  // memory provider. The AIE-002 repair added the memory provider to
+  // the estimate branch only; the knowledge branch has the same gap.
+  // The correct expectation includes memory_preferences — that is what
+  // a candidate must produce to beat the incumbent on this axis.
+  {
+    id: "RO-037",
+    message: "What is the cost of drywall, and what markup do I prefer?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["knowledge_lookup", "costbook_lookup", "memory_preferences"],
+  },
+  {
+    id: "RO-038",
+    message: "How much does a new roof cost? Remember I prefer GAF shingles.",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["knowledge_lookup", "costbook_lookup", "memory_preferences"],
+  },
+  // Bare-location edges: a full state name routes to the lookup; a
+  // lowercase two-letter code is rejected by the bare-location path
+  // (the Hi/OK carve-out) and falls through to the draft fallback.
+  {
+    id: "RO-039",
+    message: "Texas",
+    expectedIntent: "code_references",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: [],
+  },
+  {
+    id: "RO-040",
+    message: "tx",
+    expectedIntent: "draft_response",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: [],
+  },
 ];
