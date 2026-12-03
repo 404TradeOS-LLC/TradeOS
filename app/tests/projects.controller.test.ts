@@ -10,6 +10,14 @@ const mockPrisma = {
   customer: {
     findFirst: jest.fn(),
   },
+  // getById also loads per-change-order billed/remaining amounts through
+  // InvoicesService (Option A ledger preview data).
+  changeOrder: {
+    findMany: jest.fn(),
+  },
+  changeOrderBilling: {
+    groupBy: jest.fn(),
+  },
 };
 
 jest.mock("../db/client", () => ({ prisma: mockPrisma }));
@@ -110,6 +118,8 @@ describe("projectsController.getById", () => {
     });
 
     const { req, res } = mockReqRes("org-1", "project-1");
+    mockPrisma.changeOrder.findMany.mockResolvedValue([]);
+    mockPrisma.changeOrderBilling.groupBy.mockResolvedValue([]);
     await projectsController.getById(req, res);
 
     const payload = (res.json as jest.Mock).mock.calls[0][0];
