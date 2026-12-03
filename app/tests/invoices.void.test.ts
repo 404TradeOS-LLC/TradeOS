@@ -2,6 +2,7 @@ const invoiceFindFirstMock = jest.fn();
 const invoiceUpdateMock = jest.fn();
 const invoiceDeliveryCreateMock = jest.fn();
 const activityRecordMock = jest.fn();
+const paymentFindFirstMock = jest.fn();
 
 const mockPrisma = {
   invoice: {
@@ -10,6 +11,9 @@ const mockPrisma = {
   },
   invoiceDelivery: {
     create: invoiceDeliveryCreateMock,
+  },
+  payment: {
+    findFirst: paymentFindFirstMock,
   },
 };
 
@@ -51,6 +55,7 @@ const baseInvoice = {
 describe("InvoicesService.void", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    paymentFindFirstMock.mockResolvedValue(null);
   });
 
   it("persists raw 'void' while returning canonical voided status and activity metadata", async () => {
@@ -83,6 +88,23 @@ describe("InvoicesService.void", () => {
 
     await expect(new InvoicesService().void("invoice-1", "org-1", "user-1", "owner")).rejects.toThrow(
       "has already been voided"
+    );
+    expect(invoiceUpdateMock).not.toHaveBeenCalled();
+    expect(invoiceDeliveryCreateMock).not.toHaveBeenCalled();
+    expect(activityRecordMock).not.toHaveBeenCalled();
+  });
+
+  // Option A design doc §6: void releases a voided invoice's change-order
+  // amounts for re-billing, but void does not reverse recorded payments —
+  // releasing a partially-paid invoice's CO share while its payment stands
+  // would let the customer pay twice for that share. Void is blocked when
+  // recorded payments exist; paid invoices are already blocked above.
+  it("rejects voiding an invoice with recorded payments instead of releasing its change-order amounts", async () => {
+    invoiceFindFirstMock.mockResolvedValue(baseInvoice);
+    paymentFindFirstMock.mockResolvedValue({ id: "payment-1" });
+
+    await expect(new InvoicesService().void("invoice-1", "org-1", "user-1", "owner")).rejects.toThrow(
+      "recorded payment"
     );
     expect(invoiceUpdateMock).not.toHaveBeenCalled();
     expect(invoiceDeliveryCreateMock).not.toHaveBeenCalled();

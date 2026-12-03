@@ -134,6 +134,12 @@ export class InvoicesService {
             sortOrder: index,
           })),
         },
+        // Option A ledger: one row per billed change order, written in the
+        // same nested create as the invoice — the invoice and its billing
+        // record commit or roll back together.
+        ...(pricing.changeOrderBillings?.length
+          ? { changeOrderBillings: { create: pricing.changeOrderBillings } }
+          : {}),
       },
     });
     await this.recordDeliveryEvent({
@@ -569,6 +575,18 @@ export class InvoicesService {
     const row = await this.findOrThrow(id, orgId);
     if (row.status === "paid") throw new ApiError(409, `Invoice ${id} has already been paid and cannot be voided`);
     if (row.status === "void") throw new ApiError(409, `Invoice ${id} has already been voided`);
+    // Option A design doc §6: void releases the invoice's change-order
+    // amounts for re-billing, but void reverses no recorded payment — a
+    // partially-paid invoice voided and re-billed would charge the customer
+    // twice for the same share. Block void while recorded payments exist.
+    // (Paid invoices are already blocked above; this covers partials.)
+    const recordedPayment = await prisma.payment.findFirst({
+      where: { invoiceId: id, status: "recorded" },
+      select: { id: true },
+    });
+    if (recordedPayment) {
+      throw new ApiError(409, `Invoice ${id} has a recorded payment and cannot be voided`);
+    }
     const updated = await prisma.invoice.update({ where: { id }, data: { status: "void" } });
     await this.recordDeliveryEvent({
       orgId: orgId ?? row.project.orgId ?? undefined,
@@ -725,24 +743,22 @@ export class InvoicesService {
     // estimate never contained, so an estimate-derived invoice that ignores
     // it underbills (staging Demo Unit A: $604 invoice for a $604 estimate
     // plus an approved $65 CO-1). Append one line per approved change order
-    // on the project, after the estimate lines. Change orders carry no tax
-    // basis of their own, so their amount lands in the subtotal untouched
-    // and the estimate's tax composition is unchanged; the line-total sum
-    // still reconciles with the subtotal. Progress invoices scale change
-    // orders by the same percentComplete as the estimate lines. Manual
-    // (caller-supplied) line items are an explicit direct-input path and
-    // are left alone — the caller owns those lines in full.
-    const approvedChangeOrders = await this.resolveApprovedChangeOrders(input);
-    const changeOrderLines: InvoiceLineItemInput[] = approvedChangeOrders.map((changeOrder) => {
-      const changeOrderTotal = roundCurrency(Number(changeOrder.amount) * scale);
-      return {
-        description: `Change order #${changeOrder.coNumber} — ${changeOrder.description}`,
-        quantity: 1,
-        unitOfMeasure: "job",
-        unitPrice: changeOrderTotal,
-        lineTotal: changeOrderTotal,
-      };
-    });
+    // on the project that still has a remaining billable amount, after the
+    // estimate lines. Change orders carry no tax basis of their own, so
+    // their amount lands in the subtotal untouched and the estimate's tax
+    // composition is unchanged; the line-total sum still reconciles with
+    // the subtotal. Progress invoices scale change orders by the same
+    // percentComplete as the estimate lines. Manual (caller-supplied) line
+    // items are an explicit direct-input path and are left alone — the
+    // caller owns those lines in full.
+    const billableChangeOrders = await this.resolveBillableChangeOrders(input, scale);
+    const changeOrderLines: InvoiceLineItemInput[] = billableChangeOrders.map(({ changeOrder, charge }) => ({
+      description: `Change order #${changeOrder.coNumber} — ${changeOrder.description}`,
+      quantity: 1,
+      unitOfMeasure: "job",
+      unitPrice: charge,
+      lineTotal: charge,
+    }));
     const changeOrderTotal = roundCurrency(changeOrderLines.reduce((sum, line) => sum + (line.lineTotal ?? 0), 0));
 
     return {
@@ -750,21 +766,98 @@ export class InvoicesService {
       lineItems: [...estimateLines, ...changeOrderLines],
       taxPct,
       taxAmount,
-      changeOrderIds: approvedChangeOrders.map((changeOrder) => changeOrder.id),
+      changeOrderIds: billableChangeOrders.map(({ changeOrder }) => changeOrder.id),
+      changeOrderBillings: billableChangeOrders.map(({ changeOrder, charge }) => ({
+        changeOrderId: changeOrder.id,
+        billedAmount: charge,
+      })),
     };
   }
 
   /**
-   * Approved change orders on the project, oldest first, scoped to the
-   * caller's organization through the project (same shape as the
-   * change-orders service's listByProject). Draft and rejected change
-   * orders are not billable and are never included.
+   * Billed and remaining amounts per change order on a project, for the New
+   * invoice form preview: the form lists remaining amounts (scaled by the
+   * progress percentage) and marks fully-billed change orders as excluded,
+   * instead of the full approved amounts. Read-only — no row locks; the
+   * create path re-computes under lock, so a preview that goes stale can
+   * never over-bill. Counts ledger rows on non-voided invoices only,
+   * exactly like the create path.
    */
-  private async resolveApprovedChangeOrders(input: CreateInvoiceInput) {
-    return prisma.changeOrder.findMany({
+  async getChangeOrderBillingRemaining(projectId: string, orgId: string): Promise<Array<{ changeOrderId: string; billedAmount: number; remainingAmount: number }>> {
+    const changeOrders = await prisma.changeOrder.findMany({
+      where: { projectId, project: { orgId } },
+      select: { id: true, amount: true },
+    });
+    const billed = await this.billedAmountsByChangeOrder(changeOrders.map((changeOrder) => changeOrder.id));
+    return changeOrders.map((changeOrder) => {
+      const billedAmount = roundCurrency(billed.get(changeOrder.id) ?? 0);
+      return {
+        changeOrderId: changeOrder.id,
+        billedAmount,
+        remainingAmount: roundCurrency(Number(changeOrder.amount) - billedAmount),
+      };
+    });
+  }
+
+  /**
+   * Approved change orders on the project with the amount this invoice may
+   * bill for each (Option A ledger, design doc §3): remaining = approved −
+   * sum already billed on non-voided invoices, and the charge is capped at
+   * that remaining amount, so a change order is billed once in full or once
+   * through capped progress shares — the final share settles per-share ±1¢
+   * rounding drift instead of over-billing. A CO with nothing remaining
+   * (including a $0 approval) gets no line. Draft and rejected change
+   * orders are not billable and are never included. The CO rows are locked
+   * first (SELECT … FOR UPDATE) so two concurrent creates with different
+   * request keys cannot both bill the same remaining amount.
+   */
+  private async resolveBillableChangeOrders(input: CreateInvoiceInput, scale: number) {
+    const approved = await prisma.changeOrder.findMany({
       where: { projectId: input.projectId, status: "approved", project: { orgId: input.orgId } },
       orderBy: { coNumber: "asc" },
     });
+    await this.lockChangeOrdersForBilling(approved.map((changeOrder) => changeOrder.id));
+    const billed = await this.billedAmountsByChangeOrder(approved.map((changeOrder) => changeOrder.id));
+    return approved
+      .map((changeOrder) => {
+        const remaining = roundCurrency(Number(changeOrder.amount) - (billed.get(changeOrder.id) ?? 0));
+        const charge = Math.min(remaining, roundCurrency(Number(changeOrder.amount) * scale));
+        return { changeOrder, charge };
+      })
+      .filter(({ charge }) => charge > 0);
+  }
+
+  /**
+   * Amount already billed per change order, summed over ledger rows joined
+   * to non-voided invoices. Void releases by exclusion: the rows are kept
+   * as history, but a voided invoice's amounts stop counting, so the next
+   * invoice may bill them again.
+   */
+  private async billedAmountsByChangeOrder(changeOrderIds: string[]): Promise<Map<string, number>> {
+    if (changeOrderIds.length === 0) return new Map();
+    const rows = await prisma.changeOrderBilling.groupBy({
+      by: ["changeOrderId"],
+      where: { changeOrderId: { in: changeOrderIds }, invoice: { status: { not: "void" } } },
+      _sum: { billedAmount: true },
+    });
+    return new Map(rows.map((row) => [row.changeOrderId, Number(row._sum.billedAmount ?? 0)]));
+  }
+
+  /**
+   * Serialize concurrent invoice creates on the same change orders.
+   * Follows the estimate-engine lock idiom (`lockEstimateForMutation`):
+   * the rows are locked inside the create transaction before the remaining
+   * amount is computed, so a concurrent create blocks until this one
+   * commits and then sees the updated billed sums.
+   */
+  private async lockChangeOrdersForBilling(changeOrderIds: string[]): Promise<void> {
+    if (changeOrderIds.length === 0 || typeof prisma.$queryRaw !== "function") return;
+    await prisma.$queryRaw(Prisma.sql`
+      SELECT id FROM change_orders
+      WHERE id IN (${Prisma.join(changeOrderIds.map((id) => Prisma.sql`${id}::uuid`))})
+      ORDER BY id
+      FOR UPDATE
+    `);
   }
 }
 
@@ -775,6 +868,8 @@ interface InvoicePricing {
   taxAmount: number;
   /** Approved change orders appended as lines (estimate-derived invoices only). */
   changeOrderIds?: string[];
+  /** Ledger rows to write with the invoice — one per billed change order. */
+  changeOrderBillings?: Array<{ changeOrderId: string; billedAmount: number }>;
 }
 
 function roundCurrency(value: number): number {
