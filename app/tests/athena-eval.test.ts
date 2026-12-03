@@ -6,7 +6,9 @@ import {
   aggregateScore,
   lineTotalsMatch,
   microAverageRetrieval,
+  rateReport,
   scoreRetrieval,
+  wilsonInterval,
 } from "../modules/athena-eval/scorer";
 import { evalReportPasses, formatEvalReport, runAthenaEval } from "../modules/athena-eval/runner";
 
@@ -87,6 +89,82 @@ describe("AIE-031 eval scorer (pure, hand-computed)", () => {
   });
 });
 
+describe("AIE-032 eval methodology (uncertainty intervals + sample sizes)", () => {
+  test("Wilson 95% interval matches hand-computed values", () => {
+    const sevenOfEight = wilsonInterval(7, 8);
+    expect(sevenOfEight.lower).toBeCloseTo(0.529105, 6);
+    expect(sevenOfEight.upper).toBeCloseTo(0.977583, 6);
+    const eightOfEight = wilsonInterval(8, 8);
+    expect(eightOfEight.lower).toBeCloseTo(0.675584, 6);
+    expect(eightOfEight.upper).toBe(1);
+    const noneOfEight = wilsonInterval(0, 8);
+    expect(noneOfEight.lower).toBe(0);
+    expect(noneOfEight.upper).toBeCloseTo(0.324416, 6);
+    const halfOfTen = wilsonInterval(5, 10);
+    expect(halfOfTen.lower).toBeCloseTo(0.23659, 5);
+    expect(halfOfTen.upper).toBeCloseTo(0.76341, 5);
+  });
+
+  test("n=0 carries no information: the interval spans the whole range", () => {
+    expect(wilsonInterval(0, 0)).toEqual({ lower: 0, upper: 1 });
+    expect(rateReport(0, 0)).toEqual({ rate: 1, n: 0, interval: { lower: 0, upper: 1 } });
+  });
+
+  test("every interval stays inside [0, 1] and brackets its rate", () => {
+    for (let n = 1; n <= 12; n += 1) {
+      for (let k = 0; k <= n; k += 1) {
+        const { lower, upper } = wilsonInterval(k, n);
+        expect(lower).toBeGreaterThanOrEqual(0);
+        expect(upper).toBeLessThanOrEqual(1);
+        expect(lower).toBeLessThanOrEqual(k / n);
+        expect(k / n).toBeLessThanOrEqual(upper);
+        expect(lower).toBeLessThanOrEqual(upper);
+      }
+    }
+  });
+
+  test("rateReport reports the rate alongside its sample size", () => {
+    expect(rateReport(7, 8)).toEqual({
+      rate: 0.875,
+      n: 8,
+      interval: { lower: expect.closeTo(0.529105, 6), upper: expect.closeTo(0.977583, 6) },
+    });
+    expect(rateReport(14, 14).n).toBe(14);
+    expect(rateReport(14, 14).interval.lower).toBeCloseTo(0.784683, 6);
+  });
+
+  test("micro-average carries precision/recall reports and an F1 interval", () => {
+    const micro = microAverageRetrieval([
+      { truePositives: 2, falsePositives: 1, falseNegatives: 0 },
+      { truePositives: 1, falsePositives: 0, falseNegatives: 1 },
+    ]);
+    // Precision 3/4 over 4 judged retrievals; recall 3/4 over 4 judged finds.
+    expect(micro.precisionReport).toEqual({
+      rate: expect.closeTo(3 / 4, 10),
+      n: 4,
+      interval: { lower: expect.closeTo(0.300636, 6), upper: expect.closeTo(0.954414, 6) },
+    });
+    expect(micro.recallReport.n).toBe(4);
+    expect(micro.recallReport.rate).toBeCloseTo(3 / 4, 10);
+    // F1 is monotone in precision and recall, so its interval maps the
+    // component interval endpoints through f1; here both are 3/4.
+    expect(micro.f1Interval.lower).toBeCloseTo(0.300636, 6);
+    expect(micro.f1Interval.upper).toBeCloseTo(0.954414, 6);
+    expect(micro.f1Interval.lower).toBeLessThanOrEqual(micro.f1);
+    expect(micro.f1).toBeLessThanOrEqual(micro.f1Interval.upper);
+  });
+
+  test("vacuous micro-average (no judged items) reports n=0 with a full interval", () => {
+    const micro = microAverageRetrieval([]);
+    expect(micro.precision).toBe(1);
+    expect(micro.recall).toBe(1);
+    expect(micro.f1).toBe(1);
+    expect(micro.precisionReport).toEqual({ rate: 1, n: 0, interval: { lower: 0, upper: 1 } });
+    expect(micro.recallReport).toEqual({ rate: 1, n: 0, interval: { lower: 0, upper: 1 } });
+    expect(micro.f1Interval).toEqual({ lower: 0, upper: 1 });
+  });
+});
+
 describe("AIE-031 eval fixtures", () => {
   test("retrieval cases cover the fixture corpus and the reference fallback", () => {
     expect(EVAL_RETRIEVAL_CASES).toHaveLength(11);
@@ -143,6 +221,42 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     expect(report.estimates.accuracy).toBeGreaterThanOrEqual(BASELINE_ESTIMATE_ACCURACY_FLOOR);
     expect(report.aggregate).toBeGreaterThanOrEqual(BASELINE_AGGREGATE_FLOOR);
     expect(report.passed).toBe(true);
+
+    // AIE-032: every aggregate rate carries its sample size and a 95%
+    // Wilson interval. Baseline: 14 judged TPs, 0 FP, 0 FN (precision and
+    // recall both 14/14); estimate accuracy 7/8.
+    expect(report.retrieval.micro.precisionReport).toEqual({
+      rate: 1,
+      n: 14,
+      interval: { lower: expect.closeTo(0.784683, 6), upper: 1 },
+    });
+    expect(report.retrieval.micro.recallReport).toEqual({
+      rate: 1,
+      n: 14,
+      interval: { lower: expect.closeTo(0.784683, 6), upper: 1 },
+    });
+    expect(report.retrieval.micro.f1Interval.lower).toBeCloseTo(0.784683, 6);
+    expect(report.retrieval.micro.f1Interval.upper).toBe(1);
+    expect(report.estimates.accuracyReport).toEqual({
+      rate: 0.875,
+      n: 8,
+      interval: { lower: expect.closeTo(0.529105, 6), upper: expect.closeTo(0.977583, 6) },
+    });
+    // The aggregate interval is the mean of the F1 and accuracy interval
+    // endpoints (derived, not a direct binomial interval).
+    expect(report.aggregateInterval.lower).toBeCloseTo((0.784683 + 0.529105) / 2, 5);
+    expect(report.aggregateInterval.upper).toBeCloseTo((1 + 0.977583) / 2, 5);
+    expect(report.aggregateInterval.lower).toBeLessThanOrEqual(report.aggregate);
+    expect(report.aggregate).toBeLessThanOrEqual(report.aggregateInterval.upper);
+  });
+
+  test("printed report shows sample sizes and 95% intervals next to every rate", () => {
+    const text = formatEvalReport(runAthenaEval());
+    expect(text).toContain("n=14");
+    expect(text).toContain("n=8");
+    expect(text).toContain("95% CI");
+    expect(text).toContain("[0.7847, 1.0000]");
+    expect(text).toContain("[0.5291, 0.9776]");
   });
 });
 

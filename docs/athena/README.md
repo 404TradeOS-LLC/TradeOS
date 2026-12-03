@@ -404,6 +404,30 @@ Metric definitions (`app/modules/athena-eval/scorer.ts`, `runner.ts`):
 - Aggregate = (retrieval micro-F1 + estimate accuracy) / 2 — equal weight
   to finding the right records and pricing the right lines.
 
+Uncertainty intervals and sample sizes (AIE-032): every aggregate rate in
+the report carries its sample size `n` and a 95% Wilson score interval
+(z = 1.96), computed deterministically from the counts in
+`app/modules/athena-eval/scorer.ts` (`wilsonInterval`, `rateReport`) —
+never from a model judge, and no live-model scoring is involved.
+
+- Precision, recall, and estimate accuracy are binomial rates, so each
+  gets a Wilson interval over its own denominator: precision n = TP + FP,
+  recall n = TP + FN, accuracy n = total estimate cases. The printed
+  report shows `n` and the interval next to each rate.
+- F1 and the aggregate are derived statistics, not binomial rates, so they
+  have no direct Wilson interval. F1 is monotone in precision and recall
+  and the aggregate is monotone in F1 and accuracy, so each derived
+  interval maps its components' interval endpoints through the same
+  formula; the printed report labels these "derived 95% CI".
+- n = 0 carries no information: the interval spans [0, 1] while the point
+  rate keeps the vacuous-1 convention, so a vacuous 1 never reads as
+  certain. The same small-n honesty applies to the baseline itself: with
+  only 14 judged retrieval outcomes and 8 estimate cases, the intervals
+  are wide — precision/recall 1.0 (n=14) is 95% CI [0.7847, 1.0000] and
+  accuracy 0.875 (n=8) is 95% CI [0.5291, 0.9776], so the aggregate
+  0.9375 carries a derived 95% CI of [0.6569, 0.9888]. Do not quote a
+  point rate from this eval without its n and interval.
+
 Regression floors (Dec 2, 2026 baseline, measured on origin/main `b8ea90b3`):
 retrieval micro-F1 1.0, estimate accuracy 0.875 (7/8), aggregate 0.9375.
 Any later run below a floor fails: the eval is a regression gate, not a

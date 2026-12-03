@@ -17,6 +17,11 @@
  * if they ever drift apart, the test's independent assertions fail
  * loudly. Raising or lowering a floor requires recording the new numbers
  * in docs/athena/README.md ("Evaluation baseline") with the reason.
+ *
+ * AIE-032 uncertainty reporting: every aggregate rate in the report
+ * carries its sample size and a 95% Wilson score interval (see scorer).
+ * The printed report shows n and the interval next to each rate; F1 and
+ * aggregate intervals are derived from their components' endpoints.
  */
 import { adjustedMaterialCost, laborCost, sellPrice } from "../estimate-engine/formulas";
 import { parseScopeItems } from "../ai-estimate-assist/scopeItems";
@@ -35,8 +40,11 @@ import {
   aggregateScore,
   lineTotalsMatch,
   microAverageRetrieval,
+  rateReport,
   scoreRetrieval,
+  type ConfidenceInterval,
   type MicroRetrievalScore,
+  type RateReport,
   type RetrievalScore,
 } from "./scorer";
 
@@ -85,8 +93,17 @@ export interface EvalReport {
     passedCount: number;
     total: number;
     accuracy: number;
+    /** Estimate accuracy as a binomial rate: passed / total, n = total. */
+    accuracyReport: RateReport;
   };
   aggregate: number;
+  /**
+   * Derived interval for the aggregate: the mean of the retrieval-F1 and
+   * estimate-accuracy interval endpoints. The aggregate is the mean of two
+   * rates with different denominators, so this is a derived interval, not a
+   * direct binomial interval.
+   */
+  aggregateInterval: ConfidenceInterval;
   passed: boolean;
 }
 
@@ -290,8 +307,13 @@ export function runAthenaEval(): EvalReport {
   const estimateCases = EVAL_ESTIMATE_CASES.map(runEstimateCase);
   const passedCount = estimateCases.filter((c) => c.passed).length;
   const accuracy = estimateCases.length === 0 ? 1 : passedCount / estimateCases.length;
+  const accuracyReport = rateReport(passedCount, estimateCases.length);
 
   const aggregate = aggregateScore(micro.f1, accuracy);
+  const aggregateInterval: ConfidenceInterval = {
+    lower: (micro.f1Interval.lower + accuracyReport.interval.lower) / 2,
+    upper: (micro.f1Interval.upper + accuracyReport.interval.upper) / 2,
+  };
   const passed = evalReportPasses({
     f1: micro.f1,
     accuracy,
@@ -300,8 +322,9 @@ export function runAthenaEval(): EvalReport {
   });
   return {
     retrieval: { cases: retrievalCases, micro, unjudgedRetrieved, verifiedTruePositives, referenceTruePositives },
-    estimates: { cases: estimateCases, passedCount, total: estimateCases.length, accuracy },
+    estimates: { cases: estimateCases, passedCount, total: estimateCases.length, accuracy, accuracyReport },
     aggregate,
+    aggregateInterval,
     passed,
   };
 }
@@ -310,13 +333,18 @@ function formatNumber(value: number): string {
   return value.toFixed(4);
 }
 
+function formatInterval(interval: ConfidenceInterval): string {
+  return `[${formatNumber(interval.lower)}, ${formatNumber(interval.upper)}]`;
+}
+
 export function formatEvalReport(report: EvalReport): string {
   const lines: string[] = [
     "AIE-031 Athena evaluation baseline (deterministic, no live model calls)",
-    `Aggregate: ${formatNumber(report.aggregate)} (floor ${formatNumber(EVAL_AGGREGATE_FLOOR)})`,
-    `Retrieval: micro precision ${formatNumber(report.retrieval.micro.precision)}, recall ${formatNumber(
+    "Uncertainty: 95% Wilson score intervals (AIE-032); n is the sample size behind each rate.",
+    `Aggregate: ${formatNumber(report.aggregate)} (floor ${formatNumber(EVAL_AGGREGATE_FLOOR)}, derived 95% CI ${formatInterval(report.aggregateInterval)})`,
+    `Retrieval: micro precision ${formatNumber(report.retrieval.micro.precision)} (n=${report.retrieval.micro.precisionReport.n}, 95% CI ${formatInterval(report.retrieval.micro.precisionReport.interval)}), recall ${formatNumber(
       report.retrieval.micro.recall,
-    )}, F1 ${formatNumber(report.retrieval.micro.f1)} (floor ${formatNumber(EVAL_RETRIEVAL_F1_FLOOR)})`,
+    )} (n=${report.retrieval.micro.recallReport.n}, 95% CI ${formatInterval(report.retrieval.micro.recallReport.interval)}), F1 ${formatNumber(report.retrieval.micro.f1)} (floor ${formatNumber(EVAL_RETRIEVAL_F1_FLOOR)}, derived 95% CI ${formatInterval(report.retrieval.micro.f1Interval)})`,
     `  TP ${report.retrieval.micro.truePositives}, FP ${report.retrieval.micro.falsePositives}, FN ${report.retrieval.micro.falseNegatives}, unjudged ${report.retrieval.unjudgedRetrieved}`,
     `  verified true positives ${report.retrieval.verifiedTruePositives}, reference true positives ${report.retrieval.referenceTruePositives}`,
   ];
@@ -326,7 +354,7 @@ export function formatEvalReport(report: EvalReport): string {
     );
   }
   lines.push(
-    `Estimates: accuracy ${formatNumber(report.estimates.accuracy)} (${report.estimates.passedCount}/${report.estimates.total}, floor ${formatNumber(EVAL_ESTIMATE_ACCURACY_FLOOR)})`,
+    `Estimates: accuracy ${formatNumber(report.estimates.accuracy)} (${report.estimates.passedCount}/${report.estimates.total}, n=${report.estimates.total}, floor ${formatNumber(EVAL_ESTIMATE_ACCURACY_FLOOR)}, 95% CI ${formatInterval(report.estimates.accuracyReport.interval)})`,
   );
   for (const c of report.estimates.cases) {
     lines.push(`  ${c.id} [${c.kind}] — ${c.passed ? "PASS" : "FAIL"} (${c.detail})`);
