@@ -71,3 +71,20 @@ Posted to #735 as https://github.com/404TradeOS-LLC/TradeOS/issues/735#issuecomm
 - The second-run 0/0 gate is enforced by the workflow step itself (it throws on any non-zero count), and the job's success conclusion is the passing evidence; the step's own summary table is the corroborating record.
 - The provider-denial diagnosis being superseded rests on two observations (re-probe success + a full run with no 401), not on a provider-side explanation — ABC never confirmed why the ~00:39Z denial happened. If a future run fails with a 401/provider denial again, re-probe first; do not blind-rerun.
 - `callWithAuth` still logs nothing about which refresh leg fails (the recommended follow-up from the 2026-11-30 diagnosis). It did not matter for this run, and it remains the known gap for diagnosing the next 401, if one ever occurs.
+
+## Capacity guard for future runs
+
+Use the destination's verified capacity, in bytes, for `--db-capacity-bytes`
+(`ABC_CATALOG_DB_CAPACITY_BYTES`). The default reserve is 256 MiB.
+`--db-min-free-bytes` (`ABC_CATALOG_DB_MIN_FREE_BYTES`) can override that
+reserve but cannot lower it below 128 MiB. The importer checks the reserve
+at startup and before every hierarchy and item batch. A mid-run capacity
+pause is partial, never a successful sync. After freeing space, resume
+against the same persistent database and run ID. Already committed item
+pages are not replayed; the hierarchy prepass remains idempotent and
+restarts from its first page.
+
+This is a batch-boundary safeguard, not a guarantee that provider quotas
+are available or that one batch cannot outgrow the reserve. Verify the
+provider's actual storage and query limits, including other databases if
+the quota is shared. The disposable GitHub job is not a persistent target.

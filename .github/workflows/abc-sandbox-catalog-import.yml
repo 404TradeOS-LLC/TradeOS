@@ -27,7 +27,7 @@ name: ABC shared-catalog import (sandbox, disposable DB)
 # persistent database (staging, once the placement above is unblocked).
 #
 # Pre-flight headroom gate: the importer measures live database usage and
-# refuses to start below ~2 GB free. The capacity figure comes from the
+# refuses to start below the configured reserve (256 MiB by default). The capacity figure comes from the
 # `db_capacity_bytes` input — 10 GiB here, the disposable runner's disk.
 # For a staging run the operator must replace it with the Supabase plan's
 # included storage (dashboard → Settings → Database), per the Phase 1
@@ -69,6 +69,11 @@ on:
         type: number
         required: true
         default: 10737418240
+      db_min_free_bytes:
+        description: Space to reserve between batches (default 256 MiB; minimum 128 MiB)
+        type: number
+        required: true
+        default: 268435456
 
 permissions:
   contents: read
@@ -122,6 +127,7 @@ jobs:
         # test suite. Local-only throwaway password, never a real secret.
         env:
           DB_CAPACITY_BYTES: ${{ inputs.db_capacity_bytes }}
+          DB_MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes }}
         run: |
           set -euo pipefail
           sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
@@ -141,19 +147,26 @@ jobs:
           {
             echo "DATABASE_URL=postgresql://tradeos_app:local-disposable-app@127.0.0.1:55432/tradeos_test?schema=public"
             echo "ABC_CATALOG_DB_CAPACITY_BYTES=${DB_CAPACITY_BYTES}"
+            echo "ABC_CATALOG_DB_MIN_FREE_BYTES=${DB_MIN_FREE_BYTES}"
           } >> "${GITHUB_ENV}"
 
       - name: Pre-flight database headroom (read-only)
         env:
           DATABASE_URL: ${{ env.DATABASE_URL }}
           CAPACITY_BYTES: ${{ inputs.db_capacity_bytes }}
+          MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes }}
         run: |
           set -euo pipefail
           # libpq rejects Prisma-only query parameters (?schema=public).
           psql_url="${DATABASE_URL%%\?*}"
           used_bytes="$(psql "${psql_url}" -X -v ON_ERROR_STOP=1 -Atqc "select pg_database_size(current_database())")"
+          if [[ ! "${CAPACITY_BYTES}" =~ ^[1-9][0-9]{0,14}$ || ! "${MIN_FREE_BYTES}" =~ ^[1-9][0-9]{0,14}$ ]] ||
+            (( MIN_FREE_BYTES < 128 * 1024 * 1024 )); then
+            echo "::error::Capacity and reserve must be positive whole bytes, with a reserve of at least 128 MiB."
+            exit 1
+          fi
           free_bytes="$((CAPACITY_BYTES - used_bytes))"
-          min_free_bytes="$((2 * 1024 * 1024 * 1024))"
+          min_free_mib="$((MIN_FREE_BYTES / 1024 / 1024))"
           {
             echo "## ABC catalog import — pre-flight headroom"
             echo ""
@@ -161,11 +174,11 @@ jobs:
             echo "|---|---|"
             echo "| Database size | $((used_bytes / 1024 / 1024)) MB |"
             echo "| Free (capacity minus size) | $((free_bytes / 1024 / 1024)) MB |"
-            echo "| Minimum free required | 2048 MB |"
+            echo "| Minimum free required | ${min_free_mib} MiB |"
           } >> "${GITHUB_STEP_SUMMARY}"
-          echo "Database size: $((used_bytes / 1024 / 1024)) MB; free: $((free_bytes / 1024 / 1024)) MB (minimum 2048 MB)"
-          if [[ "${free_bytes}" -lt "${min_free_bytes}" ]]; then
-            echo "::error::Less than 2 GB free in the target database; refusing to import."
+          echo "Database size: $((used_bytes / 1024 / 1024)) MB; free: $((free_bytes / 1024 / 1024)) MB (minimum ${min_free_mib} MiB)"
+          if [[ "${free_bytes}" -lt "${MIN_FREE_BYTES}" ]]; then
+            echo "::error::Free space is below the configured reserve; refusing to import."
             exit 1
           fi
 
@@ -210,6 +223,10 @@ jobs:
             const exit = Number(process.env.IMPORT_EXIT);
             const boundedStop = p.status === "partial" && typeof p.error === "string" &&
               p.error.startsWith("catalog_import_bounded_stop");
+            if (exit === 2 && p.status === "partial" && typeof p.error === "string" &&
+                p.error.startsWith("catalog_import_capacity_pause")) {
+              throw new Error("Database reserve reached; no automatic resume. " + p.error);
+            }
             if (p.kind !== "full" || typeof p.itemsSeen !== "number" ||
                 typeof p.providerTotalItems !== "number" || p.providerTotalItems < 1) {
               throw new Error("Import report did not meet the validation contract");
