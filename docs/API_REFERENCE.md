@@ -1609,3 +1609,7 @@ existing result shape and provenance fields.
 ### Athena chat photo field
 
 Authenticated `POST /api/v1/athena/chat` accepts optional `photo`, a canonical base64 JPEG without a data URL prefix, alongside `message` (required). Maximum encoded size is 700,000 characters. A photo request follows the draft-response authorization and provider budget, with no tool execution. Photo bytes are not added to response, audit metadata, or workspace storage.
+
+## ABC catalog import is an operator CLI, not an HTTP endpoint
+
+The shared ABC import checks database capacity before each write batch. A capacity pause is an operator-visible partial run, not a successful sync. It does not change interactive Costbook search or customer pricing. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs).

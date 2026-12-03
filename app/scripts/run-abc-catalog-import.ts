@@ -30,9 +30,12 @@ import {
  *   total database capacity in bytes, recorded by the operator from the
  *   Supabase dashboard; the import refuses to start below ~2 GB free.
  *
+ * --db-min-free-bytes N (or ABC_CATALOG_DB_MIN_FREE_BYTES) overrides the
+ * default 256 MiB cushion; at least 128 MiB is still required.
+ *
  * Stdout carries exactly one JSON report line (counts only — no item
  * content, tokens, or payloads). Progress lines go to stderr. Exit codes:
- * 0 succeeded, 2 partial (bounded stop or provider drift — resumable),
+ * 0 succeeded, 2 partial (bounded stop, capacity pause, or provider drift — resumable),
  * 1 failed.
  */
 export function parseArgs(argv: string[]): {
@@ -41,6 +44,7 @@ export function parseArgs(argv: string[]): {
   resumeRunId?: string;
   correlationId?: string;
   dbCapacityBytes?: number;
+  dbMinFreeBytes?: number;
 } {
   const args = { dryRun: false, maxPages: 0 };
   for (let i = 0; i < argv.length; i++) {
@@ -63,6 +67,10 @@ export function parseArgs(argv: string[]): {
       const value = Number(argv[++i]);
       if (!Number.isInteger(value) || value <= 0) throw new Error("invalid_import_arguments");
       (args as { dbCapacityBytes?: number }).dbCapacityBytes = value;
+    } else if (arg === "--db-min-free-bytes") {
+      const value = Number(argv[++i]);
+      if (!Number.isSafeInteger(value) || value <= 0) throw new Error("invalid_import_arguments");
+      (args as { dbMinFreeBytes?: number }).dbMinFreeBytes = value;
     } else {
       throw new Error("invalid_import_arguments");
     }
@@ -73,6 +81,7 @@ export function parseArgs(argv: string[]): {
     resumeRunId?: string;
     correlationId?: string;
     dbCapacityBytes?: number;
+    dbMinFreeBytes?: number;
   };
 }
 
@@ -159,6 +168,7 @@ async function main(): Promise<number> {
     resumeRunId: args.resumeRunId,
     correlationId: args.correlationId,
     dbCapacityBytes: args.dbCapacityBytes,
+    dbMinFreeBytes: args.dbMinFreeBytes,
     log: (line) => process.stderr.write(line + "\n"),
   });
   // Counts only. No item numbers, names, descriptions, tokens, or payloads.
