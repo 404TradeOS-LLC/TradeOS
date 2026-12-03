@@ -81,3 +81,76 @@ export function dayMapBounds(pins: DayMapPin[]): {
   }
   return { minLat, maxLat, minLon, maxLon };
 }
+
+/**
+ * Identity of the map itself: pin coordinates only. Assignee or status
+ * changes must not recreate the map or reset the user's viewport, so the
+ * map effect keys on this while popup contents refresh separately.
+ */
+export function dayMapIdentityKey(pins: DayMapPin[]): string {
+  return JSON.stringify(pins.map((pin) => [pin.lat, pin.lon]));
+}
+
+/** Display lines for one pin row, shared by the marker popup and the list below the map. */
+export interface DayMapPinRow {
+  title: string;
+  address: string;
+  /** "{time} · {status label}". */
+  meta: string;
+  /** The recorded assignee, or "Unassigned" when none is recorded. */
+  assignee: string;
+}
+
+export function formatDayMapPinRow(pin: DayMapPin, timeLabel: string, statusLabel: string): DayMapPinRow {
+  return {
+    title: pin.title,
+    address: pin.address,
+    meta: `${timeLabel} · ${statusLabel}`,
+    assignee: pin.assignee || "Unassigned",
+  };
+}
+
+/** One basemap tile event, keyed by the tile's source URL. */
+export type TileLoadEvent =
+  | { type: "tileloadstart"; key: string }
+  | { type: "tileload"; key: string }
+  | { type: "tileerror"; key: string };
+
+/**
+ * Which tiles are still loading and which have failed and not recovered.
+ * The basemap notice must reflect the current requests, not a lifetime
+ * success flag: a batch that all fails after an earlier success still
+ * discloses the failure, and a recovered tile clears it.
+ */
+export interface TileFailureTracker {
+  loading: readonly string[];
+  failed: readonly string[];
+}
+
+export function createTileFailureTracker(): TileFailureTracker {
+  return { loading: [], failed: [] };
+}
+
+export function trackTileEvent(tracker: TileFailureTracker, event: TileLoadEvent): TileFailureTracker {
+  switch (event.type) {
+    case "tileloadstart":
+      return tracker.loading.includes(event.key)
+        ? tracker
+        : { ...tracker, loading: [...tracker.loading, event.key] };
+    case "tileload":
+      return {
+        loading: tracker.loading.filter((key) => key !== event.key),
+        failed: tracker.failed.filter((key) => key !== event.key),
+      };
+    case "tileerror":
+      return {
+        loading: tracker.loading.filter((key) => key !== event.key),
+        failed: tracker.failed.includes(event.key) ? tracker.failed : [...tracker.failed, event.key],
+      };
+  }
+}
+
+/** The "Basemap unavailable" notice shows only once the current requests have settled with failures outstanding. */
+export function tileFailureNoticeVisible(tracker: TileFailureTracker): boolean {
+  return tracker.loading.length === 0 && tracker.failed.length > 0;
+}

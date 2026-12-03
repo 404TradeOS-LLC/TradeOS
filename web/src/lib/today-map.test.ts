@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildDayMapPins, dayMapBounds, groupDayMapPins, MAX_DAY_MAP_PINS } from "./today-map.ts";
+import {
+  buildDayMapPins,
+  createTileFailureTracker,
+  dayMapBounds,
+  dayMapIdentityKey,
+  formatDayMapPinRow,
+  groupDayMapPins,
+  tileFailureNoticeVisible,
+  trackTileEvent,
+  MAX_DAY_MAP_PINS,
+} from "./today-map.ts";
 import type { TodayWorkItem } from "./today-model.ts";
 
 function jobItem(overrides: Partial<TodayWorkItem> & { id: string }): TodayWorkItem {
@@ -81,4 +91,75 @@ test("retains recorded assignments and status and groups jobs that share a site"
     ["job-a", "job-b"],
     ["job-c"],
   ]);
+});
+
+test("buildDayMapPins maps blank or whitespace assignees to null and trims addresses", () => {
+  const pins = buildDayMapPins([
+    jobItem({ id: "job-blank", assignee: "   ", siteAddress: "  4050 S State Road 63, Terre Haute, IN 47802  ", latitude: 39.4665, longitude: -87.413 }),
+    jobItem({ id: "job-empty", assignee: "", siteAddress: "1 Main St", latitude: 39.5, longitude: -87.4 }),
+  ]);
+  assert.equal(pins[0].assignee, null);
+  assert.equal(pins[0].address, "4050 S State Road 63, Terre Haute, IN 47802");
+  assert.equal(pins[1].assignee, null);
+});
+
+test("buildDayMapPins passes the recorded status through unchanged", () => {
+  const pins = buildDayMapPins([
+    jobItem({ id: "job-status", status: "on_site", assignee: "Alex", siteAddress: "1 Main St", latitude: 39.5, longitude: -87.4 }),
+  ]);
+  assert.equal(pins[0].status, "on_site");
+});
+
+test("dayMapIdentityKey ignores assignee and status changes but moves with coordinates", () => {
+  const pin = { ...basePin, id: "a", title: "A", address: "1 Main St", lat: 39.4, lon: -87.5, assignee: "Alex", status: "scheduled" };
+  const detailOnly = { ...pin, assignee: "Morgan", status: "on_site" };
+  const moved = { ...pin, lat: 39.41 };
+  assert.equal(dayMapIdentityKey([pin]), dayMapIdentityKey([detailOnly]));
+  assert.notEqual(dayMapIdentityKey([pin]), dayMapIdentityKey([moved]));
+});
+
+test("formatDayMapPinRow falls back to Unassigned and composes the time and status line", () => {
+  const pin = { ...basePin, id: "a", title: "Roof", address: "1 Main St", lat: 39.4, lon: -87.5, assignee: null, status: "scheduled" };
+  assert.deepEqual(formatDayMapPinRow(pin, "9:00 AM", "Scheduled"), {
+    title: "Roof",
+    address: "1 Main St",
+    meta: "9:00 AM · Scheduled",
+    assignee: "Unassigned",
+  });
+  assert.equal(formatDayMapPinRow({ ...pin, assignee: "Alex" }, "9:00 AM", "Scheduled").assignee, "Alex");
+});
+
+test("tile failure tracker reports failures after an earlier successful load", () => {
+  let tracker = createTileFailureTracker();
+  assert.equal(tileFailureNoticeVisible(tracker), false);
+  // One tile loads fine.
+  tracker = trackTileEvent(tracker, { type: "tileloadstart", key: "https://tile/a.png" });
+  tracker = trackTileEvent(tracker, { type: "tileload", key: "https://tile/a.png" });
+  assert.equal(tileFailureNoticeVisible(tracker), false);
+  // A later tile fails with nothing else in flight: the notice must show.
+  tracker = trackTileEvent(tracker, { type: "tileloadstart", key: "https://tile/b.png" });
+  tracker = trackTileEvent(tracker, { type: "tileerror", key: "https://tile/b.png" });
+  assert.equal(tileFailureNoticeVisible(tracker), true);
+});
+
+test("tile failure tracker waits for the current batch and clears when tiles recover", () => {
+  let tracker = createTileFailureTracker();
+  tracker = trackTileEvent(tracker, { type: "tileloadstart", key: "https://tile/a.png" });
+  tracker = trackTileEvent(tracker, { type: "tileloadstart", key: "https://tile/b.png" });
+  tracker = trackTileEvent(tracker, { type: "tileerror", key: "https://tile/a.png" });
+  // One tile still loading: the batch has not settled, so no notice yet.
+  assert.equal(tileFailureNoticeVisible(tracker), false);
+  tracker = trackTileEvent(tracker, { type: "tileload", key: "https://tile/b.png" });
+  assert.equal(tileFailureNoticeVisible(tracker), true);
+  // The failed tile recovers on a later load: the notice clears.
+  tracker = trackTileEvent(tracker, { type: "tileloadstart", key: "https://tile/a.png" });
+  tracker = trackTileEvent(tracker, { type: "tileload", key: "https://tile/a.png" });
+  assert.equal(tileFailureNoticeVisible(tracker), false);
+});
+
+test("tile failure tracker reports a batch that all fails before any load", () => {
+  let tracker = createTileFailureTracker();
+  tracker = trackTileEvent(tracker, { type: "tileloadstart", key: "https://tile/a.png" });
+  tracker = trackTileEvent(tracker, { type: "tileerror", key: "https://tile/a.png" });
+  assert.equal(tileFailureNoticeVisible(tracker), true);
 });
