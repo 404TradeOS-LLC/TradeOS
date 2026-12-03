@@ -488,8 +488,8 @@ Performance budgets (`npm run athena:perf`, Dec 3, 2026, RT-6): the gate
 enforces the context, planner, model, and tool fanout budgets in
 `app/modules/athena-perf/` (budgets, fixtures, runner) with
 `app/tests/athena-perf.test.ts`, deterministic and offline — no live model
-calls, no key, no network. Measured on the release candidate: 14/14
-budget cases pass, compliance 1.0 (n=14, 95% CI [0.7847, 1.0000]).
+calls, no key, no network. Measured on the release candidate: 15/15
+budget cases pass, compliance 1.0 (n=15, 95% CI [0.7961, 1.0000]).
 Context 131,072 bytes / 32,768 tokens / 4 providers (provider aggregate
 98,304 / 24,576 / 4); round trips 2; model 1,024 max output tokens,
 `gemini-3.5-flash-lite`, $1/day spend cap default, 4,000-char message cap.

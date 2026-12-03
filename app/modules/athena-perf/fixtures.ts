@@ -63,6 +63,15 @@ export const PERF_AGGREGATE_OVERFLOW_DATA_BYTES = 40_000;
 /** Per-provider maxBytes for that assembly: high enough that only the aggregate rule can fire. */
 export const PERF_AGGREGATE_OVERFLOW_PROVIDER_MAX_BYTES = 100_000;
 
+/**
+ * Token-only aggregate boundary: two sections whose serialized sizes sum
+ * exactly to the aggregate byte budget (49,153 + 49,151 = 98,304) but
+ * whose separately rounded token estimates sum past the token budget
+ * (ceil(49,153/4) + ceil(49,151/4) = 12,289 + 12,288 = 24,577 > 24,576).
+ * Bytes alone would admit both; only the token guard can omit the second.
+ */
+export const PERF_TOKEN_ONLY_SECTION_BYTES: readonly [number, number] = [49_153, 49_151];
+
 /** Small payload used by the baseline / overflow assemblies. */
 export const PERF_SMALL_DATA = { note: "perf fixture" };
 

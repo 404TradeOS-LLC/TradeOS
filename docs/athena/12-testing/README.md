@@ -121,8 +121,8 @@ suite like `athena:eval`). The target names all four gates now that the
 fourth exists — the earlier target listed only three because `athena:perf`
 was a contract name, not a gate; adding it is the RT-6 completion, recorded
 here with the reason per the changing-a-target rule. Measured on the
-release candidate (main `0dffa062` + this branch): 14/14 budget cases pass,
-compliance 1.0 (n=14, 95% CI [0.7847, 1.0000]). No gate may be claimed
+release candidate (main `0dffa062` + this branch): 15/15 budget cases pass,
+compliance 1.0 (n=15, 95% CI [0.7961, 1.0000]). No gate may be claimed
 green from generic app/web checks alone once the Athena surface exists.
 
 RT-7: there is no separate minimum-n target in this record. The interval
@@ -191,16 +191,18 @@ change (4 estimator + 5 dispatcher + 4 office + 4 field + 4 costbook).
 
 ### Measured result (release candidate, main `0dffa062` + this branch)
 
-`npm run athena:perf` 9/9 tests; 14/14 budget cases pass, compliance 1.0
-(n=14, 95% CI [0.7847, 1.0000]):
+`npm run athena:perf` 9/9 tests; 15/15 budget cases pass, compliance 1.0
+(n=15, 95% CI [0.7961, 1.0000]):
 
-- Context (4/4): baseline assembly admits 4 providers, 1,609 bytes /
+- Context (5/5): baseline assembly admits 4 providers, 1,609 bytes /
   402 estimated tokens (aggregate 98,304 / 24,576); an oversized section
   is omitted with `max_bytes_exceeded` and contributes no data; a 5th
   provider is omitted with
   `aggregate_context_provider_limit_exceeded`; aggregate overflow admits
   2 of 4 providers (80,785 bytes / 20,197 tokens) and omits the rest with
-  `aggregate_context_budget_exceeded`.
+  `aggregate_context_budget_exceeded`; a token-only boundary (two sections
+  totalling exactly 98,304 bytes but 24,577 estimated tokens) omits the
+  second section on the token guard alone.
 - Planner (2/2): recorded per-intent fanout plans inside the budget
   (worst 2 tool-call steps, `dispatch_overview`); round-trip cap 2
   enforced (`nextRoundTripCount` throws on the 3rd).

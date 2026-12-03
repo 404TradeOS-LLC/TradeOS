@@ -29,7 +29,7 @@
  * total cases, a binomial rate reported with n and a 95% Wilson interval
  * (reused from app/modules/athena-eval/scorer.ts — never a model judge).
  * The gate verdict is all-cases-pass; the interval is the honest
- * statement at this n (14/14 is 95% CI [0.7847, 1.0000], not certainty).
+ * statement at this n (15/15 is 95% CI [0.7961, 1.0000], not certainty).
  */
 import { assembleAthenaContext } from "../athena-context-engine/assembler";
 import { ATHENA_CONTEXT_BUDGET, ATHENA_PROVIDER_AGGREGATE_BUDGET } from "../athena-context-engine/budget";
@@ -69,6 +69,7 @@ import {
   PERF_PRODUCTION_TOOL_COUNT,
   PERF_RECORDED_INTENT_FANOUT,
   PERF_SMALL_DATA,
+  PERF_TOKEN_ONLY_SECTION_BYTES,
 } from "./fixtures";
 
 export interface PerfCaseResult {
@@ -106,6 +107,23 @@ function buildAssemblyRequest(overrides: Partial<AthenaContextAssemblyRequest> =
     explicitSections: [],
     ...overrides,
   };
+}
+
+/** Assemble the given sections, each carrying a blob payload of the given length. */
+async function assembleBlobSections(
+  sections: readonly AthenaContextSectionName[],
+  blobLengths: readonly number[],
+): Promise<AthenaContextAssemblyResult> {
+  const registry = createAthenaContextRegistry();
+  sections.forEach((section, index) => {
+    registry.register(
+      perfProvider(section, {
+        data: { blob: "x".repeat(blobLengths[index] ?? 0) },
+        maxBytes: PERF_AGGREGATE_OVERFLOW_PROVIDER_MAX_BYTES,
+      }),
+    );
+  });
+  return assembleAthenaContext(registry, buildAssemblyRequest());
 }
 
 /** Same estimator the assembler uses (serialized section bytes, ~4 chars per token). */
@@ -211,15 +229,61 @@ async function runContextCases(): Promise<PerfCaseResult[]> {
     const measured = measureAssembly(result);
     const reasons = omissionReasons(result);
     const passed =
+      measured.providers === 2 &&
       measured.bytes <= ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes &&
       measured.tokens <= ATHENA_PROVIDER_AGGREGATE_BUDGET.maxEstimatedTokens &&
-      countSections(result, "omitted") >= 1 &&
+      countSections(result, "omitted") === 2 &&
       reasons.includes("aggregate_context_budget_exceeded");
     cases.push({
       id: "CTX-004",
       family: "context",
       passed,
       detail: `providers=${measured.providers} bytes=${measured.bytes}/${ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes} tokens=${measured.tokens}/${ATHENA_PROVIDER_AGGREGATE_BUDGET.maxEstimatedTokens} omitted=${countSections(result, "omitted")} reasons=[${reasons.join(", ")}]`,
+    });
+  }
+
+  // CTX-005 — aggregate-token overflow, independent of the byte limit:
+  // two sections whose serialized sizes sum exactly to the aggregate byte
+  // budget but whose separately rounded token estimates sum past the token
+  // budget. Bytes alone would admit both; only the token guard can omit
+  // the second section.
+  {
+    const sections = PERF_BASELINE_CONTEXT_SECTIONS.slice(0, 2);
+    const [firstTarget, secondTarget] = PERF_TOKEN_ONLY_SECTION_BYTES;
+    // Probe-calibrate the blob length per section: the serialized section
+    // carries fixed metadata, so measure a probe assembly and grow each
+    // blob by the exact byte delta to its target serialized size (one
+    // blob character is exactly one serialized byte).
+    const probeLength = 40_000;
+    const probe = await assembleBlobSections(sections, [probeLength, probeLength]);
+    const lengths = sections.map((section, index) => {
+      const serialized = Buffer.byteLength(JSON.stringify(probe.sections[section] ?? {}), "utf8");
+      return probeLength + (PERF_TOKEN_ONLY_SECTION_BYTES[index] - serialized);
+    });
+    // Verify the calibration landed: each section alone serializes to its
+    // target size before the two-section assembly relies on it.
+    const firstAlone = await assembleBlobSections([sections[0]], [lengths[0]]);
+    const secondAlone = await assembleBlobSections([sections[1]], [lengths[1]]);
+    const firstBytes = Buffer.byteLength(JSON.stringify(firstAlone.sections[sections[0]] ?? {}), "utf8");
+    const secondBytes = Buffer.byteLength(JSON.stringify(secondAlone.sections[sections[1]] ?? {}), "utf8");
+    const firstTokens = Math.ceil(firstBytes / 4);
+    const secondTokens = Math.ceil(secondBytes / 4);
+    const result = await assembleBlobSections(sections, lengths);
+    const measured = measureAssembly(result);
+    const reasons = omissionReasons(result);
+    const passed =
+      firstBytes === firstTarget &&
+      secondBytes === secondTarget &&
+      firstBytes + secondBytes <= ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes &&
+      firstTokens + secondTokens > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxEstimatedTokens &&
+      measured.providers === 1 &&
+      countSections(result, "omitted") === 1 &&
+      reasons.includes("aggregate_context_budget_exceeded");
+    cases.push({
+      id: "CTX-005",
+      family: "context",
+      passed,
+      detail: `sectionBytes=${firstBytes}+${secondBytes}=${firstBytes + secondBytes}/${ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes} tokens=${firstTokens}+${secondTokens}=${firstTokens + secondTokens}/${ATHENA_PROVIDER_AGGREGATE_BUDGET.maxEstimatedTokens} providers=${measured.providers} omitted=${countSections(result, "omitted")} reasons=[${reasons.join(", ")}]`,
     });
   }
 
@@ -326,15 +390,18 @@ function runPlannerCases(): PerfCaseResult[] {
   }
 
   // PLN-004 — round-trip cap: 2 round trips allowed, the 3rd throws.
+  // The case pins the recorded default cap, not the deployment setting:
+  // with ATHENA_MAX_LIFECYCLE_ROUND_TRIPS raised, the runtime allows more
+  // round trips, but the gate still verifies the default of 2.
   {
-    const cap = getMaxRoundTrips();
+    const cap = getMaxRoundTrips({});
     let first = -1;
     let second = -1;
     let thirdThrew = false;
     try {
-      first = nextRoundTripCount(0);
-      second = nextRoundTripCount(1);
-      nextRoundTripCount(2);
+      first = nextRoundTripCount(0, cap);
+      second = nextRoundTripCount(1, cap);
+      nextRoundTripCount(2, cap);
     } catch (error) {
       thirdThrew = error instanceof AthenaRoundTripBudgetExceededError;
     }
@@ -540,7 +607,8 @@ async function runModelCases(): Promise<PerfCaseResult[]> {
       underResult.admitted.length === 2 &&
       underResult.withheld === 0 &&
       underBytes <= maxBytes &&
-      overResult.withheld >= 1 &&
+      overResult.withheld === 1 &&
+      overResult.admitted.some((entry) => entry.key === "costbook") &&
       overBytes <= maxBytes &&
       overResult.admitted.every((entry) => entry.key !== "knowledgeEngine");
     cases.push({
@@ -582,12 +650,33 @@ export function perfReportPasses(passed: number, total: number): boolean {
 }
 
 export async function runAthenaPerf(): Promise<PerfReport> {
-  const cases = [
-    ...(await runContextCases()),
-    ...runPlannerCases(),
-    ...(await runModelCases()),
-    ...runBudgetCases(),
+  const cases: PerfCaseResult[] = [];
+  // A throwing case must not take the report down with it: capture the
+  // failure as a failed case (with its family and the error), keep running
+  // the remaining families, and still fail the gate — the report prints,
+  // and the command exits non-zero on the failed case.
+  const familyRunners: Array<{
+    family: PerfCaseResult["family"];
+    prefix: string;
+    run: () => Promise<PerfCaseResult[]> | PerfCaseResult[];
+  }> = [
+    { family: "context", prefix: "CTX", run: runContextCases },
+    { family: "planner", prefix: "PLN", run: runPlannerCases },
+    { family: "model", prefix: "MDL", run: runModelCases },
+    { family: "budgets", prefix: "BUD", run: runBudgetCases },
   ];
+  for (const { family, prefix, run } of familyRunners) {
+    try {
+      cases.push(...(await run()));
+    } catch (error) {
+      cases.push({
+        id: `${prefix}-ERR`,
+        family,
+        passed: false,
+        detail: `runner threw: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  }
   const passedCount = cases.filter((c) => c.passed).length;
   return {
     cases,

@@ -84,8 +84,8 @@ describe("athena:perf full run (deterministic, offline)", () => {
     // shows the budgets + measured values on every run.
     console.log(formatPerfReport(report));
 
-    expect(report.cases).toHaveLength(14);
-    expect(report.families.context.total).toBe(4);
+    expect(report.cases).toHaveLength(15);
+    expect(report.families.context.total).toBe(5);
     expect(report.families.planner.total).toBe(2);
     expect(report.families.model.total).toBe(5);
     expect(report.families["tool-fanout"].total).toBe(2);
@@ -96,17 +96,17 @@ describe("athena:perf full run (deterministic, offline)", () => {
       expect(c.passed).toBe(true);
     }
 
-    // Compliance is a binomial rate: 14/14, n=14, 95% CI [0.7847, 1.0000].
-    // 14/14 is not certainty — the lower bound is the honest statement.
+    // Compliance is a binomial rate: 15/15, n=15, 95% CI [0.7961, 1.0000].
+    // 15/15 is not certainty — the lower bound is the honest statement.
     expect(report.compliance).toEqual({
       rate: 1,
-      n: 14,
-      interval: { lower: expect.closeTo(0.784683, 6), upper: 1 },
+      n: 15,
+      interval: { lower: expect.closeTo(0.796111, 6), upper: 1 },
     });
     expect(report.families.context.report).toEqual({
       rate: 1,
-      n: 4,
-      interval: { lower: expect.closeTo(0.5101, 4), upper: 1 },
+      n: 5,
+      interval: { lower: expect.closeTo(0.5655, 4), upper: 1 },
     });
 
     // Spot-check the measured values, not just the verdict.
@@ -115,22 +115,25 @@ describe("athena:perf full run (deterministic, offline)", () => {
     expect(byId.get("CTX-002")?.detail).toContain("max_bytes_exceeded");
     expect(byId.get("CTX-003")?.detail).toContain("aggregate_context_provider_limit_exceeded");
     expect(byId.get("CTX-004")?.detail).toContain("aggregate_context_budget_exceeded");
+    expect(byId.get("CTX-004")?.detail).toContain("omitted=2");
+    expect(byId.get("CTX-005")?.detail).toContain("aggregate_context_budget_exceeded");
+    expect(byId.get("CTX-005")?.detail).toContain("tokens=12289+12288=24577/24576");
     expect(byId.get("PLN-001")?.detail).toContain("worst tool_call steps=2/8");
     expect(byId.get("PLN-002")?.detail).toContain("tool_call steps=8/8");
     expect(byId.get("PLN-003")?.detail).toContain("AthenaPlannerError");
     expect(byId.get("PLN-004")?.detail).toContain("cap=2");
     expect(byId.get("MDL-004")?.detail).toContain("network=untouched");
     expect(byId.get("MDL-005")?.detail).toContain("withheld=0");
+    expect(byId.get("MDL-005")?.detail).toContain("withheld=1");
     expect(byId.get("BUD-001")?.detail).toContain("12 budgets recorded");
   });
 
   test("printed report shows sample sizes and 95% intervals next to every rate", async () => {
     const text = formatPerfReport(await runAthenaPerf());
-    expect(text).toContain("n=14");
-    expect(text).toContain("n=4");
+    expect(text).toContain("n=15");
     expect(text).toContain("n=5");
     expect(text).toContain("95% CI");
-    expect(text).toContain("[0.7847, 1.0000]");
+    expect(text).toContain("[0.7961, 1.0000]");
     expect(text).toContain("Result: PASS");
     expect(text).toContain("no live model calls");
   });
