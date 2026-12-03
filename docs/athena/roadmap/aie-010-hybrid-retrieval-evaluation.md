@@ -61,7 +61,9 @@ a vector model would supposedly earn its keep, so slang is what was measured.
   from a total miss.
 - **Probes:** 42 scored + 3 unscored observation probes (`trim`, `finish`,
   `panel` — genuinely ambiguous, no single right answer) + 2 corpus-gap probes
-  (`spackle`, `gyp board` — no target exists in the snapshot at all; see §4).
+  (`spackle` — no target exists in the snapshot at all; see §4) + 1 synonym-gap
+  observation probe (`gyp board` — the concept exists as Drywall Hang / gypsum
+  sheathing; the seam cannot connect the terms; see §4).
   Every mustFind/mustNotFind id was verified live against the snapshot before
   scoring; no id or target was invented. The six synonym pairs come from
   `semantic-search.md`'s own table; the rest are contractor slang, plurals,
@@ -162,25 +164,33 @@ Every failure was classified against the live top-5 output, not assumed. The
 classes matter because only one of them — a conceptual link no finite alias
 table can capture — would justify vectors. None of the 20 is in that class.
 
-### (a) Synonym / slang — 7 probes, all closable by the doc's own synonym table
+### (a) Synonym / slang — 7 scored probes (+ `gyp board`, unscored), all closable by the doc's own synonym table
 
-`mudding`, `sheetrock`, `mud`, `gyp`, `stick built`, `footer`, `demo`. In each
+`mudding`, `sheetrock`, `mud`, `gyp`, `stick built`, `footer`, `demo` — plus
+`gyp board` (unscored observation probe; the concept exists as Drywall Hang /
+gypsum sheathing, so it is a synonym gap, not a corpus gap — see §4d). In each
 case the slang term shares no token with the target, so the lexical seam
 returns nothing (or, for `demo`, demolition records that match the token in
 their notes while the specific target does not rank). But the connection in
 every case is a *convention*, not a concept: it is exactly one alias entry.
-`semantic-search.md` §1 already specifies six of these resolutions
-(greenboard, mudding, type x, rebar grid, sheetrock, canopy clear) — they were
-simply never implemented. A governed alias map (`mudding → tape and finish`,
-`sheetrock → drywall`, `mud → joint compound`, `gyp → gypsum`,
-`stick built → wood stud framing`, `footer → footing`, `demo → demolition`)
-closes all seven deterministically, with exact provenance preserved: the
+`semantic-search.md` §1 already specifies six synonym pairs (greenboard,
+mudding, type x, rebar grid, sheetrock, canopy clear) — but only two of the
+seven failed queries (`mudding`, `sheetrock`) are among them; the other five
+(`mud`, `gyp`, `stick built`, `footer`, `demo`) need new entries specified
+here, not just the existing table. A governed alias map (`mudding → tape and
+finish`, `sheetrock → drywall`, `mud → joint compound`, `gyp → gypsum`,
+`stick built → wood stud framing`, `footer → footing`, `demo → demolition`,
+`gyp board → drywall`) closes all seven scored probes (plus `gyp board`)
+deterministically, with exact provenance preserved: the
 retrieved row still carries its source id, and the alias that fired is
-auditable in the rationale. Note the steelman and why it fails: a general
-embedding model might know `sheetrock ≈ drywall`, but it would be as lost as
-the lexical seam on `mudding ≈ tape and finish` (a trade convention, not a
-general-language fact), and it would rank stone senses for `rock`. The alias
-table is more accurate than vectors on this set, not less.
+auditable in the rationale. Note the steelman and why it fails as a hypothesis
+(no vector retrieval was run, so this is reasoning, not a measured
+comparison): a general embedding model might know `sheetrock ≈ drywall`, but
+it would plausibly be as lost as the lexical seam on `mudding ≈ tape and
+finish` (a trade convention, not a general-language fact), and it would rank
+stone senses for `rock`. On this reasoning the alias table is the more
+accurate approach for this set — a judgment to be tested by measurement, not
+a measured result.
 
 ### (b) Plural / morphology — 3 probes, deterministic
 
@@ -209,14 +219,16 @@ preference), not retrieval-model fixes. Under the lenient view (any
 right-trade record in the top 5), six of these seven pass — the user already
 gets usable results; only the specific mustFind is buried.
 
-### (d) Corpus gaps — 3 concepts, no retrieval method can fix
+### (d) Corpus gaps — 2 concepts, no retrieval method can fix
 
-`spackle` (0 items in the snapshot), `gyp board` (no gypsum-board item),
-`sill plate` (no sill-plate item; the probe's mustFind was the weak substitute
-Sill Sealer, which itself did not rank). A vector search over the same corpus
-returns nothing for these too — the records do not exist. The fix is corpus
-coverage (add the items, or record the deliberate omission), tracked under
-AIE-015 knowledge lifecycle, not AIE-010.
+`spackle` (0 items in the snapshot), `sill plate` (no sill-plate item — the
+phrase appears only in another item's notes; the probe's mustFind was the weak
+substitute Sill Sealer, which itself did not rank). A vector search over the
+same corpus returns nothing for these too — the records do not exist. The fix
+is corpus coverage (add the items, or record the deliberate omission), tracked
+under AIE-015 knowledge lifecycle, not AIE-010. (`gyp board` was listed here
+in the first draft; it is not a corpus gap — the concept exists as Drywall
+Hang / gypsum sheathing — and is reclassified as a synonym gap in §4a.)
 
 ### (e) Ambiguity needing context — 1 probe
 
@@ -239,12 +251,13 @@ rather than a trade-wide match) closes it. Vectors would plausibly do well
 here — `hardie` is semantically close to fiber cement specifically — but the
 deterministic fix is smaller, exact, and auditable, so it goes first.
 
-**Tally:** 7 synonym + 3 morphology + 7 ranking + 3 corpus + 1 ambiguity +
-1 scoring-design = 22? No — 7 + 3 + 7 + 3 + 1 + 1 = 22, which double-counts
-`tape and float` (ranking + partial synonym) and `sill plate` (corpus +
-weak-target ranking). Unique failures: 20. The classification is a lens, not
-a partition; the point that survives any recount is that zero failures need a
-vector model.
+**Tally:** 8 synonym (7 scored + `gyp board`, unscored) + 3 morphology +
+7 ranking + 2 corpus (1 scored, `sill plate`, + `spackle`, unscored) +
+1 ambiguity + 1 scoring-design = 22 assignments over 20 scored failures +
+2 unscored probes. No probe is double-counted: `tape and float` is listed
+only under ranking, `sill plate` only under corpus — the earlier draft's
+double-count explanation was wrong. The point that survives any recount is
+that no failure was identified as requiring a vector model.
 
 ## 5. Why the strict numbers understate the seam (and why the verdict stands anyway)
 
@@ -281,8 +294,13 @@ failure no deterministic rule closes. Concrete triggers:
 
 1. **Implement the `semantic-search.md` synonym table as a governed alias
    map** in the Knowledge Runtime (AIE-009 follow-up; the natural owner of
-   this work). Alias firings must be visible in the search rationale so the
-   Truth Protocol can audit them. Closes §4a (7 probes).
+   this work) — but the map must cover all eight §4a entries, not just the
+   existing table: the existing table specifies only two of the seven failed
+   queries (`mudding`, `sheetrock`); the other five (`mud`, `gyp`,
+   `stick built`, `footer`, `demo`) plus `gyp board → drywall` are new
+   entries specified in §4a. Alias firings must be visible in the search
+   rationale so the Truth Protocol can audit them. Closes §4a (7 scored
+   probes + `gyp board`, unscored).
 2. **Plural / morphology normalization** in `tokenize` — after re-running
    this probe set against #1265's merged head, so the AM-003 lane's plural
    fix is not duplicated. Closes §4b (3 probes).
@@ -291,8 +309,9 @@ failure no deterministic rule closes. Concrete triggers:
    `flashing` / `header` / `underlayment` surface the most specific match
    instead of the alphabetical one), and the `hardie` brand-alias fix (§4f).
    Closes §4c + §4f (8 probes).
-4. **Corpus coverage** for `spackle`, `sill plate`, `gyp board` — add the
+4. **Corpus coverage** for `spackle`, `sill plate` — add the
    items or record the deliberate omission (AIE-015). Closes §4d.
+   (`gyp board` is not a corpus gap — see §4a — and is covered by step 1.)
 5. **Promote this probe set to permanent eval cases** (RT-012+ in
    `app/modules/athena-eval/fixtures.ts`, with the count assertions in
    `app/tests/athena-eval.test.ts` bumped) *after* steps 1–4 land, so the
