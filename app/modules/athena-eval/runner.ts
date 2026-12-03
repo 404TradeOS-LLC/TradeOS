@@ -1,0 +1,336 @@
+/**
+ * AIE-031 evaluation runner — executes the fixtures against the real
+ * deterministic seams and aggregates the result. No network, no live
+ * model calls, no randomness.
+ *
+ * Retrieval runs the real retrieval paths: the fixture corpus through
+ * searchKnowledgeRecords, reference items/assemblies through the #1236
+ * reference search over the vendored Knowledge Engine snapshot.
+ *
+ * Estimates run the real deterministic seams: per-clause scope parsing,
+ * KnowledgeRuntimeService.matchScope, and the estimate formulas.
+ *
+ * Regression floors (Dec 2, 2026 baseline on origin/main b8ea90b3):
+ * retrieval micro-F1 1.0, estimate accuracy 0.875 (7/8 — AM-003, the
+ * mixed window + roof-flashing scope, is the known gap), aggregate
+ * 0.9375. The floors are duplicated in app/tests/athena-eval.test.ts;
+ * if they ever drift apart, the test's independent assertions fail
+ * loudly. Raising or lowering a floor requires recording the new numbers
+ * in docs/athena/README.md ("Evaluation baseline") with the reason.
+ */
+import { adjustedMaterialCost, laborCost, sellPrice } from "../estimate-engine/formulas";
+import { parseScopeItems } from "../ai-estimate-assist/scopeItems";
+import { searchReferenceAssemblies, searchReferenceCostItems } from "../costbook/knowledgeReferenceSearch";
+import type { CostDataProvenanceStatus } from "../costbook/provenance";
+import { searchKnowledgeRecords } from "../knowledge-runtime/repository";
+import { KnowledgeRuntimeService } from "../knowledge-runtime/service";
+import {
+  EVAL_ESTIMATE_CASES,
+  EVAL_FIXTURE_CORPUS,
+  EVAL_RETRIEVAL_CASES,
+  type EvalEstimateCase,
+  type EvalRetrievalCase,
+} from "./fixtures";
+import {
+  aggregateScore,
+  lineTotalsMatch,
+  microAverageRetrieval,
+  scoreRetrieval,
+  type MicroRetrievalScore,
+  type RetrievalScore,
+} from "./scorer";
+
+export const EVAL_RETRIEVAL_F1_FLOOR = 1;
+export const EVAL_ESTIMATE_ACCURACY_FLOOR = 0.875;
+export const EVAL_AGGREGATE_FLOOR = 0.9375;
+
+const knowledge = new KnowledgeRuntimeService();
+
+/**
+ * Provenance statuses that count as a VERIFIED match. The Costbook
+ * provenance vocabulary (documented / unverified-legacy / placeholder)
+ * has no verified status: even "documented" only claims a traceable
+ * source, never current verified pricing. This set is deliberately
+ * empty — a verified status can only count as verified after it is
+ * added to the vocabulary AND named here. Until then every true
+ * positive in this eval is a reference (unverified) true positive.
+ */
+const VERIFIED_PROVENANCE_STATUSES: ReadonlySet<string> = new Set([]);
+
+export interface EvalRetrievalCaseResult extends RetrievalScore {
+  id: string;
+  query: string;
+  corpus: EvalRetrievalCase["corpus"];
+  provenanceOk: boolean;
+  retrievedCount: number;
+}
+
+export interface EvalEstimateCaseResult {
+  id: string;
+  kind: EvalEstimateCase["kind"];
+  passed: boolean;
+  detail: string;
+}
+
+export interface EvalReport {
+  retrieval: {
+    cases: EvalRetrievalCaseResult[];
+    micro: MicroRetrievalScore;
+    unjudgedRetrieved: number;
+    verifiedTruePositives: number;
+    referenceTruePositives: number;
+  };
+  estimates: {
+    cases: EvalEstimateCaseResult[];
+    passedCount: number;
+    total: number;
+    accuracy: number;
+  };
+  aggregate: number;
+  passed: boolean;
+}
+
+interface RetrievedRow {
+  id: string;
+  provenanceStatus: CostDataProvenanceStatus | undefined;
+  source: string | undefined;
+  orgId: string | null | undefined;
+}
+
+function isReferenceProvenance(row: RetrievedRow): boolean {
+  return row.provenanceStatus === "unverified-legacy" || row.provenanceStatus === "placeholder";
+}
+
+function retrieve(c: EvalRetrievalCase): RetrievedRow[] {
+  if (c.corpus === "fixture") {
+    return searchKnowledgeRecords(EVAL_FIXTURE_CORPUS, c.query, c.limit).map((result) => ({
+      id: result.id,
+      provenanceStatus: result.provenanceStatus,
+      source: typeof result.metadata.source === "string" ? result.metadata.source : undefined,
+      orgId: undefined,
+    }));
+  }
+  if (c.corpus === "reference-items") {
+    return searchReferenceCostItems(c.query, c.limit).map((row) => ({
+      id: row.id,
+      provenanceStatus: row.provenanceStatus,
+      source: row.source,
+      orgId: row.orgId,
+    }));
+  }
+  return searchReferenceAssemblies(c.query, c.limit).map((row) => ({
+    id: row.id,
+    provenanceStatus: row.provenanceStatus,
+    source: row.source,
+    orgId: row.orgId,
+  }));
+}
+
+/** Every retrieved row must carry its corpus's provenance contract. */
+function provenanceOk(c: EvalRetrievalCase, rows: RetrievedRow[]): boolean {
+  if (c.corpus === "fixture") {
+    return rows.every(
+      (row) => row.provenanceStatus === "unverified-legacy" && row.source === "knowledge-engine",
+    );
+  }
+  return rows.every(
+    (row) =>
+      row.source === "knowledge-reference" &&
+      row.provenanceStatus === "unverified-legacy" &&
+      row.orgId === null &&
+      row.id.startsWith("knowledge:"),
+  );
+}
+
+function runRetrievalCase(c: EvalRetrievalCase): {
+  result: EvalRetrievalCaseResult;
+  verifiedTruePositives: number;
+  referenceTruePositives: number;
+} {
+  const rows = retrieve(c);
+  const score = scoreRetrieval(
+    rows.map((row) => row.id),
+    c.mustFind,
+    c.mustNotFind,
+  );
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  let verifiedTruePositives = 0;
+  let referenceTruePositives = 0;
+  for (const id of c.mustFind) {
+    const row = byId.get(id);
+    if (!row) continue;
+    if (row.provenanceStatus && VERIFIED_PROVENANCE_STATUSES.has(row.provenanceStatus)) {
+      verifiedTruePositives += 1;
+    } else if (isReferenceProvenance(row)) {
+      referenceTruePositives += 1;
+    }
+  }
+  const ok = provenanceOk(c, rows);
+  return {
+    result: {
+      ...score,
+      // A case whose rows fail the provenance contract fails outright:
+      // its printed verdict must not read PASS with "provenance BAD".
+      passed: score.passed && ok,
+      id: c.id,
+      query: c.query,
+      corpus: c.corpus,
+      provenanceOk: ok,
+      retrievedCount: rows.length,
+    },
+    verifiedTruePositives,
+    referenceTruePositives,
+  };
+}
+
+function runEstimateCase(c: EvalEstimateCase): EvalEstimateCaseResult {
+  if (c.kind === "scope-parse") {
+    const parsed = parseScopeItems(c.scope).map((item) => ({
+      quantity: item.quantity,
+      unit: item.unit,
+    }));
+    const passed =
+      parsed.length === c.expectedQuantities.length &&
+      parsed.every(
+        (item, index) =>
+          item.quantity === c.expectedQuantities[index].quantity &&
+          item.unit === c.expectedQuantities[index].unit,
+      );
+    return {
+      id: c.id,
+      kind: c.kind,
+      passed,
+      detail: `parsed ${JSON.stringify(parsed)}`,
+    };
+  }
+  if (c.kind === "assembly-match") {
+    const match = knowledge.matchScope(c.scope, 5);
+    const assemblyHit = match.matchedAssemblies.some((assembly) =>
+      assembly.name.toLowerCase().includes(c.expectedAssemblyContains.toLowerCase()),
+    );
+    const passed = match.detectedTrade === c.expectedTrade && assemblyHit;
+    return {
+      id: c.id,
+      kind: c.kind,
+      passed,
+      detail: `trade=${match.detectedTrade ?? "null"} assemblies=[${match.matchedAssemblies
+        .map((assembly) => assembly.name)
+        .join(" | ")}]`,
+    };
+  }
+  let actual: number[];
+  if (c.formula === "sell-price-markup") {
+    actual = [
+      sellPrice({
+        totalCost: c.inputs.totalCost,
+        mode: "markup",
+        markupPct: c.inputs.markupPct,
+      }),
+    ];
+  } else if (c.formula === "adjusted-material-cost") {
+    actual = [
+      adjustedMaterialCost({
+        quantity: c.inputs.quantity,
+        unitCost: c.inputs.unitCost,
+        wasteFactorPct: c.inputs.wasteFactorPct,
+      }),
+    ];
+  } else {
+    actual = [
+      laborCost({
+        quantity: c.inputs.quantity,
+        productionRate: c.inputs.productionRate,
+        baseHourlyRate: c.inputs.baseHourlyRate,
+        burdenPct: c.inputs.burdenPct,
+      }),
+    ];
+  }
+  return {
+    id: c.id,
+    kind: c.kind,
+    passed: lineTotalsMatch(actual, c.expectedTotals),
+    detail: `computed ${JSON.stringify(actual)} expected ${JSON.stringify(c.expectedTotals)}`,
+  };
+}
+
+/**
+ * Overall report verdict: every metric floor must hold AND every retrieval
+ * case's provenance contract must hold. A provenance failure fails the
+ * verdict even when the floors hold — "provenance BAD" with "Result: PASS"
+ * is a false pass (CodeRabbit review on PR #1258).
+ */
+export function evalReportPasses(args: {
+  f1: number;
+  accuracy: number;
+  aggregate: number;
+  provenanceOk: boolean[];
+}): boolean {
+  return (
+    args.f1 >= EVAL_RETRIEVAL_F1_FLOOR &&
+    args.accuracy >= EVAL_ESTIMATE_ACCURACY_FLOOR &&
+    args.aggregate >= EVAL_AGGREGATE_FLOOR &&
+    args.provenanceOk.every(Boolean)
+  );
+}
+
+export function runAthenaEval(): EvalReport {
+  const retrievalCases: EvalRetrievalCaseResult[] = [];
+  let verifiedTruePositives = 0;
+  let referenceTruePositives = 0;
+  let unjudgedRetrieved = 0;
+  for (const c of EVAL_RETRIEVAL_CASES) {
+    const run = runRetrievalCase(c);
+    retrievalCases.push(run.result);
+    verifiedTruePositives += run.verifiedTruePositives;
+    referenceTruePositives += run.referenceTruePositives;
+    unjudgedRetrieved += run.result.unjudgedRetrieved;
+  }
+  const micro = microAverageRetrieval(retrievalCases);
+
+  const estimateCases = EVAL_ESTIMATE_CASES.map(runEstimateCase);
+  const passedCount = estimateCases.filter((c) => c.passed).length;
+  const accuracy = estimateCases.length === 0 ? 1 : passedCount / estimateCases.length;
+
+  const aggregate = aggregateScore(micro.f1, accuracy);
+  const passed = evalReportPasses({
+    f1: micro.f1,
+    accuracy,
+    aggregate,
+    provenanceOk: retrievalCases.map((c) => c.provenanceOk),
+  });
+  return {
+    retrieval: { cases: retrievalCases, micro, unjudgedRetrieved, verifiedTruePositives, referenceTruePositives },
+    estimates: { cases: estimateCases, passedCount, total: estimateCases.length, accuracy },
+    aggregate,
+    passed,
+  };
+}
+
+function formatNumber(value: number): string {
+  return value.toFixed(4);
+}
+
+export function formatEvalReport(report: EvalReport): string {
+  const lines: string[] = [
+    "AIE-031 Athena evaluation baseline (deterministic, no live model calls)",
+    `Aggregate: ${formatNumber(report.aggregate)} (floor ${formatNumber(EVAL_AGGREGATE_FLOOR)})`,
+    `Retrieval: micro precision ${formatNumber(report.retrieval.micro.precision)}, recall ${formatNumber(
+      report.retrieval.micro.recall,
+    )}, F1 ${formatNumber(report.retrieval.micro.f1)} (floor ${formatNumber(EVAL_RETRIEVAL_F1_FLOOR)})`,
+    `  TP ${report.retrieval.micro.truePositives}, FP ${report.retrieval.micro.falsePositives}, FN ${report.retrieval.micro.falseNegatives}, unjudged ${report.retrieval.unjudgedRetrieved}`,
+    `  verified true positives ${report.retrieval.verifiedTruePositives}, reference true positives ${report.retrieval.referenceTruePositives}`,
+  ];
+  for (const c of report.retrieval.cases) {
+    lines.push(
+      `  ${c.id} [${c.corpus}] ${c.query} — ${c.passed ? "PASS" : "FAIL"} (TP ${c.truePositives}, FP ${c.falsePositives}, FN ${c.falseNegatives}, unjudged ${c.unjudgedRetrieved}, provenance ${c.provenanceOk ? "ok" : "BAD"})`,
+    );
+  }
+  lines.push(
+    `Estimates: accuracy ${formatNumber(report.estimates.accuracy)} (${report.estimates.passedCount}/${report.estimates.total}, floor ${formatNumber(EVAL_ESTIMATE_ACCURACY_FLOOR)})`,
+  );
+  for (const c of report.estimates.cases) {
+    lines.push(`  ${c.id} [${c.kind}] — ${c.passed ? "PASS" : "FAIL"} (${c.detail})`);
+  }
+  lines.push(`Result: ${report.passed ? "PASS" : "FAIL"}`);
+  return lines.join("\n");
+}

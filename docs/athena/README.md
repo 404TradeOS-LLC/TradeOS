@@ -369,3 +369,53 @@ and action flags enabled, chat uses the reviewed Costbook registry and returns
 advisory citations and official URLs. A missing state yields one question.
 Applicability still requires confirmation with the authority.
 [API contract](../API_REFERENCE.md#athena-reviewed-code-and-permit-references)
+
+## Evaluation baseline
+
+`npm run athena:eval` (from `app/`) runs the deterministic AIE-031
+evaluation baseline: `app/tests/athena-eval.test.ts` executes the fixtures in
+`app/modules/athena-eval/` against the real deterministic seams — Knowledge
+Runtime retrieval (`searchKnowledgeRecords`), the #1236 reference search over
+the vendored Knowledge Engine snapshot, per-clause scope parsing
+(`scopeItems`), assembly matching (`KnowledgeRuntimeService.matchScope`), and
+the estimate formulas — and prints the aggregate plus a per-case breakdown.
+No network, no live model calls, no randomness. The suite also runs inside
+the full backend suite (`npm test`), so CI covers it the same way it runs
+locally.
+
+Metric definitions (`app/modules/athena-eval/scorer.ts`, `runner.ts`):
+
+- Retrieval is judged-sets-only. True positive = retrieved ∩ mustFind;
+  false positive = retrieved ∩ mustNotFind; false negative = mustFind −
+  retrieved. Retrieved ids in neither set are unjudged: reported, never
+  scored. Precision and recall are micro-averaged across cases (sums of
+  TP/FP/FN, not means of per-case rates). A 0/0 rate is 1 (vacuous).
+- Every retrieval case also asserts its provenance contract: fixture-corpus
+  rows carry `unverified-legacy` + source `knowledge-engine`; reference
+  rows carry source `knowledge-reference`, `unverified-legacy`, `orgId:
+  null`, and a `knowledge:` id.
+- Reference rows are never verified matches. The Costbook provenance
+  vocabulary (documented / unverified-legacy / placeholder) has no verified
+  status, so the runner's verified-status set is deliberately empty and
+  verified true positives must stay 0; every true positive in this eval is
+  a reference (unverified) true positive.
+- Estimate accuracy is passed cases / total cases. Every numeric comparison
+  is exact-match-first after round2 (Truth Protocol policy).
+- Aggregate = (retrieval micro-F1 + estimate accuracy) / 2 — equal weight
+  to finding the right records and pricing the right lines.
+
+Regression floors (Dec 2, 2026 baseline, measured on origin/main `b8ea90b3`):
+retrieval micro-F1 1.0, estimate accuracy 0.875 (7/8), aggregate 0.9375.
+Any later run below a floor fails: the eval is a regression gate, not a
+vibe check. Raising or lowering a floor requires recording the new numbers
+here with the reason. The floors are duplicated in the test file and in
+`runner.ts` (`EVAL_RETRIEVAL_F1_FLOOR`, `EVAL_ESTIMATE_ACCURACY_FLOOR`,
+`EVAL_AGGREGATE_FLOOR`); if they ever drift apart, the test fails loudly.
+
+Known gap (baseline): AM-003, "Install new windows and repair roof
+flashing", expects trade Windows and a window assembly in the top 5.
+`matchScope` detects Roofing and ranks no window assembly in its top 5.
+Recorded as an AIE-009/AIE-010 follow-up. The AIE-005 date/named-fact
+scanning follow-up is gated on measured precision from this baseline; a
+model-judge, if ever added, is supplemental scoring only, never a
+replacement for the deterministic gate.
