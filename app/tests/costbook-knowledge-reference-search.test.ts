@@ -26,6 +26,7 @@ import {
   sortReferenceRows,
 } from "../modules/costbook/knowledgeReferenceSearch";
 import type { CatalogQuery } from "../modules/shared/catalog-query";
+import type { CostItemDTO } from "../modules/cost-database/types";
 
 const ORG_ID = "org-empty";
 
@@ -254,17 +255,27 @@ describe("Costbook Knowledge Engine reference fallback (beta item #5)", () => {
 
     it("pages through every reference match with the continuation cursor", async () => {
       const service = new CostDatabaseService();
-      const first = await service.listPage(catalogQuery({ q: "window", limit: 25 }), ORG_ID);
-      const second = await service.listPage(
-        catalogQuery({ q: "window", limit: 25, cursor: first.nextCursor as string }),
-        ORG_ID,
-      );
+      // Page until the cursor runs out instead of assuming a page count:
+      // the "window" match set is 55 after the AM-003 plural fix (five
+      // Windows-category items and two "windows"-in-notes items the old
+      // exact match missed), so it spans three pages of 25, not two.
+      const seen: CostItemDTO[] = [];
+      let cursor: string | null = null;
+      let total: number | null = null;
+      do {
+        const page = await service.listPage(
+          catalogQuery({ q: "window", limit: 25, ...(cursor ? { cursor } : {}) }),
+          ORG_ID,
+        );
+        if (total === null) total = page.total;
+        expect(page.total).toBe(total);
+        seen.push(...page.items);
+        cursor = page.nextCursor;
+      } while (cursor !== null);
 
-      expect(second.total).toBe(first.total);
-      expect(second.items).toHaveLength(first.total - 25);
-      expect(second.nextCursor).toBeNull();
-      const seenIds = new Set([...first.items, ...second.items].map((row) => row.id));
-      expect(seenIds.size).toBe(first.total);
+      expect(seen).toHaveLength(total);
+      const seenIds = new Set(seen.map((row) => row.id));
+      expect(seenIds.size).toBe(total);
     });
 
     it("honors the requested catalog sort for reference pages", async () => {

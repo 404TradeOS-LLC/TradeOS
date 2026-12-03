@@ -95,20 +95,21 @@ coincides with its floor; RT-2 and RT-3 sit above theirs.
 | # | Target | Baseline (Dec 2, 2026) | Status |
 | --- | --- | --- | --- |
 | RT-1 | Retrieval micro-F1 1.0 on the current judged set | 1.0 (precision/recall 1.0, n=14, 95% CI [0.7847, 1.0000]) | Met |
-| RT-2 | Estimate accuracy 1.0 (8/8) | 0.875 (7/8, n=8, 95% CI [0.5291, 0.9776]) | Not met — AM-003 |
-| RT-3 | Aggregate 1.0 | 0.9375 (derived 95% CI [0.6569, 0.9888]) | Not met — follows RT-2 |
+| RT-2 | Estimate accuracy 1.0 (8/8) | 1.0 (8/8, n=8, 95% CI [0.6756, 1.0000]) | Met — AM-003 closed Dec 2, 2026 |
+| RT-3 | Aggregate 1.0 | 1.0 (derived range [0.7301, 1.0000]) | Met — follows RT-2 |
 | RT-4 | Verified true positives stay 0 — reference rows are never verified matches | 0 | Met (invariant, checked every run) |
 | RT-5 | No release claim quotes a point rate without its n and 95% interval (derived ranges labelled "derived") | Reporting in place (AIE-032) | Met |
 | RT-6 | Named Athena gates green on the release candidate: `athena:contracts`, `athena:smoke`, `athena:eval` | Contracts + smoke + eval exist and run in CI | Partial — `athena:perf` not implemented |
 | RT-7 | Targets are assessed on the benchmark as actually run; as the corpus grows toward the corpus target below, the same point-rate targets apply and the intervals narrow | 11 retrieval + 8 estimate cases | Met at current size |
 
-Notes on the two unmet targets. RT-2 is 1.0 rather than the 0.875 floor
-because the single miss is a known, owned gap, not noise: AM-003
+Notes on the two targets AM-003 closed. RT-2 is 1.0 rather than the 0.875 floor
+because the single miss was a known, owned gap, not noise: AM-003
 ("Install new windows and repair roof flashing") expects trade Windows and
-a window assembly in the top 5, and `matchScope` detects Roofing and ranks
-none — recorded as an AIE-009/AIE-010 follow-up. A release at 0.875 is
-possible only with AM-003 named as a known limitation in the release
-record, never silently. RT-3 follows arithmetically: aggregate =
+a window assembly in the top 5, and `matchScope` detected Roofing and ranked
+none — recorded as an AIE-009/AIE-010 follow-up. The AM-003 fix (Dec 2, 2026)
+closed it: the classifier breaks the near-tie by lead work and retrieval
+scores only name/category keyword matches, so the eval now measures 8/8.
+RT-3 follows arithmetically: aggregate =
 (micro-F1 + accuracy) / 2, so with RT-1 and RT-2 met the aggregate is 1.0.
 
 RT-6: `athena:perf` has no implementation yet — it is a contract name until

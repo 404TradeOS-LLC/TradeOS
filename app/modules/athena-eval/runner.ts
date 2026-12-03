@@ -12,8 +12,12 @@
  *
  * Regression floors (Dec 2, 2026 baseline on origin/main b8ea90b3):
  * retrieval micro-F1 1.0, estimate accuracy 0.875 (7/8 — AM-003, the
- * mixed window + roof-flashing scope, is the known gap), aggregate
- * 0.9375. The floors are duplicated in app/tests/athena-eval.test.ts;
+ * mixed window + roof-flashing scope, was the known gap). Measured
+ * Dec 2, 2026 after the AM-003 fix: retrieval micro-F1 1.0, estimate
+ * accuracy 1.0 (8/8), aggregate 1.0 — above the floors, which are
+ * unchanged; raising a floor is a separate decision, recorded in
+ * docs/athena/README.md ("Evaluation baseline") with the reason.
+ * The floors are duplicated in app/tests/athena-eval.test.ts;
  * if they ever drift apart, the test's independent assertions fail
  * loudly. Raising or lowering a floor requires recording the new numbers
  * in docs/athena/README.md ("Evaluation baseline") with the reason.
