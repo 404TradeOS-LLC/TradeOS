@@ -488,3 +488,84 @@ Validation: manifest schema, publisher trust, capability review, compatibility.
 Compatibility: plugins pin contract major versions. Example: governed weather
 risk plugin. Error: incompatible plugins do not load. Security: sandboxed,
 least-privilege, revocable.
+
+## C013 Evidence Claim v1.0.0
+
+Purpose: provider-independent contract for a single assertable fact in a
+draft answer, built by the backend from admitted evidence — never extracted
+from free model text. Defined by the AIE-003 design
+(`docs/athena/roadmap/aie-003-evidence-contracts-design.md` §3–§4) and
+implemented in `app/modules/athena-kernel/types.ts` (`AthenaClaim`,
+`EvidenceSource`) and `app/modules/athena-kernel/claims.ts` (`buildClaims`).
+Provider-independent by construction: claims are derived from admitted
+context sections and the request itself, never from a model provider's
+output, so swapping the model provider changes no claim shape.
+
+```ts
+export type ClaimKind = "amount" | "measurement" | "date" | "status" | "fact";
+
+export type EvidenceKind =
+  | "org-record"           // contractor's own org-scoped row (Costbook, estimate, customer, job)
+  | "knowledge-reference"  // shared vendored KE data (#1236 fallback); orgId is always null
+  | "reviewed-registry"    // AIE-006 reviewed Costbook references / source-authority registry
+  | "org-memory"           // Athena memory preference/fact, confidence-gated by writePolicy
+  | "user-supplied"        // fact the contractor stated in their own request message
+  | "derived";             // deterministic computation over admitted evidence (AIE-018 formulas)
+
+export interface EvidenceSource {
+  kind: EvidenceKind;
+  providerId: string;
+  providerVersion: string;
+  sourceId: string;
+  sourceVersion?: string;
+  sourceHash?: string;
+  fetchedAt: string;           // ISO; when the assembler admitted it
+  ttlMs?: number;
+  expiresAt?: string;          // ISO; carried from the section's freshness evidence
+  asOfDate?: string;           // ISO; when the underlying datum was recorded/observed, when known
+  provenanceStatus: CostDataProvenanceStatus; // "documented" | "unverified-legacy" | "placeholder"
+  orgId: string | null;        // requesting org, or null for shared reference data
+}
+
+export type ClaimState = "verified" | "unverified" | "stale" | "conflicting" | "unknown";
+
+export interface AthenaClaim {
+  id: string;                  // deterministic: hash(kind + subjectId + sourceId + field + value)
+  kind: ClaimKind;
+  subjectId: string;           // canonical subject identity; conflicts compare only within one subject
+  field: string;               // e.g. "unitCost", "totalPrice", "permitRequired"
+  value: string;               // canonical rendering the model may repeat
+  evidence: EvidenceSource[];  // one or more
+  state: ClaimState;           // derived, never asserted by the model
+  reason?: string;             // one-phrase reason for the state; absent on `verified` claims
+  derivedAt: string;           // ISO; when the state was computed
+  inputClaimIds?: string[];    // for a derived claim: the input claim ids it was computed from
+  supersededBy?: string;       // claim id, when a conflicting claim was resolved
+}
+```
+
+Required: `id`, `kind`, `subjectId`, `field`, `value`, `evidence` (non-empty),
+`state`, `derivedAt`; on each evidence source, `kind`, `providerId`,
+`providerVersion`, `sourceId`, `fetchedAt` (ISO), `provenanceStatus`, and
+`orgId` (string, or `null` for shared reference data). Optional: `reason`,
+`inputClaimIds`, `supersededBy` on the claim; `sourceVersion`, `sourceHash`,
+`ttlMs`, `expiresAt`, `asOfDate` on the evidence source. Validation:
+`assertValidAthenaClaim` / `assertValidEvidenceSource`
+(`app/modules/athena-kernel/resultValidation.ts`) reject undocumented keys,
+unknown kinds/states/provenance values, an empty evidence set, and
+non-ISO dates — the same posture as C004's `assertValidAthenaPlan`. The
+kernel enforces both validators at the request boundary
+(`app/modules/athena-kernel/service.ts`): every claim `buildClaims`
+produces is validated before it reaches the client or the Truth Protocol
+gate, and the plan `buildAthenaPlan` produces is validated with
+`assertValidAthenaPlan` before any step executes. A malformed claim or plan
+fails the request closed instead of shipping an undocumented shape.
+Compatibility: compatible additions are optional fields; breaking changes
+require a new major version. Example: a documented org Costbook row yields a
+`verified` amount claim; a Knowledge Engine reference row yields an
+`unverified` claim capped by its `unverified-legacy` provenance. Error: an
+invalid claim set or plan fails the request with a safe validation error —
+no draft is returned. Security: claim ids are hashes and evidence source ids
+are existing record ids; no raw prompts, raw drafts, or other tenants' ids
+reach the client — the claim set carries only facts already admitted to the
+model input, plus provenance metadata.

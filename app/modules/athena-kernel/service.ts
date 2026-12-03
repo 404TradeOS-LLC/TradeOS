@@ -16,6 +16,7 @@ import type { AthenaMemoryService } from "../athena-memory/service";
 import type { AthenaMemoryCandidateExtractor } from "../athena-memory/types";
 import { evaluateAthenaChannelToolPolicy } from "../athena-mobile/policy";
 import { buildAthenaPlan } from "../athena-planner/planner";
+import { assertValidAthenaPlan } from "../athena-planner/resultValidation";
 import type { AthenaPlanCandidateTool } from "../athena-planner/types";
 import { evaluateAthenaPermission } from "../athena-permissions/policy";
 import { parseCodeReferenceQuery } from "../athena-router/codeReferences";
@@ -34,6 +35,7 @@ import { assertTransition, getMaxRoundTrips, isTerminalState, nextRoundTripCount
 import { classifyAthenaCapability, evaluateAthenaPolicy } from "./policy";
 import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, resolveAthenaProvider, selectBudgetAdmittedSections } from "./provider";
 import { attachClaimsToContextUsed, buildClaims, extractUserSuppliedFacts } from "./claims";
+import { assertValidAthenaClaim } from "./resultValidation";
 import { getDailySpendStatus, parseDailySpendCapUsd } from "./spendCap";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
 import { verifyDraftClaims } from "./truthprotocol";
@@ -467,6 +469,11 @@ export class AthenaKernelService {
           orgId: actor.orgId,
           userFacts: extractUserSuppliedFacts(message, input.requestId),
         });
+        // AIE-020 (C013) — the claim set is serialized on the kernel result,
+        // so it is validated here, before it reaches the client or Gate 2.
+        // A malformed claim fails closed through the request catch below
+        // (normalizeAthenaError) instead of shipping an undocumented shape.
+        for (const claim of claims) assertValidAthenaClaim(claim);
         // AIE-005 Slice 4 — `contextUsed` upgrade (design §9): each entry
         // carries the claims built from its section (`claims:
         // { claimId, state }[]`); provider-section counts stay, and a
@@ -479,6 +486,12 @@ export class AthenaKernelService {
         await applyTransition("planning", "intent_classified", { intent: routerResult.intent, routingStrategy: routerDecision.strategyId, fallbackApplied: routerDecision.fallbackApplied });
 
         const plan = buildAthenaPlan({ routerResult, candidateTools, toolRegistry });
+        // AIE-020 (C004) — the planner contracts test names this validator
+        // as the one buildAthenaPlan()'s callers should validate against;
+        // the kernel is the only production caller and never did. A
+        // malformed plan fails closed here instead of silently skipping
+        // unknown steps in the loop below.
+        assertValidAthenaPlan(plan);
         await recordAudit("tools_considered", { intent: routerResult.intent, toolIds: candidateTools.map((tool) => tool.toolId), planId: plan.planId, stepCount: plan.steps.length });
 
         throwIfAborted();
