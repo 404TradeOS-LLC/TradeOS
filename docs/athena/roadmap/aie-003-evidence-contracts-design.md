@@ -439,9 +439,31 @@ else nearest following; subject + cents must match a claim), measurements
 (only when measurement claims are admitted; a user-supplied measurement
 repeated plainly passes with no qualifier), and statuses (only when status
 claims are admitted; closed vocabulary of lifecycle terms on lines naming a
-status subject). **Dates and named facts are NOT scanned in Slice 3** —
-that is AIE-005's scope, and the Slice 3 suite pins the gap with a test so
-a later slice cannot silently claim coverage it does not have. Amount
+status subject). **Dates (AIE-005 follow-up):** ISO (`2026-12-15`), US
+slash (`12/15/2026`), and long-form (`December 15, 2026`,
+`15 December 2026`) tokens, normalized to the ISO day; a token binds to
+the nearest admitted date subject in its sentence and must match that
+subject + ISO date + the field its wording signals (`starts` →
+`scheduledStart`, `ends` → `scheduledEnd`, `due`/`deadline` → `dueDate`,
+`issued` → `issuedDate`; no signal matches any field). A bare-ISO date
+claim (a date the contractor stated) matches by value alone, no subject
+needed. A month-year ("December 2026") or a month without a year
+("Dec 15") is not a recognized date token — unscanned, documented. There
+is no "as of" carve-out: a reference date with no claim is refused
+fail-closed, and the AIE-031 benchmark measures whether that needs
+narrowing. **Named facts (AIE-005 follow-up):** the phrases are drawn
+from the admitted `fact` claims themselves — there is no closed vocabulary
+for arbitrary facts, so with no fact claim admitted the kind is unscanned
+(the Slice 3 measurement/status precedent). A phrase on a line must appear
+together with its subject's rendered name: a phrase with no subject, or
+with a different admitted subject, is invented. The fact phrase is the
+natural form the draft repeats ("a permit is required for roofing", not
+the telegraphic "permit required for roofing") — Gate 2 is
+exact-match-first, so the phrase must be the wording the model repeats
+verbatim. No section builds `fact` claims yet: no admitted section carries
+a canonical named fact in a renderer-allowlisted field — the AIE-006
+reviewed registry is the design-named first source, and the verifier scans
+`fact` claims source-agnostically until it exists. Amount
 matching is exact-match-first on cents; the unit must match when the claim
 carries one, and equivalent units match through the claim builder's unit
 synonyms (e.g. `SF` / `sq ft`). Source-version/hash mismatch cannot be

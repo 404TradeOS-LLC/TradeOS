@@ -68,12 +68,35 @@
 //   - Statuses: canonical lifecycle status phrases, checked only when at
 //     least one status claim is admitted. A phrase with no matching
 //     admitted status claim is invented.
-//   - Dates and named facts: NOT scanned in Slice 3. A draft inventing a
-//     date passes this gate — that is AIE-005's scope (fuzzy/structural
-//     matching, gated on measured precision from the AIE-031 benchmark).
-//     The gate must not be described as covering free-form drafts until
-//     then.
-import { normalizeUnit } from "./claims";
+//   - Dates: ISO (`2026-12-15`), US slash (`12/15/2026`), and long-form
+//     (`December 15, 2026`, `15 December 2026`) tokens, normalized to the
+//     ISO day. A token binds to the nearest admitted date subject in its
+//     sentence (nearest preceding, else nearest following) and must match
+//     that subject + ISO date + the field its wording signals (`starts` →
+//     `scheduledStart`, `ends` → `scheduledEnd`, `due`/`deadline` →
+//     `dueDate`, `issued` → `issuedDate`; no signal matches any field).
+//     A bare-ISO date claim (a date the contractor stated) matches by
+//     value alone, no subject needed. A token with no matching claim is
+//     an invented date — dates are specific assertable values like
+//     prices, and the contractor's own stated dates are extracted as
+//     user-supplied claims, so a legitimate date has a claim. There is
+//     no "as of" carve-out in this slice: a reference date with no claim
+//     is refused fail-closed, and the AIE-031 benchmark measures whether
+//     that needs narrowing. A month-year ("December 2026") or abbreviated
+//     month without a year ("Dec 15") is not a recognized date token —
+//     unscanned, documented, not silently treated as verified.
+//   - Named facts: the phrases are drawn from the admitted `fact` claims
+//     themselves — there is no closed vocabulary for arbitrary facts, so
+//     with no fact claim admitted the kind is unscanned (the Slice 3
+//     measurement/status precedent). A phrase on a line must appear
+//     together with its subject's rendered name (§5.2): a phrase with no
+//     subject, or with a different admitted subject, is invented.
+//     Phrases match longest first with consumed spans.
+//   - Dates and named facts were NOT scanned in Slice 3 — that gap was
+//     pinned by a test, and this AIE-005 follow-up replaces it with the
+//     coverage above. The gate must not be described as covering
+//     free-form drafts until then — and now it covers these forms.
+import { canonicalIsoDate, ISO_DATE_TOKEN_SOURCE, MONTH_NAME_ALTERNATION, monthNumberForName, normalizeUnit } from "./claims";
 import type { AthenaClaim, AthenaWarning, ClaimState } from "./types";
 
 /** Where the verified draft is headed — the destination decides the table. */
@@ -403,8 +426,136 @@ function canonicalMeasurement(first: string, second: string | undefined, unit: s
     : `${canonicalNumber(first)} x ${canonicalNumber(second)} ${unitText}`;
 }
 
+// --- Date assertion scanning (AIE-005 follow-up) -------------------------
+
+// Closed date-token forms, all normalized to the ISO day via the shared
+// validator in claims.ts (an invalid calendar day never becomes a token).
+const ISO_DATE_TOKEN_PATTERN = new RegExp(ISO_DATE_TOKEN_SOURCE, "gi");
+const SLASH_DATE_TOKEN_PATTERN = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g;
+const LONG_DATE_TOKEN_PATTERN = new RegExp(
+  `\\b(${MONTH_NAME_ALTERNATION})\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s*(\\d{4})\\b`,
+  "gi"
+);
+const LONG_DATE_DAY_FIRST_TOKEN_PATTERN = new RegExp(
+  `\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_NAME_ALTERNATION})\\s+(\\d{4})\\b`,
+  "gi"
+);
+
+interface DateToken {
+  iso: string;
+  index: number;
+  length: number;
+}
+
+function findDateTokens(sentence: string): DateToken[] {
+  const tokens: DateToken[] = [];
+  const add = (iso: string | null, index: number, length: number): void => {
+    if (iso === null) return;
+    tokens.push({ iso, index, length });
+  };
+  ISO_DATE_TOKEN_PATTERN.lastIndex = 0;
+  for (const match of sentence.matchAll(ISO_DATE_TOKEN_PATTERN)) {
+    add(canonicalIsoDate(Number(match[1]), Number(match[2]), Number(match[3])), match.index ?? 0, match[0].length);
+  }
+  SLASH_DATE_TOKEN_PATTERN.lastIndex = 0;
+  for (const match of sentence.matchAll(SLASH_DATE_TOKEN_PATTERN)) {
+    add(canonicalIsoDate(Number(match[3]), Number(match[1]), Number(match[2])), match.index ?? 0, match[0].length);
+  }
+  LONG_DATE_TOKEN_PATTERN.lastIndex = 0;
+  for (const match of sentence.matchAll(LONG_DATE_TOKEN_PATTERN)) {
+    const month = monthNumberForName(match[1]);
+    if (month === undefined) continue;
+    add(canonicalIsoDate(Number(match[3]), month, Number(match[2])), match.index ?? 0, match[0].length);
+  }
+  LONG_DATE_DAY_FIRST_TOKEN_PATTERN.lastIndex = 0;
+  for (const match of sentence.matchAll(LONG_DATE_DAY_FIRST_TOKEN_PATTERN)) {
+    const month = monthNumberForName(match[2]);
+    if (month === undefined) continue;
+    add(canonicalIsoDate(Number(match[3]), month, Number(match[1])), match.index ?? 0, match[0].length);
+  }
+  tokens.sort((a, b) => a.index - b.index);
+  // Drop a token whose span overlaps an earlier token's span — the four
+  // forms cannot overlap in practice, but a malformed token must never
+  // double-count as two assertions.
+  const deduped: DateToken[] = [];
+  for (const token of tokens) {
+    if (deduped.some((kept) => token.index < kept.index + kept.length && token.index + token.length > kept.index)) continue;
+    deduped.push(token);
+  }
+  return deduped;
+}
+
+/** A strict `YYYY-MM-DD` value, or null when it is not a real calendar day. */
+function parseIsoDateStrict(raw: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+  if (!match) return null;
+  return canonicalIsoDate(Number(match[1]), Number(match[2]), Number(match[3]));
+}
+
+/**
+ * "<Subject> — <ISO date>": the canonical date-claim value form. A bare
+ * ISO date (a user-supplied date claim) parses with no subject and
+ * matches by value alone. Any other form is not a parseable date claim
+ * and is skipped for scanning — it can neither validate nor be refused
+ * by this gate, and the skip is documented, not silent.
+ */
+function parseDateClaimValue(value: string): { subjectName: string | null; isoDate: string } | null {
+  const parts = value.split(" — ");
+  if (parts.length === 1) {
+    const iso = parseIsoDateStrict(parts[0]);
+    return iso ? { subjectName: null, isoDate: iso } : null;
+  }
+  const subjectName = parts[0].trim();
+  const iso = parseIsoDateStrict(parts.slice(1).join(" — "));
+  if (!subjectName || !iso) return null;
+  return { subjectName, isoDate: iso };
+}
+
+/**
+ * The date field a draft assertion signals, from the wording between the
+ * bound subject and the date token — the same discipline as amounts (a
+ * per-unit price asserts `unitCost`; a bare price asserts no field).
+ * Null when the wording signals no field: the assertion matches any
+ * field for that subject + date. The earliest signal in the region wins.
+ */
+const DATE_FIELD_SIGNALS: Array<{ field: string; pattern: RegExp }> = [
+  { field: "scheduledStart", pattern: /\b(start|starts|starting|begin|begins|beginning)\b/ },
+  { field: "scheduledEnd", pattern: /\b(end|ends|ending|finish|finishes|finishing)\b/ },
+  { field: "dueDate", pattern: /\b(due|deadline)\b/ },
+  { field: "issuedDate", pattern: /\b(issued)\b/ },
+];
+
+function assertedDateField(region: string): string | null {
+  let earliest: { index: number; field: string } | null = null;
+  for (const signal of DATE_FIELD_SIGNALS) {
+    signal.pattern.lastIndex = 0;
+    const match = signal.pattern.exec(region);
+    if (!match) continue;
+    const index = match.index ?? 0;
+    if (earliest === null || index < earliest.index) earliest = { index, field: signal.field };
+  }
+  return earliest?.field ?? null;
+}
+
+// --- Named-fact assertion scanning (AIE-005 follow-up) --------------------
+
+/**
+ * "<Subject> — <fact phrase>": the canonical fact-claim value form. The
+ * phrase is the matchable value; the subject binds it, the same way
+ * subject + cents binds an amount. A value without the separator is not
+ * a parseable fact claim and is skipped for scanning.
+ */
+function parseFactClaimValue(value: string): { subjectName: string; phrase: string } | null {
+  const parts = value.split(" — ");
+  if (parts.length < 2) return null;
+  const subjectName = parts[0].trim();
+  const phrase = parts.slice(1).join(" — ").trim();
+  if (!subjectName || !phrase) return null;
+  return { subjectName, phrase };
+}
+
 interface MatchedAssertion {
-  kind: "amount" | "measurement" | "status";
+  kind: "amount" | "measurement" | "status" | "date" | "fact";
   claim: AthenaClaim;
   effectiveState: EffectiveState;
   /** The line the assertion was found on (normalized), for qualifier checks. */
@@ -414,13 +565,13 @@ interface MatchedAssertion {
    * checks: from its bound subject to the next subject mention on the
    * line, so a qualifier labels only the assertion it belongs to
    * (CodeRabbit round 2: two prices on one line, only the first labelled).
-   * Measurements and statuses span the whole line.
+   * Measurements, statuses, facts, and bare dates span the whole line.
    */
   span: { start: number; end: number };
 }
 
 interface InventedAssertion {
-  kind: "amount" | "measurement" | "status";
+  kind: "amount" | "measurement" | "status" | "date" | "fact";
   subject?: string;
   value: string;
 }
@@ -485,7 +636,7 @@ function buildRefusalText(
   destination: TruthProtocolDestination
 ): string {
   const lines: string[] = [
-    "I couldn't verify that draft against your Costbook or reference data, so I'm leaving the unsupported numbers out.",
+    "I couldn't verify that draft against your Costbook or reference data, so I'm leaving the unsupported values out.",
   ];
   if (invented.length > 0) {
     lines.push("", "What I couldn't verify:");
@@ -515,7 +666,7 @@ function buildRefusalText(
     }
     lines.push(
       "",
-      "Unverified prices never go into a customer-facing estimate without review. Confirm the price first, or have it reviewed."
+      "Unverified values never go into a customer-facing estimate without review. Confirm the value first, or have it reviewed."
     );
   }
   if (invented.length > 0) {
@@ -559,6 +710,50 @@ export function verifyDraftClaims(
 
   const measurementClaims = claims.filter((claim) => claim.kind === "measurement" && claim.state !== "unknown");
   const statusClaims = claims.filter((claim) => claim.kind === "status" && claim.state !== "unknown");
+
+  // Date subjects: admitted subject-bound date claims only. A bare-ISO
+  // date claim (a date the contractor stated in their message) matches
+  // by value alone and is indexed separately — it needs no subject.
+  const dateSubjects = new Map<string, { name: string; claims: AthenaClaim[] }>();
+  const dateClaimsBySubjectAndDate = new Map<string, AthenaClaim[]>();
+  const bareDateClaims = new Map<string, AthenaClaim[]>();
+  for (const claim of claims) {
+    if (claim.kind !== "date") continue;
+    if (claim.state === "unknown") continue;
+    const parsed = parseDateClaimValue(claim.value);
+    if (!parsed) continue;
+    if (parsed.subjectName === null) {
+      const entries = bareDateClaims.get(parsed.isoDate) ?? [];
+      entries.push(claim);
+      bareDateClaims.set(parsed.isoDate, entries);
+      continue;
+    }
+    const key = normalizeText(parsed.subjectName);
+    const subject = dateSubjects.get(key) ?? { name: parsed.subjectName, claims: [] };
+    subject.claims.push(claim);
+    dateSubjects.set(key, subject);
+    const dateKey = `${key}|${parsed.isoDate}`;
+    const entries = dateClaimsBySubjectAndDate.get(dateKey) ?? [];
+    entries.push(claim);
+    dateClaimsBySubjectAndDate.set(dateKey, entries);
+  }
+
+  // Named facts: the phrases are drawn from the admitted fact claims —
+  // there is no closed vocabulary for arbitrary facts, so with no fact
+  // claim admitted the kind is unscanned. Phrases sort longest first so
+  // a shorter phrase never double-counts inside a longer one.
+  const factPhrases: Array<{ phrase: string; subjectKey: string; claim: AthenaClaim }> = [];
+  const factSubjects = new Map<string, string>();
+  for (const claim of claims) {
+    if (claim.kind !== "fact") continue;
+    if (claim.state === "unknown") continue;
+    const parsed = parseFactClaimValue(claim.value);
+    if (!parsed) continue;
+    const subjectKey = normalizeText(parsed.subjectName);
+    factSubjects.set(subjectKey, parsed.subjectName);
+    factPhrases.push({ phrase: normalizeText(parsed.phrase), subjectKey, claim });
+  }
+  factPhrases.sort((a, b) => b.phrase.length - a.phrase.length);
 
   const matched: MatchedAssertion[] = [];
   const invented: InventedAssertion[] = [];
@@ -661,6 +856,80 @@ export function verifyDraftClaims(
       }
     }
 
+    // Dates: scanned per sentence, bound like amounts — a date token
+    // binds to the nearest admitted date subject in its sentence
+    // (nearest preceding, else nearest following). A bare-ISO date claim
+    // (a date the contractor stated) matches by value alone, with no
+    // subject needed. A token with no matching claim is an invented date.
+    for (const rawSentence of splitSentences(rawLine)) {
+      const sentence = normalizeText(rawSentence);
+      const sentenceDateSubjects: Array<{ name: string; key: string; index: number }> = [];
+      for (const [key, subject] of dateSubjects) {
+        let fromIndex = 0;
+        for (;;) {
+          const index = sentence.indexOf(key, fromIndex);
+          if (index < 0) break;
+          sentenceDateSubjects.push({ name: subject.name, key, index });
+          fromIndex = index + key.length;
+        }
+      }
+      for (const token of findDateTokens(sentence)) {
+        const bare = bareDateClaims.get(token.iso);
+        if (bare && bare.length > 0) {
+          const claim = bare[0];
+          matched.push({
+            kind: "date",
+            claim,
+            effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+            line: sentence,
+            span: { start: 0, end: sentence.length },
+          });
+          continue;
+        }
+        const preceding = sentenceDateSubjects
+          .filter((subject) => subject.index <= token.index)
+          .sort((a, b) => b.index - a.index)[0];
+        const following = sentenceDateSubjects
+          .filter((subject) => subject.index > token.index)
+          .sort((a, b) => a.index - b.index)[0];
+        const bound = preceding ?? following;
+        if (!bound) {
+          invented.push({ kind: "date", value: token.iso });
+          continue;
+        }
+        const candidates = dateClaimsBySubjectAndDate.get(`${bound.key}|${token.iso}`) ?? [];
+        // The asserted field, from the assertion's own region (bound
+        // subject through the token): "starts" asserts `scheduledStart`,
+        // "ends" asserts `scheduledEnd`; a date with no field signal
+        // asserts no field and matches either.
+        const fieldRegion = sentence.slice(
+          Math.min(bound.index, token.index),
+          Math.max(token.index + token.length, bound.index + bound.key.length)
+        );
+        const assertedField = assertedDateField(fieldRegion);
+        const claim = candidates.find(
+          (candidate) => assertedField === null || candidate.field === assertedField
+        );
+        if (!claim) {
+          invented.push({ kind: "date", subject: bound.name, value: token.iso });
+          continue;
+        }
+        const nextSubject = sentenceDateSubjects
+          .filter((subject) => subject.index > bound.index)
+          .sort((a, b) => a.index - b.index)[0];
+        matched.push({
+          kind: "date",
+          claim,
+          effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+          line: sentence,
+          span: {
+            start: Math.min(bound.index, token.index),
+            end: nextSubject ? nextSubject.index : sentence.length,
+          },
+        });
+      }
+    }
+
     // Measurements: scanned only when measurement claims exist. A token
     // that matches an admitted measurement claim (normalized value
     // equality) is grounded; any other measurement token is invented.
@@ -743,10 +1012,51 @@ export function verifyDraftClaims(
         }
       }
     }
+
+    // Named facts: scanned only when fact claims are admitted — the
+    // phrases come from the claims themselves, so with none admitted
+    // there is nothing to scan for. A phrase on a line must appear
+    // together with its subject's rendered name (§5.2): a phrase with
+    // no subject on the line, or with a different admitted subject, is
+    // invented. Phrases match as complete phrases, longest first, and a
+    // recognized longer phrase is never rescanned as a shorter one.
+    // Every occurrence is checked — the same phrase about a second
+    // subject on the same line is a second assertion, not a repeat.
+    if (factPhrases.length > 0) {
+      const consumedSpans: Array<{ start: number; end: number }> = [];
+      for (const { phrase, subjectKey, claim } of factPhrases) {
+        const pattern = new RegExp(`\\b${escapeRegExp(phrase)}\\b`, "g");
+        for (const factMatch of line.matchAll(pattern)) {
+          const start = factMatch.index ?? 0;
+          const end = start + factMatch[0].length;
+          if (consumedSpans.some((span) => start < span.end && end > span.start)) continue;
+          consumedSpans.push({ start, end });
+          const presentSubjects: string[] = [];
+          for (const key of factSubjects.keys()) {
+            if (line.indexOf(key) >= 0) presentSubjects.push(key);
+          }
+          if (presentSubjects.includes(subjectKey)) {
+            matched.push({
+              kind: "fact",
+              claim,
+              effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+              line,
+              span: { start: 0, end: line.length },
+            });
+          } else {
+            invented.push({
+              kind: "fact",
+              ...(presentSubjects.length > 0 ? { subject: factSubjects.get(presentSubjects[0]) } : {}),
+              value: phrase,
+            });
+          }
+        }
+      }
+    }
   }
 
   // Apply the decision table. Conflicting and invented assertions refuse;
-  // a customer-facing draft refuses unverified and stale amounts outright
+  // a customer-facing draft refuses unverified and stale values outright
   // (D1/D2); contractor chat downgrades them with the qualifier appended.
   const conflictingMatched = matched.filter((item) => item.effectiveState.state === "conflicting");
   const customerBlocked = matched.filter(
@@ -821,7 +1131,7 @@ export function verifyDraftClaims(
       })),
       ...customerBlocked.map((item) => ({
         value: item.claim.value,
-        reason: `unverified amount in a customer-facing draft`,
+        reason: `unverified ${item.kind} in a customer-facing draft`,
       })),
     ],
     downgraded: [],
@@ -864,8 +1174,8 @@ export function verifyDraftClaims(
           code: refusalCode as string,
           message:
             conflictingMatched.length > 0
-              ? "Athena couldn't verify that draft: two sources disagree on a price, so no price was asserted."
-              : "Athena couldn't verify that draft against your records, so the unsupported numbers were left out.",
+              ? "Athena couldn't verify that draft: two sources disagree, so no value was asserted."
+              : "Athena couldn't verify that draft against your records, so the unsupported values were left out.",
         },
       ],
       ledger,
