@@ -84,7 +84,13 @@ Verified from `app/modules/invoices/service.ts`,
   100` and round per line with `roundCurrency` (half-up to cents). The
   unscaled base is not stored on invoice lines, so a billed amount must be
   recorded at creation time — it cannot be re-derived later from a progress
-  line.
+  line. Final-share rule (all options): when this invoice brings cumulative
+  progress to 100%, the share charges exactly `remaining`, not
+  `min(remaining, roundCurrency(amount * scale))` — the per-share cap alone
+  cannot settle downward rounding (a $1 CO at 33.33% + 33.33% + 33.34%
+  would otherwise bill $0.33 + $0.33 + $0.33 = $0.99 and leave $0.01
+  unbilled). The implementation must detect the completing share (cumulative
+  `percentComplete` reaches 100) and charge the remainder then.
 - **Creation is transactional.** The controller calls
   `service.createWithIdempotency(input, key)` inside
   `runWithDatabaseSession` + `runInDatabaseTransaction`, with
@@ -156,7 +162,9 @@ version; invoices already created keep their lines).
   after `resolveApprovedChangeOrders` returns the approved COs:
   `remaining(CO) = CO.amount − SUM(billedAmount)` over ledger rows joined
   to invoices whose status is not voided (see §6 for the status rule).
-  `charge = min(remaining, roundCurrency(CO.amount * scale))`. A CO with
+  `charge = min(remaining, roundCurrency(CO.amount * scale))`, except the
+  completing share (cumulative progress reaches 100%), which charges exactly
+  `remaining` — see §2 "Progress scaling and rounding". A CO with
   `remaining <= 0` is skipped (no line). One ledger row is written per
   charged CO in the same transaction as the invoice — the invoice and its
   billing record commit or roll back together.
@@ -164,12 +172,16 @@ version; invoices already created keep their lines).
   rows, so a full invoice after a full invoice charges $0 and adds no CO
   line; a full invoice after 50% + 50% progress invoices charges the
   remaining $0; a full invoice after a single 50% progress invoice charges
-  the remaining $32.50. The cap absorbs per-share rounding drift (±1¢ per
-  share accumulates in `remaining` and is settled by the final share,
-  which is `min(remaining, …)` rather than a fresh scaled amount).
+  the remaining $32.50. The cap absorbs per-share rounding drift only upward:
+  ±1¢ per share accumulates in `remaining`, and the completing share charges
+  exactly `remaining` (§2 final-share rule) instead of a fresh scaled
+  amount — without that rule the cap cannot correct downward rounding
+  ($1 at 33.33% + 33.33% + 33.34% would bill $0.99, not $1.00).
 - **Progress shares:** sequential progress invoices that sum to 100% bill
   the CO exactly once, by construction — each share is capped at the
-  remaining amount.
+  remaining amount, and the completing share charges exactly `remaining`
+  (§2 final-share rule), so the shares sum to the approved amount even
+  when an intermediate share rounds down.
 
 ### RLS / tenant isolation
 
@@ -219,7 +231,8 @@ column inherits the `change_orders` policies).
 
 - **At creation**, inside the same transaction: read the CO row with a row
   lock, compute `remaining = CO.amount − CO.billedAmount`,
-  `charge = min(remaining, roundCurrency(CO.amount * scale))`, write the
+  `charge = min(remaining, roundCurrency(CO.amount * scale))` (completing
+  share charges exactly `remaining` — §2 final-share rule), write the
   invoice lines, then `UPDATE change_orders SET billed_amount =
   billed_amount + charge`. The row lock serializes concurrent creates on
   the same CO, so two simultaneous invoices cannot both bill the same
@@ -289,7 +302,8 @@ projects).
   `changeOrderId`. `remaining(CO) = CO.amount − SUM(line_total)` over
   lines with that `change_order_id` joined to invoices whose status is not
   voided. `charge = min(remaining, roundCurrency(CO.amount * scale))`, same
-  cap rule as Option A. A CO with `remaining <= 0` gets no line.
+  cap rule as Option A (completing share charges exactly `remaining` — §2
+  final-share rule). A CO with `remaining <= 0` gets no line.
 - **Second invoice:** identical outcomes to Option A — full-after-full
   charges $0, progress shares cap at the approved amount, the final share
   settles rounding drift.
@@ -357,10 +371,14 @@ each one explicitly.
   the row lock that comes with the `UPDATE` in Option B. The existing
   savepoint/replay only serializes same-key retries.
 - **Rounding remainder.** Each share is `roundCurrency(amount * scale)`,
-  capped at `remaining`. The final share that reaches 100% cumulative is
-  exactly `remaining`, so per-share ±1¢ drift settles instead of
-  over-billing. A $0 approved CO has `remaining = 0` and gets no line —
-  note this changes #1222's current behavior of adding a visible $0 line.
+  capped at `remaining` — except the completing share (cumulative progress
+  reaches 100%), which charges exactly `remaining`. The cap alone only
+  prevents over-billing; it cannot correct downward rounding, so without
+  the completing-share rule a $1 CO billed at 33.33% + 33.33% + 33.34%
+  would total $0.99 and leave $0.01 unbilled despite reaching 100%
+  (regression case for the implementation PR). A $0 approved CO has
+  `remaining = 0` and gets no line — note this changes #1222's current
+  behavior of adding a visible $0 line.
 - **Form preview.** The New invoice form must list *remaining* amounts per
   CO (and mark fully-billed COs as excluded), not the full approved
   amounts it shows today. Frontend change rides in the implementation PR.
