@@ -217,10 +217,34 @@ function bestTradeInText(normalized: string): Trade | null {
 
 // Clause separators contractors type between punch-list items (see
 // scopeItems.ts), plus the word "and" joining two described items.
+// Multiword trade keywords that contain a separator ("tape and mud"
+// contains "and") are masked before splitting and restored after, so the
+// keyword still matches as one phrase in its clause — splitting on every
+// "and" broke it into fragments that cannot match, and the lead work then
+// read as the wrong trade (Codex P2, #1265).
+// Mask character for the inner spaces of a protected keyword. It must be a
+// word character ("_" is one; a control character is not), so that \band\b
+// finds no word boundary around the "and" inside the masked keyword.
+const CLAUSE_MASK = "_";
+const KEYWORDS_WITH_SEPARATOR = TRADE_RULES.flatMap((rule) => rule.keywords).filter((keyword) =>
+  /\band\b/i.test(keyword),
+);
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function splitScopeClauses(scope: string): string[] {
-  return scope
+  let masked = scope;
+  for (const keyword of KEYWORDS_WITH_SEPARATOR) {
+    masked = masked.replace(
+      new RegExp(escapeRegExp(keyword), "gi"),
+      keyword.replace(/ /g, CLAUSE_MASK),
+    );
+  }
+  return masked
     .split(/[;\n,]+|\band\b/i)
-    .map((clause) => clause.trim())
+    .map((clause) => clause.trim().replaceAll(CLAUSE_MASK, " "))
     .filter((clause) => clause.length > 0);
 }
 
