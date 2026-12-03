@@ -6,6 +6,7 @@ import { ApiError } from "../middleware/errorHandler";
 import { requireAuthContext, requireOrgId, requirePermissions } from "../requestContext";
 import { toEstimateDTO } from "../../modules/estimate-engine/service";
 import { calculateInvoiceFinancials, toInvoicePaymentDTO } from "../../modules/invoices/presentation";
+import { InvoicesService } from "../../modules/invoices/service";
 import { ActivityTimelineService } from "../../modules/intelligence/service";
 import { buildProjectIntake } from "../../modules/project-intake/service";
 import { canTransitionProjectStatus, normalizeProjectStatus, projectStatuses, siteVisitVoiceNoteStatuses } from "../../domain";
@@ -218,6 +219,12 @@ export const projectsController = {
       },
     });
     if (!row) throw new ApiError(404, `Project ${req.params.id} not found`);
+    // Per-change-order billed/remaining amounts for the New invoice form
+    // preview (Option A ledger): the form lists remaining amounts and marks
+    // fully-billed change orders as excluded, so the preview matches what
+    // the next invoice will actually bill.
+    const changeOrderBilling = await new InvoicesService().getChangeOrderBillingRemaining(req.params.id, requireOrgId(req));
+    const billingByChangeOrderId = new Map(changeOrderBilling.map((billing) => [billing.changeOrderId, billing]));
     // estimates carry Decimal fields, which Prisma/JSON serialize as strings —
     // normalize through the same DTO mapper the estimate-engine module uses so
     // every consumer of "an estimate" sees the same numeric shape.
@@ -230,6 +237,8 @@ export const projectsController = {
       changeOrders: (row.changeOrders ?? []).map((changeOrder) => ({
         ...changeOrder,
         amount: toNullableNumber(changeOrder.amount) ?? 0,
+        billedAmount: billingByChangeOrderId.get(changeOrder.id)?.billedAmount ?? 0,
+        remainingAmount: billingByChangeOrderId.get(changeOrder.id)?.remainingAmount ?? (toNullableNumber(changeOrder.amount) ?? 0),
         lineItems: (changeOrder.lineItems ?? []).map((lineItem) => ({
           ...lineItem,
           quantity: toNullableNumber(lineItem.quantity) ?? 0,

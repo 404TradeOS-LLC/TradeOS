@@ -109,5 +109,18 @@ test("NewInvoiceForm lists approved change orders when an estimate is selected",
   // the preview shows the scaled amount (same scale + rounding as the
   // backend) — never the full approved amount.
   assert.match(source, /const changeOrderScale = type === "progress" \? \(Number\(percentComplete\) \|\| 0\) \/ 100 : 1;/);
-  assert.match(source, /Change order #\{changeOrder\.coNumber\} · \$\{changeOrderDisplayAmount\(changeOrder\.amount\)\}/);
+  assert.match(source, /Change order #\{changeOrder\.coNumber\} · \$\{changeOrderDisplayAmount\(remainingAmount\(changeOrder\)\)\}/);
+});
+
+// Option A ledger (PR #1222): an approved change order already billed on an
+// earlier invoice must not preview at its full approved amount — the form
+// shows the remaining amount and marks fully-billed change orders as
+// excluded, so the preview matches what the next invoice will actually bill.
+test("NewInvoiceForm previews remaining change-order amounts and excludes fully-billed ones", () => {
+  const source = readNewInvoiceFormSource();
+  assert.match(source, /const remainingAmount = \(changeOrder: ChangeOrder\): number =>/);
+  assert.match(source, /changeOrder\.remainingAmount \?\? Number\(changeOrder\.amount\)/);
+  assert.match(source, /const billableChangeOrders = approvedChangeOrders\.filter\(\(changeOrder\) => remainingAmount\(changeOrder\) > 0\);/);
+  assert.match(source, /const fullyBilledChangeOrders = approvedChangeOrders\.filter\(\(changeOrder\) => remainingAmount\(changeOrder\) <= 0\);/);
+  assert.match(source, /Already billed — not added/);
 });

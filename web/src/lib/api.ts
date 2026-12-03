@@ -1079,6 +1079,11 @@ export interface ChangeOrder {
   description: string;
   status: ChangeOrderStatus;
   amount: number;
+  // Option A ledger (PR #1222): amounts already billed on non-voided
+  // invoices, and what remains billable. Set by the project detail
+  // endpoint; absent on payloads that predate the ledger.
+  billedAmount?: number;
+  remainingAmount?: number;
   scheduleImpactDays: number | null;
   approvedAt: string | null;
   rejectedAt: string | null;

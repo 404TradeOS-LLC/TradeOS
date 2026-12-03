@@ -47,8 +47,19 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
   // the saved draft. Manual (estimate-less) invoices do not add them; the
   // caller owns those lines in full.
   const approvedChangeOrders = changeOrders.filter((changeOrder) => changeOrder.status === "approved");
-  // A progress invoice bills only percentComplete of each approved change
-  // order — the backend scales CO lines by the same factor
+  // Option A ledger: an approved change order may already be billed in full
+  // (or in part) on an earlier invoice. The preview shows the *remaining*
+  // amount per change order — the backend caps the new charge at it — and
+  // marks fully-billed change orders as excluded, so the preview matches
+  // what the next invoice will actually bill. `remainingAmount` comes from
+  // the project detail (billed on non-voided invoices only); payloads
+  // without it fall back to the full approved amount.
+  const remainingAmount = (changeOrder: ChangeOrder): number =>
+    changeOrder.remainingAmount ?? Number(changeOrder.amount);
+  const billableChangeOrders = approvedChangeOrders.filter((changeOrder) => remainingAmount(changeOrder) > 0);
+  const fullyBilledChangeOrders = approvedChangeOrders.filter((changeOrder) => remainingAmount(changeOrder) <= 0);
+  // A progress invoice bills only percentComplete of each change order's
+  // remaining amount — the backend scales CO lines by the same factor
   // (app/modules/invoices/service.ts). The preview must show that scaled
   // amount, not the full approved amount, or it misstates the saved line.
   const changeOrderScale = type === "progress" ? (Number(percentComplete) || 0) / 100 : 1;
@@ -150,9 +161,14 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
                 <h2 className="font-semibold">Approved change orders</h2>
                 <p className="text-xs text-muted-foreground">Added to this invoice as lines.</p>
                 <ul className="space-y-1 text-sm">
-                  {approvedChangeOrders.map((changeOrder) => (
+                  {billableChangeOrders.map((changeOrder) => (
                     <li key={changeOrder.id}>
-                      Change order #{changeOrder.coNumber} · ${changeOrderDisplayAmount(changeOrder.amount)}
+                      Change order #{changeOrder.coNumber} · ${changeOrderDisplayAmount(remainingAmount(changeOrder))}
+                    </li>
+                  ))}
+                  {fullyBilledChangeOrders.map((changeOrder) => (
+                    <li key={changeOrder.id}>
+                      Change order #{changeOrder.coNumber} · Already billed — not added
                     </li>
                   ))}
                 </ul>
