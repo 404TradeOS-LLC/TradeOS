@@ -149,13 +149,18 @@ or production config changed, and no migration or schema change was made.
 
 ### Task sets
 
-- Routing: RO-001–RO-016 (`app/modules/athena-eval/fixtures.ts`,
-  `EVAL_ROUTING_CASES`) — 16 contractor messages with pinned intent,
+- Routing: RO-001–RO-040 (`app/modules/athena-eval/fixtures.ts`,
+  `EVAL_ROUTING_CASES`) — 40 contractor messages with pinned intent,
   risk hint, and requested context intents, covering all five router
   intents (`draft_response`, `dispatch_overview`, `knowledge_lookup`,
   `code_references`, `mutate_business_record`), the 2026-11-25
   schedule-question regression, the AIE-002 estimate/memory ordering,
-  and the code-reference clarification reply. A future candidate is
+  and the code-reference clarification reply. RO-017–RO-040 (Dec 3,
+  2026) add the remaining dispatch phrases, knowledge/estimate/memory
+  phrasings, mutation verbs, code-reference phrasings, and the
+  bare-location edges; RO-037/RO-038 pin the incumbent's known
+  context-intents gap (the knowledge branch drops the memory provider).
+  A future candidate is
   scored on this same case set — same messages, same expected intents —
   so candidates are compared on identical ground.
 - Retrieval + estimate: the AIE-031 sets reused unchanged (11 retrieval,
@@ -181,25 +186,47 @@ or production config changed, and no migration or schema change was made.
 - Latency and cost are reported separately when a live candidate is
   scored, never gated and never folded into the accuracy rates.
 
-### Incumbent baseline (measured Dec 2, 2026)
+### Incumbent baseline (measured Dec 3, 2026 — grown set)
 
-`npm run athena:eval` 22/22 on branch `feat/aie-019-model-evaluation`:
-intent accuracy 1.0 (16/16, n=16, 95% CI [0.8064, 1.0000]), risk-hint
-accuracy 1.0 (16/16, same interval), context-intents accuracy 1.0
-(16/16, same interval). The interval is the honest statement at this n:
-16/16 is not certainty — the lower bound is 0.8064 — so no point rate
-from this eval may be quoted without its n and interval. The AIE-031
-baseline is unchanged by this lane (retrieval micro-F1 1.0, estimate
-accuracy 0.875, aggregate 0.9375).
+`npm run athena:eval` 23/23 on branch `feat/aie-019-routing-set-growth`:
+intent accuracy 1.0 (40/40, n=40, 95% CI [0.9124, 1.0000]), risk-hint
+accuracy 1.0 (40/40, same interval), context-intents accuracy 0.95
+(38/40, n=40, 95% CI [0.8350, 0.9862]). The interval is the honest
+statement at this n: 40/40 is not certainty — the lower bound is 0.9124 —
+so no point rate from this eval may be quoted without its n and interval.
+The AIE-031 baseline is unchanged by this lane (retrieval micro-F1 1.0,
+estimate accuracy 0.875, aggregate 0.9375).
 
 ### Decision rule — when a candidate may replace the incumbent
 
 No routing change until a candidate beats C0 on the same deterministic
 case set with intent accuracy strictly higher AND non-overlapping 95%
 intervals, or a founder decision records the switch with the reason.
-At n=16 the intervals are too wide to prove superiority (a 16/16
-incumbent and a 15/16 challenger overlap), so the routing case set must
-grow first; a switch claim on 16 cases alone is not supported. The
+Growing the set from n=16 to n=40 narrowed the incumbent's intent
+interval from [0.8064, 1.0000] to [0.9124, 1.0000], but a strict
+non-overlap superiority proof is still impossible while the incumbent
+is perfect on intent: a candidate can at best tie at 40/40 with the
+identical interval. The set now gives a candidate something to beat on
+the diagnostic axis instead — RO-037/RO-038 pin a real incumbent
+failure (context-intents 0.95, not 1.0) — and any candidate must also
+stay perfect on all 40 intents, so the set is a regression net, not
+yet a discriminator. For the rule to ever fire on intent alone, the
+set needs intent-wrong incumbent cases, which would move the intent
+floor below 1.0: that is a founder decision, not a lane decision.
+Eight such messages were probed against the real router while growing
+the set and are recorded here as found gaps, not cases: "Show me the
+schedule for Friday" routes mutate/high (a read-only schedule view —
+the 2026-11-25 regression pattern, day-word variant); "Who is working
+tomorrow?" and "How many jobs do we have this week?" fall through to
+the draft fallback (no dispatch phrase matches); "How much for a mud
+job?", "What's drywall running these days?", and "Price check on 2x4s"
+fall through to the draft fallback (contractor-slang price asks with
+no lookup phrase — also AIE-010 synonym-gap evidence); "Submit a
+permit in IN." falls through (no "submit" mutation keyword); "Take
+the patio line off the estimate" routes knowledge_lookup/low (a
+removal phrased without a mutation keyword). Fixing the router for
+any of these, or a floor decision admitting them as failing cases,
+is the next step after the live C1 comparison. The
 deterministic gate stays the gate: a model judge, if ever added, is
 supplemental scoring only (AIE-032), never the decision.
 

@@ -440,12 +440,17 @@ here with the reason. The floors are duplicated in the test file and in
 `runner.ts` (`EVAL_RETRIEVAL_F1_FLOOR`, `EVAL_ESTIMATE_ACCURACY_FLOOR`,
 `EVAL_AGGREGATE_FLOOR`); if they ever drift apart, the test fails loudly.
 
-Routing baseline (AIE-019, measured Dec 2, 2026): the incumbent keyword
-router is scored on 16 contractor messages (RO-001–RO-016 in
+Routing baseline (AIE-019, measured Dec 3, 2026): the incumbent keyword
+router is scored on 40 contractor messages (RO-001–RO-040 in
 `app/modules/athena-eval/fixtures.ts`) with pinned intent, risk hint, and
-requested context intents. Intent accuracy 1.0 (16/16, n=16, 95% CI
-[0.8064, 1.0000]); risk-hint and context-intents accuracy also 1.0
-(16/16, same interval), reported but not gated. Routing intent accuracy
+requested context intents. Intent accuracy 1.0 (40/40, n=40, 95% CI
+[0.9124, 1.0000]); risk-hint accuracy also 1.0 (40/40, same interval).
+Context-intents accuracy is 0.95 (38/40, n=40, 95% CI [0.8350, 0.9862]),
+reported but not gated: RO-037/RO-038 pin the incumbent's known gap —
+a priced question that also asks about a preference never activates the
+memory provider, because the knowledge branch returns before the memory
+branch (the AIE-002 repair added the memory provider to the estimate
+branch only). Routing intent accuracy
 carries its own floor, `EVAL_ROUTING_ACCURACY_FLOOR` 1.0, duplicated in
 the test file. Routing is NOT part of the aggregate — the aggregate stays
 (retrieval micro-F1 + estimate accuracy) / 2 — so a routing change can
