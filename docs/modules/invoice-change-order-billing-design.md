@@ -1,7 +1,9 @@
 # Change-order double-billing guard — design options
 
-**Status:** Draft design — decision owed by Billy (the founder). This document
-proposes options; it implements nothing.
+**Status:** DECIDED — Option A (per-invoice CO billing ledger table),
+decided by Billy 2026-12-02 ~23:42 EST. Implementation is the next step on
+PR #1222; this document is the decision record. It implements nothing
+itself.
 
 **Linked work:** PR #1222 (`fix/invoices: include approved change orders as
 lines on estimate-derived invoices`, head `ce284047`, branch
@@ -416,7 +418,7 @@ ledger is a derivation future code must not break. Option B should not be
 chosen: it cannot express void release from its own schema, and the void
 rule is half the requirement.
 
-## 9. What the implementation PR must contain (after Billy picks)
+## 9. What the implementation PR must contain (after Billy picked Option A)
 
 - The chosen schema change + migration (timestamped per convention),
   rehearsed on a disposable database, with a rollback plan.
@@ -442,12 +444,16 @@ rule is half the requirement.
   $65), create a second invoice, confirm CO-1 is excluded the second
   time; void the first invoice, confirm CO-1 becomes billable again.
 
-## 10. Open questions for Billy
+## 10. Decision — 2026-12-02 ~23:42 EST (Billy)
 
-1. **Option A, B, or C?** Recommendation is A; C is the acceptable
-   smaller alternative; B is not recommended.
+1. **Option A, B, or C? DECIDED: Option A** — the per-invoice CO billing
+   ledger table. Option C stays the acceptable smaller alternative if
+   implementation finds A unworkable; Option B is not chosen.
 2. **Void with recorded payments: block, or allow with the double-charge
-   risk disclosed?** Recommendation is block (new 409 when payments
-   exist).
+   risk disclosed?** Not separately decided — the recommendation stands
+   (block, new 409 when payments exist) and the implementation PR
+   confirms it.
 3. **Backfill: parse pre-guard CO lines into the ledger, or accept a
-   bounded one-time re-bill window?** Recommendation is parse + verify.
+   bounded one-time re-bill window?** Not separately decided — the
+   recommendation stands (parse + verify) and the implementation PR
+   confirms it.
