@@ -50,6 +50,9 @@ jobs:
       - name: Athena kernel smoke
         run: npm run athena:smoke
 
+      - name: Athena performance budgets
+        run: npm run athena:perf
+
       - name: Build
         run: npm run build
 

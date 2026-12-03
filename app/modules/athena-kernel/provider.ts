@@ -74,7 +74,11 @@ export const GEMINI_USD_PER_MILLION_INPUT_TOKENS = 0.3;
 export const GEMINI_USD_PER_MILLION_OUTPUT_TOKENS = 2.5;
 
 const GEMINI_TEMPERATURE = 0.3;
-const GEMINI_MAX_OUTPUT_TOKENS = 1024;
+// Model budget (athena:perf): max output tokens per draft, enforced in the
+// Gemini adapter request below. Exported so the perf gate can pin the
+// number without making a live call; changing it changes what a draft may
+// spend, so record any new number in budgets.ts + Volume 12 with the reason.
+export const GEMINI_MAX_OUTPUT_TOKENS = 1024;
 const ESTIMATED_CHARS_PER_TOKEN = 4;
 
 const GEMINI_SYSTEM_PROMPT =
