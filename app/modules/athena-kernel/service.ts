@@ -471,9 +471,16 @@ export class AthenaKernelService {
         });
         // AIE-020 (C013) — the claim set is serialized on the kernel result,
         // so it is validated here, before it reaches the client or Gate 2.
-        // A malformed claim fails closed through the request catch below
-        // (normalizeAthenaError) instead of shipping an undocumented shape.
-        for (const claim of claims) assertValidAthenaClaim(claim);
+        // A malformed claim fails closed as a validation error instead of
+        // shipping an undocumented shape. The validator's message names the
+        // malformed field, so it stays internal: the client sees only the
+        // fixed safe summary, never athena_unknown_error for a contract
+        // failure (C013 documents a safe validation error).
+        try {
+          for (const claim of claims) assertValidAthenaClaim(claim);
+        } catch {
+          throw athenaValidationError("Athena could not validate the response before sending it.");
+        }
         // AIE-005 Slice 4 — `contextUsed` upgrade (design §9): each entry
         // carries the claims built from its section (`claims:
         // { claimId, state }[]`); provider-section counts stay, and a
@@ -490,8 +497,14 @@ export class AthenaKernelService {
         // as the one buildAthenaPlan()'s callers should validate against;
         // the kernel is the only production caller and never did. A
         // malformed plan fails closed here instead of silently skipping
-        // unknown steps in the loop below.
-        assertValidAthenaPlan(plan);
+        // unknown steps in the loop below — as a validation error, with the
+        // validator's detail kept internal (same translation as the claim
+        // validator above).
+        try {
+          assertValidAthenaPlan(plan);
+        } catch {
+          throw athenaValidationError("Athena could not validate the response before sending it.");
+        }
         await recordAudit("tools_considered", { intent: routerResult.intent, toolIds: candidateTools.map((tool) => tool.toolId), planId: plan.planId, stepCount: plan.steps.length });
 
         throwIfAborted();
