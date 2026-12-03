@@ -7,7 +7,10 @@ export interface DayMapPin {
   address: string;
   lat: number;
   lon: number;
-  start: string | null;
+  start: string;
+  assignee: string | null;
+  status: string;
+  href: string;
 }
 
 /**
@@ -32,18 +35,33 @@ export function buildDayMapPins(work: TodayWorkItem[]): DayMapPin[] {
     if (!item.start || !Number.isFinite(Date.parse(item.start))) continue;
     if (typeof item.siteAddress !== "string" || item.siteAddress.trim().length === 0) continue;
     if (typeof item.latitude !== "number" || typeof item.longitude !== "number") continue;
-    if (!Number.isFinite(item.latitude) || !Number.isFinite(item.longitude)) continue;
+    if (Math.abs(item.latitude) > 90 || Math.abs(item.longitude) > 180 || !Number.isFinite(item.latitude) || !Number.isFinite(item.longitude)) continue;
     seen.add(item.id);
     pins.push({
       id: item.id,
       title: item.title,
-      address: item.siteAddress,
+      address: item.siteAddress.trim(),
       lat: item.latitude,
       lon: item.longitude,
       start: item.start,
+      assignee: item.assignee?.trim() || null,
+      status: item.status,
+      href: item.href,
     });
   }
   return pins;
+}
+
+/** Group jobs sharing geocoded coordinates so their markers do not cover one another. */
+export function groupDayMapPins(pins: DayMapPin[]): DayMapPin[][] {
+  const groups = new Map<string, DayMapPin[]>();
+  for (const pin of pins) {
+    const key = `${pin.lat},${pin.lon}`;
+    const group = groups.get(key);
+    if (group) group.push(pin);
+    else groups.set(key, [pin]);
+  }
+  return [...groups.values()];
 }
 
 /** Bounding box of the pins, for fitting the map viewport. Null when empty. */
