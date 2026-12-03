@@ -12,6 +12,7 @@ import { createKnowledgeEngineProvider } from "../modules/athena-context-engine/
 import { searchReferenceCostItems } from "../modules/costbook/knowledgeReferenceSearch";
 import type { CostbookService } from "../modules/costbook/service";
 import { buildClaims, extractUserSuppliedFacts } from "../modules/athena-kernel/claims";
+import { assertValidAthenaClaim } from "../modules/athena-kernel/resultValidation";
 import { selectBudgetAdmittedSections } from "../modules/athena-kernel/provider";
 import type { AthenaAIContext, AthenaClaim, AthenaProviderSection } from "../modules/athena-kernel/types";
 
@@ -768,6 +769,31 @@ describe("AIE-003 Slice 1 — buildClaims", () => {
       expect(claims.every((claim) => claim.state === "unverified")).toBe(true);
       expect(claims.every((claim) => claim.evidence[0].kind === "knowledge-reference")).toBe(true);
       expect(claims.every((claim) => claim.evidence[0].orgId === null)).toBe(true);
+    });
+  });
+
+  // AIE-020 — builder/validator compatibility (C013): every claim
+  // `buildClaims` produces must pass the runtime contract validator the
+  // kernel enforces before the claim set reaches the client. A builder
+  // change that emits a shape the validator rejects fails here, not in
+  // production.
+  describe("C013 — every built claim passes the runtime contract validator", () => {
+    it("org, reference, competing, and user-supplied claims all validate", () => {
+      const claims = build(
+        {
+          costbook: costbookSection({
+            materials: [orgMaterial()],
+            competingEvidence: [
+              { name: "Copper Pipe", unitOfMeasure: "ft", referenceUnitCost: 9.5, materialId: "knowledge:copper-ref", provenanceStatus: "unverified-legacy", orgId: null, source: "knowledge-reference" },
+            ],
+          }),
+        },
+        { userFacts: extractUserSuppliedFacts("the room is 12 ft wide", "req-1") }
+      );
+      expect(claims.length).toBeGreaterThanOrEqual(3);
+      for (const claim of claims) {
+        expect(() => assertValidAthenaClaim(claim)).not.toThrow();
+      }
     });
   });
 });

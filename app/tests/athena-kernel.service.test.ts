@@ -112,6 +112,8 @@ import type { AthenaApprovalVerifier } from "../modules/athena-action-engine/app
 import { createInMemoryAthenaIdempotencyStore } from "../modules/athena-action-engine/idempotency";
 import { computeCanonicalInputHash } from "../modules/athena-action-engine/inputHash";
 import { AthenaKernelService } from "../modules/athena-kernel/service";
+import * as athenaClaims from "../modules/athena-kernel/claims";
+import * as athenaPlanner from "../modules/athena-planner/planner";
 import { AthenaProviderAdapter, GoogleGeminiAthenaProvider } from "../modules/athena-kernel/provider";
 import { AthenaKernelError, athenaCancellationError } from "../modules/athena-kernel/errors";
 import { AthenaActorContext } from "../modules/athena-kernel/types";
@@ -600,6 +602,87 @@ describe("AthenaKernelService", () => {
       expect(result.claims?.every((claim) => claim.state === "unverified")).toBe(true);
       expect(result.claims?.every((claim) => claim.evidence[0]?.kind === "knowledge-reference")).toBe(true);
       expect(result.claims?.every((claim) => claim.evidence[0]?.orgId === null)).toBe(true);
+    });
+
+    it("reports a malformed claim as a validation error, never an unknown error", async () => {
+      // AIE-020 (C013): a claim that fails the runtime validator must surface
+      // as the documented safe validation error — validator details stay
+      // internal and the client never sees athena_unknown_error for it.
+      const buildClaimsSpy = jest.spyOn(athenaClaims, "buildClaims").mockReturnValue([
+        {
+          id: "claim-bad",
+          kind: "amount",
+          subjectId: "subject-1",
+          field: "unitCost",
+          value: "12.50",
+          evidence: [
+            {
+              kind: "org-record",
+              providerId: "costbook",
+              providerVersion: "1.0.0",
+              sourceId: "mat-1",
+              fetchedAt: "2026-12-02T00:00:00.000Z",
+              provenanceStatus: "documented",
+              orgId: "org-1",
+            },
+          ],
+          state: "verified",
+          derivedAt: "2026-12-02T00:00:00.000Z",
+          undocumentedKey: true,
+        } as never,
+      ]);
+      try {
+        const service = new AthenaKernelService();
+        const result = await service.handleRequest({
+          request: { message: "What is the status of this project this week?", requestSource: "http" },
+          actor: actor(),
+          requestId: "req-bad-claim",
+          env: { ...routerEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+        });
+
+        expect(result.success).toBe(false);
+        expect(result.state).toBe("failed");
+        expect(result.error?.code).toBe("athena_validation_failed");
+        expect(result.error?.category).toBe("validation");
+        expect(result.error?.retryable).toBe(false);
+        expect(result.error?.safeSummary).not.toContain("undocumentedKey");
+      } finally {
+        buildClaimsSpy.mockRestore();
+      }
+    });
+
+    it("reports a malformed plan as a validation error, never an unknown error", async () => {
+      // AIE-020 (C004): same translation on the plan validator — a malformed
+      // plan fails the request closed as a validation error.
+      const buildPlanSpy = jest.spyOn(athenaPlanner, "buildAthenaPlan").mockReturnValue({
+        version: "1.0.0",
+        planId: "plan-1",
+        status: "ready",
+        intent: "dispatch_overview",
+        risk: "low",
+        steps: [],
+        requiredApprovals: [],
+        assumptions: [],
+        undocumentedKey: true,
+      } as never);
+      try {
+        const service = new AthenaKernelService();
+        const result = await service.handleRequest({
+          request: { message: "What is the status of this project this week?", requestSource: "http" },
+          actor: actor(),
+          requestId: "req-bad-plan",
+          env: { ...routerEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+        });
+
+        expect(result.success).toBe(false);
+        expect(result.state).toBe("failed");
+        expect(result.error?.code).toBe("athena_validation_failed");
+        expect(result.error?.category).toBe("validation");
+        expect(result.error?.retryable).toBe(false);
+        expect(result.error?.safeSummary).not.toContain("undocumentedKey");
+      } finally {
+        buildPlanSpy.mockRestore();
+      }
     });
 
     it("denies a tool_call step using the resolved tool's real required permissions, never a hardcoded [] - and never calls the provider", async () => {
