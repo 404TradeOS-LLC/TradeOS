@@ -223,7 +223,7 @@ Use these files first:
 - `docs/decisions/ADR-010-customer-magic-link-portal.md` for the approved customer-scoped public portal identity and contract-signing boundary
 - `docs/DEPLOYMENT_GUIDE.md` for deployment environment variables, migration rollout, and approved production migration-history reconciliation procedures
 - `docs/DOC_OWNERSHIP.yml` for required documentation updates by code path
-- `docs/athena/README.md` for Athena platform doctrine, contracts, and the A1 kernel roadmap (implementation truth for the A1 kernel foundation itself still lives in `docs/CURRENT_STATE.md`)
+- `docs/athena/README.md` for Athena platform doctrine, contracts, and the A1 kernel roadmap (implementation truth for the A1 kernel foundation itself still lives in `docs/CURRENT_STATE.md`); performance budgets are recorded in `docs/athena/12-testing/README.md` ("Performance budgets — athena:perf")
 - `docs/athena/SECURITY_MODEL.md` for Athena trust boundaries, approval rules, and forbidden patterns
 
 `docs/CI_ACCELERATION.md` is supporting operational documentation for the CI throughput/evidence workflows. It does not replace Repository Governance or the numbered-sprint protocol.
@@ -317,7 +317,7 @@ npm run pr:preflight -- --base origin/main
 The preflight computes changed paths using the same ownership machinery as `docs:check`, reports the exact required owner documents, fails fast before expensive verification when `--run` is used and required docs are missing, and prints the minimum relevant local app/web verification lanes. `npm run pr:preflight:run -- --base origin/main` runs that scoped local plan after documentation ownership is satisfied. This is a contributor-speed tool; required GitHub checks remain authoritative.
 
 The repository verification workflow runs backend typechecking, unit tests,
-Athena contract/smoke checks, Prisma schema validation, production-dependency
+Athena contract/smoke/perf checks, Prisma schema validation, production-dependency
 security auditing, build verification, live integration/migration rehearsal,
 and tracked-source cleanliness checks. The frontend gate runs production-
 dependency auditing, framework-free unit tests, lint, build, and the same

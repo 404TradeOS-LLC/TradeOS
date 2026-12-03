@@ -395,8 +395,10 @@ tests (A5), approval/action-engine tests (A6), object-level scope tests
   HTTP path. If a maintainer later decides the registry needs a smoke
   check before A5 wires it live, add it as an explicit decision at that
   time rather than defaulting to "more gates."
-- `athena:eval` and `athena:perf` remain deferred exactly as the A1 plan
-  left them; A2 must not claim coverage under either.
+- `athena:eval` remains as the A1 plan left it (implemented separately);
+  `athena:perf` is implemented Dec 3, 2026 (`app/modules/athena-perf/` +
+  `app/tests/athena-perf.test.ts`); A2 must not claim coverage it doesn't
+  have.
 
 ## Migration Requirements
 

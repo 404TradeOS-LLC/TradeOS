@@ -384,7 +384,7 @@ A1 must introduce or explicitly block on these named gates:
 | `npm run athena:contracts` | Must exist before A1 exit or be recorded as an A1 blocker |
 | `npm run athena:smoke` | Must exist before A1 exit or be recorded as an A1 blocker |
 | `npm run athena:eval` | May remain deferred until A5; A1 must not claim eval coverage |
-| `npm run athena:perf` | May remain deferred until A3/A5/A6; A1 must not claim perf coverage |
+| `npm run athena:perf` | Implemented Dec 3, 2026 (`app/modules/athena-perf/` + `app/tests/athena-perf.test.ts`); A1 exit no longer blocked on it |
 
 Once `athena:contracts` and `athena:smoke` exist as scripts, they must also be wired into `.github/workflows/verify-repository.yml` as a job or required step before A1 counts as exit-complete. A script that exists only in `package.json` is not sufficient.
 

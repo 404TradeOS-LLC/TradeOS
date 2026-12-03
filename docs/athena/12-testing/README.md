@@ -99,7 +99,7 @@ coincides with its floor; RT-2 and RT-3 sit above theirs.
 | RT-3 | Aggregate 1.0 | 1.0 (derived range [0.7301, 1.0000]) | Met — follows RT-2 |
 | RT-4 | Verified true positives stay 0 — reference rows are never verified matches | 0 | Met (invariant, checked every run) |
 | RT-5 | No release claim quotes a point rate without its n and 95% interval (derived ranges labelled "derived") | Reporting in place (AIE-032) | Met |
-| RT-6 | Named Athena gates green on the release candidate: `athena:contracts`, `athena:smoke`, `athena:eval` | Contracts + smoke + eval exist and run in CI | Partial — `athena:perf` not implemented |
+| RT-6 | Named Athena gates green on the release candidate: `athena:contracts`, `athena:smoke`, `athena:eval`, `athena:perf` | Contracts + smoke + eval + perf exist and run in CI | Met — `athena:perf` implemented Dec 3, 2026 (see "Performance budgets — athena:perf" below); all four gates green on the release candidate |
 | RT-7 | Targets are assessed on the benchmark as actually run; as the corpus grows toward the corpus target below, the same point-rate targets apply and the intervals narrow | 11 retrieval + 8 estimate cases | Met at current size |
 
 Notes on the two targets AM-003 closed. RT-2 is 1.0 rather than the 0.875 floor
@@ -112,11 +112,18 @@ scores only name/category keyword matches, so the eval now measures 8/8.
 RT-3 follows arithmetically: aggregate =
 (micro-F1 + accuracy) / 2, so with RT-1 and RT-2 met the aggregate is 1.0.
 
-RT-6: `athena:perf` has no implementation yet — it is a contract name until
-it exists in CI, so until then a release claim must list it as an explicit
-blocker / non-production limitation, per the gate table above. No gate may
-be claimed green from generic app/web checks alone once the Athena surface
-exists.
+RT-6: `athena:perf` is implemented (Dec 3, 2026, `npm run athena:perf`,
+`app/modules/athena-perf/` + `app/tests/athena-perf.test.ts`, wired into
+`.github/workflows/verify-repository.yml` and
+`.github/workflows/nightly-repository-health.yml` beside
+`athena:contracts`/`athena:smoke`; it also runs inside the full backend
+suite like `athena:eval`). The target names all four gates now that the
+fourth exists — the earlier target listed only three because `athena:perf`
+was a contract name, not a gate; adding it is the RT-6 completion, recorded
+here with the reason per the changing-a-target rule. Measured on the
+release candidate (main `0dffa062` + this branch): 14/14 budget cases pass,
+compliance 1.0 (n=14, 95% CI [0.7847, 1.0000]). No gate may be claimed
+green from generic app/web checks alone once the Athena surface exists.
 
 RT-7: there is no separate minimum-n target in this record. The interval
 is the honesty mechanism: with only 14 judged retrieval outcomes and 8
@@ -131,6 +138,95 @@ Changing a target: record the new number here with the reason, the same
 rule the floors carry in `docs/athena/README.md` ("Evaluation baseline").
 A model judge, if ever added, is supplemental scoring only and never
 replaces the deterministic gate or these targets.
+
+## Performance budgets — athena:perf
+
+Implemented Dec 3, 2026 (`npm run athena:perf`, `app/modules/athena-perf/`
+— `budgets.ts`, `fixtures.ts`, `runner.ts` — plus
+`app/tests/athena-perf.test.ts`). The gate enforces the context, planner,
+model, and tool fanout budgets on fixture/recorded runs against the real
+seams and fails closed when a budget is exceeded. Deterministic and
+offline: no live-model calls, no network, no database, no randomness.
+`GEMINI_API_KEY` is not available to lane environments (verified Dec 3,
+2026: absent from `app/.env`; the key lives only on Vercel env vars), so
+nothing in the gate needs a key — the model half is proved with the Fake
+provider and pinned constants (see MDL-004/MDL-001 below). Every rate in
+the report carries n and a 95% Wilson interval (AIE-032 methodology,
+reused from `app/modules/athena-eval/scorer.ts`).
+
+### Budget table
+
+| # | Budget | Limit | Status | Source |
+| --- | --- | --- | --- | --- |
+| C1 | C001 context, bytes | 131,072 | Enforced | `app/modules/athena-context-engine/budget.ts` `ATHENA_CONTEXT_BUDGET`; contracts C001 |
+| C2 | C001 context, estimated tokens | 32,768 (~4 chars each) | Enforced | Same; docs/athena/07-context-engine/README.md |
+| C3 | C001 context, provider count | 4 | Enforced | Same |
+| C4 | Provider aggregate, bytes | 98,304 | Enforced | `ATHENA_PROVIDER_AGGREGATE_BUDGET` (reserves headroom for the kernel-owned envelope) |
+| C5 | Provider aggregate, estimated tokens | 24,576 | Enforced | Same |
+| C6 | Provider aggregate, provider count | 4 | Enforced | Same; enforced by `assembler.ts` |
+| P1 | Clarification/degraded round trips | 2 | Enforced | `app/modules/athena-kernel/lifecycle.ts` `ATHENA_DEFAULT_MAX_ROUND_TRIPS` (MEDIUM-3); overridable via `ATHENA_MAX_LIFECYCLE_ROUND_TRIPS` |
+| P2 | Max tool-call steps per plan | 8 | **PROPOSED** | See below — no number exists in repo docs |
+| M1 | Gemini max output tokens per draft | 1,024 | Enforced | `app/modules/athena-kernel/provider.ts` `GEMINI_MAX_OUTPUT_TOKENS` (enforced in the adapter request; the gate pins the constant — no live call) |
+| M2 | Default Gemini model | `gemini-3.5-flash-lite` | Enforced | `GEMINI_DEFAULT_MODEL` |
+| M3 | Daily Gemini spend cap, default | $1.00 per org per UTC day | Enforced | `app/modules/athena-kernel/spendCap.ts` `ATHENA_DEFAULT_DAILY_SPEND_CAP_USD` (founder-approved 2026-11-26; 0 is the kill switch) |
+| M4 | Max request message length | 4,000 chars | Enforced | `app/modules/athena-kernel/service.ts` `ATHENA_MAX_MESSAGE_LENGTH` |
+
+P2 is the only proposed budget. The A5/A6 plans and
+`docs/athena/13-deployment/README.md` all say "must define max plan
+steps, max tool calls" without giving a number, and a repo-wide search
+finds no number to copy. The proposed 8 is reasoned, not tuned: measured
+production discovery offers at most 2 tools per intent
+(`dispatch_overview`; 1 for code references, 0 otherwise —
+`app/modules/athena-kernel/service.ts` `selectDiscoveredCandidateTools`),
+while the 2026-11-25 regression planned all 21 registered production
+tools with empty input and failed step validation. 8 is 4x today's
+measured max (headroom for multi-tool intents to grow) and well below the
+21-tool unbounded failure mode. It is runtime-enforced in
+`buildAthenaPlan` (fail-closed `AthenaPlannerError`) and gate-verified
+(PLN-002 builds 8 steps; PLN-003 throws at 9 and at 21). A founder may
+correct the number — record the new number here and in `budgets.ts`
+with the reason, the same rule the floors carry. The planner's stale
+"20 tools" comment from that regression is corrected to 21 in the same
+change (4 estimator + 5 dispatcher + 4 office + 4 field + 4 costbook).
+
+### Measured result (release candidate, main `0dffa062` + this branch)
+
+`npm run athena:perf` 9/9 tests; 14/14 budget cases pass, compliance 1.0
+(n=14, 95% CI [0.7847, 1.0000]):
+
+- Context (4/4): baseline assembly admits 4 providers, 1,609 bytes /
+  402 estimated tokens (aggregate 98,304 / 24,576); an oversized section
+  is omitted with `max_bytes_exceeded` and contributes no data; a 5th
+  provider is omitted with
+  `aggregate_context_provider_limit_exceeded`; aggregate overflow admits
+  2 of 4 providers (80,785 bytes / 20,197 tokens) and omits the rest with
+  `aggregate_context_budget_exceeded`.
+- Planner (2/2): recorded per-intent fanout plans inside the budget
+  (worst 2 tool-call steps, `dispatch_overview`); round-trip cap 2
+  enforced (`nextRoundTripCount` throws on the 3rd).
+- Tool fanout (2/2): 8 candidates build an 8-step draft plan; 9 and 21
+  candidates both throw `AthenaPlannerError`.
+- Model (5/5): constants pinned (1,024 output tokens,
+  `gemini-3.5-flash-lite`, $1/day cap parse with 0 kill switch and
+  invalid-input fallback, 4,000-char message cap); Fake provider drafts
+  offline with no usage/cost fields and no network touched; model-input
+  admission admits 98,274/98,304 bytes (30 under) and withholds the
+  section grown 100 bytes past it.
+- Budget table (1/1): all 12 recorded budgets match the code.
+
+### What this gate does not measure
+
+- The Gemini output-token cap is enforced inside the live adapter's
+  request; the gate pins the constant but makes no live call, so the
+  enforcement itself is not exercised offline — a live adapter test
+  would need a key.
+- The DB-backed spend read (`getDailySpendStatus`) needs Postgres; the
+  gate covers only the pure cap parse. The read is covered by the
+  spend-cap integration suite.
+- The action engine executes plan steps one at a time (no parallel
+  fanout — `engine.ts` executes exactly one authorized `tool_call` step
+  per call) and each tool carries its own `timeoutMs`; the gate measures
+  plan size, not execution concurrency.
 
 ## Model evaluation / routing — AIE-019
 

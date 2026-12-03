@@ -240,7 +240,9 @@ to the response. The assembler derives the list after
 provider permission, activation, validation, and budget checks. The response
 omits record content and identities, freshness details, and denial reasons.
 Attribution stays in the chat response and creates no persisted event or
-model input.
+model input. The budgets behind the assembler's permission, activation,
+validation, and budget checks are gate-enforced by `npm run athena:perf`
+(Volume 12, "Performance budgets — athena:perf").
 
 `claims` (AIE-003 Slice 1) ride alongside `contextUsed`: per-claim evidence
 metadata — provider id/version, source record id, provenance status,

@@ -173,7 +173,11 @@ metadata only; no organization or user ids, no permission list, no
 request/telemetry ids — and truncates that block to
 `ATHENA_CONTEXT_BUDGET.maxEstimatedTokens` (32,768, at ~4 chars per token). If
 truncation would remove a scope id, the call fails closed instead of answering
-with silently narrowed context.
+with silently narrowed context. These budgets are gate-enforced by
+`npm run athena:perf` (Volume 12, "Performance budgets — athena:perf"),
+which measures the real assembler against the provider aggregate budget
+(98,304 bytes / 24,576 estimated tokens / 4 providers) and fails closed
+when a budget is exceeded.
 
 ## Provider Contract
 

@@ -74,7 +74,11 @@ with minimal context and no production business tool fanout. A3 must define max
 providers, max context bytes or estimated tokens, cache TTLs, and provider
 timeouts before broad context ships. A5/A6 must define max plan steps, max tool
 calls, retry count, and model/tool cost attribution before action execution
-expands.
+expands. Defined Dec 3, 2026 in the `athena:perf` budget table (Volume 12,
+"Performance budgets — athena:perf"): max providers 4, context 131,072 bytes /
+32,768 estimated tokens, provider aggregate 98,304 bytes / 24,576 tokens;
+max plan tool-call steps 8 (PROPOSED — no number existed in repo docs);
+round trips 2; model max output tokens 1,024; daily spend cap $1 default.
 
 ## Production Readiness Gates
 

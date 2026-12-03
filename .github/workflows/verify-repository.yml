@@ -110,6 +110,7 @@ jobs:
       - run: npm ci
       - run: npm run athena:contracts
       - run: npm run athena:smoke
+      - run: npm run athena:perf
 
   app-provenance-audit:
     name: Costbook provenance audit
