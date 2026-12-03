@@ -210,8 +210,8 @@ spend cap with no cap change, uses the same RO case set plus the grown
 routing set, and reports intent / risk-hint / context-intents accuracy
 with n + 95% intervals beside the deterministic numbers — live numbers
 are supplemental, never the gate, and a live run that exceeds the cap or
-the deterministic floor stops and is recorded as blocked, not retried
-with a bigger budget. Implementing C1 as a routing strategy and running
+falls below the deterministic floor stops and is recorded as blocked, not
+retried with a bigger budget. Implementing C1 as a routing strategy and running
 that comparison is the next step after this lane.
 
 ## AIQ-02 contractor benchmark baseline

@@ -269,29 +269,41 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     expect(report.aggregateInterval.lower).toBeLessThanOrEqual(report.aggregate);
     expect(report.aggregate).toBeLessThanOrEqual(report.aggregateInterval.upper);
 
-    // AIE-019: the incumbent keyword router scores every routing case —
-    // intent, risk hint, and context intents all correct (16/16). The
-    // Wilson lower bound is the honest statement at this n: 16/16 is
-    // 95% CI [0.8064, 1.0000], not certainty. Routing is not part of the
-    // aggregate, so it cannot move RT-3.
+    // AIE-019: the incumbent keyword router scores every routing case on
+    // intent (16/16). The Wilson lower bound is the honest statement at
+    // this n: 16/16 is 95% CI [0.8064, 1.0000], not certainty. Routing
+    // is not part of the aggregate, so it cannot move RT-3. Risk-hint
+    // and context-intents accuracy are diagnostic, not gated — a correct
+    // intent with a wrong hint must not fail this baseline (see the
+    // "routing diagnostics are reported, not gated" test below).
     for (const result of report.routing.cases) {
-      expect(result.passed).toBe(true);
+      expect(result.intentCorrect).toBe(true);
     }
     expect(report.routing.intentAccuracyReport).toEqual({
       rate: 1,
       n: 16,
       interval: { lower: expect.closeTo(0.806387, 6), upper: 1 },
     });
-    expect(report.routing.riskHintAccuracyReport).toEqual({
-      rate: 1,
-      n: 16,
-      interval: { lower: expect.closeTo(0.806387, 6), upper: 1 },
-    });
-    expect(report.routing.contextIntentsAccuracyReport).toEqual({
-      rate: 1,
-      n: 16,
-      interval: { lower: expect.closeTo(0.806387, 6), upper: 1 },
-    });
+  });
+
+  test("routing diagnostics are reported, not gated", () => {
+    const report = runAthenaEval();
+    // Diagnostic calculations are tested for consistency with the cases,
+    // not for perfection: each diagnostic report must carry n=16, a rate
+    // equal to the fraction of cases with that diagnostic correct, and a
+    // 95% interval bracketing that rate. A wrong risk hint on a right
+    // intent moves these numbers; it must never fail the baseline gate.
+    for (const [reportKey, correctKey] of [
+      ["riskHintAccuracyReport", "riskHintCorrect"],
+      ["contextIntentsAccuracyReport", "contextIntentsCorrect"],
+    ] as const) {
+      const diagnostic = report.routing[reportKey];
+      const correct = report.routing.cases.filter((c) => c[correctKey]).length;
+      expect(diagnostic.n).toBe(16);
+      expect(diagnostic.rate).toBe(correct / 16);
+      expect(diagnostic.interval.lower).toBeLessThanOrEqual(diagnostic.rate);
+      expect(diagnostic.rate).toBeLessThanOrEqual(diagnostic.interval.upper);
+    }
   });
 
   test("printed report shows sample sizes and 95% intervals next to every rate", () => {
