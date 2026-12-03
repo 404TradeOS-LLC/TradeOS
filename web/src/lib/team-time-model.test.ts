@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateShiftHours, normalizeCorrectionInput, selectApprovedHours, serializeApprovedHoursCsv, type Shift } from "./team-time-model.ts";
+import { calculateShiftHours, getPayPeriodHours, normalizeCorrectionInput, selectApprovedHours, serializeApprovedHoursCsv, type Shift } from "./team-time-model.ts";
 
 const shift: Shift = {
   id: "shift-1", org_id: "org-1", worker_user_id: "worker-1", worker_type: "employee", job_id: "job-1",
@@ -40,4 +40,32 @@ test("approved-hours CSV quotes values and neutralizes spreadsheet formulas", ()
   assert.match(csv, /"​=HYPERLINK\(""bad""\)"/);
   assert.match(csv, /"Deck, repair"/);
   assert.match(csv, /"7\.50"/);
+});
+
+test("pay period includes local dates and treats exactly midnight as the end of the prior working day", () => {
+  const period = { from: "2026-09-24", through: "2026-09-24", timeZone: "America/Indiana/Indianapolis" };
+  const row = (id: string, started_at: string, ended_at: string) => ({
+    worker: "A", type: "employee", job: "J", shift: { ...shift, id, started_at, ended_at },
+  });
+  const result = getPayPeriodHours([
+    row("midnight", "2026-09-25T02:00:00Z", "2026-09-25T04:00:00Z"),
+    row("outside", "2026-09-25T04:00:00Z", "2026-09-25T05:00:00Z"),
+    row("cross-end", "2026-09-25T03:00:00Z", "2026-09-25T05:00:00Z"),
+    row("cross-start", "2026-09-24T03:00:00Z", "2026-09-24T05:00:00Z"),
+  ], period);
+  assert.deepEqual(result?.included.map(({ shift }) => shift.id), ["midnight"]);
+  assert.deepEqual(result?.crossesBoundary.map(({ shift }) => shift.id), ["cross-end", "cross-start"]);
+  assert.equal(getPayPeriodHours([], { ...period, from: "2026-02-30" }), null);
+  assert.equal(getPayPeriodHours([], { ...period, timeZone: "Fake/Zone" }), null);
+});
+
+test("pay period flags open and pending shifts that overlap the selected dates", () => {
+  const row = { worker: "A", type: "employee", job: "J", shift };
+  const result = getPayPeriodHours([
+    row,
+    { ...row, shift: { ...shift, id: "pending", status: "pending" } },
+    { ...row, shift: { ...shift, id: "open", started_at: "2026-09-23T10:00:00Z", ended_at: null, status: "open" } },
+  ], { from: "2026-09-24", through: "2026-09-24", timeZone: "UTC" }, Date.parse("2026-09-25T05:00:00Z"));
+  assert.deepEqual(result?.needsApproval.map(({ shift }) => shift.id), ["pending", "open"]);
+  assert.deepEqual(result?.included.map(({ shift }) => shift.id), ["shift-1"]);
 });

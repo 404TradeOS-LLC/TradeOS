@@ -1,25 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, ArrowDownToLine, BriefcaseBusiness, Check, Clock3, Coffee, RefreshCw, Users } from "lucide-react";
+import { AlertCircle, BriefcaseBusiness, Check, Clock3, Coffee, RefreshCw, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { calculateShiftHours, normalizeCorrectionInput, selectApprovedHours, serializeApprovedHoursCsv, type Shift } from "@/lib/team-time-model";
+import { calculateShiftHours, normalizeCorrectionInput, type Shift } from "@/lib/team-time-model";
+import { PayrollHandoff } from "@/components/team-time/payroll-handoff";
 import { useTeamTimeWorkspace } from "@/components/team-time/use-team-time-workspace";
 
 const fmt = (value: string | null) => value ? new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Now";
-function downloadCsv(rows: Array<{ worker: string; type: string; job: string; shift: Shift }>, type: string) {
-  const contents = serializeApprovedHoursCsv(rows);
-  const url = URL.createObjectURL(new Blob(["\ufeff", contents], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `tradeos-approved-${type}-hours.csv`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-}
-
 export function TeamTimeWorkspace() {
   const { data, setData, orgId, setOrgId, mode, setMode, jobId, setJobId, note, setNote, busy, error, setError, notice, editing, setEditing, correctionTrigger, load, act } = useTeamTimeWorkspace();
 
@@ -27,6 +16,12 @@ export function TeamTimeWorkspace() {
   const assigned = jobs.filter((job) => (data?.assignedJobIds ?? []).includes(job.id));
   const shifts = data?.shifts ?? [];
   const active = shifts.find((shift) => shift.worker_user_id === data?.user.id && !shift.ended_at);
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
   const workers = data?.workers ?? [];
   const rows = shifts.map((shift) => ({
     shift,
@@ -58,7 +53,7 @@ export function TeamTimeWorkspace() {
       <Card>
         <CardHeader><div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground"><Clock3 className="size-4 text-primary"/>{active ? "On the clock" : "Your assigned job"}</div><CardTitle className="text-xl">{active ? jobs.find((job) => job.id === active.job_id)?.title ?? "Current job" : assigned[0]?.title ?? "Nothing assigned yet"}</CardTitle></CardHeader>
         <CardContent className="space-y-5">
-          {active ? <><div className="flex flex-wrap items-baseline gap-3"><strong className="text-3xl tabular-nums">{calculateShiftHours(active)} h</strong><span className="text-sm text-muted-foreground">Started {fmt(active.started_at)}{active.break_started_at ? " · On break" : ""}</span></div><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={() => act(active.break_started_at ? "break_end" : "break_start", { shiftId: active.id })}><Coffee className="mr-2 size-4"/>{active.break_started_at ? "End break" : "Start break"}</Button><Button disabled={busy} onClick={() => act("clock_out", { shiftId: active.id, note })}>Clock out</Button></div><label className="grid gap-1.5 text-sm">Work note (optional)<textarea className="min-h-20 rounded-md border bg-background px-3 py-2" maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} placeholder="What did you finish today?"/></label></> : data.workerType && assigned.length ? <><label className="grid gap-1.5 text-sm">Assigned job<select className="h-11 rounded-md border bg-background px-3" value={jobId || assigned[0].id} onChange={(event) => setJobId(event.target.value)}>{assigned.map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}</select></label><Button className="min-h-12 w-full sm:w-auto" disabled={busy} onClick={() => act("clock_in", { jobId: jobId || assigned[0].id })}>Clock in to this job <span aria-hidden="true" className="ml-2">→</span></Button></> : <div className="space-y-2 text-sm text-muted-foreground">{data.workerType ? <p>Ask the office to assign you to a TradeOS job.</p> : <p>Your company needs to set your worker type before you can clock in.</p>}</div>}
+          {active ? <><div className="flex flex-wrap items-baseline gap-3"><strong className="text-3xl tabular-nums">{calculateShiftHours(active, clockNow)} h</strong><span className="text-sm text-muted-foreground">Started {fmt(active.started_at)}{active.break_started_at ? " · On break" : ""}</span></div><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={() => act(active.break_started_at ? "break_end" : "break_start", { shiftId: active.id })}><Coffee className="mr-2 size-4"/>{active.break_started_at ? "End break" : "Start break"}</Button><Button disabled={busy} onClick={() => act("clock_out", { shiftId: active.id, note })}>Clock out</Button></div><label className="grid gap-1.5 text-sm">Work note (optional)<textarea className="min-h-20 rounded-md border bg-background px-3 py-2" maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} placeholder="What did you finish today?"/></label></> : data.workerType && assigned.length ? <><label className="grid gap-1.5 text-sm">Assigned job<select className="h-11 rounded-md border bg-background px-3" value={jobId || assigned[0].id} onChange={(event) => setJobId(event.target.value)}>{assigned.map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}</select></label><Button className="min-h-12 w-full sm:w-auto" disabled={busy} onClick={() => act("clock_in", { jobId: jobId || assigned[0].id })}>Clock in to this job <span aria-hidden="true" className="ml-2">→</span></Button></> : <div className="space-y-2 text-sm text-muted-foreground">{data.workerType ? <p>Ask the office to assign you to a TradeOS job.</p> : <p>Your company needs to set your worker type before you can clock in.</p>}</div>}
           <p className="border-t pt-3 text-xs text-muted-foreground">Time is recorded when you submit each action. TradeOS does not verify jobsite location.</p>
         </CardContent>
       </Card>
@@ -69,7 +64,7 @@ export function TeamTimeWorkspace() {
 
     {mode === "team" && data.supervisor && <><div className="flex items-center gap-3"><Users className="size-5 text-primary"/><div><h2 className="font-semibold">Set each person’s worker type</h2><p className="text-sm text-muted-foreground">This determines how approved hours are grouped for export.</p></div></div><div className="divide-y rounded-xl border bg-card">{workers.map((worker) => <article key={worker.id} className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-medium">{worker.name}</p><p className="text-sm text-muted-foreground">{worker.role} · {worker.workerType === "employee" ? "W-2 employee" : worker.workerType === "subcontractor" ? "Subcontractor" : "Setup needed"}</p></div><div className="flex gap-2">{(["employee", "subcontractor"] as const).map((type) => <Button key={type} size="sm" variant={worker.workerType === type ? "secondary" : "outline"} disabled={busy || worker.workerType === type} onClick={() => act("configure_profile", { workerId: worker.id, workerType: type })}>{type === "employee" ? "W-2 employee" : "Subcontractor"}</Button>)}</div></article>)}</div><p className="text-sm text-muted-foreground">TradeOS records approved hours. It does not collect tax forms or submit payroll.</p></>}
 
-    {mode === "handoff" && data.supervisor && <><Card><CardHeader><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Approved hours only</p><CardTitle>Prepare hours for your payroll process.</CardTitle><p className="text-sm text-muted-foreground">Downloads stay separate for employees and subcontractors. No provider receives data automatically.</p></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2">{(["employee", "subcontractor"] as const).map((type) => { const list = selectApprovedHours(rows, type); const total = list.reduce((sum, { shift }) => sum + Number(calculateShiftHours(shift)), 0).toFixed(2); return <div key={type} className="rounded-lg border p-4"><p className="text-sm text-muted-foreground">{type === "employee" ? "W-2 employees" : "Subcontractors"}</p><p className="mt-2 text-2xl font-semibold">{total} h</p><Button className="mt-4" variant="outline" disabled={!list.length} onClick={() => downloadCsv(list, type)}><ArrowDownToLine className="mr-2 size-4"/>Download CSV</Button></div>; })}</CardContent><div className="border-t px-6 py-4 text-sm text-muted-foreground">Approve shifts on Timesheets first. Confirm your provider’s import format before using the file for payroll or subcontractor payment.</div></Card></>}
+    {mode === "handoff" && data.supervisor && <PayrollHandoff key={orgId} rows={rows} busy={busy} onReview={() => setMode("review")} />}
 
     {editing && <CorrectionDialog shift={editing} onClose={() => setEditing(null)} onSave={(fields) => act("correct", fields)} busy={busy} returnFocusRef={correctionTrigger} />}
     <p className="text-xs text-muted-foreground">Signed-in team access · Server-validated membership · No location verification or payroll submission</p>

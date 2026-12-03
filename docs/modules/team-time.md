@@ -35,7 +35,8 @@ Team & Time records job-based work hours for W-2 employees and subcontractors. T
 1. A worker selects an assigned job and clocks in.
 2. The worker can start or end a break, add an optional clock-out note, and clock out.
 3. A completed entry waits for supervisor review. Managers can correct it with a reason or approve it; an approved entry can be reopened for review.
-4. Approved hours can be downloaded as separate employee and subcontractor CSV files.
+4. In Payroll handoff, a supervisor chooses the first and last calendar days and confirms the payroll time zone. The time zone initially matches the device. The CSV filename includes the chosen dates and exports remain separate by worker type.
+5. Open or pending shifts that overlap the selected dates, and approved shifts that cross a date boundary of the period, block the export. The review list identifies affected shifts. Resolve corrections and approvals in Timesheets. Allocate a legitimate boundary-crossing shift through the payroll process using its recorded punches, since TradeOS does not split shifts across pay periods.
 
 ## Current limits
 

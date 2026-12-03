@@ -47,3 +47,54 @@ export function normalizeCorrectionInput(input: CorrectionInput) {
   if (!reason || reason.length > 500) throw new Error("Enter a correction reason up to 500 characters.");
   return { shiftId: input.shiftId, startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString(), breakMinutes: input.breakMinutes, reason };
 }
+
+export type PayPeriod = { from: string; through: string; timeZone: string };
+
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/** Closed shifts use an exclusive end timestamp, including at local midnight. */
+export function getPayPeriodHours(rows: ApprovedHoursRow[], period: PayPeriod, now = Date.now()) {
+  if (!isCalendarDate(period.from) || !isCalendarDate(period.through) || period.from > period.through) return null;
+  if (!period.timeZone.trim()) return null;
+
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: period.timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+  } catch {
+    return null;
+  }
+  function dateKey(timestamp: number): string {
+    const parts = formatter.formatToParts(timestamp);
+    const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value;
+    return `${part("year")}-${part("month")}-${part("day")}`;
+  }
+
+  const included: ApprovedHoursRow[] = [];
+  const needsApproval: ApprovedHoursRow[] = [];
+  const crossesBoundary: ApprovedHoursRow[] = [];
+  for (const row of rows) {
+    const start = Date.parse(row.shift.started_at);
+    const end = row.shift.ended_at ? Date.parse(row.shift.ended_at) : now;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
+    const firstDay = dateKey(start);
+    const lastDay = dateKey(Math.max(start, end - 1));
+    if (firstDay > period.through || lastDay < period.from) continue;
+    if (row.shift.status !== "approved" || !row.shift.ended_at) {
+      needsApproval.push(row);
+    } else if (firstDay < period.from || lastDay > period.through) {
+      crossesBoundary.push(row);
+    } else {
+      included.push(row);
+    }
+  }
+  return { included, needsApproval, crossesBoundary };
+}
