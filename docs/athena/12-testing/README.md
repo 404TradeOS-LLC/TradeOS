@@ -72,6 +72,65 @@ missing information, action risk classification, approval wording, injection
 resistance, and refusal of unsafe requests. Evals do not replace deterministic
 authorization, tenant, contract, or service tests.
 
+## Release targets — AIE-033
+
+Recorded Dec 2, 2026. Before this record, release targets existed only in
+the mission brief, not in repo docs (roadmap row AIE-033). No numeric targets
+were found anywhere in the repo, so these targets are derived from the
+AIE-031 baseline (measured Dec 2, 2026 on main `b8ea90b3`) and the AIE-032
+methodology (every rate carries n and a 95% interval, computed
+deterministically, no model judge). If the brief holds different numbers,
+correct this section with the new numbers and the reason — do not silently
+overwrite them.
+
+A release target is the bar a release claim must clear; a regression floor
+is the line a later eval run must not cross. They are different on purpose:
+the floors (`EVAL_RETRIEVAL_F1_FLOOR` 1.0, `EVAL_ESTIMATE_ACCURACY_FLOOR`
+0.875, `EVAL_AGGREGATE_FLOOR` 0.9375 in `app/modules/athena-eval/runner.ts`)
+stop regressions below the measured baseline, while the targets below state
+what "ready to release" means. The eval enforces the floors; the targets
+are checked by reading the eval report on the release candidate. RT-1
+coincides with its floor; RT-2 and RT-3 sit above theirs.
+
+| # | Target | Baseline (Dec 2, 2026) | Status |
+| --- | --- | --- | --- |
+| RT-1 | Retrieval micro-F1 1.0 on the current judged set | 1.0 (precision/recall 1.0, n=14, 95% CI [0.7847, 1.0000]) | Met |
+| RT-2 | Estimate accuracy 1.0 (8/8) | 0.875 (7/8, n=8, 95% CI [0.5291, 0.9776]) | Not met — AM-003 |
+| RT-3 | Aggregate 1.0 | 0.9375 (derived 95% CI [0.6569, 0.9888]) | Not met — follows RT-2 |
+| RT-4 | Verified true positives stay 0 — reference rows are never verified matches | 0 | Met (invariant, checked every run) |
+| RT-5 | No release claim quotes a point rate without its n and 95% interval (derived ranges labelled "derived") | Reporting in place (AIE-032) | Met |
+| RT-6 | Named Athena gates green on the release candidate: `athena:contracts`, `athena:smoke`, `athena:eval` | Contracts + smoke + eval exist and run in CI | Partial — `athena:perf` not implemented |
+| RT-7 | Targets are assessed on the benchmark as actually run; as the corpus grows toward the corpus target below, the same point-rate targets apply and the intervals narrow | 11 retrieval + 8 estimate cases | Met at current size |
+
+Notes on the two unmet targets. RT-2 is 1.0 rather than the 0.875 floor
+because the single miss is a known, owned gap, not noise: AM-003
+("Install new windows and repair roof flashing") expects trade Windows and
+a window assembly in the top 5, and `matchScope` detects Roofing and ranks
+none — recorded as an AIE-009/AIE-010 follow-up. A release at 0.875 is
+possible only with AM-003 named as a known limitation in the release
+record, never silently. RT-3 follows arithmetically: aggregate =
+(micro-F1 + accuracy) / 2, so with RT-1 and RT-2 met the aggregate is 1.0.
+
+RT-6: `athena:perf` has no implementation yet — it is a contract name until
+it exists in CI, so until then a release claim must list it as an explicit
+blocker / non-production limitation, per the gate table above. No gate may
+be claimed green from generic app/web checks alone once the Athena surface
+exists.
+
+RT-7: there is no separate minimum-n target in this record. The interval
+is the honesty mechanism: with only 14 judged retrieval outcomes and 8
+estimate cases the intervals are wide by design, so a release claim must
+restate the n and interval at the size actually run, and a claim the
+interval cannot support must not be made. Corpus target (unchanged):
+125 estimating and quantity, 100 knowledge, 75 troubleshooting,
+75 business operations, 50 supplier and Costbook, 50 safety and
+authorization, and 25 memory and context scenarios.
+
+Changing a target: record the new number here with the reason, the same
+rule the floors carry in `docs/athena/README.md` ("Evaluation baseline").
+A model judge, if ever added, is supplemental scoring only and never
+replaces the deterministic gate or these targets.
+
 ## AIQ-02 contractor benchmark baseline
 
 From `app/`, run
