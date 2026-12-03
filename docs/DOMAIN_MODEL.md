@@ -246,6 +246,28 @@ A scoped commercial amendment stored in `ChangeOrder`.
 - may reference one estimate
 - owns change-order line items
 
+## Change Order Billing
+
+The per-invoice billing record for an approved change order, stored in
+`ChangeOrderBilling` (migration `20261203050354_add_change_order_billings`,
+PR #1222 Option A). One row per (invoice, change order) records how much of
+the change order that invoice billed; the invoice itself stays a snapshot
+and this table is the billing record of truth.
+
+- belongs to one invoice and one change order (unique per pair)
+- `remaining = approved amount − SUM(billed_amount)` over rows joined to
+  non-voided invoices; the next invoice's charge is capped at the remaining
+  amount, so a change order is billed once in full or once through capped
+  progress shares
+- void releases by exclusion (rows are kept as history, never deleted); void
+  is blocked while the invoice has recorded payments, because void reverses
+  no payment
+- written atomically with the invoice inside the create transaction; the
+  change-order rows are locked (`SELECT … FOR UPDATE`) before the remaining
+  amount is computed, so concurrent creates cannot bill the same remainder
+- forced row-level security with the same project-joined policies as
+  `invoice_line_items`
+
 ## Closeout and warranty workspace (S069)
 
 Three records that close a project out and keep its handoff together,

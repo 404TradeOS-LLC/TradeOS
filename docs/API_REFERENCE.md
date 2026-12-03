@@ -710,7 +710,7 @@ been configured.
 
 `POST /api/v1/invoices/:id/void` keeps the canonical invoice lifecycle concept `voided`, but persists the raw status `void` because that is the value permitted by the live `invoices_status_check` constraint. Delivery/activity metadata continues to use `invoice.voided` and `newStatus: "voided"`; voiding an already-void invoice returns `409` and records no duplicate event. No schema or API-shape change is required.
 
-`POST /api/v1/invoices` validates finite values at the service layer: a progress invoice requires a finite `percentComplete` in (0, 100], manual line items require finite `quantity`, `unitPrice`, and `lineTotal` when supplied, and `dueDate` must parse as a valid date — otherwise the call returns `400`. The HTTP controller already rejects non-numeric strings for these fields; the service guard covers in-process callers, where NaN would otherwise pass every range comparison and persist NaN amounts.
+`POST /api/v1/invoices` validates finite values at the service layer: a progress invoice requires a finite `percentComplete` in (0, 100], manual line items require finite `quantity`, `unitPrice`, and `lineTotal` when supplied, and `dueDate` must parse as a valid date — otherwise the call returns `400`. The HTTP controller already rejects non-numeric strings for these fields; the service guard covers in-process callers, where NaN would otherwise pass every range comparison and persist NaN amounts. An estimate-derived invoice also appends one line per approved change order on the project (`Change order #<coNumber> — <description>`, quantity 1, unit `job`, at the change order's persisted amount, scaled by `percentComplete` on progress invoices); draft/rejected change orders are never included, and manual line-item invoices are left alone. No schema or API-shape change is required.
 
 `PATCH /api/v1/invoices/:id` is the draft-only invoice edit boundary (`InvoicesService.update`). It requires the canonical `billing.write` permission and organization scope; a non-draft invoice receives `409`, as does any line replacement on an estimate-linked draft (its lines are an allocation of the estimate's persisted sell total) or a progress draft (its lines are already scaled by `percentComplete` and the unscaled base is not stored). A manual full draft may replace its line items, with the total recomputed from the direct lines exactly as on creation (no tax); any draft may change its due date, and `null` clears it. Replacement line items must have finite `quantity`, `unitPrice`, and `lineTotal`, and an unparseable due date returns `400` instead of a `500`. The edit records an `invoice.updated` delivery/activity event with the previous and new amounts. No schema or migration change is required.
 
@@ -1246,7 +1246,11 @@ The existing AI Estimate Assist routes expose this contract:
 When `POST /api/v1/invoices` is created with an `estimateId`, the persisted
 final customer-facing `Estimate.totalPrice` is the invoice amount, including
 persisted tax, unless the project has an accepted proposal with a non-null
-`finalPrice`, which becomes the billing source. Draft estimates are rejected.
+`finalPrice`, which becomes the billing source — plus the remaining billable
+amount of each approved change order on the project (the per-invoice
+`change_order_billings` ledger caps each change order at its approved amount
+across invoices, so a second invoice from the same estimate does not re-bill
+an already-billed change order; see the invoice module doc). Draft estimates are rejected.
 The service allocates the selected total across the existing estimate lines in
 proportion to each persisted line `lineCost` share of `Estimate.subtotalCost`,
 rounds each allocation to cents, and assigns any rounding residual to the

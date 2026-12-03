@@ -104,6 +104,12 @@ const featureFlagA = "10000000-0000-0000-0000-000000000108";
 const serviceAgreementA = "10000000-0000-0000-0000-000000000109";
 const invoiceForPaymentA = "10000000-0000-0000-0000-000000000110";
 const paymentA = "10000000-0000-0000-0000-000000000111";
+// Option A ledger (PR #1222): one row per (invoice, change order).
+const changeOrderBillingA = "10000000-0000-0000-0000-000000000140";
+const changeOrderBillingB = "20000000-0000-0000-0000-000000000140";
+const changeOrderA = "10000000-0000-0000-0000-000000000141";
+const changeOrderB = "20000000-0000-0000-0000-000000000141";
+const invoiceForPaymentB = "20000000-0000-0000-0000-000000000142";
 const jobA = "10000000-0000-0000-0000-000000000112";
 const jobB = "20000000-0000-0000-0000-000000000113";
 const technicianAssignmentA = "10000000-0000-0000-0000-000000000114";
@@ -596,6 +602,34 @@ describe("live organization row-level security", () => {
         method: "card",
         status: "recorded",
       },
+    });
+    // Option A ledger rows (PR #1222): invoice #99 on projectA billed $65
+    // of its approved change order; the foreign row on projectB is the
+    // cross-org boundary probe.
+    await adminClient.changeOrder.createMany({
+      data: [
+        { id: changeOrderA, projectId: projectA, coNumber: 1, description: "Ledger CO A", status: "approved", amount: 65 },
+        { id: changeOrderB, projectId: projectB, coNumber: 1, description: "Ledger CO B", status: "approved", amount: 999 },
+      ],
+    });
+    await adminClient.invoice.create({
+      data: {
+        id: invoiceForPaymentB,
+        projectId: projectB,
+        // 992: projectB invoice numbers 1 and 991 are used by the work-queue
+        // tests below; the (project_id, invoice_number) unique key would
+        // collide with either.
+        invoiceNumber: 992,
+        type: "full",
+        status: "sent",
+        amount: 999,
+      },
+    });
+    await adminClient.changeOrderBilling.createMany({
+      data: [
+        { id: changeOrderBillingA, invoiceId: invoiceForPaymentA, changeOrderId: changeOrderA, billedAmount: 65 },
+        { id: changeOrderBillingB, invoiceId: invoiceForPaymentB, changeOrderId: changeOrderB, billedAmount: 999 },
+      ],
     });
     await adminClient.athenaGenerationRun.createMany({
       data: [
@@ -1896,6 +1930,122 @@ describe("live organization row-level security", () => {
         })
       )
     ).rejects.toThrow();
+  });
+
+  it("keeps the change-order billing ledger tenant-isolated at the database boundary", async () => {
+    // Option A ledger (PR #1222): the remaining computation reads ledger
+    // rows through the request-scoped RLS session, so a foreign org's rows
+    // must be invisible here — otherwise a cross-org billing would silently
+    // shrink another tenant's remaining amounts.
+    const visibleLedger = await inSession(adminUser, orgA, "admin", async () =>
+      currentTransaction().changeOrderBilling.findUnique({ where: { id: changeOrderBillingA } })
+    );
+    expect(visibleLedger?.changeOrderId).toBe(changeOrderA);
+    expect(Number(visibleLedger?.billedAmount)).toBe(65);
+
+    const hiddenLedger = await inSession(otherUser, orgB, "owner", async () =>
+      currentTransaction().changeOrderBilling.findUnique({ where: { id: changeOrderBillingA } })
+    );
+    expect(hiddenLedger).toBeNull();
+
+    const visibleForeignLedger = await inSession(otherUser, orgB, "owner", async () =>
+      currentTransaction().changeOrderBilling.findUnique({ where: { id: changeOrderBillingB } })
+    );
+    expect(visibleForeignLedger?.changeOrderId).toBe(changeOrderB);
+
+    // A cross-org write is denied by the write policy: org A's session
+    // cannot record billing against org B's invoice/change order (the
+    // policy's EXISTS subquery reads invoices through their own RLS, so
+    // the foreign invoice is invisible to this session).
+    await expect(
+      inSession(adminUser, orgA, "admin", async () =>
+        currentTransaction().changeOrderBilling.create({
+          data: {
+            id: "10000000-0000-0000-0000-000000000143",
+            invoiceId: invoiceForPaymentB,
+            changeOrderId: changeOrderB,
+            billedAmount: 10,
+          },
+        })
+      )
+    ).rejects.toThrow();
+
+    // Same-project validation: an own-org invoice paired with a foreign-org
+    // change order is denied even for an admin. The foreign key alone does
+    // not check this (PostgreSQL FK checks bypass RLS), so without the
+    // policy's same-project clause this insert would succeed.
+    await expect(
+      inSession(adminUser, orgA, "admin", async () =>
+        currentTransaction().changeOrderBilling.create({
+          data: {
+            id: "10000000-0000-0000-0000-000000000147",
+            invoiceId: invoiceForPaymentA,
+            changeOrderId: changeOrderB,
+            billedAmount: 10,
+          },
+        })
+      )
+    ).rejects.toThrow(/row-level security/i);
+
+    // A viewer (no billing.write) cannot write even a same-org row.
+    // The seeded (invoiceForPaymentA, changeOrderA) pair already exists, so
+    // a viewer write against it would fail on the unique key, not RLS, and
+    // this probe would pass without proving isolation. Use a valid, unused
+    // same-project pair instead: a second approved change order on projectA
+    // (created via the admin client, so the fixture never depends on the
+    // policy under test). Note (invoiceForPaymentA, changeOrderB) is NOT
+    // such a pair — changeOrderB is on projectB, so the same-project clause
+    // rejects it even for an admin (see the case above).
+    const probeChangeOrderA2 = "10000000-0000-0000-0000-000000000145";
+    const probeLedgerRow = "10000000-0000-0000-0000-000000000146";
+    try {
+      await adminClient.changeOrder.create({
+        data: {
+          id: probeChangeOrderA2,
+          projectId: projectA,
+          coNumber: 2,
+          description: "Ledger CO A2",
+          status: "approved",
+          amount: 10,
+        },
+      });
+      // An admin can insert the unused pair — proves the pair is valid
+      // under the policy before the viewer probe runs.
+      const inserted = await inSession(adminUser, orgA, "admin", async () =>
+        currentTransaction().changeOrderBilling.create({
+          data: {
+            id: probeLedgerRow,
+            invoiceId: invoiceForPaymentA,
+            changeOrderId: probeChangeOrderA2,
+            billedAmount: 10,
+          },
+        })
+      );
+      expect(inserted.changeOrderId).toBe(probeChangeOrderA2);
+      // Remove it again so the pair is unused for the viewer probe: any
+      // rejection below can then only come from RLS.
+      await inSession(adminUser, orgA, "admin", async () =>
+        currentTransaction().changeOrderBilling.delete({ where: { id: probeLedgerRow } })
+      );
+      // RLS-specific assertion (repo precedent:
+      // costbook-codes-registry.rls.integration.ts): a unique-key failure
+      // would read "Unique constraint failed", never "row-level security".
+      await expect(
+        inSession(viewerUser, orgA, "viewer", async () =>
+          currentTransaction().changeOrderBilling.create({
+            data: {
+              id: "10000000-0000-0000-0000-000000000144",
+              invoiceId: invoiceForPaymentA,
+              changeOrderId: probeChangeOrderA2,
+              billedAmount: 10,
+            },
+          })
+        )
+      ).rejects.toThrow(/row-level security/i);
+    } finally {
+      // Leave no residue for later tests in this file.
+      await adminClient.changeOrder.delete({ where: { id: probeChangeOrderA2 } }).catch(() => undefined);
+    }
   });
 
   it("enforces core service tenant boundaries before foreign reads or writes", async () => {
