@@ -110,8 +110,9 @@ TakeoffInput = {
 
 **`convert-units` inputs.** `{ value: number; from: string; to: string }` —
 both units resolved through `normalizeAssemblyCatalogUnit` first; dimension
-units `IN`/`FT`/`YD` are accepted as inputs and resolved through the §3
-dimension table. A conversion outside the §3 table is a deterministic error,
+units `IN`/`FT`/`YD`/`MI` and volume units `CI`/`CF`/`CY`/`GAL`/`L`/`M3`
+are accepted as inputs and resolved through the §3.1 linear and volume
+tables. A conversion outside the §3 tables is a deterministic error,
 never a silent 1:1.
 
 **Calculator-tool inputs.** Each calc tool takes its own dimensions (same
@@ -139,20 +140,88 @@ a version bump on the affected tool, recorded in the derivation record (§6).**
 The catalog alias table (`normalizeAssemblyCatalogUnit`,
 `app/modules/assemblies-database/catalog.ts`) is the authority for recognized
 units. The measurement contract (`measurement.ts`) is the authority for
-conversion: **exactly one conversion family is defined — area (SF/SQ/SY),
+conversion: **exactly one conversion family is defined there — area (SF/SQ/SY),
 because its factors are exact (1 SQ = 100 SF, 1 SY = 9 SF). Every other
-cross-unit conversion is refused** unless the table below defines it. This
-design extends that rule in exactly one place, and does not touch the catalog
-alias table: dimension units.
+cross-unit conversion is refused** unless the tables below define it. This
+design extends the conversion table in two places, and does not touch the
+catalog alias table: dimension units (linear inputs) and the linear + volume
+conversion families (§3.1a, §3.1b). The measurement contract itself is
+read-only (§8): the new families live in the calculator's `calculations.ts`
+table, not in the contract — so a `CY`→`GAL` conversion that the contract
+refuses is defined here, for the calculator only, and no other caller gains
+it.
 
 | Unit kind | Units | Rule |
 | --- | --- | --- |
-| Dimension inputs | `IN`, `FT`, `YD` | Exact imperial: 12 IN = 1 FT, 3 FT = 1 YD. Accepted **only as dimension inputs** to the calculators (a wall measured in inches, a run measured in feet). They are not catalog units and never appear as an output unit. The catalog alias table is not extended: `FT` is not `LF` in the catalog, and this design does not make it so. |
+| Dimension inputs | `IN`, `FT`, `YD`, `MI` | Exact imperial: 12 IN = 1 FT, 3 FT = 1 YD, 5,280 FT = 1 MI. Accepted **only as dimension inputs** to the calculators (a wall measured in inches, a run measured in feet or miles). They are not catalog units and never appear as an output unit. The catalog alias table is not extended: `FT` is not `LF` in the catalog, and this design does not make it so. |
 | Area (exact) | `SF`, `SQ`, `SY` | From the measurement contract: 1 SQ = 100 SF, 1 SY = 9 SF. `convertArea` already implements this; the convert tool calls it. |
-| Linear output | `LF` | A run measured in FT converts to LF 1:1 (a foot of run is a linear foot). IN converts at 12 IN = 1 LF. |
-| Volume output | `CY`, `GAL`, `BF` | `CY` is the concrete output; `GAL` the paint output; `BF` the board-foot output (all three are catalog units, volume family). No conversion between them is defined: CY→GAL and BF→anything are deterministic errors, exactly as the measurement contract refuses CY→GAL. |
+| Linear output | `LF` | A run measured in FT converts to LF 1:1 (a foot of run is a linear foot). IN converts at 12 IN = 1 LF; YD at 1 YD = 3 LF; MI at 1 MI = 5,280 LF. The full linear table is §3.1a. |
+| Volume output | `CY`, `GAL`, `BF` | `CY` is the concrete output; `GAL` the paint output; `BF` the board-foot output (all three are catalog units, volume family). `CY`↔`CF`↔`GAL`↔`L`↔`M3`↔`CI` conversions are defined in the §3.1b volume table — `CY`→`GAL` is defined here (201.9740 GAL per CY), for the calculator only (§3.1). `BF` is a nominal lumber unit, not a true volume: `BF`→anything remains a deterministic error. |
+| Conversion-only volume units | `CF`, `CI`, `L`, `M3` | Conversion-only: they appear in the §3.1b volume table and as `convert-units` inputs/outputs, but are not catalog output units — a calculator result is never returned in `CF`, `CI`, `L`, or `M3` (concrete returns `CY`, paint returns `GAL`). The catalog alias table is not extended by them. |
 | Count output | `EA`, `SHT` | `SHT` is the drywall-sheet output (catalog count unit). `EA` is the generic count output. No conversion between count units is defined. |
 | Never a calculator input or output | `HR`, `DAY`, `TON`, `LB`, `LS` | Mass and time are component rates, not measured work (measurement contract); `LS` is a lump-sum allowance, never a measured quantity. A takeoff in these units is refused with the contract's reason. |
+
+### 3.1a Linear conversions (exact, imperial)
+
+All linear factors are exact by definition. The implementation converts
+through inches as the canonical linear base (1 FT = 12 IN, 1 YD = 36 IN,
+1 MI = 63,360 IN), so any pair in the table agrees to 4 decimals; the
+tabled factors below are the pinned values the implementation transcribes.
+`LF` is a run length, not a unit change: a conversion whose target is `LF`
+expresses the same length as run feet.
+
+| From → To | Factor | Worked value |
+| --- | --- | --- |
+| IN → FT | ÷ 12 | 36 IN = 3 FT |
+| FT → IN | × 12 | 100 FT = 1,200 IN |
+| FT → YD | ÷ 3 | 300 FT = 100 YD |
+| YD → FT | × 3 | 100 YD = 300 FT |
+| FT → MI | ÷ 5,280 | 5,280 FT = 1 MI |
+| MI → FT | × 5,280 | 1 MI = 5,280 FT |
+| YD → MI | ÷ 1,760 | 1,760 YD = 1 MI |
+| MI → YD | × 1,760 | 1 MI = 1,760 YD |
+| IN → LF | ÷ 12 | 24 IN = 2 LF |
+| FT → LF | 1:1 | 10 FT = 10 LF |
+| YD → LF | × 3 | 10 YD = 30 LF |
+| MI → LF | × 5,280 | 1 MI = 5,280 LF |
+
+### 3.1b Volume conversions
+
+Volume factors are pinned in the table below. Where the exact factor
+terminates in decimal, the implementation stores the exact value
+(`GAL`→`L`, `CF`→`M3`, `CY`→`M3`); where it repeats, the implementation
+stores the tabled factor to 5 decimals (`CF`→`GAL`, `L`→`GAL`,
+`M3`→`CF`) and `CY`→`GAL` is derived from the tabled `CF`→`GAL` factor
+(27 × 7.48052 = 201.97404), so the direct and via-`CF` paths agree
+exactly. Outputs are rounded per §3.4 (4 decimals); no fixture pins a
+value that sits on a rounding boundary.
+
+| From → To | Factor | Basis | Worked value |
+| --- | --- | --- | --- |
+| CY → CF | × 27 | exact (3³) | 1 CY = 27 CF |
+| CF → CY | ÷ 27 | exact | 27 CF = 1 CY |
+| CF → CI | × 1,728 | exact (12³) | 1 CF = 1,728 CI |
+| CI → CF | ÷ 1,728 | exact | 1,728 CI = 1 CF |
+| GAL → CI | × 231 | exact (US liquid gallon) | 1 GAL = 231 CI |
+| CI → GAL | ÷ 231 | exact | 231 CI = 1 GAL |
+| CF → GAL | × 7.48052 | tabled to 5 decimals (exact 7.48051948…) | 1 CF = 7.4805 GAL |
+| GAL → CF | ÷ 7.48052 | tabled | 7.4805 GAL = 1 CF |
+| CY → GAL | × 201.97404 | derived: 27 × 7.48052 | 1 CY = 201.9740 GAL |
+| GAL → CY | ÷ 201.97404 | derived | 201.9740 GAL = 1 CY |
+| GAL → L | × 3.785411784 | exact | 1 GAL = 3.7854 L |
+| L → GAL | × 0.26417 | tabled to 5 decimals (exact 0.26417205…) | 1 L = 0.2642 GAL |
+| CF → M3 | × 0.028316846592 | exact (0.3048³) | 1 CF = 0.0283 M3 |
+| M3 → CF | × 35.31467 | tabled to 5 decimals (exact 35.31466672…) | 1 M3 = 35.3147 CF |
+| CY → M3 | × 0.764554857984 | exact (0.9144³) | 1 CY = 0.7646 M3 |
+| M3 → CY | ÷ 0.764554857984 | exact | 1 M3 = 1.3080 CY |
+| L → M3 | ÷ 1,000 | exact | 1,000 L = 1 M3 |
+| M3 → L | × 1,000 | exact | 1 M3 = 1,000 L |
+
+`M3` is the cubic-metre symbol in this design (not `CM`, which reads as
+centimetre). `L` is the litre. `BF` does not appear in this table: a board
+foot is a nominal lumber unit, not a true volume, and `BF`→anything
+remains a deterministic error (§4). A conversion between two volume units
+not connected by this table is likewise refused.
 
 **SQ basis rule (from the contract, restated because the roofing tool depends
 on it).** Any output in `SQ` must state the 100-SF definition: the roofing
@@ -274,7 +343,7 @@ reasons, not a partial quantity.**
 | Zero, negative, or non-finite value | Any dimension, count, rate, or factor ≤ 0 or non-finite (NaN, Infinity), except waste (0 allowed) and deductions (positive only). | The field and the value received. |
 | Unit mismatch | Dimensions in a unit the formula cannot use (e.g. an area input to `board-feet`, a `GAL` dimension to `takeoff` area). | The supplied unit and the family it measures vs the family required. |
 | Unknown unit | A unit string that normalizes to nothing in the catalog alias table or the §3 dimension table. | The raw unit string. |
-| Conversion outside the table | `convert-units` asked for a pair with no defined factor (CY→GAL, EA→BOX, LF→BF, SQ→LF, …). | Both units and the rule ("no conversion is defined between …"). |
+| Conversion outside the table | `convert-units` asked for a pair with no defined factor (BF→GAL, CY→BF, EA→BOX, LF→BF, SQ→LF, …). | Both units and the rule ("no conversion is defined between …"). |
 | Deductions ≥ gross area | Net area ≤ 0 after deductions. | The gross area and the total deductions. |
 | Waste outside 0–50 | `wasteFactorPct` < 0 or > 50. The 50% cap is a guard against a typo'd "500%" or a misplaced decimal; a legitimate waste above 50% is a contractor override entered as an explicit per-line note, not a calculator input. | The value and the 0–50 bound. |
 | Pitch outside the table | `roofing-squares` pitch not in the §3.3 table (rise < 0, rise > 12 with run 12, run ≠ 12). Pitches above 12/12 (mansard, gambrel) need a measured slope length, not a pitch factor. | The pitch supplied. |
@@ -501,7 +570,7 @@ change, no new claim state.**
 
 | Component | Role in this path |
 | --- | --- |
-| `app/modules/estimate-engine/calculations.ts` (new) | The pure arithmetic: the §3 formulas, the §3.1 dimension-unit table, the §3.4 rounding rules, the §5 waste-default table, and the §4 validation as pure functions returning `{ ok, value } \| { ok: false, reasons }` in the `deriveAssemblyQuantity` shape. Dependency-free like `formulas.ts` (no Prisma, no I/O). Formula versions are constants on this module; a formula change bumps the constant and the affected tool's version together. |
+| `app/modules/estimate-engine/calculations.ts` (new) | The pure arithmetic: the §3 formulas, the §3.1 dimension-unit table and the §3.1a linear / §3.1b volume conversion tables, the §3.4 rounding rules, the §5 waste-default table, and the §4 validation as pure functions returning `{ ok, value } \| { ok: false, reasons }` in the `deriveAssemblyQuantity` shape. Dependency-free like `formulas.ts` (no Prisma, no I/O). Formula versions are constants on this module; a formula change bumps the constant and the affected tool's version together. |
 | `app/modules/athena-tools/calculator/*.tool.ts` (seven new files) | One `defineTool` per §2 tool. Each file holds only its Zod input schema, its tool definition, and the call into `calculations.ts` — no arithmetic in the tool files, so the formulas have exactly one home. |
 | `app/modules/athena-tools/registry.ts` | Seven imports + registrations, area-grouped after `estimator`, in the existing order. No change to the registry's shape or to any existing tool's registration. |
 | `app/modules/athena-kernel/claims.ts` | Additive `quantity` fact kind + `calculated` evidence kind (§7). No change to `buildClaims`, `extractUserSuppliedFacts`, or the chat-time section builders beyond admitting the new kind. |
@@ -585,6 +654,9 @@ case passes only when the returned value equals the expected value exactly
 has its own pass/fail gate in the verdict, never in the aggregate — the
 #1280 documents-section pattern. A formula change that moves a pinned
 expected value fails the gate loudly instead of drifting silently.
+Fixture count: 52 — 34 in the original design, plus 18 linear/volume
+conversion fixtures added Dec 4 (Billy's word: "Add linear and volume
+conversions").
 
 | Fixture | Inputs | Expected |
 | --- | --- | --- |
@@ -596,7 +668,25 @@ expected value fails the gate loudly instead of drifting silently.
 | CALC-CONVERT-001 | 2,500 SF → SQ | 25 SQ |
 | CALC-CONVERT-002 | 2,500 SF → SY | 277.7778 SY |
 | CALC-CONVERT-003 | 100 SQ → SF | 10,000 SF |
-| CALC-CONVERT-004 | 10 CY → GAL | Refused: no conversion defined |
+| CALC-CONVERT-004 | 10 CY → BF | Refused: no conversion defined (BF is a nominal lumber unit, not a volume) |
+| CALC-CONVERT-LIN-001 | 100 FT → IN | 1,200 IN |
+| CALC-CONVERT-LIN-002 | 36 IN → FT | 3 FT |
+| CALC-CONVERT-LIN-003 | 100 YD → FT | 300 FT |
+| CALC-CONVERT-LIN-004 | 1 MI → FT | 5,280 FT |
+| CALC-CONVERT-LIN-005 | 5,280 FT → MI | 1 MI |
+| CALC-CONVERT-LIN-006 | 24 IN → LF | 2 LF |
+| CALC-CONVERT-VOL-001 | 1 CY → CF | 27 CF |
+| CALC-CONVERT-VOL-002 | 1 CF → GAL | 7.4805 GAL |
+| CALC-CONVERT-VOL-003 | 1 CY → GAL | 201.9740 GAL |
+| CALC-CONVERT-VOL-004 | 1 GAL → L | 3.7854 L |
+| CALC-CONVERT-VOL-005 | 10 GAL → L | 37.8541 L |
+| CALC-CONVERT-VOL-006 | 1 M3 → CF | 35.3147 CF |
+| CALC-CONVERT-VOL-007 | 1 CY → M3 | 0.7646 M3 |
+| CALC-CONVERT-VOL-008 | 1,728 CI → CF | 1 CF |
+| CALC-CONVERT-VOL-009 | 1 CF → M3 | 0.0283 M3 |
+| CALC-CONVERT-VOL-010 | 10 CF → GAL | 74.8052 GAL |
+| CALC-EDGE-CONVERT-001 | 10 BF → GAL | Refused: no conversion defined |
+| CALC-EDGE-CONVERT-002 | 5 CY → BF | Refused: no conversion defined |
 | CALC-BF-001 | 2×6×8, 10 pieces, waste 10% | 80 BF; waste-adjusted 88 BF |
 | CALC-BF-002 | 1×4×12, 5 pieces, no waste | 20 BF |
 | CALC-CONCRETE-001 | 10 × 20 ft, 4 in, waste 10% | exact 2.4691 CY; waste-adjusted 2.7161 CY; order 3.0 CY |
@@ -725,7 +815,7 @@ from a 12 × 14 floor. The fixtures pin both so the two are never confused.*
 | Rounding policy for fractional purchase units (§3.4) | **Decided in this design: ceiling** for sheets, gallons-order, and concrete-order quantities — you cannot buy a fraction. The alternative (nearest, with the contractor topping up) would under-order by design. A founder word overturns it. |
 | Takeoff outputs in a customer-sendable estimate pre-review (§7) | **Decided in this design: quantities render (labelled when unconfirmed); amounts still gate the send.** The send gate refuses on amounts only. The stricter alternative — refuse the whole send on an unconfirmed quantity — is recorded, not chosen: a quantity is arithmetic the customer can check, and refusing on it would block sends over a number that is not a price. **Founder word overturns it.** |
 | Measurement confirmation: one step or two (§6) | **Decided in this design: contractor-supplied dimensions are verified by the act of supplying them.** The stricter two-step rule (supply, then confirm) would add a turn to every takeoff and fight the simple-scope goal. **Founder word overturns it.** |
-| Linear/volume conversion extension (§3.1) | The design defines dimension-unit conversion (IN/FT/YD) for inputs and area conversion for outputs, and refuses everything else. Extending the table (e.g. CY↔CF, if CF ever becomes a catalog unit) is a contract change requiring a measurement-contract revision, not a calculator change. **Open: no extension proposed in v1.** |
+| Linear/volume conversion extension (§3.1) | **DECIDED Dec 4 ~06:48 EST (Billy's word: "Add linear and volume conversions").** Linear conversions IN/FT/YD/MI and volume conversions CI/CF/CY/GAL/L/M3 are added in v1 (§3.1a/§3.1b, 18 pinned fixtures in §10). `BF` stays non-convertible (nominal lumber unit, not a true volume). The measurement contract itself is untouched — the new families live in the calculator's `calculations.ts` table (§3.1), so no other caller gains them. |
 | Paint coverage default rate (§3.3) | 350 SF/gal per coat is the proposed default. Manufacturer rates vary by product (250–400 SF/gal); a contractor who paints with a specific product should override per call. Whether the default should be product-aware (a small rate table by paint type) is a follow-up. **Open founder decision.** |
 | Roofing slope-factor table (§3.3) | The table is pinned from the exact `sqrt(1 + (rise/12)²)` values. Pitches above 12/12 need a measured slope length. Whether gambrel/mansard roofs get a measured-length input in v1 is a scope call. **Open: v1 refuses above 12/12.** |
 | Formula versioning vs catalog recipe versions (§3) | Formula versions are tool versions, independent of catalog recipe versions. A catalog recipe change does not bump a formula version, and a formula correction does not bump a recipe. If a formula correction changes a pinned eval value, the eval gate fails loudly — that is the point. **Risk, stated: the first formula correction will fail eval until the fixtures are re-pinned with the reason recorded.** |
