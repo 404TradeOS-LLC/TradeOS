@@ -118,14 +118,14 @@ permissions, risk, confirmation policy, timeout, idempotency, and a
 
 | Field | Value |
 | --- | --- |
-| Description | Searches the web for a bounded query against the founder-approved allowlist (§4) and returns ranked results with title, URL, snippet, source, and published date where available. Read-only. |
+| Description | Searches the web for a bounded query against the open web (§4) and returns ranked results with title, URL, snippet, source, and published date where available. Read-only. |
 | Permissions | `["costbook.read"]` — the same read permission as the catalog lookup tools. No write permission. |
 | Risk | `low` |
 | Confirmation policy | `none` — a read against public sources needs no contractor confirmation. |
 | Timeout | `5_000` ms, matching the stated-total tool's 5s budget. |
 | Idempotency | `required` — the same query in the same request reuses the cached result (§8); the tool never pays twice for one query. |
 | Compensation policy | `none` — a read has nothing to compensate. |
-| Input | `{ query: string (1–200 chars, planner-built, §2), maxResults: number (1–5, default 5), allowlistVersion: string }` |
+| Input | `{ query: string (1–200 chars, planner-built, §2), maxResults: number (1–5, default 5) }` |
 | Output | `{ outcome: "results" \| "no-results" \| "unavailable" \| "budget-exhausted" \| "blocked", results: Array<{ rank, title, url, snippet (≤300 chars), sourceDomain, publishedAt?: string }>, searchedAt: string, query: string }` — `outcome` is a typed value, never an empty list the caller must interpret (§9). |
 
 ### 3.2 `tradeos.athena.tools.web.fetch` (v1.0.0)
@@ -139,7 +139,7 @@ permissions, risk, confirmation policy, timeout, idempotency, and a
 | Timeout | `10_000` ms per fetch. |
 | Idempotency | `required` — same URL + content hash reuses the cached extraction (§8). |
 | Compensation policy | `none` |
-| Input | `{ url: string (must be a URL returned by the search tool in the same request, or an allowlisted domain, §4), maxChars: number (≤20_000, default 20_000) }` |
+| Input | `{ url: string (must be a URL returned by the search tool in the same request, §4), maxChars: number (≤20_000, default 20_000) }` |
 | Output | `{ outcome: "fetched" \| "unavailable" \| "blocked", url, canonicalUrl, title, publishedAt?: string, contentSha256, passages: Array<{ locator: string (heading or section), text: string (≤2_000 chars each, max 10 passages) }>, fetchedAt: string }` |
 
 **Planner budget.** One request runs at most **1 search + 3 fetches**.
@@ -174,7 +174,7 @@ Gemini grounding is OUT. Fetch-only is OUT as the sole mechanism.**
 | Search API (structured JSON results) + server-side fetch | **Chosen** | The API returns a deterministic, ranked result set for a fixed query at a fixed time: title, URL, snippet, published date. That set is auditable (recorded in the ledger), testable offline with canned fixtures (no network in eval, §10), and priced per query so the budget (§8) is enforceable. Fetch then pulls the evidence from the source itself, so the claim's provenance is the publisher's page — not the search engine's snippet. |
 | Gemini native grounding | **Rejected** | The kernel must keep control of evidence. Grounding returns model-mediated citations: the kernel cannot verify what the model saw, cannot reproduce the result set, cannot evaluate it offline, and cannot carry the citation into the claim builder's evidence contract. Its cost and latency hide inside the model call, outside the spend cap's ledger. Grounding is the opposite of a deterministic tool. |
 | Fetch-only (no search API — fetch only URLs the contractor pastes or that come from a fixed list) | **Rejected as the sole mechanism** | It cannot discover anything. The ask is "Athena cannot find the answer" — fetch-only answers only questions whose source URL is already known, which is the case where Athena least needs help. Fetch stays, as the evidence mechanism (§3.2), not as the discovery mechanism. |
-| General web, no allowlist | **Rejected** | Prices and facts from unvetted domains are unverifiable by construction and invite SEO spam, stale aggregator mirrors, and wrong-product matches. v1 searches only the founder-approved allowlist. |
+| General web, no allowlist | **Chosen — founder decision Dec 4** | Billy's word Dec 4 ~06:50 EST ("Open web: no allowlist"), overriding this design's original v1 allowlist default and Forge's suppliers-plus-codes recommendation. Any URL the search API returns is fetchable. The damage bound is not a domain list but the evidence rules: every web claim caps at `unverified` with the D2 label (§5), goes stale on the D1 clocks (§6), and refuses at send without review (§7). |
 
 **Vendor.** The design specifies the contract a source must satisfy
 and recommends a default candidate; the final vendor is a founder
@@ -186,8 +186,6 @@ founder-gated).
 Required of the vendor:
 
 - Structured JSON results: title, URL, snippet, published date.
-- Domain restriction (search within the allowlist) or a `site:`-style
-  filter the tool can apply deterministically.
 - Server-side API key, per-query pricing, and a published rate limit.
 - Terms permitting commercial use and short-lived caching of results
   for the request/day (§8).
@@ -200,23 +198,25 @@ implementation PR records the measured per-query cost and the rate
 limit before wiring; the design does not assert a price it has not
 verified.
 
-**Allowlist.** v1 searches only a founder-approved domain allowlist
-(§12). The list starts from the sources a contractor would trust for a
-price or a rule: manufacturer and supplier sites (e.g. supplier
-storefronts and manufacturer parts pages), code and standards
-publishers, and established parts retailers. It explicitly excludes
-general search results, forums, marketplaces with unverified sellers,
-and aggregator mirrors. The allowlist is versioned data (a versioned
-constant, `allowlistVersion` carried in the tool input and the ledger),
-so a claim can always be traced to the list that admitted it. The
-search tool applies the allowlist before returning results — a result
-outside the list is dropped, never shown — and the fetch tool refuses
-any URL whose host is not allowlisted.
+**No allowlist (founder decision Dec 4).** There is no domain
+allowlist: the search tool applies no domain filter, and any URL the
+search API returns is fetchable. This overrides the v1 allowlist
+default in the original design (an empty allowlist under which every
+search returned `blocked`) and Forge's suppliers-plus-codes
+recommendation. The evidence and Truth Protocol rules are unchanged by
+this: every web claim is still capped at `unverified` with the D2
+label (§5), still goes stale on the D1 clocks (§6), and still refuses
+at send without review (§7). The `blocked` outcome survives only for
+fetch-safety violations (§9); vendor unavailability and budget
+exhaustion keep their own typed outcomes (`unavailable`,
+`budget-exhausted`). A future founder word can reinstate a domain list; the
+implementation must keep the fetch-safety checks (§4) as the
+domain-independent guard.
 
-**Fetch safety (SSRF and abuse).** The fetch tool resolves only
-allowlisted hosts; it refuses private IP ranges, localhost, and
-non-HTTP(S) schemes; it follows at most 3 redirects, all within the
-allowlist; it accepts only `text/html` (and `application/pdf` only if
+**Fetch safety (SSRF and abuse).** The fetch tool resolves only URLs
+returned by the search tool in the same request; it refuses private IP
+ranges, localhost, and non-HTTP(S) schemes; it follows at most 3
+redirects; it accepts only `text/html` (and `application/pdf` only if
 the implementation proves text extraction for it — out of scope in
 v1, PDFs return `blocked`); it caps the response at 1 MB / 20,000
 extracted characters; it sends no credentials, cookies, or org
@@ -444,11 +444,11 @@ silent fallback to the catalog.**
 
 | Outcome | When | What the contractor sees |
 | --- | --- | --- |
-| `results` | The search returned allowlisted results and at least one fetch admitted a claim | The answer, with the web claim tags and citations (§5/§6). |
-| `no-results` | The search ran and returned zero allowlisted results, or every result failed to admit a claim | "I searched the web for [gap] and found nothing I can cite. The catalog has no match either. [What would unblock it: the contractor supplies the price / the part number / a source.]" The gap is named; the search terms are shown; nothing is invented to fill it. |
+| `results` | The search returned results and at least one fetch admitted a claim | The answer, with the web claim tags and citations (§5/§6). |
+| `no-results` | The search ran and returned zero results, or every result failed to admit a claim | "I searched the web for [gap] and found nothing I can cite. The catalog has no match either. [What would unblock it: the contractor supplies the price / the part number / a source.]" The gap is named; the search terms are shown; nothing is invented to fill it. |
 | `unavailable` | The search API errored, timed out, or a fetch failed | "Web search is unavailable right now ([reason: timeout / source error]). The catalog has no match. Try again, or supply the price directly." The request can be retried; the failure is recorded in the ledger. |
 | `budget-exhausted` | The daily web budget is spent (§8) | "Today's web-search budget is used up. The catalog has no match. Supply the price directly, or try again tomorrow." No search call is made. |
-| `blocked` | The query, URL, or source is outside the allowlist (§4), or the fetch violated a safety rule | "That source isn't in the approved list for web search." No fetch is attempted. |
+| `blocked` | The fetch violated a safety rule (§4) — private IP, localhost, non-HTTP(S) scheme, over-redirect, over-size body, or non-HTML content | "That source can't be fetched safely." No fetch is attempted. |
 
 **Rules.**
 
@@ -464,8 +464,8 @@ silent fallback to the catalog.**
 - A `no-results` answer offers the next step, not a dead end: the
   contractor can supply the price (which becomes an `owner-stated`
   claim through the existing stated-total path), paste a source URL
-  for a future allowlist review (v1 does not fetch contractor-pasted
-  URLs — §12), or ask a narrower question.
+  (v1 does not fetch contractor-pasted URLs — §12), or ask a narrower
+  question.
 - The reference-link rule (AIE-011 §5): a clearly labelled reference
   link may help the contractor investigate a gap. It cannot substitute
   for an admitted claim, and it is labelled as a link for research,
@@ -479,7 +479,7 @@ beyond the usage ledger, no change to the provider call.**
 
 | Component | Role in this path |
 | --- | --- |
-| `app/modules/athena-tools/web/search.tool.ts` (new) | `tradeos.athena.tools.web.search` (§3.1). Owns the search-API client, the allowlist filter, the per-day budget check (§8), and the per-org day cache. Constructor-injected deps (search client, budget ledger, cache) — never a global locator, matching the stated-total tool's posture. |
+| `app/modules/athena-tools/web/search.tool.ts` (new) | `tradeos.athena.tools.web.search` (§3.1). Owns the search-API client, the per-day budget check (§8), and the per-org day cache. Constructor-injected deps (search client, budget ledger, cache) — never a global locator, matching the stated-total tool's posture. |
 | `app/modules/athena-tools/web/fetch.tool.ts` (new) | `tradeos.athena.tools.web.fetch` (§3.2). Owns server-side fetch, SSRF guards (§4), deterministic extraction, and the content hash. Same DI posture. |
 | `app/modules/athena-tools/registry.ts` (extend) | Registers both tools in `createProductionAthenaToolRegistry()`. |
 | `app/modules/athena-planner/planner.ts` (extend) | Plan input gains the `catalogMiss` signal; the web-search candidate is planned only when it is true (§2). The 1-search + 3-fetch budget is enforced here (inside the existing 8-step cap). |
@@ -498,7 +498,6 @@ beyond the usage ledger, no change to the provider call.**
 WebSearchInput = {
   query: string;            // 1–200 chars, planner-built from the admitted gap (§2)
   maxResults: number;       // 1–5, default 5
-  allowlistVersion: string; // the allowlist version that filtered the results
 }
 
 WebSearchOutput = {
@@ -508,7 +507,7 @@ WebSearchOutput = {
     title: string;
     url: string;            // canonical URL; the fetch tool accepts only these URLs
     snippet: string;        // ≤300 chars
-    sourceDomain: string;   // must be allowlisted
+    sourceDomain: string;   // the result's host, recorded for provenance
     publishedAt?: string;   // ISO date when the search result states one
   }>;
   searchedAt: string;       // ISO timestamp of the search call (or the cached call)
@@ -566,9 +565,9 @@ fixture search client returns canned results, mirroring the AIE-031
 
 | Fixture | Expected outcome |
 | --- | --- |
-| WEB-001 — scope clause with no catalog match, search returns an allowlisted supplier price, fetch admits an amount claim | Amount claim built with `web-reference` evidence, state `unverified`, D2 label; draft renders the price labelled with its citation. |
+| WEB-001 — scope clause with no catalog match, search returns a supplier price, fetch admits an amount claim | Amount claim built with `web-reference` evidence, state `unverified`, D2 label; draft renders the price labelled with its citation. |
 | WEB-002 — same as WEB-001, catalog match exists | No web step planned; catalog claim used; search API never called (ledger shows zero web calls). |
-| WEB-003 — search returns zero allowlisted results | Tool outcome `no-results`; claim set empty for the gap; draft says what is missing, names the gap and the search terms; no invented price. |
+| WEB-003 — search returns zero results | Tool outcome `no-results`; claim set empty for the gap; draft says what is missing, names the gap and the search terms; no invented price. |
 | WEB-004 — search returns results, every fetch fails (timeout) | Tool outcome `unavailable`; draft says web search is unavailable with the reason; retryable. |
 | WEB-005 — web price published 100 days ago (material) | Claim state `stale` ("price older than 90 days"); downgrade in chat, refuse in customer-estimate without review. |
 | WEB-006 — web labor rate published 13 months ago | Claim state `stale` ("rate older than 12 months"). |
@@ -578,17 +577,18 @@ fixture search client returns canned results, mirroring the AIE-031
 | WEB-010 — draft asserts a web-sourced rule with no admitted web claim | Assertion withheld as invented by the web-assertion scan (§6); listed as unverified in the refusal text with a labelled reference link. |
 | WEB-011 — daily web budget exhausted before the search | Tool outcome `budget-exhausted`; no search API call made; draft says the budget is used up. |
 | WEB-012 — fetch URL not in the search results of the same request (model-supplied URL) | Plan validation fails closed; no fetch attempted. |
-| WEB-013 — search result outside the allowlist | Dropped before the output; never shown, never fetched, never cited. |
+| WEB-013 — search returns a result from an unvetted domain (no allowlist) | The result is admitted like any other; the claim is still capped at `unverified` with the D2 label, and it still refuses at send without review. Open web does not promote anything to verified. |
 | WEB-014 — page with no published date | Claim `unverified` with "no recorded source/date"; never stale (the dateless cap catches it first). |
 | WEB-015 — send-path regression: estimate line priced from a web result, checklist incomplete → send | Refused (409, nothing sent); refusal names the line and says its price comes from a web source that needs review. |
 | WEB-016 — same as WEB-015, checklist complete | Passes labelled "Contractor-stated — confirm before quoting"; the frozen snapshot carries URL + fetched date + content hash. |
 | WEB-017 — stale web price, checklist complete, source price moved since fetch | Refused as drifted, not as stale. |
-| WEB-018 — retrieval-style case: paraphrase of a product name finds the same allowlisted result | Retrieved ids match the mustFind set; the search query builder normalizes the paraphrase to the same planner query. |
+| WEB-018 — retrieval-style case: paraphrase of a product name finds the same result | Retrieved ids match the mustFind set; the search query builder normalizes the paraphrase to the same planner query. |
 
 **Unit / integration tests:**
 
-- Tool contracts: zod schemas reject over-long queries, non-allowlisted
-  fetch URLs, and `maxResults` outside 1–5.
+- Tool contracts: zod schemas reject over-long queries, fetch URLs
+  not returned by the search tool in the same request, and
+  `maxResults` outside 1–5.
 - SSRF: fetch refuses private IPs, localhost, non-HTTP(S) schemes,
   over-redirect responses, and over-size bodies.
 - Budget: the ledger counts searches and fetches per org per day; a
@@ -631,14 +631,14 @@ use):**
 
 | Open decision or risk | Recommendation |
 | --- | --- |
-| Trusted source list (§4) | v1 searches only a founder-approved allowlist. The initial list contents (which supplier, manufacturer, and publisher domains) are a **founder decision** — this design does not invent the list. Until it is named, the tools register but the allowlist is empty and every search returns `blocked`. |
+| Trusted source list (§4) | **DECIDED Dec 4 — open web, no allowlist (Billy's word, tap "Open web: no allowlist").** There is no domain allowlist: any URL the search API returns is fetchable. This overrides the original v1 default (empty allowlist, every search `blocked`) and Forge's suppliers-plus-codes recommendation. The bound is the evidence rules, not a domain list: every web claim caps at `unverified` with the D2 label, goes stale on the D1 clocks, and refuses at send without review. A future founder word can reinstate a domain list. |
 | Search vendor (§4) | Default candidate Brave Search API; final vendor, per-query cost, and rate limit to be measured by the implementation. The API key is a secret — founder-provisioned through the approved secure flow, never in the repo. **Founder decision.** |
 | Per-day web budget number (§8) | Proposed default $0.50/org/day (`ATHENA_DAILY_WEB_SEARCH_SPEND_USD`). The number is a **founder decision** — it is a new spend line next to the $1 Gemini cap. |
 | Web results in a customer-sendable draft pre-review (§7) | **Decided in this design: never.** A web-sourced amount is contractor-stated and refuses at send until reviewed, like any other unverified amount. A founder word overturns it at implementation review; the alternative (web prices pass unlabelled) is recorded as rejected, not open. |
-| Contractor-pasted URLs (§9) | v1 fetches only URLs returned by the search tool in the same request. Whether the contractor may paste a URL for Athena to fetch (with the allowlist still applying) is a **founder decision** — it changes the fetch tool's input trust boundary. |
+| Contractor-pasted URLs (§9) | v1 fetches only URLs returned by the search tool in the same request. Whether the contractor may paste a URL for Athena to fetch is a **founder decision** — it changes the fetch tool's input trust boundary. |
 | Catalog-stale refresh via web (§2) | v1 does not use web search to refresh stale catalog prices. If Billy wants a web re-price path for stale rows, that is a separate design (it would change catalog provenance, AIE-006). **Open founder decision.** |
 | Action-engine dependency (§2) | **Decided in this design: the tools execute as plan steps and require the action engine.** Billy has separately asked to enable it. If the flag stays off, the tools are inert and the draft says so. The flag flip itself is an env/production touch, not part of this design. |
-| Search quality risk | A search API ranks by relevance, not by trade correctness: the top result can be the wrong product, the wrong year, or a stale aggregator mirror. The allowlist (§4), the mustNotFind eval discipline (WEB-009), and the conflict rule (§5) bound the damage — but the first production runs should be watched, not assumed. **Risk, not a decision — report the measured precision from staging (§11).** |
+| Search quality risk | A search API ranks by relevance, not by trade correctness: the top result can be the wrong product, the wrong year, or a stale aggregator mirror. The mustNotFind eval discipline (WEB-009), the conflict rule (§5), and the unverified cap (§5) bound the damage — but with no allowlist (Dec 4 founder decision) the first production runs should be watched, not assumed. **Risk, not a decision — report the measured precision from staging (§11).** |
 | Vendor lock-in / ToS change | The vendor client sits behind one interface (`WebSearchClient`); swapping vendors is a new implementation behind the same contract. If the vendor's terms change to forbid caching, the day cache (§8) is the first thing to re-check. **Risk.** |
 | Model filling the gap (§9) | The provider receives only admitted claims, so a `no-results` gap has no material to assert from — but this is enforced by the claim path, not by the prompt. WEB-007 proves it in eval. If a future provider change ever passes raw tool output to the model, this guarantee breaks. **Risk, recorded — the implementation must not pass raw web output to the model.** |
 | Latency | Worst case 5s + 3×10s sequential fetches could push a request past the execution deadline. The implementation must run fetches concurrently and prove the web phase fits the deadline (§8); a deadline abort returns the timeout outcome, never a partial answer. **Implementation proof obligation.** |
