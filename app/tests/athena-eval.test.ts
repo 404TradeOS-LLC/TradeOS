@@ -11,7 +11,15 @@ import {
   scoreRetrieval,
   wilsonInterval,
 } from "../modules/athena-eval/scorer";
-import { evalReportPasses, formatEvalReport, runAthenaEval } from "../modules/athena-eval/runner";
+import {
+  EVAL_AGGREGATE_FLOOR,
+  EVAL_ESTIMATE_ACCURACY_FLOOR,
+  EVAL_RETRIEVAL_F1_FLOOR,
+  EVAL_ROUTING_ACCURACY_FLOOR,
+  evalReportPasses,
+  formatEvalReport,
+  runAthenaEval,
+} from "../modules/athena-eval/runner";
 
 /**
  * AIE-031 evaluation baseline — deterministic, no live model calls.
@@ -211,14 +219,32 @@ describe("AIE-031 eval fixtures", () => {
  * assembly-match case fails: matchScope ranks no window assembly in its
  * top 5 for a window-install scope and detects trade "Roofing"; recorded
  * as a known gap, AIE-009/AIE-010 follow-up); aggregate 0.9375.
+ *
+ * Floors raised Dec 4, 2026 to F1 1.0 / accuracy 1.0 / aggregate 1.0
+ * (founder decision: Billy, "use your recommendation for most" — Forge's
+ * recommendation was to raise, since the evals measured 1.0 across the
+ * board). The Dec 2 baseline numbers above are the history that justified
+ * the original floors, not the current bar.
  */
 const BASELINE_RETRIEVAL_F1_FLOOR = 1;
-const BASELINE_ESTIMATE_ACCURACY_FLOOR = 0.875;
-const BASELINE_AGGREGATE_FLOOR = 0.9375;
+const BASELINE_ESTIMATE_ACCURACY_FLOOR = 1;
+const BASELINE_AGGREGATE_FLOOR = 1;
 /** AIE-019: incumbent keyword-router intent accuracy on 40 routing cases. */
 const BASELINE_ROUTING_ACCURACY_FLOOR = 1;
 
 describe("AIE-031 eval baseline (full run, deterministic)", () => {
+  test("test floor constants match the runner's exported floor constants", () => {
+    // Regression test for the CodeRabbit finding on PR #1290: the
+    // at-floor fixture alone catches a runner floor raised above the
+    // test floor, but a lowered runner floor passes unless a report or
+    // fixture value falls in the gap. Pinning the two sets equal here
+    // catches drift in either direction.
+    expect(BASELINE_RETRIEVAL_F1_FLOOR).toBe(EVAL_RETRIEVAL_F1_FLOOR);
+    expect(BASELINE_ESTIMATE_ACCURACY_FLOOR).toBe(EVAL_ESTIMATE_ACCURACY_FLOOR);
+    expect(BASELINE_AGGREGATE_FLOOR).toBe(EVAL_AGGREGATE_FLOOR);
+    expect(BASELINE_ROUTING_ACCURACY_FLOOR).toBe(EVAL_ROUTING_ACCURACY_FLOOR);
+  });
+
   test("athena:eval baseline meets its regression floors", () => {
     const report = runAthenaEval();
     // The report is the deliverable: print it so `npm run athena:eval`
@@ -346,7 +372,11 @@ describe("AIE-031 eval report verdict (provenance)", () => {
   // refresh can flip a returned row to `documented` provenance without
   // moving any metric, so the verdict must require provenance too — a
   // "provenance BAD" case must never print next to "Result: PASS".
-  const floors = { f1: 1, accuracy: 0.875, aggregate: 0.9375, routingAccuracy: 1 };
+  // These values are a report exactly at the current floors (F1 1.0 /
+  // accuracy 1.0 / aggregate 1.0 since the Dec 4, 2026 floor raise) —
+  // `evalReportPasses` compares against the module floor constants, so
+  // this fixture must track the floors: a report below them fails.
+  const floors = { f1: 1, accuracy: 1, aggregate: 1, routingAccuracy: 1 };
 
   test("passes when every floor holds and every case's provenance holds", () => {
     expect(evalReportPasses({ ...floors, provenanceOk: [true, true] })).toBe(true);

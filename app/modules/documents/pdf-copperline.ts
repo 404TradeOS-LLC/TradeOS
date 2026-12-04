@@ -1,0 +1,407 @@
+/**
+ * Copperline document primitives shared by the invoice, proposal and
+ * contract PDF renderers (F9 PDF fidelity, DES-10 v5 gaps F9-G1…F9-G10).
+ *
+ * Design source: Copperline family frame `425:44533` — Foundations
+ * `425:44534` (Space Grotesk display + Inter body, 80/15/5
+ * neutral/paper/copper), Line Item Table `425:47478`, Financial Summary
+ * `425:47477`, Document Footer `425:47483`, Print/PDF rules `425:47142`
+ * (0.67 in safe margin; REPEAT contractor + project header; KEEP section
+ * title with first row; CONT. repeat table headings; NO SPLIT signature +
+ * legal blocks; 100% K graphite legible).
+ *
+ * Fonts are bundled under `fonts/` (OFL; see `fonts/README.md`) and loaded
+ * with `fs.readFileSync` relative to this module. If a file cannot be read
+ * or registration throws, every renderer falls back to PDFKit's built-in
+ * Helvetica instead of failing the download — a missing asset must never
+ * break a customer document.
+ *
+ * The Vercel serverless bundle must include the font files: see
+ * `app/vercel.json` `includeFiles` (`modules/documents/fonts/**`) and
+ * `app/tests/vercel-pdfkit-bundle.test.ts`.
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+export const COPPERLINE_MARGIN = 48; // 0.67 in safe margin (48.24 pt)
+export const COPPERLINE_INK = "#0f172a";
+export const COPPERLINE_MUTED = "#475569";
+export const COPPERLINE_RULE = "#cbd5e1";
+export const COPPERLINE_RULE_LIGHT = "#e2e8f0";
+export const COPPERLINE_PANEL = "#f8fafc";
+export const COPPERLINE_SOFT = "#fff7ed";
+
+export interface CopperlineFonts {
+  /** Space Grotesk Medium — display headings, titles. */
+  display: string;
+  /** Space Grotesk Bold — display headings, emphasized titles. */
+  displayBold: string;
+  /** Inter Regular — body text. */
+  body: string;
+  /** Inter Bold — emphasized body text. */
+  bodyBold: string;
+}
+
+const HELVETICA_FONTS: CopperlineFonts = {
+  display: "Helvetica-Bold",
+  displayBold: "Helvetica-Bold",
+  body: "Helvetica",
+  bodyBold: "Helvetica-Bold",
+};
+
+const FONT_FILES: ReadonlyArray<{ name: keyof CopperlineFonts; file: string }> = [
+  { name: "display", file: "SpaceGrotesk-Medium.ttf" },
+  { name: "displayBold", file: "SpaceGrotesk-Bold.ttf" },
+  { name: "body", file: "Inter-Regular.ttf" },
+  { name: "bodyBold", file: "Inter-Bold.ttf" },
+];
+
+const FONT_NAMES: Record<keyof CopperlineFonts, string> = {
+  display: "SpaceGrotesk-Medium",
+  displayBold: "SpaceGrotesk-Bold",
+  body: "Inter-Regular",
+  bodyBold: "Inter-Bold",
+};
+
+let cachedBuffers: Record<keyof CopperlineFonts, Buffer> | null | undefined;
+
+function loadCopperlineFontBuffers(): Record<keyof CopperlineFonts, Buffer> | null {
+  if (cachedBuffers !== undefined) return cachedBuffers;
+  try {
+    const buffers = {} as Record<keyof CopperlineFonts, Buffer>;
+    for (const entry of FONT_FILES) {
+      buffers[entry.name] = fs.readFileSync(path.join(__dirname, "fonts", entry.file));
+    }
+    cachedBuffers = buffers;
+    return buffers;
+  } catch {
+    // A missing or unreadable font file must never break a PDF download.
+    cachedBuffers = null;
+    return null;
+  }
+}
+
+/**
+ * Register the Copperline fonts on a fresh PDFKit document. Returns the
+ * font names the renderers must pass to `doc.font(...)`. Falls back to
+ * Helvetica for all four slots when the files are missing or registration
+ * throws, so rendering stays consistent instead of half-custom.
+ */
+export function registerCopperlineFonts(doc: {
+  registerFont: (name: string, src: Buffer) => unknown;
+}): CopperlineFonts {
+  const buffers = loadCopperlineFontBuffers();
+  if (!buffers) return HELVETICA_FONTS;
+  try {
+    for (const entry of FONT_FILES) {
+      doc.registerFont(FONT_NAMES[entry.name], buffers[entry.name]);
+    }
+    return { ...FONT_NAMES };
+  } catch {
+    return HELVETICA_FONTS;
+  }
+}
+
+export function bounds(doc: any): { left: number; right: number } {
+  return {
+    left: doc.page.margins.left,
+    right: doc.page.width - doc.page.margins.right,
+  };
+}
+
+/**
+ * Add a page when fewer than `needed` points remain in the content area.
+ * The header-repeat listener (see `repeatHeaderOnNewPages`) redraws the
+ * brand header on the new page.
+ */
+export function ensureSpace(doc: any, needed: number): void {
+  if (doc.y + needed > doc.page.height - doc.page.margins.bottom) {
+    doc.addPage();
+  }
+}
+
+/**
+ * Redraw the brand header at the top of every page added after the first.
+ * Register once per document, before drawing the first-page header; the
+ * `redraw` closure draws the header bar and leaves `doc.y` below it.
+ * `redraw` must not call `addPage` itself.
+ */
+export function repeatHeaderOnNewPages(doc: any, redraw: () => void): void {
+  doc.on("pageAdded", () => {
+    redraw();
+  });
+}
+
+/**
+ * Stamp `PAGE 01 / 03` footers on every buffered page. Call after all
+ * content is drawn and before `doc.end()`. Requires the document to have
+ * been created with `bufferPages: true`. The stamp sits in the bottom
+ * margin (28 pt from the page bottom), clear of the content area.
+ */
+export function stampPageNumbers(doc: any, fonts: CopperlineFonts): void {
+  const range = doc.bufferedPageRange();
+  const { left, right } = bounds(doc);
+  const total = range.count;
+  for (let pageIndex = range.start; pageIndex < range.start + range.count; pageIndex++) {
+    doc.switchToPage(pageIndex);
+    doc
+      .font(fonts.body)
+      .fontSize(8)
+      .fillColor(COPPERLINE_MUTED)
+      .text(
+        `PAGE ${String(pageIndex + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}`,
+        left,
+        doc.page.height - 28,
+        { align: "center", width: right - left },
+      );
+  }
+  doc.fillColor(COPPERLINE_INK);
+}
+
+export interface CopperlineLineItemRow {
+  /** Line title, e.g. "Labor — bathtub deep clean". */
+  description: string;
+  /** Subtitle source line, e.g. "1 job @ $1,250.00". */
+  source?: string | null;
+  /** Formatted amount, e.g. "$1,250.00". */
+  amount: string;
+}
+
+/**
+ * The Copperline Line Item Table (`425:47478`): DESCRIPTION / SOURCE +
+ * AMOUNT headings, title + subtitle source line per row, 1 px rules.
+ * Headings repeat on continuation pages (the CONT. rule) and the heading
+ * is kept with the first row (the KEEP rule). Renders
+ * "No line items recorded." when `rows` is empty.
+ */
+export function drawLineItemTable(doc: any, fonts: CopperlineFonts, rows: CopperlineLineItemRow[]): void {
+  const { left, right } = bounds(doc);
+  const descWidth = Math.floor((right - left) * 0.72);
+  const amountX = left + descWidth + 12;
+  const amountWidth = right - amountX;
+
+  const drawHeading = () => {
+    const headingY = doc.y;
+    doc
+      .font(fonts.displayBold)
+      .fontSize(8.5)
+      .fillColor(COPPERLINE_MUTED)
+      .text("DESCRIPTION", left, headingY, { characterSpacing: 1.2, width: descWidth });
+    doc.text("AMOUNT", amountX, headingY, { align: "right", width: amountWidth });
+    doc.y = headingY + doc.font(fonts.displayBold).fontSize(8.5).heightOfString("DESCRIPTION");
+    doc.moveDown(0.4);
+    drawRule(doc, left, right);
+    doc.moveDown(0.5);
+  };
+
+  const rowHeight = (row: CopperlineLineItemRow) => {
+    let height = doc.font(fonts.body).fontSize(10).heightOfString(row.description, { width: descWidth });
+    if (row.source) {
+      height += 2 + doc.font(fonts.body).fontSize(8.5).heightOfString(row.source, { width: descWidth });
+    }
+    return height + 10;
+  };
+
+  if (rows.length === 0) {
+    ensureSpace(doc, 40);
+    drawHeading();
+    doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text("No line items recorded.");
+    doc.moveDown(1);
+    // The heading's last call sits at the AMOUNT column; reset so the
+    // next section starts at the left margin, not the amount column.
+    doc.x = left;
+    return;
+  }
+
+  // KEEP: heading + first row stay together.
+  ensureSpace(doc, 24 + rowHeight(rows[0]));
+  drawHeading();
+
+  for (const row of rows) {
+    const height = rowHeight(row);
+    if (doc.y + height > doc.page.height - doc.page.margins.bottom) {
+      doc.addPage();
+      drawHeading();
+    }
+    const rowTop = doc.y;
+    doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text(row.description, left, rowTop, { width: descWidth });
+    if (row.source) {
+      doc.font(fonts.body).fontSize(8.5).fillColor(COPPERLINE_MUTED).text(row.source, left, doc.y + 2, { width: descWidth });
+    }
+    doc
+      .font(fonts.body)
+      .fontSize(10)
+      .fillColor(COPPERLINE_INK)
+      .text(row.amount, amountX, rowTop, { align: "right", width: amountWidth });
+    doc.y = rowTop + height - 10;
+    doc.moveDown(0.35);
+    drawRule(doc, left, right, COPPERLINE_RULE_LIGHT);
+    doc.moveDown(0.45);
+  }
+  doc.moveDown(0.4);
+  // The last row's amount sits at the AMOUNT column; reset so the next
+  // section starts at the left margin, not the amount column.
+  doc.x = left;
+}
+
+export interface CopperlineSummaryRow {
+  label: string;
+  /** Formatted amount, or "—" when the source carries no value. */
+  amount: string;
+  /** The TOTAL row: bold, larger, with a rule above it. */
+  emphasized?: boolean;
+}
+
+/**
+ * The Copperline Financial Summary (`425:47477`):
+ * SUBTOTAL / ALLOWANCE / DISCOUNT / TAX / TOTAL. Rows whose source carries
+ * no value render "—" rather than an invented $0.00.
+ */
+export function drawFinancialSummary(doc: any, fonts: CopperlineFonts, rows: CopperlineSummaryRow[]): void {
+  const { left, right } = bounds(doc);
+  // KEEP: heading-free block still starts with at least two rows together.
+  ensureSpace(doc, 56);
+  for (const row of rows) {
+    const rowHeight = row.emphasized ? 26 : 18;
+    ensureSpace(doc, rowHeight + (row.emphasized ? 10 : 0));
+    if (row.emphasized) {
+      drawRule(doc, left, right);
+      doc.moveDown(0.4);
+    }
+    const textY = doc.y;
+    doc
+      .font(fonts.displayBold)
+      .fontSize(row.emphasized ? 11 : 9)
+      .fillColor(row.emphasized ? COPPERLINE_INK : COPPERLINE_MUTED)
+      .text(row.label, left, textY, { characterSpacing: 1.2 });
+    doc
+      .font(row.emphasized ? fonts.bodyBold : fonts.body)
+      .fontSize(row.emphasized ? 12 : 10)
+      .fillColor(COPPERLINE_INK)
+      .text(row.amount, left, textY, { align: "right", width: right - left });
+    doc.y = textY + rowHeight;
+  }
+  doc.moveDown(0.6);
+  doc.x = left;
+}
+
+/**
+ * A labeled info card matching the proposal meta grid: accent small-caps
+ * title, body lines, panel fill + hairline border.
+ */
+export function drawInfoCard(
+  doc: any,
+  fonts: CopperlineFonts,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  title: string,
+  lines: string[],
+): void {
+  doc.save();
+  doc.roundedRect(x, y, width, height, 14).fill(COPPERLINE_PANEL);
+  doc.roundedRect(x, y, width, height, 14).stroke(COPPERLINE_RULE);
+  doc.restore();
+  doc.font(fonts.displayBold).fontSize(9).fillColor("#c2410c").text(title.toUpperCase(), x + 14, y + 12, {
+    characterSpacing: 1.3,
+  });
+  doc.font(fonts.body).fontSize(11).fillColor(COPPERLINE_INK);
+  let cursorY = y + 32;
+  for (const line of lines) {
+    doc.text(line, x + 14, cursorY, { width: width - 28 });
+    cursorY = doc.y + 6;
+  }
+}
+
+/**
+ * The 4-item Customer Project Metadata grid: two labeled cards per row.
+ * Cell height is measured from the longest cell so both cards in a row
+ * match. `items` are rendered in order, two per row.
+ */
+export function drawMetaGrid(
+  doc: any,
+  fonts: CopperlineFonts,
+  items: ReadonlyArray<{ label: string; value: string }>,
+): void {
+  const { left, right } = bounds(doc);
+  const gap = 12;
+  const boxWidth = (right - left - gap) / 2;
+  const cellHeight = (value: string) =>
+    Math.max(64, 32 + doc.font(fonts.body).fontSize(11).heightOfString(value, { width: boxWidth - 28 }) + 14);
+  for (let index = 0; index < items.length; index += 2) {
+    const pair = items.slice(index, index + 2);
+    const height = Math.max(...pair.map((item) => cellHeight(item.value)));
+    ensureSpace(doc, height + 12);
+    const top = doc.y;
+    pair.forEach((item, column) => {
+      drawInfoCard(doc, fonts, left + column * (boxWidth + gap), top, boxWidth, height, item.label, [item.value]);
+    });
+    doc.y = top + height + 12;
+  }
+  // drawInfoCard's last text sits inside the right card; reset so the
+  // next line starts at the left margin.
+  doc.x = left;
+}
+
+/**
+ * A section heading in the Copperline style: display-bold title with a
+ * hairline rule beneath, kept with the first `firstRowHeight` points of
+ * content (the KEEP rule). Leaves `doc.y` below the rule.
+ */
+export function drawSectionHeading(doc: any, fonts: CopperlineFonts, title: string, firstRowHeight = 24): void {
+  const { left, right } = bounds(doc);
+  const titleHeight = doc.font(fonts.displayBold).fontSize(12).heightOfString(title);
+  ensureSpace(doc, titleHeight + 8 + firstRowHeight);
+  // Anchor at the left margin: PDFKit's text() with no x inherits
+  // doc.x, and the Line Item Table leaves it at the AMOUNT column —
+  // without this, headings after a table start mid-page and wrap in
+  // the narrow remainder (found by the project-path layout test).
+  doc.font(fonts.displayBold).fontSize(12).fillColor(COPPERLINE_INK).text(title, left, doc.y);
+  doc.x = left;
+  doc.moveDown(0.35);
+  doc.save();
+  doc
+    .roundedRect(left, doc.y, right - left, 2, 1)
+    .fill(COPPERLINE_RULE);
+  doc.restore();
+  doc.moveDown(0.55);
+}
+
+/**
+ * The contract Datum Navigation stage line (`425:45419`): the lifecycle
+ * stages joined by arrows, current stage in accent, completed stages in
+ * ink, upcoming stages muted. `currentIndex` is the index of the current
+ * stage; pass the voided stage list when the contract is voided.
+ */
+export function drawStageLine(doc: any, fonts: CopperlineFonts, stages: string[], currentIndex: number): void {
+  const { left } = bounds(doc);
+  doc.font(fonts.body).fontSize(9);
+  let x = left;
+  const y = doc.y;
+  stages.forEach((stage, index) => {
+    const isCurrent = index === currentIndex;
+    const color = isCurrent ? "#c2410c" : index < currentIndex ? COPPERLINE_INK : COPPERLINE_MUTED;
+    doc
+      .font(isCurrent ? fonts.bodyBold : fonts.body)
+      .fontSize(9)
+      .fillColor(color);
+    doc.text(stage, x, y, { continued: true });
+    x = doc.x;
+    if (index < stages.length - 1) {
+      doc.font(fonts.body).fontSize(9).fillColor(COPPERLINE_MUTED);
+      doc.text("  →  ", x, y, { continued: true });
+      x = doc.x;
+    }
+  });
+  doc.text("", x, y);
+  doc.fillColor(COPPERLINE_INK);
+  doc.moveDown(1);
+  doc.x = left;
+}
+
+function drawRule(doc: any, left: number, right: number, color: string = COPPERLINE_RULE): void {
+  doc.save();
+  doc.strokeColor(color).lineWidth(0.5).moveTo(left, doc.y).lineTo(right, doc.y).stroke();
+  doc.restore();
+}

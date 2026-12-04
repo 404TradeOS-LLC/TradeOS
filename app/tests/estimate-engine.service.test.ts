@@ -867,6 +867,79 @@ describe("EstimateEngineService.createStatedTotal", () => {
     expect(estimate.statedTotal).toBe(700);
   });
 
+  it("returns both a labor and a material custom line on the detail read (beta-evidence lineItems contract)", async () => {
+    // Staging beta evidence Dec 4 2026 (runs 47327889084, 47329739100)
+    // failed here in spirit: the script's GET returned one line short
+    // while the UI showed both lines at a $5,100 saved total. The cause
+    // was the 30 s browser cache on GET /estimates/{id}, not this
+    // service — but the detail read is the contract the evidence script
+    // relies on, so pin it: both custom lines survive getById with
+    // their descriptions and costs, and the subtotal is their sum.
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 5100,
+      totalPrice: 5100,
+      taxPct: 0,
+      taxAmount: 0,
+      pricingBasis: "catalog",
+      statedTotal: null,
+      lineItems: [
+        {
+          id: "line-labor",
+          estimateId: "estimate-1",
+          costItemId: null,
+          assemblyId: null,
+          description: "Remove glued-down linoleum",
+          quantity: 850,
+          unitOfMeasure: "SF",
+          unitCost: 1.25,
+          lineCost: 1062.5,
+          sortOrder: 1,
+          sourceKey: null,
+          section: "Demolition",
+          costType: "labor",
+          taxable: false,
+        },
+        {
+          id: "line-material",
+          estimateId: "estimate-1",
+          costItemId: null,
+          assemblyId: null,
+          description: "Flooring material allowance",
+          quantity: 850,
+          unitOfMeasure: "SF",
+          unitCost: 4.75,
+          lineCost: 4037.5,
+          sortOrder: 2,
+          sourceKey: null,
+          section: "Reconstruction / Finish",
+          costType: "material",
+          taxable: true,
+        },
+      ],
+    });
+
+    const detail = await new EstimateEngineService().getById("estimate-1", "org-1");
+
+    expect(detail.lineItems).toHaveLength(2);
+    expect(detail.lineItems.map((line) => line.description)).toEqual([
+      "Remove glued-down linoleum",
+      "Flooring material allowance",
+    ]);
+    expect(detail.lineItems[0].lineCost).toBe(1062.5);
+    expect(detail.lineItems[1].lineCost).toBe(4037.5);
+    expect(detail.lineItems[0].priceReadiness).toBeNull();
+    expect(detail.lineItems[1].priceReadiness).toBeNull();
+    expect(detail.subtotalCost).toBe(5100);
+  });
+
   it("refuses to finalize a stated-total estimate whose lines drifted from the stated total", async () => {
     mockPrisma.estimate.findFirst.mockResolvedValue({
       id: "estimate-1",

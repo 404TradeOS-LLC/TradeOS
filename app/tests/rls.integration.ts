@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { extractPdfText } from "./helpers/extract-pdf-text";
+import { extractPdfText, extractPdfTextRuns } from "./helpers/extract-pdf-text";
 import { Prisma, PrismaClient } from "@prisma/client";
 import {
   getRequestDatabaseClient,
@@ -2623,7 +2623,14 @@ describe("live organization row-level security", () => {
     expect(pdf.buffer.subarray(0, 5).toString("ascii")).toBe("%PDF-");
     const pdfText = extractPdfText(pdf.buffer);
     expect(pdfText).toContain(`Invoice #${first.invoice.invoiceNumber}`);
-    expect(pdfText).toMatch(/Recovery fixture[^\n]*\$300\.00/);
+    // F9 Copperline line-item table (DES-10 F9-G2): the description and the
+    // amount are separate text runs in separate columns on the same visual
+    // row, so they no longer share one extracted-text line. Assert the
+    // row instead: description run and amount run at the same y.
+    const pdfRuns = extractPdfTextRuns(pdf.buffer);
+    const descriptionRun = pdfRuns.find((run) => run.text === "Recovery fixture");
+    expect(descriptionRun).toBeDefined();
+    expect(pdfRuns.some((run) => run.text === "$300.00" && run.y === descriptionRun!.y)).toBe(true);
     expect(pdfText).toMatch(/Total\s+\$300\.00/);
     expect(pdfText).toMatch(/Balance due\s+\$300\.00/);
     await expect(inSession(otherUser, orgB, "owner", () => service.getPdf(id, orgB)))

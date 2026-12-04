@@ -1,4 +1,4 @@
-import { inflateSync } from "node:zlib";
+import { extractPdfText as pdfText } from "./helpers/extract-pdf-text";
 
 jest.mock("../db/client", () => ({ prisma: {} }));
 import { renderEstimateProposalPdf, renderProjectProposalPdf } from "../modules/proposal-generator/service";
@@ -27,24 +27,7 @@ const SIGNATURE_PNG_BASE64 =
 const SIGNATURE_DATA_URL = `data:image/png;base64,${SIGNATURE_PNG_BASE64}`;
 const SIGNED_AT = new Date("2026-11-25T02:38:00Z");
 
-function pdfText(pdf: Buffer): string {
-  const chunks: string[] = [];
-  let start = 0;
-  while ((start = pdf.indexOf("stream", start)) !== -1) {
-    const dataStart = pdf.indexOf(0x0a, start) + 1;
-    const end = pdf.indexOf("endstream", dataStart);
-    if (dataStart <= 0 || end < 0) break;
-    const data = pdf.subarray(dataStart, end).subarray(0, -1);
-    try {
-      const decoded = inflateSync(data).toString("latin1");
-      for (const m of decoded.matchAll(/\[([^\]]*)\]\s*TJ/g)) {
-        chunks.push(Array.from(m[1].matchAll(/<([0-9a-f]+)>/gi), (hex) => Buffer.from(hex[1], "hex").toString("latin1")).join(""));
-      }
-    } catch {}
-    start = end + 9;
-  }
-  return chunks.join("\n");
-}
+
 
 const estimate = {
   version: 1, totalPrice: 8500, createdAt: new Date("2026-11-24T12:00:00Z"),

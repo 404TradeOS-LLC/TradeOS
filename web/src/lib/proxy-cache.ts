@@ -28,6 +28,11 @@
 // /auth/refresh, /auth/logout, POST /auth/select-organization (per-user
 // auth/token issuance); all non-GET methods; GET
 // /intelligence/financial-summary, estimate/proposal/invoice queues,
+// GET /estimates/{id} (mutable estimate detail: the lines, subtotal, and
+// total a contractor just edited — a cached read returns the pre-edit
+// lines while the UI shows the fresh ones, which failed staging
+// beta evidence deterministically on Dec 4 2026, runs 47327889084 and
+// 47329739100; removed from the allowlist, never re-add),
 // /projects/tasks, /intelligence/activity, /jobs dispatch lists,
 // /athena/approvals, /schedule/conflicts (money, status, and counts users
 // act on); GET /onboarding/state; GET /customer-portal/* and
@@ -62,7 +67,6 @@ const PROXY_CACHE_ALLOWLIST: readonly CachePattern[] = [
   { segments: ["knowledge", "stats"], maxAgeSeconds: 300 },
   { segments: ["knowledge", "trades"], maxAgeSeconds: 300 },
   { segments: ["jobs", "dispatch-summary"], maxAgeSeconds: 30 },
-  { segments: ["estimates", "{id}"], maxAgeSeconds: 30 },
 ];
 
 function patternMatches(pattern: CachePattern, segments: readonly string[]): boolean {

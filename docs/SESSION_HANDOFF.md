@@ -12,6 +12,30 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Athena deployment configuration
+
+ASC-002 deployment slice on `feat/athena-configuration-foundation` at base `ecd72ef4`: versioned server-only deployment snapshot and shared runtime parsers for flags and daily spend. Prioritize tenant compatibility and the effective-settings API next. PR #1289 still owns overlapping provider and service edits. Merge and deployment evidence are pending.
+
+## Athena Control Center — ASC-001 Settings availability (2026-12-04)
+
+- Branch `fix/athena-settings-runtime-truth`, base `8ace030a`. Reconciliation `NEW_WORK_REQUIRED`: open Athena voice/photo (#1289), document intelligence (#1280), evaluation (#1290), and tools design (#1282–#1288) lanes do not modify the Settings UI. The active PRs share some continuity documentation only.
+- The settings dependency audit is in [Settings and Operations](modules/settings-and-operations.md#athena-organization-settings-dependency-audit-asc-001). The workspace UI replaces the nine disconnected inputs with availability information and removes the duplicate automatic-estimate input. The wire contract still carries legacy values for compatibility.
+- The new contract test reproduced the editable provider field and then passed with the Settings contract suite (16/16). PR #1292 merged at `ecd72ef4` after all required checks passed on head `bd33b44b`. Signed-in staging certification remains pending.
+
+## Estimate lineItems stale proxy read — staging beta-evidence FAIL fix (2026-12-04)
+
+- Branch `fix/estimate-lineitems-stale-proxy-read` (merged as #1291, squash `e202596a`, 2026-12-04 09:04 EST): staging promotion 12 deployed main 42f9adb6; orchestrator beta-evidence runs 47327889084 and 47329739100 failed identically at `capture-evidence.mjs:834` — the script's GET `/api/proxy/estimates/{id}` returned 200 with one line description missing from `lineItems` while the UI showed both lines ("2 saved lines", $5,100.00), zero failed requests, zero console errors (artifact 15839200869). Root cause: GET `/api/proxy/estimates/{id}` was browser-cached 30 s (`private, max-age=30`, Fluid PR-2 #1149), so the script's plain `fetch()` could be served a stale pre-add response while the UI — which refreshes with `cache: "no-store"` — showed the fresh lines. The backend read path is 1:1 and was cleared, not changed (`getById` → `toLineItemDTO` → `attachLinePriceReadiness` never filters; #1276 only adds the `owner-stated` signal). The cache reached staging only with promotion 12 (pre-promotion staging e99b0c89 predates cache commit d2117e51), which is why Nov 29 (run 46212824726) passed. Fix: (1) `estimates/{id}` removed from the proxy-cache allowlist (mutable money/counts data, now `no-store`); (2) the script's `readEstimateDetail` fetches with `cache: "no-store"`; (3) the builder's `refreshEstimateQuery` comment corrected (the no-store fetch stays as defense). Cost: repeat estimate navigations fetch fresh (one Fluid invocation each); 30 s TanStack `staleTime` still dedupes in-session refetches.
+- Autonomy reconciliation: `NEW_WORK_REQUIRED` — the helper suggested `EXISTING_WORK_FOUND` on #1280, overruled after reviewing open PR file lists (#1280–#1289, #1267: no overlap with proxy-cache / capture-evidence / estimate read path); no fix on main.
+- Coverage: web proxy-cache suite 7/7 (fail-first proven against the old allowlist: actual 30, expected null), proxy route suite 2/2, backend estimate-engine service suite 16/16 (new test pins labor $1,062.50 + material $4,037.50 round-tripping through `getById`, subtotal $5,100), web eslint clean on changed files, app `tsc --noEmit` clean, `docs:check` PASS. Full backend suite + web build run in CI. Follow-up owed after merge: re-promotion to staging + orchestrator evidence re-run (NOT run in this lane); PR-6 post-merge proof stays queued behind green evidence.
+## Athena eval floors raised to 1.0 — 2026-12-04
+
+- Branch `feat/athena-eval-floors-1-0` (PR #1290, draft): founder decision Dec 4, 2026 (Billy: "use your recommendation for most"). Regression floors raised from F1 1.0 / accuracy 0.875 / aggregate 0.9375 to 1.0 / 1.0 / 1.0 (routing intent floor already 1.0). Changed in both copies: `app/modules/athena-eval/runner.ts` and `app/tests/athena-eval.test.ts`, recorded with the reason in `docs/athena/README.md` ("Evaluation baseline"). The 8 intent-gap routing messages are NOT admitted as cases (stay as found gaps in #1268). No case/fixture/formula/scorer change; no migration, model, provider, or spend-cap change. Autonomy reconciliation: `NEW_WORK_REQUIRED` — open PRs #1280–#1288, #1267, #1148 verified disjoint; no existing floor-raise work; no remote branch matches. Rebased onto main `e202596a` (#1291 merged) by the 08:45 hourly queue run.
+
+## Athena settings write compatibility (ASC-003)
+
+- Branch `fix/athena-settings-legacy-compatibility` at base `ecd72ef4`. The API now accepts omission of the nine dormant keys with the existing merge and role boundary. Older clients can continue sending those keys. The browser adopts omission after the API deploys.
+- The controller regression reproduced rejection of omitted legacy values before the fix. Controller and service tests cover omission, validation of supplied legacy fields, and retention of existing values.
+
 ## Sprint runner — 2026-12-04 03:00 EST: no READY sprint; promotion check exhaustive, none promotable
 
 - Main `a3c6a907` (PR #1276 merged 2026-12-04 06:51:32Z). No sprint is `READY`. Exhaustive promotion check over every `PLANNED` sprint in `docs/SPRINT_BACKLOG.md`: none has all `Dependencies:` `DONE`. S046 (S039/S045 BLOCKED); S050 (S048 IN_REVIEW); S054/S056/S060/S074/S081 (S052/S053/S059 IN_REVIEW); S055/S057/S058/S065/S070/S076/S077/S083/S084/S086/S087/S092–S100 (each blocked on an IN_REVIEW, PLANNED, or BLOCKED dependency — S064/S066–S069 IN_REVIEW, S082/S091 BLOCKED). No promotion PR opened; do not implement a `PLANNED` sprint without its own promotion.

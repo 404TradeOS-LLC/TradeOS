@@ -19,6 +19,44 @@ related_code:
 
 # Settings and Operations
 
+## Athena organization settings dependency audit (ASC-001)
+
+Verified against TradeOS main `8ace030a21fa6406a2c0e097c88e7b2ece8820e9`.
+All nine legacy keys below use the same storage and authorization boundary:
+`OrganizationSettings.settingsJson` via `OrganizationSettingsService`. The GET
+controller derives organization and actor from request context. PATCH derives the
+organization from request context and requires an organization administrator
+(owner/admin). The existing full-snapshot API still validates and returns the
+legacy values. The browser continues using its existing draft hydration and
+save path to retain values already stored.
+
+| Legacy key | Unsaved web default | Effective runtime behavior |
+| --- | --- | --- |
+| `aiProvider` | Empty string | `flags.ts` and `resolveAthenaProvider` select Google Gemini, fake, or disabled via `ATHENA_PROVIDER_MODE`. Google also requires a configured key. |
+| `defaultModel` | Empty string | The Gemini adapter reads `ATHENA_GEMINI_MODEL` with a `gemini-3.5-flash-lite` fallback. |
+| `temperature` | Empty string | The Gemini adapter sends `0.3`. |
+| `aiMonthlyBudget` | Empty string | The kernel checks per-organization UTC daily spend with `ATHENA_DAILY_SPEND_CAP_USD` (default USD 1). This check reads recorded spend before each real draft; concurrent in-flight calls can exceed it. |
+| `promptTemplate` | Empty string | The kernel and provider assemble prompts from request context and existing contracts. |
+| `aiPermissions` | Empty string | Athena uses its permission policies, tool registry, approvals, and action engine. |
+| `voiceTranscription` | False | No legacy-key consumer. Editable dictation and jobsite photo work are tracked in PR #1289. |
+| `ocrEnabled` | False | No legacy-key consumer. Document intelligence is tracked in PR #1280. |
+| `autoEstimate` | False | No legacy-key consumer. Existing estimating actions use the governed Athena tool and approval path. |
+
+The frontend schema previously offered OpenAI, Azure OpenAI, and Anthropic.
+Those options and all nine editable controls are now replaced by availability
+information in Settings. The duplicate automatic-estimate control in Estimating
+is removed. `settings-control-center-contract.test.ts` covers both surfaces.
+The table describes source behavior. It does not certify deployment status.
+
+## Legacy Athena write compatibility (ASC-003)
+
+The full organization settings PATCH accepts existing clients that supply the
+nine legacy Athena keys and current clients that omit them. Supplied keys
+retain their existing validation. An omitted key keeps its saved value through
+the existing JSON merge. A missing legacy key on a new organization remains
+absent in storage. The current Settings browser form still sends its existing
+full draft, so a future frontend change can adopt omission after this API is deployed.
+
 ## ABC selected-account failed-line explanation (2026-10-13)
 
 The Settings **Test selected ABC price** result now shows a short, screened

@@ -273,6 +273,27 @@ describe("OrganizationSettingsService", () => {
       );
     });
 
+    it("keeps saved legacy Athena data when a current settings payload omits those fields", async () => {
+      const input = buildInput();
+      delete input.aiProvider;
+      delete input.autoEstimate;
+      const existing = { aiProvider: "OpenAI", autoEstimate: true };
+      const settingsJson = { ...existing, ...input };
+      mockPrisma.organization.findUnique.mockResolvedValue({ id: "org-1" });
+      mockPrisma.organizationSettings.findUnique.mockResolvedValue({ settingsJson: existing });
+      mockPrisma.organizationSettings.upsert.mockResolvedValue({
+        updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+        settingsJson,
+      });
+
+      const result = await new OrganizationSettingsService().updateSettings("org-1", input, ownerAuth);
+
+      expect(mockPrisma.organizationSettings.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ update: { settingsJson } })
+      );
+      expect(result.settings).toMatchObject(existing);
+    });
+
     // NOTE: there is no role/permission check inside updateSettings itself --
     // that gate lives one layer up, in requireOrgAdmin() (backend/requestContext.ts),
     // which settings.controller.ts calls before invoking this service at all.

@@ -90,19 +90,20 @@ interface AssemblyPreviewData {
 }
 
 // Post-mutation estimate refresh, shared by EstimateBuilder and
-// ReviewReadinessChecklist. The proxy serves GET /estimates/{id} with
-// `private, max-age=30`, and a TanStack invalidation cannot clear the
-// browser HTTP cache: invalidating the query would refetch the
-// pre-mutation response for up to 30 s, so a saved line-item edit could
-// appear undone and totals stay stale. Refresh by fetching with
-// `cache: "no-store"` and writing the result into the query cache
-// directly (the pattern `onRefreshFinalizedEstimate` already uses).
-// The initial/navigation load keeps the cached queryFn, so the Fluid
-// saving for repeat navigations is unchanged; only mutation-driven
-// refreshes pay for a fresh fetch. A failed refresh rejects; callers
-// swallow it, leaving the last known estimate visible — the same as a
-// failed background refetch, which TanStack reports without replacing
-// the displayed data.
+// ReviewReadinessChecklist. Estimate detail is mutable money/lines data
+// and the proxy never browser-caches GET /estimates/{id} (a 30 s cache
+// on this read returned pre-edit lines to the staging beta-evidence
+// script while the UI showed the fresh ones, Dec 4 2026) — but a
+// TanStack invalidation still cannot clear the browser HTTP cache, so
+// keep fetching with `cache: "no-store"` and writing the result into
+// the query cache directly (the pattern `onRefreshFinalizedEstimate`
+// already uses). That way a future allowlist change cannot reintroduce
+// the stale read. The initial/navigation load uses the plain queryFn,
+// so a repeat navigation fetches fresh (one Fluid invocation); the
+// 30 s TanStack staleTime still dedupes refetches within a session.
+// A failed refresh rejects; callers swallow it, leaving the last known
+// estimate visible — the same as a failed background refetch, which
+// TanStack reports without replacing the displayed data.
 // Ordering: saves are not serialized (line-item removal, pricing
 // changes, and the review checklist can each trigger a refresh), and
 // cancelQueries only cancels the query's own fetch — not the direct

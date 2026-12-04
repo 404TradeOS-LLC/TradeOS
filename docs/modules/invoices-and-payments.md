@@ -30,6 +30,10 @@ The PDF keeps the Invoice summary heading with subtotal, any tax, total, any pay
 
 The PDFKit invoice renderer supports an optional validated trusted PNG/JPEG image byte buffer without changing financial totals, invoice status or payment semantics. The source must come from an authenticated organization's private asset storage, not an arbitrary URL. PR #873 implements private organization-scoped Storage retrieval. Until protected staging credentials and a current uploaded logo are available, text-only branding remains the fallback under issue #870.
 
+## Copperline invoice sections — F9 (2026-12-04, branch `feat/f9-pdf-fidelity`)
+
+The invoice PDF now renders the Copperline document sections (DES-10 F9) with embedded Space Grotesk + Inter: a title row with status, a 4-item metadata grid (Project / Customer / Invoice Date / Due Date) plus site/email lines and the progress-billing line, a Payment focus panel (balance due, total, due date), a Scope Line Item Table with DESCRIPTION/SOURCE + AMOUNT headings and subtitle source lines (`1 job @ $1,250.00`), and a Payment schedule section (due row, or "Payment schedule to be confirmed." when there is no due date, plus payments applied to date). The invoice summary block is unchanged — it is correct by document type (F9-G4), including the keep-together page-break guard. The header repeats on later pages and every page is stamped `PAGE 01 / 03`. The invoice record carries no terms text, so no payment-terms copy is rendered (the design's "Due within 7 calendar days…" text is Figma copy, not a product fact) — an invoice terms field is follow-up work. Pinned by `app/tests/documents.pdf.test.ts` (Copperline invoice sections) and `app/tests/pdf-copperline.test.ts`.
+
 ## Purpose
 
 Own invoice creation, send and pay state changes, voiding, line items, delivery history, payment recording/reconciliation, invoice financial composition, and read-only payment-ledger reporting.
@@ -207,6 +211,8 @@ proposal form said "Demo Contractor Co.").
 ## Tests
 
 - `app/tests/invoices.service.test.ts`
+- `app/tests/documents.pdf.test.ts` — F9 Copperline invoice sections (title row/status, metadata grid, payment focus, line-item table, payment schedule, header repeat + page numbers)
+- `app/tests/pdf-copperline.test.ts` — shared Copperline table/summary/fonts
 - `app/tests/documents.pdf-company-name.test.ts` — rendered proposal/invoice PDF bytes carry the document company name (beta item #3)
 - `app/tests/invoices.controller.update.test.ts` — PATCH update authorization, payload forwarding, and validation
 - `app/tests/crm.service.test.ts` — payment validation, recorded-payment aggregation, partial-payment derivation, and payment-triggered paid reconciliation

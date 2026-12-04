@@ -11,6 +11,10 @@ The Context Engine builds the shared immutable AI Context for one Athena
 request. It gathers facts; it does not implement business logic, choose final
 permissions, or mutate records.
 
+## Athena deployment configuration
+
+Deployment draft availability is resolved independently of context assembly. The configuration snapshot contains no context, actor identity, or credential value. Context providers continue to apply their existing scope and disclosure rules.
+
 ## Required Context Sections
 
 Required means Athena recognizes the section contract, not that every section is

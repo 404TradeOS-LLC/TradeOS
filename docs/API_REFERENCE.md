@@ -12,11 +12,19 @@ related_code:
   - app/backend/middleware/errorHandler.ts
 ---
 
+## Athena deployment configuration
+
+The Athena deployment configuration snapshot is an internal versioned type. Existing Athena endpoints continue to enforce deployment flags, and the snapshot has no HTTP representation in this work package.
+
 ## Proposal PDF text layout
 
 Existing Proposal PDF endpoints preserve their request/response contract. Rendered Customer/Project metadata now uses measured wrapped field heights; saved narrative line endings are normalized before PDF rendering. No new parameter, pricing computation or tenant-access behavior is introduced.
 
 Both Proposal PDF variants measure the wrapped company heading before positioning the document title, logo or tagline, and contact details. The renderer preserves the existing authenticated logo input and text fallback contract.
+
+## Copperline PDF fidelity — F9 (branch `feat/f9-pdf-fidelity`)
+
+No endpoint, parameter, or tenant-access change. Invoice, contract, and proposal PDFs now render in the Copperline document system (DES-10 F9): Space Grotesk display + Inter body embedded from `app/modules/documents/fonts/` (subset Latin TTFs under the SIL OFL; `app/vercel.json` `includeFiles` carries them into the Vercel bundle, and `app/tests/vercel-pdfkit-bundle.test.ts` pins the glob — without it production would silently fall back to Helvetica). Shared rendering lives in `app/modules/documents/pdf-copperline.ts` (Line Item Table, 5-row Financial Summary, metadata grid, section headings, page numbers `PAGE 01 / 03`, header repeat). Invoices gain a title row with status, metadata grid, Payment focus, Scope table, and Payment schedule; contracts gain a title row with status, metadata grid, Datum Navigation stage line, Scope + Financial side-by-side, Terms + Customer-action, and two side-by-side signature blocks; proposals gain the 5-row Financial Summary, Line Item Table, captioned project image, Photo Block, Selections and allowances, and Warranty and next steps. Missing summary values render "—", never an invented $0.00. The invoice summary block is unchanged (correct by document type). The "Powered by TradeOS" footer is unchanged (F9-G10 reconciled: it follows #870's customer-controlled `showPoweredByTradeOS` behavior; #870 stays open for its release evidence). Proposal photo sections are data-gated on caller-supplied image bytes — no service loader exists yet, because `ProjectFile.storagePath` is client-supplied and unvalidated, so fetching it with the service key could reach another tenant's object; the loader waits on a validated path contract. The invoice carries no terms field, so no payment-terms copy is rendered (the design's "Due within 7 calendar days…" text is Figma copy, not a product fact). Pinned by `app/tests/pdf-copperline.test.ts`, `app/tests/documents.pdf.test.ts`, and `app/tests/proposal-pdf-layout.test.ts`.
 
 
 # API Reference
@@ -1063,6 +1071,7 @@ Promotion writes exclusively through existing Costbook services — `CostbookSer
 Settings asset storage metadata routes under `/api/v1/settings`:
 
 - `GET /api/v1/settings/assets/:assetKey` — any authenticated org member; returns the current storage bucket/path/content-type/size for one of `logoUrl`/`darkLogoUrl`/`iconUrl`/`watermarkUrl`, or 404 if nothing has been uploaded for that slot
+- `PATCH /api/v1/settings` accepts the existing full workspace draft. The nine [legacy Athena keys](modules/settings-and-operations.md#legacy-athena-write-compatibility-asc-003) are optional and retain their validation when supplied. Omitted keys keep stored values. Authorization and the response contract stay compatible.
 - `POST /api/v1/settings/assets` — requires `team.manage`/`company.manage`/`settings.manage` (same gate as `PATCH /api/v1/settings`); accepts only the private `project-files` bucket, the authenticated organization's generated brand-asset path, a supported raster image content type, and a size up to 4 MiB; persists new storage metadata and returns the previous record (if any) so the caller can delete the superseded storage object
 - `DELETE /api/v1/settings/assets/:assetKey` — same permission gate; deletes the metadata record and returns it (if any) for the caller to delete the underlying storage object
 
