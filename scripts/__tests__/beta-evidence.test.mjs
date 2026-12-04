@@ -796,20 +796,22 @@ test("beta capture waits for the persisted Proposal UUID despite the create quer
   assert.doesNotMatch(capture, /proposals\/\(\?!new/);
 });
 
-test("beta capture send / mark-accepted waits tolerate the create query", () => {
-  // Regression guard for staging orchestrator 47395849994: after the
-  // 07-proposal checkpoint the script clicked "Send to customer" and the
-  // $-anchored waitForURL on the bare proposal detail URL timed out 60 s
-  // even though the proposal page was already showing. Send and
-  // mark-accepted are useActionState server actions with no navigation
-  // (web/src/components/proposals/proposal-lifecycle-panel.tsx), so the
-  // URL keeps the create redirect's ?created=1&key=... query — the #1297
-  // comment claiming those actions "redirect to the bare detail URL,
-  // dropping the query" was wrong. Both waits must match the pathname
-  // only, as the create wait does.
-  const sendWaits = capture.match(/createdProposalIdFromUrl\(url\) === proposalId/g) ?? [];
-  assert.equal(sendWaits.length, 2);
-  assert.doesNotMatch(capture, /proposals\/\$\{proposalId\}\$/);
+test("canonical proposal evidence completes send confirmation and signed staff acceptance", () => {
+  const downstream = capture.slice(capture.indexOf("// ---- 08 downstream:"), capture.indexOf("contractId = /"));
+  const steps = [
+    '"Send to customer"', 'getByText(customerEmail', '"Confirm send"', '"Resend proposal"',
+    '"proposal send persists"', '"Customer full name"', 'page.mouse.down()', 'page.mouse.up()',
+    'getByLabel("The customer provided this name and signature.").check()',
+    'acceptance.getByRole("button", { name: "Mark accepted", exact: true }).click()',
+    '"Create contract"', '"staff acceptance persists"', 'await createContract.click()',
+  ];
+  let offset = 0;
+  for (const step of steps) {
+    const index = downstream.indexOf(step, offset);
+    assert.ok(index >= offset, `Missing or out of order: ${step}`);
+    offset = index + step.length;
+  }
+  assert.doesNotMatch(downstream, /waitForURL.*createdProposalIdFromUrl/);
 });
 
 test("S053 evidence is opt-in and defaults do not change the canonical beta flow", () => {
