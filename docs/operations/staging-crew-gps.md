@@ -10,7 +10,7 @@ related_docs:
 
 # Crew GPS staging acceptance
 
-The reviewed [crew GPS candidate](https://github.com/404TradeOS-LLC/TradeOS/pull/1294) is `8107a971076fb9b2e031278f1692ace2ab934a8f`. Its migration is `20261204183000_add_team_time_live_locations` with SHA-256 `3512e4bef64f9a007f9717342ff47d6832ae31a558a13151398863cadd9b0bde`. The candidate's Edge entrypoint has SHA-256 `cfd1b5b5a8058a9b705b220397f7f2080c2bb616bb907e147734b4e3f4c9b82a`. On December 4, the staging ledger listed 94 successful tracked migrations, with this GPS migration the sole missing entry by name. The location table was absent. Team & Time Edge reported version 7 with JWT verification enabled.
+The reviewed [crew GPS candidate](https://github.com/404TradeOS-LLC/TradeOS/pull/1294) is `33bb029289676ccbbe70bb797598bf3546a9faa3`. Its migration is `20261204183000_add_team_time_live_locations` with SHA-256 `3512e4bef64f9a007f9717342ff47d6832ae31a558a13151398863cadd9b0bde`. The candidate's Edge entrypoint has SHA-256 `cfd1b5b5a8058a9b705b220397f7f2080c2bb616bb907e147734b4e3f4c9b82a`. On December 4, the staging ledger listed 94 successful tracked migrations, with this GPS migration the sole missing entry by name. The location table was absent. Team & Time Edge reported version 7 with JWT verification enabled.
 
 ## Protected migration
 

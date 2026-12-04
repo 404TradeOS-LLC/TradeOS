@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { candidateSha, migrationHash, migrationName, validateEvidence, validateRequest } from "../staging-crew-gps-migration.mjs";
+import { candidateSha, evidenceSql, migrationHash, migrationName, sanitizeStderr, validateEvidence, validateRequest } from "../staging-crew-gps-migration.mjs";
 
 const inventory = { baseline: "baseline-checksum", [migrationName]: migrationHash };
 const baseline = { name: "baseline", checksum: inventory.baseline, finished: true, rolledBack: false };
@@ -39,6 +39,37 @@ test("blocks unrelated, unfinished, drifted or duplicate ledger entries", () => 
   for (const ledger of [[{ ...baseline, finished: false }], [{ ...baseline, checksum: "drift" }], [baseline, baseline]]) {
     assert.throws(() => validateEvidence(inventory, { ...evidence, ledger }), /migration/);
   }
+});
+
+test("treats a rolled-back target row as not applied", () => {
+  const rolledBack = { ...gps, rolledBack: true };
+  assert.deepEqual(validateEvidence(inventory, { ...evidence, ledger: [baseline, rolledBack] }),
+    { targetApplied: false, completed: 1, missing: [migrationName] });
+  assert.throws(() => validateEvidence(inventory, { ...evidence, ledger: [baseline, rolledBack], location }), /untracked/);
+});
+
+test("fails closed when the Team & Time shift table is missing", () => {
+  assert.throws(() => validateEvidence(inventory, { ...evidence, shiftsForced: null }), /roles/);
+});
+
+test("defaults the staging app role to tradeos_app when the variable is unset", () => {
+  for (const value of [undefined, ""]) {
+    assert.match(evidenceSql(value), /rolname='tradeos_app'/);
+  }
+  assert.match(evidenceSql("custom_role"), /rolname='custom_role'/);
+  assert.throws(() => evidenceSql("bad-role!"), /Invalid staging app role/);
+});
+
+test("sanitizes command stderr without leaking credentials or workflow markers", () => {
+  const url = "postgres://user:s3cret-pw@host:5432/db";
+  const env = { STAGING_DATABASE_ADMIN_URL: url, PGPASSWORD: "s3cret-pw" };
+  const dirty = `::error:: boom\n##[group] ${url} s3cret-pw ${"x".repeat(600)}`;
+  const clean = sanitizeStderr(dirty, env);
+  assert.doesNotMatch(clean, /s3cret-pw|postgres:\/\/user/);
+  assert.doesNotMatch(clean, /::error|##\[/);
+  assert.doesNotMatch(clean, /\n|\r/);
+  assert.match(clean, /\[redacted\]/);
+  assert.ok(clean.length <= 500);
 });
 
 test("blocks partial schema, wrong role posture, role exposure, or missing shift triggers", () => {

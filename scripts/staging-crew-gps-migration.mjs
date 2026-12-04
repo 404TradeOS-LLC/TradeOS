@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { hash, projectRef, stagingConnection } from "./staging-job-handoff-migration.mjs";
 
-export const candidateSha = "8107a971076fb9b2e031278f1692ace2ab934a8f";
+export const candidateSha = "33bb029289676ccbbe70bb797598bf3546a9faa3";
 export const migrationName = "20261204183000_add_team_time_live_locations";
 export const migrationHash = "3512e4bef64f9a007f9717342ff47d6832ae31a558a13151398863cadd9b0bde";
 const migrationRoot = "app/prisma/migrations";
@@ -47,8 +47,13 @@ export function validateEvidence(inventory, evidence, requireApplied = false) {
   return { targetApplied, completed: applied.size, missing };
 }
 
-function evidenceSql(appRole) {
-  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(appRole ?? "")) throw Error("Invalid staging app role");
+export function evidenceSql(appRole) {
+  // The staging workflow passes the role variable through as optional; an
+  // unset variable renders as an empty string. Default to the role the
+  // staging deployment provisions (provision-app-role.sh) so preflight and
+  // apply work on that otherwise supported configuration.
+  const role = appRole || "tradeos_app";
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(role)) throw Error("Invalid staging app role");
   return `BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SELECT json_build_object(
   'ledger', (SELECT coalesce(json_agg(json_build_object('name', migration_name, 'checksum', checksum,
@@ -56,12 +61,12 @@ SELECT json_build_object(
     FROM public._prisma_migrations),
   'shiftsForced', (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class
     WHERE oid=to_regclass('public.team_time_shifts')),
-  'appRolePresent', EXISTS (SELECT FROM pg_roles WHERE rolname='${appRole}'),
+  'appRolePresent', EXISTS (SELECT FROM pg_roles WHERE rolname='${role}'),
   'serviceBypassesRls', EXISTS (SELECT FROM pg_roles WHERE rolname='service_role' AND rolbypassrls),
   'location', (SELECT json_build_object(
     'rls', c.relrowsecurity, 'forced', c.relforcerowsecurity,
     'exposed', EXISTS (SELECT FROM aclexplode(coalesce(c.relacl, acldefault('r',c.relowner))) WHERE grantee=0)
-      OR EXISTS (SELECT FROM pg_roles AS r WHERE r.rolname IN ('anon','authenticated','tradeos_app','${appRole}')
+      OR EXISTS (SELECT FROM pg_roles AS r WHERE r.rolname IN ('anon','authenticated','tradeos_app','${role}')
         AND has_table_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
     'serviceAccess', (SELECT bool_and(has_table_privilege('service_role', c.oid, privilege))
       FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS t(privilege)),
@@ -74,10 +79,39 @@ SELECT json_build_object(
 COMMIT;`;
 }
 
+const SANITIZED_STDERR_LIMIT = 500;
+
+// Bound and sanitize command stderr before it reaches a thrown error, so a
+// failed migration command reports its cause without leaking credentials or
+// emitting GitHub Actions workflow commands.
+export function sanitizeStderr(text, env = {}) {
+  const secrets = new Set();
+  for (const key of ["STAGING_DATABASE_ADMIN_URL", "DATABASE_URL"]) {
+    for (const source of [process.env, env]) {
+      const value = source?.[key];
+      if (!value) continue;
+      secrets.add(value);
+      try {
+        const password = new URL(value).password;
+        if (password) secrets.add(decodeURIComponent(password));
+      } catch { /* Not a URL; the raw value is still redacted below. */ }
+    }
+  }
+  if (env.PGPASSWORD) secrets.add(env.PGPASSWORD);
+  let clean = String(text ?? "");
+  for (const secret of secrets) {
+    if (secret) clean = clean.split(secret).join("[redacted]");
+  }
+  clean = clean.replace(/^::/gm, "..").replace(/##\[/g, "# #[");
+  clean = clean.replace(/[\r\n]+/g, " ").trim();
+  return clean.slice(0, SANITIZED_STDERR_LIMIT);
+}
+
 function run(program, args, options) {
   const result = spawnSync(program, args, { encoding: "utf8", timeout: 120_000, maxBuffer: 4 * 1024 * 1024, ...options });
   if (result.error || result.status !== 0) {
-    throw Error(`GPS migration command failed: ${path.basename(program)}`);
+    const detail = sanitizeStderr(result.stderr, options?.env);
+    throw Error(`GPS migration command failed: ${path.basename(program)}${detail ? `: ${detail}` : ""}`);
   }
   return result.stdout;
 }
