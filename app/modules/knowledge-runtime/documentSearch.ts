@@ -285,7 +285,11 @@ export function snippetForPassage(bodyText: string, terms: string[], maxLength: 
  */
 export function scoreDocumentPassage(row: DocumentPassageRow, terms: string[]): number {
   if (terms.length === 0) return 0;
-  const haystack = `${row.title} ${row.bodyText} ${row.sourceLocator} ${row.canonicalUrl}`.toLowerCase();
+  // The haystack is the passage text plus its product keys and trade
+  // tags (§6: product keys and cross-trade language are retrieval
+  // signals, not just boosts — a query naming a product key or a
+  // trade term must find that product's / trade's passages).
+  const haystack = `${row.title} ${row.bodyText} ${row.sourceLocator} ${row.canonicalUrl} ${row.productKeys.join(" ")} ${row.tradeTags.join(" ")}`.toLowerCase();
   const tokens = new Set(haystack.split(/[^a-z0-9]+/).filter((token) => token.length > 0));
   let score = 0;
   for (const term of terms) {
