@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPayrollCsvFilename, calculateShiftHours, getPayPeriodHours, isPayrollDownloadEnabled, normalizeCorrectionInput, resolvePayPeriodOnOrgChange, selectApprovedHours, serializeApprovedHoursCsv, type Shift } from "./team-time-model.ts";
+import { buildPayrollCsvFilename, calculateShiftHours, getPayPeriodHours, isPayrollDownloadEnabled, normalizeCorrectionInput, resolvePayPeriodOnOrgChange, selectApprovedHours, serializeApprovedHoursCsv, serializeQuickBooksTimeWorksheet, type Shift } from "./team-time-model.ts";
 
 const shift: Shift = {
   id: "shift-1", org_id: "org-1", worker_user_id: "worker-1", worker_type: "employee", job_id: "job-1",
@@ -104,4 +104,21 @@ test("pay period flags open and pending shifts that overlap the selected dates",
   ], { from: "2026-09-24", through: "2026-09-24", timeZone: "UTC" }, Date.parse("2026-09-25T05:00:00Z"));
   assert.deepEqual(result?.needsApproval.map(({ shift }) => shift.id), ["pending", "open"]);
   assert.deepEqual(result?.included.map(({ shift }) => shift.id), ["shift-1"]);
+});
+
+
+test("QuickBooks worksheet separates payroll employees and flags overnight shifts for allocation", () => {
+  const period = { from: "2026-09-24", through: "2026-09-25", timeZone: "America/Indiana/Indianapolis" };
+  const row = { worker: "=Employee", type: "employee", job: "Deck, repair", shift };
+  const hours = getPayPeriodHours([
+    row,
+    { ...row, worker: "Subcontractor", shift: { ...shift, worker_type: "subcontractor" } },
+    { ...row, worker: "Overnight", shift: { ...shift, started_at: "2026-09-25T03:00:00Z", ended_at: "2026-09-25T05:00:00Z", break_minutes: 20 } },
+  ], period);
+  assert.ok(hours);
+  const csv = serializeQuickBooksTimeWorksheet(hours, period);
+  assert.match(csv, /"​=Employee","Deck, repair","09\/24\/2026","09\/24\/2026","7\.50"/);
+  assert.match(csv, /"Overnight","Deck, repair","09\/24\/2026","09\/25\/2026","","Allocate hours across dates","1\.67"/);
+  assert.doesNotMatch(csv, /Subcontractor/);
+  assert.equal(serializeQuickBooksTimeWorksheet({ ...hours, needsApproval: [row] }, period), "");
 });
