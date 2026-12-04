@@ -94,6 +94,10 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Athena deployment configuration
+
+The Athena kernel reads deployment flags and the daily spend-cap limit through common configuration parsers. Its internal configuration snapshot distinguishes blocked deployment flags, a disabled provider, missing Google configuration, the zero-dollar kill switch, and effective real or fake draft mode.
+
 ## Athena Settings availability (ASC-001)
 
 Settings shows the nine disconnected Athena controls as unavailable, and

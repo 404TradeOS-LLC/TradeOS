@@ -46,16 +46,11 @@ import { runInDatabaseTransaction } from "../../db/requestSession";
 // - The cap is per org because the spend ledger is org-scoped; with one
 //   real org per environment the per-org cap is the effective global cap.
 
-export const ATHENA_DAILY_SPEND_CAP_ENV_VAR = "ATHENA_DAILY_SPEND_CAP_USD";
-export const ATHENA_DEFAULT_DAILY_SPEND_CAP_USD = 1;
-
-export function parseDailySpendCapUsd(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = env[ATHENA_DAILY_SPEND_CAP_ENV_VAR];
-  if (raw === undefined || raw.trim() === "") return ATHENA_DEFAULT_DAILY_SPEND_CAP_USD;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed < 0) return ATHENA_DEFAULT_DAILY_SPEND_CAP_USD;
-  return parsed;
-}
+export {
+  ATHENA_DAILY_SPEND_CAP_ENV_VAR,
+  ATHENA_DEFAULT_DAILY_SPEND_CAP_USD,
+  parseDailySpendCapUsd,
+} from "./configuration";
 
 /** UTC calendar-day window containing `now` ([start, end)). */
 export function getUtcDayWindow(now: Date = new Date()): { start: Date; end: Date } {
