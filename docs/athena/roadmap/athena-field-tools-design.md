@@ -141,20 +141,26 @@ logExpenseInputSchema = z.object({
   description: z.string().max(2_000).default(""),
   paymentResponsibility: z.enum(["contractor", "customer", "owner-supplied"]).default("contractor"),
   incurredOn: z.string().date(),    // calendar date of the spend, not the logging time
-  receiptStoragePath: z.string().max(500).optional(), // must be job-expenses/<orgId>/<jobId>/<expenseId>/receipt-<uuid>.(png|jpg|pdf) in the `project-files` bucket; verified to exist when present (JobExpensesService.attachReceipt)
-  receiptFileName: z.string().max(200).optional(),
-  receiptContentType: z.enum(["image/jpeg", "image/png", "application/pdf"]).optional(),
-  receiptSizeBytes: z.number().int().positive().max(4_194_304).optional(), // 4 MiB — must match JobExpensesService.MAX_RECEIPT_BYTES; oversized receipts refuse by schema validation first
+  // No receipt fields in v1. A receipt path must contain the expense ID
+  // (job-expenses/<orgId>/<jobId>/<expenseId>/receipt-<uuid>.(png|jpg|pdf)),
+  // and the ID is generated inside create — so no caller can supply a valid
+  // path in the same call that creates the expense. A receipt attaches
+  // afterwards, in a separate step, through the existing
+  // JobExpensesService.attachReceipt (which verifies the object exists in
+  // the `project-files` bucket before linking it; 4 MiB max,
+  // JobExpensesService.MAX_RECEIPT_BYTES). log-expense never links a receipt.
 });
 ```
 
 Output: the created (or already-existing, §3) expense id, `jobId`,
-`amountCents`, `category`, `receipt: "attached" | "verified-missing" |
-"none"`, `createdAt`, and `voidedAt: null`. A receipt path that is not under
-`job-expenses/<orgId>/<jobId>/<expenseId>/` in the `project-files` bucket,
-does not use the `receipt-<uuid>.(png|jpg|pdf)` filename, or does not
-resolve in the bucket refuses the call (400) — a logged expense must not
-claim a receipt that is not there (§7, `JobExpensesService.attachReceipt`).
+`amountCents`, `category`, `receipt: "none"` (a receipt attaches only
+afterwards, via `attachReceipt` — see above), `createdAt`, and the record's
+current state (`voidedAt` as stored, never pinned to `null`: a matching
+retry after a void returns the voided record, §3). The receipt-path rules
+(under `job-expenses/<orgId>/<jobId>/<expenseId>/`,
+`receipt-<uuid>.(png|jpg|pdf)` filename, object verified in the bucket)
+are enforced by `attachReceipt`, not by this call — a logged expense must
+not claim a receipt that is not there (§7, `JobExpensesService.attachReceipt`).
 
 ### 2.3 `log-time` — log field time against a job
 
@@ -196,7 +202,8 @@ logTimeInputSchema = z.object({
 Output: the created (or already-existing) shift id, `jobId`,
 `workerUserId`, `startedAt`, `endedAt`, `breakMinutes`,
 `billableMinutes` (derived: `endedAt − startedAt − breakMinutes`),
-`status: "pending"`, `createdAt`. `worker_type` is resolved server-side
+`status` as currently stored (`"pending"` at creation; a retry after human
+approval returns `"approved"` — the record's current state, §3), `createdAt`. `worker_type` is resolved server-side
 from `team_time_profiles` (employee vs subcontractor); a worker with no
 profile refuses (the profile is the employment record — Athena must not
 invent one).
@@ -253,7 +260,7 @@ a second read.
 ## 3. Idempotency and duplicate handling
 
 **Decision: duplicate submission of the same logical log is a
-deterministic no-op that returns the original record — never a duplicate
+deterministic no-op that returns the current record — never a duplicate
 row, never a silent second charge of hours, money, or materials.** The
 client (Athena's action engine, on retry, or the contractor re-sending the
 same message) supplies a UUID `idempotencyKey` with every logging call;
@@ -264,19 +271,30 @@ idempotency_key)`).
 
 | Tool | Idempotency mechanism | Duplicate outcome |
 | --- | --- | --- |
-| `log-expense` | Reuse the existing one: unique `(orgId, jobId, idempotencyKey)` on `job_expenses`; service returns the existing row. No new migration. | Returns the original expense with `duplicate: true` in the result; no second row, no second event. |
-| `log-time` | New: nullable `idempotency_key` uuid column on `team_time_shifts` + unique partial index on `(org_id, worker_user_id, idempotency_key)` where the key is not null. Scoped to the worker, not just the job — the same worker re-logging the same entry is the duplicate; a different worker logging the same hours is a different entry. | Returns the original shift with `duplicate: true`; no second shift, no second event. |
-| `log-materials-used` | New table carries `idempotency_key` uuid + unique index on `(org_id, job_id, idempotency_key)`, same shape as `job_expenses`. | Returns the original record with `duplicate: true`; cumulative-used quantities do not move. |
+| `log-expense` | Reuse the existing one: unique `(orgId, jobId, idempotencyKey)` on `job_expenses`; service returns the existing row. No new migration. | Returns the current expense record with `duplicate: true` in the result; no second row, no second event. |
+| `log-time` | New: nullable `idempotency_key` uuid column on `team_time_shifts` + unique partial index on `(org_id, worker_user_id, idempotency_key)` where the key is not null. Scoped to the worker, not just the job — the same worker re-logging the same entry is the duplicate; a different worker logging the same hours is a different entry. | Returns the current shift record with `duplicate: true`; no second shift, no second event. |
+| `log-materials-used` | New table carries `idempotency_key` uuid + unique index on `(org_id, job_id, idempotency_key)`, same shape as `job_expenses`. | Returns the current record with `duplicate: true`; cumulative-used quantities do not move. |
 | `photo-intake` | Not applicable — no write. A repeated call re-derives the same drafts from the same inputs (deterministic parser, no model call in v1); the result is identical, and nothing is persisted either time. | N/A. |
 
 **Payload match decides duplicate vs conflict.** A reused key returns
-the original record with `duplicate: true` only when the submitted
-payload matches the original on the fields that define the log:
+the current record with `duplicate: true` only when the submitted
+payload matches the original submission on the fields that define the
+log. The comparison runs against the creation snapshot (the service's
+`assertSameSubmissionForRetry`: an edit, receipt link, or void after
+creation must not turn a retry of the original submission into a 409 —
+the returned record is current, the compared submission is the original).
 `log-expense` — `amountCents`, `category`, `vendor`, `description`,
-`paymentResponsibility`, `incurredOn` (receipt fields excluded — a receipt
-is attached separately via `attachReceipt`); `log-time` —
-`workerUserId`, `startedAt`, `endedAt`, `breakMinutes` (`note` excluded —
-annotation only, it does not change the logged hours); `log-materials-used`
+`paymentResponsibility`, `incurredOn`, and the actor (from auth context —
+the service fingerprint includes `actorUserId`, so a matching retry by a
+different authorized actor refuses 409, "Idempotency key already belongs
+to a different expense", instead of returning the original record). No
+receipt fields in the input (§2.2 — a receipt attaches separately via
+`attachReceipt`); `log-time` — `jobId`, `workerUserId`, `startedAt`,
+`endedAt`, `breakMinutes` (`note` excluded — annotation only, it does not
+change the logged hours; a reused key with a different `jobId` refuses 409
+— the key is scoped to the worker, not the job, so without the comparison
+the same key on jobs A and B would return A's shift for B);
+`log-materials-used`
 — `estimateLineItemId`, `costItemId`, `description`, `quantity`,
 `unitOfMeasure`, `unitCostCents`, `usedOn`. When any defining field
 differs, the call refuses with 409 (changed payload under a reused key) —
@@ -287,7 +305,7 @@ client timestamps) are ignored for the comparison.
 **Retry vs closed-job gate.** The closed-job gate (§4.4) applies to new
 writes only. Check order is: authorization (§4), then the idempotency
 lookup, then the job-state gate. A retry — a matching key with a matching
-payload — returns the original record even if the job has since closed,
+payload — returns the current record even if the job has since closed,
 because it writes nothing new. A new write to a closed job still refuses
 with 409 `athena_job_closed`.
 
@@ -390,7 +408,7 @@ set against the live `TERMINAL_JOB_STATUSES` constant rather than
 re-asserting it here.) The refusal names the job and its state and states
 the fix: log against the open job, or ask an owner to reopen. The gate
 does not apply to a retry: a matching idempotency key with a matching
-payload returns the original record (§3) before the gate runs — a retry
+payload returns the current record (§3) before the gate runs — a retry
 writes nothing new, so there is nothing for the gate to refuse. Photo
 intake against a closed job refuses too — a draft scope item for a
 finished job is a scope change, and scope changes on closed jobs go
@@ -438,9 +456,9 @@ verifies it before the next lane builds on it.
 
 | Logged actual | Claim in `contractor-chat` | Claim in `customer-estimate` |
 | --- | --- | --- |
-| Expense (with or without receipt) | `unverified` — "field-logged expense — confirm before quoting/billing". A receipt proves a purchase happened; it does not prove the amount is correctly categorized, attributed to the right job, or the right price to quote. Receipt presence is recorded as evidence completeness (`receipt: attached/verified-missing/none`, §2.2), never as a state upgrade. | **Inadmissible.** Actuals are costs, not prices. The send gate (§3 of the send-path design) rebuilds claims from estimate lines + catalog rows only, so a logged actual cannot leak into a proposal by construction. No change to the send gate. |
+| Expense (with or without receipt) | `unverified` — "field-logged expense — confirm before quoting/billing". A receipt proves a purchase happened; it does not prove the amount is correctly categorized, attributed to the right job, or the right price to quote. Receipt presence is recorded as evidence completeness (`receipt: attached/none`, §2.2), never as a state upgrade. | **Inadmissible.** Actuals are costs, not prices. The send gate (§3 of the send-path design) rebuilds claims from estimate lines + catalog rows only, so a logged actual cannot leak into a proposal by construction. No change to the send gate. |
 | Time shift, status `pending` | `unverified` — "field-logged time, pending review". | Inadmissible (same as above). |
-| Time shift, status `approved` (human review, `reviewed_by_id` set) | `verified` — but only for the **hours-worked fact**, not the labor cost. Human approval is the verification of "these hours were worked". The labor *cost* (hours × rate) is a `derived` claim and follows the rate claim's state: an unverified rate keeps the cost unverified however approved the hours are. | Inadmissible as a price; approved hours may be cited in an internal job summary, never in a customer amount. |
+| Time shift, status `approved` (human review, `reviewed_by_id` set) | `unverified` — the `field-logged` kind caps at `unverified`, and human approval does not upgrade it (logged ≠ verified, §1). The approval is review metadata, not a Truth Protocol verification: the label reads "field-logged time, approved by <reviewer>" (§5.3), and the renderer may show the reviewer and date — but the claim state stays `unverified`. The labor *cost* (hours × rate) is a `derived` claim and follows the rate claim's state. | Inadmissible as a price; approved hours may be cited in an internal job summary, never in a customer amount. |
 | Materials used (linked or unlinked) | `unverified` — "field-logged materials — confirm before quoting/billing". When linked to an estimate line, the claim also carries the comparison (`cumulative used vs estimated`, §2.4). | Inadmissible. A materials log never reprices an estimate line and never enters a proposal. |
 | Photo-intake draft scope item | **No claim, no evidence.** A draft is a suggestion, not an asserted fact. It becomes a claim only after a human applies it through the reviewed-draft flow (`applyReviewedDraft`) and the DES-10-F2 checklist — at which point it is an ordinary estimate line with the ordinary claim treatment (catalog-backed, contractor-stated, or drifted). The draft result carries `requiresReview: true` and the model must not repeat a draft quantity as a fact in chat. | Inadmissible — drafts never reach a customer. |
 
@@ -450,7 +468,8 @@ Wherever a logged actual is rendered — the job view, the Family F
 profitability report, or an Athena chat answer — it renders with its
 label: "field-logged — confirm before quoting/billing" (expense /
 materials), "field-logged time, pending review" (unapproved shift), or
-"approved time" (approved shift, hours fact only). The label is
+"field-logged time, approved by <reviewer>" (approved shift — review
+metadata only, state stays `unverified`). The label is
 render-time, like the send-path D2 labels: the claim carries the state
 and reason, the renderer prints the label next to the amount. An
 approved shift's derived labor cost renders with the rate claim's label,
@@ -461,8 +480,9 @@ not the hours label — the two must never be conflated in one line.
 No new `ClaimState`. No change to `deriveClaimState`'s existing rules for
 catalog prices, D1 staleness windows (90 days materials / 12 months
 labor), or the D2 destination rules. The `field-logged` kind caps at
-`unverified` in every destination except the approved-hours exception in
-§5.2, which is a human attestation, not a model assertion. The verifier's
+`unverified` in every destination, with no exception: human approval of
+a shift is review metadata (§5.2), not a state upgrade — the cap is what
+"logged ≠ verified" means. The verifier's
 existing destination rules apply unchanged: an `unverified` field-logged
 amount in `contractor-chat` renders labelled; in `customer-estimate` it
 is refused — and since actuals never enter the send-gate rebuild, the
@@ -589,7 +609,13 @@ record of what happened; deleting the line must not erase history).
 **Cumulative-used computation.** `cumulativeUsedQuantity` for a linked
 line is `SUM(quantity)` over non-voided `job_materials_used` rows for
 that line in the org, computed at read time by the tool (no denormalized
-counter — a counter would drift under void/correct). Jobs within the same
+counter — a counter would drift under void/correct). The sum MUST be
+computed server-side under org scope — a service-layer aggregation over
+all of the project's jobs for the line — never from the rows visible in
+the caller's assignment-scoped RLS session: a technician assigned to job
+B but not job A would otherwise see six units instead of twelve and miss
+the over-estimate warning. Only the total is returned; per-job rows the
+caller is not assigned to are never exposed. Jobs within the same
 project share one estimate line's cumulative usage total: the sum runs
 over rows for that line across every job in the project (the line belongs
 to the project's estimate; the project is the association between jobs
@@ -631,11 +657,11 @@ silently drop a field, never auto-correct the contractor's numbers.**
 | --- | --- | --- |
 | Technician not assigned to the job | 403, nothing written | "Ask an owner/dispatcher to assign you to this job, or log against a job you are assigned to." |
 | Job closed (`completed`/`cancelled`, or archived) | 409 `athena_job_closed`, nothing written | "Log against the open job, or ask an owner to reopen this job." Applies to all four tools, including photo intake (§4.4). |
-| Duplicate idempotency key | **Not a violation** — returns the original record with `duplicate: true` when the payload matches (§3); a changed payload under a reused key refuses with 409 (§3). | — |
+| Duplicate idempotency key | **Not a violation** — returns the current record with `duplicate: true` when the payload matches (§3); a changed payload under a reused key refuses with 409 (§3). | — |
 | Time entry overlapping an existing shift for the same worker | 409 `athena_time_overlap`, nothing written; names the overlapping shift's date span. An overlap is either a double-log or a real scheduling conflict — the tool cannot tell which, so it refuses and lets a human sort it. | "Correct the existing shift or log non-overlapping hours." |
 | Time entry with `endedAt <= startedAt`, span > 24 h, or `breakMinutes` exceeding the span | 400, nothing written. | "Enter an end time after the start time, within one day." |
 | Worker has no `team_time_profiles` row | 400, nothing written. Athena must not invent an employment record. | "Ask an owner/admin to set up the worker's time profile first." |
-| Expense receipt path missing in the bucket | 400, nothing written (§2.2). | "Re-upload the receipt and log again with the new path." |
+| Expense receipt object missing in the bucket (`attachReceipt` step) | 400, nothing written (§2.2). | "Re-upload the receipt and attach again with the new path." |
 | Materials quantity unit ≠ linked line's unit | 400, nothing written (§7.1). | "Log in the line's unit, or log unlinked with a note." |
 | Materials linked line belongs to another org's estimate, or to an estimate of a different project than the job, or the line does not exist | 400 (line treated as not found), nothing written. The log may still proceed unlinked at the caller's choice — the tool does not invent the link. | "Log without a line link, or link the correct line." |
 | Materials cumulative used exceeds the estimate line | **Accepted, flagged** with warning `athena_materials_exceed_estimate` + the comparison numbers (§2.4). Field reality is that materials get used; refusing a truthful log would falsify the record. The flag is visible in the result, the job view, and the Family F profitability report. | No fix required to log; the follow-up (change order, re-estimate) belongs to Family D, not this tool. |
@@ -704,7 +730,7 @@ exact expected outcome — a log that "mostly works" is not a pass.
 | `log-expense` by a technician not assigned to the job | 403; nothing written. |
 | `log-expense` by a technician against another org's job | 404 (not found); nothing written; no cross-org leak. |
 | `log-time` happy path (assigned technician, own hours) | One `team_time_shifts` row, status `pending`; one `team_time_events` row; `billableMinutes` = span − breaks. |
-| `log-time` same idempotency key twice | Second call returns the original shift with `duplicate: true`; still one shift. |
+| `log-time` same idempotency key twice | Second call returns the current shift with `duplicate: true`; still one shift. |
 | `log-time` overlapping an existing shift (same worker) | 409 `athena_time_overlap`; nothing written; refusal names the overlapping span. |
 | `log-time` technician logging hours for another worker | 403; nothing written. |
 | `log-time` dispatcher logging hours for a worker on the job | Accepted; `workerUserId` ≠ actor; shift attributed to the worker, `loggedBy` to the dispatcher. |
@@ -712,7 +738,7 @@ exact expected outcome — a log that "mostly works" is not a pass.
 | `log-time` against a closed job | 409; nothing written. |
 | `log-time` `endedAt <= startedAt` / span > 24 h | 400; nothing written. |
 | `log-materials-used` happy path, linked line, within estimate | One row; `estimateComparison.exceedsEstimate: false`; cumulative quantity moves by exactly the logged amount. |
-| `log-materials-used` same idempotency key twice | Second call returns the original record with `duplicate: true`; cumulative quantity does not move. |
+| `log-materials-used` same idempotency key twice | Second call returns the current record with `duplicate: true`; cumulative quantity does not move. |
 | `log-materials-used` cumulative used exceeds the estimate line | Accepted with warning `athena_materials_exceed_estimate` + comparison numbers; estimate line untouched; no change order created. |
 | `log-materials-used` unit ≠ linked line's unit | 400; nothing written. |
 | `log-materials-used` linked line in another org | 400 (line not found); nothing written unless re-sent unlinked. |
@@ -764,9 +790,10 @@ exact expected outcome — a log that "mostly works" is not a pass.
    descriptions and the photo references, persists nothing, and a draft
    applied by a human through the reviewed-draft flow becomes an ordinary
    estimate line with ordinary claim treatment.
-8. An owner approves the staging `pending` shift; the hours fact renders
-   "approved time" while the derived labor cost keeps the rate claim's
-   label — the two are never conflated in one line.
+8. An owner approves the staging `pending` shift; the shift renders
+   "field-logged time, approved by <reviewer>" with state `unverified`
+   while the derived labor cost keeps the rate claim's label — the two
+   are never conflated in one line.
 
 ## 11. Sequencing
 
@@ -815,8 +842,8 @@ exact expected outcome — a log that "mostly works" is not a pass.
 | Similar-expense flag vs refusal (§3) | **Decided in this design: flag, don't refuse.** A second purchase of the same amount from the same vendor is legitimate. The flag gives the reviewer the signal without blocking truthful logging. |
 | New `job_materials_used` table vs reusing `job_expenses` (§2.4) | **Decided in this design: new table.** An expense row cannot carry quantity, unit, or an estimate-line link. The cost actual and the quantity actual are complementary records. |
 | `field-logged` evidence kind (§5.1) | **Decided in this design: additive kind, coordinator-sequenced.** Reusing `org-record` would let a field log borrow a catalog row's credibility. The extension is one kind + validator entry; implementation states its sequencing with the coordinator. |
-| Receipt proves purchase, not correctness (§5.2) | **Decided in this design: receipt presence never upgrades a claim state.** Only human approval (time shifts) upgrades a fact, and only the hours fact. If the founder wants a receipt to upgrade an expense claim, that is a stricter evidentiary rule to decide — this design does not invent it. |
-| Approved-hours `verified` exception (§5.2) | **Decided in this design: approved hours are `verified` as hours worked; derived labor cost follows the rate claim.** The exception is narrow (hours fact only) and rests on a named human's approval. If the founder wants approved time to stay `unverified` everywhere, the exception drops with no other change. |
+| Receipt proves purchase, not correctness (§5.2) | **Decided in this design: receipt presence never upgrades a claim state, and neither does human approval of a shift** — approval is review metadata (§5.2), not a state upgrade. If the founder wants a receipt or an approval to upgrade a claim, that is a stricter evidentiary rule to decide — this design does not invent it. |
+| Approved-hours `verified` exception (§5.2) | **Decided in this design: no exception — the `field-logged` cap holds, approved hours stay `unverified`.** An earlier draft of this design made approved hours `verified`; that contradicted the "logged ≠ verified" cap (§1) and was removed after review. Approval is review metadata (reviewer + date in the label, §5.3), never a claim-state upgrade. |
 | Photo storage bucket (§6.3) | v1 reuses the `project-files` bucket under the job namespace, same as receipts. If the founder or platform wants a separate photos bucket (lifecycle, retention, access), that is an implementation detail to decide then — the tool takes storage paths either way. |
 | Time-shift idempotency column (§3, §7) | Additive migration, no behavior change to existing shifts (null keys stay null). The unique index is partial (only where the key is not null) so existing rows are unaffected. |
 | No backend service owns `team_time_*` today (§2.3) | **Risk, not a decision:** the implementation lane creates `app/modules/team-time/service.ts` from scratch. Its contract is fixed here, but the lane must verify the RLS policies and the `approve`/`correct` transitions against the live tables — this design read the migrations and tests, not a running service. |
