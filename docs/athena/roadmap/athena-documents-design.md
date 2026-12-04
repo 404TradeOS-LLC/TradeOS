@@ -164,8 +164,11 @@ approves, never bills, and never touches an invoice.**
 
 ### 4.1 What "priced" means, line by line
 
-Each line is priced by exactly one of two routes — the same two routes
-`ChangeOrdersService.addLineItem` already implements, reused unchanged:
+Each line is priced by exactly one of two routes — the same two pricing routes
+`ChangeOrdersService.addLineItem` already implements. The routes are reused;
+the create path is not the bare `addLineItem` re-price (see §4.2 — the tool's
+create pins the preview's pricing snapshot, because `addLineItem` re-prices
+fresh with no stated-amount check):
 
 | Line route | Price source | Evidence / claim treatment |
 | --- | --- | --- |
@@ -207,13 +210,32 @@ preview = {
   the create proceeds and returns the preview with the created draft.
   The preview is still returned, so the contractor always sees what
   was priced before anything bills.
-- A preview is computed from the same functions as the create
-  (`getUnitCost`, `round2`, `changeOrderPreviewCharge` for the stack —
-  §4.3), so the preview can never drift from the saved draft. The
-  tool does not re-price between preview and create: both run inside
-  the create call's flow, and a catalog price that moved in between
-  is caught by re-reading the catalog row at line-add time (the
-  service reads the item fresh per `addLineItem`).
+- The preview captures a **pricing snapshot**: for each catalog-backed line,
+  the `costItemId`, quantity, and the `unitCost` the preview priced (from
+  `getUnitCost` at preview time). The snapshot travels with the create call,
+  and the create prices from the snapshot — it never re-prices a catalog line
+  from the live row. At create time, inside the same service transaction as
+  the create + line inserts, each catalog-backed line's current row is
+  re-read and compared to the snapshot. Any mismatch (unit cost moved, row
+  deleted) refuses the whole create with 409 `change_order_price_moved`,
+  naming the line, the preview price, and the current price — and the
+  transaction rolls back, so no draft row and no line rows persist. The
+  variance-$0 gate is then re-checked on the as-created total inside the
+  same transaction before commit, so a price move can neither slip past the
+  gate nor leave a half-created draft. This replaces the earlier draft of
+  this paragraph, which claimed a fresh re-read at line-add time "catches" a
+  moved price: it does the opposite. `ChangeOrdersService.addLineItem` reads
+  the catalog row fresh and persists the current unit cost with no check
+  against `statedAmount` (`app/modules/change-orders/service.ts`), so a $700
+  preview could pass the gate and persist a $715 draft. The implementation
+  lane must therefore NOT route tool-created lines through the bare
+  `addLineItem` path; it adds a snapshot-checked create path in
+  `ChangeOrdersService` (new method or an explicit snapshot parameter on the
+  create flow) that performs the re-read-and-compare inside the transaction.
+  Explicitly rejected: pricing at the current row and returning an updated
+  preview — that persists a draft against a different total than the
+  contractor agreed to, which is exactly the failure the variance gate
+  exists to prevent.
 
 ### 4.3 Pricing against the #1222 billing ledger
 
@@ -265,11 +287,22 @@ invoice and re-runs the preview: CO-2 remaining returns to $150
 //   (app/domain/contracts.ts); technician excluded (holds only
 //   notes.write among mutating permissions). risk: "low" (§9 — the
 //   boundary that keeps it low, and the founder-review trigger if it
-//   is reclassified). confirmationPolicy: "contextual" — the
-//   confirmation surfaces the §4.2 preview (lines + total + approved-CO
-//   stack) for the contractor to accept before the write; it engages
-//   whenever the priced total is non-zero, which is every priced
-//   create in practice. idempotency: "optional" (§8). compensationPolicy:
+//   is reclassified). confirmationPolicy: "never" in v1 — no engine
+//   mechanism evaluates this field: `evaluateAthenaToolPolicy`
+//   (`app/modules/athena-tool-registry/policy.ts`) decides from
+//   permissions + risk only (low → allow, medium/high → approval_required);
+//   it never inspects `confirmationPolicy` and never evaluates a priced
+//   total. The §4.2 preview is therefore NOT a pre-write acceptance step:
+//   it is computed inside the create call and returned with the created
+//   draft, so the contractor sees what was priced — the pre-write
+//   protections are the server-side variance-$0 gate (§4.2) and the
+//   draft-only status, not a human accept. A real pre-write confirmation
+//   requires the §12 founder decision (reclassify to `medium` +
+//   `confirmationPolicy: "always"`) AND an engine path that presents the
+//   preview and waits for acceptance — neither exists in v1, and this
+//   design must not claim otherwise (see §9, which already states no
+//   human confirmation step exists while every tool stays low-risk).
+//   idempotency: "optional" (§8). compensationPolicy:
 //   "service_transaction" — create + line items run in the service's
 //   existing transaction; a post-create failure deletes the still-draft
 //   row (ChangeOrdersService.delete, draft-only). timeoutMs: 10_000.
@@ -300,7 +333,7 @@ CreateChangeOrderData = {
   amount: number;               // derived total, round2
   scheduleImpactDays: number | null;
   lines: Array<{ id, costItemId: string | null, description, quantity, unitOfMeasure, unitCost, lineCost, sortOrder }>;
-  preview: {                    // the §4.2 preview as computed at create time
+  preview: {                    // the §4.2 snapshot preview, verified equal to the created draft inside the transaction
     total: number;
     statedAmount: number | null;
     variance: number | null;
@@ -321,6 +354,7 @@ CreateChangeOrderData = {
 | `costItemId` in another org / not found | 404, nothing written, never the other org's price |
 | Negative amount anywhere | 400, nothing written |
 | `statedAmount` present and variance ≠ $0 | 409 `change_order_variance_nonzero`, names expected vs priced totals and per-line amounts, nothing written |
+| Catalog price moved between preview and create (snapshot mismatch) | 409 `change_order_price_moved`, names the line, the preview price, and the current price; nothing written — the create transaction rolls back the draft row and all line rows |
 | Catalog price lookup fails (service error) | Deterministic 5xx error, nothing written, no fallback price invented |
 | Create succeeds but a post-create step fails | Transaction rolls back; if a draft row somehow persists, the compensating delete removes it (still draft, never approved, never billed) |
 
@@ -498,13 +532,15 @@ CodeLookupData = {
   send time. There is no Athena path from a draft change order to a
   customer document.
 - **Catalog drift.** A catalog-backed CO line is priced from the
-  catalog row's current price at line-add time (the service reads it
-  fresh). If the catalog price moved between the preview and the
-  create, the create prices at the current row — and the returned
-  preview is the as-created preview, not a stale one. The tool does
-  not silently convert a drifted price into a contractor-stated
-  price: the `priceSource` on each returned line says which route
-  priced it.
+  preview's pricing snapshot (§4.2), never re-priced from the live
+  row at create time. If the catalog price moved between the preview
+  and the create, the create refuses with 409
+  `change_order_price_moved` and writes nothing — the transaction
+  rolls back the draft. The tool never silently re-prices a drifted
+  line at the current row, and never silently converts a drifted
+  price into a contractor-stated price: the `priceSource` on each
+  returned line says which route priced it, and on a refusal there
+  is no created draft to return a preview for.
 
 ## 7. Unifying with existing tools and gates
 
@@ -543,7 +579,7 @@ changes in this design. No migration in v1.**
 | `app/modules/athena-tools/documents/scopeToTaskList.tool.ts` (new) | `defineTool` wrapper over the scope-clause parser + project read. Returns the draft list (§3). No write dependency. |
 | `app/modules/athena-tools/documents/changeOrderCreate.tool.ts` (new) | `defineTool` wrapper over `ChangeOrdersService` + preview computation. Variance-$0 gate, approved-CO stack from the ledger rule, draft-only create (§4). |
 | `app/modules/knowledge-runtime/documentSearch.ts` (#1280, not on main) | The code-lookup service. Read-only. This design consumes its contract (§5.1); it does not modify it. |
-| `app/modules/change-orders/service.ts` (existing, on main) | The CO writer. Reused unchanged — advisory lock, line-item pricing, `recalculate`, draft-only delete. |
+| `app/modules/change-orders/service.ts` (existing, on main) | The CO writer. Reused, plus one additive snapshot-checked create path (§4.2): the tool's create pins the preview snapshot and re-reads-and-compares inside the create transaction. The bare `addLineItem` re-price path is not used for tool-created lines — it reads the catalog row fresh with no stated-amount check and would defeat the variance gate. Advisory lock, `recalculate`, draft-only delete unchanged. |
 | `app/domain/changeOrderBilling.ts` (existing, on main) | The single shared preview-charge rule for the approved-CO stack. Reused unchanged. |
 | `app/modules/athena-tools/registry.ts` (coordinator-owned) | Registration point for all three tools. Touched only by the implementation PR, with coordinator sequencing (§7). |
 | `app/modules/athena-tool-registry/types.ts` (shared) | The closed `athenaToolCategories` union (`system \| estimator \| dispatcher \| office \| field \| costbook \| fixture`) has **no `documents` category today**. v1 adds `"documents"` to that union in the implementation PR, with coordinator sign-off — it is a one-line additive change to a shared type, sequenced so no sibling lane edits the same file concurrently. Fallback if the coordinator declines: register the three tools under `costbook` (code lookup) / `office` (task list, change order) — recorded here so the implementation lane does not stall on the question, but the `documents` category is the decided direction. |
@@ -555,7 +591,7 @@ changes in this design. No migration in v1.**
 | --- | --- | --- | --- | --- | --- | --- |
 | code.lookup | `costbook.read` | low | never | not_supported | none | 5,000 ms |
 | scope.to-task-list | `crm.read` | low | never | not_supported | none | 5,000 ms |
-| change-order.create | `billing.write` | low (§9) | contextual | optional (§8) | service_transaction | 10,000 ms |
+| change-order.create | `billing.write` | low (§9) | never (v1; pre-write accept is the §12 founder decision) | optional (§8) | service_transaction | 10,000 ms |
 
 **Idempotency (§8 detail).** The change-order creator accepts an
 optional `idempotencyKey`. The engine's idempotency store today is
@@ -624,7 +660,9 @@ draft is created, this tool reclassifies to `medium` with
 founder review **before** the tool is registered. The reclassification
 is an open founder decision (§12); the implementation lane must not
 reclassify on its own, and must not register a medium-risk tool
-without that review.
+without that review. §4.4 registers `confirmationPolicy: "never"` in
+v1 for exactly this reason: the field is not evaluated by the engine,
+so it cannot promise a pre-write accept.
 
 ## 10. Verification and acceptance
 
@@ -655,6 +693,7 @@ database); the live path is covered by #1280's service/API tests.
 | Change order: create on an estimate with approved COs (§4.3 fixture) | Preview names CO-1 (remaining $0) and CO-2 (remaining $75); `revisedEstimateTotalIfApproved` = estimate total + 200 + 150 + 100; no existing CO row changes. |
 | Change order: same fixture after voiding the CO-2 invoice | Preview shows CO-2 remaining $150 (void releases by exclusion). |
 | Change order: `statedAmount` $700, priced lines sum $685 | Refused 409 `change_order_variance_nonzero`, names expected vs priced totals; nothing written; retry after correction succeeds. |
+| Change order: catalog price moves between preview and create | Refused 409 `change_order_price_moved`, names the line, the preview price, and the current price; zero `change_orders` rows created. |
 | Change order: `costItemId` in another org | 404; nothing written; never the other org's price. |
 | Change order: `estimateId` from another project | 404; nothing written. |
 | Change order: negative `unitCost` | 400; nothing written. |
@@ -664,7 +703,9 @@ database); the live path is covered by #1280's service/API tests.
 **Unit / integration tests:**
 
 - Preview/create consistency: the preview total always equals the
-  created draft's `recalculate`d total (same functions, no drift).
+  created draft's `recalculate`d total (same functions, no drift);
+  a snapshot mismatch refuses before any write (transaction rollback,
+  zero rows).
 - Ledger agreement: the preview's approved-CO stack matches
   `changeOrderPreviewCharge` applied to the same inputs, and matches
   what the New invoice form would show for the same estimate.
@@ -704,6 +745,10 @@ database); the live path is covered by #1280's service/API tests.
    can), and the approval path stays disengaged exactly because all
    three tools are low-risk — the §12 founder decision is still open
    and must not be presented as settled.
+9. A staging price-move refusal: a catalog price is changed between
+   the preview and the create (or a moved price is seeded) → 409
+   `change_order_price_moved`, nothing written, no draft row exists
+   for the attempt.
 
 ## 11. Sequencing
 
