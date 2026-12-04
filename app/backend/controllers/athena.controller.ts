@@ -9,6 +9,7 @@ import { AthenaIdempotencyConflictError, type AthenaIdempotencyStore } from "../
 import { createPrismaAthenaAuditStore, createTerminalTrackingAthenaAuditStore } from "../../modules/athena-audit/store";
 import { buildAthenaSecurityAuditEvent } from "../../modules/athena-audit/securityEvents";
 import { ATHENA_MAX_MESSAGE_LENGTH, AthenaKernelService } from "../../modules/athena-kernel/service";
+import { resolveAthenaConfiguration } from "../../modules/athena-kernel/configuration";
 import { isAthenaKernelEnabled } from "../../modules/athena-kernel/flags";
 import { isAthenaVoiceEnabled } from "../../modules/athena-mobile/policy";
 import { createChannelAwareAthenaToolRegistry } from "../../modules/athena-mobile/toolRegistry";
@@ -77,7 +78,11 @@ export const athenaController = {
     // Resolve auth explicitly as defense in depth, then report the same
     // deployment flag that gates POST /chat so web navigation can fail closed.
     requireAuthContext(req);
-    res.json({ kernelEnabled: isAthenaKernelEnabled() });
+    const { version, flags, draftCapability } = resolveAthenaConfiguration();
+    res.json({
+      kernelEnabled: flags.kernelEnabled,
+      draftConfiguration: { version, ...draftCapability },
+    });
   },
 
   async chat(req: Request, res: Response): Promise<void> {

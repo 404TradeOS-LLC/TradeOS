@@ -82,6 +82,7 @@ interface SettingsConsoleProps {
    * authSubject, so pasting the application user UUID fails the attach.
    */
   authSubject: string | null;
+  athenaDraftStatus: SettingsStatusItem;
   initialDraft: TradeOsSettingsDraft;
   persistedSettingKeys: string[];
   /** OAuth result flag from the server-rendered URL (?abc_oauth=...); server and client agree, so no hydration mismatch. */
@@ -163,7 +164,7 @@ function isDirtyDraft(current: TradeOsSettingsDraft, saved: TradeOsSettingsDraft
   return JSON.stringify(current) !== JSON.stringify(saved);
 }
 
-export function SettingsConsole({ supplierWorkflowIdentity, authSubject, initialDraft, persistedSettingKeys, initialAbcOAuthResult, initialWorkspaceData, developerMeta }: SettingsConsoleProps) {
+export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaDraftStatus, initialDraft, persistedSettingKeys, initialAbcOAuthResult, initialWorkspaceData, developerMeta }: SettingsConsoleProps) {
   const [draft, setDraft] = useState(initialDraft);
   const [savedDraft, setSavedDraft] = useState(initialDraft);
   const [persistedKeys, setPersistedKeys] = useState(() => new Set(persistedSettingKeys));
@@ -968,6 +969,8 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, initial
               </div>
             ) : null}
           </div>
+
+          {selectedSection.id === "ai" ? <StatusGrid items={[athenaDraftStatus]} /> : null}
 
           {selectedSection.id === "costbook" ? (
             <div className="flex flex-col gap-3 rounded-xl border border-success/25 bg-success/5 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">

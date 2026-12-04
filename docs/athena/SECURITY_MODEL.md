@@ -102,9 +102,9 @@ The authenticated contractor workspace uses the existing Athena trust boundary
 rather than creating a browser-side authority layer.
 
 - `GET /api/v1/athena/capabilities` is mounted behind the normal authenticated
-  API middleware and re-resolves authenticated context before returning only the
-  deployment's `kernelEnabled` flag. It exposes no tenant data and grants no
-  permission.
+  API middleware and re-resolves authenticated context before returning the
+  deployment's `kernelEnabled` flag and versioned draft capability. The
+  response contains no credential values or tenant data and grants no permission.
 - Browser-supplied `selectedScope` on `POST /api/v1/athena/chat` is validated
   and bounded, but remains an untrusted narrowing hint. Organization, actor,
   permissions, object visibility, approvals, service validation, request-scoped
