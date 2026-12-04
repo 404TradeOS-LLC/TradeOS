@@ -1,4 +1,5 @@
 import "../../app/scripts/beta-evidence/lib/browser-runtime.test.mjs";
+import "../../app/scripts/beta-evidence/lib/proposal-detail-url.test.mjs";
 import "../../app/scripts/beta-evidence/lib/staging-runtime-correlation.test.mjs";
 
 import assert from "node:assert/strict";
@@ -42,6 +43,7 @@ import { assertAuthenticatedSmokeTenant } from "../../app/scripts/beta-evidence/
 import "../../app/scripts/beta-evidence/lib/test-org-fixture.test.mjs";
 import { createdCustomerIdFromUrl } from "../../app/scripts/beta-evidence/lib/customer-detail-url.mjs";
 import { createdProjectIdFromUrl } from "../../app/scripts/beta-evidence/lib/project-detail-url.mjs";
+import { createdProposalIdFromUrl } from "../../app/scripts/beta-evidence/lib/proposal-detail-url.mjs";
 import { matchesReviewedSavedLine, renderedVerifiedRowMatches, reloadEstimateAndRead } from "../../app/scripts/beta-evidence/lib/saved-line-verification.mjs";
 
 const root = process.cwd();
@@ -768,6 +770,30 @@ test("beta capture waits for the persisted Project UUID rather than the project 
   assert.match(s052Role, /const projectId = createdProjectIdFromUrl\(page\.url\(\)\)/);
   assert.doesNotMatch(s052Role, /const projectLink =/);
   assert.doesNotMatch(capture, /await page\.waitForURL\(\/\\\/projects\(\?:\\\?\|\\\$\)\//);
+});
+
+test("beta capture waits for the persisted Proposal UUID despite the create query", () => {
+  // Regression guard for staging orchestrator 47383200847: the create
+  // redirect always carries ?created=1&key=... (or ?replayed=1&key=...
+  // on an idempotency replay), so the old $-anchored wait on the full
+  // URL timed out 60 s after "Create proposal" even though the draft
+  // proposal was created and rendered. The wait must match the
+  // pathname only, as the customer/project waits do.
+  const projectId = "4a83bbd6-c562-47f3-8655-f08790b41371";
+  const uuid = "1643d999-509c-4742-8d68-46c6a9129d55";
+  const key = "9b2f1a4c-1111-4222-8333-444455556666";
+  const origin = "https://tradeos-costbook-web-git-staging-billykshowalters.vercel.app";
+  const detail = `${origin}/projects/${projectId}/proposals/${uuid}`;
+  assert.equal(createdProposalIdFromUrl(`${origin}/projects/${projectId}/proposals/new`), null);
+  assert.equal(createdProposalIdFromUrl(`${origin}/projects/${projectId}/proposals`), null);
+  assert.equal(createdProposalIdFromUrl(`${detail}/edit`), null);
+  assert.equal(createdProposalIdFromUrl("not a URL"), null);
+  assert.equal(createdProposalIdFromUrl(detail), uuid);
+  assert.equal(createdProposalIdFromUrl(`${detail}?created=1&key=${key}`), uuid);
+  assert.equal(createdProposalIdFromUrl(`${detail}?replayed=1&key=${key}`), uuid);
+  assert.match(capture, /waitForURL\(\(url\) => createdProposalIdFromUrl\(url\) !== null/);
+  assert.match(capture, /const proposalId = createdProposalIdFromUrl\(page\.url\(\)\)/);
+  assert.doesNotMatch(capture, /proposals\/\(\?!new/);
 });
 
 test("S053 evidence is opt-in and defaults do not change the canonical beta flow", () => {

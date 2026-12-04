@@ -12,6 +12,7 @@ import { openEstimateCustomEntry } from "./lib/estimate-entry.mjs";
 import { waitForEstimateTotal } from "./lib/estimate-total-poll.mjs";
 import { createdCustomerIdFromUrl } from "./lib/customer-detail-url.mjs";
 import { createdProjectIdFromUrl } from "./lib/project-detail-url.mjs";
+import { createdProposalIdFromUrl } from "./lib/proposal-detail-url.mjs";
 import { matchesReviewedSavedLine, renderedVerifiedRowMatches, reloadEstimateAndRead } from "./lib/saved-line-verification.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -1023,8 +1024,15 @@ try {
   await page.waitForURL(new RegExp(`/projects/${projectId}/proposals/new`), { timeout: 60_000 });
   await page.locator("select[name=estimateId]").selectOption(estimateId);
   await page.getByRole("button", { name: "Create proposal" }).click();
-  await page.waitForURL(new RegExp(`/projects/${projectId}/proposals/(?!new(?:$|[/?]))[^/?]+$`), { timeout: 60_000 });
-  const proposalId = /\/proposals\/([^/?]+)$/.exec(page.url())?.[1];
+  // The create redirect always carries a query (?created=1&key=... on a
+  // fresh create, ?replayed=1&key=... on an idempotency replay), so a
+  // $-anchored match on the full URL can never fire — staging orchestrator
+  // 47383200847 timed out 60 s here even though the draft proposal was
+  // created. Match the pathname only, as the customer/project waits do.
+  // The send / mark-accepted waits below keep their $-anchored form:
+  // those actions redirect to the bare detail URL, dropping the query.
+  await page.waitForURL((url) => createdProposalIdFromUrl(url) !== null, { timeout: 60_000 });
+  const proposalId = createdProposalIdFromUrl(page.url());
   assertBusiness("proposal resolves an id", Boolean(proposalId), `url was ${page.url()}`);
   const savedProposal = await readProposalDetail(proposalId);
   assertBusiness("proposal snapshots selected finalized Estimate identity and exact fixed total",
