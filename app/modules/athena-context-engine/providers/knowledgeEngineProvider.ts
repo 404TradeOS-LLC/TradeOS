@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { KnowledgeRuntimeService } from "../../knowledge-runtime/service";
 import { KnowledgeSearchResult, KnowledgeStats, KnowledgeTrade } from "../../knowledge-runtime/types";
+import {
+  searchDocumentRows,
+  type DocumentPassageRow,
+} from "../../knowledge-runtime/documentSearch";
 import { AthenaContextProviderDefinition, AthenaContextProviderFetchResult } from "../types";
 
 // First-party knowledgeEngine context provider (docs/athena/roadmap/
@@ -22,9 +26,23 @@ export interface AthenaKnowledgeEngineContextData {
   stats: KnowledgeStats;
   trades: KnowledgeTrade[];
   results?: KnowledgeSearchResult[];
+  /**
+   * AIE-011: admitted document passages for the question, full rows
+   * (the model needs the rule text to quote it; the claim builder
+   * needs the quotable phrase). In-process service call — never HTTP
+   * loopback, never direct DB from the model. Current revisions only,
+   * bounded to 5; the API's snippet-only surface does not apply here.
+   * The runtime RLS policy requires an authenticated request session
+   * (`app.org_id` set); outside one the query returns zero rows and
+   * this degrades to no documents, never an error.
+   */
+  documents?: DocumentPassageRow[];
 }
 
 const knowledgeRuntimeService = new KnowledgeRuntimeService();
+
+/** AIE-011: how many document passages ride on one section. */
+const DOCUMENT_RESULT_LIMIT = 5;
 
 // knowledge-runtime/loader.ts has no content hash or version today (LOW-1,
 // docs/athena/reviews/A1-parallel-readiness-review.md). Computing a hash of
@@ -32,8 +50,16 @@ const knowledgeRuntimeService = new KnowledgeRuntimeService();
 // instead of fabricating a plausible-looking version string - it changes
 // whenever the underlying Knowledge Engine content changes, even though it
 // isn't a hash of the raw source files themselves.
-function computeSourceHash(stats: KnowledgeStats, trades: KnowledgeTrade[], results?: KnowledgeSearchResult[]): string {
-  return createHash("sha256").update(JSON.stringify({ stats, trades, results: results ?? [] })).digest("hex").slice(0, 16);
+function computeSourceHash(
+  stats: KnowledgeStats,
+  trades: KnowledgeTrade[],
+  results?: KnowledgeSearchResult[],
+  documents?: DocumentPassageRow[]
+): string {
+  return createHash("sha256")
+    .update(JSON.stringify({ stats, trades, results: results ?? [], documents: documents ?? [] }))
+    .digest("hex")
+    .slice(0, 16);
 }
 
 export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextProviderDefinition<AthenaKnowledgeEngineContextData>> = {}): AthenaContextProviderDefinition<AthenaKnowledgeEngineContextData> {
@@ -67,11 +93,26 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
       const results = query
         ? [...knowledgeRuntimeService.searchCostItems(query, 10), ...knowledgeRuntimeService.searchAssemblies(query, 5)]
         : undefined;
+      // AIE-011: with a question, also return the admitted document
+      // passages the question matches, in-process through the shared
+      // document search service. Documents are additive and this
+      // provider is optional/degrade: a document-search failure (no
+      // database session, query error) omits documents only and never
+      // takes down the stats/trades/KE results.
+      let documents: DocumentPassageRow[] | undefined;
+      if (query) {
+        try {
+          const rows = await searchDocumentRows({ query, limit: DOCUMENT_RESULT_LIMIT });
+          documents = rows.length > 0 ? rows : undefined;
+        } catch {
+          documents = undefined;
+        }
+      }
       return {
-        data: { stats, trades, ...(results ? { results } : {}) },
-        itemCount: trades.length + (results?.length ?? 0),
+        data: { stats, trades, ...(results ? { results } : {}), ...(documents ? { documents } : {}) },
+        itemCount: trades.length + (results?.length ?? 0) + (documents?.length ?? 0),
         omittedFields: [],
-        sourceHash: computeSourceHash(stats, trades, results),
+        sourceHash: computeSourceHash(stats, trades, results, documents),
       };
     },
     ...overrides,
