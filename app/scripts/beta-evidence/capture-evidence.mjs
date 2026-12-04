@@ -241,8 +241,16 @@ async function readProposalDetail(proposalId) {
 
 async function readEstimateDetail(estimateId) {
   const result = await page.evaluate(async (id) => {
+    // Authoritative read: never serve this from the browser HTTP cache.
+    // The builder's own mutation refreshes already fetch with
+    // `cache: "no-store"` for the same reason — a plain fetch of this URL
+    // could return the pre-edit lines while the UI showed the fresh ones
+    // (staging beta-evidence FAIL Dec 4 2026, runs 47327889084 and
+    // 47329739100). The proxy no longer caches estimate detail, and this
+    // keeps the evidence read fresh even if the allowlist changes again.
     const response = await fetch(`/api/proxy/estimates/${id}`, {
       headers: { Accept: "application/json" },
+      cache: "no-store",
     });
     const text = await response.text();
     let body = null;
