@@ -20,10 +20,10 @@
 // AIE-005 follow-up: dispatch + mobile sections yield `date` claims for a
 // job's rendered `scheduledStart`, and the extractor below yields
 // user-supplied `date` claims for closed-form dates in the request
-// message. `fact` claims are built by `buildRegistryFactClaims` (AIE-006,
-// below) from reviewed registry entries — no section builds them, because
-// no admitted section carries a canonical named fact in a
-// renderer-allowlisted field.
+// message. `fact` claims have two sources: `buildRegistryFactClaims`
+// (AIE-006, below) builds them from reviewed registry entries, and the
+// knowledgeEngine section yields them from admitted document passages
+// (AIE-011, see `buildClaimsFromSection`).
 //
 // Founder decisions D1/D2 — DECIDED by Billy 2026-12-02 (recorded in the
 // PR body and in docs/athena/roadmap/aie-003-evidence-contracts-design.md
@@ -42,6 +42,12 @@ import {
   revalidateByEndOfDay,
   type SourceAuthorityEntry,
 } from "./sourceRegistry";
+import {
+  DOCUMENT_FACT_MAX_BODY_LENGTH,
+  DOCUMENT_RECHECK_DAYS,
+  documentRecheckExpiresAt,
+  type DocumentAuthorityKind,
+} from "../knowledge-runtime/documentSearch";
 import type {
   AthenaClaim,
   AthenaContextUsedEntry,
@@ -525,8 +531,105 @@ function readCostbookRow(entry: unknown, orgId: string): { row: PricedRow; tenan
   };
 }
 
-function readKnowledgeRow(entry: unknown, orgId: string): { row: PricedRow; tenant: "org" | "reference" } | null {
+/**
+ * AIE-011 — an admitted document passage, as the knowledgeEngine
+ * provider returns it (full row, in-process). `phrase` is the
+ * whitespace-normalized body: the claim quotes it verbatim.
+ */
+interface DocumentRow {
+  passageId: string;
+  revisionId: string;
+  passageSha256: string;
+  title: string | undefined;
+  publisher: string | undefined;
+  sourceLocator: string;
+  phrase: string;
+  authorityKind: DocumentAuthorityKind;
+  sourceCheckedAt: string | null;
+  publishedOn: string | null;
+  effectiveFrom: string | null;
+}
+
+const DOCUMENT_AUTHORITY_KINDS: ReadonlySet<string> = new Set([
+  "regulation",
+  "amendment",
+  "ordinance",
+  "agency-guidance",
+  "manufacturer-guidance",
+  "other",
+]);
+
+const PASSAGE_SHA256_PATTERN = /^[0-9a-f]{64}$/;
+
+/**
+ * Validates one document entry from an admitted section. Admission is
+ * re-checked in-process: the provider returns current, approved rows
+ * only, but a section assembled from any other path must not smuggle
+ * a superseded, withdrawn, or unapproved passage — or a passage
+ * whose effective interval does not cover today — into a claim. A
+ * passage whose body is not a quotable rule (empty, or longer than
+ * the fact-claim bound) is searchable and citable but yields no fact
+ * claim — the model cannot repeat it exactly, and the Truth Protocol
+ * would withhold the assertion anyway. A malformed source hash
+ * yields no claim: the claim could never be verified against the
+ * provenance ledger.
+ */
+function readDocumentRow(entry: unknown, now: Date): DocumentRow | null {
   if (!isRecord(entry)) return null;
+  if (entry.reviewState !== "approved" || entry.publicationState !== "current") return null;
+  const passageId = asText(entry.passageId);
+  const revisionId = asText(entry.revisionId);
+  const passageSha256 = asText(entry.passageSha256);
+  const bodyText = asText(entry.bodyText);
+  const sourceLocator = asText(entry.sourceLocator);
+  const authorityKind = asText(entry.authorityKind);
+  if (!passageId || !revisionId || !passageSha256 || !bodyText || !sourceLocator || !authorityKind) return null;
+  if (!PASSAGE_SHA256_PATTERN.test(passageSha256)) return null;
+  if (!DOCUMENT_AUTHORITY_KINDS.has(authorityKind)) return null;
+  // Effective interval (§4): a pending/future edition cannot
+  // substantiate a current requirement, and an expired interval
+  // cannot either. Date-granular, same rule as the search service.
+  const today = now.toISOString().slice(0, 10);
+  const effectiveFrom = asText(entry.effectiveFrom);
+  const effectiveTo = asText(entry.effectiveTo);
+  if (effectiveFrom && today < effectiveFrom) return null;
+  if (effectiveTo && today > effectiveTo) return null;
+  const phrase = bodyText.replace(/\s+/g, " ").trim();
+  if (phrase.length === 0 || phrase.length > DOCUMENT_FACT_MAX_BODY_LENGTH) return null;
+  const sourceCheckedAt = entry.sourceCheckedAt;
+  if (sourceCheckedAt !== null && typeof sourceCheckedAt !== "string") return null;
+  const publishedOn = asText(entry.publishedOn) ?? null;
+  return {
+    passageId,
+    revisionId,
+    passageSha256,
+    title: asText(entry.title),
+    publisher: asText(entry.publisher),
+    sourceLocator,
+    phrase,
+    authorityKind: authorityKind as DocumentAuthorityKind,
+    sourceCheckedAt,
+    publishedOn,
+    effectiveFrom: effectiveFrom ?? null,
+  };
+}
+
+/**
+ * The rendered source identity of a passage — what the model repeats
+ * as the claim subject (design §5 worked case: "OSHA
+ * 1926.451(g)(1)"). Titles carry that identity before the " — "
+ * separator; without one, publisher + locator is the identity. The
+ * claim value is "<subject> — <phrase>", the form
+ * `parseFactClaimValue` in truthprotocol.ts splits on.
+ */
+function documentSubjectForPassage(row: DocumentRow): string | null {
+  const head = row.title?.split(" — ")[0]?.trim();
+  if (head) return head;
+  if (row.publisher) return `${row.publisher} ${row.sourceLocator}`;
+  return null;
+}
+
+function readKnowledgeRow(entry: unknown, orgId: string): { row: PricedRow; tenant: "org" | "reference" } | null {  if (!isRecord(entry)) return null;
   const tenant = resolveRowTenant(entry, "knowledgeEngine", orgId);
   if (tenant === null) return null;
   const name = asText(entry.name);
@@ -950,15 +1053,65 @@ function buildClaimsFromSection(
         toClaim("amount", "unitCost", value, subjectId, row.sourceId, [evidenceForRow(section, orgId, tenant, row)], now, row.priceKind)
       );
     }
+    // AIE-011: admitted document passages yield `fact` claims, field
+    // "rule", value "<source identity> — <phrase>". The claim's
+    // evidence is the passage itself: sourceId is the passage id,
+    // sourceVersion the revision id, sourceHash the passage hash,
+    // orgId null (shared reference data). The passage's own recheck
+    // clock replaces the section fetch TTL: a document claim goes
+    // stale at its source recheck deadline (30/180 days), not when
+    // the provider's 5-minute section cache expires. `asOfDate` is
+    // the underlying datum's date (published, else effective). A
+    // passage with no recorded check is unverified-legacy, never
+    // documented. `deriveClaimState` needs no document-specific rule:
+    // documented + unexpired evidence verifies; expiry goes stale.
+    // The subject id binds subject identity + locator, so two
+    // passages of one section (different locators) never falsely
+    // conflict, while two authorities disagreeing on the same
+    // section + locator do.
+    for (const entry of asArray(data.documents)) {
+      const row = readDocumentRow(entry, now);
+      if (!row) continue;
+      const subject = documentSubjectForPassage(row);
+      if (!subject) continue;
+      const subjectId = hash(`document|${normalizeName(subject)}|${normalizeName(row.sourceLocator)}`);
+      const value = `${subject} — ${row.phrase}`;
+      const expiresAt = documentRecheckExpiresAt(row);
+      const asOfDate = row.publishedOn ?? row.effectiveFrom ?? undefined;
+      out.push(
+        toClaim(
+          "fact",
+          "rule",
+          value,
+          subjectId,
+          row.passageId,
+          [
+            {
+              providerId: section.source.providerId,
+              providerVersion: section.source.providerVersion,
+              kind: "document",
+              sourceId: row.passageId,
+              sourceVersion: row.revisionId,
+              sourceHash: row.passageSha256,
+              fetchedAt: section.freshness.fetchedAt,
+              ttlMs: DOCUMENT_RECHECK_DAYS[row.authorityKind] * 24 * 60 * 60 * 1000,
+              ...(expiresAt !== null ? { expiresAt } : {}),
+              ...(asOfDate !== undefined ? { asOfDate } : {}),
+              provenanceStatus: row.sourceCheckedAt ? "documented" : "unverified-legacy",
+              orgId: null,
+            },
+          ],
+          now
+        )
+      );
+    }
     return;
   }
-  // Slice 1 covers costbook + knowledgeEngine (amounts) and dispatch +
-  // mobile (scheduled-start dates, AIE-005 follow-up). Other sections
-  // yield no claims. No section builds `fact` claims: no admitted
-  // section carries a canonical named fact in a renderer-allowlisted
-  // field — the AIE-006 reviewed registry is the first source, and
-  // `fact` claims are built from it by `buildRegistryFactClaims`
-  // (below), not by this section builder.
+  // Slice 1 covers costbook + knowledgeEngine (amounts, plus AIE-011
+  // document facts) and dispatch + mobile (scheduled-start dates,
+  // AIE-005 follow-up). Other sections yield no claims. The AIE-006
+  // reviewed registry is also a `fact` source, built by
+  // `buildRegistryFactClaims` (below), not by this section builder.
 }
 
 /**
@@ -1022,7 +1175,9 @@ function applyConflicts(claims: AthenaClaim[]): void {
     if (new Set(group.map((claim) => claim.value)).size <= 1) continue;
     for (const claim of group) {
       claim.state = "conflicting";
-      claim.reason = "evidence disagrees on this price";
+      // The amount wording is pinned by existing tests; a fact claim
+      // disagrees on a rule, not a price.
+      claim.reason = claim.kind === "fact" ? "evidence disagrees on this rule" : "evidence disagrees on this price";
     }
   }
 }
