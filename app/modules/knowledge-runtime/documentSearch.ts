@@ -219,6 +219,22 @@ export function freshnessForPassage(row: DocumentPassageRow, now: Date): Documen
   };
 }
 
+/**
+ * The recheck deadline for one passage (§4): `source_checked_at` plus
+ * its authority kind's window. This is the claim builder's `expiresAt`
+ * for document evidence — the same clock the search service labels
+ * "Stale — last verified …" from, so a claim and its citation can
+ * never disagree about freshness. Null when no check was ever
+ * recorded: the claim is then unverified, never current.
+ */
+export function documentRecheckExpiresAt(
+  row: Pick<DocumentPassageRow, "sourceCheckedAt" | "authorityKind">
+): string | null {
+  const checkedAt = parseDate(row.sourceCheckedAt);
+  if (checkedAt === null) return null;
+  return new Date(checkedAt + DOCUMENT_RECHECK_DAYS[row.authorityKind] * MS_PER_DAY).toISOString();
+}
+
 /** Query terms for matching: lowercased words, punctuation stripped. */
 export function documentQueryTerms(query: string): string[] {
   return query
@@ -372,25 +388,26 @@ function toResult(row: DocumentPassageRow, rank: number, terms: string[], now: D
   };
 }
 
+export interface RankedDocumentPassage {
+  row: DocumentPassageRow;
+  rank: number;
+}
+
 /**
- * Pure document search over in-memory rows. Admission order:
+ * Admission + ranking, shared by both paths. Admission order:
  * approved only, then lifecycle (superseded only on explicit
  * research intent; withdrawn never), then the effective interval,
- * then the explicit filters, then the query match. Historical
- * results require `includeHistorical`. A row missing any query term
- * is not a candidate (AND semantics, matching `websearch_to_tsquery`
- * on the live path). Results sort by rank desc, passage id asc
- * (stable tie-breaker).
+ * then the explicit filters, then the query match (AND semantics,
+ * matching `websearch_to_tsquery` on the live path). Results sort
+ * by rank desc, passage id asc (stable tie-breaker).
  */
-export function searchDocumentPassages(
+export function admitAndRankDocumentPassages(
   rows: readonly DocumentPassageRow[],
   input: DocumentSearchInput,
   now: Date = new Date()
-): DocumentSearchPage {
-  const limit = Math.min(Math.max(input.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
+): RankedDocumentPassage[] {
   const asOfMs = parseDate(input.asOf) ?? Date.parse(`${now.toISOString().slice(0, 10)}T00:00:00Z`);
-  const terms = documentQueryTerms(input.query);
-  const admitted: Array<{ row: DocumentPassageRow; rank: number }> = [];
+  const admitted: RankedDocumentPassage[] = [];
   for (const row of rows) {
     if (row.reviewState !== "approved") continue;
     if (row.publicationState === "withdrawn") continue;
@@ -402,6 +419,23 @@ export function searchDocumentPassages(
     admitted.push({ row, rank });
   }
   admitted.sort((a, b) => b.rank - a.rank || (a.row.passageId < b.row.passageId ? -1 : 1));
+  return admitted;
+}
+
+/**
+ * Pure document search over in-memory rows. Historical results
+ * require `includeHistorical`. A row missing any query term is not
+ * a candidate (AND semantics, matching `websearch_to_tsquery` on
+ * the live path).
+ */
+export function searchDocumentPassages(
+  rows: readonly DocumentPassageRow[],
+  input: DocumentSearchInput,
+  now: Date = new Date()
+): DocumentSearchPage {
+  const limit = Math.min(Math.max(input.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
+  const terms = documentQueryTerms(input.query);
+  const admitted = admitAndRankDocumentPassages(rows, input, now);
   const cursor = input.cursor ? decodeCursor(input.cursor) : null;
   let start = 0;
   if (cursor) {
@@ -503,20 +537,29 @@ function fromDbRow(row: DocumentPassageDbRow): DocumentPassageRow {
 }
 
 /**
- * Live Postgres path. Parameterized full-text search fetches a bounded
- * candidate set; the pure function then applies admission, freshness,
- * snippet, and pagination, so the two paths agree on what is admitted
- * and how it is labelled. The request-scoped database session applies
- * the runtime RLS policy (approved + published current/superseded
- * only); the service re-checks admission in-process as defense in
- * depth, so a policy gap can never leak a withdrawn or unapproved row
- * through this service.
+ * Live Postgres path, full rows (in-process only — provider, claim
+ * builder). Same candidate fetch and admission as `searchDocuments`,
+ * but the rows keep their full `bodyText`: the model needs the rule
+ * text to quote it, and the claim builder needs the quotable phrase.
+ * Never exposed through the API, which returns snippets.
  */
-export async function searchDocuments(
+export async function searchDocumentRows(
   input: DocumentSearchInput,
   now: Date = new Date(),
   client: typeof prisma = prisma
-): Promise<DocumentSearchPage> {
+): Promise<DocumentPassageRow[]> {
+  const limit = Math.min(Math.max(input.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
+  const candidates = await fetchDocumentCandidates(input, now, client);
+  return admitAndRankDocumentPassages(candidates, input, now)
+    .slice(0, limit)
+    .map((entry) => entry.row);
+}
+
+async function fetchDocumentCandidates(
+  input: DocumentSearchInput,
+  now: Date,
+  client: typeof prisma
+): Promise<DocumentPassageRow[]> {
   const asOf = input.asOf ?? now.toISOString().slice(0, 10);
   const rows = await client.$queryRaw<DocumentPassageDbRow[]>(Prisma.sql`
     SELECT passage_id, document_id, revision_id, passage_ordinal,
@@ -538,7 +581,26 @@ export async function searchDocuments(
       passage_id ASC
     LIMIT ${LIVE_CANDIDATE_LIMIT}
   `);
-  return searchDocumentPassages(rows.map(fromDbRow), input, now);
+  return rows.map(fromDbRow);
+}
+
+/**
+ * Live Postgres path. Parameterized full-text search fetches a bounded
+ * candidate set; the pure function then applies admission, freshness,
+ * snippet, and pagination, so the two paths agree on what is admitted
+ * and how it is labelled. The request-scoped database session applies
+ * the runtime RLS policy (approved + published current/superseded
+ * only); the service re-checks admission in-process as defense in
+ * depth, so a policy gap can never leak a withdrawn or unapproved row
+ * through this service.
+ */
+export async function searchDocuments(
+  input: DocumentSearchInput,
+  now: Date = new Date(),
+  client: typeof prisma = prisma
+): Promise<DocumentSearchPage> {
+  const candidates = await fetchDocumentCandidates(input, now, client);
+  return searchDocumentPassages(candidates, input, now);
 }
 
 /** Citation detail: one passage by id, or null when invisible. */
