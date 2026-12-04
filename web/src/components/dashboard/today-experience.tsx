@@ -44,11 +44,21 @@ function AttentionQueueSummary({ data }: { data: TodayData }) {
   );
   if (!visible.length) return null;
 
+  // The headline states a total only when the attention stat knows it.
+  // When a source is unavailable the stat is null (same condition as the
+  // badge's "—"), so the loaded count is labelled as loaded, never
+  // presented as a complete total.
+  const attentionTotal = data.stats.find((s) => s.id === "attention")?.value;
+  const loaded = data.attention.length;
+  const headline = attentionTotal == null
+    ? `${loaded} loaded ${loaded === 1 ? "thing" : "things"} actually waiting on you`
+    : `${loaded} ${loaded === 1 ? "thing" : "things"} actually waiting on you`;
+
   return (
     <aside className="today-panel today-queue-summary" aria-label="Queue summary">
       <div className="today-panel-heading"><h2>Queue summary</h2></div>
       <div className="space-y-4 p-4 text-sm">
-        <p>{data.attention.length === 1 ? "1 thing actually waiting on you" : `${data.attention.length} things actually waiting on you`}</p>
+        <p>{headline}</p>
         <dl className="space-y-2">
           {visible.map(({ id, source, label }) => {
             const count = data.attention.filter((item) => item.source === source && (id !== "proposals" || item.status !== "Unsigned")).length;

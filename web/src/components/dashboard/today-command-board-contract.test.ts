@@ -93,8 +93,14 @@ test("Needs You queue filters carry per-source counts from the loaded queue", as
 });
 test("queue summary states the total waiting count (frame 48:2 headline)", async () => {
   const ui = await read("./today-experience.tsx");
-  assert.match(ui, /things actually waiting on you/);
-  assert.match(ui, /1 thing actually waiting on you/);
+  // The headline is built from a singular/plural ternary, so the source
+  // carries "actually waiting on you" with the count words assembled.
+  assert.match(ui, /actually waiting on you/);
+  // When the attention stat is null (a source is unavailable — the same
+  // condition as the badge's "—"), the headline labels the count as
+  // loaded instead of stating it as a complete total.
+  assert.match(ui, /attentionTotal == null/);
+  assert.match(ui, /loaded \$\{loaded === 1 \? "thing" : "things"\} actually waiting on you/);
 });
 test("Needs You subtitle states the passive-activity exclusion (frame 48:2, DESIGN.md §15)", async () => {
   const ui = await read("./today-experience.tsx");
