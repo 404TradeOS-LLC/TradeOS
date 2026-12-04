@@ -79,6 +79,24 @@ describe("AIE-011 document fact claims", () => {
     expect(() => assertValidAthenaClaim(claim)).not.toThrow();
   });
 
+  it("caps a document claim's expiry at the day after its effective interval ends", () => {
+    // Checked 2026-12-01 + 30 days for a regulation would run to
+    // 2026-12-31, but the rule stops applying after Dec 4 — so the
+    // claim expires at the start of Dec 5, not Dec 31.
+    const row = docRow({ effectiveTo: "2026-12-04" });
+    const claims = build([row]);
+    expect(claims).toHaveLength(1);
+    expect(claims[0]?.state).toBe("verified");
+    expect(claims[0]?.evidence[0]?.expiresAt).toBe("2026-12-05T00:00:00.000Z");
+  });
+
+  it("keeps the earlier recheck deadline when the effective interval outlasts it", () => {
+    const row = docRow({ effectiveTo: "2027-06-01" });
+    const claims = build([row]);
+    expect(claims).toHaveLength(1);
+    expect(claims[0]?.evidence[0]?.expiresAt).toBe("2026-12-31T00:00:00.000Z");
+  });
+
   it("marks a passage past its recheck window stale", () => {
     const stairway = DOCUMENT_FIXTURE_CORPUS.find(
       (row) => row.passageId === "10000000-0000-4000-8000-000000000004"
