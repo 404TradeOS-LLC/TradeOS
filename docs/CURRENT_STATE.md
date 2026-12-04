@@ -2840,7 +2840,7 @@ Founder decision Dec 4, 2026 (Billy: "use your recommendation for most" — Forg
 
 Today, the job workspace, and the Athena page share the same composer. The dictation control inserts browser-recognized speech into editable text and falls back to keyboard typing or system dictation. A single jobsite photo is resized and re-encoded to JPEG on-device. The composer shows a removable thumbnail before Send, and the authenticated Athena chat sends the image to Gemini for a draft response. No new storage, action authority, or credentials are needed. Live device and staging acceptance are pending.
 
-## AIE-011 document intelligence implemented — 2026-12-04 (branch `feat/aie-011-document-intelligence`, draft PR pending)
+## AIE-011 document intelligence implemented — 2026-12-04 (branch `feat/aie-011-document-intelligence`, draft PR #1280)
 
 The AIE-011 design (merged as PR #1269, squash `0f19564b`) is implemented. Approved reference files flow through a reviewer-approved manifest into a shared document index (`knowledge_document_passage`, migration `20261204120000_add_knowledge_document_passage`: passage/document/revision identity, collection/publisher/jurisdiction/applicability facets, edition and effective interval, 64-hex document + passage hashes, source locator, body text, generated `search_vector` tsvector, manifest/batch/review/publication state; GIN index on the search vector; ENABLE + FORCE RLS). Runtime reads admit approved current/superseded rows for any authenticated org session; ingestion writes only under the transaction-local `app.knowledge_document_ingestion` flag; no DELETE policy (withdraw, never hard-delete).
 
