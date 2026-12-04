@@ -12,6 +12,12 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Athena Control Center — ASC-001 Settings availability (2026-12-04)
+
+- Branch `fix/athena-settings-runtime-truth`, base `8ace030a`. Reconciliation `NEW_WORK_REQUIRED`: open Athena voice/photo (#1289), document intelligence (#1280), evaluation (#1290), and tools design (#1282–#1288) lanes do not modify the Settings UI. The active PRs share some continuity documentation only.
+- The settings dependency audit is in [Settings and Operations](modules/settings-and-operations.md#athena-organization-settings-dependency-audit-asc-001). The workspace UI replaces the nine disconnected inputs with availability information and removes the duplicate automatic-estimate input. The wire contract still carries legacy values for compatibility.
+- The new contract test reproduced the editable provider field and then passed with the Settings contract suite (16/16). Hosted verification and staging evidence are pending. Next dependency is the typed resolver and a versioned compatibility contract (ASC-002–ASC-004).
+
 ## Sprint runner — 2026-12-04 03:00 EST: no READY sprint; promotion check exhaustive, none promotable
 
 - Main `a3c6a907` (PR #1276 merged 2026-12-04 06:51:32Z). No sprint is `READY`. Exhaustive promotion check over every `PLANNED` sprint in `docs/SPRINT_BACKLOG.md`: none has all `Dependencies:` `DONE`. S046 (S039/S045 BLOCKED); S050 (S048 IN_REVIEW); S054/S056/S060/S074/S081 (S052/S053/S059 IN_REVIEW); S055/S057/S058/S065/S070/S076/S077/S083/S084/S086/S087/S092–S100 (each blocked on an IN_REVIEW, PLANNED, or BLOCKED dependency — S064/S066–S069 IN_REVIEW, S082/S091 BLOCKED). No promotion PR opened; do not implement a `PLANNED` sprint without its own promotion.

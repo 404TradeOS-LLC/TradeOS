@@ -208,3 +208,20 @@ test("Settings draft is initialized once from props and never re-synced — the 
   assert.match(source, /const \[savedDraft, setSavedDraft\] = useState\(initialDraft\);/);
   assert.doesNotMatch(source, /setDraft\(initialDraft\)/);
 });
+
+test("disconnected Athena settings have no editable controls, including in Estimating", async () => {
+  const schema = await readSource("./settings-schema.tsx");
+  const athena = schema.split('id: "ai",')[1].split('id: "knowledge-engine",')[0];
+  const estimating = schema.split('id: "estimating",')[1].split('id: "crm",')[0];
+
+  for (const key of [
+    "aiProvider", "defaultModel", "temperature", "aiMonthlyBudget", "promptTemplate",
+    "aiPermissions", "voiceTranscription", "ocrEnabled", "autoEstimate",
+  ]) {
+    assert.ok(!schema.includes(`key: "${key}"`), `${key} must not be editable`);
+    assert.ok(!athena.includes(`initialSettingsDraft.${key}`), `${key} must not appear as runtime status`);
+  }
+  assert.doesNotMatch(estimating, /Auto-estimate|AI first-pass estimates/);
+  assert.match(athena, /value: "Unavailable"/);
+  assert.match(athena, /Previously saved values are retained/);
+});
