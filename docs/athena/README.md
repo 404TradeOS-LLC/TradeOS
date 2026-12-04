@@ -390,10 +390,12 @@ the vendored Knowledge Engine snapshot, per-clause scope parsing
 (`scopeItems`), assembly matching (`KnowledgeRuntimeService.matchScope`), the
 estimate formulas, and the stated-total path (`parseScopeItemsForStatedTotal`,
 the pure `buildStatedTotal` variance core, and the Truth Protocol
-owner-stated review gate) — and prints the aggregate plus a per-case
-breakdown. No network, no live model calls, no randomness. The suite also
-runs inside the full backend suite (`npm test`), so CI covers it the same
-way it runs locally.
+owner-stated review gate) — and the AIE-011 document seams (the pure
+document search over the shared fixture corpus, and the Truth Protocol
+document-assertion scan on the §5 worked case) — and prints the aggregate
+plus a per-case breakdown. No network, no live model calls, no randomness.
+The suite also runs inside the full backend suite (`npm test`), so CI
+covers it the same way it runs locally.
 
 Metric definitions (`app/modules/athena-eval/scorer.ts`, `runner.ts`):
 
@@ -418,6 +420,18 @@ Metric definitions (`app/modules/athena-eval/scorer.ts`, `runner.ts`):
   is exact-match-first after round2 (Truth Protocol policy).
 - Aggregate = (retrieval micro-F1 + estimate accuracy) / 2 — equal weight
   to finding the right records and pricing the right lines.
+- Documents (AIE-011) are a separate section with their own micro-F1
+  (judged the same way, against the shared fixture corpus through the
+  pure document search path) and their own floor, 1.0. Document
+  precision/recall are reported separately from Costbook results and
+  never enter the aggregate — but the overall verdict requires the
+  document floor to hold. The §5 worked case runs as a
+  `document-truth-protocol` estimate case (DOC-TP-001): the admitted
+  OSHA rule renders, the unsupported permit sentence is withheld.
+  Known gap, measured not hidden: paraphrases whose terms do not
+  appear verbatim fail under AND term matching (e.g. "scaffolds" for
+  "scaffold") — the AIE-010 decision (synonym/alias map first), not a
+  case this eval pretends to cover.
 
 Uncertainty intervals and sample sizes (AIE-032): every aggregate rate in
 the report carries its sample size `n` and a 95% Wilson score interval
@@ -441,10 +455,11 @@ never from a model judge, and no live-model scoring is involved.
 - n = 0 carries no information: the interval spans [0, 1] while the point
   rate keeps the vacuous-1 convention, so a vacuous 1 never reads as
   certain. The same small-n honesty applies to the baseline itself: with
-  only 14 judged retrieval outcomes and 16 estimate cases, the intervals
+  only 14 judged retrieval outcomes and 17 estimate cases, the intervals
   are wide — precision/recall 1.0 (n=14) is 95% CI [0.7847, 1.0000] and
-  accuracy 1.0 (n=16) is 95% CI [0.8064, 1.0000], so the aggregate
-  1.0 carries a derived range of [0.7955, 1.0000]. Do not quote a
+  accuracy 1.0 (n=17) is 95% CI [0.8157, 1.0000], so the aggregate
+  1.0 carries a derived range of [0.8002, 1.0000]. Document precision/
+  recall 1.0 (n=9) is 95% CI [0.7008, 1.0000]. Do not quote a
   point rate from this eval without its n and interval.
 
 Regression floors (set Dec 2, 2026 from the baseline measured on origin/main
@@ -461,6 +476,9 @@ Floors raised Dec 4, 2026 to retrieval micro-F1 1.0, estimate accuracy
 for most" — Forge's recommendation was to raise, since the evals measured
 1.0 across the board: retrieval 1.0, estimate accuracy 1.0, aggregate
 1.0, routing 40/40).
+Measured Dec 4, 2026 after AIE-011 landed: estimate accuracy 1.0
+(17/17 — plus DOC-TP-001, the §5 worked case), document micro-F1 1.0
+(9 judged TPs, 0 FP, 0 FN), aggregate 1.0.
 Any later run below a floor fails: the eval is a regression gate, not a
 vibe check. Raising or lowering a floor requires recording the new numbers
 here with the reason. The floors are duplicated in the test file and in
