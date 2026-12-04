@@ -1096,3 +1096,7 @@ precedence over the validated URL authority. Approved direct and session-pooler
 connections retain their existing validation; errors never include credentials.
 
 The main-only, protected staging [actual public database restore rehearsal](operations/staging-database-restore.md) retains only sanitized seven-day evidence; raw backups stay ephemeral and source access is read-only. Passing this workflow does not certify Auth/storage or production recovery. Actual `tradeos_private` dependency DDL is included without private table data; its restored tables must be empty. Disposable service logging is disabled so cleanup cannot publish failed SQL.
+
+## Crew GPS candidate migration boundary
+
+The [crew GPS staging runner](operations/staging-crew-gps.md) operates from trusted main inside the existing staging Environment and migration concurrency group. It pins the migration checksum and live PR head and requires protected SHA approval for apply. It does not run the candidate's code with migration credentials or modify production.
