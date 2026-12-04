@@ -18,8 +18,12 @@ DO $$ BEGIN
   ) THEN
     RAISE EXCEPTION 'Abort: catalog bootstrap is for an empty dedicated staging database';
   END IF;
+  -- rolinherit is intentionally NOT checked: INHERIT is the Postgres
+  -- default and confers nothing without a role membership, and the
+  -- pg_auth_members check below is the enforced no-inheritance invariant
+  -- (design #1271 §3). Checking it would abort on default-provisioned roles.
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('tradeos_abc_catalog_reader', 'tradeos_abc_catalog_writer', 'tradeos_abc_catalog_owner')
-    AND (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolinherit OR rolcanlogin))
+    AND (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolcanlogin))
     OR (SELECT count(*) FROM pg_roles WHERE rolname IN ('tradeos_abc_catalog_reader', 'tradeos_abc_catalog_writer', 'tradeos_abc_catalog_owner')) <> 3
     OR EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles p ON p.oid IN (m.member,m.roleid)
                WHERE p.rolname IN ('tradeos_abc_catalog_reader', 'tradeos_abc_catalog_writer', 'tradeos_abc_catalog_owner')) THEN
