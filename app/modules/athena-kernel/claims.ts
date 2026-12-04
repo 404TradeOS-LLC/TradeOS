@@ -539,6 +539,7 @@ interface DocumentRow {
   sourceCheckedAt: string | null;
   publishedOn: string | null;
   effectiveFrom: string | null;
+  effectiveTo: string | null;
 }
 
 const DOCUMENT_AUTHORITY_KINDS: ReadonlySet<string> = new Set([
@@ -602,6 +603,7 @@ function readDocumentRow(entry: unknown, now: Date): DocumentRow | null {
     sourceCheckedAt,
     publishedOn,
     effectiveFrom: effectiveFrom ?? null,
+    effectiveTo: effectiveTo ?? null,
   };
 }
 
@@ -618,6 +620,26 @@ function documentSubjectForPassage(row: DocumentRow): string | null {
   if (head) return head;
   if (row.publisher) return `${row.publisher} ${row.sourceLocator}`;
   return null;
+}
+
+/**
+ * A document claim's expiry: the earlier of its source recheck
+ * deadline and the start of the day after its effective interval
+ * ends. A regulation checked Dec 1 and effective through Dec 4
+ * stops verifying on Dec 5 even though its 30-day recheck runs to
+ * Dec 31 — `deriveClaimState` only consults `expiresAt`, so without
+ * this cap a rule verified while its interval covered today would
+ * keep verifying after the interval ended. Null when no check was
+ * ever recorded: the claim is then unverified-legacy and provenance
+ * (not expiry) decides its state.
+ */
+function documentClaimExpiresAt(row: DocumentRow): string | null {
+  const recheck = documentRecheckExpiresAt(row);
+  if (recheck === null || row.effectiveTo === null) return recheck;
+  const cutoff = new Date(`${row.effectiveTo}T00:00:00Z`).getTime() + 24 * 60 * 60 * 1000;
+  if (Number.isNaN(cutoff)) return recheck;
+  const cutoffIso = new Date(cutoff).toISOString();
+  return recheck < cutoffIso ? recheck : cutoffIso;
 }
 
 function readKnowledgeRow(entry: unknown, orgId: string): { row: PricedRow; tenant: "org" | "reference" } | null {  if (!isRecord(entry)) return null;
@@ -907,7 +929,10 @@ function buildClaimsFromSection(
     // orgId null (shared reference data). The passage's own recheck
     // clock replaces the section fetch TTL: a document claim goes
     // stale at its source recheck deadline (30/180 days), not when
-    // the provider's 5-minute section cache expires. `asOfDate` is
+    // the provider's 5-minute section cache expires — capped at the
+    // start of the day after its effective interval ends, so a rule
+    // stops verifying once it no longer applies
+    // (`documentClaimExpiresAt`). `asOfDate` is
     // the underlying datum's date (published, else effective). A
     // passage with no recorded check is unverified-legacy, never
     // documented. `deriveClaimState` needs no document-specific rule:
@@ -923,7 +948,7 @@ function buildClaimsFromSection(
       if (!subject) continue;
       const subjectId = hash(`document|${normalizeName(subject)}|${normalizeName(row.sourceLocator)}`);
       const value = `${subject} — ${row.phrase}`;
-      const expiresAt = documentRecheckExpiresAt(row);
+      const expiresAt = documentClaimExpiresAt(row);
       const asOfDate = row.publishedOn ?? row.effectiveFrom ?? undefined;
       out.push(
         toClaim(
