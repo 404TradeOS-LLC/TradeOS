@@ -796,6 +796,22 @@ test("beta capture waits for the persisted Proposal UUID despite the create quer
   assert.doesNotMatch(capture, /proposals\/\(\?!new/);
 });
 
+test("beta capture send / mark-accepted waits tolerate the create query", () => {
+  // Regression guard for staging orchestrator 47395849994: after the
+  // 07-proposal checkpoint the script clicked "Send to customer" and the
+  // $-anchored waitForURL on the bare proposal detail URL timed out 60 s
+  // even though the proposal page was already showing. Send and
+  // mark-accepted are useActionState server actions with no navigation
+  // (web/src/components/proposals/proposal-lifecycle-panel.tsx), so the
+  // URL keeps the create redirect's ?created=1&key=... query — the #1297
+  // comment claiming those actions "redirect to the bare detail URL,
+  // dropping the query" was wrong. Both waits must match the pathname
+  // only, as the create wait does.
+  const sendWaits = capture.match(/createdProposalIdFromUrl\(url\) === proposalId/g) ?? [];
+  assert.equal(sendWaits.length, 2);
+  assert.doesNotMatch(capture, /proposals\/\$\{proposalId\}\$/);
+});
+
 test("S053 evidence is opt-in and defaults do not change the canonical beta flow", () => {
   assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053/);
   assert.match(workflow, /BETA_SCENARIO: \$\{\{ inputs\.scenario \}\}/);
