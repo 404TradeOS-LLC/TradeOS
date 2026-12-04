@@ -12,6 +12,10 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Shared Athena provider selection (ASC-005)
+
+ASC-005 provider foundation uses the shared deployment resolver for adapter and Gemini model selection. Base `1620d882`, branch `feat/athena-provider-configuration`. PR #1289 owns the Gemini photo request body, and this slice only changes adapter configuration. Per-request routing and benchmarked fallback remain open.
+
 ## Athena deployment configuration
 
 ASC-002 deployment slice on `feat/athena-configuration-foundation` at base `ecd72ef4`: versioned server-only deployment snapshot and shared runtime parsers for flags and daily spend. Prioritize tenant compatibility and the effective-settings API next. PR #1289 still owns overlapping provider and service edits. Merge and deployment evidence are pending.

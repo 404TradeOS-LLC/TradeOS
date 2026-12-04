@@ -14,6 +14,8 @@ permissions, or mutate records.
 ## Athena deployment configuration
 
 Deployment draft availability is resolved independently of context assembly. The configuration snapshot contains no context, actor identity, or credential value. Context providers continue to apply their existing scope and disclosure rules.
+The resolved deployment adapter controls delivery of the context already admitted by the kernel. Context assembly and tenant visibility are unaffected.
+
 
 ## Required Context Sections
 
