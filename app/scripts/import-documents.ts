@@ -30,7 +30,16 @@ import {
  * Exit codes: 0 succeeded (or dry-run valid), 1 failed,
  * 2 quarantined (manifest rejected by the dry run, nothing written).
  */
-function parseArgs(argv: string[]): {
+/**
+ * Recognized option tokens: a missing operand must never be filled
+ * by the next option (`manifest.json --batch-id --dry-run` must not
+ * publish with batch id "--dry-run" and dry-run off). Values that
+ * merely start with "-" but are not recognized options are still
+ * accepted as operands.
+ */
+const OPTION_TOKENS = new Set(["--dry-run", "--batch-id", "--withdraw"]);
+
+export function parseArgs(argv: string[]): {
   manifestPath?: string;
   dryRun: boolean;
   batchId?: string;
@@ -45,7 +54,9 @@ function parseArgs(argv: string[]): {
       args.dryRun = true;
     } else if (arg === "--batch-id") {
       const value = argv[++i];
-      if (!value) throw new Error("invalid_import_arguments: --batch-id needs a value");
+      if (!value || OPTION_TOKENS.has(value)) {
+        throw new Error("invalid_import_arguments: --batch-id needs a value");
+      }
       args.batchId = value;
     } else if (arg === "--withdraw") {
       const documentId = argv[++i];
@@ -59,6 +70,11 @@ function parseArgs(argv: string[]): {
     } else {
       throw new Error(`invalid_import_arguments: unexpected argument ${arg}`);
     }
+  }
+  // --dry-run promises to write nothing; --withdraw writes. Reject
+  // the combination here, before main() can commit the withdrawal.
+  if (args.withdraw && args.dryRun) {
+    throw new Error("invalid_import_arguments: --dry-run cannot be combined with --withdraw");
   }
   return args;
 }
@@ -126,9 +142,11 @@ async function main(): Promise<number> {
   }
 }
 
-main()
-  .then((code) => process.exit(code))
-  .catch((error: unknown) => {
-    console.error(`import-documents: ${(error as Error).message}`);
-    process.exit(1);
-  });
+if (require.main === module) {
+  main()
+    .then((code) => process.exit(code))
+    .catch((error: unknown) => {
+      console.error(`import-documents: ${(error as Error).message}`);
+      process.exit(1);
+    });
+}
