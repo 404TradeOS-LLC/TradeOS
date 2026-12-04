@@ -128,3 +128,28 @@ export function resolvePayPeriodOnOrgChange(currentOrgId: string, nextOrgId: str
   if (nextOrgId === currentOrgId) return currentPeriod;
   return { from: "", through: "", timeZone: deviceTimeZone };
 }
+
+/** Worksheet for manual entry in QuickBooks Time. Its import template is account-specific. */
+export function serializeQuickBooksTimeWorksheet(hours: PayPeriodHours, period: PayPeriod): string {
+  if (!isPayrollDownloadEnabled(false, hours, "employee")) return "";
+  const day = new Intl.DateTimeFormat("en-US", {
+    timeZone: period.timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+  });
+  const rows = selectApprovedHours(hours.included, "employee").map(({ worker, job, shift }) => {
+    const start = Date.parse(shift.started_at);
+    const end = Date.parse(shift.ended_at!);
+    const startDay = day.format(start);
+    const endDay = day.format(Math.max(start, end - 1));
+    const total = calculateShiftHours(shift);
+    const spansDays = startDay !== endDay;
+    return [
+      worker, job, startDay, endDay, spansDays ? "" : total, spansDays ? "Allocate hours across dates" : "",
+      total, shift.break_minutes, shift.started_at, shift.ended_at, period.timeZone, shift.worker_user_id, shift.job_id,
+    ];
+  });
+  return [
+    ["Employee", "Job", "First work date", "Last work date", "Hours for date", "Review", "Net shift hours",
+      "Break minutes", "Clock in (UTC)", "Clock out (UTC)", "Payroll time zone", "TradeOS worker ID", "TradeOS job ID"],
+    ...rows,
+  ].map((row) => row.map(csvCell).join(",")).join("\r\n");
+}
