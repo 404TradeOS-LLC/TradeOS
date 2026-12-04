@@ -349,8 +349,21 @@ export function planDocumentPublish(
   manifest: DocumentManifest,
   existing: readonly ExistingDocumentRevision[],
 ): DocumentPublishPlan {
+  // One observation per document + revision: the DB query returns one
+  // row per passage, so a published multi-passage revision arrives
+  // as several rows with the same revision id — counting rows would
+  // falsely report two current revisions and block supersession.
+  // Rows of one revision agree on digest, state, and order date
+  // (they are the same revision); keep the first.
+  const seenRevisions = new Set<string>();
+  const deduped = existing.filter((row) => {
+    const key = `${row.documentId}|${row.revisionId}`;
+    if (seenRevisions.has(key)) return false;
+    seenRevisions.add(key);
+    return true;
+  });
   const byDocument = new Map<string, ExistingDocumentRevision[]>();
-  for (const row of existing) {
+  for (const row of deduped) {
     const rows = byDocument.get(row.documentId) ?? [];
     rows.push(row);
     byDocument.set(row.documentId, rows);
@@ -413,10 +426,14 @@ export function planDocumentPublish(
 
 /** Minimal client surface the publish/withdraw paths need (real Prisma or a test fake). */
 export interface DocumentImportClient {
-  $transaction<T>(fn: (tx: DocumentImportTransaction) => Promise<T>): Promise<T>;
+  $transaction<T>(
+    fn: (tx: DocumentImportTransaction) => Promise<T>,
+    options?: { timeout?: number },
+  ): Promise<T>;
 }
 export interface DocumentImportTransaction {
   $queryRaw(query: Prisma.Sql): Promise<unknown>;
+  $executeRaw(query: Prisma.Sql): Promise<unknown>;
 }
 
 export interface PublishDocumentManifestResult {
@@ -446,7 +463,11 @@ async function setIngestionFlag(tx: DocumentImportTransaction): Promise<void> {
 }
 
 async function takeDocumentLock(tx: DocumentImportTransaction, documentId: string): Promise<void> {
-  await tx.$queryRaw(
+  // pg_advisory_xact_lock returns void: $queryRaw rejects a void
+  // column ("Failed to deserialize column of type 'void'"), so the
+  // lock goes through $executeRaw like the other advisory locks in
+  // this repository.
+  await tx.$executeRaw(
     Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${"document-ingest:" + documentId}, 0))`,
   );
 }
@@ -464,6 +485,21 @@ function toIsoDate(value: Date | string | null): string | null {
   if (value === null) return null;
   if (value instanceof Date) return value.toISOString().slice(0, 10);
   return String(value).slice(0, 10);
+}
+
+/**
+ * Interactive-transaction deadline for a manifest publish. Prisma's
+ * default is 5 s and a maximum-size manifest (100 documents x 500
+ * passages = 50,000 awaited inserts in one transaction) cannot fit
+ * in it — the whole batch would roll back and the same manifest
+ * would fail the same way on retry. Budget 5 ms per passage insert
+ * plus a 15 s base for locks, planning, and supersession updates,
+ * capped at Prisma's 300 s transaction ceiling. Batching the inserts
+ * would not help: the supersession updates and the inserts must
+ * commit as one unit, so the deadline — not the batching — is the fix.
+ */
+export function documentPublishTimeoutMs(totalPassages: number): number {
+  return Math.min(300_000, 15_000 + Math.max(0, totalPassages) * 5);
 }
 
 /**
@@ -488,6 +524,7 @@ export async function publishDocumentManifest(
   const manifest = documentManifestSchema.parse(input);
   const digest = validation.digest;
   const batchId = options?.batchId ?? randomUUID();
+  const totalPassages = manifest.documents.reduce((n, doc) => n + doc.passages.length, 0);
 
   return client.$transaction(async (tx) => {
     await setIngestionFlag(tx);
@@ -570,7 +607,7 @@ export async function publishDocumentManifest(
       supersededDocuments: plan.supersessions.length,
       duplicateDocuments: plan.duplicateCount,
     };
-  });
+  }, { timeout: documentPublishTimeoutMs(totalPassages) });
 }
 
 export interface WithdrawDocumentRevisionResult {

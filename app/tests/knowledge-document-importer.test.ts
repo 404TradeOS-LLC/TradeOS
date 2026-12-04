@@ -2,6 +2,7 @@ import {
   DOCUMENT_IMPORT_MAX_BODY_CHARS,
   DocumentImportError,
   documentHashForPassages,
+  documentPublishTimeoutMs,
   manifestDigest,
   passageHashForEntry,
   planDocumentPublish,
@@ -343,36 +344,108 @@ describe("planDocumentPublish (pure)", () => {
     ];
     expect(() => planDocumentPublish(manifest, existing)).toThrow(DocumentImportError);
   });
+
+  test("counts one current revision once when its passages are separate rows", () => {
+    // The DB query returns one row per passage: a published
+    // two-passage revision arrives as two rows with the same
+    // revision id. A newer revision must supersede it, not fail
+    // revision-conflict on a phantom second current revision.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2024-01-01";
+    manifest.documents[0].effectiveFrom = "2024-01-01";
+    const digest = manifestDigest(validManifest());
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: digest,
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: digest,
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing);
+    expect(plan.actions).toEqual([
+      { documentId: DOC_ID, action: "supersede", supersedesRevisionId: REV_ID },
+    ]);
+    expect(plan.supersessions).toHaveLength(1);
+  });
+
+  test("duplicate publish with multi-passage rows is a duplicate no-op", () => {
+    const manifest = validManifest();
+    const digest = manifestDigest(manifest);
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: digest,
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: digest,
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing);
+    expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "duplicate" }]);
+    expect(plan.duplicateCount).toBe(1);
+    expect(plan.insertCount).toBe(0);
+  });
 });
 
 /** Recording fake client: answers the publish path's raw SQL against in-memory rows. */
 function fakeClient(existingRows: Record<string, unknown>[] = []): {
   client: DocumentImportClient;
   calls: string[];
+  executeCalls: string[];
+  transactionOptions: unknown;
   inserts: number;
   updates: number;
 } {
   const calls: string[] = [];
+  const executeCalls: string[] = [];
   let inserts = 0;
   let updates = 0;
+  let transactionOptions: unknown;
+  const handleSql = (sql: string): unknown => {
+    if (sql.includes("set_config")) return [];
+    if (sql.includes("pg_advisory_xact_lock")) return [];
+    if (sql.includes("insert into knowledge_document_passage")) {
+      inserts += 1;
+      return [];
+    }
+    if (sql.includes("update knowledge_document_passage")) {
+      updates += 1;
+      return [{ passage_id: PASSAGE_ID_1 }];
+    }
+    if (sql.includes("from knowledge_document_passage")) return existingRows;
+    return [];
+  };
   const client: DocumentImportClient = {
-    async $transaction<T>(fn: (tx: { $queryRaw: (q: { sql: string }) => Promise<unknown> }) => Promise<T>): Promise<T> {
+    async $transaction<T>(
+      fn: (tx: { $queryRaw: (q: { sql: string }) => Promise<unknown>; $executeRaw: (q: { sql: string }) => Promise<unknown> }) => Promise<T>,
+      options?: { timeout?: number },
+    ): Promise<T> {
+      transactionOptions = options;
       const tx = {
         async $queryRaw(query: { sql: string }): Promise<unknown> {
           calls.push(query.sql);
-          const sql = query.sql;
-          if (sql.includes("set_config")) return [];
-          if (sql.includes("pg_advisory_xact_lock")) return [];
-          if (sql.includes("insert into knowledge_document_passage")) {
-            inserts += 1;
-            return [];
-          }
-          if (sql.includes("update knowledge_document_passage")) {
-            updates += 1;
-            return [{ passage_id: PASSAGE_ID_1 }];
-          }
-          if (sql.includes("from knowledge_document_passage")) return existingRows;
-          return [];
+          return handleSql(query.sql);
+        },
+        async $executeRaw(query: { sql: string }): Promise<unknown> {
+          executeCalls.push(query.sql);
+          return handleSql(query.sql);
         },
       };
       return fn(tx as never);
@@ -381,6 +454,10 @@ function fakeClient(existingRows: Record<string, unknown>[] = []): {
   return {
     client,
     calls,
+    executeCalls,
+    get transactionOptions() {
+      return transactionOptions;
+    },
     get inserts() {
       return inserts;
     },
@@ -404,7 +481,11 @@ describe("publishDocumentManifest (recording fake)", () => {
     expect(fake.inserts).toBe(2);
     expect(fake.updates).toBe(0);
     expect(fake.calls[0]).toContain("set_config");
-    expect(fake.calls.some((c) => c.includes("pg_advisory_xact_lock"))).toBe(true);
+    // pg_advisory_xact_lock returns void: the lock goes through
+    // $executeRaw, never $queryRaw (Prisma rejects a void column
+    // through the query path).
+    expect(fake.executeCalls.some((c) => c.includes("pg_advisory_xact_lock"))).toBe(true);
+    expect(fake.calls.some((c) => c.includes("pg_advisory_xact_lock"))).toBe(false);
   });
 
   test("duplicate publish writes nothing", async () => {
@@ -449,12 +530,70 @@ describe("publishDocumentManifest (recording fake)", () => {
     expect(fake.inserts).toBe(2);
   });
 
+  test("newer revision supersedes a multi-passage current revision (one row per passage)", async () => {
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2024-01-01";
+    manifest.documents[0].effectiveFrom = "2024-01-01";
+    // The existing-revision query returns one row per passage, so
+    // the current revision arrives as two rows with the same
+    // revision id — that must not read as two current revisions.
+    const fake = fakeClient([
+      {
+        document_id: DOC_ID,
+        revision_id: REV_ID,
+        manifest_sha256: "a".repeat(64),
+        publication_state: "current",
+        published_on: "2020-01-01",
+        effective_from: "2020-01-01",
+      },
+      {
+        document_id: DOC_ID,
+        revision_id: REV_ID,
+        manifest_sha256: "a".repeat(64),
+        publication_state: "current",
+        published_on: "2020-01-01",
+        effective_from: "2020-01-01",
+      },
+    ]);
+    const result = await publishDocumentManifest(fake.client, manifest, { batchId: "batch-4" });
+    expect(result.supersededDocuments).toBe(1);
+    expect(result.insertedDocuments).toBe(1);
+    expect(fake.updates).toBe(1);
+    expect(fake.inserts).toBe(2);
+  });
+
+  test("publish passes a transaction timeout that covers the manifest", async () => {
+    const fake = fakeClient();
+    const manifest = validManifest();
+    await publishDocumentManifest(fake.client, manifest, { batchId: "batch-5" });
+    const options = fake.transactionOptions as { timeout?: number } | undefined;
+    expect(options?.timeout).toBe(documentPublishTimeoutMs(2));
+    expect(options?.timeout).toBeGreaterThan(5_000);
+  });
+
   test("invalid manifest never reaches the transaction", async () => {
     const manifest = validManifest();
     manifest.documents[0].passages[0].passageSha256 = "0".repeat(64);
     const fake = fakeClient();
     await expect(publishDocumentManifest(fake.client, manifest)).rejects.toThrow(DocumentImportError);
     expect(fake.calls).toEqual([]);
+  });
+});
+
+describe("documentPublishTimeoutMs", () => {
+  test("covers the largest manifest the validator accepts", () => {
+    // 100 documents x 500 passages = 50,000 inserts, inside Prisma's
+    // 300 s transaction ceiling and far above the 5 s default.
+    expect(documentPublishTimeoutMs(50_000)).toBe(265_000);
+    expect(documentPublishTimeoutMs(50_000)).toBeLessThanOrEqual(300_000);
+  });
+
+  test("grows with the manifest and never drops below the base", () => {
+    expect(documentPublishTimeoutMs(0)).toBe(15_000);
+    expect(documentPublishTimeoutMs(2)).toBe(15_010);
+    expect(documentPublishTimeoutMs(100)).toBeGreaterThan(documentPublishTimeoutMs(2));
+    expect(documentPublishTimeoutMs(1_000_000)).toBe(300_000);
   });
 });
 
