@@ -646,6 +646,125 @@ describe("AIE-003 Slice 3 — verifyDraftClaims (Gate 2, exact-match-first)", ()
     });
   });
 
+  describe("reviewedGate — the send-path reviewed exception (customer-estimate only)", () => {
+    // Send-path design §5/§8: a reviewed unverified/stale catalog amount
+    // (evidence org-record / knowledge-reference) passes, labelled, in a
+    // customer-facing draft when the DES-10-F2 checklist is complete.
+    // Drift cannot pass through it — the send-claims builder admits a
+    // catalog claim only for a line amount that still equals its catalog
+    // row's current price, so the drift check is covered in
+    // sendClaims.test.ts, not here.
+    function orgUnverifiedClaim(): AthenaClaim {
+      return amountClaim({
+        id: "claim-copper-unverified",
+        evidence: [
+          evidence({
+            provenanceStatus: "unverified-legacy",
+            asOfDate: undefined,
+          }),
+        ],
+        state: "unverified",
+        reason: "no recorded source/date",
+      });
+    }
+
+    it("passes a reviewed unverified org-record amount in a customer-facing draft, labelled", () => {
+      const result = verify("Copper Pipe is $8.25 per ft.", [orgUnverifiedClaim()], {
+        destination: "customer-estimate",
+        reviewedGate: { reviewComplete: true },
+      });
+      expect(result.verdict).toBe("passed");
+      expect(result.warnings).toContainEqual(
+        expect.objectContaining({ code: "truth_protocol_reviewed_label" })
+      );
+    });
+
+    it("refuses the same amount without the reviewed gate", () => {
+      const result = verify("Copper Pipe is $8.25 per ft.", [orgUnverifiedClaim()], {
+        destination: "customer-estimate",
+      });
+      expect(result.verdict).toBe("refused");
+    });
+
+    it("refuses the same amount when the checklist is incomplete", () => {
+      const result = verify("Copper Pipe is $8.25 per ft.", [orgUnverifiedClaim()], {
+        destination: "customer-estimate",
+        reviewedGate: { reviewComplete: false },
+      });
+      expect(result.verdict).toBe("refused");
+    });
+
+    it("passes a reviewed stale catalog amount, labelled with the stale reason", () => {
+      const stale = amountClaim({
+        evidence: [evidence({ asOfDate: "2026-08-01T00:00:00.000Z" })],
+        state: "stale",
+        reason: "price older than 90 days",
+      });
+      const result = verify("Copper Pipe is $8.25 per ft.", [stale], {
+        destination: "customer-estimate",
+        reviewedGate: { reviewComplete: true },
+      });
+      expect(result.verdict).toBe("passed");
+      expect(result.warnings).toContainEqual(
+        expect.objectContaining({ code: "truth_protocol_reviewed_label" })
+      );
+    });
+
+    it("refuses a conflicting catalog amount even after review", () => {
+      const conflict = {
+        ...orgUnverifiedClaim(),
+        state: "conflicting" as const,
+        reason: "evidence disagrees on this price",
+      };
+      const result = verify("Copper Pipe is $8.25 per ft.", [conflict], {
+        destination: "customer-estimate",
+        reviewedGate: { reviewComplete: true },
+      });
+      expect(result.verdict).toBe("refused");
+      expect(result.refusalCode).toBe("truth_protocol_conflict_refusal");
+    });
+
+    it("does not let an owner-stated amount pass through the reviewed gate alone", () => {
+      const ownerStated = amountClaim({
+        id: "claim-owner-stated",
+        evidence: [
+          evidence({
+            kind: "owner-stated",
+            providerId: "tradeos.athena.kernel.request",
+            sourceId: "estimate:estimate-1:clause-1",
+          }),
+        ],
+        state: "unverified",
+        reason: "contractor-stated — confirm before quoting",
+      });
+      const result = verify("Copper Pipe is $8.25 per ft.", [ownerStated], {
+        destination: "customer-estimate",
+        reviewedGate: { reviewComplete: true },
+      });
+      expect(result.verdict).toBe("refused");
+    });
+
+    it("passes a total whose inputs are one verified and one reviewed amount, labelled", () => {
+      const result = verify(
+        "Copper Pipe is $8.25 per ft.\n3-5/8 Inch 20 Gauge Steel Stud Install is $1.98 per LF.\nTotal: $10.23",
+        [amountClaim(), referenceClaim()],
+        { destination: "customer-estimate", reviewedGate: { reviewComplete: true } }
+      );
+      expect(result.verdict).toBe("passed");
+      expect(result.warnings).toContainEqual(
+        expect.objectContaining({ code: "truth_protocol_reviewed_label" })
+      );
+    });
+
+    it("does not change contractor chat: the reviewed gate still downgrades there", () => {
+      const result = verify("3-5/8 Inch 20 Gauge Steel Stud Install is $1.98 per LF.", [referenceClaim()], {
+        destination: "contractor-chat",
+        reviewedGate: { reviewComplete: true },
+      });
+      expect(result.verdict).toBe("downgraded");
+    });
+  });
+
   describe("supported assertion forms (post-merge risk: define them, don't imply more)", () => {
     it("refuses a draft inventing a date — dates are scanned in AIE-005 (follow-up to Slice 3)", () => {
       // AIE-005 follow-up: the Slice 3 gap test pinned dates as unscanned.

@@ -1,4 +1,5 @@
 import type { ProposalStatus } from "../../domain";
+import type { SendSnapshot } from "./sendClaims";
 
 export type ProposalSelectionStatus = "action_required" | "confirmed";
 
@@ -155,6 +156,12 @@ export interface ProposalDTO {
   // pipeline has no clean hook for allowance sums, and wiring it in is a
   // separate follow-up (see docs/modules/proposals.md).
   allowancesTotal: number;
+  // Send-path design §2: the frozen verified amounts + labels from the
+  // last gated transition, when one exists. The customer portal renders
+  // these labels next to the Investment and allowance amounts; staff
+  // views show the same record the customer sees. Null for drafts and
+  // for proposals sent before the gate landed (live render fallback).
+  sendSnapshot: SendSnapshot | null;
 }
 
 export interface ProposalDraftPreviewDTO {

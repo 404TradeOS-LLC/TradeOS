@@ -29,6 +29,16 @@ const mockPrisma = {
   contract: {
     findFirst: jest.fn(),
   },
+  costItem: {
+    findFirst: jest.fn(),
+    findMany: jest.fn(),
+  },
+  assembly: {
+    findFirst: jest.fn(),
+  },
+  assemblyItem: {
+    findMany: jest.fn().mockResolvedValue([]),
+  },
   organization: {
     findUnique: jest.fn(),
   },
@@ -561,6 +571,13 @@ describe("ProposalsService", () => {
       finalPrice: 1500,
       scopeOfWork: "Install a sign",
     });
+    // The unified send gate runs before the conditional transition: the
+    // estimate total must agree with the proposal price or the gate
+    // refuses first. An empty, price-matching estimate passes it.
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", orgId: "org-1", projectId: "project-1",
+      pricingBasis: "catalog", statedTotal: null, totalPrice: 1500, lineItems: [],
+    });
     mockPrisma.proposal.updateMany.mockResolvedValueOnce({ count: 0 });
 
     await expect(new ProposalsService().acceptOffline("proposal-1", {
@@ -784,6 +801,12 @@ describe("ProposalsService", () => {
     const draft = { ...proposalRow("draft"), sentAt: null, finalPrice: 1500, scopeOfWork: "Install a sign" };
     const accepted = { ...proposalRow("accepted"), sentAt: null, finalPrice: 1500, scopeOfWork: "Install a sign" };
     mockPrisma.proposal.findFirst.mockResolvedValueOnce(draft).mockResolvedValueOnce(accepted);
+    // The unified send gate runs before the status flip: the estimate
+    // total must agree with the proposal price or the gate refuses first.
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", orgId: "org-1", projectId: "project-1",
+      pricingBasis: "catalog", statedTotal: null, totalPrice: 1500, lineItems: [],
+    });
     mockPrisma.proposal.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.proposalDelivery.create.mockResolvedValue({});
 
@@ -802,12 +825,15 @@ describe("ProposalsService", () => {
         eventType: "proposal.accepted",
         actorUserId: "owner-1",
         recipientEmail: null,
-        metadataJson: {
+        // The gated transition freezes the verified snapshot in the
+        // delivery event alongside the acceptance audit fields.
+        metadataJson: expect.objectContaining({
           previousStatus: "draft", newStatus: "accepted",
           acceptanceChannel: "in_person",
           acceptanceNote: "Customer reviewed the written estimate and approved on site.",
           source: "staff_recorded_offline",
-        },
+          verifiedSnapshot: expect.objectContaining({ total: 1500 }),
+        }),
       }),
     });
     expect(mockPrisma.project.update).toHaveBeenCalledWith({ where: { id: "project-1" }, data: { status: "awarded" } });
@@ -1377,13 +1403,16 @@ describe("ProposalsService", () => {
   });
 });
 
-describe("ProposalsService owner-stated send gate", () => {
-  // Stated-total path (fix-list item 17, part 2; design §5): proposal
-  // send is the wired customer-estimate Truth Protocol boundary. An
-  // owner-stated amount never reaches a customer without the review
-  // gate (DES-10-F2 checklist complete AND stated-total variance $0).
-  // The Crowell numbers are the design's worked case: 7 lines summing
-  // to exactly $700.00, touch-ups 3.875 hrs × $40 = $155.
+describe("ProposalsService customer-estimate send gate", () => {
+  // Unified send gate (design §2–§8; replaces the #1276 stated-total-only
+  // gate): proposal send is the wired customer-estimate Truth Protocol
+  // boundary for catalog, stated-total, mixed, and hand-entered
+  // estimates alike, and the same gate runs at the acceptOffline() and
+  // resend() bypasses. An unverified amount never reaches a customer
+  // without the review gate (DES-10-F2 checklist complete); a drifted
+  // or missing catalog row refuses outright. The Crowell numbers are the
+  // design's worked case: 7 lines summing to exactly $700.00, touch-ups
+  // 3.875 hrs × $40 = $155.
   const CROWELL_DESCRIPTIONS = [
     "Bathtub deep cleaning (cleaning only)",
     "New flooring cleanup, vacuum + damp-mop, ~600 SF",
@@ -1523,7 +1552,84 @@ describe("ProposalsService owner-stated send gate", () => {
     expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
   });
 
-  it("skips the gate entirely for a catalog estimate", async () => {
+  // Catalog fixtures for the unified gate: one material line priced
+  // from the DB catalog at $10.00/FT, 2 FT = $20.00, estimate total
+  // $20.00. The mock pricing services run against the same mocked
+  // Prisma client, so the drift comparison exercises the real
+  // `getUnitCost` arithmetic.
+  const CATALOG_REVIEWED_AT = new Date("2026-12-03T12:00:00.000Z");
+  const CATALOG_PRICE_AT = new Date("2026-12-01T00:00:00.000Z");
+
+  function catalogLineRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "line-1",
+      estimateId: "estimate-1",
+      description: "Copper Pipe",
+      quantity: 2,
+      unitOfMeasure: "FT",
+      unitCost: 10,
+      lineCost: 20,
+      costItemId: "cost-item-1",
+      assemblyId: null,
+      sourceKey: null,
+      costType: "material",
+      sortOrder: 1,
+      ...overrides,
+    };
+  }
+
+  function catalogEstimateRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      pricingBasis: "catalog",
+      statedTotal: null,
+      totalPrice: 20,
+      exclusionsReviewedAt: CATALOG_REVIEWED_AT,
+      priceSourcesReviewedAt: CATALOG_REVIEWED_AT,
+      createdAt: new Date("2026-12-01T00:00:00.000Z"),
+      lineItems: [catalogLineRow()],
+      ...overrides,
+    };
+  }
+
+  function mockCatalogMaterial(unitCost = 10) {
+    mockPrisma.costItem.findMany.mockResolvedValue([
+      { id: "cost-item-1", material: { lastPriceUpdate: CATALOG_PRICE_AT } },
+    ]);
+    mockPrisma.costItem.findFirst.mockResolvedValue({
+      id: "cost-item-1",
+      productionRate: null,
+      laborRate: null,
+      material: { unitCost, wasteFactorPct: 0, lastPriceUpdate: CATALOG_PRICE_AT },
+      equipment: null,
+    });
+  }
+
+  function mockAcceptedOffline() {
+    mockPrisma.proposal.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({
+      ...proposalRow("accepted"),
+      estimateId: "estimate-1",
+      respondedAt: new Date(),
+      deliveries: [
+        {
+          id: "delivery-1",
+          proposalId: "proposal-1",
+          eventType: "proposal.accepted",
+          deliveryChannel: "app",
+          recipientEmail: null,
+          actorUserId: "owner-1",
+          metadataJson: { previousStatus: "draft", newStatus: "accepted" },
+          occurredAt: new Date(),
+          createdAt: new Date(),
+        },
+      ],
+    });
+  }
+
+  it("passes a catalog estimate with nothing to check", async () => {
     mockPrisma.proposal.findFirst.mockResolvedValueOnce(draftProposalRow());
     mockPrisma.estimate.findFirst.mockResolvedValue({
       id: "estimate-1",
@@ -1534,6 +1640,252 @@ describe("ProposalsService owner-stated send gate", () => {
       lineItems: [],
     });
     mockSuccessfulSend();
+
+    const proposal = await new ProposalsService().send("proposal-1", "org-1", "owner-1");
+    expect(proposal.status).toBe("sent");
+  });
+
+  it("refuses a catalog estimate before review and sends nothing", async () => {
+    mockCatalogMaterial();
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({ ...draftProposalRow(), finalPrice: 20 });
+    mockPrisma.estimate.findFirst.mockResolvedValue(
+      catalogEstimateRow({ exclusionsReviewedAt: null, priceSourcesReviewedAt: null }),
+    );
+
+    await expect(new ProposalsService().send("proposal-1", "org-1", "owner-1")).rejects.toThrow(
+      /cannot be sent/,
+    );
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+    expect(mockActivityRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: "proposal.send_refused" }),
+    );
+  });
+
+  it("sends a reviewed catalog estimate labelled and freezes the snapshot in the sent event", async () => {
+    mockCatalogMaterial();
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({ ...draftProposalRow(), finalPrice: 20 });
+    mockPrisma.estimate.findFirst.mockResolvedValue(catalogEstimateRow());
+    mockSuccessfulSend();
+
+    const proposal = await new ProposalsService().send("proposal-1", "org-1", "owner-1");
+    expect(proposal.status).toBe("sent");
+    expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventType: "proposal.sent",
+          metadataJson: expect.objectContaining({
+            verifiedSnapshot: expect.objectContaining({
+              total: 20,
+              lines: [
+                expect.objectContaining({
+                  lineId: "line-1",
+                  label: "[claim: unverified — no recorded source/date]",
+                }),
+              ],
+            }),
+          }),
+        }),
+      }),
+    );
+  });
+
+  it("refuses a catalog line edited after application as drift", async () => {
+    mockCatalogMaterial();
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({ ...draftProposalRow(), finalPrice: 24 });
+    mockPrisma.estimate.findFirst.mockResolvedValue(
+      catalogEstimateRow({
+        totalPrice: 24,
+        lineItems: [catalogLineRow({ unitCost: 12, lineCost: 24 })],
+      }),
+    );
+
+    await expect(new ProposalsService().send("proposal-1", "org-1", "owner-1")).rejects.toThrow(
+      /cannot be sent/,
+    );
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses a catalog line whose row was deleted", async () => {
+    mockPrisma.costItem.findMany.mockResolvedValue([]);
+    mockPrisma.costItem.findFirst.mockResolvedValue(null);
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({ ...draftProposalRow(), finalPrice: 20 });
+    mockPrisma.estimate.findFirst.mockResolvedValue(catalogEstimateRow());
+
+    await expect(new ProposalsService().send("proposal-1", "org-1", "owner-1")).rejects.toThrow(
+      /cannot be sent/,
+    );
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("loads catalog rows org-scoped, so a foreign-org row yields no claim and refuses", async () => {
+    mockPrisma.costItem.findMany.mockResolvedValue([]);
+    mockPrisma.costItem.findFirst.mockResolvedValue(null);
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({ ...draftProposalRow(), finalPrice: 20 });
+    mockPrisma.estimate.findFirst.mockResolvedValue(catalogEstimateRow());
+
+    await expect(new ProposalsService().send("proposal-1", "org-1", "owner-1")).rejects.toThrow(
+      /cannot be sent/,
+    );
+    expect(mockPrisma.costItem.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ orgId: "org-1" }) }),
+    );
+  });
+
+  it("refuses when the proposal final price disagrees with the estimate total", async () => {
+    mockCatalogMaterial();
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({ ...draftProposalRow(), finalPrice: 25 });
+    mockPrisma.estimate.findFirst.mockResolvedValue(catalogEstimateRow());
+
+    await expect(new ProposalsService().send("proposal-1", "org-1", "owner-1")).rejects.toThrow(
+      /cannot be sent/,
+    );
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("sends a reviewed range-and-allowance proposal labelled", async () => {
+    mockCatalogMaterial();
+    mockPrisma.proposalAllowance.findMany.mockResolvedValueOnce([
+      { id: "allow-1", description: "Appliance allowance", amount: 500 },
+    ]);
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({
+      ...draftProposalRow(),
+      finalPrice: 20,
+      priceLow: 15,
+      priceHigh: 25,
+    });
+    mockPrisma.estimate.findFirst.mockResolvedValue(catalogEstimateRow());
+    mockSuccessfulSend();
+
+    const proposal = await new ProposalsService().send("proposal-1", "org-1", "owner-1");
+    expect(proposal.status).toBe("sent");
+    expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          metadataJson: expect.objectContaining({
+            verifiedSnapshot: expect.objectContaining({
+              allowances: [
+                expect.objectContaining({
+                  id: "allow-1",
+                  label: "[claim: unverified — contractor-stated — confirm before quoting]",
+                }),
+              ],
+            }),
+          }),
+        }),
+      }),
+    );
+  });
+
+  it("refuses a no-estimate range-and-allowance proposal: no checklist exists to review it", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({
+      ...draftProposalRow(),
+      estimateId: null,
+      priceLow: 100,
+      priceHigh: 200,
+    });
+    mockPrisma.proposalAllowance.findMany.mockResolvedValueOnce([
+      { id: "allow-1", description: "Appliance allowance", amount: 500 },
+    ]);
+    mockPrisma.estimate.findFirst.mockResolvedValue(null);
+
+    await expect(new ProposalsService().send("proposal-1", "org-1", "owner-1")).rejects.toThrow(
+      /cannot be sent/,
+    );
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("acceptOffline refuses an unreviewed catalog estimate", async () => {
+    mockCatalogMaterial();
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({
+      ...draftProposalRow(),
+      scopeOfWork: "Punch list scope",
+      finalPrice: 20,
+    });
+    mockPrisma.estimate.findFirst.mockResolvedValue(
+      catalogEstimateRow({ exclusionsReviewedAt: null, priceSourcesReviewedAt: null }),
+    );
+
+    await expect(
+      new ProposalsService().acceptOffline(
+        "proposal-1",
+        { channel: "in_person", note: "Customer accepted in person at the site visit." },
+        "org-1",
+        "owner-1",
+      ),
+    ).rejects.toThrow(/cannot be sent/);
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+  });
+
+  it("acceptOffline accepts a reviewed catalog estimate and freezes the snapshot", async () => {
+    mockCatalogMaterial();
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({
+      ...draftProposalRow(),
+      scopeOfWork: "Punch list scope",
+      finalPrice: 20,
+    });
+    mockPrisma.estimate.findFirst.mockResolvedValue(catalogEstimateRow());
+    mockAcceptedOffline();
+
+    const proposal = await new ProposalsService().acceptOffline(
+      "proposal-1",
+      { channel: "in_person", note: "Customer accepted in person at the site visit." },
+      "org-1",
+      "owner-1",
+    );
+    expect(proposal.status).toBe("accepted");
+    expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventType: "proposal.accepted",
+          metadataJson: expect.objectContaining({
+            verifiedSnapshot: expect.objectContaining({ total: 20 }),
+          }),
+        }),
+      }),
+    );
+  });
+
+  it("resend re-gates after an edit and refuses the drifted estimate", async () => {
+    mockCatalogMaterial();
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({
+      ...proposalRow("sent"),
+      estimateId: "estimate-1",
+      finalPrice: 24,
+    });
+    mockPrisma.estimate.findFirst.mockResolvedValue(
+      catalogEstimateRow({
+        totalPrice: 24,
+        lineItems: [catalogLineRow({ unitCost: 12, lineCost: 24 })],
+      }),
+    );
+
+    await expect(new ProposalsService().resend("proposal-1", "org-1", "owner-1")).rejects.toThrow(
+      /cannot be sent/,
+    );
+    expect(mockPrisma.proposal.update).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+  });
+
+  it("sends after a refused send is fixed by completing the review (idempotent retry)", async () => {
+    mockCatalogMaterial();
+    mockPrisma.proposal.findFirst
+      .mockResolvedValueOnce({ ...draftProposalRow(), finalPrice: 20 })
+      .mockResolvedValueOnce({ ...draftProposalRow(), finalPrice: 20 });
+    mockPrisma.estimate.findFirst
+      .mockResolvedValueOnce(
+        catalogEstimateRow({ exclusionsReviewedAt: null, priceSourcesReviewedAt: null }),
+      )
+      .mockResolvedValueOnce(catalogEstimateRow());
+    mockSuccessfulSend();
+
+    await expect(new ProposalsService().send("proposal-1", "org-1", "owner-1")).rejects.toThrow(
+      /cannot be sent/,
+    );
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
 
     const proposal = await new ProposalsService().send("proposal-1", "org-1", "owner-1");
     expect(proposal.status).toBe("sent");

@@ -584,6 +584,80 @@ export function formatClaimTag(claim: AthenaClaim): string {
   return claim.reason ? `[claim: ${claim.state} — ${claim.reason}]` : `[claim: ${claim.state}]`;
 }
 
+/**
+ * Send-path claim construction (design
+ * `docs/athena/roadmap/customer-estimate-send-path-design.md` §3, §8).
+ *
+ * The proposal send gate rebuilds amount claims from the stored estimate
+ * record — there is no provider section and no generation record at send
+ * time, so `buildClaims` cannot run. This is the one pure constructor the
+ * send-claims builder (`app/modules/proposals/sendClaims.ts`) uses: one
+ * amount claim per asserted line/range/allowance amount, with the caller
+ * supplying the evidence the line resolved to. State derivation is the
+ * shared `deriveClaimState` — the gate adds no new claim states.
+ */
+export interface SendLineClaimInput {
+  /** Human-readable subject the draft text asserts (line description, "Price low", "Allowance: …"). */
+  subject: string;
+  /** The amount asserted for the line (lineCost, range endpoint, allowance amount). */
+  amount: number;
+  /** Unit the amount is per (line unit of measure; undefined for a bare range/allowance amount). */
+  unit?: string;
+  /** Claim field: "lineAmount" for estimate lines, "allowanceAmount" for allowances, "rangeLow"/"rangeHigh" for range endpoints. */
+  field: string;
+  /** Evidence source id (cost-item/assembly id, or an estimate-scoped id for contractor-stated amounts). */
+  sourceId: string;
+  /** Evidence kind the line resolved to ("org-record", "knowledge-reference", "owner-stated"). */
+  evidenceKind: EvidenceKind;
+  /**
+   * Provenance of the evidence. DB catalog rows carry no stored
+   * provenance — the only `provenanceStatus` column in the schema is on
+   * the research-candidate queue, not on CostItem/Material/LaborRate —
+   * so a catalog line is "unverified-legacy" by construction until the
+   * AIE-006 governed registry exists.
+   */
+  provenanceStatus: CostDataProvenanceStatus;
+  /** Freshness datum when one exists (Material.lastPriceUpdate; estimate creation for contractor-stated). */
+  asOfDate?: string;
+  orgId: string;
+  priceKind?: PriceKind;
+}
+
+export function buildSendLineClaim(input: SendLineClaimInput, now: Date = new Date()): AthenaClaim {
+  const subjectId = subjectIdForMaterial(input.subject, input.unit);
+  const value = amountValue(input.subject, input.amount, input.unit);
+  const evidence: EvidenceSource = {
+    kind: input.evidenceKind,
+    providerId: "tradeos.costbook",
+    providerVersion: "1.0.0",
+    sourceId: input.sourceId,
+    fetchedAt: now.toISOString(),
+    provenanceStatus: input.provenanceStatus,
+    ...(input.asOfDate !== undefined ? { asOfDate: input.asOfDate } : {}),
+    orgId: input.orgId,
+  };
+  return toClaim("amount", input.field, value, subjectId, input.sourceId, [evidence], now, input.priceKind ?? priceKindForUnit(input.unit));
+}
+
+/**
+ * Send-path helper: the amount claim built for one line subject, if
+ * admitted. The stated-total branch rebuilds through `buildClaims`
+ * (the #1276 rebuild, reused unchanged), so the gate locates each
+ * line's claim by canonical subject identity instead of rebuilding it.
+ * Two lines sharing a description + unit share a subject id — the first
+ * match is representative: the conflict pass marks both with the same
+ * state/reason, and identical amounts build identical claims.
+ */
+export function findSendLineClaim(
+  claims: AthenaClaim[],
+  subject: string,
+  unit: string | undefined,
+  field: string
+): AthenaClaim | undefined {
+  const subjectId = subjectIdForMaterial(subject, unit);
+  return claims.find((claim) => claim.subjectId === subjectId && claim.field === field);
+}
+
 function evidenceForRow(
   section: AthenaProviderSection,
   orgId: string,

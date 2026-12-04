@@ -11,10 +11,15 @@ export function ProposalSelectionsAllowancesReadonly({
   selections,
   allowances,
   allowancesTotal,
+  allowanceLabels,
 }: {
   selections: ProposalSelection[];
   allowances: ProposalAllowance[];
   allowancesTotal: number;
+  // Send-path design §5: D2 labels frozen at the last gated transition,
+  // by allowance id. Optional — an older API omits them and the rows
+  // render without labels.
+  allowanceLabels?: Record<string, string | null>;
 }) {
   if (selections.length === 0 && allowances.length === 0) return null;
 
@@ -60,7 +65,12 @@ export function ProposalSelectionsAllowancesReadonly({
               {allowances.map((allowance) => (
                 <li key={allowance.id} className="flex items-start justify-between gap-3 rounded-lg border border-border/60 p-3">
                   <div className="font-medium">{allowance.description}</div>
-                  <div className="font-medium">{formatInvoiceCurrency(allowance.amount)}</div>
+                  <div className="text-right">
+                    <div className="font-medium">{formatInvoiceCurrency(allowance.amount)}</div>
+                    {allowanceLabels?.[allowance.id] ? (
+                      <div className="mt-1 text-xs text-muted-foreground">{allowanceLabels[allowance.id]}</div>
+                    ) : null}
+                  </div>
                 </li>
               ))}
             </ul>
