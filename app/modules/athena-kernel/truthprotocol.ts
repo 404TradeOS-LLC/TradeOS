@@ -51,6 +51,19 @@
 //   warning), and a total whose every matched amount is owner-stated
 //   passes under the same gate (the §5 derived-total rule).
 //
+//   Reviewed-catalog exception (send-path design, §5/§8): a reviewed
+//   `unverified` / `stale` catalog amount — evidence kind `org-record`
+//   or `knowledge-reference` — passes, labelled, in a customer-facing
+//   draft when the DES-10-F2 checklist is complete (passed as
+//   `reviewedGate`). The label is the claim's own reason (reference
+//   data / no recorded source/date / stale reason), carried by a
+//   `truth_protocol_reviewed_label` warning. A total whose every matched
+//   amount passes — verified, owner-stated-gated, or catalog-reviewed —
+//   passes under the same per-input rule. Drift cannot pass through
+//   this exception: the send-claims builder admits a catalog claim only
+//   for a line amount that still equals its catalog row's current
+//   price, so a moved price never reaches this gate as a catalog claim.
+//
 // Supported assertion forms (exact-match-first; anything else is unscanned
 // in Slice 3 and the gap is stated, not hidden):
 //   - Amounts: `$` money tokens. A token binds to the nearest admitted
@@ -194,6 +207,19 @@ export interface VerifyDraftClaimsOptions {
    * The gate never applies to other evidence kinds.
    */
   ownerStatedGate?: { reviewComplete: boolean; varianceZero: boolean };
+  /**
+   * Send-path design (AIE-004 follow-up, §5/§8): the D2 review gate for
+   * catalog amounts in a customer-facing draft. A reviewed `unverified`
+   * / `stale` catalog amount (evidence kind `org-record` /
+   * `knowledge-reference`) passes, labelled, when the DES-10-F2 review
+   * checklist is complete. The gate never applies to other evidence
+   * kinds — an owner-stated amount still needs `ownerStatedGate`, and
+   * a `conflicting` / `unknown` amount refuses even after review. Drift
+   * is enforced at claim-build time, not here: a line whose amount no
+   * longer equals its catalog row's current price never becomes a
+   * catalog claim, so this gate cannot bless a moved price.
+   */
+  reviewedGate?: { reviewComplete: boolean };
 }
 
 // --- Normalization -------------------------------------------------------
@@ -617,6 +643,17 @@ function isUserSupplied(claim: AthenaClaim): boolean {
  */
 function isOwnerStated(claim: AthenaClaim): boolean {
   return claim.evidence.some((source) => source.kind === "owner-stated");
+}
+
+/**
+ * Send-path design (§5/§8): true when the claim's evidence is a catalog
+ * amount — an org Costbook row (`org-record`) or a vendored/KE reference
+ * row (`knowledge-reference`). Only catalog claims can pass through the
+ * `reviewedGate` exception; an owner-stated amount needs
+ * `ownerStatedGate` instead, and a `user-supplied` claim is neither.
+ */
+function isCatalogEvidence(claim: AthenaClaim): boolean {
+  return claim.evidence.some((source) => source.kind === "org-record" || source.kind === "knowledge-reference");
 }
 
 function evidenceKindLabel(kind: AthenaClaim["evidence"][number]["kind"]): string {
@@ -1096,40 +1133,47 @@ export function verifyDraftClaims(
   // Owner-stated claims are the one exception to the customer-estimate
   // refuse row: the review gate (§5) — checklist complete AND variance
   // $0 — is what makes them customer-sendable, labelled. Without it
-  // they refuse like any other unverified amount.
+  // they refuse like any other unverified amount. Reviewed catalog
+  // claims are the second exception (send-path design §5/§8): the
+  // DES-10-F2 checklist complete is what makes an unverified/stale
+  // catalog amount customer-sendable, labelled with its claim reason.
+  // Drift cannot pass through it — the send-claims builder admits a
+  // catalog claim only for a line amount that still equals its catalog
+  // row's current price.
   const ownerStatedGateSatisfied =
     destination === "customer-estimate" &&
     (options.ownerStatedGate?.reviewComplete ?? false) &&
     (options.ownerStatedGate?.varianceZero ?? false);
+  const reviewedGateSatisfied =
+    destination === "customer-estimate" && (options.reviewedGate?.reviewComplete ?? false);
   const conflictingMatched = matched.filter((item) => item.effectiveState.state === "conflicting");
   const customerBlocked = matched.filter(
     (item) =>
       destination === "customer-estimate" &&
       (item.effectiveState.state === "unverified" || item.effectiveState.state === "stale") &&
       !isUserSupplied(item.claim) &&
-      !(isOwnerStated(item.claim) && ownerStatedGateSatisfied)
+      !(isOwnerStated(item.claim) && ownerStatedGateSatisfied) &&
+      !(isCatalogEvidence(item.claim) && reviewedGateSatisfied)
   );
   const unknownMatched = matched.filter((item) => item.effectiveState.state === "unknown");
 
   // A total in a customer-facing draft is only as strong as its inputs
   // (§4.3): it passes when at least one amount assertion matched and
-  // every matched amount assertion is verified; otherwise it is refused
-  // with the draft (no verified inputs to derive from, or an unverified
-  // input already refuses the draft). The stated-total derived-total
-  // rule (§5) is the second pass condition: a total whose every matched
-  // amount is owner-stated passes when the review gate is satisfied —
-  // every line amount admitted, variance $0, review complete.
+  // every matched amount passes on its own — verified, owner-stated
+  // under its review gate, or catalog under the reviewed gate. The
+  // stated-total derived-total rule (§5) is the all-owner-stated case
+  // of this per-input rule: a total whose every matched amount is
+  // owner-stated passes when the review gate is satisfied — every line
+  // amount admitted, variance $0, review complete.
   const amountMatched = matched.filter((item) => item.kind === "amount");
-  const allOwnerStated =
-    amountMatched.length > 0 && amountMatched.every((item) => isOwnerStated(item.claim));
+  const amountPasses = (item: (typeof matched)[number]): boolean =>
+    item.effectiveState.state === "verified" ||
+    (isOwnerStated(item.claim) && ownerStatedGateSatisfied) ||
+    (isCatalogEvidence(item.claim) && reviewedGateSatisfied);
   const totalRefused =
     destination === "customer-estimate" &&
     totals.length > 0 &&
-    !(
-      amountMatched.length > 0 &&
-      (amountMatched.every((item) => item.effectiveState.state === "verified") ||
-        (allOwnerStated && ownerStatedGateSatisfied))
-    );
+    !(amountMatched.length > 0 && amountMatched.every(amountPasses));
 
   const hasRefusal =
     invented.length > 0 ||
@@ -1276,20 +1320,35 @@ export function verifyDraftClaims(
   // customer-facing draft only through the review gate still carry the
   // contractor-stated label — the warning names it, and the asserted
   // claims in the ledger carry the `owner-stated` evidence kind the
-  // renderer labels from. A passed verdict with no owner-stated amounts
-  // carries no warning.
+  // renderer labels from. Reviewed catalog amounts carry the same
+  // treatment under their own gate: the warning counts them, and each
+  // claim's own reason is the label the renderer shows. A passed
+  // verdict with neither carries no warning.
   const ownerStatedPassed =
     destination === "customer-estimate" && ownerStatedGateSatisfied
       ? matched.filter((item) => isOwnerStated(item.claim))
       : [];
-  const warnings: AthenaWarning[] =
-    ownerStatedPassed.length > 0
+  const reviewedPassed =
+    destination === "customer-estimate" && reviewedGateSatisfied
+      ? matched.filter((item) => isCatalogEvidence(item.claim) && item.effectiveState.state !== "verified")
+      : [];
+  const warnings: AthenaWarning[] = [
+    ...(ownerStatedPassed.length > 0
       ? [
           {
             code: "truth_protocol_owner_stated_label",
             message: `${OWNER_STATED_LABEL}: ${ownerStatedPassed.length} owner-stated ${ownerStatedPassed.length === 1 ? "amount" : "amounts"} admitted after review (checklist complete, variance $0).`,
           },
         ]
-      : [];
+      : []),
+    ...(reviewedPassed.length > 0
+      ? [
+          {
+            code: "truth_protocol_reviewed_label",
+            message: `${reviewedPassed.length} catalog ${reviewedPassed.length === 1 ? "amount" : "amounts"} admitted after review (checklist complete) — each labelled in the proposal with its claim reason.`,
+          },
+        ]
+      : []),
+  ];
   return { verdict: "passed", text: draftText, warnings, ledger, refusalCode: null };
 }

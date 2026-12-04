@@ -85,6 +85,15 @@ const serviceAddressB = "20000000-0000-0000-0000-000000000087";
 const equipmentAssetA = "10000000-0000-0000-0000-000000000088";
 const estimateA = "10000000-0000-0000-0000-000000000091";
 const assemblyForEstimateA = "10000000-0000-0000-0000-000000000092";
+// The send-path gate (design PR #1278) prices the estimate's assembly
+// line against the catalog and requires the DES-10-F2 checklist, so the
+// RLS fixture prices the assembly at the line's $20/CY and marks the
+// estimate reviewed — the test is about RLS, not pricing, and needs a
+// sendable proposal.
+const categoryForEstimateA = "10000000-0000-0000-0000-000000000130";
+const subcategoryForEstimateA = "10000000-0000-0000-0000-000000000132";
+const materialForEstimateA = "10000000-0000-0000-0000-000000000133";
+const costItemForEstimateA = "10000000-0000-0000-0000-000000000134";
 const settingsA = "10000000-0000-0000-0000-000000000093";
 const settingsB = "20000000-0000-0000-0000-000000000094";
 const brandProfileA = "10000000-0000-0000-0000-000000000095";
@@ -400,6 +409,46 @@ describe("live organization row-level security", () => {
     await adminClient.assembly.create({
       data: { id: assemblyForEstimateA, orgId: orgA, code: "RLS-TEST-ASM", name: "RLS Test Assembly", unitOfMeasure: "CY" },
     });
+    // Price the assembly at the estimate line's $20/CY (one material leg,
+    // 1 CY per assembly unit, no waste) so the send-path gate's drift
+    // comparison passes; an unpriced assembly rolls up to $0 and the
+    // gate refuses the send as drift.
+    // The costbook hierarchy triggers require the authenticated org to
+    // match the division's org, so the category/subcategory seeds run
+    // inside an orgA admin session (the costbook.rls pattern); the bare
+    // admin client has no org context and the trigger rejects the insert.
+    await inSession(adminUser, orgA, "admin", async () => {
+      await currentTransaction().category.create({
+        data: { id: categoryForEstimateA, divisionId: divisionA, code: "RLS", name: "RLS Test Category" },
+      });
+      await currentTransaction().subcategory.create({
+        data: { id: subcategoryForEstimateA, categoryId: categoryForEstimateA, code: "RLS", name: "RLS Test Subcategory" },
+      });
+    });
+    await adminClient.material.create({
+      data: {
+        id: materialForEstimateA,
+        orgId: orgA,
+        name: "Excavation Fill",
+        unitOfMeasure: "CY",
+        unitCost: 20,
+        wasteFactorPct: 0,
+      },
+    });
+    await adminClient.costItem.create({
+      data: {
+        id: costItemForEstimateA,
+        orgId: orgA,
+        subcategoryId: subcategoryForEstimateA,
+        code: "RLS-EXC",
+        name: "Excavation",
+        unitOfMeasure: "CY",
+        materialId: materialForEstimateA,
+      },
+    });
+    await adminClient.assemblyItem.create({
+      data: { assemblyId: assemblyForEstimateA, costItemId: costItemForEstimateA, quantityPerUnit: 1, sortOrder: 0 },
+    });
     await adminClient.estimate.create({
       data: {
         id: estimateA,
@@ -411,6 +460,10 @@ describe("live organization row-level security", () => {
         subtotalCost: 200,
         totalPrice: 200,
         status: "ready",
+        // DES-10-F2 checklist complete, so the catalog line's unverified
+        // claim passes the send gate's reviewedGate labelled.
+        exclusionsReviewedAt: new Date("2026-12-01T00:00:00.000Z"),
+        priceSourcesReviewedAt: new Date("2026-12-01T00:00:00.000Z"),
       },
     });
     await adminClient.serviceAgreement.create({

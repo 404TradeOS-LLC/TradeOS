@@ -10,10 +10,9 @@ import { ProjectIntakeService } from "../project-intake/service";
 import { ActivityTimelineService } from "../intelligence/service";
 import { getDefaultAthenaEventService } from "../athena-events/service";
 import { legacyProposalStatusMap, normalizeEstimateStatus, normalizeProposalStatus } from "../../domain";
-import { buildClaims, buildOwnerStatedFacts } from "../athena-kernel/claims";
 import { verifyDraftClaims } from "../athena-kernel/truthprotocol";
-import { round2 } from "../estimate-engine/formulas";
-import { computeStatedTotalVariance, parseOwnerStatedClauseIndex } from "../estimate-engine/statedTotal";
+import { buildSendClaimsForEstimate, latestVerifiedSnapshot } from "./sendClaims";
+import type { SendRefusedLine, SendSnapshot } from "./sendClaims";
 import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, buildUpdatedAtRange, QueuePage } from "../shared/pagination";
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
 import { CreateProposalAllowanceInput, CreateProposalInput, CreateProposalSelectionInput, ProposalAllowanceDTO, ProposalDTO, ProposalDeliveryDTO, ProposalDraftPreviewDTO, ProposalQueueFilters, ProposalQueueItemDTO, ProposalSelectionDTO, ProposalSelectionStatus, UpdateProposalAllowanceInput, UpdateProposalSelectionInput } from "./types";
@@ -608,8 +607,14 @@ export class ProposalsService {
 
   async getPdf(id: string, orgId?: string): Promise<ProposalDocument> {
     const row = await this.findOrThrow(id, orgId);
+    // Verified snapshot (§2): a sent/viewed/accepted proposal renders
+    // the amounts frozen at its last gated transition, not the live
+    // estimate lines — an estimate edit after send is invisible until
+    // a re-gated resend freezes a new snapshot. Drafts and legacy sent
+    // proposals (no snapshot) fall back to the live render.
+    const snapshot = latestVerifiedSnapshot(row.deliveries ?? []);
     if (!row.estimateId) {
-      return this.proposalGenerator.generateProjectProposal({ proposalId: id, orgId });
+      return this.proposalGenerator.generateProjectProposal({ proposalId: id, orgId, verifiedSnapshot: snapshot ?? undefined });
     }
     return this.proposalGenerator.generateProposal({
       estimateId: row.estimateId,
@@ -625,6 +630,7 @@ export class ProposalsService {
       priceHigh: row.priceHigh != null ? Number(row.priceHigh) : null,
       finalPrice: row.finalPrice != null ? Number(row.finalPrice) : null,
       paymentScheduleJson: row.paymentScheduleJson,
+      verifiedSnapshot: snapshot ?? undefined,
       // The recorded portal signature (if any) renders in the PDF Acceptance
       // block; the project-draft path reads the same fields from the row.
       acceptance: {
@@ -657,13 +663,14 @@ export class ProposalsService {
     // Recipient guard runs after the draft's own validation and before any
     // mutation, so a malformed draft still reports its own defect first.
     this.assertSendRecipient(row, id);
-    // Stated-total path (fix-list item 17, part 2; design §5): the
-    // customer-estimate Truth Protocol destination, wired at the real
-    // draft boundary — proposal send. An owner-stated amount never
-    // reaches a customer without the review gate (DES-10-F2 checklist
-    // complete AND stated-total variance $0). Catalog proposals skip
-    // this gate entirely.
-    await this.assertOwnerStatedSendGate(row, orgId);
+    // Unified customer-estimate send gate (design §2–§8; replaces the
+    // #1276 stated-total-only gate): catalog, stated-total, mixed, and
+    // hand-entered estimates are all verified at this boundary, and the
+    // verified amounts are frozen into the snapshot the customer reads.
+    // A refusal sends nothing — no status change, no sentAt, no
+    // delivery event, no ProposalSent event (only the refusal activity
+    // event, recorded inside the gate).
+    const snapshot = await this.assertSendGate(row, orgId);
     // Sending and staff-recorded offline approval compete for the same draft.
     // Require the exact revision we validated so neither can overwrite the other.
     const updated = await prisma.proposal.updateMany({
@@ -692,76 +699,167 @@ export class ProposalsService {
       actorUserId,
       eventType: "proposal.sent",
       recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: row.status, newStatus: "sent" },
+      metadata: { previousStatus: row.status, newStatus: "sent", verifiedSnapshot: snapshot },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
     return this.getById(id, orgId);
   }
 
   /**
-   * Stated-total path (fix-list item 17, part 2; design §5) — the
-   * `customer-estimate` Truth Protocol destination at the real draft
-   * boundary. For a proposal whose estimate is `pricingBasis:
-   * "stated-total"`, the owner-stated claims are rebuilt from the
-   * estimate record (one claim per line amount, one for the stated
-   * total, bound to their clauses) and the estimate is rendered as the
-   * draft the customer would see. The gate refuses the send unless the
-   * review gate holds (DES-10-F2 checklist complete AND variance $0);
-   * when it holds, the amounts pass, labelled. The check runs before
+   * Unified customer-estimate send gate (design
+   * `docs/athena/roadmap/customer-estimate-send-path-design.md` §2–§8;
+   * replaces `assertOwnerStatedSendGate`, #1276).
+   *
+   * One enforcement point, one refusal shape, one call site per
+   * transition (`send`, `acceptOffline`, `resend`). The gate loads the
+   * estimate + lines + allowances itself, so no caller can forget to
+   * pass the estimate in. It runs after the recipient guard and before
    * any mutation, so a refusal sends nothing.
    *
-   * Only the stated-total basis is gated: a catalog estimate has no
-   * owner-stated claims, and a proposal with no estimate has nothing
-   * to check. A line whose sourceKey was dropped by duplication falls
-   * back to its sort order for the clause index, so the gate covers the
-   * whole estimate, not just keyed lines.
+   * What it checks, in order:
+   * 1. Final-price drift (§6) and per-line drift / missing catalog rows
+   *    (§3 kinds 2/4) — service-level pre-checks, refused with the
+   *    line named and the fix stated. A drifted line never becomes a
+   *    catalog claim, so the reviewed gate below cannot bless it.
+   * 2. The rebuilt claims against the `customer-estimate` destination
+   *    (`verifyDraftClaims`): verified amounts pass untouched;
+   *    unverified/stale catalog amounts pass labelled only under the
+   *    reviewed gate (DES-10-F2 checklist complete); owner-stated /
+   *    contractor-stated amounts pass labelled only under the
+   *    owner-stated gate (checklist complete AND stated-total variance
+   *    $0 — vacuous when no stated total exists); conflicting, unknown,
+   *    and no-claim amounts refuse even after review.
+   *
+   * On refusal the gate records one proposal activity event
+   * (`proposal.send_refused`, parsed subject + value tokens only, never
+   * draft sentences) and throws 409. The refusal writes nothing else:
+   * no status change, no delivery row (nothing was delivered), no
+   * ProposalSent event. On pass it returns the verified snapshot to
+   * freeze at the transition — the caller attaches it to the
+   * transition's delivery event.
+   *
+   * Open founder decisions (§12) NOT decided here: review freshness
+   * (any complete checklist counts, however old), checklist
+   * invalidation on edit (an edit after review does not clear the
+   * attestation), and stale prices passing labelled instead of
+   * requiring a fresh re-price. v1 accepts those as written.
+   *
+   * Rollback (§11): remove the unified gate call from the three call
+   * sites AND restore `assertOwnerStatedSendGate` at `send()` — the
+   * unified gate replaces it, so removing the unified gate without
+   * restoring it would also remove the stated-total send protection.
+   * The old gate is in git history at 42f9adb6
+   * (`app/modules/proposals/service.ts`, `assertOwnerStatedSendGate`).
    */
-  private async assertOwnerStatedSendGate(
-    row: { id: string; estimateId?: string | null },
+  private async assertSendGate(
+    row: { id: string; projectId: string; estimateId?: string | null; finalPrice?: unknown; priceLow?: unknown; priceHigh?: unknown },
     orgId?: string,
+  ): Promise<SendSnapshot> {
+    const estimate = row.estimateId
+      ? await prisma.estimate.findFirst({
+          where: { id: row.estimateId, orgId },
+          include: { lineItems: { orderBy: { sortOrder: "asc" } } },
+        })
+      : null;
+    const allowances = await prisma.proposalAllowance.findMany({
+      where: { proposalId: row.id },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+    });
+    const build = await buildSendClaimsForEstimate({
+      proposalId: row.id,
+      estimate: estimate
+        ? {
+            id: estimate.id,
+            orgId: estimate.orgId ?? "",
+            pricingBasis: estimate.pricingBasis,
+            statedTotal: estimate.statedTotal != null ? Number(estimate.statedTotal) : null,
+            totalPrice: estimate.totalPrice != null ? Number(estimate.totalPrice) : null,
+            exclusionsReviewedAt: estimate.exclusionsReviewedAt,
+            priceSourcesReviewedAt: estimate.priceSourcesReviewedAt,
+            createdAt: estimate.createdAt,
+          }
+        : null,
+      lines: (estimate?.lineItems ?? []).map((line) => ({
+        id: line.id,
+        description: line.description,
+        quantity: Number(line.quantity),
+        unitOfMeasure: line.unitOfMeasure,
+        unitCost: Number(line.unitCost),
+        lineCost: Number(line.lineCost),
+        costItemId: line.costItemId,
+        assemblyId: line.assemblyId,
+        sourceKey: line.sourceKey,
+        costType: line.costType,
+        sortOrder: line.sortOrder,
+      })),
+      proposalAmounts: {
+        finalPrice: toNullableNumber(row.finalPrice),
+        priceLow: toNullableNumber(row.priceLow),
+        priceHigh: toNullableNumber(row.priceHigh),
+        allowances: allowances.map((allowance) => ({
+          id: allowance.id,
+          description: allowance.description,
+          amount: toNullableNumber(allowance.amount) ?? 0,
+        })),
+      },
+      orgId: orgId ?? estimate?.orgId ?? "",
+    });
+
+    if (build.refused.length > 0) {
+      await this.recordSendRefusal(row, orgId, build.refused);
+      const detail = build.refused
+        .map((entry) => `${entry.subject} (${entry.value}): ${entry.reason}. ${entry.fix}`)
+        .join("; ");
+      throw new ApiError(409, `Proposal ${row.id} cannot be sent: ${detail}`);
+    }
+    if (build.claims.length > 0) {
+      const verification = verifyDraftClaims(build.draftText, build.claims, {
+        destination: "customer-estimate",
+        ownerStatedGate: { reviewComplete: build.reviewComplete, varianceZero: build.varianceZero },
+        reviewedGate: { reviewComplete: build.reviewComplete },
+        now: build.now,
+      });
+      if (verification.verdict === "refused") {
+        const refused: SendRefusedLine[] = verification.ledger.refused.map((entry) => ({
+          subject: entry.subject ?? entry.value,
+          value: entry.value,
+          reason: entry.reason,
+          fix: fixForVerificationRefusal(entry.reason),
+        }));
+        await this.recordSendRefusal(row, orgId, refused);
+        throw new ApiError(409, `Proposal ${row.id} cannot be sent: ${verification.text}`);
+      }
+    }
+    return build.snapshot;
+  }
+
+  /**
+   * §4: a refused send is recorded as a proposal activity event so a
+   * later reader can see the send was attempted and refused, and why.
+   * It is an activity record, NOT a delivery row — nothing was
+   * delivered, so no `proposalDelivery` row is created (the #1276
+   * refusal test pins this). Refused assertions are parsed subject +
+   * value tokens only, never draft sentences (the Gate 3 ledger rule).
+   * A failed audit write never turns a refused send into a sent one:
+   * the 409 still goes out and the failure is logged.
+   */
+  private async recordSendRefusal(
+    row: { id: string; projectId: string },
+    orgId: string | undefined,
+    refused: SendRefusedLine[],
   ): Promise<void> {
-    if (!row.estimateId) return;
-    const estimate = await prisma.estimate.findFirst({
-      where: { id: row.estimateId, orgId },
-      include: { lineItems: { orderBy: { sortOrder: "asc" } } },
-    });
-    if (!estimate || estimate.pricingBasis !== "stated-total") return;
-    const lines = estimate.lineItems.map((line) => ({
-      clauseIndex: parseOwnerStatedClauseIndex(line.sourceKey) ?? line.sortOrder,
-      description: line.description,
-      quantity: Number(line.quantity),
-      unitOfMeasure: line.unitOfMeasure,
-      unitCost: Number(line.unitCost),
-      lineCost: Number(line.lineCost),
-    }));
-    const statedTotal = estimate.statedTotal != null ? Number(estimate.statedTotal) : null;
-    const sum = round2(lines.reduce((total, line) => total + line.lineCost, 0));
-    const reviewComplete = estimate.exclusionsReviewedAt != null && estimate.priceSourcesReviewedAt != null;
-    const varianceZero = statedTotal !== null && computeStatedTotalVariance(statedTotal, sum) === 0;
-    const claims = buildClaims({
-      sections: {},
-      orgId: orgId ?? estimate.orgId ?? "",
-      userFacts:
-        statedTotal === null
-          ? []
-          : buildOwnerStatedFacts({
-              statedTotal,
-              lines,
-              sourceId: `estimate:${estimate.id}`,
-              statedAt: new Date(estimate.createdAt).toISOString(),
-            }),
-      now: new Date(),
-    });
-    const draftText = [
-      ...lines.map((line) => `${line.description} — $${line.lineCost.toFixed(2)}`),
-      `Total: $${sum.toFixed(2)}`,
-    ].join("\n");
-    const verification = verifyDraftClaims(draftText, claims, {
-      destination: "customer-estimate",
-      ownerStatedGate: { reviewComplete, varianceZero },
-    });
-    if (verification.verdict === "refused") {
-      throw new ApiError(409, `Proposal ${row.id} cannot be sent: ${verification.text}`);
+    if (!orgId) return;
+    try {
+      await this.activityService.record({
+        orgId,
+        entityType: "project",
+        entityId: row.projectId,
+        eventType: "proposal.send_refused",
+        title: "Proposal send refused by the customer-estimate check",
+        metadata: { proposalId: row.id, refused },
+      });
+    } catch (error) {
+      console.error("[proposals] failed to record send refusal", error);
     }
   }
 
@@ -879,6 +977,11 @@ export class ProposalsService {
       throw new ApiError(409, "Finish the written scope and final price before recording customer acceptance");
     }
     this.normalizePaymentSchedule(row.paymentScheduleJson);
+    // The offline-acceptance bypass (design §2): a draft recorded as
+    // accepted offline is a customer acceptance of these numbers, so
+    // the same unified gate runs before the status flip. A refusal
+    // records no acceptance.
+    const snapshot = await this.assertSendGate(row, orgId);
     const updated = await prisma.proposal.updateMany({
       where: { id, status: "draft", updatedAt: row.updatedAt, project: { orgId } },
       data: { status: "accepted", respondedAt: new Date() },
@@ -898,6 +1001,7 @@ export class ProposalsService {
         acceptanceChannel: input.channel,
         acceptanceNote: note,
         source: "staff_recorded_offline",
+        verifiedSnapshot: snapshot,
       },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "awarded" } });
@@ -1117,6 +1221,11 @@ export class ProposalsService {
       throw new ApiError(409, `Proposal ${id} cannot be resent from status ${currentStatus}`);
     }
     this.assertSendRecipient(row, id);
+    // Resend re-runs the same gate (design §2): the estimate can change
+    // between send and resend, and the PDF renders estimate lines live —
+    // a resend must never re-deliver amounts that were never gated. A
+    // refusal leaves the proposal in its previous sent/viewed state.
+    const snapshot = await this.assertSendGate(row, orgId);
 
     const updated = await prisma.proposal.update({
       where: { id },
@@ -1132,7 +1241,7 @@ export class ProposalsService {
       actorUserId,
       eventType: "proposal.resent",
       recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: currentStatus, newStatus: "sent" },
+      metadata: { previousStatus: currentStatus, newStatus: "sent", verifiedSnapshot: snapshot },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
     return this.getById(updated.id, orgId);
@@ -1476,6 +1585,23 @@ function assertReviewedRevision(row: { updatedAt: Date }, expectedUpdatedAt: Dat
   }
 }
 
+/**
+ * What fixes a verifier refusal, by reason. A conflicting price needs
+ * the disagreement resolved; an amount with no matching claim needs
+ * its catalog source restored (or the line converted to
+ * contractor-stated); everything else an unverified/stale amount
+ * needs is the DES-10-F2 price-sources review.
+ */
+function fixForVerificationRefusal(reason: string): string {
+  if (reason.includes("conflicting")) {
+    return "Resolve the price disagreement — the two sources state different prices — and re-send.";
+  }
+  if (reason.includes("no matching claim") || reason.includes("no evidence admitted")) {
+    return "Restore the catalog price for the line, or convert the line to a custom (contractor-stated) line, and re-send.";
+  }
+  return "Complete the DES-10-F2 price-sources review and re-send.";
+}
+
 function toDTO(row: {
   id: string;
   projectId: string;
@@ -1570,6 +1696,7 @@ function toDTO(row: {
     selections,
     allowances,
     allowancesTotal: allowances.reduce((sum, allowance) => sum + allowance.amount, 0),
+    sendSnapshot: latestVerifiedSnapshot(row.deliveries ?? []),
   };
 }
 

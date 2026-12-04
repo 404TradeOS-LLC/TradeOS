@@ -1029,8 +1029,11 @@ try {
   // $-anchored match on the full URL can never fire — staging orchestrator
   // 47383200847 timed out 60 s here even though the draft proposal was
   // created. Match the pathname only, as the customer/project waits do.
-  // The send / mark-accepted waits below keep their $-anchored form:
-  // those actions redirect to the bare detail URL, dropping the query.
+  // The send / mark-accepted waits below match the pathname only too:
+  // those actions are useActionState server actions with no navigation
+  // (proposal-lifecycle-panel.tsx), so the URL keeps the create query.
+  // A $-anchored wait there timed out 60 s in staging orchestrator
+  // 47395849994 after the 07-proposal checkpoint.
   await page.waitForURL((url) => createdProposalIdFromUrl(url) !== null, { timeout: 60_000 });
   const proposalId = createdProposalIdFromUrl(page.url());
   assertBusiness("proposal resolves an id", Boolean(proposalId), `url was ${page.url()}`);
@@ -1068,9 +1071,9 @@ try {
   } else {
     // ---- 08 downstream: contract + invoice --------------------------------
     await page.getByRole("button", { name: "Send to customer" }).click();
-    await page.waitForURL(new RegExp(`/projects/${projectId}/proposals/${proposalId}$`), { timeout: 60_000 });
+    await page.waitForURL((url) => createdProposalIdFromUrl(url) === proposalId, { timeout: 60_000 });
     await page.getByRole("button", { name: "Mark accepted" }).click();
-    await page.waitForURL(new RegExp(`/projects/${projectId}/proposals/${proposalId}$`), { timeout: 60_000 });
+    await page.waitForURL((url) => createdProposalIdFromUrl(url) === proposalId, { timeout: 60_000 });
     await page.getByRole("button", { name: "Create contract" }).click();
     await page.waitForURL(new RegExp(`/projects/${projectId}/contracts/[^/]+$`), { timeout: 60_000 });
     contractId = /\/contracts\/([^/?]+)/.exec(page.url())?.[1];

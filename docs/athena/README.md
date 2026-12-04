@@ -127,7 +127,7 @@ enforcement: the kernel verifies every draft's supported assertions (amounts; me
 before it returns — invented or `conflicting` values refuse the draft,
 `unverified` / `stale` values asserted as certain downgrade it with the
 claim's qualifier appended — and records the verdict + per-claim ledger
-on the generation record. Since AIE-005 Slice 4 (2026-12-02) each
+on the generation record. Since the send-path implementation (2026-12-04, design PR #1278) the `customer-estimate` destination is also enforced at the real customer boundary: the unified `assertSendGate` (`app/modules/proposals/service.ts`) rebuilds amount claims from the stored estimate record at proposal send, offline acceptance, and resend (`buildSendClaimsForEstimate`, `app/modules/proposals/sendClaims.ts`) and verifies them against `customer-estimate` before any mutation, with the `reviewedGate` exception letting catalog `unverified`/`stale` amounts pass labelled once the DES-10-F2 review checklist is complete. Since AIE-005 Slice 4 (2026-12-02) each
 `contextUsed` entry also carries the claims built from its section
 (`claims: { claimId, state }[]`; provider-section counts stay), and the
 gate fails closed on source coverage: an asserted value whose matched

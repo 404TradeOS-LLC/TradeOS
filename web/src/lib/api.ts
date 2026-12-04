@@ -1449,6 +1449,33 @@ export interface Proposal {
   allowances?: ProposalAllowance[];
   // Display-only sum of the allowance rows. Never added to finalPrice.
   allowancesTotal?: number;
+  // Send-path design §2: the frozen verified amounts + labels from the
+  // proposal's last gated transition. Optional here because web and API
+  // deploy independently — an older API omits it and the portal renders
+  // the live amounts without labels.
+  sendSnapshot?: ProposalSendSnapshot | null;
+}
+
+export interface ProposalSendSnapshot {
+  version: 1;
+  proposalId: string;
+  estimateId: string | null;
+  checkedAt: string;
+  lines: Array<{
+    lineId: string;
+    description: string;
+    quantity: number;
+    unitOfMeasure: string;
+    lineCost: number;
+    label: string | null;
+  }>;
+  total: number;
+  totalLabel: string | null;
+  finalPrice: number | null;
+  priceLow: number | null;
+  priceHigh: number | null;
+  rangeLabels: { low: string | null; high: string | null };
+  allowances: Array<{ id: string; description: string; amount: number; label: string | null }>;
 }
 
 export interface ProposalPaymentScheduleEntry {
