@@ -228,7 +228,7 @@ canonical summary:
 - **Former exact nested duplicate tree**: removed on 2026-08-24 after founder approval and a
   fresh full hash/reference/loader proof pass. The canonical top-level tree remains authoritative.
 - **Divergent `costbook.json` / `sync_final.sql` copies — path defect fixed in Phase B, historical
-  files left untouched**: `exports/json/costbook.json` (canonical, 1,795 items / 289 assemblies)
+  files left untouched**: `exports/json/costbook.json` (canonical, 1,802 items / 289 assemblies)
   still differs from `pipelines/exports/json/costbook.json` (1,795 items / 39 assemblies, a stale
   earlier pipeline run) and a third copy at `pipelines/knowledge/cost-items/costbook.json`
   (byte-identical to the `pipelines/exports/` copy). **Root cause, corrected from Phase A's initial
@@ -310,9 +310,11 @@ assembly, or export value in this package changed.
 per-item fields: `provenanceStatus`, `sourceName`, `sourceUrl`, `sourceIdentifier`,
 `sourceDate`, `retrievedAt`, `confidence`, `reviewedBy`, `reviewedAt` — the same
 vocabulary the relational Costbook's research-candidate contract already uses
-(`app/modules/costbook/candidateCostItem.ts`). None of this package's 1,795
-canonical cost items in `exports/json/costbook.json` carry any of these fields
-yet; adding them here only *permits* a future ingestion pipeline or manual
+(`app/modules/costbook/candidateCostItem.ts`). As of Dec 3, 2026, exactly
+seven of this package's 1,802 canonical cost items in
+`exports/json/costbook.json` carry these fields — the founder-rate
+punch-list lines (fix-list item 17), whose rates Billy Showalter stated
+himself; the other 1,795 still carry none. Adding them here only *permits* a future ingestion pipeline or manual
 review pass to record real, cited provenance per item without breaking the
 existing schema (`additionalProperties: false` previously made this impossible)
 or requiring every item to be rewritten. `app/modules/knowledge-runtime/repository.ts`

@@ -392,13 +392,16 @@ Metric definitions (`app/modules/athena-eval/scorer.ts`, `runner.ts`):
   TP/FP/FN, not means of per-case rates). A 0/0 rate is 1 (vacuous).
 - Every retrieval case also asserts its provenance contract: fixture-corpus
   rows carry `unverified-legacy` + source `knowledge-engine`; reference
-  rows carry source `knowledge-reference`, `unverified-legacy`, `orgId:
+  rows carry source `knowledge-reference`, a known provenance status
+  (`documented` / `unverified-legacy` / `placeholder` — since Dec 3, 2026
+  the seven founder-rate punch-list lines are `documented`), `orgId:
   null`, and a `knowledge:` id.
 - Reference rows are never verified matches. The Costbook provenance
   vocabulary (documented / unverified-legacy / placeholder) has no verified
   status, so the runner's verified-status set is deliberately empty and
   verified true positives must stay 0; every true positive in this eval is
-  a reference (unverified) true positive.
+  a reference true positive — `documented` only claims a traceable source,
+  never current verified pricing.
 - Estimate accuracy is passed cases / total cases. Every numeric comparison
   is exact-match-first after round2 (Truth Protocol policy).
 - Aggregate = (retrieval micro-F1 + estimate accuracy) / 2 — equal weight

@@ -1737,6 +1737,15 @@ candidate-ready, and `POST .../candidates/from-knowledge` correctly rejects
 every item in the canonical corpus today. The end-to-end ready path is proven
 by deterministic fixtures, not by a claim that the research corpus is usable.
 
+**Update Dec 3, 2026 (fix-list item 17):** the seven founder-rate punch-list
+lines are the first corpus items with real, cited provenance — Billy
+Showalter's own stated contractor rates, recorded as `documented` with source,
+source date, retrieval and review timestamps. The corpus report now returns
+1,802 total / 7 documented / 7 candidate-ready; the other 1,795 items still
+carry no source, and `POST .../candidates/from-knowledge` still rejects every
+one of them. The seven lines are candidates only — promotion still requires a
+human `costbook.manage` review, unchanged.
+
 ### First real-source trade proven end to end: Jones & Sons Terre Haute aggregate (2026-09-14)
 
 The Costbook research pipeline now has one real cited material slice wired through the canonical candidate path: the two branch-verified Jones & Sons Terre Haute aggregate records. `app/modules/costbook/jonesAndSonsIngestion.ts` serializes ingestion per `(orgId, sourceIdentifier)` with a transaction-scoped advisory lock, checks for an existing candidate inside the same RLS-bound transaction, and creates only candidate-state rows. The operator script derives the actor from active organization membership; it never reviews or promotes records. PostgreSQL integration coverage includes same-organization concurrent ingestion, tenant isolation, review, promotion, and source/audit provenance. No live tenant population is claimed; a real operator run and human review/promotion remain separate actions. See `docs/reports/JONES_AND_SONS_TERRE_HAUTE_INGESTION_2026-09-12.md`.

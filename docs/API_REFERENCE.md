@@ -577,6 +577,7 @@ Mounted route groups from `app/backend/server.ts`:
 - `/api/v1/supplier-integrations`
 - `/api/v1/project-intake`
 - `/api/v1/knowledge`
+  - Knowledge Runtime match/search over the vendored corpus (1,802 items / 289 assemblies as of Dec 3, 2026). Match and search responses carry `provenanceStatus` per record: `unverified-legacy` for the legacy corpus in practice, and `documented` for the seven founder-rate punch-list lines added Dec 3, 2026 (fix-list item 17) — the first items with item-level provenance. No route, payload, lifecycle, or permission changed.
 - `/api/v1/settings`
 - `/api/v1/company`
 - `/api/v1/onboarding` — persisted first-estimate onboarding state (DES-3 slice 2); see `app/modules/onboarding/service.ts`. No new permission is introduced: reads require `crm.read`, writes require `crm.write`, and all rows are org-scoped through the authenticated request session and forced RLS.

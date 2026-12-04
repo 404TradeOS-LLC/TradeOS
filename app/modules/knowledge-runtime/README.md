@@ -76,9 +76,10 @@ two. `repository.ts`'s `resolveItemProvenance()` reads them off the raw item
 when present and well-formed (an unrecognized `provenanceStatus`/`confidence`
 value, or a blank source/reviewer string, is treated as absent rather than
 trusted), and otherwise falls back to the item's existing trade-level
-`provenanceStatus` exactly as before. **No item in the canonical 1,795-item
-export carries any of these fields today** — this is a type/schema contract
-and validator addition only, not a data-fabrication pass. See
+`provenanceStatus` exactly as before. **As of Dec 3, 2026 (fix-list item
+17), exactly seven items in the canonical 1,802-item export carry these
+fields** — the founder-rate punch-list lines, whose rates Billy Showalter
+stated himself; the other 1,795 items still carry none. See
 `docs/reports/COSTBOOK_ITEM_PROVENANCE_METADATA_2026-09-09.md` for the full
 before/after coverage report, and run `npm run costbook:audit-provenance`
 (repo root) for a live report against the current corpus.
