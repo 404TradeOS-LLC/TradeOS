@@ -230,7 +230,7 @@ test("the Athena settings panel derives draft status from the authenticated capa
   const page = await readSource("../../app/(app)/settings/page.tsx");
   const source = await readSource("./settings-console.tsx");
 
-  assert.match(page, /getCachedAthenaCapabilities\(token\)/);
+  assert.match(page, /getCachedAthenaCapabilities\(token, AbortSignal\.timeout\(ATHENA_CAPABILITY_TIMEOUT_MS\)\)/);
   assert.match(page, /athenaDraftStatus=\{getAthenaDraftStatus\(athenaCapabilities\?\.draftConfiguration\)\}/);
   assert.match(source, /selectedSection\.id === "ai"[\s\S]*?<StatusGrid items=\{\[athenaDraftStatus\]\} \/>/);
 });

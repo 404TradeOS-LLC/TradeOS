@@ -3,7 +3,7 @@ import Link from "next/link";
 import { CreditCard } from "lucide-react";
 import { SettingsConsole } from "@/components/settings/settings-console";
 import { getAthenaDraftStatus } from "@/components/settings/athena-draft-status";
-import { getCachedAthenaCapabilities } from "@/lib/cached-org-reads";
+import { ATHENA_CAPABILITY_TIMEOUT_MS, getCachedAthenaCapabilities } from "@/lib/cached-org-reads";
 import { getOrganizationSettings } from "@/lib/api";
 import { mergeTradeOsSettingsDraft } from "@/lib/settings";
 import { resolveSupplierWorkflowIdentity } from "@/lib/supplierWorkflowIdentity";
@@ -23,7 +23,7 @@ export default async function SettingsPage({
   const [persisted, athenaCapabilities] = token
     ? await Promise.all([
       getOrganizationSettings(token),
-      getCachedAthenaCapabilities(token).catch(() => null),
+      getCachedAthenaCapabilities(token, AbortSignal.timeout(ATHENA_CAPABILITY_TIMEOUT_MS)).catch(() => null),
     ])
     : [null, null];
   const supplierWorkflowIdentity = resolveSupplierWorkflowIdentity(persisted);

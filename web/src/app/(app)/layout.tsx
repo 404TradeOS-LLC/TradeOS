@@ -3,15 +3,13 @@ import { redirect } from "next/navigation";
 import { AppNav } from "@/components/shared/app-nav";
 import { TenantQueryProvider } from "@/components/shared/tenant-query-provider";
 import { type WorkspaceMembership } from "@/lib/api";
-import { getCachedAthenaCapabilities, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
+import { ATHENA_CAPABILITY_TIMEOUT_MS, getCachedAthenaCapabilities, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { getCachedWorkspaceMemberships } from "@/lib/verified-org-access";
 import { isAuthorizedBetaOperator } from "@/lib/beta-control";
 import { decodeLocalAccessToken } from "@/lib/local-auth";
 import { getSession, getSessionToken } from "@/lib/session";
 import { isTeamTimeEnabled } from "@/lib/team-time-config";
 import { resolveWorkspaceKey } from "@/lib/workspace-key";
-
-const ATHENA_CAPABILITY_TIMEOUT_MS = 1500;
 
 // The settings lookup backs the Create sheet's role gate, so it gets its
 // own, larger budget like the memberships lookup. GET /api/v1/settings
