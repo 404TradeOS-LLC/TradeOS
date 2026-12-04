@@ -243,6 +243,23 @@ export function documentQueryTerms(query: string): string[] {
     .filter((term) => term.length > 0);
 }
 
+/**
+ * First-order plural folding, the Postgres `english` stemming the
+ * live path already applies: `websearch_to_tsquery` stems
+ * "receptacles" to the document word "receptacle", so the pure
+ * scorer must not reject that admission with a literal substring
+ * test. Plural suffixes only — not a full Porter stemmer — so
+ * "receptacle"/"receptacles", "box"/"boxes", and "study"/"studies"
+ * fold together while unrelated words never do.
+ */
+function stemTerm(word: string): string {
+  if (word.length <= 3) return word;
+  if (word.endsWith("ies") && word.length > 4) return `${word.slice(0, -3)}y`;
+  if (/(?:s|x|z|ch|sh)es$/.test(word)) return word.slice(0, -2);
+  if (word.endsWith("s") && !word.endsWith("ss")) return word.slice(0, -1);
+  return word;
+}
+
 /** Exact code-section pattern, e.g. "210.52" or "1926.451(g)(1)". */
 const CODE_SECTION_PATTERN = /\b\d{2,4}\.\d{1,4}(?:\([a-z0-9]+\))*/gi;
 
@@ -293,7 +310,15 @@ export function scoreDocumentPassage(row: DocumentPassageRow, terms: string[]): 
   const tokens = new Set(haystack.split(/[^a-z0-9]+/).filter((token) => token.length > 0));
   let score = 0;
   for (const term of terms) {
-    const matched = term.length < 3 ? tokens.has(term) : haystack.includes(term);
+    // Short terms match whole tokens only (see above); longer terms
+    // match as substrings or on their plural stem, so a database
+    // candidate admitted through full-text normalization
+    // ("receptacles" ~ "receptacle") is not rejected here.
+    const matched =
+      term.length < 3
+        ? tokens.has(term)
+        : haystack.includes(term) ||
+          [...tokens].some((token) => stemTerm(token) === stemTerm(term));
     if (!matched) return 0;
     score += 1;
   }
@@ -565,6 +590,48 @@ async function fetchDocumentCandidates(
   client: typeof prisma
 ): Promise<DocumentPassageRow[]> {
   const asOf = input.asOf ?? now.toISOString().slice(0, 10);
+  const tsquery = Prisma.sql`websearch_to_tsquery('english', ${input.query})`;
+  // Candidate selection must match the pure scorer's term rules, or
+  // the two paths return different results for the same query:
+  // `search_vector` indexes title and body text only, so a passage
+  // whose only match is a product key or a trade tag needs the
+  // metadata arm (same english stemming as the vector arm).
+  //
+  // Admission filters go in the WHERE before LIMIT, or excluded rows
+  // crowd out eligible ones: 200 superseded matches above a current
+  // match would fetch only superseded rows and return an empty page.
+  // The pure `admitAndRankDocumentPassages` re-checks every filter
+  // in-process as defense in depth; this WHERE only decides which
+  // rows reach it.
+  const conditions: Prisma.Sql[] = [
+    Prisma.sql`(search_vector @@ ${tsquery} OR to_tsvector('english', coalesce(array_to_string(product_keys, ' '), '') || ' ' || coalesce(array_to_string(trade_tags, ' '), '')) @@ ${tsquery})`,
+    Prisma.sql`review_state = 'approved'`,
+    Prisma.sql`publication_state IN ('current', 'superseded')`,
+    Prisma.sql`(effective_from IS NULL OR effective_from <= ${asOf}::date)`,
+    Prisma.sql`(effective_to IS NULL OR effective_to >= ${asOf}::date)`,
+  ];
+  if (!input.includeHistorical) {
+    conditions.push(Prisma.sql`publication_state = 'current'`);
+  }
+  if (input.trade !== undefined) {
+    conditions.push(
+      Prisma.sql`EXISTS (SELECT 1 FROM unnest(trade_tags) AS t WHERE lower(t) = lower(${input.trade}))`
+    );
+  }
+  if (input.authorityKind !== undefined) {
+    conditions.push(Prisma.sql`authority_kind = ${input.authorityKind}`);
+  }
+  if (input.jurisdiction !== undefined) {
+    conditions.push(Prisma.sql`lower(jurisdiction_key) = lower(${input.jurisdiction})`);
+  }
+  if (input.edition !== undefined) {
+    conditions.push(Prisma.sql`lower(coalesce(edition, '')) = lower(${input.edition})`);
+  }
+  if (input.product !== undefined) {
+    conditions.push(
+      Prisma.sql`EXISTS (SELECT 1 FROM unnest(product_keys) AS k WHERE lower(k) = lower(${input.product}))`
+    );
+  }
   const rows = await client.$queryRaw<DocumentPassageDbRow[]>(Prisma.sql`
     SELECT passage_id, document_id, revision_id, passage_ordinal,
       collection_key, publisher_source_key, publisher, canonical_url,
@@ -576,12 +643,8 @@ async function fetchDocumentCandidates(
       publication_state, source_checked_at, approved_at, approval_ref,
       ingested_at
     FROM public.knowledge_document_passage
-    WHERE search_vector @@ websearch_to_tsquery('english', ${input.query})
-      AND review_state = 'approved'
-      AND publication_state IN ('current', 'superseded')
-      AND (effective_from IS NULL OR effective_from <= ${asOf}::date)
-      AND (effective_to IS NULL OR effective_to >= ${asOf}::date)
-    ORDER BY ts_rank(search_vector, websearch_to_tsquery('english', ${input.query})) DESC,
+    WHERE ${Prisma.join(conditions, " AND ")}
+    ORDER BY ts_rank(search_vector, ${tsquery}) DESC,
       passage_id ASC
     LIMIT ${LIVE_CANDIDATE_LIMIT}
   `);
