@@ -17,7 +17,7 @@ import type { AssemblyDTO } from "../assemblies-database/types";
  * Knowledge Engine reference fallback for Costbook search (beta item #5).
  *
  * The Dec 1 staging test exposed a dataset mismatch: Athena Review counts
- * the vendored Knowledge Engine dataset (293 assemblies / 1,795 cost
+ * the vendored Knowledge Engine dataset (293 assemblies / 1,802 cost
  * items), but Costbook search queried only the org-scoped `costItem` /
  * `assembly` tables — empty on a fresh org, so "window" returned nothing
  * even though the vendored data holds 45 matching items and 2 matching
@@ -38,9 +38,10 @@ import type { AssemblyDTO } from "../assemblies-database/types";
  * - Pricing is never presented as verified: `provenanceStatus` is copied
  *   from the corpus record (the 2026-09-08 audit found 1,795 of 1,795
  *   items carry no item-level source trail, so this is
- *   "unverified-legacy" in practice) and `referenceUnitCost` is the
- *   corpus total unit cost only when it is a finite positive number,
- *   otherwise null.
+ *   "unverified-legacy" in practice — except the seven founder-rate
+ *   punch-list lines added Dec 3, 2026, which carry "documented") and
+ *   `referenceUnitCost` is the corpus total unit cost only when it is a
+ *   finite positive number, otherwise null.
  *
  * Pure: no Prisma, no organization, no I/O beyond the cached Knowledge
  * Engine snapshot `searchKnowledge` already loads. The loader resolves
@@ -128,7 +129,7 @@ export function searchReferenceAssemblies(query: string, limit: number): Assembl
 
 /**
  * Every Knowledge Engine match for a query, in confidence order. The
- * corpus is vendored and in-memory (1,795 items / 289 assemblies), so
+ * corpus is vendored and in-memory (1,802 items / 289 assemblies), so
  * fetching the full match set and paging in memory is cheap — and it is
  * the only way to report a true total and a continuation cursor instead
  * of silently treating the first page as the entire result set.

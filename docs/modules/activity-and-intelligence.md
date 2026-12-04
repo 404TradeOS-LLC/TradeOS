@@ -91,6 +91,7 @@ See [RBAC_MATRIX.md](../RBAC_MATRIX.md).
 - the 2026-12-01 Costbook reference-fallback slice (beta item #5, see `modules/ai-estimate-assist.md`) keeps AI estimate target resolution org-only: suggestion and draft targets never resolve to Knowledge Engine reference rows, so no new activity event is recorded and no new intelligence read/write path is introduced
 - the AIE-009 remainder slice (see `modules/ai-estimate-assist.md`) makes knowledge matching whole-word only: stopwords never score as matched keywords in `searchKnowledgeRecords`, the rerank boosts and `scoreNameMatch` (now shared in `app/modules/ai-estimate-assist/nameMatching.ts`) match whole words and phrases only, and the duplicated scope-parse copies in `structuredEstimator.ts` are deleted in favor of `scopeItems.ts`; noted here only because this doc shares the same `DOC_OWNERSHIP.yml` grouping — it did not change activity events, notifications, or anything in `app/modules/intelligence/*`
 - the AM-003 fix (Dec 2, 2026, see `modules/ai-estimate-assist.md`) makes knowledge matching name/category-only: linked-item and trade keywords no longer earn 14-point matches in `searchKnowledgeRecords`, matching is plural-insensitive, and `classifyScope` breaks a near-tie by lead work; noted here only because this doc shares the same `DOC_OWNERSHIP.yml` grouping — it did not change activity events, notifications, or anything in `app/modules/intelligence/*`
+- the Dec 3, 2026 punch-list labor slice (fix-list item 17, see `modules/ai-estimate-assist.md`) adds seven founder-rate labor lines to the vendored Knowledge Engine corpus (1,795 → 1,802 items), the first items with documented item-level provenance; noted here only because this doc shares the same `DOC_OWNERSHIP.yml` grouping — it did not change activity events, notifications, or anything in `app/modules/intelligence/*`
 
 ## Known limitations
 
@@ -102,7 +103,7 @@ See [RBAC_MATRIX.md](../RBAC_MATRIX.md).
 
 ## Last verified date
 
-2026-12-02
+2026-12-03
 
 ## Metadata and identifier validation
 
