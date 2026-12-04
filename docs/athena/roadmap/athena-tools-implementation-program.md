@@ -94,9 +94,9 @@ Verified Dec 4, 2026 (`vercel env ls` + staging redeploy):
 | job profitability report | Actuals vs estimate for a job | Read-only |
 | lead intake from a message | Create a lead/customer from an inbound message | State-changing (creates records) |
 
-- **Design:** MISSING — Phase 1 design lane dispatched by this program.
-- **Implementation gate:** starts ONLY after its design merges. Data dependencies: invoice data, job actuals (`team_time_*` + materials-used logging from Family E — the profitability report is stronger after Family E lands; the design must say whether it waits or ships with partial actuals).
-- **Lane boundary:** `app/modules/athena-tools/office/` (new directory — NOT `office/`, which already holds the 4 existing office tools).
+- **Design:** DONE — draft PR #1285 (https://github.com/404TradeOS-LLC/TradeOS/pull/1285), branch `feat/athena-office-design`, head `2e97c226` (verified live Dec 4 ~06:37 EST: draft, mergeable, CI 4 pass / 16 pending / 0 failures). Key decisions: non-send boundary is structural (draft tools depend only on read-only service methods; results carry `draftOnly: true` / `sendable: false`); drafts are RETURNED, not persisted (no table/migration in v1); profitability report SHIPS WITH PARTIAL ACTUALS (time + expenses now, materials actuals expenses-only until Family E lands; margin labelled `isUpperBound: true`, unknowns `null` never zero); lead-intake dedup (normalized phone/email match → `duplicate_customer`, create nothing; conflicting match → `duplicate_conflict`, refuse; name-only match → create with warning); all four tools `risk: "low"` — approval gap preserved, not closed.
+- **Implementation gate:** starts ONLY after #1285 merges. Data dependencies: invoice data, job actuals (`team_time_*` + materials-used logging from Family E — profitability ships with partial actuals per the design).
+- **Lane boundary:** `app/modules/athena-tools/office-business/` (new directory, per design #1285 — corrects the plan's copy error, which named `office/` twice).
 
 ## 9. Shared files — coordinator-owned
 
@@ -133,7 +133,7 @@ If two families both need a shared-file change, the coordinator sequences them: 
 | Scheduling design | C | Design | `feat/athena-scheduling-design` | Dispatched by this program |
 | Documents design | D | Design | `feat/athena-documents-design` | Dispatched by this program |
 | Field design | E | Design | `feat/athena-field-design` | Dispatched by this program |
-| Office/business design | F | Design | `feat/athena-office-design` | Dispatched by this program |
+| Office/business design | F | Design | `feat/athena-office-design` | DONE — draft PR #1285 (2e97c226), awaiting queue merge |
 | Web-search implementation | A | Implement | — | GATED on #1282 merge |
 | Takeoff/calculators implementation | B | Implement | — | GATED on design merge |
 | Scheduling implementation | C | Implement | — | GATED on design merge |
