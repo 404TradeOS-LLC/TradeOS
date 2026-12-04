@@ -55,8 +55,8 @@ Verified Dec 4, 2026 (`vercel env ls` + staging redeploy):
 | crew-group assignment | Assign work to crew groups | Beta fix-list item 16 (open feature gap) |
 | reschedule action | Move a scheduled job (pairs with existing `weatherImpact` tool) | Dispatcher gap |
 
-- **Design:** MISSING — Phase 1 design lane dispatched by this program.
-- **Implementation gate:** starts ONLY after its design merges. Data dependencies: existing dispatcher tools (`scheduleJob`, `assignTechnician`, `optimizeDay`), `team_time_*` tables; crew groups may need a data-model decision (recorded in the design).
+- **Design:** DONE — draft PR #1288 (https://github.com/404TradeOS-LLC/TradeOS/pull/1288), branch `feat/athena-scheduling-design`, head `a8d5debb` (verified live Dec 4 ~06:40 EST: draft, mergeable, CI 4 pass / 16 pending / 0 failures). Key decisions: 3 tools in new `app/modules/athena-tools/scheduling/`, all low-risk; site-visit scheduler EXTENDS the `site_visits` row (`scheduledStart/End`, `status`, `assigneeId`, `idempotencyKey`; existing rows backfill to `completed`); crew-group assignment DECIDES new tables `crew_groups` + `crew_group_members` + `job_crew_assignments`; reschedule is a SEPARATE tool delegating to `JobsService.reschedule()`; authorization follows each owning service's gate (technicians refused at the tool boundary); all state is `org-record` evidence, no new evidence kind. Open founder decisions: crew-group creation path (UI-first recommended vs a fourth tool); past-window rule for reschedule; org-wide schedule as a registered read tool; missed-visit auto-transition; visit-assignee vs job-assignee linkage. Note: the two implementation migrations are PR-only category and need the ADR-009 record.
+- **Implementation gate:** starts ONLY after #1288 merges. Data dependencies: existing dispatcher tools (`scheduleJob`, `assignTechnician`, `optimizeDay`), `team_time_*` tables; crew-group tables per the design.
 - **Lane boundary:** `app/modules/athena-tools/scheduling/` (new directory). All three are action tools: authorization design required. Staging verification is required; production verification is permitted (production stays armed — §2).
 
 ## 6. Family D — Documents (3 tools)
@@ -67,8 +67,8 @@ Verified Dec 4, 2026 (`vercel env ls` + staging redeploy):
 | scope-to-task-list builder | Turn a scope into field tasks | Read-only draft output, or state-changing if it writes tasks — design decides |
 | change-order creator with pricing | Create a priced change order | State-changing |
 
-- **Design:** MISSING — Phase 1 design lane dispatched by this program.
-- **Implementation gate:** starts ONLY after its design merges. Data dependencies: **#1280 merged** (AIE-011 document search service + RLS — code lookup sits on top of it); **#1222 billing ledger** (`changeOrderPreviewCharge`, `app/domain/changeOrderBilling.ts`) for change-order pricing.
+- **Design:** DONE — draft PR #1287 (https://github.com/404TradeOS-LLC/TradeOS/pull/1287), branch `feat/athena-documents-design`, head `17b45af1` (verified live Dec 4 ~06:40 EST: draft, mergeable, CI 8 pass / 13 pending / 0 failures). Key decisions: code/regulation lookup is READ-ONLY over #1280's `searchDocuments`/`searchDocumentPassages` contract (not a duplicate of `costbook.code.references`); scope-to-task-list DECIDED read-only draft output in v1; change-order creator is STATE-CHANGING, draft-only, reusing `ChangeOrdersService` + `changeOrderPreviewCharge` unchanged with a preview-before-create variance-$0 gate — never approves, never bills, never touches invoices/payments. Implementation gate stated explicitly: code lookup waits for #1280 merged; task-list + CO creator are NOT blocked by #1280. Approval-gap flag: CO creator is the family's one money-adjacent tool; reclassifying it to medium needs founder review BEFORE registration. Open founder decisions: CO creator risk low vs medium; document evidence in customer-facing drafts; scope-to-task-list write path.
+- **Implementation gate:** starts ONLY after #1287 merges. Data dependencies: **#1280 merged** (AIE-011 document search service + RLS — code lookup sits on top of it); **#1222 billing ledger** (`changeOrderPreviewCharge`, `app/domain/changeOrderBilling.ts`) for change-order pricing.
 - **Lane boundary:** `app/modules/athena-tools/documents/` (new directory).
 
 ## 7. Family E — Field (4 tools, state-changing)
@@ -80,9 +80,9 @@ Verified Dec 4, 2026 (`vercel env ls` + staging redeploy):
 | time logging | Log field time (sits on `team_time_*`) |
 | materials-used logging | Log materials used against the estimate |
 
-- **Design:** MISSING — Phase 1 design lane dispatched by this program.
-- **Implementation gate:** starts ONLY after its design merges. Data dependencies: `team_time_*` tables, estimate lines.
-- **Open question (do not assume):** photo intake may need a vision/design decision — Gemini vision, deterministic image processing, or something else. The design lane must record the options and the decision needed; it must NOT assume a vision capability exists. If vision is required, that is a separate founder decision.
+- **Design:** DONE — draft PR #1286 (https://github.com/404TradeOS-LLC/TradeOS/pull/1286), branch `feat/athena-field-design`, head `b3f273a7` (verified live Dec 4 ~06:40 EST: draft, mergeable, CI 10 pass / 10 pending / 0 failures). Key decisions: 4 tools in new `app/modules/athena-tools/field-logging/`; photo intake is DRAFT-ONLY and v1 ships as Option C (technician's per-photo description + existing deterministic scope parser — the Gemini provider adapter is text-only today, no image part exists); Option A (Gemini vision) needs a founder decision on per-image cost + photos of customer property leaving the org to Google, and until decided NO image bytes go to any model. `log-expense` wraps existing `JobExpensesService`; `log-time` is completed entries in `pending` status (never live clock-in/out) — no backend service owns `team_time_*` today, implementation creates `app/modules/team-time/service.ts`; `log-materials-used` uses a new table `job_materials_used`. Idempotency: client-supplied UUID key REQUIRED on all three logging tools (duplicate = deterministic no-op). Three new additive permissions (`expenses.write`, `team-time.write`, `materials.write`) incl. technician scoped to assigned jobs — the technician grant is flagged as the implementation PR's explicit review item. Logged ≠ verified: new evidence kind `field-logged`, capped at `unverified`, inadmissible in `customer-estimate`. All four tools low-risk.
+- **Implementation gate:** starts ONLY after #1286 merges. Data dependencies: `team_time_*` tables, estimate lines.
+- **Open question — answered in part, founder decision still open:** photo-intake vision mechanism (Option A Gemini vision vs Option C shipped in v1). The design records the options; Option A needs Billy's word on cost + customer-property photos leaving the org.
 - **Lane boundary:** `app/modules/athena-tools/field-logging/` (new directory — NOT `field/`, which already holds the 4 existing field tools).
 
 ## 8. Family F — Office / business (4 tools)
@@ -123,16 +123,16 @@ If two families both need a shared-file change, the coordinator sequences them: 
 ## 11. Phases, gates, and tracker
 
 - **Phase 0 — Plan (this document).** Done when this doc's PR exists and the 4 Phase 1 lanes are dispatched.
-- **Phase 1 — Design lanes (parallel, running).** One lane per family with no design yet: Scheduling (C), Documents (D), Field (E), Office/business (F). Design doc only, no implementation. Draft PR, 11 exact `##` sections, `docs:check`, never merge own, never arm auto-merge, queue owns merges.
+- **Phase 1 — Design lanes (COMPLETE).** All four families with no design got a design lane; all four designs are now draft PRs awaiting queue merge: Scheduling #1288, Documents #1287, Field #1286, Office/business #1285. Design doc only, no implementation. Draft PR, 11 exact `##` sections, `docs:check`, never merge own, never arm auto-merge, queue owns merges.
 - **Phase 2 — Implementation lanes (gated).** One lane per family, starts ONLY after that family's design merges. Each owns a DISJOINT directory under `app/modules/athena-tools/` (§3–§8 lane boundaries) plus its own eval cases. Full validation matrix for its surface (backend tests + `athena:eval` + lint + build). Staging verification only (never production). Draft PR, 11 sections, queue owns merges.
 
 | Lane | Family | Type | Branch | Status |
 |---|---|---|---|---|
 | Web-search design | A | Design | `feat/athena-web-search-design` | DONE — draft PR #1282 (e25f07e4), awaiting queue merge |
 | Takeoff/calculators design | B | Design | `feat/athena-takeoff-calculators-design` | DONE — draft PR #1284 (832af3ef), awaiting queue merge |
-| Scheduling design | C | Design | `feat/athena-scheduling-design` | Dispatched by this program |
-| Documents design | D | Design | `feat/athena-documents-design` | Dispatched by this program |
-| Field design | E | Design | `feat/athena-field-design` | Dispatched by this program |
+| Scheduling design | C | Design | `feat/athena-scheduling-design` | DONE — draft PR #1288 (a8d5debb), awaiting queue merge |
+| Documents design | D | Design | `feat/athena-documents-design` | DONE — draft PR #1287 (17b45af1), awaiting queue merge |
+| Field design | E | Design | `feat/athena-field-design` | DONE — draft PR #1286 (b3f273a7), awaiting queue merge |
 | Office/business design | F | Design | `feat/athena-office-design` | DONE — draft PR #1285 (2e97c226), awaiting queue merge |
 | Web-search implementation | A | Implement | — | GATED on #1282 merge |
 | Takeoff/calculators implementation | B | Implement | — | GATED on design merge |
@@ -153,10 +153,11 @@ A send-path implementation lane runs outside this program (Billy: "continue engi
 
 ## 12. Open founder decisions
 
-- **Approval-gap follow-up (OPEN):** as long as every tool stays low-risk the approval machinery can never engage, so any future medium/high-risk tool needs review before registration. Coordinator enforces at design review.
+- **Approval-gap follow-up (OPEN):** as long as every tool stays low-risk the approval machinery can never engage, so any future medium/high-risk tool needs review before registration. Coordinator enforces at design review. (All six family designs proposed low-risk only; the Family D change-order creator reclassification to medium is a named founder decision.)
 - Web-search trusted-source allowlist contents; search vendor + API key provisioning; per-day web budget ($0.50 proposed); whether web may refresh stale catalog prices (v1: no); whether the contractor may paste URLs for fetch (v1: search-result URLs only).
-- Photo-intake vision capability (Family E): which mechanism, if any.
-- Crew-group data model (Family C): new tables or reuse of existing team structures.
+- Photo-intake vision (Family E): v1 ships Option C (technician description + deterministic parser); Option A (Gemini vision) OPEN — needs Billy's word on per-image cost + customer-property photos leaving the org to Google.
+- Change-order creator risk low vs medium (Family D); document evidence in customer-facing drafts; scope-to-task-list write path.
+- Crew-group creation path (Family C): UI-first recommended vs a fourth `create-crew-group` tool. (Data model DECIDED in #1288: new tables `crew_groups` + `crew_group_members` + `job_crew_assignments`.)
 - Waste-factor defaults, rounding policy, and whether takeoff outputs may enter a customer-sendable estimate pre-review (Family B — in the in-flight design's §12).
 - Authenticated staging observability probe + action span (owed from the flags lane).
 
