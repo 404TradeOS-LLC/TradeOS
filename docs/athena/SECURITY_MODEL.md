@@ -285,7 +285,18 @@ sources re-derives as `unknown` and the draft is refused.
 Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims yet (the AIE-006 reviewed registry is the first source). Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape — no new identifiers reach the client, since the validators check shape only.
 The `customer-estimate` destination refuses `unverified` and `stale`
 amounts outright (D2), so an unverified price can never reach a
-customer-facing estimate draft without review — but that destination is not wired into any send path yet: the kernel calls the verifier only for `contractor-chat`, so the D2 refusal is enforced only where the `customer-estimate` destination is passed. Wiring the customer destination into the estimate/proposal send path is a disclosed follow-up (the kernel has no customer-draft call site today; `applyReviewedDraft` is human-reviewed).
+customer-facing estimate draft without review — and since the send-path
+implementation (2026-12-04, design PR #1278) that destination IS wired
+into the send path: the unified `assertSendGate`
+(`app/modules/proposals/service.ts`) rebuilds the amount claims from the
+stored estimate record at `send()`, `acceptOffline()`, and `resend()`
+and verifies them against `customer-estimate` before any mutation, so
+the D2 refusal is enforced at the real customer boundary, not only where
+the destination is passed in chat. The one exception is the `reviewedGate`:
+catalog `unverified`/`stale` amounts pass labelled once the DES-10-F2
+review checklist is complete; `conflicting`/`unknown`/no-claim amounts
+refuse even after review. The kernel still calls the verifier only for
+`contractor-chat` for chat drafts; `applyReviewedDraft` is human-reviewed.
 
 ## Intent-matched tool discovery (2026-11-25)
 

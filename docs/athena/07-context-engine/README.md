@@ -127,9 +127,22 @@ In contractor chat an asserted owner-stated amount downgrades the draft
 with the qualifier; at the `customer-estimate` destination it refuses
 the draft unless the owner-stated gate holds — DES-10-F2 review
 checklist complete AND stated-total variance $0 — in which case the
-draft passes with a `truth_protocol_owner_stated_label` warning. The
-gate is enforced at the real draft boundary, proposal send
-(`ProposalsService.send()` → `assertOwnerStatedSendGate`); a stated
+draft passes with a `truth_protocol_owner_stated_label` warning. Since
+the send-path implementation (2026-12-04, design PR #1278) that gate is
+the unified `assertSendGate`, not the stated-total-only
+`assertOwnerStatedSendGate`: `buildSendClaimsForEstimate`
+(`app/modules/proposals/sendClaims.ts`) rebuilds the claims from the
+stored estimate record at proposal send, offline acceptance, and resend
+— catalog lines against the DB catalog (org-scoped; an edited price is
+drift and refuses), owner-stated lines via the #1276 rebuild, no-ref
+lines and range endpoints + allowances as contractor-stated — and
+verifies them against `customer-estimate`, with the `reviewedGate`
+exception letting catalog `unverified`/`stale` amounts pass labelled
+once the checklist is complete. On pass the verified snapshot
+(`SendSnapshot`: lines with per-line labels, total + total label, range
+labels, allowances) is frozen into the transition's delivery-event
+`metadataJson.verifiedSnapshot`, and the portal + PDF render it instead
+of the live rows. A stated
 total is also extractable from chat ("Total labor: $700" /
 "Contractor total: $700" / "Total: $700", never a bare `$700`) as an
 `owner-stated` fact. The extractor pattern is `STATED_TOTAL_PATTERN`
