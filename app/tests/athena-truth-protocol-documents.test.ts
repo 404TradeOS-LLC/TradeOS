@@ -81,6 +81,28 @@ function amountClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
   };
 }
 
+/** A document claim whose phrase ends in punctuation ("A permit is
+ *  required."): the named-fact scan must still match the exact quote
+ *  — and the claim-state decision must still apply to it. */
+const PERMIT_GUIDE_PASSAGE = {
+  ...OSHA_SCAFFOLD_PASSAGE,
+  passageId: "10000000-0000-4000-8000-000000000031",
+  revisionId: "10000000-0000-4000-8000-000000000231",
+  title: "Permit Guide — A permit is required",
+  bodyText: "A permit is required.",
+  sourceLocator: "permit-guide",
+};
+
+function permitGuideClaims(): AthenaClaim[] {
+  return buildClaims({
+    sections: { knowledgeEngine: knowledgeSection({ documents: [PERMIT_GUIDE_PASSAGE] }) },
+    orgId: ORG_ID,
+    now: NOW,
+  });
+}
+
+const PERMIT_GUIDE_SENTENCE = "Permit Guide — A permit is required.";
+
 /** A reviewed-registry fact claim, as the existing truth-protocol tests build one. */
 function registryFactClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
   return {
@@ -208,5 +230,59 @@ describe("AIE-011 document-assertion scan", () => {
     expect(result.text).toContain("each employee on a scaffold more than 10 feet above a lower level");
     expect(result.text).not.toContain("permit is required for roofing");
     expect(result.ledger.withheldDocuments).toEqual([{ value: "permit required" }]);
+  });
+
+  it("withholds a second sentence that names the same section but asserts a new requirement", () => {
+    // The second sentence names the admitted OSHA section, but it
+    // asserts a permit requirement the claim does not support — naming
+    // the subject is not grounding when the sentence makes a new
+    // assertion of its own.
+    const draft = `${OSHA_SENTENCE} A permit is required under OSHA 1926.451(g)(1).`;
+    const result = verifyDraftClaims(draft, oshaClaims(), { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("each employee on a scaffold more than 10 feet above a lower level");
+    expect(result.text).not.toContain("A permit is required under OSHA");
+    expect(result.ledger.withheldDocuments).toContainEqual({ subject: "osha", value: "1926.451(g)(1)" });
+  });
+
+  it("keeps a citation-pointer sentence that names the section without asserting a rule", () => {
+    const draft = `${OSHA_SENTENCE} See OSHA 1926.451(g)(1).`;
+    const result = verifyDraftClaims(draft, oshaClaims(), { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(draft);
+  });
+
+  it("passes a fresh exact quote whose phrase ends in punctuation", () => {
+    const claims = permitGuideClaims();
+    expect(claims).toHaveLength(1);
+    expect(claims[0]?.state).toBe("verified");
+    const result = verifyDraftClaims(PERMIT_GUIDE_SENTENCE, claims, { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(PERMIT_GUIDE_SENTENCE);
+  });
+
+  it("downgrades (not passes) the same quote once its claim goes stale", () => {
+    const claims = permitGuideClaims();
+    const result = verifyDraftClaims(PERMIT_GUIDE_SENTENCE, claims, {
+      now: new Date("2027-01-15T12:00:00Z"),
+    });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("A permit is required.");
+    expect(result.text).toContain("is stale");
+  });
+
+  it("refuses a customer-estimate draft quoting a stale claim whose phrase ends in punctuation", () => {
+    const claims = permitGuideClaims();
+    const result = verifyDraftClaims(PERMIT_GUIDE_SENTENCE, claims, {
+      destination: "customer-estimate",
+      now: new Date("2027-01-15T12:00:00Z"),
+    });
+    expect(result.verdict).toBe("refused");
+    expect(result.refusalCode).toBe("truth_protocol_refusal");
+    // The stale claim reaches the destination rules: the draft
+    // refuses and the claim is listed as stale, not rendered as a
+    // supported assertion.
+    expect(result.text).toContain("is stale");
+    expect(result.text).toContain("What can't go to a customer without review:");
   });
 });

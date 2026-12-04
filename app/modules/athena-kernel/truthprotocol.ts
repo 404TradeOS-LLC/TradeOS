@@ -490,6 +490,25 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * Edge-aware phrase match, shared by the named-fact scan and the
+ * grounding check so the two can never disagree about whether a
+ * draft states a claim's phrase. The phrase must appear as a
+ * complete phrase, not inside a longer word — but its edges may be
+ * punctuation: `\b...\b` fails when a phrase ends in a full stop
+ * ("A permit is required." has no word boundary after the final
+ * period), so a stale claim's exact quote would miss the named-fact
+ * scan and slip past the claim-state decision through the grounding
+ * exemption. Lookarounds check the actual phrase edges instead.
+ */
+function phrasePattern(phrase: string): RegExp {
+  return new RegExp(`(?<!\\w)${escapeRegExp(phrase)}(?!\\w)`, "g");
+}
+
+function phraseOccurs(text: string, phrase: string): boolean {
+  return phrasePattern(phrase).test(text);
+}
+
 function measurementUnit(unit: string): string {
   const normalized = normalizeUnit(unit);
   return normalized === "sf" ? "sq ft" : normalized;
@@ -830,12 +849,15 @@ function findDocumentRuleAssertion(sentence: string): { sourceMention: string; r
  * Whether a sentence is already grounded by an admitted fact claim
  * (any evidence kind — the named-fact scan owns grounded facts, the
  * document scan only fires on ungrounded ones). Grounded means the
- * line binds to a claim (subject + phrase both on the line) and the
- * sentence names the subject or repeats the phrase: that covers a
- * same-sentence assertion, a citation-pointer sentence naming the
- * subject, and a restatement sentence repeating the phrase. A
- * sentence asserting something else on the same line is not
- * grounded by it.
+ * line binds to a claim (subject + phrase both on the line, with the
+ * phrase matched on its actual edges, the same matcher the
+ * named-fact scan uses) and the sentence either repeats the phrase
+ * (a restatement) or is a citation-pointer: it names the subject
+ * but asserts no rule of its own. A sentence that names the subject
+ * and pairs rule language with a document source asserts something
+ * new on the same line and is NOT grounded by the claim — the
+ * document scan withholds it unless it binds to an admitted claim
+ * of its own.
  */
 function sentenceGroundedByFactClaim(
   sentence: string,
@@ -847,8 +869,9 @@ function sentenceGroundedByFactClaim(
     const subjectName = factSubjects.get(entry.subjectKey);
     if (!subjectName) continue;
     const subjectKey = normalizeText(subjectName);
-    if (!line.includes(subjectKey) || !line.includes(entry.phrase)) continue;
-    if (sentence.includes(subjectKey) || sentence.includes(entry.phrase)) return true;
+    if (!line.includes(subjectKey) || !phraseOccurs(line, entry.phrase)) continue;
+    if (phraseOccurs(sentence, entry.phrase)) return true;
+    if (sentence.includes(subjectKey) && !findDocumentRuleAssertion(sentence)) return true;
   }
   return false;
 }
@@ -1290,7 +1313,7 @@ export function verifyDraftClaims(
     if (factPhrases.length > 0) {
       const consumedSpans: Array<{ start: number; end: number }> = [];
       for (const { phrase, subjectKey, claim } of factPhrases) {
-        const pattern = new RegExp(`\\b${escapeRegExp(phrase)}\\b`, "g");
+        const pattern = phrasePattern(phrase);
         for (const factMatch of line.matchAll(pattern)) {
           const start = factMatch.index ?? 0;
           const end = start + factMatch[0].length;
