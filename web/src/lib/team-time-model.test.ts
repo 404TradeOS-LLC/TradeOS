@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateShiftHours, getPayPeriodHours, normalizeCorrectionInput, selectApprovedHours, serializeApprovedHoursCsv, type Shift } from "./team-time-model.ts";
+import { buildPayrollCsvFilename, calculateShiftHours, getPayPeriodHours, isPayrollDownloadEnabled, normalizeCorrectionInput, resolvePayPeriodOnOrgChange, selectApprovedHours, serializeApprovedHoursCsv, type Shift } from "./team-time-model.ts";
 
 const shift: Shift = {
   id: "shift-1", org_id: "org-1", worker_user_id: "worker-1", worker_type: "employee", job_id: "job-1",
@@ -57,6 +57,42 @@ test("pay period includes local dates and treats exactly midnight as the end of 
   assert.deepEqual(result?.crossesBoundary.map(({ shift }) => shift.id), ["cross-end", "cross-start"]);
   assert.equal(getPayPeriodHours([], { ...period, from: "2026-02-30" }), null);
   assert.equal(getPayPeriodHours([], { ...period, timeZone: "Fake/Zone" }), null);
+});
+
+test("payroll CSV filename names the worker type and the selected dates", () => {
+  const period = { from: "2026-09-01", through: "2026-09-15", timeZone: "UTC" };
+  assert.equal(buildPayrollCsvFilename("employee", period), "tradeos-approved-employee-2026-09-01-to-2026-09-15.csv");
+  assert.equal(buildPayrollCsvFilename("subcontractor", period), "tradeos-approved-subcontractor-2026-09-01-to-2026-09-15.csv");
+});
+
+test("payroll download enables only with included hours of the requested type and no blocking shifts", () => {
+  const period = { from: "2026-09-24", through: "2026-09-24", timeZone: "UTC" };
+  const row = { worker: "A", type: "employee", job: "J", shift };
+  const hours = getPayPeriodHours([row], period);
+  assert.equal(isPayrollDownloadEnabled(false, hours, "employee"), true);
+  // The employee list is non-empty, but no subcontractor hours are included.
+  assert.equal(isPayrollDownloadEnabled(false, hours, "subcontractor"), false);
+  assert.equal(isPayrollDownloadEnabled(true, hours, "employee"), false);
+  assert.equal(isPayrollDownloadEnabled(false, null, "employee"), false);
+
+  const pending = getPayPeriodHours([
+    row,
+    { ...row, shift: { ...shift, id: "pending", status: "pending" as const } },
+  ], period);
+  assert.equal(isPayrollDownloadEnabled(false, pending, "employee"), false);
+
+  const crossing = getPayPeriodHours([
+    row,
+    { ...row, shift: { ...shift, id: "crossing", started_at: "2026-09-23T20:00:00.000Z", ended_at: "2026-09-24T02:00:00.000Z" } },
+  ], period);
+  assert.equal(isPayrollDownloadEnabled(false, crossing, "employee"), false);
+});
+
+test("switching companies resets the payroll selection; a same-org reload keeps it", () => {
+  const selected = { from: "2026-09-01", through: "2026-09-15", timeZone: "America/Indiana/Indianapolis" };
+  assert.equal(resolvePayPeriodOnOrgChange("org-1", "org-1", selected, "America/New_York"), selected);
+  assert.deepEqual(resolvePayPeriodOnOrgChange("org-1", "org-2", selected, "America/New_York"), { from: "", through: "", timeZone: "America/New_York" });
+  assert.deepEqual(resolvePayPeriodOnOrgChange("", "org-1", selected, "UTC"), { from: "", through: "", timeZone: "UTC" });
 });
 
 test("pay period flags open and pending shifts that overlap the selected dates", () => {

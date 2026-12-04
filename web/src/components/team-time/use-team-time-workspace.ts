@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { teamTimeRequest, type TeamTimeAction } from "@/lib/team-time-api";
-import type { PayPeriod, Shift, WorkspaceData } from "@/lib/team-time-model";
+import { resolvePayPeriodOnOrgChange, type PayPeriod, type Shift, type WorkspaceData } from "@/lib/team-time-model";
 
 export type TeamTimeMode = "myday" | "review" | "team" | "handoff";
 
@@ -38,7 +38,7 @@ export function useTeamTimeWorkspace() {
   // Switching companies resets the payroll selection; same-org reloads
   // (for example after approving a shift) preserve it.
   const setOrgIdAndResetPayroll = useCallback((next: string) => {
-    if (next !== orgIdRef.current) setPayPeriod(defaultPayPeriod());
+    setPayPeriod((current) => resolvePayPeriodOnOrgChange(orgIdRef.current, next, current, Intl.DateTimeFormat().resolvedOptions().timeZone));
     orgIdRef.current = next;
     setOrgId(next);
   }, []);

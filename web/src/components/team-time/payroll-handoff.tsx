@@ -4,7 +4,7 @@ import { ArrowDownToLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  calculateShiftHours, getPayPeriodHours, selectApprovedHours, serializeApprovedHoursCsv,
+  buildPayrollCsvFilename, calculateShiftHours, getPayPeriodHours, isPayrollDownloadEnabled, selectApprovedHours, serializeApprovedHoursCsv,
   type ApprovedHoursRow, type PayPeriod, type Shift,
 } from "@/lib/team-time-model";
 
@@ -13,7 +13,7 @@ function downloadCsv(rows: ApprovedHoursRow[], type: Shift["worker_type"], perio
   const url = URL.createObjectURL(new Blob(["\ufeff", contents], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `tradeos-approved-${type}-${period.from}-to-${period.through}.csv`;
+  link.download = buildPayrollCsvFilename(type, period);
   document.body.append(link);
   link.click();
   link.remove();
@@ -73,7 +73,7 @@ export function PayrollHandoff({ rows, busy, period, onPeriodChange, onReview }:
                 <div key={type} className="rounded-lg border p-4">
                   <p className="text-sm text-muted-foreground">{type === "employee" ? "W-2 employees" : "Subcontractors"}</p>
                   <p className="mt-2 text-2xl font-semibold tabular-nums">{total} h</p>
-                  <Button className="mt-4" variant="outline" disabled={busy || blocking || !list.length} onClick={() => downloadCsv(list, type, period)}>
+                  <Button className="mt-4" variant="outline" disabled={!isPayrollDownloadEnabled(busy, hours, type)} onClick={() => downloadCsv(list, type, period)}>
                     <ArrowDownToLine aria-hidden="true" className="mr-2 size-4" />Download CSV
                   </Button>
                 </div>

@@ -50,6 +50,8 @@ export function normalizeCorrectionInput(input: CorrectionInput) {
 
 export type PayPeriod = { from: string; through: string; timeZone: string };
 
+export type PayPeriodHours = { included: ApprovedHoursRow[]; needsApproval: ApprovedHoursRow[]; crossesBoundary: ApprovedHoursRow[] };
+
 function isCalendarDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
@@ -57,7 +59,7 @@ function isCalendarDate(value: string): boolean {
 }
 
 /** Closed shifts use an exclusive end timestamp, including at local midnight. */
-export function getPayPeriodHours(rows: ApprovedHoursRow[], period: PayPeriod, now = Date.now()) {
+export function getPayPeriodHours(rows: ApprovedHoursRow[], period: PayPeriod, now = Date.now()): PayPeriodHours | null {
   if (!isCalendarDate(period.from) || !isCalendarDate(period.through) || period.from > period.through) return null;
   if (!period.timeZone.trim()) return null;
 
@@ -97,4 +99,32 @@ export function getPayPeriodHours(rows: ApprovedHoursRow[], period: PayPeriod, n
     }
   }
   return { included, needsApproval, crossesBoundary };
+}
+
+/** Download filename for one worker type's approved-hours CSV. */
+export function buildPayrollCsvFilename(type: Shift["worker_type"], period: PayPeriod): string {
+  return `tradeos-approved-${type}-${period.from}-to-${period.through}.csv`;
+}
+
+/**
+ * The PayrollHandoff download-enable decision: a CSV downloads only for a
+ * valid pay period with no blocking shifts and at least one included
+ * approved shift of the requested worker type, and never while a request
+ * is in flight. An invalid period yields no download section at all, so
+ * it is disabled here as well.
+ */
+export function isPayrollDownloadEnabled(busy: boolean, hours: PayPeriodHours | null, type: Shift["worker_type"]): boolean {
+  if (busy || !hours) return false;
+  if (hours.needsApproval.length || hours.crossesBoundary.length) return false;
+  return selectApprovedHours(hours.included, type).length > 0;
+}
+
+/**
+ * Payroll-selection rule for company switches: changing companies resets
+ * the selection to empty dates in the device time zone; a same-org reload
+ * (for example after approving a shift) keeps the chosen dates.
+ */
+export function resolvePayPeriodOnOrgChange(currentOrgId: string, nextOrgId: string, currentPeriod: PayPeriod, deviceTimeZone: string): PayPeriod {
+  if (nextOrgId === currentOrgId) return currentPeriod;
+  return { from: "", through: "", timeZone: deviceTimeZone };
 }
