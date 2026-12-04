@@ -1,0 +1,157 @@
+# Athena Tools Implementation Program
+
+**Status:** Program plan — Phase 0 complete, Phase 1 design lanes running.
+**Baseline:** main `42f9adb6` (Dec 4, 2026).
+**Authority:** Founder (Billy), Dec 4, 2026 — implement all discussed Athena tools in parallel, without lanes stepping on each other.
+**Coordinator:** Forge. Working plan (internal): `~/workspace/goals/tradeos-founder-dogfooding-first-beta-launch/hidden_files/athena-tools-program-plan.md`.
+
+## 1. Where Athena stands
+
+Athena has 22 deterministic tools in `app/modules/athena-tools/`: costbook 4, dispatcher 5, estimator 5, field 4, office 4. Each tool is a bounded function with a Zod schema, a fixed risk level, and structured output the kernel verifies before anything reaches a draft. The model call (Gemini `gemini-3.5-flash-lite`) never prices and never acts directly; tools do the work, the Truth Protocol judges the evidence.
+
+This program adds six tool families. Every family goes design-first (design doc, draft PR, queue merges it), then implementation (draft PR, queue merges it). No family skips design.
+
+## 2. Flags state — and the founder decision it creates
+
+Verified Dec 4, 2026 (`vercel env ls` + staging redeploy):
+
+- **Staging:** `ATHENA_ACTION_ENGINE_ENABLED=true`, `ATHENA_OBSERVABILITY_ENABLED=true` (Preview/staging branch, redeployed, `/health` + `/ready` green). Still owed: an authenticated staging probe of the observability endpoint + an action span (no staging sign-in was available to the lane).
+- **Production:** both flags were ALREADY true since ~Nov 25 — the action engine is ARMED in production, not dormant. It arms 22 real tools, 10 mutating (create/update draft estimates incl. stated-total, schedule job, assign technician, optimize day, create follow-up task, update job status, add note, create recommendation), all risk `low`, so the approval path never engages — no human confirmation step for owner/admin. No tool sends email/messages, deletes data, or touches invoices beyond a read-only preview. Gates that DO apply: A4 role permissions (technicians hold only `notes.write` among mutating), security risk engine, decision identity binding, Zod validation, idempotency (in-memory only), rollback on failure.
+- **Founder decision PENDING:** whether production stays armed. Both branches are real and must be designed for:
+  - **Branch A — production stays armed:** action-tool implementations may verify against production behavior (in addition to staging). New mutating tools are live in production the moment their PR merges and deploys.
+  - **Branch B — production rolled back** (flag false on Production + redeploy): action tools verify on staging only.
+- **Design rule until the founder decides:** every action tool is designed assuming **staging-only verification** and an explicit authorization step in its contract, regardless of branch. No lane flips, assumes, or relies on production flag state.
+
+## 3. Family A — Web search (2 tools, read-only)
+
+| Tool | Purpose |
+|---|---|
+| `tradeos.athena.tools.web.search` | Search the web for a catalog gap; planner-built query, 1 search/request |
+| `tradeos.athena.tools.web.fetch` | Fetch + extract a search-result URL; max 3 fetches/request |
+
+- **Design:** draft PR #1282 (`docs/athena/roadmap/athena-web-search-deterministic-tools-design.md`, head `e25f07e4`). NOT merged.
+- **Implementation gate:** starts ONLY after #1282 merges. Then: search vendor + API key (founder-gated secret), trusted-source allowlist (founder decision — empty until named, every search returns `blocked`), `ATHENA_DAILY_WEB_SEARCH_SPEND_USD` budget (proposed $0.50/org/day).
+- **Lane boundary:** `app/modules/athena-tools/web/` (new directory). Gemini grounding is OUT; the kernel keeps control of evidence.
+
+## 4. Family B — Takeoff + construction calculators (7 tools, read-only)
+
+| Tool | Purpose |
+|---|---|
+| takeoff | Dimensions + material + waste factor → quantities |
+| unit-converter | Unit-of-measure conversion |
+| board-feet | Lumber board-feet calc |
+| concrete-volume | Concrete volume calc |
+| drywall-sheets | Drywall sheet count (round up) |
+| paint-coverage | Paint quantity from area + coats |
+| roofing-squares | Roofing squares from area |
+
+- **Design:** lane in flight (dispatched Dec 4, ~06:25 EST). NOT merged, NOT duplicated by this program.
+- **Implementation gate:** starts ONLY after that design merges. Data dependencies: none new (pure math + catalog quantities); reuses `app/modules/estimate-engine/formulas.ts` (shared — coordinator-owned, §9).
+- **Lane boundary:** `app/modules/athena-tools/calculators/` (new directory).
+
+## 5. Family C — Scheduling (3 tools, state-changing)
+
+| Tool | Purpose | Requirement source |
+|---|---|---|
+| org-wide site-visit scheduler | Schedule site visits across the org | Beta fix-list item 15 (open feature gap) |
+| crew-group assignment | Assign work to crew groups | Beta fix-list item 16 (open feature gap) |
+| reschedule action | Move a scheduled job (pairs with existing `weatherImpact` tool) | Dispatcher gap |
+
+- **Design:** MISSING — Phase 1 design lane dispatched by this program.
+- **Implementation gate:** starts ONLY after its design merges. Data dependencies: existing dispatcher tools (`scheduleJob`, `assignTechnician`, `optimizeDay`), `team_time_*` tables; crew groups may need a data-model decision (recorded in the design).
+- **Lane boundary:** `app/modules/athena-tools/scheduling/` (new directory). All three are action tools: authorization design required; staging-only verification until the founder decides on production arming (§2).
+
+## 6. Family D — Documents (3 tools)
+
+| Tool | Purpose | Kind |
+|---|---|---|
+| code/regulation lookup | Look up Indiana codes / OSHA / regulations | Read-only |
+| scope-to-task-list builder | Turn a scope into field tasks | Read-only draft output, or state-changing if it writes tasks — design decides |
+| change-order creator with pricing | Create a priced change order | State-changing |
+
+- **Design:** MISSING — Phase 1 design lane dispatched by this program.
+- **Implementation gate:** starts ONLY after its design merges. Data dependencies: **#1280 merged** (AIE-011 document search service + RLS — code lookup sits on top of it); **#1222 billing ledger** (`changeOrderPreviewCharge`, `app/domain/changeOrderBilling.ts`) for change-order pricing.
+- **Lane boundary:** `app/modules/athena-tools/documents/` (new directory).
+
+## 7. Family E — Field (4 tools, state-changing)
+
+| Tool | Purpose |
+|---|---|
+| photo-intake to scope items | Turn job photos into scope items |
+| expense/receipt logging | Log an expense / receipt against a job |
+| time logging | Log field time (sits on `team_time_*`) |
+| materials-used logging | Log materials used against the estimate |
+
+- **Design:** MISSING — Phase 1 design lane dispatched by this program.
+- **Implementation gate:** starts ONLY after its design merges. Data dependencies: `team_time_*` tables, estimate lines.
+- **Open question (do not assume):** photo intake may need a vision/design decision — Gemini vision, deterministic image processing, or something else. The design lane must record the options and the decision needed; it must NOT assume a vision capability exists. If vision is required, that is a separate founder decision.
+- **Lane boundary:** `app/modules/athena-tools/field-logging/` (new directory — NOT `field/`, which already holds the 4 existing field tools).
+
+## 8. Family F — Office / business (4 tools)
+
+| Tool | Purpose | Kind |
+|---|---|---|
+| customer message/email draft from job state | Draft a customer message from job state | Draft output only — NEVER sends (no tool sends email/messages; sending stays human-gated) |
+| overdue-invoice follow-up draft | Draft a follow-up for an overdue invoice | Draft output only |
+| job profitability report | Actuals vs estimate for a job | Read-only |
+| lead intake from a message | Create a lead/customer from an inbound message | State-changing (creates records) |
+
+- **Design:** MISSING — Phase 1 design lane dispatched by this program.
+- **Implementation gate:** starts ONLY after its design merges. Data dependencies: invoice data, job actuals (`team_time_*` + materials-used logging from Family E — the profitability report is stronger after Family E lands; the design must say whether it waits or ships with partial actuals).
+- **Lane boundary:** `app/modules/athena-tools/office/` (new directory — NOT `office/`, which already holds the 4 existing office tools).
+
+## 9. Shared files — coordinator-owned
+
+No lane touches these except with the coordinator's explicit say-so, one lane at a time, with the coordinator verifying the result before the next lane touches the same file:
+
+- The tool registry index (however the 22 tools are registered — lane briefs must locate and name it)
+- `app/modules/athena-kernel/truthprotocol.ts`
+- The eval harness (`app/modules/athena-eval/*`)
+- `app/modules/estimate-engine/formulas.ts`
+
+If two families both need a shared-file change, the coordinator sequences them: lane 1 lands the change, coordinator verifies, then lane 2 builds on it. Never two lanes editing the same shared file concurrently.
+
+## 10. Collision rules
+
+1. Separate worktree + branch per lane, always. Never two lanes in one worktree.
+2. Explicit refspecs on push (`git push origin <local-branch>:<remote-branch>`); verify the remote head with `git ls-remote` + `gh pr view --json headRefOid` after every push.
+3. Never chain a push after a piped git command (rebase-then-push must be separate steps with explicit exit-code checks).
+4. Never merge a lane's own work; never arm auto-merge. Merges go through the hourly PR queue only.
+5. A lane reported "timed out" may still be ALIVE — check `subagent.list` + live processes in its worktree before dispatching any recovery, and every recovery brief carries an explicit stand-down instruction if the original lane is active.
+6. If main moves during a lane, the lane rebases (rebase, never merge commits) and re-runs its validation.
+7. Before creating any branch, complete the repo AGENTS.md autonomy reconciliation and record it in the PR body.
+8. No production touches by any lane. Staging verification only. No secrets created/rotated/revealed.
+
+## 11. Phases, gates, and tracker
+
+- **Phase 0 — Plan (this document).** Done when this doc's PR exists and the 4 Phase 1 lanes are dispatched.
+- **Phase 1 — Design lanes (parallel, running).** One lane per family with no design yet: Scheduling (C), Documents (D), Field (E), Office/business (F). Design doc only, no implementation. Draft PR, 11 exact `##` sections, `docs:check`, never merge own, never arm auto-merge, queue owns merges.
+- **Phase 2 — Implementation lanes (gated).** One lane per family, starts ONLY after that family's design merges. Each owns a DISJOINT directory under `app/modules/athena-tools/` (§3–§8 lane boundaries) plus its own eval cases. Full validation matrix for its surface (backend tests + `athena:eval` + lint + build). Staging verification only (never production). Draft PR, 11 sections, queue owns merges.
+
+| Lane | Family | Type | Branch | Status |
+|---|---|---|---|---|
+| Web-search design | A | Design | `feat/athena-web-search-design` | DONE — draft PR #1282 (e25f07e4), awaiting queue merge |
+| Takeoff/calculators design | B | Design | (lane's branch) | IN FLIGHT |
+| Scheduling design | C | Design | `feat/athena-scheduling-design` | Dispatched by this program |
+| Documents design | D | Design | `feat/athena-documents-design` | Dispatched by this program |
+| Field design | E | Design | `feat/athena-field-design` | Dispatched by this program |
+| Office/business design | F | Design | `feat/athena-office-design` | Dispatched by this program |
+| Web-search implementation | A | Implement | — | GATED on #1282 merge |
+| Takeoff/calculators implementation | B | Implement | — | GATED on design merge |
+| Scheduling implementation | C | Implement | — | GATED on design merge |
+| Documents implementation | D | Implement | — | GATED on #1280 merge + design merge |
+| Field implementation | E | Implement | — | GATED on design merge |
+| Office/business implementation | F | Implement | — | GATED on design merge |
+
+## 12. Open founder decisions
+
+- Production action-engine arming: stay armed (Branch A) or roll back (Branch B)? Pending Billy's word.
+- Web-search trusted-source allowlist contents; search vendor + API key provisioning; per-day web budget ($0.50 proposed); whether web may refresh stale catalog prices (v1: no); whether the contractor may paste URLs for fetch (v1: search-result URLs only).
+- Photo-intake vision capability (Family E): which mechanism, if any.
+- Crew-group data model (Family C): new tables or reuse of existing team structures.
+- Waste-factor defaults, rounding policy, and whether takeoff outputs may enter a customer-sendable estimate pre-review (Family B — in the in-flight design's §12).
+- Authenticated staging observability probe + action span (owed from the flags lane).
+
+## 13. Deferred — recorded, not lost
+
+- **Live supplier price check** (ABC sandbox pricing wired into a tool). Needs ABC wiring + #711 resolution + Phase 3 store decision. Out of scope for these lanes; revisit after ABC Phase 3 unblocks.
