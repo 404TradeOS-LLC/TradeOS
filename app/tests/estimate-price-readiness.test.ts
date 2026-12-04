@@ -94,6 +94,19 @@ describe("deriveLinePriceReadiness (DES-10-F3)", () => {
       deriveLinePriceReadiness(evidence({ materialPriceDates: [daysAgo(10), daysAgo(45)] }), NOW),
     ).toBe("warn");
   });
+
+  it("reports owner-stated for a contractor-stated rate, even a $0 one (design §4)", () => {
+    // Owner-stated is provenance, not freshness: the line must never
+    // read as "missing" or "no supplier evidence" for being one.
+    expect(deriveLinePriceReadiness(evidence({ ownerStated: true }), NOW)).toBe("owner-stated");
+    expect(deriveLinePriceReadiness(evidence({ ownerStated: true, unitCost: 0 }), NOW)).toBe("owner-stated");
+    expect(
+      deriveLinePriceReadiness(
+        evidence({ ownerStated: true, materialPriceDates: [daysAgo(120)] }),
+        NOW,
+      ),
+    ).toBe("owner-stated");
+  });
 });
 
 describe("EstimateEngineService.getById price readiness (DES-10-F3)", () => {
@@ -283,5 +296,62 @@ describe("EstimateEngineService.getById price readiness (DES-10-F3)", () => {
       "org-1",
     );
     expect(lines[0]?.priceReadiness).toBe("current");
+  });
+
+  it("reports owner-stated for stated-total lines, including a duplicated line that lost its sourceKey", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      ...estimateRow([
+        // Owner-stated by sourceKey.
+        line({
+          id: "line-owner-key",
+          description: "Tub deep clean",
+          costType: "labor",
+          unitCost: 40,
+          lineCost: 120,
+          sourceKey: "athena:stated-total:v1:estimate-1:1",
+        }),
+        // Owner-stated by pricing basis + custom labor line: a duplicate
+        // copies pricingBasis + statedTotal but its lines lose their
+        // sourceKeys (existing duplicate behavior).
+        line({
+          id: "line-owner-duplicate",
+          description: "Floor cleanup",
+          costType: "labor",
+          unitCost: 40,
+          lineCost: 80,
+          sourceKey: null,
+        }),
+        // A catalog-backed line on the same estimate is never
+        // owner-stated: it has a costItemId.
+        line({
+          id: "line-catalog",
+          description: "Catalog pipe",
+          costItemId: "cost-item-catalog",
+          costType: "material",
+          unitCost: 50,
+          lineCost: 50,
+        }),
+      ]),
+      pricingBasis: "stated-total",
+      statedTotal: 700,
+    });
+    mockPrisma.costItem.findMany.mockResolvedValue([
+      {
+        id: "cost-item-catalog",
+        productionRate: null,
+        laborRate: null,
+        material: null,
+        equipment: null,
+      },
+    ]);
+    mockPrisma.assemblyItem.findMany.mockResolvedValue([]);
+
+    const service = new EstimateEngineService();
+    const detail = await service.getById("estimate-1", "org-1");
+    expect(detail.pricingBasis).toBe("stated-total");
+    const byId = new Map(detail.lineItems.map((item) => [item.id, item.priceReadiness]));
+    expect(byId.get("line-owner-key")).toBe("owner-stated");
+    expect(byId.get("line-owner-duplicate")).toBe("owner-stated");
+    expect(byId.get("line-catalog")).toBeNull();
   });
 });

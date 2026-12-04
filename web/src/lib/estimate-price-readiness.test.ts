@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   LOW_GROSS_MARGIN_THRESHOLD_PCT,
+  OWNER_STATED_LABEL,
+  OWNER_STATED_MARGIN_NOTE,
   allowanceCountFor,
   isAllowanceLine,
   isLowGrossMargin,
+  isStatedTotalLaborOnly,
   priceReadinessCountsFor,
   summarizePriceReadiness,
   type PriceReadinessLine,
@@ -207,4 +210,55 @@ test("summary has no allowances when no line is lump-sum", () => {
   assert.equal(summary.unsetAllowances, 0);
   assert.deepEqual(summary.allowanceLines, []);
   assert.deepEqual(summary.allowancesByCostType, {});
+});
+
+test("owner-stated lines are counted separately and never as no-supplier-evidence", () => {
+  const summary = summarizePriceReadiness([
+    line({ priceReadiness: "owner-stated", description: "Tub deep clean", costType: "labor" }),
+    line({ priceReadiness: "owner-stated", description: "Final detail cleaning", costType: "labor" }),
+    line({ priceReadiness: "current", description: "Lumber" }),
+    line({ priceReadiness: null, description: "Custom handrail", costType: "labor" }),
+  ]);
+  assert.equal(summary.total, 4);
+  assert.equal(summary.ownerStated, 2);
+  assert.deepEqual(summary.ownerStatedLines, ["Tub deep clean", "Final detail cleaning"]);
+  // Owner-stated is provenance, not a missing supplier price.
+  assert.equal(summary.noSupplierEvidence, 1);
+  assert.deepEqual(summary.noSupplierEvidenceLines, ["Custom handrail"]);
+  assert.equal(
+    summary.supplierCurrent + summary.noSupplierEvidence + summary.missing + summary.toReview + summary.unchecked + summary.ownerStated,
+    summary.total,
+  );
+});
+
+test("isStatedTotalLaborOnly suppresses the Low-margin badge only for stated-total labor-only estimates", () => {
+  const ownerLabor = (description: string) =>
+    line({ priceReadiness: "owner-stated", description, costType: "labor" });
+  const statedTotalLines = [ownerLabor("Tub deep clean"), ownerLabor("Final detail cleaning")];
+  assert.equal(isStatedTotalLaborOnly("stated-total", statedTotalLines), true);
+  // A catalog line on the same estimate keeps the flag.
+  assert.equal(
+    isStatedTotalLaborOnly("stated-total", [
+      ...statedTotalLines,
+      line({ priceReadiness: "current", description: "Lumber", costType: "material" }),
+    ]),
+    false,
+  );
+  // A material owner-stated line is not labor-only.
+  assert.equal(
+    isStatedTotalLaborOnly("stated-total", [
+      ownerLabor("Tub deep clean"),
+      line({ priceReadiness: "owner-stated", description: "Owner-supplied tub", costType: "material" }),
+    ]),
+    false,
+  );
+  // Catalog estimates never suppress, and an empty estimate has no lines to suppress for.
+  assert.equal(isStatedTotalLaborOnly("catalog", statedTotalLines), false);
+  assert.equal(isStatedTotalLaborOnly("stated-total", []), false);
+  assert.equal(isStatedTotalLaborOnly(undefined, statedTotalLines), false);
+});
+
+test("owner-stated label and margin note carry the contractor-stated wording", () => {
+  assert.equal(OWNER_STATED_LABEL, "Contractor-stated — confirm before quoting");
+  assert.equal(OWNER_STATED_MARGIN_NOTE, "Contractor rate — margin not applicable");
 });

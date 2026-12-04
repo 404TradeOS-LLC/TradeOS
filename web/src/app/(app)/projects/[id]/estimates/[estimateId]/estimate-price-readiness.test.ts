@@ -116,7 +116,7 @@ test("direct-cost breakdown carries per-type readiness counts", async () => {
 
 test("price stage low-margin flag uses the shared 10% threshold, not a local number", async () => {
   const builder = await readSource("./builder.tsx");
-  assert.match(builder, /import \{ allowanceCountFor, isLowGrossMargin, priceReadinessCountsFor, summarizePriceReadiness \} from "@\/lib\/estimate-price-readiness";/);
+  assert.match(builder, /import \{ allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness \} from "@\/lib\/estimate-price-readiness";/);
   assert.doesNotMatch(priceStage(builder), /marginPct < 10/);
   const lib = await readSource("../../../../../../lib/estimate-price-readiness.ts");
   assert.match(lib, /LOW_GROSS_MARGIN_THRESHOLD_PCT = 10/);
@@ -126,6 +126,31 @@ test("line items carry the backend price-readiness signal into the builder", asy
   const builder = await readSource("./builder.tsx");
   assert.match(builder, /priceReadiness\?: EstimateLinePriceReadiness;/);
   assert.match(builder, /import type \{ Estimate, EstimateLinePriceReadiness \} from "@\/lib\/api";/);
+});
+
+test("stated-total labor-only estimates suppress the Low-margin badge and show the contractor-rate note", async () => {
+  const builder = await readSource("./builder.tsx");
+  const signals = readinessSignals(builder);
+  // The badge decision is the shared helper, not a local re-derivation:
+  // stated-total + every line owner-stated labor.
+  assert.match(signals, /isStatedTotalLaborOnly\(pricingBasis, lineItems\)/);
+  assert.match(signals, /const lowMargin = isLowGrossMargin\(marginPct\) && !statedTotalLaborOnly;/);
+  // The suppressed badge is replaced by the contractor-rate note, and
+  // the owner-stated lines are named in the omission-check paragraph.
+  assert.match(signals, /OWNER_STATED_MARGIN_NOTE/);
+  assert.match(signals, /\{OWNER_STATED_LABEL\}: \{summary\.ownerStated\}/);
+  assert.match(signals, /priced from the contractor&apos;s stated rates/);
+  // The signals section still renders when the only thing to show is the
+  // stated-total note (no missing/to-review/unchecked lines).
+  assert.match(signals, /statedTotalLaborOnly \? \(/);
+});
+
+test("stated-total estimates label their totals and surface the variance", async () => {
+  const builder = await readSource("./builder.tsx");
+  assert.match(builder, /Contractor-stated total/);
+  assert.match(builder, /statedTotalVariance/);
+  assert.match(builder, /variance \$0\.00/);
+  assert.match(builder, /finalize is blocked until the lines sum to the stated total/);
 });
 
 test("tax warning is untouched by the readiness signals", async () => {
