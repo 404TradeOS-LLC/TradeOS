@@ -44,6 +44,39 @@ const knowledgeRuntimeService = new KnowledgeRuntimeService();
 /** AIE-011: how many document passages ride on one section. */
 const DOCUMENT_RESULT_LIMIT = 5;
 
+/**
+ * AIE-011: the provider's own timeout, and the document lookup's
+ * deadline inside it. The assembler races `provide()` against
+ * `timeoutMs` and drops the whole section on expiry — stats, trades,
+ * and query-matched results with it — so the document query gets a
+ * shorter deadline of its own (500 ms of headroom) and its expiry
+ * resolves to "documents omitted", never to a failed provider. The
+ * query has no abort signal, so a timed-out lookup keeps running in
+ * the database; only the wait is abandoned.
+ */
+const PROVIDER_TIMEOUT_MS = 2_000;
+const DOCUMENT_SEARCH_TIMEOUT_MS = PROVIDER_TIMEOUT_MS - 500;
+
+/** The provider's section byte budget (the assembler omits the whole
+ *  section when `JSON.stringify(data)` exceeds this). */
+const PROVIDER_MAX_BYTES = 32_768;
+
+function searchDocumentsWithinDeadline(query: string): Promise<DocumentPassageRow[] | undefined> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(undefined), DOCUMENT_SEARCH_TIMEOUT_MS);
+    searchDocumentRows({ query, limit: DOCUMENT_RESULT_LIMIT }).then(
+      (rows) => {
+        clearTimeout(timer);
+        resolve(rows);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(undefined);
+      }
+    );
+  });
+}
+
 // knowledge-runtime/loader.ts has no content hash or version today (LOW-1,
 // docs/athena/reviews/A1-parallel-readiness-review.md). Computing a hash of
 // the loaded stats/trades snapshot here gives a real, honest sourceHash
@@ -75,9 +108,9 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
     activation: "lazy_intent",
     allowedIntents: ["knowledge_lookup"],
     freshnessTtlMs: 5 * 60_000,
-    timeoutMs: 2_000,
+    timeoutMs: PROVIDER_TIMEOUT_MS,
     maxItems: 200,
-    maxBytes: 32_768,
+    maxBytes: PROVIDER_MAX_BYTES,
     sensitivity: "public",
     cacheKeyPolicy: "tenant_actor_permission_input",
     criticality: "optional",
@@ -97,15 +130,31 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
       // passages the question matches, in-process through the shared
       // document search service. Documents are additive and this
       // provider is optional/degrade: a document-search failure (no
-      // database session, query error) omits documents only and never
-      // takes down the stats/trades/KE results.
+      // database session, query error) or a lookup that outruns its
+      // own deadline omits documents only and never takes down the
+      // stats/trades/KE results.
+      //
+      // Documents must not evict existing context either: the
+      // assembler omits the whole section when the serialized data
+      // exceeds maxBytes, so rows are added in relevance order only
+      // while the payload stays within budget. A row that does not
+      // fit is dropped whole — never truncated, since the claim
+      // builder must quote the passage exactly — and later (smaller)
+      // rows are still considered.
       let documents: DocumentPassageRow[] | undefined;
       if (query) {
-        try {
-          const rows = await searchDocumentRows({ query, limit: DOCUMENT_RESULT_LIMIT });
-          documents = rows.length > 0 ? rows : undefined;
-        } catch {
-          documents = undefined;
+        const rows = await searchDocumentsWithinDeadline(query);
+        if (rows && rows.length > 0) {
+          const baseData = { stats, trades, ...(results ? { results } : {}) };
+          const kept: DocumentPassageRow[] = [];
+          for (const row of rows) {
+            const withRow = Buffer.byteLength(
+              JSON.stringify({ ...baseData, documents: [...kept, row] }),
+              "utf8"
+            );
+            if (withRow <= PROVIDER_MAX_BYTES) kept.push(row);
+          }
+          documents = kept.length > 0 ? kept : undefined;
         }
       }
       return {
