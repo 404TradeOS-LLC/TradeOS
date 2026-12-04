@@ -229,7 +229,7 @@ async function captureEstimateEntryDiagnostics() {
 
 async function readProposalDetail(proposalId) {
   const result = await page.evaluate(async (id) => {
-    const response = await fetch(`/api/proxy/proposals/${id}`, { headers: { Accept: "application/json" } });
+    const response = await fetch(`/api/proxy/proposals/${id}`, { cache: "no-store", headers: { Accept: "application/json" } });
     const text = await response.text();
     let body = null;
     try { body = text ? JSON.parse(text) : null; } catch { body = null; }
@@ -1070,11 +1070,35 @@ try {
       reloadedProposal.estimateId === estimateId && Number(reloadedProposal.finalPrice) === Number(savedProposal.finalPrice));
   } else {
     // ---- 08 downstream: contract + invoice --------------------------------
-    await page.getByRole("button", { name: "Send to customer" }).click();
-    await page.waitForURL((url) => createdProposalIdFromUrl(url) === proposalId, { timeout: 60_000 });
-    await page.getByRole("button", { name: "Mark accepted" }).click();
-    await page.waitForURL((url) => createdProposalIdFromUrl(url) === proposalId, { timeout: 60_000 });
-    await page.getByRole("button", { name: "Create contract" }).click();
+    await page.getByRole("button", { name: "Send to customer", exact: true }).click();
+    // The current draft page only opens a confirmation panel on the first click.
+    await page.getByText(customerEmail, { exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Confirm send", exact: true }).click();
+    await page.getByRole("button", { name: "Resend proposal", exact: true }).waitFor({ state: "visible" });
+    assertBusiness("proposal send persists", ["sent", "viewed"].includes((await readProposalDetail(proposalId)).status));
+
+    // Staff acceptance requires the synthetic customer's name, ink, and confirmation.
+    const acceptance = page.locator("form").filter({ has: page.getByRole("button", { name: "Mark accepted", exact: true }) });
+    await acceptance.getByLabel("Customer full name").fill(customerName);
+    const canvas = acceptance.locator("canvas");
+    await canvas.scrollIntoViewIfNeeded();
+    const pad = await canvas.boundingBox();
+    assertBusiness("staff acceptance signature pad is available", Boolean(pad));
+    await page.mouse.move(pad.x + pad.width * 0.2, pad.y + pad.height * 0.6);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(pad.x + pad.width * 0.4, pad.y + pad.height * 0.3, { steps: 4 });
+      await page.mouse.move(pad.x + pad.width * 0.6, pad.y + pad.height * 0.55, { steps: 4 });
+    } finally {
+      await page.mouse.up();
+    }
+    await acceptance.getByLabel("The customer provided this name and signature.").check();
+    await acceptance.getByRole("button", { name: "Mark accepted", exact: true }).click();
+
+    const createContract = page.getByRole("button", { name: "Create contract", exact: true });
+    await createContract.waitFor({ state: "visible" });
+    assertBusiness("staff acceptance persists", (await readProposalDetail(proposalId)).status === "accepted");
+    await createContract.click();
     await page.waitForURL(new RegExp(`/projects/${projectId}/contracts/[^/]+$`), { timeout: 60_000 });
     contractId = /\/contracts\/([^/?]+)/.exec(page.url())?.[1];
     assertBusiness("contract resolves an id", Boolean(contractId), `url was ${page.url()}`);
