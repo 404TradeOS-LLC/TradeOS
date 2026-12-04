@@ -619,4 +619,4 @@ The [crew GPS staging runbook](operations/staging-crew-gps.md) covers the protec
 
 ## ABC sandbox catalog import
 
-See the import evidence and capacity settings for the default reserve, operator overrides, and resume behavior. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs).
+See the import evidence and capacity settings for the default reserve, operator overrides, and resume behavior. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md).
