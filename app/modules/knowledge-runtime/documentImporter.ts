@@ -1,0 +1,617 @@
+/**
+ * Document importer (AIE-011 design §3).
+ *
+ * A reviewer-approved manifest is the only way vetted shared publisher
+ * content enters `knowledge_document_passage`. The importer is the
+ * governed gate the design mandates: the DB policies cannot decide
+ * whether source text contains private data, so nothing reaches the
+ * table without a manifest a named reviewer signed off.
+ *
+ * Pipeline:
+ *   1. `validateDocumentManifest` — fully offline dry run. Schema,
+ *      hashes, uniqueness, authority/jurisdiction, dates, locators,
+ *      size limits. Returns a bounded quarantine reason on failure;
+ *      zero rows are written by a failed manifest, ever.
+ *   2. `publishDocumentManifest` — one transaction under the
+ *      ingestion flag (the codes/ABC precedent). Per-document
+ *      advisory locks serialize concurrent ingests of the same
+ *      document; a revision becomes visible as a unit. A duplicate
+ *      input (same revision id + same manifest digest) is a no-op.
+ *      A revision id re-published with different content, or a
+ *      revision older than the current one, fails the publish.
+ *   3. `withdrawDocumentRevision` — marks a revision withdrawn.
+ *      Never hard-deletes; never resurrects a superseded revision.
+ *
+ * Hash contract (the design does not fix a preimage, so this module
+ * fixes one and the manifest author computes against it):
+ *   passageSha256  = sha256 hex of `${sourceLocator}\n${bodyText}`
+ *                    (exact body text as given; the hash identifies
+ *                    content, not identity — identity is passageId).
+ *   documentSha256 = sha256 hex of the passage hashes joined by
+ *                    "\n" in passageOrdinal order.
+ *   manifest digest = sha256 hex of the canonical JSON of the
+ *                    manifest (keys sorted recursively).
+ *
+ * Strictness decisions (recorded here, flagged in the PR body):
+ *   - `sourceCheckedAt` is REQUIRED on every document. An approved
+ *     import asserts a verification date; undated material stays
+ *     link-only until it has been checked. The search service and
+ *     claim builder still handle null checks on rows that somehow
+ *     exist (labelled "Unverified"), but the importer never creates
+ *     one.
+ *   - A manifest holds at most ONE revision per documentId. A second
+ *     revision of the same document belongs in its own manifest, so
+ *     supersession is always one revision replacing the current one.
+ *   - Quarantine lives with the caller: the module returns the
+ *     bounded reason code and writes nothing; the script leaves the
+ *     manifest file unimported in restricted staging. Decision
+ *     records and quarantined files stay outside the table.
+ *
+ * What this module does NOT do (follow-ups, design §8):
+ *   - Archive-format adapters (DOE zip, Indiana/OSHA zip). The
+ *     manifest is the input; producing it from an archive is a
+ *     separate, reviewer-owned step. No real archive is imported
+ *     by this lane.
+ *   - Rights/provenance review. The manifest asserts
+ *     `approvedBy` / `approvedAt` / `approvalRef`; this module
+ *     verifies the fields are present, not that the reviewer had
+ *     the rights to approve.
+ */
+
+import { createHash, randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import type { DocumentAuthorityKind } from "./documentSearch";
+
+/** Bounded size limits for one manifest (design §3: "size"). */
+export const DOCUMENT_IMPORT_MAX_DOCUMENTS = 100;
+export const DOCUMENT_IMPORT_MAX_PASSAGES_PER_DOCUMENT = 500;
+export const DOCUMENT_IMPORT_MAX_BODY_CHARS = 20_000;
+export const DOCUMENT_IMPORT_MAX_TOTAL_BODY_CHARS = 5_000_000;
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const LANGUAGE_TAG = /^[a-z]{2}(-[A-Z]{2})?$/;
+
+/** Bounded quarantine reason codes (design §3: "bounded reason codes"). */
+export const DOCUMENT_QUARANTINE_REASONS = [
+  "schema",
+  "hash-mismatch",
+  "duplicate-id",
+  "duplicate-ordinal",
+  "invalid-dates",
+  "invalid-authority",
+  "invalid-jurisdiction",
+  "size-limit",
+  "missing-check-date",
+  "empty-manifest",
+] as const;
+export type DocumentQuarantineReason = (typeof DOCUMENT_QUARANTINE_REASONS)[number];
+
+export const DOCUMENT_AUTHORITY_KINDS: readonly DocumentAuthorityKind[] = [
+  "regulation",
+  "amendment",
+  "ordinance",
+  "agency-guidance",
+  "manufacturer-guidance",
+  "other",
+];
+
+const documentPassageEntrySchema = z.object({
+  passageId: z.string().uuid(),
+  passageOrdinal: z.number().int().min(0),
+  sourceLocator: z.string().min(1).max(200),
+  bodyText: z.string().min(1).max(DOCUMENT_IMPORT_MAX_BODY_CHARS),
+  passageSha256: z.string().regex(SHA256_HEX),
+});
+
+const documentManifestEntrySchema = z.object({
+  documentId: z.string().uuid(),
+  revisionId: z.string().uuid(),
+  title: z.string().min(1).max(500),
+  canonicalUrl: z.string().url().max(1000),
+  authorityKind: z.enum(DOCUMENT_AUTHORITY_KINDS),
+  language: z.string().regex(LANGUAGE_TAG).default("en"),
+  tradeTags: z.array(z.string().min(1).max(50)).max(20).default([]),
+  productKeys: z.array(z.string().min(1).max(100)).max(50).default([]),
+  jurisdictionKey: z.string().min(1).max(100),
+  applicabilityTags: z.array(z.string().min(1).max(100)).max(20).default([]),
+  edition: z.string().min(1).max(100).nullable().default(null),
+  publishedOn: z.string().regex(ISO_DATE).nullable().default(null),
+  effectiveFrom: z.string().regex(ISO_DATE).nullable().default(null),
+  effectiveTo: z.string().regex(ISO_DATE).nullable().default(null),
+  documentSha256: z.string().regex(SHA256_HEX),
+  sourceCheckedAt: z.string().datetime(),
+  passages: z
+    .array(documentPassageEntrySchema)
+    .min(1)
+    .max(DOCUMENT_IMPORT_MAX_PASSAGES_PER_DOCUMENT),
+});
+
+export const documentManifestSchema = z.object({
+  manifestVersion: z.literal(1),
+  collectionKey: z.string().min(1).max(100),
+  publisherSourceKey: z.string().min(1).max(100),
+  publisher: z.string().min(1).max(200),
+  approvedBy: z.string().min(1).max(200),
+  approvedAt: z.string().datetime(),
+  approvalRef: z.string().min(1).max(200),
+  exclusions: z
+    .array(z.object({ reason: z.string().min(1).max(200), detail: z.string().min(1).max(1000) }))
+    .default([]),
+  documents: z.array(documentManifestEntrySchema).min(1).max(DOCUMENT_IMPORT_MAX_DOCUMENTS),
+});
+
+export type DocumentManifest = z.infer<typeof documentManifestSchema>;
+export type DocumentManifestEntry = z.infer<typeof documentManifestEntrySchema>;
+export type DocumentPassageEntry = z.infer<typeof documentPassageEntrySchema>;
+
+export type DocumentManifestValidation =
+  | {
+      ok: true;
+      digest: string;
+      documentCount: number;
+      passageCount: number;
+    }
+  | {
+      ok: false;
+      reason: DocumentQuarantineReason;
+      details: string[];
+    };
+
+/** Canonical JSON: object keys sorted recursively, so the digest is stable. */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+}
+
+export function sha256Hex(input: string): string {
+  return createHash("sha256").update(input, "utf8").digest("hex");
+}
+
+export function passageHashForEntry(entry: DocumentPassageEntry): string {
+  return sha256Hex(`${entry.sourceLocator}\n${entry.bodyText}`);
+}
+
+export function documentHashForPassages(passages: readonly DocumentPassageEntry[]): string {
+  const ordered = [...passages].sort((a, b) => a.passageOrdinal - b.passageOrdinal);
+  return sha256Hex(ordered.map((p) => p.passageSha256).join("\n"));
+}
+
+export function manifestDigest(manifest: DocumentManifest): string {
+  return sha256Hex(canonicalJson(manifest));
+}
+
+function isValidCalendarDate(value: string): boolean {
+  if (!ISO_DATE.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+/**
+ * Fully offline dry run. Validates schema, hashes, uniqueness,
+ * authority/jurisdiction, dates, locators, and size limits. Returns a
+ * bounded quarantine reason on the first failing check (details list
+ * every failure found in that check); writes nothing.
+ */
+export function validateDocumentManifest(input: unknown): DocumentManifestValidation {
+  const parsed = documentManifestSchema.safeParse(input);
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+    // Map the most common schema failures onto the bounded reason codes.
+    const first = parsed.error.issues[0];
+    let reason: DocumentQuarantineReason = "schema";
+    const path = first?.path.join(".") ?? "";
+    if (path.endsWith("sourceCheckedAt")) reason = "missing-check-date";
+    else if (path.endsWith("authorityKind")) reason = "invalid-authority";
+    else if (path.endsWith("jurisdictionKey")) reason = "invalid-jurisdiction";
+    else if (path === "documents" && first?.code === "too_small") reason = "empty-manifest";
+    else if (path === "documents" || path.endsWith("bodyText") || path.endsWith("passages"))
+      reason = "size-limit";
+    return { ok: false, reason, details };
+  }
+  const manifest = parsed.data;
+
+  // Uniqueness across the manifest.
+  const details: string[] = [];
+  const documentIds = new Set<string>();
+  const revisionIds = new Set<string>();
+  const passageIds = new Set<string>();
+  let totalBodyChars = 0;
+  for (const doc of manifest.documents) {
+    if (documentIds.has(doc.documentId)) {
+      details.push(`document ${doc.documentId} appears more than once (one revision per manifest)`);
+    }
+    documentIds.add(doc.documentId);
+    if (revisionIds.has(doc.revisionId)) details.push(`revision ${doc.revisionId} appears more than once`);
+    revisionIds.add(doc.revisionId);
+    const ordinals = new Set<number>();
+    const sorted = [...doc.passages].sort((a, b) => a.passageOrdinal - b.passageOrdinal);
+    for (const passage of doc.passages) {
+      if (passageIds.has(passage.passageId)) {
+        details.push(`passage ${passage.passageId} appears more than once`);
+      }
+      passageIds.add(passage.passageId);
+      if (ordinals.has(passage.passageOrdinal)) {
+        details.push(
+          `document ${doc.documentId} has two passages at ordinal ${passage.passageOrdinal}`,
+        );
+      }
+      ordinals.add(passage.passageOrdinal);
+      totalBodyChars += passage.bodyText.length;
+      if (passage.passageSha256 !== passageHashForEntry(passage)) {
+        details.push(
+          `passage ${passage.passageId} hash mismatch (claimed ${passage.passageSha256}, computed ${passageHashForEntry(passage)})`,
+        );
+      }
+      if (!passage.sourceLocator.trim()) {
+        details.push(`passage ${passage.passageId} has an empty source locator`);
+      }
+    }
+    if (sorted.length > 0 && documentHashForPassages(doc.passages) !== doc.documentSha256) {
+      details.push(`document ${doc.documentId} hash mismatch (claimed ${doc.documentSha256})`);
+    }
+    // Dates: at least one of publishedOn / effectiveFrom (a document
+    // with no date at all cannot be dated or ordered), real calendar
+    // dates, and an effective interval that does not end before it starts.
+    if (!doc.publishedOn && !doc.effectiveFrom) {
+      details.push(`document ${doc.documentId} has neither publishedOn nor effectiveFrom`);
+    }
+    for (const field of ["publishedOn", "effectiveFrom", "effectiveTo"] as const) {
+      const value = doc[field];
+      if (value && !isValidCalendarDate(value)) {
+        details.push(`document ${doc.documentId} has a non-calendar date in ${field}: ${value}`);
+      }
+    }
+    if (
+      doc.effectiveFrom &&
+      doc.effectiveTo &&
+      isValidCalendarDate(doc.effectiveFrom) &&
+      isValidCalendarDate(doc.effectiveTo) &&
+      doc.effectiveTo < doc.effectiveFrom
+    ) {
+      details.push(
+        `document ${doc.documentId} effectiveTo ${doc.effectiveTo} precedes effectiveFrom ${doc.effectiveFrom}`,
+      );
+    }
+  }
+  if (totalBodyChars > DOCUMENT_IMPORT_MAX_TOTAL_BODY_CHARS) {
+    details.push(
+      `manifest body total ${totalBodyChars} chars exceeds ${DOCUMENT_IMPORT_MAX_TOTAL_BODY_CHARS}`,
+    );
+  }
+  if (details.length > 0) {
+    const joined = details.join(" | ");
+    let reason: DocumentQuarantineReason = "schema";
+    if (/hash mismatch/.test(joined)) reason = "hash-mismatch";
+    else if (/appears more than once/.test(joined)) reason = "duplicate-id";
+    else if (/two passages at ordinal/.test(joined)) reason = "duplicate-ordinal";
+    else if (/neither publishedOn|non-calendar date|precedes effectiveFrom/.test(joined))
+      reason = "invalid-dates";
+    else if (/exceeds/.test(joined)) reason = "size-limit";
+    return { ok: false, reason, details };
+  }
+
+  return {
+    ok: true,
+    digest: manifestDigest(manifest),
+    documentCount: manifest.documents.length,
+    passageCount: manifest.documents.reduce((n, d) => n + d.passages.length, 0),
+  };
+}
+
+/** One row of current DB state for a document, as the publish plan reads it. */
+export interface ExistingDocumentRevision {
+  documentId: string;
+  revisionId: string;
+  manifestSha256: string;
+  publicationState: string;
+  /** Earliest date the revision can be ordered by (publishedOn ?? effectiveFrom). */
+  orderDate: string | null;
+}
+
+export type DocumentPublishAction =
+  | { documentId: string; action: "insert" }
+  | { documentId: string; action: "duplicate" }
+  | { documentId: string; action: "supersede"; supersedesRevisionId: string };
+
+export interface DocumentPublishPlan {
+  actions: DocumentPublishAction[];
+  /** Documents whose new revision would replace the current one. */
+  supersessions: { documentId: string; supersedesRevisionId: string; newRevisionId: string }[];
+  duplicateCount: number;
+  insertCount: number;
+}
+
+export class DocumentImportError extends Error {
+  readonly reason: DocumentQuarantineReason | "revision-conflict" | "revision-order";
+  constructor(reason: DocumentImportError["reason"], message: string) {
+    super(message);
+    this.name = "DocumentImportError";
+    this.reason = reason;
+  }
+}
+
+/**
+ * Pure publish plan: given a validated manifest and the revisions the DB
+ * already holds for its documents, decide per document whether to
+ * insert, no-op (duplicate), supersede, or fail. Throws
+ * DocumentImportError on a revision-id conflict (same revision id,
+ * different manifest digest — a revision is immutable) or a revision
+ * older than the current one.
+ */
+export function planDocumentPublish(
+  manifest: DocumentManifest,
+  existing: readonly ExistingDocumentRevision[],
+): DocumentPublishPlan {
+  const byDocument = new Map<string, ExistingDocumentRevision[]>();
+  for (const row of existing) {
+    const rows = byDocument.get(row.documentId) ?? [];
+    rows.push(row);
+    byDocument.set(row.documentId, rows);
+  }
+  const actions: DocumentPublishAction[] = [];
+  const supersessions: DocumentPublishPlan["supersessions"] = [];
+  let duplicateCount = 0;
+  let insertCount = 0;
+  const digest = manifestDigest(manifest);
+
+  for (const doc of manifest.documents) {
+    const rows = byDocument.get(doc.documentId) ?? [];
+    const sameRevision = rows.filter((r) => r.revisionId === doc.revisionId);
+    if (sameRevision.length > 0) {
+      if (sameRevision.some((r) => r.manifestSha256 !== digest)) {
+        throw new DocumentImportError(
+          "revision-conflict",
+          `revision ${doc.revisionId} of document ${doc.documentId} was already published with a different manifest digest; a revision is immutable`,
+        );
+      }
+      actions.push({ documentId: doc.documentId, action: "duplicate" });
+      duplicateCount += 1;
+      continue;
+    }
+    const current = rows.filter((r) => r.publicationState === "current");
+    if (current.length > 1) {
+      throw new DocumentImportError(
+        "revision-conflict",
+        `document ${doc.documentId} has ${current.length} current revisions in the database; refusing to publish until that is repaired`,
+      );
+    }
+    const newOrderDate = doc.publishedOn ?? doc.effectiveFrom ?? null;
+    if (current.length === 1) {
+      const old = current[0];
+      if (old.orderDate && newOrderDate && newOrderDate < old.orderDate) {
+        throw new DocumentImportError(
+          "revision-order",
+          `revision ${doc.revisionId} of document ${doc.documentId} is dated ${newOrderDate}, older than the current revision dated ${old.orderDate}`,
+        );
+      }
+      if (!old.orderDate && !newOrderDate) {
+        throw new DocumentImportError(
+          "revision-order",
+          `revision ${doc.revisionId} of document ${doc.documentId} cannot be ordered against the current revision (neither is dated)`,
+        );
+      }
+      supersessions.push({
+        documentId: doc.documentId,
+        supersedesRevisionId: old.revisionId,
+        newRevisionId: doc.revisionId,
+      });
+      actions.push({ documentId: doc.documentId, action: "supersede", supersedesRevisionId: old.revisionId });
+    } else {
+      actions.push({ documentId: doc.documentId, action: "insert" });
+    }
+    insertCount += 1;
+  }
+  return { actions, supersessions, duplicateCount, insertCount };
+}
+
+/** Minimal client surface the publish/withdraw paths need (real Prisma or a test fake). */
+export interface DocumentImportClient {
+  $transaction<T>(fn: (tx: DocumentImportTransaction) => Promise<T>): Promise<T>;
+}
+export interface DocumentImportTransaction {
+  $queryRaw(query: Prisma.Sql): Promise<unknown>;
+}
+
+export interface PublishDocumentManifestResult {
+  digest: string;
+  batchId: string;
+  insertedDocuments: number;
+  insertedPassages: number;
+  supersededDocuments: number;
+  duplicateDocuments: number;
+}
+
+const textArrayParam = (values: readonly string[]): Prisma.Sql =>
+  values.length === 0
+    ? Prisma.sql`ARRAY[]::text[]`
+    : Prisma.sql`ARRAY[${Prisma.join(values.map((v) => Prisma.sql`${v}`))}]::text[]`;
+const dateParam = (value: string | null): Prisma.Sql =>
+  value === null ? Prisma.sql`NULL` : Prisma.sql`${value}::date`;
+const textParam = (value: string | null): Prisma.Sql =>
+  value === null ? Prisma.sql`NULL` : Prisma.sql`${value}`;
+const timestamptzParam = (value: string | null): Prisma.Sql =>
+  value === null ? Prisma.sql`NULL` : Prisma.sql`${value}::timestamptz`;
+
+async function setIngestionFlag(tx: DocumentImportTransaction): Promise<void> {
+  await tx.$queryRaw(
+    Prisma.sql`select set_config('app.knowledge_document_ingestion', 'true', true)`,
+  );
+}
+
+async function takeDocumentLock(tx: DocumentImportTransaction, documentId: string): Promise<void> {
+  await tx.$queryRaw(
+    Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${"document-ingest:" + documentId}, 0))`,
+  );
+}
+
+interface ExistingRevisionRow {
+  document_id: string;
+  revision_id: string;
+  manifest_sha256: string;
+  publication_state: string;
+  published_on: Date | string | null;
+  effective_from: Date | string | null;
+}
+
+function toIsoDate(value: Date | string | null): string | null {
+  if (value === null) return null;
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  return String(value).slice(0, 10);
+}
+
+/**
+ * Publishes a validated manifest. Runs the offline dry run first
+ * (invalid manifests never reach the transaction), then inserts the
+ * new revisions and supersedes the previous current ones as one unit.
+ * A fully-duplicate manifest writes nothing and reports duplicates.
+ * Throws DocumentImportError on a revision conflict or bad order.
+ */
+export async function publishDocumentManifest(
+  client: DocumentImportClient,
+  input: unknown,
+  options?: { batchId?: string },
+): Promise<PublishDocumentManifestResult> {
+  const validation = validateDocumentManifest(input);
+  if (!validation.ok) {
+    throw new DocumentImportError(
+      validation.reason,
+      `manifest quarantined (${validation.reason}): ${validation.details.join(" | ")}`,
+    );
+  }
+  const manifest = documentManifestSchema.parse(input);
+  const digest = validation.digest;
+  const batchId = options?.batchId ?? randomUUID();
+
+  return client.$transaction(async (tx) => {
+    await setIngestionFlag(tx);
+    const documentIds = [...manifest.documents.map((d) => d.documentId)].sort();
+    for (const documentId of documentIds) {
+      await takeDocumentLock(tx, documentId);
+    }
+    const existing: ExistingDocumentRevision[] = [];
+    for (const doc of manifest.documents) {
+      const rows = (await tx.$queryRaw(
+        Prisma.sql`
+          select document_id, revision_id, manifest_sha256, publication_state, published_on, effective_from
+          from knowledge_document_passage
+          where document_id = ${doc.documentId}::uuid
+        `,
+      )) as ExistingRevisionRow[];
+      for (const row of rows) {
+        const publishedOn = toIsoDate(row.published_on);
+        const effectiveFrom = toIsoDate(row.effective_from);
+        existing.push({
+          documentId: row.document_id,
+          revisionId: row.revision_id,
+          manifestSha256: row.manifest_sha256,
+          publicationState: row.publication_state,
+          orderDate: publishedOn ?? effectiveFrom,
+        });
+      }
+    }
+    const plan = planDocumentPublish(manifest, existing);
+
+    for (const supersession of plan.supersessions) {
+      await tx.$queryRaw(
+        Prisma.sql`
+          update knowledge_document_passage
+          set publication_state = 'superseded', superseded_by_revision_id = ${supersession.newRevisionId}::uuid
+          where document_id = ${supersession.documentId}::uuid
+            and revision_id = ${supersession.supersedesRevisionId}::uuid
+            and publication_state = 'current'
+        `,
+      );
+    }
+    let insertedPassages = 0;
+    for (const doc of manifest.documents) {
+      const action = plan.actions.find((a) => a.documentId === doc.documentId);
+      if (!action || action.action === "duplicate") continue;
+      const ordered = [...doc.passages].sort((a, b) => a.passageOrdinal - b.passageOrdinal);
+      for (const passage of ordered) {
+        await tx.$queryRaw(
+          Prisma.sql`
+            insert into knowledge_document_passage (
+              passage_id, document_id, revision_id, passage_ordinal,
+              collection_key, publisher_source_key, publisher, canonical_url, title,
+              authority_kind, language, trade_tags, product_keys,
+              jurisdiction_key, applicability_tags, edition,
+              published_on, effective_from, effective_to,
+              document_sha256, passage_sha256, source_locator, body_text,
+              manifest_sha256, import_batch_id,
+              review_state, publication_state, source_checked_at, approved_at, approval_ref
+            ) values (
+              ${passage.passageId}::uuid, ${doc.documentId}::uuid, ${doc.revisionId}::uuid, ${passage.passageOrdinal},
+              ${manifest.collectionKey}, ${manifest.publisherSourceKey}, ${manifest.publisher}, ${doc.canonicalUrl}, ${doc.title},
+              ${doc.authorityKind}, ${doc.language}, ${textArrayParam(doc.tradeTags)}, ${textArrayParam(doc.productKeys)},
+              ${doc.jurisdictionKey}, ${textArrayParam(doc.applicabilityTags)}, ${textParam(doc.edition)},
+              ${dateParam(doc.publishedOn)}, ${dateParam(doc.effectiveFrom)}, ${dateParam(doc.effectiveTo)},
+              ${doc.documentSha256}, ${passage.passageSha256}, ${passage.sourceLocator}, ${passage.bodyText},
+              ${digest}, ${batchId},
+              'approved', 'current', ${timestamptzParam(doc.sourceCheckedAt)}, ${timestamptzParam(manifest.approvedAt)}, ${manifest.approvalRef}
+            )
+          `,
+        );
+        insertedPassages += 1;
+      }
+    }
+
+    return {
+      digest,
+      batchId,
+      insertedDocuments: plan.insertCount,
+      insertedPassages,
+      supersededDocuments: plan.supersessions.length,
+      duplicateDocuments: plan.duplicateCount,
+    };
+  });
+}
+
+export interface WithdrawDocumentRevisionResult {
+  documentId: string;
+  revisionId: string;
+  withdrawnPassages: number;
+}
+
+/**
+ * Withdraws one revision: its passages leave current and historical
+ * search (the runtime policy only admits current/approved rows, and
+ * the citation endpoint 404s withdrawn rows) without being deleted
+ * and without resurrecting any superseded revision.
+ */
+export async function withdrawDocumentRevision(
+  client: DocumentImportClient,
+  input: { documentId: string; revisionId: string },
+): Promise<WithdrawDocumentRevisionResult> {
+  if (!z.string().uuid().safeParse(input.documentId).success) {
+    throw new DocumentImportError("schema", `documentId ${input.documentId} is not a UUID`);
+  }
+  if (!z.string().uuid().safeParse(input.revisionId).success) {
+    throw new DocumentImportError("schema", `revisionId ${input.revisionId} is not a UUID`);
+  }
+  return client.$transaction(async (tx) => {
+    await setIngestionFlag(tx);
+    await takeDocumentLock(tx, input.documentId);
+    const rows = (await tx.$queryRaw(
+      Prisma.sql`
+        update knowledge_document_passage
+        set publication_state = 'withdrawn'
+        where document_id = ${input.documentId}::uuid
+          and revision_id = ${input.revisionId}::uuid
+          and publication_state in ('current', 'superseded')
+        returning passage_id
+      `,
+    )) as { passage_id: string }[];
+    return {
+      documentId: input.documentId,
+      revisionId: input.revisionId,
+      withdrawnPassages: rows.length,
+    };
+  });
+}
