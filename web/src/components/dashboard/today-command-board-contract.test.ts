@@ -74,6 +74,62 @@ test("real Athena component carries page scope and remains capability gated", as
   assert.match(ui, /scopeOptions=\{buildAthenaScopeOptions\(data\)\}/);
   assert.doesNotMatch(ui, /today-athena-toggle|Operations partner|athenaOpen/);
 });
+test("Needs You queue filters carry per-source counts from the loaded queue", async () => {
+  const ui = await read("./today-experience.tsx");
+  // Figma Desktop Queue 48:2 / Mobile Queue 49:16: every filter chip carries
+  // its count (All 7, Money 2, ...). Counts come from the unfiltered loaded
+  // attention list so a filtered view never rewrites its own filter totals.
+  // The chip taxonomy follows the live sources (Invoices, Proposals, Jobs,
+  // Tasks, ...), not the frame fixture's Money/Estimates/Projects labels:
+  // estimates are normal progression (Continue Working), not exceptions.
+  assert.match(ui, /attentionSourceCounts = new Map<string, number>/);
+  assert.match(ui, /for \(const item of data\.attention\) attentionSourceCounts\.set\(item\.source/);
+  // The count is visual only: it rides in an aria-hidden span so the
+  // button's accessible name stays the plain source label ("All sources",
+  // "Proposals") — the today-command-center Playwright suite locates the
+  // buttons by exact accessible name.
+  assert.match(ui, /"All sources" : value/);
+  assert.match(ui, /<span aria-hidden="true">\(\{value === "all" \? data\.attention\.length : attentionSourceCounts\.get\(value\) \?\? 0\}\)<\/span>/);
+});
+test("queue summary states the total waiting count (frame 48:2 headline)", async () => {
+  const ui = await read("./today-experience.tsx");
+  // The headline is built from a singular/plural ternary, so the source
+  // carries "actually waiting on you" with the count words assembled.
+  assert.match(ui, /actually waiting on you/);
+  // When the attention stat is null (a source is unavailable — the same
+  // condition as the badge's "—"), the headline labels the count as
+  // loaded instead of stating it as a complete total.
+  assert.match(ui, /attentionTotal == null/);
+  assert.match(ui, /loaded \$\{loaded === 1 \? "thing" : "things"\} actually waiting on you/);
+});
+test("Needs You subtitle states the passive-activity exclusion (frame 48:2, DESIGN.md §15)", async () => {
+  const ui = await read("./today-experience.tsx");
+  // The frame points passive activity at "Recent Activity"; Today has no
+  // such surface (DESIGN.md §17), so the copy states the exclusion without
+  // inventing a destination. The loader already enforces it: only
+  // consequence-ranked exceptions enter data.attention.
+  assert.match(ui, /Passive activity stays out of this queue/);
+});
+test("Today composer uses the frame's scope-entry copy (frame 295:9)", async () => {
+  const ui = await read("./today-experience.tsx");
+  // "Price the next job / Give Athena a rough scope / Build estimate packet":
+  // the packet action is the existing "Turn a scope into an estimate"
+  // starter; the entry copy is the per-route composer placeholder, the same
+  // pattern the job route uses for "Ask about this job…".
+  assert.match(ui, /composerPlaceholder="Give Athena a rough scope…"/);
+});
+test("overview keeps the founder-directed rhythm: Needs You before Today's Work", async () => {
+  const ui = await read("./today-experience.tsx");
+  // DESIGN.md §17 governs composition: Briefing / Operational Indicators /
+  // Needs You / Today's Work / Coming Up. The historical rhythm frame
+  // 295:189 (Now first) is superseded for composition; its exception
+  // semantics are retained. Guard the order so a future frame re-read does
+  // not flip the panels back.
+  const attentionPosition = ui.indexOf("<h2>Needs You");
+  const workPosition = ui.indexOf("<h2>Today’s Work</h2>");
+  assert.ok(attentionPosition > 0 && workPosition > 0, "both overview panels exist");
+  assert.ok(attentionPosition < workPosition, "Needs You precedes Today's Work on the overview");
+});
 test("responsive theme and reduced-motion contracts cover the command center", async () => {
   const css = await read("./today-experience.css");
   assert.match(css, /max-width:767px/);
