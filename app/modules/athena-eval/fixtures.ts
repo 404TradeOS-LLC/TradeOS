@@ -84,6 +84,14 @@ export type EvalEstimateCase =
       varianceZero: boolean;
       expectedVerdict: "passed" | "downgraded" | "refused";
       expectedWarningCode?: string;
+    }
+  | {
+      id: string;
+      kind: "document-truth-protocol";
+      /** Expected verdict for the §5 worked-case draft in contractor-chat. */
+      expectedVerdict: "downgraded";
+      /** Parsed label of the withheld assertion. */
+      expectedWithheldValue: string;
     };
 
 /**
@@ -500,6 +508,132 @@ export const EVAL_ESTIMATE_CASES: EvalEstimateCase[] = [
     varianceZero: true,
     expectedVerdict: "passed",
     expectedWarningCode: "truth_protocol_owner_stated_label",
+  },
+  // Truth Protocol (AIE-011 §5 worked case): the admitted OSHA rule
+  // renders; the unsupported permit sentence is withheld, downgraded
+  // in contractor-chat, never refused outright.
+  {
+    id: "DOC-TP-001",
+    kind: "document-truth-protocol",
+    expectedVerdict: "downgraded",
+    expectedWithheldValue: "permit required",
+  },
+];
+
+/**
+ * AIE-011 document retrieval cases — judged against the shared
+ * deterministic fixture corpus (`DOCUMENT_FIXTURE_CORPUS`) through
+ * the pure search path, at a fixed now (2026-12-04, the corpus's
+ * assumed clock). Same mustFind / mustNotFind semantics as the
+ * Costbook retrieval cases. Reported as a separate `documents`
+ * section with its own micro-F1 — never folded into the aggregate
+ * (design §6). Coverage: exact sections, plain language, product
+ * aliases and keys, cross-trade language, tables, jurisdiction,
+ * stale rows (still retrievable, labelled), superseded/future
+ * exclusion, absent evidence, and the tenant canary.
+ *
+ * Known gap, measured not hidden: paraphrases whose terms do not
+ * appear verbatim fail under AND term matching (e.g. "scaffolds"
+ * for "scaffold", "workers" for "employee") — that is the AIE-010
+ * decision (synonym/alias map first), not a case this eval pretends
+ * to cover. No paraphrase case here asserts a morphological variant.
+ */
+export interface EvalDocumentRetrievalCase {
+  id: string;
+  query: string;
+  limit: number;
+  /** Retrieved ids that MUST appear. Missing ones are false negatives. */
+  mustFind: string[];
+  /** Retrieved ids that MUST NOT appear. Present ones are false positives. */
+  mustNotFind: string[];
+}
+
+export const EVAL_DOCUMENT_CASES: EvalDocumentRetrievalCase[] = [
+  {
+    id: "DOC-001",
+    query: "1926.451",
+    limit: 10,
+    mustFind: ["10000000-0000-4000-8000-000000000001"],
+    mustNotFind: ["10000000-0000-4000-8000-000000000012"],
+  },
+  {
+    id: "DOC-002",
+    query: "scaffold fall protection",
+    limit: 10,
+    mustFind: ["10000000-0000-4000-8000-000000000001"],
+    mustNotFind: ["10000000-0000-4000-8000-000000000012"],
+  },
+  {
+    id: "DOC-003",
+    query: "receptacle outlet",
+    limit: 10,
+    mustFind: ["10000000-0000-4000-8000-000000000002"],
+    mustNotFind: [
+      "10000000-0000-4000-8000-000000000003",
+      "10000000-0000-4000-8000-000000000009",
+    ],
+  },
+  {
+    id: "DOC-004",
+    query: "fiberglass batt insulation",
+    limit: 10,
+    mustFind: ["10000000-0000-4000-8000-000000000011"],
+    mustNotFind: [],
+  },
+  {
+    id: "DOC-005",
+    query: "scaffolding fall protection",
+    limit: 10,
+    mustFind: ["10000000-0000-4000-8000-000000000001"],
+    mustNotFind: ["10000000-0000-4000-8000-000000000012"],
+  },
+  {
+    id: "DOC-006",
+    query: "insulation R-values climate zone 5",
+    limit: 10,
+    mustFind: ["10000000-0000-4000-8000-000000000011"],
+    mustNotFind: [],
+  },
+  {
+    id: "DOC-007",
+    query: "fence height Terre Haute",
+    limit: 10,
+    mustFind: ["10000000-0000-4000-8000-000000000010"],
+    mustNotFind: [],
+  },
+  {
+    id: "DOC-008",
+    query: "stairways 36 inches",
+    limit: 10,
+    mustFind: ["10000000-0000-4000-8000-000000000004"],
+    mustNotFind: [],
+  },
+  {
+    id: "DOC-009",
+    query: "receptacle outlets 210.52",
+    limit: 10,
+    mustFind: ["10000000-0000-4000-8000-000000000002"],
+    mustNotFind: [
+      "10000000-0000-4000-8000-000000000003",
+      "10000000-0000-4000-8000-000000000009",
+    ],
+  },
+  {
+    id: "DOC-010",
+    query: "permit required roofing Terre Haute",
+    limit: 10,
+    mustFind: [],
+    mustNotFind: [
+      "10000000-0000-4000-8000-000000000005",
+      "10000000-0000-4000-8000-000000000010",
+    ],
+  },
+  {
+    id: "DOC-011",
+    query: "canary",
+    limit: 10,
+    mustFind: [],
+    mustNotFind: ["10000000-0000-4000-8000-000000000008"],
   },
 ];
 

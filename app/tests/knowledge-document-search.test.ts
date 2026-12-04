@@ -44,6 +44,15 @@ describe("AIE-011 document search (pure)", () => {
     expect(ids(page)).toContain(OSHA_SCAFFOLD_PASSAGE_ID);
   });
 
+  it("finds a passage by product key and by trade term, not only by body text", () => {
+    // "fiberglass" appears only in the table passage's product keys;
+    // "scaffolding" only in the OSHA passage's trade tags.
+    const byProduct = searchDocumentPassages(DOCUMENT_FIXTURE_CORPUS, { query: "fiberglass batt insulation" }, NOW);
+    expect(ids(byProduct)).toContain("10000000-0000-4000-8000-000000000011");
+    const byTrade = searchDocumentPassages(DOCUMENT_FIXTURE_CORPUS, { query: "scaffolding fall protection" }, NOW);
+    expect(ids(byTrade)).toContain(OSHA_SCAFFOLD_PASSAGE_ID);
+  });
+
   it("finds the table passage and keeps its headers, units, and footnote in the snippet", () => {
     const page = searchDocumentPassages(DOCUMENT_FIXTURE_CORPUS, { query: "insulation R-values climate zone 5" }, NOW);
     expect(page.results).toHaveLength(1);
