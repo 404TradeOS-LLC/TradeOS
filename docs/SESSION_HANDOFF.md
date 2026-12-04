@@ -12,11 +12,15 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Athena deployment configuration
+
+ASC-002 deployment slice on `feat/athena-configuration-foundation` at base `ecd72ef4`: versioned server-only deployment snapshot and shared runtime parsers for flags and daily spend. Prioritize tenant compatibility and the effective-settings API next. PR #1289 still owns overlapping provider and service edits. Merge and deployment evidence are pending.
+
 ## Athena Control Center — ASC-001 Settings availability (2026-12-04)
 
 - Branch `fix/athena-settings-runtime-truth`, base `8ace030a`. Reconciliation `NEW_WORK_REQUIRED`: open Athena voice/photo (#1289), document intelligence (#1280), evaluation (#1290), and tools design (#1282–#1288) lanes do not modify the Settings UI. The active PRs share some continuity documentation only.
 - The settings dependency audit is in [Settings and Operations](modules/settings-and-operations.md#athena-organization-settings-dependency-audit-asc-001). The workspace UI replaces the nine disconnected inputs with availability information and removes the duplicate automatic-estimate input. The wire contract still carries legacy values for compatibility.
-- The new contract test reproduced the editable provider field and then passed with the Settings contract suite (16/16). Hosted verification and staging evidence are pending. Next dependency is the typed resolver and a versioned compatibility contract (ASC-002–ASC-004).
+- The new contract test reproduced the editable provider field and then passed with the Settings contract suite (16/16). PR #1292 merged at `ecd72ef4` after all required checks passed on head `bd33b44b`. Signed-in staging certification remains pending.
 
 ## Sprint runner — 2026-12-04 03:00 EST: no READY sprint; promotion check exhaustive, none promotable
 
