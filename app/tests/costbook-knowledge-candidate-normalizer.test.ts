@@ -10,8 +10,9 @@ import type { KnowledgeCostItemRecord } from "../modules/knowledge-runtime/types
 /**
  * A legacy corpus record: exactly the eight fields every item in
  * packages/knowledge-engine/exports/json/costbook.json actually carries, with
- * no provenance whatsoever. This is what 1,795 of 1,795 canonical items look
- * like today.
+ * no provenance whatsoever. This is what 1,795 of 1,802 canonical items look
+ * like today; the other seven are the founder-rate punch-list lines
+ * (fix-list item 17, Dec 3, 2026), which carry documented provenance.
  */
 function legacyRecord(overrides: Partial<KnowledgeCostItemRecord> = {}): KnowledgeCostItemRecord {
   return {
@@ -191,22 +192,39 @@ describe("buildKnowledgeCorpusReport", () => {
   });
 });
 
+/**
+ * The seven founder-rate punch-list lines (fix-list item 17, Dec 3, 2026)
+ * are the only items in the canonical corpus with documented, cited
+ * provenance — Billy Showalter's own stated contractor rates.
+ */
+const FOUNDER_RATE_ITEM_NAMES = new Set([
+  "Bathtub Deep Cleaning",
+  "Flooring Cleanup - Vacuum and Damp-Mop",
+  "Cabinet Painting - One Cabinet, Doors and Exposed Surfaces",
+  "Window Cleaning - Inside and Out, Per Window",
+  "Paint Touch-Up and Caulk - Per Hour (Contractor Rate)",
+  "Final Detail Cleaning - Wipe Down Counters, Fixtures, Trim",
+  "Garage Door Wall Switch Install and Remote Sync",
+]);
+
 describe("the real Knowledge Engine corpus", () => {
   /**
-   * Baseline honesty pin. The canonical corpus currently carries no
-   * item-level provenance at all, so nothing in it is candidate-ready. If a
-   * future slice populates real, cited provenance, this test should be
-   * updated deliberately - not deleted - to record the new truth.
+   * Baseline honesty pin, updated deliberately Dec 3, 2026 (fix-list item
+   * 17) — this is the "future slice" the old pin anticipated: the seven
+   * founder-rate punch-list lines are the first items in the canonical
+   * corpus to carry real, cited provenance, so exactly those seven are
+   * documented and candidate-ready. Every other item still carries no
+   * source at all.
    */
-  it("contains no candidate-ready items today, because no item carries a cited source", () => {
+  it("contains exactly seven candidate-ready items: the founder-rate punch-list lines", () => {
     const snapshot = getKnowledgeRepositorySnapshot();
     const report = buildKnowledgeCorpusReport(snapshot.costItems);
 
-    expect(report.totalItems).toBeGreaterThan(1700);
-    expect(report.documented).toBe(0);
-    expect(report.candidateReady).toBe(0);
-    expect(report.blocked).toBe(report.totalItems);
-    expect(report.blockReasonCounts["missing-source"]).toBe(report.totalItems);
+    expect(report.totalItems).toBe(1802);
+    expect(report.documented).toBe(7);
+    expect(report.candidateReady).toBe(7);
+    expect(report.blocked).toBe(report.totalItems - 7);
+    expect(report.blockReasonCounts["missing-source"]).toBe(report.totalItems - 7);
   });
 
   it("classifies every corpus item without throwing", () => {
@@ -215,7 +233,7 @@ describe("the real Knowledge Engine corpus", () => {
     for (const record of snapshot.costItems) {
       const classification = classifyKnowledgeCostItem(record);
       expect(classification.knowledgeItemId).toBe(record.id);
-      expect(classification.candidateReady).toBe(false);
+      expect(classification.candidateReady).toBe(FOUNDER_RATE_ITEM_NAMES.has(record.name));
     }
   });
 });

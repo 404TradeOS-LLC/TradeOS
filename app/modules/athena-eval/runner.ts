@@ -159,8 +159,20 @@ interface RetrievedRow {
   orgId: string | null | undefined;
 }
 
+/**
+ * A retrieved row counts as a reference (unverified-pricing) true
+ * positive. "documented" only claims a traceable source, never current
+ * verified pricing, so a documented row is a reference match, not a
+ * verified one — the verified set stays deliberately empty. Updated
+ * Dec 3, 2026 (fix-list item 17): the seven founder-rate punch-list
+ * lines are the first documented reference rows.
+ */
 function isReferenceProvenance(row: RetrievedRow): boolean {
-  return row.provenanceStatus === "unverified-legacy" || row.provenanceStatus === "placeholder";
+  return (
+    row.provenanceStatus === "unverified-legacy" ||
+    row.provenanceStatus === "placeholder" ||
+    row.provenanceStatus === "documented"
+  );
 }
 
 function retrieve(c: EvalRetrievalCase): RetrievedRow[] {
@@ -195,10 +207,19 @@ function provenanceOk(c: EvalRetrievalCase, rows: RetrievedRow[]): boolean {
       (row) => row.provenanceStatus === "unverified-legacy" && row.source === "knowledge-engine",
     );
   }
+  // Reference rows must be read-only reference rows (knowledge: id, no
+  // org) with a known provenance status. The status itself is NOT pinned
+  // to "unverified-legacy": since Dec 3, 2026 (fix-list item 17) the
+  // seven founder-rate punch-list lines are documented reference rows,
+  // and pinning the value would fail the eval for having better
+  // provenance. The safety contract is the reference identity, not the
+  // provenance value.
   return rows.every(
     (row) =>
       row.source === "knowledge-reference" &&
-      row.provenanceStatus === "unverified-legacy" &&
+      (row.provenanceStatus === "documented" ||
+        row.provenanceStatus === "unverified-legacy" ||
+        row.provenanceStatus === "placeholder") &&
       row.orgId === null &&
       row.id.startsWith("knowledge:"),
   );
