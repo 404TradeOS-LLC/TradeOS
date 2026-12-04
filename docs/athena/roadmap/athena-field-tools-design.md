@@ -87,11 +87,21 @@ photoIntakeInputSchema = z.object({
 });
 ```
 
-Output: draft scope items, each with a deterministic catalog suggestion
-drawn from the technician's description via the existing per-clause scope
-parser (`app/modules/ai-estimate-assist/scopeItems.ts` — the same parser
-the structured estimator uses, per clause, never scope-global), plus the
-photo reference it came from. No line is created, no estimate is touched.
+Output: exactly one draft scope item per photo, built from the technician's
+full description of that photo. The description is parsed per clause with
+the existing scope parser (`app/modules/ai-estimate-assist/scopeItems.ts`
+— the same parser the structured estimator uses, per clause, never
+scope-global) for the quantity only: `quantity` comes from
+`parseScopeItems` when the description states one, and is `null`
+otherwise. Draft existence never depends on parser output — a photo
+always yields its draft, even when the description parses to nothing. The
+catalog suggestion (`suggestedCostItemId`, `suggestedAssemblyId`,
+`matchConfidence`) comes from the knowledge runtime's catalog match
+(`KnowledgeRuntimeService.matchScope`, the same matcher the structured
+estimator uses), not from the scope parser: `toScopeSuggestion` performs
+no catalog matching — its suggestions carry `resolution.target: null`
+("no costbook target yet"). Each draft carries the photo reference it came
+from. No line is created, no estimate is touched.
 
 ```ts
 PhotoIntakeData = {
@@ -131,18 +141,20 @@ logExpenseInputSchema = z.object({
   description: z.string().max(2_000).default(""),
   paymentResponsibility: z.enum(["contractor", "customer", "owner-supplied"]).default("contractor"),
   incurredOn: z.string().date(),    // calendar date of the spend, not the logging time
-  receiptStoragePath: z.string().max(500).optional(), // `project-files` path; verified to exist when present
+  receiptStoragePath: z.string().max(500).optional(), // must be job-expenses/<orgId>/<jobId>/<expenseId>/receipt-<uuid>.(png|jpg|pdf) in the `project-files` bucket; verified to exist when present (JobExpensesService.attachReceipt)
   receiptFileName: z.string().max(200).optional(),
   receiptContentType: z.enum(["image/jpeg", "image/png", "application/pdf"]).optional(),
-  receiptSizeBytes: z.number().int().positive().max(25_000_000).optional(),
+  receiptSizeBytes: z.number().int().positive().max(4_194_304).optional(), // 4 MiB — must match JobExpensesService.MAX_RECEIPT_BYTES; oversized receipts refuse by schema validation first
 });
 ```
 
 Output: the created (or already-existing, §3) expense id, `jobId`,
 `amountCents`, `category`, `receipt: "attached" | "verified-missing" |
-"none"`, `createdAt`, and `voidedAt: null`. A receipt path that does not
+"none"`, `createdAt`, and `voidedAt: null`. A receipt path that is not under
+`job-expenses/<orgId>/<jobId>/<expenseId>/` in the `project-files` bucket,
+does not use the `receipt-<uuid>.(png|jpg|pdf)` filename, or does not
 resolve in the bucket refuses the call (400) — a logged expense must not
-claim a receipt that is not there (§7).
+claim a receipt that is not there (§7, `JobExpensesService.attachReceipt`).
 
 ### 2.3 `log-time` — log field time against a job
 
@@ -209,7 +221,7 @@ logMaterialsUsedInputSchema = z.object({
   estimateLineItemId: z.guid().optional(), // link to the estimate line this material fulfils; null = unlinked
   costItemId: z.guid().optional(),   // catalog identity of the material, when known
   description: z.string().min(1).max(500),
-  quantity: z.number().positive().max(1_000_000), // Decimal(12,4) in storage, like estimate lines
+  quantity: z.number().positive().max(1_000_000).multipleOf(0.0001), // Decimal(12,4) in storage, like estimate lines; >4 decimal places refuse (400) — storage must never silently round
   unitOfMeasure: z.string().min(1).max(20),       // e.g. "EA", "LF", "SF", "BD" — must match the linked line's unit when linked
   unitCostCents: z.number().int().nonnegative().max(100_000_000).optional(), // actual unit cost when known; absent = quantity-only log
   usedOn: z.string().date(),
@@ -256,6 +268,28 @@ idempotency_key)`).
 | `log-time` | New: nullable `idempotency_key` uuid column on `team_time_shifts` + unique partial index on `(org_id, worker_user_id, idempotency_key)` where the key is not null. Scoped to the worker, not just the job — the same worker re-logging the same entry is the duplicate; a different worker logging the same hours is a different entry. | Returns the original shift with `duplicate: true`; no second shift, no second event. |
 | `log-materials-used` | New table carries `idempotency_key` uuid + unique index on `(org_id, job_id, idempotency_key)`, same shape as `job_expenses`. | Returns the original record with `duplicate: true`; cumulative-used quantities do not move. |
 | `photo-intake` | Not applicable — no write. A repeated call re-derives the same drafts from the same inputs (deterministic parser, no model call in v1); the result is identical, and nothing is persisted either time. | N/A. |
+
+**Payload match decides duplicate vs conflict.** A reused key returns
+the original record with `duplicate: true` only when the submitted
+payload matches the original on the fields that define the log:
+`log-expense` — `amountCents`, `category`, `vendor`, `description`,
+`paymentResponsibility`, `incurredOn` (receipt fields excluded — a receipt
+is attached separately via `attachReceipt`); `log-time` —
+`workerUserId`, `startedAt`, `endedAt`, `breakMinutes` (`note` excluded —
+annotation only, it does not change the logged hours); `log-materials-used`
+— `estimateLineItemId`, `costItemId`, `description`, `quantity`,
+`unitOfMeasure`, `unitCostCents`, `usedOn`. When any defining field
+differs, the call refuses with 409 (changed payload under a reused key) —
+the same 409 the service already returns for changed expense payloads —
+and writes nothing. Fields that do not define the log (e.g. `contextNote`,
+client timestamps) are ignored for the comparison.
+
+**Retry vs closed-job gate.** The closed-job gate (§4.4) applies to new
+writes only. Check order is: authorization (§4), then the idempotency
+lookup, then the job-state gate. A retry — a matching key with a matching
+payload — returns the original record even if the job has since closed,
+because it writes nothing new. A new write to a closed job still refuses
+with 409 `athena_job_closed`.
 
 **What idempotency does NOT cover (deterministic errors, not no-ops).**
 A second log with a *different* key but the *same business content* is
@@ -354,7 +388,10 @@ All four tools refuse (409) when the job is closed: status
 independently of status; implementation must confirm the exact terminal
 set against the live `TERMINAL_JOB_STATUSES` constant rather than
 re-asserting it here.) The refusal names the job and its state and states
-the fix: log against the open job, or ask an owner to reopen. Photo
+the fix: log against the open job, or ask an owner to reopen. The gate
+does not apply to a retry: a matching idempotency key with a matching
+payload returns the original record (§3) before the gate runs — a retry
+writes nothing new, so there is nothing for the gate to refuse. Photo
 intake against a closed job refuses too — a draft scope item for a
 finished job is a scope change, and scope changes on closed jobs go
 through the change-order path (Family D), not a photo draft.
@@ -552,11 +589,16 @@ record of what happened; deleting the line must not erase history).
 **Cumulative-used computation.** `cumulativeUsedQuantity` for a linked
 line is `SUM(quantity)` over non-voided `job_materials_used` rows for
 that line in the org, computed at read time by the tool (no denormalized
-counter — a counter would drift under void/correct). The comparison uses
-the line's current `quantity` and `unitOfMeasure`; a unit mismatch
-between the log and the line refuses (400) rather than converting —
-unit conversion is Family B's calculator work, not a silent coercion
-here.
+counter — a counter would drift under void/correct). Jobs within the same
+project share one estimate line's cumulative usage total: the sum runs
+over rows for that line across every job in the project (the line belongs
+to the project's estimate; the project is the association between jobs
+and estimate lines). A log that links a line from another project's
+estimate refuses (400) — the link is project-scoped, not org-scoped (§8).
+The comparison uses the line's current `quantity` and `unitOfMeasure`; a
+unit mismatch between the log and the line refuses (400) rather than
+converting — unit conversion is Family B's calculator work, not a silent
+coercion here.
 
 ### 7.2 Data shape (tool result envelope)
 
@@ -565,11 +607,18 @@ FieldLogResult<T> = {
   record: T;                 // the created (or duplicate-returned) row, DTO-shaped
   duplicate: boolean;        // true when the idempotency key matched an existing row (§3)
   flags: Array<{ code: string; message: string }>; // e.g. athena_materials_exceed_estimate, athena_similar_expense_exists
-  loggedAt: string;          // server time
-  loggedBy: string;          // actor user id
+  loggedAt: string;          // server time of the ORIGINAL log when duplicate: true; the retry time otherwise
+  loggedBy: string;          // user id of the ORIGINAL logger when duplicate: true; the retrying actor otherwise
   jobId: string;
 }
 ```
+
+When `duplicate: true`, `loggedAt`/`loggedBy` come from the original
+record — the retrying actor and retry time are never substituted, so the
+duplicate response preserves the original record's provenance. If the
+retrying actor must be tracked, the implementation records it separately
+(e.g. in the audit event), without changing the original record's
+`loggedAt`/`loggedBy`.
 
 ## 8. Behavior on violation
 
@@ -582,13 +631,13 @@ silently drop a field, never auto-correct the contractor's numbers.**
 | --- | --- | --- |
 | Technician not assigned to the job | 403, nothing written | "Ask an owner/dispatcher to assign you to this job, or log against a job you are assigned to." |
 | Job closed (`completed`/`cancelled`, or archived) | 409 `athena_job_closed`, nothing written | "Log against the open job, or ask an owner to reopen this job." Applies to all four tools, including photo intake (§4.4). |
-| Duplicate idempotency key | **Not a violation** — returns the original record with `duplicate: true` (§3). | — |
+| Duplicate idempotency key | **Not a violation** — returns the original record with `duplicate: true` when the payload matches (§3); a changed payload under a reused key refuses with 409 (§3). | — |
 | Time entry overlapping an existing shift for the same worker | 409 `athena_time_overlap`, nothing written; names the overlapping shift's date span. An overlap is either a double-log or a real scheduling conflict — the tool cannot tell which, so it refuses and lets a human sort it. | "Correct the existing shift or log non-overlapping hours." |
 | Time entry with `endedAt <= startedAt`, span > 24 h, or `breakMinutes` exceeding the span | 400, nothing written. | "Enter an end time after the start time, within one day." |
 | Worker has no `team_time_profiles` row | 400, nothing written. Athena must not invent an employment record. | "Ask an owner/admin to set up the worker's time profile first." |
 | Expense receipt path missing in the bucket | 400, nothing written (§2.2). | "Re-upload the receipt and log again with the new path." |
 | Materials quantity unit ≠ linked line's unit | 400, nothing written (§7.1). | "Log in the line's unit, or log unlinked with a note." |
-| Materials linked line belongs to another org's estimate, or the line does not exist | 400 (line treated as not found), nothing written. The log may still proceed unlinked at the caller's choice — the tool does not invent the link. | "Log without a line link, or link the correct line." |
+| Materials linked line belongs to another org's estimate, or to an estimate of a different project than the job, or the line does not exist | 400 (line treated as not found), nothing written. The log may still proceed unlinked at the caller's choice — the tool does not invent the link. | "Log without a line link, or link the correct line." |
 | Materials cumulative used exceeds the estimate line | **Accepted, flagged** with warning `athena_materials_exceed_estimate` + the comparison numbers (§2.4). Field reality is that materials get used; refusing a truthful log would falsify the record. The flag is visible in the result, the job view, and the Family F profitability report. | No fix required to log; the follow-up (change order, re-estimate) belongs to Family D, not this tool. |
 | Expense similar to an existing one (same job, same amount + vendor within 7 days, different key) | **Accepted, flagged** with `similarExisting` (§3). | "Void the duplicate if this was a re-send." |
 | Photo description empty, or photo path missing in the bucket | 400 for that photo; the whole call refuses (no partial drafts). | "Describe each photo and confirm the upload finished." |
