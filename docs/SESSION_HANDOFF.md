@@ -28,6 +28,11 @@ ASC-002 deployment slice on `feat/athena-configuration-foundation` at base `ecd7
 - Autonomy reconciliation: `NEW_WORK_REQUIRED` — the helper suggested `EXISTING_WORK_FOUND` on #1280, overruled after reviewing open PR file lists (#1280–#1289, #1267: no overlap with proxy-cache / capture-evidence / estimate read path); no fix on main.
 - Coverage: web proxy-cache suite 7/7 (fail-first proven against the old allowlist: actual 30, expected null), proxy route suite 2/2, backend estimate-engine service suite 16/16 (new test pins labor $1,062.50 + material $4,037.50 round-tripping through `getById`, subtotal $5,100), web eslint clean on changed files, app `tsc --noEmit` clean, `docs:check` PASS. Full backend suite + web build run in CI. Follow-up owed after merge: re-promotion to staging + orchestrator evidence re-run (NOT run in this lane); PR-6 post-merge proof stays queued behind green evidence.
 
+## Athena settings write compatibility (ASC-003)
+
+- Branch `fix/athena-settings-legacy-compatibility` at base `ecd72ef4`. The API now accepts omission of the nine dormant keys with the existing merge and role boundary. Older clients can continue sending those keys. The browser adopts omission after the API deploys.
+- The controller regression reproduced rejection of omitted legacy values before the fix. Controller and service tests cover omission, validation of supplied legacy fields, and retention of existing values.
+
 ## Sprint runner — 2026-12-04 03:00 EST: no READY sprint; promotion check exhaustive, none promotable
 
 - Main `a3c6a907` (PR #1276 merged 2026-12-04 06:51:32Z). No sprint is `READY`. Exhaustive promotion check over every `PLANNED` sprint in `docs/SPRINT_BACKLOG.md`: none has all `Dependencies:` `DONE`. S046 (S039/S045 BLOCKED); S050 (S048 IN_REVIEW); S054/S056/S060/S074/S081 (S052/S053/S059 IN_REVIEW); S055/S057/S058/S065/S070/S076/S077/S083/S084/S086/S087/S092–S100 (each blocked on an IN_REVIEW, PLANNED, or BLOCKED dependency — S064/S066–S069 IN_REVIEW, S082/S091 BLOCKED). No promotion PR opened; do not implement a `PLANNED` sprint without its own promotion.

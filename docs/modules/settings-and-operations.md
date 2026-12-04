@@ -48,6 +48,15 @@ information in Settings. The duplicate automatic-estimate control in Estimating
 is removed. `settings-control-center-contract.test.ts` covers both surfaces.
 The table describes source behavior. It does not certify deployment status.
 
+## Legacy Athena write compatibility (ASC-003)
+
+The full organization settings PATCH accepts existing clients that supply the
+nine legacy Athena keys and current clients that omit them. Supplied keys
+retain their existing validation. An omitted key keeps its saved value through
+the existing JSON merge. A missing legacy key on a new organization remains
+absent in storage. The current Settings browser form still sends its existing
+full draft, so a future frontend change can adopt omission after this API is deployed.
+
 ## ABC selected-account failed-line explanation (2026-10-13)
 
 The Settings **Test selected ABC price** result now shows a short, screened

@@ -100,3 +100,28 @@ describe("settings controller update schema round-trip", () => {
     ).toThrow();
   });
 });
+
+describe("legacy Athena fields in the organization settings write contract", () => {
+  test("accepts a complete current-settings payload without legacy Athena fields", () => {
+    const draft: Record<string, unknown> = buildDraft();
+    for (const key of [
+      "aiProvider", "defaultModel", "temperature", "aiMonthlyBudget", "promptTemplate",
+      "aiPermissions", "voiceTranscription", "ocrEnabled", "autoEstimate",
+    ]) {
+      delete draft[key];
+    }
+
+    expect(organizationSettingsSchema.parse(draft)).toEqual(draft);
+    delete draft.companyName;
+    expect(organizationSettingsSchema.safeParse(draft).success).toBe(false);
+  });
+
+  test("accepts legacy callers and still validates supplied Athena values", () => {
+    const draft = buildDraft({ aiProvider: "OpenAI", autoEstimate: true });
+    expect(organizationSettingsSchema.parse(draft)).toMatchObject({
+      aiProvider: "OpenAI",
+      autoEstimate: true,
+    });
+    expect(organizationSettingsSchema.safeParse({ ...draft, autoEstimate: "yes" }).success).toBe(false);
+  });
+});
