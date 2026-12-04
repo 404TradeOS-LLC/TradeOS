@@ -285,9 +285,15 @@ lifecycle, and organization/RLS checks are unchanged; a caller-supplied
 company name is only a fallback when authenticated organization context is
 absent.
 
+### Copperline proposal sections — F9 (2026-12-04, branch `feat/f9-pdf-fidelity`)
+
+The proposal PDF now renders the Copperline document sections (DES-10 F9) at the 0.67 in (48 pt) safe margin with embedded Space Grotesk + Inter: a 5-row Financial Summary (SUBTOTAL / ALLOWANCE / DISCOUNT / TAX / TOTAL — missing values render "—", never an invented $0.00), a Line Item Table with DESCRIPTION/SOURCE + AMOUNT headings and subtitle source lines (replacing lines folded into scope bullets), a captioned project image, a Photo Block, Selections and allowances (real `ProposalSelection` / `ProposalAllowance` rows), and Warranty and next steps (real `WarrantyRecord` rows, or the existing "to be confirmed" placeholder voice when none exist). The estimate path has no selections data, so that section is omitted there. Photo sections are data-gated on caller-supplied image bytes (`projectImages`): no service loader exists yet, because `ProjectFile.storagePath` is client-supplied and unvalidated, so fetching it with the service key could reach another tenant's object; the loader waits on a validated path contract. The header repeats on later pages and every page is stamped `PAGE 01 / 03`. Pinned by `app/tests/proposal-pdf-layout.test.ts` (including the heading-at-left-margin regression: a bare `doc.text()` inherits the table's AMOUNT-column `doc.x`, so section headings and rows are anchored at the left margin explicitly).
+
 ## Tests
 
 - `app/tests/proposals.service.test.ts`
+- `app/tests/proposal-pdf-layout.test.ts` — saved-input layout + F9 Copperline sections (Line Item Table, 5-row Financial Summary, selections/allowances/warranty/photos, photo omission without bytes)
+- `app/tests/pdf-copperline.test.ts` — shared Copperline table/summary/fonts
 - `web/src/lib/proposal-form-defaults.test.ts` — beta item #11: latest-ready estimate preselection (highest ready version, URL estimate wins, intake fallback) and form wiring
 - `app/tests/proposals.selections-allowances.test.ts` — DES-10-F8: selection/allowance create/update/delete, org scoping, accepted-proposal immutability, display-only allowances total, duplication carry-over, parent row lock inside one transaction per child mutation
 - `app/tests/proposal-selections-allowances.migration.test.ts` — DES-10-F8: both tables, forced RLS, org-scoped policies, portal customer scope through the owning proposal, status/amount checks, cascade
@@ -305,7 +311,7 @@ absent.
 
 ## Known limitations
 
-- proposal selections and allowances are not rendered in the proposal PDF yet, and the allowances sum is not part of `finalPrice` — see the DES-10-F8 section above for the follow-ups
+- proposal selections and allowances now render in the proposal PDF (F9); the allowances sum is still not part of `finalPrice` — see the DES-10-F8 section above for the follow-ups
 - historical proposal rows may still contain `rejected`; reads and status filters normalize that legacy value to canonical `declined`, and no destructive historical rewrite is performed
 - `generated` and `expired` remain canonical contract states without a currently implemented proposal-service mutation path
 - the organization work-queue read's product spec calls for excluding canceled/voided proposals from operational filters (`unsigned`, `stale`), but no canonical canceled/voided proposal status exists in this domain today — the rule has nothing to apply to and is not implemented as an invented status

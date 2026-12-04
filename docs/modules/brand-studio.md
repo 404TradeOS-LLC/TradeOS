@@ -95,6 +95,10 @@ logos, or colors); the proposal form default uses it (beta fix-list item
 #11), so the company the form shows and the company the PDFs print cannot
 drift apart.
 
+## Copperline PDF system — F9 (2026-12-04, branch `feat/f9-pdf-fidelity`)
+
+The three customer PDFs (invoice, contract, proposal) now render in the Copperline document system instead of Helvetica. Space Grotesk (display) + Inter (body) are embedded as subset Latin TTFs in `app/modules/documents/fonts/` (SIL OFL licenses alongside; ~121 KB total) and registered per document by `registerCopperlineFonts` (`app/modules/documents/pdf-copperline.ts`), which fails closed to Helvetica when the files are missing or registration throws (local `dist/` runs, where the fonts are absent). The shared module also owns the Line Item Table, 5-row Financial Summary, metadata grid, section headings, stage line, header repeat, and `PAGE 01 / 03` stamping (`bufferPages: true`). `app/vercel.json` `includeFiles` carries `modules/documents/fonts/**` into the Vercel bundle; `app/tests/vercel-pdfkit-bundle.test.ts` pins the glob. The "Powered by TradeOS" footer is unchanged (F9-G10: it follows #870's customer-controlled `showPoweredByTradeOS` behavior). Pinned by `app/tests/pdf-copperline.test.ts`.
+
 ## Implementation notes
 
 S015 owns the compatibility boundary between this canonical Brand Studio
@@ -115,6 +119,7 @@ permissions, fallbacks, and route shapes remain intact.
 - `app/tests/document-frame.test.ts`
 - `app/tests/documents.branding.test.ts`
 - `app/tests/documents.pdf-company-name.test.ts`
+- `app/tests/pdf-copperline.test.ts` — F9: bundled font files + OFL licenses, font registration and Helvetica fallback, Line Item Table and Financial Summary rendering
 
 ## Known limitations
 

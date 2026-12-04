@@ -12,7 +12,7 @@
   "ignoreCommand": "sh vercel-ignore-build.sh",
   "functions": {
     "index.ts": {
-      "includeFiles": "{vendor/knowledge-engine/**,node_modules/pdfkit/js/standard-fonts/**}"
+      "includeFiles": "{vendor/knowledge-engine/**,node_modules/pdfkit/js/standard-fonts/**,modules/documents/fonts/**}"
     }
   },
   "crons": [

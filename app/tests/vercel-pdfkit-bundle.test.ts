@@ -12,5 +12,9 @@ describe("Vercel PDFKit bundle", () => {
 
     expect(includeFiles).toContain("vendor/knowledge-engine/**");
     expect(includeFiles).toContain("node_modules/pdfkit/js/standard-fonts/**");
+    // Copperline document fonts (F9): the renderers read these from
+    // modules/documents/fonts at runtime; without the glob the Vercel
+    // bundle would silently fall back to Helvetica in production.
+    expect(includeFiles).toContain("modules/documents/fonts/**");
   });
 });

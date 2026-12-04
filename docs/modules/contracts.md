@@ -75,6 +75,10 @@ scoping, and forced RLS remain unchanged; the pre-beta repair adds an
 agreed-value snapshot and retains signature metadata as explicitly reported
 in-app acceptance evidence.
 
+### Copperline contract sections — F9 (2026-12-04, branch `feat/f9-pdf-fidelity`)
+
+The contract PDF now renders the Copperline document sections (DES-10 F9) with embedded Space Grotesk + Inter: a title row with status, a 4-item metadata grid (Project / Customer / Contract Date / Agreed Amount), a Datum Navigation stage line (`Created → Pending signature → Signed`, or `→ Voided`), Scope beside a fixed-height Financial panel, Terms stacked above the Customer-action panel (stacked, not side columns, because terms text can run for pages), and two side-by-side signature blocks (contractor + customer) guarded by a no-split `ensureSpace` check. The header repeats on later pages and every page is stamped `PAGE 01 / 03`. Pinned by `app/tests/documents.pdf.test.ts` (Copperline contract sections) and `app/tests/pdf-copperline.test.ts`.
+
 ## Executed-agreement integrity
 
 Contract creation requires an accepted proposal with a non-null final price.
@@ -100,6 +104,8 @@ requests fail closed.
 ## Tests
 
 - `app/tests/contracts.service.test.ts`
+- `app/tests/documents.pdf.test.ts` — F9 Copperline contract sections (title row/status, metadata grid, datum navigation, scope + financial, customer action, two signature blocks, header repeat + page numbers)
+- `app/tests/pdf-copperline.test.ts` — shared Copperline table/summary/fonts
 - `app/tests/invoice-contract-history.migration.test.ts`
 - `app/tests/documents.branding.test.ts` — canonical organization-brand resolution and safe fallback/color behavior
 - `app/tests/customer-portal.service.test.ts`

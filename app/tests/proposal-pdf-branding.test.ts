@@ -1,4 +1,4 @@
-import { inflateSync } from "node:zlib";
+import { extractPdfText as pdfText } from "./helpers/extract-pdf-text";
 
 const mockPrisma = { estimate: { findFirst: jest.fn() } };
 const mockGetDocumentBrand = jest.fn();
@@ -19,24 +19,7 @@ const brand = {
   showPoweredByTradeOS: false, showLicenseNumber: false, showInsuranceSummary: false,
 };
 
-function pdfText(pdf: Buffer): string {
-  const chunks: string[] = [];
-  let start = 0;
-  while ((start = pdf.indexOf("stream", start)) !== -1) {
-    const dataStart = pdf.indexOf(0x0a, start) + 1;
-    const end = pdf.indexOf("endstream", dataStart);
-    if (dataStart <= 0 || end < 0) break;
-    const data = pdf.subarray(dataStart, end).subarray(0, -1);
-    try {
-      const decoded = inflateSync(data).toString("latin1");
-      for (const m of decoded.matchAll(/\[([^\]]*)\]\s*TJ/g)) {
-        chunks.push(Array.from(m[1].matchAll(/<([0-9a-f]+)>/gi), (hex) => Buffer.from(hex[1], "hex").toString("latin1")).join(""));
-      }
-    } catch {}
-    start = end + 9;
-  }
-  return chunks.join("\n");
-}
+
 
 describe("Trusted proposal logo bytes", () => {
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGPYX2ONFTEMLQkAqeRdgcrsUtEAAAAASUVORK5CYII=", "base64");
