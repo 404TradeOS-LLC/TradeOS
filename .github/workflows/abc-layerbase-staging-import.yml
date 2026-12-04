@@ -187,7 +187,8 @@ jobs:
               ;;
           esac
           case "${WRITE_URL}" in
-            *supabase.co*|*supabase.com*)
+            # '*.co' also matches '.com' (supabase.com contains supabase.co), so no second alternative is needed.
+            *supabase.co*)
               echo "::error::ABC_CATALOG_WRITE_DATABASE_URL points at a Supabase host. This workflow must never use the application DATABASE_URL; it targets the Layerbase staging catalog only."
               exit 1
               ;;
@@ -283,7 +284,7 @@ jobs:
           probe_exit=$?
           set -e
           if [[ "${probe_exit}" -eq 0 ]]; then
-            echo "::error::Preflight probe INSERT without the ingestion flag unexpectedly succeeded; the bootstrap guard state does not hold. Refusing to import."
+            echo "::error::Preflight probe INSERT without the ingestion flag unexpectedly succeeded (${probe_output}); the bootstrap guard state does not hold. Refusing to import."
             exit 1
           fi
           probe_rows="$(psql "${psql_url}" -X -v ON_ERROR_STOP=1 -Atqc "select count(*) from public.abc_catalog_items where item_number = 'zzz-layerbase-preflight-probe'")"
@@ -374,7 +375,8 @@ jobs:
               ;;
           esac
           case "${WRITE_URL}" in
-            *supabase.co*|*supabase.com*)
+            # '*.co' also matches '.com' (supabase.com contains supabase.co), so no second alternative is needed.
+            *supabase.co*)
               echo "::error::ABC_CATALOG_WRITE_DATABASE_URL points at a Supabase host. This workflow must never use the application DATABASE_URL; it targets the Layerbase staging catalog only."
               exit 1
               ;;
@@ -688,7 +690,8 @@ jobs:
               ;;
           esac
           case "${WRITE_URL}" in
-            *supabase.co*|*supabase.com*)
+            # '*.co' also matches '.com' (supabase.com contains supabase.co), so no second alternative is needed.
+            *supabase.co*)
               echo "::error::ABC_CATALOG_WRITE_DATABASE_URL points at a Supabase host. This workflow must never use the application DATABASE_URL; it targets the Layerbase staging catalog only."
               exit 1
               ;;
