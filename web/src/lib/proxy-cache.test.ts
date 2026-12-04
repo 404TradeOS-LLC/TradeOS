@@ -17,14 +17,13 @@ test("allowlisted costbook GETs return their TTLs, including parameterized paths
   assert.equal(getProxyCacheMaxAge("GET", ["costbook", "codes", "estimates", "est-1", "hints"]), 60);
 });
 
-test("allowlisted brand-studio, knowledge, dispatch-summary and estimate GETs return their TTLs", () => {
+test("allowlisted brand-studio, knowledge, and dispatch-summary GETs return their TTLs", () => {
   for (const path of ["profile", "assets", "document-settings", "preview"]) {
     assert.equal(getProxyCacheMaxAge("GET", ["brand-studio", path]), 300);
   }
   assert.equal(getProxyCacheMaxAge("GET", ["knowledge", "stats"]), 300);
   assert.equal(getProxyCacheMaxAge("GET", ["knowledge", "trades"]), 300);
   assert.equal(getProxyCacheMaxAge("GET", ["jobs", "dispatch-summary"]), 30);
-  assert.equal(getProxyCacheMaxAge("GET", ["estimates", "est-1"]), 30);
 });
 
 test("non-allowlisted GETs are never cached", () => {
@@ -35,6 +34,12 @@ test("non-allowlisted GETs are never cached", () => {
   // Money, status, and counts users act on.
   assert.equal(getProxyCacheMaxAge("GET", ["intelligence", "financial-summary"]), null);
   assert.equal(getProxyCacheMaxAge("GET", ["estimates"]), null);
+  // Mutable estimate detail is never cached: the lines, subtotal, and
+  // total a contractor just edited. A 30 s browser cache on this read
+  // returned the pre-edit lines to the staging beta-evidence script
+  // while the UI showed both lines (Dec 4 2026, runs 47327889084 and
+  // 47329739100) — the detail read must always reach the backend.
+  assert.equal(getProxyCacheMaxAge("GET", ["estimates", "est-1"]), null);
   assert.equal(getProxyCacheMaxAge("GET", ["proposals"]), null);
   assert.equal(getProxyCacheMaxAge("GET", ["invoices"]), null);
   assert.equal(getProxyCacheMaxAge("GET", ["projects", "tasks"]), null);
