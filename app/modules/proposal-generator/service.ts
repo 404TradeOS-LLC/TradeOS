@@ -298,11 +298,16 @@ export function renderProjectProposalPdf(
       {
         label: "TOTAL",
         amount:
-          toNullableNumber(proposal.finalPrice) !== null
-            ? formatCurrency(toNullableNumber(proposal.finalPrice))
-            : toNullableNumber(proposal.estimate?.totalPrice) !== null
-              ? formatCurrency(toNullableNumber(proposal.estimate?.totalPrice))
-              : "Pricing in progress",
+          // Send-path design §5: a frozen snapshot's total wins over the
+          // live proposal price, like the money panel above — an edit
+          // after send must be invisible to the customer.
+          opts?.verifiedSnapshot
+            ? snapshotPrimaryPrice(opts.verifiedSnapshot)
+            : toNullableNumber(proposal.finalPrice) !== null
+              ? formatCurrency(toNullableNumber(proposal.finalPrice))
+              : toNullableNumber(proposal.estimate?.totalPrice) !== null
+                ? formatCurrency(toNullableNumber(proposal.estimate?.totalPrice))
+                : "Pricing in progress",
       },
     ]);
     writeScopeSection(doc, fonts, proposal.scopeOfWork, proposal.estimate?.lineItems ?? null, proposal.showLineItemDetail ?? false);
