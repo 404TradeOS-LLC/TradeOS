@@ -40,6 +40,8 @@ function createFakeEstimateEngine(): EstimateUpdateToolDeps["estimateEngine"] {
         totalPrice: 12,
         exclusionsReviewedAt: null,
         priceSourcesReviewedAt: null,
+        pricingBasis: "catalog" as const,
+        statedTotal: null,
       },
     })),
   };

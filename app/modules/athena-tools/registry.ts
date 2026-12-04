@@ -28,6 +28,7 @@ import { CostDatabaseService } from "../cost-database/service";
 import { AssembliesDatabaseService } from "../assemblies-database/service";
 
 import { createEstimateCreateTool } from "./estimator/createEstimate.tool";
+import { createStatedTotalEstimateTool } from "./estimator/createStatedTotalEstimate.tool";
 import { createEstimateUpdateTool } from "./estimator/updateEstimate.tool";
 import { createEstimateAnalyzeTool } from "./estimator/analyzeEstimate.tool";
 import { createEstimateCompareTool } from "./estimator/compareEstimates.tool";
@@ -66,6 +67,7 @@ export function createProductionAthenaToolRegistry(): AthenaToolRegistry {
 
   const tools = [
     createEstimateCreateTool({ estimateEngine }),
+    createStatedTotalEstimateTool({ estimateEngine }),
     createEstimateUpdateTool({ estimateEngine }),
     createEstimateAnalyzeTool({ estimateEngine }),
     createEstimateCompareTool({ estimateEngine }),

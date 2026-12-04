@@ -1116,6 +1116,14 @@ model Estimate {
   taxAmount        Decimal  @default(0) @map("tax_amount") @db.Decimal(14, 2)
   exclusionsReviewedAt   DateTime? @map("exclusions_reviewed_at")
   priceSourcesReviewedAt DateTime? @map("price_sources_reviewed_at")
+  // Stated-total estimate path (fix-list item 17, part 2; design
+  // docs/athena/roadmap/stated-total-estimate-design.md §8): how the
+  // estimate was priced — catalog (default), stated-total, or mixed.
+  // statedTotal is the contractor-stated anchor the §3 variance gate
+  // checks at finalize time; it cannot be re-derived from the lines
+  // (they sum to themselves), so it is stored, not derived.
+  pricingBasis           String   @default("catalog") @map("pricing_basis")
+  statedTotal            Decimal? @map("stated_total") @db.Decimal(14, 2)
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
 

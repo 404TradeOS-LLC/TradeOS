@@ -30,7 +30,7 @@ import { PriceDelta } from "@/components/motion/price-delta";
 import { nextRecalculationSnapshot, toMinorUnits } from "@/lib/motion/price-delta";
 import type { RecalculationSnapshot } from "@/lib/motion/price-delta";
 import { groupSavedDirectCosts } from "@/lib/estimate-direct-costs";
-import { allowanceCountFor, isLowGrossMargin, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
+import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
@@ -531,6 +531,14 @@ function EstimateStageFlow({
   // the Status Check screen, so the create action records it.
   const proposalNewHref = `/projects/${projectId}/proposals/new?estimateId=${estimateId}${confirmedNoMatch ? "&confirmedNoMatch=1" : ""}`;
   const reviewChecklistComplete = estimate.exclusionsReviewedAt != null && estimate.priceSourcesReviewedAt != null;
+  // Stated-total path (design §2–§3): the live variance against the
+  // contractor-stated total, shown where the total renders. The saved
+  // total is the live total at 0% markup; any drift from line edits
+  // after creation shows here and blocks finalize (§3).
+  const statedTotalVariance =
+    estimate.pricingBasis === "stated-total" && estimate.statedTotal != null
+      ? Math.round((estimate.statedTotal - runningTotals.totalPrice) * 100) / 100
+      : null;
   // Decision rail (DES-10): the same readiness summary the Price stage
   // renders, computed once here so the aside needs no second pass.
   const priceReadinessSummary = summarizePriceReadiness(estimate.lineItems);
@@ -807,6 +815,7 @@ function EstimateStageFlow({
             <PriceReadinessSignals
               lineItems={estimate.lineItems}
               marginPct={runningTotals.marginPct}
+              pricingBasis={estimate.pricingBasis}
               onReviewPrices={() => void goToStage("items")}
             />
             <PricingProvenanceDisclosure
@@ -859,6 +868,15 @@ function EstimateStageFlow({
                 <span className="text-2xl font-semibold tabular-nums text-primary">{formatCurrency(runningTotals.totalPrice)}</span>
               </div>
               <p className="mt-2 text-sm text-muted-foreground">{formatPercent(runningTotals.marginPct)} gross margin · {runningTotals.lineItemCount} line items</p>
+              {estimate.pricingBasis === "stated-total" ? (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {OWNER_STATED_LABEL}
+                  {estimate.statedTotal != null ? ` · stated total ${formatCurrency(estimate.statedTotal)}` : ""}
+                  {statedTotalVariance !== null && statedTotalVariance !== 0
+                    ? ` · variance ${formatCurrency(statedTotalVariance)} — finalize is blocked until the lines sum to the stated total`
+                    : ""}
+                </p>
+              ) : null}
             </div>
             <EstimateCodesHints estimateId={estimateId} />
             {isDraft ? (
@@ -893,8 +911,16 @@ function EstimateStageFlow({
         >
           <div className="space-y-3 border-b border-primary/40 pb-5">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Athena / Estimate context</p>
-            <p className="text-sm text-muted-foreground">Saved estimate total</p>
+            <p className="text-sm text-muted-foreground">{estimate.pricingBasis === "stated-total" ? "Contractor-stated total" : "Saved estimate total"}</p>
             <p className="font-mono text-3xl tabular-nums">{formatCurrency(runningTotals.totalPrice)}</p>
+            {estimate.pricingBasis === "stated-total" && estimate.statedTotal != null ? (
+              <p className="text-xs text-muted-foreground">
+                {OWNER_STATED_LABEL} · stated {formatCurrency(estimate.statedTotal)}
+                {statedTotalVariance !== null && statedTotalVariance !== 0
+                  ? ` · variance ${formatCurrency(statedTotalVariance)} — the lines no longer sum to the stated total`
+                  : " · variance $0.00"}
+              </p>
+            ) : null}
             <p className="text-xs text-muted-foreground">Saved pricing snapshot. Suggestions stay separate until you review and add them.</p>
           </div>
           <EstimateDecisionRail
@@ -1211,14 +1237,21 @@ function EstimateReviewChecklist({
 function PriceReadinessSignals({
   lineItems,
   marginPct,
+  pricingBasis,
   onReviewPrices,
 }: {
   lineItems: LineItem[];
   marginPct: number;
+  pricingBasis?: string | null;
   onReviewPrices: () => void;
 }) {
   const summary = summarizePriceReadiness(lineItems);
-  const lowMargin = isLowGrossMargin(marginPct);
+  // Stated-total path (design §6): the Low-margin badge is suppressed
+  // for stated-total labor-only estimates — the contractor's rate IS the
+  // price, and the system holds no separate cost basis from which a
+  // margin could be computed. The stored marginPct stays 0 in data.
+  const statedTotalLaborOnly = isStatedTotalLaborOnly(pricingBasis, lineItems);
+  const lowMargin = isLowGrossMargin(marginPct) && !statedTotalLaborOnly;
   const attentionCount = summary.missing + summary.toReview;
   const namedLines = (names: string[], limit = 3) =>
     names.length > limit ? `${names.slice(0, limit).join(", ")} +${names.length - limit} more` : names.join(", ");
@@ -1228,7 +1261,7 @@ function PriceReadinessSignals({
         <h3 className="text-sm font-semibold text-foreground">Pricing readiness</h3>
         <p className="mt-1 text-xs text-muted-foreground">Missing and stale supplier prices, and lump-sum allowance lines, on the saved lines. This check never changes a price.</p>
       </div>
-      {attentionCount > 0 || summary.unchecked > 0 || lowMargin || summary.allowances > 0 ? (
+      {attentionCount > 0 || summary.unchecked > 0 || lowMargin || summary.allowances > 0 || summary.ownerStated > 0 || statedTotalLaborOnly ? (
         <ul className="flex flex-wrap gap-2" aria-label="Price readiness signals">
           {summary.missing > 0 ? (
             <li><Badge variant="destructive">{summary.missing} missing {summary.missing === 1 ? "price" : "prices"}</Badge></li>
@@ -1241,6 +1274,12 @@ function PriceReadinessSignals({
           ) : null}
           {summary.allowances > 0 ? (
             <li><Badge variant="outline">{summary.allowances} {summary.allowances === 1 ? "allowance" : "allowances"}{summary.allowanceTotal !== null ? ` · ${formatCurrency(summary.allowanceTotal)}` : ""}</Badge></li>
+          ) : null}
+          {summary.ownerStated > 0 ? (
+            <li><Badge variant="outline">{summary.ownerStated} contractor-stated {summary.ownerStated === 1 ? "rate" : "rates"}</Badge></li>
+          ) : null}
+          {statedTotalLaborOnly ? (
+            <li><Badge variant="outline">{OWNER_STATED_MARGIN_NOTE}</Badge></li>
           ) : null}
           {lowMargin ? (
             <li><Badge variant="outline">Low margin: {formatPercent(marginPct)}</Badge></li>
@@ -1276,6 +1315,11 @@ function PriceReadinessSignals({
             : "."}
         </p>
       ) : null}
+      {summary.ownerStated > 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {OWNER_STATED_LABEL}: {summary.ownerStated} {summary.ownerStated === 1 ? "line" : "lines"} priced from the contractor&apos;s stated rates — {namedLines(summary.ownerStatedLines)}.
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -1295,6 +1339,7 @@ function PricingProvenanceDisclosure({
   const parts: string[] = [];
   if (summary.supplierCurrent > 0) parts.push(`${summary.supplierCurrent} current supplier ${summary.supplierCurrent === 1 ? "price" : "prices"}`);
   if (summary.noSupplierEvidence > 0) parts.push(`${summary.noSupplierEvidence} ${summary.noSupplierEvidence === 1 ? "line" : "lines"} with no supplier evidence`);
+  if (summary.ownerStated > 0) parts.push(`${summary.ownerStated} contractor-stated ${summary.ownerStated === 1 ? "rate" : "rates"}`);
   if (summary.toReview > 0) parts.push(`${summary.toReview} to review`);
   if (summary.missing > 0) parts.push(`${summary.missing} missing`);
   if (summary.unchecked > 0) parts.push(`${summary.unchecked} unchecked`);

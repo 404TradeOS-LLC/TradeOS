@@ -110,6 +110,27 @@ materials, 12 months for labor rates, a dated claim with no `asOfDate`
 caps at `unverified`; `unverified` claims are shown labelled "unverified
 — reference data, confirm before quoting".
 
+Since the stated-total path (fix-list item 17, part 2, 2026-12-04) the
+Truth Protocol also admits a third user-supplied fact kind, `amount`
+(beside `measurement` and `date`), with a new evidence kind
+`owner-stated`: a contractor-stated total and its per-line amounts are
+admitted as `unverified` claims labelled "Contractor-stated — confirm
+before quoting", never as verified prices. `buildOwnerStatedFacts`
+(`claims.ts`) builds one claim per line amount plus one for the stated
+total, bound to their clauses (`estimate:<id>:clause-<n>`), with the
+statement date as `asOfDate`; D1 staleness applies (12 months, labor).
+In contractor chat an asserted owner-stated amount downgrades the draft
+with the qualifier; at the `customer-estimate` destination it refuses
+the draft unless the owner-stated gate holds — DES-10-F2 review
+checklist complete AND stated-total variance $0 — in which case the
+draft passes with a `truth_protocol_owner_stated_label` warning. The
+gate is enforced at the real draft boundary, proposal send
+(`ProposalsService.send()` → `assertOwnerStatedSendGate`); a stated
+total is also extractable from chat ("Total labor: $700" /
+"Contractor total: $700" / "Total: $700", never a bare `$700`) as an
+`owner-stated` fact. The extractor pattern is `STATED_TOTAL_PATTERN`
+in `claims.ts`.
+
 The kernel threads the user's message through as the assembly query
 (`AthenaContextAssemblyRequest.query`, included in the provider cache key so
 one question never reuses another question's rows). The knowledge provider

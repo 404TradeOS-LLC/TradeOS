@@ -180,11 +180,14 @@ describe("AIE-031 eval fixtures", () => {
     expect(EVAL_RETRIEVAL_CASES.filter((c) => c.corpus === "reference-assemblies")).toHaveLength(1);
   });
 
-  test("estimate cases cover scope-parse, assembly-match, and line-total", () => {
-    expect(EVAL_ESTIMATE_CASES).toHaveLength(8);
+  test("estimate cases cover scope-parse, assembly-match, line-total, and stated-total", () => {
+    expect(EVAL_ESTIMATE_CASES).toHaveLength(16);
     expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "scope-parse")).toHaveLength(2);
     expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "assembly-match")).toHaveLength(3);
     expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "line-total")).toHaveLength(3);
+    expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "stated-total-parse")).toHaveLength(1);
+    expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "stated-total-variance")).toHaveLength(4);
+    expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "stated-total-truth-protocol")).toHaveLength(3);
   });
 
   test("routing cases cover every router intent", () => {
@@ -244,9 +247,10 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
 
     // AIE-032: every aggregate rate carries its sample size and a 95%
     // Wilson interval. Baseline: 14 judged TPs, 0 FP, 0 FN (precision and
-    // recall both 14/14); estimate accuracy 8/8 (AM-003 fixed Dec 2, 2026
-    // — the mixed window + roof-flashing scope now resolves to Windows
-    // with a window assembly in the top 5).
+    // recall both 14/14); estimate accuracy 16/16 (8 original — AM-003
+    // fixed Dec 2, 2026, the mixed window + roof-flashing scope now
+    // resolves to Windows with a window assembly in the top 5 — plus 8
+    // stated-total ST-001–ST-008, fix-list item 17 part 2).
     expect(report.retrieval.micro.precisionReport).toEqual({
       rate: 1,
       n: 14,
@@ -261,12 +265,12 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     expect(report.retrieval.micro.f1Interval.upper).toBe(1);
     expect(report.estimates.accuracyReport).toEqual({
       rate: 1,
-      n: 8,
-      interval: { lower: expect.closeTo(0.675584, 6), upper: 1 },
+      n: 16,
+      interval: { lower: expect.closeTo(0.806387, 6), upper: 1 },
     });
     // The aggregate interval is the mean of the F1 and accuracy interval
     // endpoints (derived, not a direct binomial interval).
-    expect(report.aggregateInterval.lower).toBeCloseTo((0.784683 + 0.675584) / 2, 5);
+    expect(report.aggregateInterval.lower).toBeCloseTo((0.784683 + 0.806387) / 2, 5);
     expect(report.aggregateInterval.upper).toBe(1);
     expect(report.aggregateInterval.lower).toBeLessThanOrEqual(report.aggregate);
     expect(report.aggregate).toBeLessThanOrEqual(report.aggregateInterval.upper);
@@ -322,11 +326,11 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
   test("printed report shows sample sizes and 95% intervals next to every rate", () => {
     const text = formatEvalReport(runAthenaEval());
     expect(text).toContain("n=14");
-    expect(text).toContain("n=8");
+    expect(text).toContain("n=16");
     expect(text).toContain("n=40");
     expect(text).toContain("95% CI");
     expect(text).toContain("[0.7847, 1.0000]");
-    expect(text).toContain("[0.6756, 1.0000]");
+    expect(text).toContain("[0.8064, 1.0000]");
     expect(text).toContain("[0.9124, 1.0000]");
     expect(text).toContain("Routing (AIE-019");
     // Derived ranges (F1, aggregate) propagate component 95% endpoints, so

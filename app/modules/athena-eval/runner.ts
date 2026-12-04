@@ -8,7 +8,10 @@
  * reference search over the vendored Knowledge Engine snapshot.
  *
  * Estimates run the real deterministic seams: per-clause scope parsing,
- * KnowledgeRuntimeService.matchScope, and the estimate formulas.
+ * KnowledgeRuntimeService.matchScope, the estimate formulas, and the
+ * stated-total path (`parseScopeItemsForStatedTotal`, the pure
+ * `buildStatedTotal` variance core, and the Truth Protocol owner-stated
+ * review gate) — see ST-001–ST-008.
  *
  * Regression floors (Dec 2, 2026 baseline on origin/main b8ea90b3):
  * retrieval micro-F1 1.0, estimate accuracy 0.875 (7/8 — AM-003, the
@@ -42,13 +45,18 @@
  * for the comparison design and the live-scoring rules.
  */
 import { adjustedMaterialCost, laborCost, sellPrice } from "../estimate-engine/formulas";
-import { parseScopeItems } from "../ai-estimate-assist/scopeItems";
+import { buildStatedTotal } from "../estimate-engine/statedTotal";
+import { parseScopeItems, parseScopeItemsForStatedTotal } from "../ai-estimate-assist/scopeItems";
+import { buildClaims, buildOwnerStatedFacts } from "../athena-kernel/claims";
+import { verifyDraftClaims } from "../athena-kernel/truthprotocol";
 import { searchReferenceAssemblies, searchReferenceCostItems } from "../costbook/knowledgeReferenceSearch";
 import type { CostDataProvenanceStatus } from "../costbook/provenance";
 import { searchKnowledgeRecords } from "../knowledge-runtime/repository";
 import { KnowledgeRuntimeService } from "../knowledge-runtime/service";
 import { routeAthenaRequest } from "../athena-router/router";
 import {
+  CROWELL_STATED_TOTAL,
+  CROWELL_STATED_TOTAL_LINES,
   EVAL_ESTIMATE_CASES,
   EVAL_FIXTURE_CORPUS,
   EVAL_RETRIEVAL_CASES,
@@ -267,6 +275,98 @@ function runRetrievalCase(c: EvalRetrievalCase): {
 }
 
 function runEstimateCase(c: EvalEstimateCase): EvalEstimateCaseResult {
+  if (c.kind === "stated-total-parse") {
+    const parsed = parseScopeItemsForStatedTotal(c.scope).map((item) => ({
+      quantity: item.quantity,
+      unit: item.unit,
+    }));
+    const passed =
+      parsed.length === c.expectedLines.length &&
+      parsed.every(
+        (item, index) =>
+          item.quantity === c.expectedLines[index].quantity &&
+          item.unit === c.expectedLines[index].unit,
+      );
+    return {
+      id: c.id,
+      kind: c.kind,
+      passed,
+      detail: `parsed ${JSON.stringify(parsed)}`,
+    };
+  }
+  if (c.kind === "stated-total-variance") {
+    // Descriptions come from the parsed clauses, as in the service: the
+    // contractor supplies hours/amounts; Athena supplies the wording.
+    const clauses = parseScopeItemsForStatedTotal(c.scope);
+    const lines = c.lines.map((line) => {
+      const clause = clauses.find((candidate) => candidate.index === line.clauseIndex);
+      return { ...line, description: clause?.text ?? `clause ${line.clauseIndex}` };
+    });
+    const built = buildStatedTotal({
+      statedTotal: c.statedTotal,
+      lines,
+      plugLine: c.plugLine,
+      includesMaterials: c.includesMaterials,
+    });
+    if (c.expectedOutcome === "create") {
+      const passed =
+        built.ok && built.sum === c.expectedSum && built.variance.difference === (c.expectedVariance ?? 0);
+      return {
+        id: c.id,
+        kind: c.kind,
+        passed,
+        detail: built.ok
+          ? `sum $${built.sum.toFixed(2)} variance $${built.variance.difference.toFixed(2)}`
+          : `refused: ${built.code} — ${built.message}`,
+      };
+    }
+    const passed =
+      !built.ok &&
+      built.code === c.expectedCode &&
+      (c.expectedSum === undefined || built.sum === c.expectedSum) &&
+      (c.expectedVariance === undefined || built.difference === c.expectedVariance);
+    return {
+      id: c.id,
+      kind: c.kind,
+      passed,
+      detail: built.ok
+        ? `created with sum $${built.sum.toFixed(2)}`
+        : `refused: ${built.code} sum $${built.sum?.toFixed(2) ?? "n/a"} variance $${built.difference?.toFixed(2) ?? "n/a"}`,
+    };
+  }
+  if (c.kind === "stated-total-truth-protocol") {
+    // Owner-stated claims for the Crowell $700 estimate, admitted at the
+    // statement date (2026-12-03) so D1 staleness never fires in the
+    // fixture; the draft is the estimate as the customer would see it.
+    const claims = buildClaims({
+      sections: {},
+      orgId: "org-eval",
+      userFacts: buildOwnerStatedFacts({
+        statedTotal: CROWELL_STATED_TOTAL,
+        lines: CROWELL_STATED_TOTAL_LINES,
+        sourceId: "estimate:eval",
+        statedAt: "2026-12-03",
+      }),
+      now: new Date("2026-12-03T00:00:00.000Z"),
+    });
+    const draftText = [
+      ...CROWELL_STATED_TOTAL_LINES.map((line) => `${line.description} — $${line.lineCost.toFixed(2)}`),
+      `Total: $${CROWELL_STATED_TOTAL.toFixed(2)}`,
+    ].join("\n");
+    const result = verifyDraftClaims(draftText, claims, {
+      destination: c.destination,
+      ownerStatedGate: { reviewComplete: c.reviewComplete, varianceZero: c.varianceZero },
+    });
+    const warningOk =
+      c.expectedWarningCode === undefined ||
+      result.warnings.some((warning) => warning.code === c.expectedWarningCode);
+    return {
+      id: c.id,
+      kind: c.kind,
+      passed: result.verdict === c.expectedVerdict && warningOk,
+      detail: `verdict=${result.verdict} warnings=[${result.warnings.map((warning) => warning.code).join(",")}]`,
+    };
+  }
   if (c.kind === "scope-parse") {
     const parsed = parseScopeItems(c.scope).map((item) => ({
       quantity: item.quantity,

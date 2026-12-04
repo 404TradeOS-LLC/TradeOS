@@ -8,6 +8,10 @@ export class TransactionalEstimateEngineService extends EstimateEngineService {
     return runWithRequiredCanonicalEvents(["EstimateStarted"], () => super.create(...args));
   }
 
+  override createStatedTotal(...args: Parameters<EstimateEngineService["createStatedTotal"]>) {
+    return runWithRequiredCanonicalEvents(["EstimateStarted"], () => super.createStatedTotal(...args));
+  }
+
   override finalize(...args: Parameters<EstimateEngineService["finalize"]>) {
     return runWithRequiredCanonicalEvents(["EstimateCompleted"], () => super.finalize(...args));
   }

@@ -1376,3 +1376,166 @@ describe("ProposalsService", () => {
     );
   });
 });
+
+describe("ProposalsService owner-stated send gate", () => {
+  // Stated-total path (fix-list item 17, part 2; design §5): proposal
+  // send is the wired customer-estimate Truth Protocol boundary. An
+  // owner-stated amount never reaches a customer without the review
+  // gate (DES-10-F2 checklist complete AND stated-total variance $0).
+  // The Crowell numbers are the design's worked case: 7 lines summing
+  // to exactly $700.00, touch-ups 3.875 hrs × $40 = $155.
+  const CROWELL_DESCRIPTIONS = [
+    "Bathtub deep cleaning (cleaning only)",
+    "New flooring cleanup, vacuum + damp-mop, ~600 SF",
+    "Cabinet painting, one 4-ft cabinet, prime + paint white",
+    "Window cleaning, 11 windows inside/out",
+    "Paint touch-ups and caulking (up to 5 labor hrs)",
+    "Final detail cleaning",
+    "Garage door wall switch + remotes, install + sync + test",
+  ];
+  const CROWELL_LINES = [
+    { quantity: 3, unitOfMeasure: "HR", unitCost: 40, lineCost: 120 },
+    { quantity: 2, unitOfMeasure: "HR", unitCost: 40, lineCost: 80 },
+    { quantity: 1.5, unitOfMeasure: "HR", unitCost: 40, lineCost: 60 },
+    { quantity: 11, unitOfMeasure: "EA", unitCost: 15, lineCost: 165 },
+    { quantity: 3.875, unitOfMeasure: "HR", unitCost: 40, lineCost: 155 },
+    { quantity: 2, unitOfMeasure: "HR", unitCost: 40, lineCost: 80 },
+    { quantity: 1, unitOfMeasure: "HR", unitCost: 40, lineCost: 40 },
+  ];
+
+  function draftProposalRow() {
+    return {
+      id: "proposal-1",
+      projectId: "project-1",
+      estimateId: "estimate-1",
+      status: "draft",
+      updatedAt: proposalUpdatedAt,
+      paymentScheduleJson: [
+        { label: "Deposit", amountPercent: 50 },
+        { label: "Final", amountPercent: 50 },
+      ],
+      deliveries: [],
+      project: { orgId: "org-1", customer: { id: "customer-1", email: "customer@example.com" } },
+    };
+  }
+
+  function statedTotalEstimateRow(
+    overrides: {
+      estimate?: Record<string, unknown>;
+      lineItems?: Record<number, Record<string, unknown>>;
+    } = {},
+  ) {
+    const lineItems = CROWELL_LINES.map((line, index) => ({
+      id: `line-${index + 1}`,
+      estimateId: "estimate-1",
+      description: CROWELL_DESCRIPTIONS[index],
+      quantity: line.quantity,
+      unitOfMeasure: line.unitOfMeasure,
+      unitCost: line.unitCost,
+      lineCost: line.lineCost,
+      sortOrder: index + 1,
+      sourceKey: `athena:stated-total:v1:estimate-1:${index + 1}`,
+      ...(overrides.lineItems?.[index] ?? {}),
+    }));
+    return {
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      pricingBasis: "stated-total",
+      statedTotal: 700,
+      exclusionsReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      priceSourcesReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      // The statement date for the rebuilt owner-stated claims; recent
+      // so D1 staleness (12 months) never fires in the fixture.
+      createdAt: new Date("2026-12-03T00:00:00.000Z"),
+      lineItems,
+      ...overrides.estimate,
+    };
+  }
+
+  function mockSuccessfulSend() {
+    mockPrisma.proposal.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({
+      ...proposalRow("sent"),
+      estimateId: "estimate-1",
+      sentAt: new Date(),
+      deliveries: [
+        {
+          id: "delivery-1",
+          proposalId: "proposal-1",
+          eventType: "proposal.sent",
+          deliveryChannel: "app",
+          recipientEmail: "customer@example.com",
+          actorUserId: "owner-1",
+          metadataJson: { previousStatus: "draft", newStatus: "sent" },
+          occurredAt: new Date(),
+          createdAt: new Date(),
+        },
+      ],
+    });
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockAthenaEventService.publish.mockResolvedValue({
+      event: {},
+      deliveriesCreated: 0,
+      deduplicated: false,
+    });
+  });
+
+  it("sends a reviewed stated-total proposal whose lines sum to the stated total", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce(draftProposalRow());
+    mockPrisma.estimate.findFirst.mockResolvedValue(statedTotalEstimateRow());
+    mockSuccessfulSend();
+
+    const proposal = await new ProposalsService().send("proposal-1", "org-1", "owner-1");
+    expect(proposal.status).toBe("sent");
+    expect(mockPrisma.proposal.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "sent" }) }),
+    );
+  });
+
+  it("refuses to send an unreviewed stated-total proposal and sends nothing", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce(draftProposalRow());
+    mockPrisma.estimate.findFirst.mockResolvedValue(
+      statedTotalEstimateRow({ estimate: { exclusionsReviewedAt: null, priceSourcesReviewedAt: null } }),
+    );
+
+    await expect(new ProposalsService().send("proposal-1", "org-1", "owner-1")).rejects.toThrow(
+      /cannot be sent/,
+    );
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses to send a reviewed stated-total proposal whose lines drifted from the stated total", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce(draftProposalRow());
+    // As first dictated: touch-ups 2 hrs × $40 = $80, lines sum $625.
+    mockPrisma.estimate.findFirst.mockResolvedValue(
+      statedTotalEstimateRow({ lineItems: { 4: { quantity: 2, lineCost: 80 } } }),
+    );
+
+    await expect(new ProposalsService().send("proposal-1", "org-1", "owner-1")).rejects.toThrow(
+      /cannot be sent/,
+    );
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("skips the gate entirely for a catalog estimate", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce(draftProposalRow());
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      pricingBasis: "catalog",
+      statedTotal: null,
+      lineItems: [],
+    });
+    mockSuccessfulSend();
+
+    const proposal = await new ProposalsService().send("proposal-1", "org-1", "owner-1");
+    expect(proposal.status).toBe("sent");
+  });
+});

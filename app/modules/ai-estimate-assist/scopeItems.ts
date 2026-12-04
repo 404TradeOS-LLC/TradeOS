@@ -86,6 +86,83 @@ export function parseScopeItems(scopeOfWork: string): ScopeItem[] {
   return items;
 }
 
+/**
+ * Stated-total scope parsing (fix-list item 17, part 2; design §7).
+ * Same per-clause quantity discipline as `parseScopeItems` (quantities
+ * never cross from one described item into another — the #1231 beta
+ * item #4 rule), but two measured differences, both from the Crowell
+ * scope:
+ *
+ * 1. Quantity-less clauses are KEPT, as quantity 1, unit EA. The stated
+ *    total is the anchor, not the quantities — a quantity-less clause is
+ *    still a line, priced from the contractor's per-line numbers. The
+ *    catalog path drops these; this path must not.
+ * 2. Splitting is on numbered-list markers and newlines, falling back to
+ *    semicolons — NEVER commas. The Crowell prose has commas inside
+ *    clauses ("Deep-clean the bathtub, remove heavy surface buildup, and
+ *    rinse and wipe down the tub") — comma-splitting shreds it.
+ *
+ * A scope written as a numbered list (the Crowell shape) yields one item
+ * per number. Free-form prose with no numbers and no newlines parses as
+ * one clause; the caller must surface the parsed clauses for contractor
+ * confirmation rather than silently accepting a bad parse (design §12).
+ */
+export function parseScopeItemsForStatedTotal(scopeOfWork: string): ScopeItem[] {
+  const items: ScopeItem[] = [];
+  const clauses = splitStatedTotalClauses(scopeOfWork);
+  clauses.forEach((rawClause, clauseIndex) => {
+    const text = rawClause.trim();
+    if (!text) return;
+    let quantities: ParsedScopeQuantity[];
+    try {
+      quantities = extractClauseQuantities(text);
+    } catch {
+      return;
+    }
+    if (quantities.length === 0) {
+      items.push({ index: clauseIndex + 1, text, quantities: [], quantity: 1, unit: "EA" });
+      return;
+    }
+    const primary = selectPrimaryQuantity(quantities);
+    items.push({ index: clauseIndex + 1, text, quantities, quantity: primary.value, unit: primary.unit });
+  });
+  return items;
+}
+
+/**
+ * Numbered-list/newline splitting for the stated-total path. A numbered
+ * marker (`1.`, `2)`, …) starts a new clause wherever it appears — at a
+ * line start or mid-line, so a single-line numbered scope still splits.
+ * Newlines and semicolons also split. Commas never split: they occur
+ * inside clauses.
+ */
+function splitStatedTotalClauses(scopeOfWork: string): string[] {
+  const clauses: string[] = [];
+  const push = (text: string): void => {
+    const trimmed = text.trim();
+    if (trimmed) clauses.push(trimmed);
+  };
+  // Split on newlines and semicolons first; numbered markers are then
+  // split within each segment so `1. … 2. …` on one line still separates.
+  for (const segment of scopeOfWork.split(/[;\n]+/)) {
+    let rest = segment;
+    for (;;) {
+      const marker = /(?:^|\s)(\d+)[.)]\s+/.exec(rest);
+      if (!marker || marker.index === undefined) break;
+      const markerStart = marker.index + (marker[0].startsWith(" ") ? 1 : 0);
+      if (markerStart === 0) {
+        // Marker leads this segment: strip it and keep scanning the tail.
+        rest = rest.slice(marker[0].length).trimStart();
+        continue;
+      }
+      push(rest.slice(0, markerStart));
+      rest = rest.slice(markerStart + marker[0].trimStart().length).trimStart();
+    }
+    push(rest);
+  }
+  return clauses;
+}
+
 /** Area is the headline measurement when a clause carries more than one. */
 function selectPrimaryQuantity(quantities: ParsedScopeQuantity[]): ParsedScopeQuantity {
   const preference: Array<ParsedScopeQuantity["unit"]> = ["SF", "LF", "CY", "SQ", "HR", "EA"];

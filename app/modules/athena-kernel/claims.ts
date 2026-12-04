@@ -56,10 +56,31 @@ export interface BuildClaimsInput {
 }
 
 export interface UserSuppliedFact {
-  kind: "measurement" | "date";
+  kind: "measurement" | "date" | "amount";
   field: string;
   value: string;
   sourceId: string;
+  /**
+   * Stated-total path (fix-list item 17, part 2): `amount` facts the
+   * contractor stated carry `owner-stated` evidence — the price's
+   * evidence is the contractor's statement, never a supplier price.
+   * Defaults to `user-supplied` for measurement/date facts and for
+   * amounts extracted without the stated-total provenance.
+   */
+  evidenceKind?: "user-supplied" | "owner-stated";
+  /** ISO statement date; the claims asOfDate (D1 labor staleness). */
+  asOfDate?: string;
+  /** Subject name for `amount` claims, for canonical subject identity. */
+  subject?: string;
+  /** Unit for `amount` claims, for canonical subject identity. */
+  unit?: string;
+  /**
+   * D1 staleness kind for `amount` claims. The stated-total path is
+   * labor-only in v1, so owner-stated facts carry `labor` (12 months)
+   * — including the stated total itself, which is the sum of labor
+   * lines. Defaults to the unit-derived kind when absent.
+   */
+  priceKind?: "material" | "labor";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -281,6 +302,14 @@ export const LABOR_RATE_STALENESS_DAYS = 365;
 // the contractor what to do with the number.
 export const UNVERIFIED_REFERENCE_LABEL = "reference data, confirm before quoting";
 
+// Stated-total path (fix-list item 17, part 2; design §4–§5, D2): the
+// label every owner-stated line and total carries, and the one-phrase
+// reason `deriveClaimState` records for an owner-stated claim. The D2
+// label differs from the reference-data label: "contractor-stated —
+// confirm before quoting", not "unverified — reference data".
+export const OWNER_STATED_LABEL = "Contractor-stated — confirm before quoting";
+export const OWNER_STATED_REASON = "contractor-stated — confirm before quoting";
+
 /** Which D1 threshold applies to an amount claim. */
 export type PriceKind = "material" | "labor";
 
@@ -310,6 +339,28 @@ function formatExpiryDate(iso: string): string {
 }
 
 /**
+ * D1 amount staleness: the reason when the freshest datum behind an
+ * amount claim is older than its price-kind threshold, or null when the
+ * claim is fresh (or dateless — a dateless claim never reaches this
+ * check: the no-`asOfDate` cap catches it first, except for
+ * owner-stated claims, whose own branch below calls this directly).
+ */
+function staleAmountReason(
+  evidence: EvidenceSource[],
+  now: Date,
+  priceKind: PriceKind
+): string | null {
+  const thresholdMs = stalenessThresholdDays(priceKind) * MS_PER_DAY;
+  const oldestAsOf = evidence
+    .map((source) => (source.asOfDate ? Date.parse(source.asOfDate) : Number.NaN))
+    .filter((parsed) => Number.isFinite(parsed));
+  if (oldestAsOf.length > 0 && Math.max(...oldestAsOf) < now.getTime() - thresholdMs) {
+    return priceKind === "labor" ? "rate older than 12 months" : "price older than 90 days";
+  }
+  return null;
+}
+
+/**
  * Claim-state derivation (§4.1), evaluated top to bottom; the first
  * matching rule wins. Conflict is handled by the conflict pass in
  * `buildClaims`, not here. `unknown` is never emitted: a claim with no
@@ -334,6 +385,20 @@ function deriveClaimState(
   if (evidence.some((source) => source.kind === "user-supplied")) {
     return { state: "unverified", reason: "stated by the contractor, not independently verified" };
   }
+  // Stated-total path (fix-list item 17, part 2; design §5): an
+  // owner-stated amount caps at `unverified` with the contractor-stated
+  // D2 label — it is not `verified` (no independent source exists) and
+  // it is not unverified reference data. D1 labor staleness (12 months)
+  // applies first: a stale admitted claim follows the existing
+  // destination rules (downgrade in chat, refuse in customer-estimate
+  // until re-confirmed).
+  if (evidence.some((source) => source.kind === "owner-stated")) {
+    if (kind === "amount") {
+      const staleReason = staleAmountReason(evidence, now, priceKind);
+      if (staleReason !== null) return { state: "stale", reason: staleReason };
+    }
+    return { state: "unverified", reason: OWNER_STATED_REASON };
+  }
   if (evidence.some((source) => source.kind === "knowledge-reference")) {
     return { state: "unverified", reason: UNVERIFIED_REFERENCE_LABEL };
   }
@@ -357,16 +422,8 @@ function deriveClaimState(
   // stale. Provenance wins over expiry (§4.1): an undocumented claim
   // never reaches this line, so it can never go stale.
   if (kind === "amount") {
-    const thresholdMs = stalenessThresholdDays(priceKind) * MS_PER_DAY;
-    const oldestAsOf = evidence
-      .map((source) => (source.asOfDate ? Date.parse(source.asOfDate) : Number.NaN))
-      .filter((parsed) => Number.isFinite(parsed));
-    if (oldestAsOf.length > 0 && Math.max(...oldestAsOf) < now.getTime() - thresholdMs) {
-      return {
-        state: "stale",
-        reason: priceKind === "labor" ? "rate older than 12 months" : "price older than 90 days",
-      };
-    }
+    const staleReason = staleAmountReason(evidence, now, priceKind);
+    if (staleReason !== null) return { state: "stale", reason: staleReason };
   }
   // Rule 4 (continued): mechanical staleness — section TTL expiry.
   const expired = evidence.find(
@@ -765,23 +822,31 @@ export function buildClaims(input: BuildClaimsInput): AthenaClaim[] {
     buildClaimsFromCompetingEvidence(costbook, input.orgId, now, claims);
   }
 
-  // User-supplied facts (§3.1): a measurement, date, or fact the
+  // User-supplied facts (§3.1): a measurement, date, or amount the
   // contractor states in their own request message enters the claim set
-  // as an `EvidenceKind: "user-supplied"` claim, capped at `unverified`
-  // (§4.3). It never supplies a price or a status the contractor did not
-  // state — the extractor below only ever yields measurements and dates.
+  // as an `EvidenceKind: "user-supplied"` claim — or, for a stated-total
+  // `amount` fact, as `"owner-stated"` — capped at `unverified` (§4.3).
+  // It never supplies a price or a status the contractor did not state.
+  // An `amount` fact with a subject carries canonical subject identity
+  // (subject name + unit, as for material rows) so the Truth Protocol
+  // gate can bind a draft amount to the claim by subject + cents + unit;
+  // other user facts keep the value-identity subject.
   for (const fact of input.userFacts ?? []) {
-    const subjectId = hash(`user-supplied|${fact.field}|${fact.value}`);
+    const subjectId =
+      fact.kind === "amount" && fact.subject
+        ? subjectIdForMaterial(fact.subject, fact.unit)
+        : hash(`user-supplied|${fact.field}|${fact.value}`);
     const evidence: EvidenceSource = {
-      kind: "user-supplied",
+      kind: fact.evidenceKind ?? "user-supplied",
       providerId: "tradeos.athena.kernel.request",
       providerVersion: "1.0.0",
       sourceId: fact.sourceId,
       fetchedAt: now.toISOString(),
       provenanceStatus: "unverified-legacy",
+      ...(fact.asOfDate !== undefined ? { asOfDate: fact.asOfDate } : {}),
       orgId: input.orgId,
     };
-    claims.push(toClaim(fact.kind, fact.field, fact.value, subjectId, fact.sourceId, [evidence], now));
+    claims.push(toClaim(fact.kind, fact.field, fact.value, subjectId, fact.sourceId, [evidence], now, fact.priceKind ?? priceKindForUnit(fact.unit)));
   }
 
   applyConflicts(claims);
@@ -885,21 +950,31 @@ const LONG_DATE_DAY_FIRST_PATTERN = new RegExp(
   "gi"
 );
 
+// Stated-total path (fix-list item 17, part 2; design §2, §5): a total
+// the contractor labels as the total. "Subtotal" does not match — the
+// `\b` before `total` keeps a mid-word occurrence from matching — and a
+// bare "$700" with no total word never matches.
+const STATED_TOTAL_PATTERN = /\b(?:total\s+labor|contractor\s+total|total)\s*[:=]?\s*\$([\d,]+(?:\.\d{1,2})?)/gi;
+
 function canonicalNumber(raw: string): string {
   return String(parseFloat(raw));
 }
 
 /**
- * Extracts measurements and dates the contractor stated in their own
- * message, as closed-pattern matches — no NLP, no inference. Supported
- * forms are a bare measurement ("12 ft", "9 inches"), a dimension pair
- * ("12x10 ft"), and a calendar date ("2026-12-15", "12/15/2026",
- * "December 15, 2026", "15 December 2026"). A number that is part of a
- * fraction ("3-5/8 inch") is not a measurement: the lookbehind keeps the
+ * Extracts measurements, dates, and stated totals the contractor stated
+ * in their own message, as closed-pattern matches — no NLP, no
+ * inference. Supported forms are a bare measurement ("12 ft",
+ * "9 inches"), a dimension pair ("12x10 ft"), a calendar date
+ * ("2026-12-15", "12/15/2026", "December 15, 2026", "15 December
+ * 2026"), and a labelled total ("Total labor: $700", "Total: $700.00",
+ * "Contractor total $700"). A number that is part of a fraction
+ * ("3-5/8 inch") is not a measurement: the lookbehind keeps the
  * denominator from becoming a spurious claim. An invalid calendar day
  * ("2026-02-30") and a dateless month ("Dec 15" with no year) never
- * match. Prices and bare numbers never match — a user-supplied claim
- * never supplies a price or a status.
+ * match. A bare "$700" never matches as a total: it could be a material
+ * budget, a deposit, or a not-to-exceed figure — only a total the
+ * contractor labels as the total is extracted, and extraction proposes;
+ * it never silently becomes the estimate total (design §2).
  *
  * Limitation (documented, not hidden): the subject of the measurement or
  * date is not parsed from free text, so a user-supplied measurement or
@@ -967,6 +1042,81 @@ export function extractUserSuppliedFacts(message: string, requestId: string): Us
     const month = monthNumberForName(match[2]);
     if (month === undefined) continue;
     addDate(canonicalIsoDate(Number(match[3]), month, Number(match[1])));
+  }
+  // Stated total (fix-list item 17, part 2): a labelled total only.
+  // The value is the canonical amount-claim form ("Stated total —
+  // $700.00") so the Truth Protocol gate can bind it by subject +
+  // cents; the evidence kind is `owner-stated`, and with no `asOfDate`
+  // the claim caps at `unverified` (the D1 no-date rule).
+  for (const match of message.matchAll(STATED_TOTAL_PATTERN)) {
+    const amount = Number(match[1].replace(/,/g, ""));
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const value = amountValue("Stated total", amount, undefined);
+    if (facts.length >= MAX_USER_FACTS) break;
+    if (seen.has(value)) continue;
+    seen.add(value);
+    facts.push({
+      kind: "amount",
+      field: "statedTotal",
+      value,
+      sourceId: `request:${requestId}`,
+      evidenceKind: "owner-stated",
+      subject: "Stated total",
+      priceKind: "labor",
+    });
+  }
+  return facts;
+}
+
+/**
+ * Stated-total path (fix-list item 17, part 2; design §5): the
+ * owner-stated amount facts for one stated-total estimate — one claim
+ * for the stated total, one per line amount, bound to its clause. The
+ * caller supplies the structured tool/service input, never re-parsed
+ * free text: every amount comes from the contractor or is refused.
+ * `asOfDate` is the statement date (D1 labor staleness, 12 months);
+ * `sourceId` names the record the statement is bound to (the estimate
+ * id once created, `estimate:<id>`).
+ */
+export interface OwnerStatedFactInput {
+  statedTotal: number;
+  lines: Array<{
+    clauseIndex: number;
+    description: string;
+    quantity: number;
+    unitOfMeasure: string;
+    unitCost: number;
+    lineCost: number;
+  }>;
+  sourceId: string;
+  statedAt: string;
+}
+
+export function buildOwnerStatedFacts(input: OwnerStatedFactInput): UserSuppliedFact[] {
+  const facts: UserSuppliedFact[] = [
+    {
+      kind: "amount",
+      field: "statedTotal",
+      value: amountValue("Stated total", input.statedTotal, undefined),
+      sourceId: input.sourceId,
+      evidenceKind: "owner-stated",
+      asOfDate: input.statedAt,
+      subject: "Stated total",
+      priceKind: "labor",
+    },
+  ];
+  for (const line of input.lines) {
+    facts.push({
+      kind: "amount",
+      field: "lineAmount",
+      value: amountValue(line.description, line.lineCost, line.unitOfMeasure),
+      sourceId: `${input.sourceId}:clause-${line.clauseIndex}`,
+      evidenceKind: "owner-stated",
+      asOfDate: input.statedAt,
+      subject: line.description,
+      unit: line.unitOfMeasure,
+      priceKind: "labor",
+    });
   }
   return facts;
 }

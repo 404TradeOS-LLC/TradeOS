@@ -104,6 +104,7 @@ Current enforced transitions:
 
 - `draft -> ready` is enforced by `EstimateEngineService.finalize`
 - `draft -> ready` additionally requires the DES-10-F2 Review readiness checklist: both review attestations (`exclusions_reviewed_at`, `price_sources_reviewed_at`) set. There is no line-count gate — decision 22-B (Billy's word 2026-11-23) allows finalizing a $0 estimate. A duplicated draft starts with null attestations and must be re-reviewed.
+- `draft -> ready` for a stated-total estimate (`pricingBasis: "stated-total"`) additionally requires the lines to sum to the stored stated total (variance $0, round2 cents). Creation already enforces this before any write; the finalize gate catches post-creation line drift. A refused finalization changes nothing.
 - draft-only mutations are blocked after an estimate leaves `draft`
 
 Compatibility persistence:
@@ -120,6 +121,7 @@ Pricing snapshot invariant:
 - a newly added CostItem or Assembly line captures the current Costbook cost at creation time
 - duplication/versioning preserves the persisted source and pricing snapshot values
 - the estimate detail read additionally attaches a display-only per-line `priceReadiness` signal (DES-10-F3) derived from the backing material's last price update; it changes no state, transition, or price
+- a stated-total estimate (`pricingBasis: "stated-total"`, fix-list item 17 part 2) is created by `EstimateEngineService.createStatedTotal` from a contractor-stated total: scope lines from the project's `simpleScope` or pasted scope text, priced from the contractor's per-line hours/amounts, variance $0 enforced before any write (a refused creation writes nothing). Its lines are owner-stated labor lines with null catalog refs. Draft only; no sending, invoicing, or payments from this path
 
 Implementation notes:
 
@@ -187,6 +189,8 @@ Current enforced transitions:
 - `sent|viewed -> sent` through resend
 
 `draft -> sent` and resend require a linked customer with an email address on the project; without one the request fails with 409 and the proposal keeps its current status, with no delivery event or project side effect.
+
+`draft -> sent` for a proposal whose estimate is `pricingBasis: "stated-total"` additionally runs the owner-stated send gate (fix-list item 17, part 2; design §5): the owner-stated claims are rebuilt from the estimate record and the estimate is rendered as the draft the customer would see, then verified against the `customer-estimate` Truth Protocol destination. The send is refused (409, nothing sent) unless the DES-10-F2 review checklist is complete AND the stated-total variance is $0; when it holds, the amounts pass, labelled "Contractor-stated — confirm before quoting". Catalog proposals skip the gate entirely.
 
 View, accept, and decline writes use organization-scoped conditional updates
 inside the existing request transaction. A competing transition can produce

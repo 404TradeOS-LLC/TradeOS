@@ -1,6 +1,7 @@
 import { prisma } from "../../db/client";
 import { priceFreshness, type PriceEvidenceTier, type PriceFreshnessState } from "../costbook/priceResolver";
 import type { EstimateLineItemDTO, LinePriceReadiness } from "./types";
+import { isOwnerStatedSourceKey } from "./statedTotal";
 
 /**
  * Price-readiness signals for the estimate Price stage (DES-10-F3).
@@ -37,6 +38,13 @@ const FRESHNESS_ORDER: readonly PriceFreshnessState[] = ["current", "warn", "ref
 export interface LinePriceEvidence {
   unitCost: number;
   /**
+   * Stated-total path (design §4): the line's price is a contractor-
+   * stated rate, not a supplier price. An owner-stated line reports
+   * `owner-stated` whatever its amount — even $0 — because the signal
+   * is about the price's provenance, not its freshness.
+   */
+  ownerStated?: boolean;
+  /**
    * True when the line's source has at least one priced component (a
    * material record, an active labor rate with a production rate, or
    * equipment with a production rate). A $0 line with a priced component
@@ -55,6 +63,10 @@ export function deriveLinePriceReadiness(
   evidence: LinePriceEvidence,
   now: Date = new Date(),
 ): LinePriceReadiness {
+  // Owner-stated first: the rate's provenance is the contractor, not a
+  // supplier — no supplier-price signal applies, and the line must never
+  // read as "missing" or "no supplier evidence" for being one.
+  if (evidence.ownerStated) return "owner-stated";
   const hasPrice = Number.isFinite(evidence.unitCost) && evidence.unitCost > 0;
   if (!hasPrice && !evidence.hasPricedComponent) return "missing";
   if (evidence.materialPriceDates.length === 0) return null;
@@ -80,10 +92,19 @@ interface SourcePriceEvidence {
  * Assembly evidence is the aggregate of the leaf cost items; a circular
  * assembly reference contributes nothing new (the ancestor frame already
  * collects that assembly's leaves).
+ *
+ * Owner-stated lines (stated-total path, design §4) report
+ * `owner-stated` instead of any supplier signal. A line is owner-stated
+ * when its sourceKey carries the stated-total prefix, or — for lines
+ * whose sourceKey was dropped by duplication — when the estimate's
+ * pricing basis is `stated-total` and the line is a custom labor line
+ * (no catalog refs). A catalog-backed line on a stated-total estimate
+ * is never owner-stated: it has a costItemId or assemblyId.
  */
 export async function attachLinePriceReadiness(
   lines: EstimateLineItemDTO[],
   orgId?: string,
+  options?: { pricingBasis?: string },
 ): Promise<EstimateLineItemDTO[]> {
   if (lines.length === 0) return lines;
   const now = new Date();
@@ -186,25 +207,33 @@ export async function attachLinePriceReadiness(
   };
 
   return lines.map((line) => {
+    const ownerStated =
+      isOwnerStatedSourceKey(line.sourceKey) ||
+      (options?.pricingBasis === "stated-total" &&
+        line.costItemId === null &&
+        line.assemblyId === null &&
+        line.costType === "labor");
     let evidence: LinePriceEvidence;
     if (line.costItemId) {
       const source = costItemEvidence.get(line.costItemId);
       evidence = source
         ? {
             unitCost: line.unitCost,
+            ownerStated,
             hasPricedComponent: source.hasPricedComponent,
             materialPriceDates: source.materialPriceDates,
           }
-        : { unitCost: line.unitCost, hasPricedComponent: false, materialPriceDates: [] };
+        : { unitCost: line.unitCost, ownerStated, hasPricedComponent: false, materialPriceDates: [] };
     } else if (line.assemblyId) {
       const source = collectAssembly(line.assemblyId, new Set());
       evidence = {
         unitCost: line.unitCost,
+        ownerStated,
         hasPricedComponent: source.hasPricedComponent,
         materialPriceDates: source.materialPriceDates,
       };
     } else {
-      evidence = { unitCost: line.unitCost, hasPricedComponent: false, materialPriceDates: [] };
+      evidence = { unitCost: line.unitCost, ownerStated, hasPricedComponent: false, materialPriceDates: [] };
     }
     return { ...line, priceReadiness: deriveLinePriceReadiness(evidence, now) };
   });
