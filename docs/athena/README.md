@@ -377,11 +377,13 @@ evaluation baseline: `app/tests/athena-eval.test.ts` executes the fixtures in
 `app/modules/athena-eval/` against the real deterministic seams — Knowledge
 Runtime retrieval (`searchKnowledgeRecords`), the #1236 reference search over
 the vendored Knowledge Engine snapshot, per-clause scope parsing
-(`scopeItems`), assembly matching (`KnowledgeRuntimeService.matchScope`), and
-the estimate formulas — and prints the aggregate plus a per-case breakdown.
-No network, no live model calls, no randomness. The suite also runs inside
-the full backend suite (`npm test`), so CI covers it the same way it runs
-locally.
+(`scopeItems`), assembly matching (`KnowledgeRuntimeService.matchScope`), the
+estimate formulas, and the stated-total path (`parseScopeItemsForStatedTotal`,
+the pure `buildStatedTotal` variance core, and the Truth Protocol
+owner-stated review gate) — and prints the aggregate plus a per-case
+breakdown. No network, no live model calls, no randomness. The suite also
+runs inside the full backend suite (`npm test`), so CI covers it the same
+way it runs locally.
 
 Metric definitions (`app/modules/athena-eval/scorer.ts`, `runner.ts`):
 
@@ -429,10 +431,10 @@ never from a model judge, and no live-model scoring is involved.
 - n = 0 carries no information: the interval spans [0, 1] while the point
   rate keeps the vacuous-1 convention, so a vacuous 1 never reads as
   certain. The same small-n honesty applies to the baseline itself: with
-  only 14 judged retrieval outcomes and 8 estimate cases, the intervals
+  only 14 judged retrieval outcomes and 16 estimate cases, the intervals
   are wide — precision/recall 1.0 (n=14) is 95% CI [0.7847, 1.0000] and
-  accuracy 1.0 (n=8) is 95% CI [0.6756, 1.0000], so the aggregate
-  1.0 carries a derived range of [0.7301, 1.0000]. Do not quote a
+  accuracy 1.0 (n=16) is 95% CI [0.8064, 1.0000], so the aggregate
+  1.0 carries a derived range of [0.7955, 1.0000]. Do not quote a
   point rate from this eval without its n and interval.
 
 Regression floors (set Dec 2, 2026 from the baseline measured on origin/main
@@ -440,6 +442,11 @@ Regression floors (set Dec 2, 2026 from the baseline measured on origin/main
 aggregate 0.9375. Measured Dec 2, 2026 after the AM-003 fix: retrieval
 micro-F1 1.0, estimate accuracy 1.0 (8/8), aggregate 1.0 — above the
 floors, which are unchanged; raising a floor is a separate decision.
+Measured Dec 4, 2026 after the stated-total path landed (fix-list item
+17, part 2): estimate accuracy 1.0 (16/16 — the 8 original cases plus
+ST-001–ST-008, Crowell scope + $700 with plug, variance, no-total,
+materials, and Truth Protocol destination fixtures), aggregate 1.0.
+The floors are unchanged.
 Any later run below a floor fails: the eval is a regression gate, not a
 vibe check. Raising or lowering a floor requires recording the new numbers
 here with the reason. The floors are duplicated in the test file and in

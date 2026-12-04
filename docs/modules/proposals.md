@@ -109,6 +109,8 @@ See [RBAC_MATRIX.md](../RBAC_MATRIX.md).
 
 See [WORKFLOW_LIFECYCLES.md](../WORKFLOW_LIFECYCLES.md). Proposal actions update the related Project with canonical project lifecycle values: draft creation/duplication/decline, send, and resend use `estimating`; acceptance uses `awarded`. Historical project values such as `proposal_draft`, `proposal_sent`, and `accepted` remain readable through project compatibility normalization but are no longer written by this service.
 
+Send gate for stated-total estimates (fix-list item 17, part 2; design §5): `ProposalsService.send()` runs the owner-stated Truth Protocol gate before any mutation, only for `pricingBasis: "stated-total"` estimates. The gate rebuilds the owner-stated claims from the estimate record, renders the draft as the customer would see it, and verifies it against the `customer-estimate` destination; it refuses (409) unless the DES-10-F2 review checklist is complete AND the stated-total variance is $0. A refusal sends nothing. Catalog proposals skip the gate. Regression coverage: `app/tests/proposals.service.test.ts` ("owner-stated send gate").
+
 Viewed, accepted, and declined transitions use organization-scoped conditional
 writes within the existing request-scoped transaction. If a competing request
 changes the proposal first, the stale mutation fails closed and does not record

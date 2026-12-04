@@ -36,6 +36,16 @@ authentication, membership, and database-session model as the rest of the app.
    validation decide what can execute.
 4. Tool to domain service:
    tools call application services, never Prisma directly.
+5. Contractor-stated amounts to a customer:
+   owner-stated totals and line amounts are untrusted contractor input,
+   admitted as `unverified` claims with `owner-stated` evidence — never
+   verified prices. They are refused at the `customer-estimate`
+   destination unless the owner-stated gate holds (DES-10-F2 review
+   checklist complete AND stated-total variance $0), enforced at the
+   proposal-send boundary (`ProposalsService.send()`). In contractor
+   chat they downgrade with the "Contractor-stated — confirm before
+   quoting" qualifier. See `docs/athena/07-context-engine/README.md`
+   (stated-total path) and `docs/athena/roadmap/stated-total-estimate-design.md` §5.
 
 ## Required security layers
 

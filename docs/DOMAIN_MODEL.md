@@ -169,6 +169,7 @@ A priced commercial draft stored in `Estimate`.
 - lifecycle values are `draft`, `ready`, `sent`, `viewed`, `approved`, `declined`, `expired`, and `superseded`; historical `rejected` normalizes to `declined`, while canonical `sent` remains distinct from `ready`
 - Estimate Engine currently enforces draft-only mutations and `draft -> ready` finalization; customer-facing later transitions are separate workflow scope
 - carries two nullable Review readiness attestations, `exclusionsReviewedAt` and `priceSourcesReviewedAt` (DES-10-F2): timestamps recording when the estimator confirmed the exclusions and the line price sources were reviewed. Both must be set before `draft -> ready` is allowed; there is no line-count gate — decision 22-B (Billy's word 2026-11-23) allows finalizing a $0 estimate. A duplicated draft starts with null attestations and must be re-reviewed
+- carries `pricingBasis` (`catalog` default | `stated-total` | `mixed`) and nullable `statedTotal` (stated-total path, fix-list item 17 part 2): how the estimate was priced and the contractor-stated total anchor. A stated-total estimate's lines are owner-stated labor lines with null catalog refs and `sourceKey` `athena:stated-total:v1:<estimateId>:<clauseIndex>`; `finalize` refuses when the lines no longer sum to the stored stated total
 
 ## EstimateScopeClarification
 
