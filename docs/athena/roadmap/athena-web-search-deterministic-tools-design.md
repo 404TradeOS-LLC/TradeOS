@@ -245,7 +245,7 @@ same validators, no second claim path.**
 | `sourceVersion` | Fetch date (`fetchedAt`) |
 | `sourceHash` | `sha256` of the extracted text |
 | `orgId` | `null` — web content is shared, never tenant data |
-| `asOfDate` | The page's published date when the page or search result states one; otherwise the fetch date. A page with no date at all is dateless (see below). |
+| `asOfDate` | The page's published date when the page or search result states one; otherwise absent. A page with no date at all is dateless (see below) — the fetch date is recorded separately as `fetchedAt` (`sourceVersion`), never as `asOfDate`, so the dateless cap and WEB-014 can distinguish a dateless page from dated evidence. |
 | `expiresAt` | Derived from D1 (§6): `asOfDate` + 90 days (material) or 12 months (labor) |
 | `provenanceStatus` | `"unverified-legacy"` — web content is never `documented` provenance. It cannot be promoted by a review; review changes the destination decision (§6/§7), not the provenance. |
 
@@ -271,12 +271,17 @@ set before `generateDraft`. The Truth Protocol verify runs at response
 time over the merged set, as it already does. No existing claim is
 rebuilt or re-stated by the second build.
 
-**`deriveClaimState` change (one rule, top of the function).** A claim
+**`deriveClaimState` change (one rule, after the staleness derivation).** A claim
 with any `web-reference` evidence caps at `unverified`, with the D2
 reason — placed beside the existing `knowledge-reference` cap, which
-it mirrors:
+it mirrors. The cap applies **after** the D1 staleness derivation, never
+before it: a dated web claim past its D1 threshold derives `stale`
+first (WEB-005), and only a non-stale web claim falls through to the
+`unverified` cap. Evaluating the cap first would make the `stale`
+state unreachable for web claims.
 
 ```ts
+// after the staleness derivation; a stale web claim already returned above
 if (evidence.some((source) => source.kind === "web-reference")) {
   return { state: "unverified", reason: UNVERIFIED_REFERENCE_LABEL };
 }
@@ -433,8 +438,15 @@ the original fetch, not the cache hit.
 $1 cap does that), it does not authorize spending (the vendor key and
 the budget number are founder decisions, §12), and it does not retry a
 failed search against the budget — a failed call still counts as one
-attempt for rate-limit purposes but is recorded as `unavailable`, not
-as a spent query, in the ledger's outcome field.
+attempt for rate-limit purposes. A search that times out or disconnects
+after the request was sent is recorded as **spent** at the measured
+per-query cost: Brave bills successful API calls and does not say
+whether a request the client abandons counts as failed, so the ledger
+assumes the attempt was billed until the vendor confirms it was not.
+Only a failure where no request reached the vendor (pre-flight
+validation, budget-exhausted rejection) is recorded as unspent. The
+tool outcome stays `unavailable` (§9); only the ledger's spend
+treatment changes.
 
 ## 9. "Cannot find the answer" as a first-class outcome
 
@@ -445,13 +457,20 @@ silent fallback to the catalog.**
 | Outcome | When | What the contractor sees |
 | --- | --- | --- |
 | `results` | The search returned results and at least one fetch admitted a claim | The answer, with the web claim tags and citations (§5/§6). |
-| `no-results` | The search ran and returned zero results, or every result failed to admit a claim | "I searched the web for [gap] and found nothing I can cite. The catalog has no match either. [What would unblock it: the contractor supplies the price / the part number / a source.]" The gap is named; the search terms are shown; nothing is invented to fill it. |
+| `no-results` | The search ran and returned zero results, or every fetch completed and none admitted a claim (precedence: any failed fetch makes the outcome `unavailable`, below) | "I searched the web for [gap] and found nothing I can cite. The catalog has no match either. [What would unblock it: the contractor supplies the price / the part number / a source.]" The gap is named; the search terms are shown; nothing is invented to fill it. |
 | `unavailable` | The search API errored, timed out, or a fetch failed | "Web search is unavailable right now ([reason: timeout / source error]). The catalog has no match. Try again, or supply the price directly." The request can be retried; the failure is recorded in the ledger. |
 | `budget-exhausted` | The daily web budget is spent (§8) | "Today's web-search budget is used up. The catalog has no match. Supply the price directly, or try again tomorrow." No search call is made. |
 | `blocked` | The fetch violated a safety rule (§4) — private IP, localhost, non-HTTP(S) scheme, over-redirect, over-size body, or non-HTML content | "That source can't be fetched safely." No fetch is attempted. |
 
 **Rules.**
 
+- **Outcome precedence: `unavailable` beats `no-results`.** If any
+  fetch in the request failed (timeout or error), the outcome is
+  `unavailable` even when zero claims were admitted — the contractor
+  is offered a retry, not told nothing was found. `no-results` applies
+  only when the search returned zero results, or every fetch completed
+  and none admitted a claim. This is WEB-004: every fetch timing out
+  is `unavailable`, never `no-results`.
 - An empty claim set is the signal, not an error: a claim with no
   evidence admitted does not exist, and the draft says what is missing
   (the existing Gate 2 wording discipline). The `no-results` outcome
@@ -538,7 +557,7 @@ WebEvidence = {             // EvidenceSource with kind "web-reference" (§5)
   sourceVersion: string;    // fetchedAt
   sourceHash: string;       // contentSha256
   orgId: null;
-  asOfDate?: string;        // published date, else fetchedAt date
+  asOfDate?: string;        // published date when stated; absent for a dateless page (fetch date is sourceVersion/fetchedAt, never asOfDate)
   expiresAt?: string;       // asOfDate + D1 threshold
   provenanceStatus: "unverified-legacy";
 }
