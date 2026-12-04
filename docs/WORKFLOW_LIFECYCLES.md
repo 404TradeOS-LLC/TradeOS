@@ -415,6 +415,8 @@ For the six required A12 canonical mutation events — `EstimateStarted`, `Estim
 
 S022 rendering is presentation-only: proposal, contract, and invoice lifecycle values remain server-derived and are not persisted or reinterpreted by renderers. The current slice emits deterministic UTC dates, safe finite-number fallbacks, canonical HTML status labels, and explicit empty line-item states while preserving authorization and tenant boundaries.
 
+F9 (DES-10, 2026-12-04, branch `feat/f9-pdf-fidelity`) extends the same presentation-only boundary to the Copperline document system: embedded Space Grotesk + Inter, the shared Line Item Table and 5-row Financial Summary, and the per-document section sets (invoice title row/metadata grid/Payment focus/Scope/Payment schedule; contract title row/metadata grid/Datum Navigation/Scope + Financial/Terms + Customer-action/two signature blocks; proposal Financial Summary/Line Item Table/captioned image/Photo Block/Selections and allowances/Warranty and next steps). No lifecycle state, price, payment, or tenant-access behavior changes; no new endpoints or parameters. Missing summary values render "—", never an invented $0.00. Proposal photo sections are data-gated on caller-supplied bytes (no service loader yet — `ProjectFile.storagePath` is client-supplied and unvalidated). The invoice renders no payment-terms copy because the invoice record carries no terms field. The "Powered by TradeOS" footer is unchanged (F9-G10, following #870's `showPoweredByTradeOS` behavior).
+
 
 ## Estimate line-item ordering concurrency
 

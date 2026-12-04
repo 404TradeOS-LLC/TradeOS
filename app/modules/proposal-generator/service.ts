@@ -7,6 +7,19 @@ import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
 import { isValidSignatureDataUrl } from "../proposals/signatureValidation";
 import type { DocumentFrameBrand } from "../documents/frame";
 import { formatDocumentCurrency, formatDocumentDate, formatDocumentNumber } from "../documents/format";
+import {
+  COPPERLINE_MARGIN,
+  bounds,
+  drawFinancialSummary,
+  drawInfoCard,
+  drawLineItemTable,
+  drawSectionHeading,
+  ensureSpace,
+  registerCopperlineFonts,
+  repeatHeaderOnNewPages,
+  stampPageNumbers,
+  type CopperlineFonts,
+} from "../documents/pdf-copperline";
 import { GenerateProjectProposalInput, GenerateProposalInput, ProposalAcceptance, ProposalDocument } from "./types";
 
 const DEFAULT_TERMS =
@@ -27,7 +40,13 @@ export class ProposalGeneratorService {
       where: { id: input.estimateId, orgId: input.orgId },
       include: {
         lineItems: { orderBy: { sortOrder: "asc" } },
-        project: { include: { customer: true, organization: true } },
+        project: {
+          include: {
+            customer: true,
+            organization: true,
+            warrantyRecords: { orderBy: { createdAt: "asc" } },
+          },
+        },
       },
     });
     if (!estimate) throw new ApiError(404, `Estimate ${input.estimateId} not found`);
@@ -65,8 +84,12 @@ export class ProposalGeneratorService {
           include: {
             organization: true,
             customer: true,
+            warrantyRecords: { orderBy: { createdAt: "asc" } },
           },
         },
+        selections: { orderBy: { sortOrder: "asc" } },
+        allowances: { orderBy: { sortOrder: "asc" } },
+        estimate: { include: { lineItems: { orderBy: { sortOrder: "asc" } } } },
       },
     });
     if (!proposal) throw new ApiError(404, `Proposal ${input.proposalId} not found`);
@@ -82,15 +105,25 @@ export class ProposalGeneratorService {
   }
 }
 
+interface WarrantyRecordForPdf {
+  title: string;
+  coverageText: string;
+  startsAt: Date | null;
+  endsAt: Date | null;
+}
+
 interface EstimateWithRelations {
   version: number;
   totalPrice: unknown;
+  subtotalCost?: unknown;
+  taxAmount?: unknown;
   createdAt: Date;
   project: {
     name: string;
     siteAddress: string | null;
     customer: { name: string; email: string | null } | null;
     organization: { name: string; phone: string | null; email: string | null; address: string | null } | null;
+    warrantyRecords?: WarrantyRecordForPdf[];
   };
   lineItems: { description: string; quantity: unknown; unitOfMeasure: string; lineCost: unknown }[];
 }
@@ -98,6 +131,7 @@ interface EstimateWithRelations {
 interface ProposalWithRelations {
   companyName: string | null;
   scopeOfWork: string | null;
+  showLineItemDetail?: boolean;
   assumptions: string | null;
   exclusions: string | null;
   timeline: string | null;
@@ -111,32 +145,43 @@ interface ProposalWithRelations {
   signerEmail: string | null;
   signatureDataUrl: string | null;
   signedAt: Date | null;
+  selections?: { label: string; detail: string | null; status: string; dueDate: Date | null }[];
+  allowances?: { description: string; amount: unknown }[];
+  estimate?: {
+    subtotalCost: unknown;
+    taxAmount: unknown;
+    totalPrice: unknown;
+    lineItems: { description: string; quantity: unknown; unitOfMeasure: string; lineCost: unknown }[];
+  } | null;
   project: {
     name: string;
     siteAddress: string | null;
     customer: { name: string; email: string | null } | null;
     organization: { name: string; phone: string | null; email: string | null; address: string | null } | null;
+    warrantyRecords?: WarrantyRecordForPdf[];
   };
 }
 
 export function renderEstimateProposalPdf(
   estimate: EstimateWithRelations,
-  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string; assumptions?: string; exclusions?: string; timeline?: string; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; logoImage?: Buffer | null; acceptance?: ProposalAcceptance }
+  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string; assumptions?: string; exclusions?: string; timeline?: string; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; logoImage?: Buffer | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null }
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ margin: 46, size: "LETTER" });
+    // F9-G8: 0.67 in safe margin. bufferPages: true so page numbers
+    // (PAGE 01 / 03) can be stamped once the total is known (F9-G9).
+    const doc = new PDFDocument({ margin: COPPERLINE_MARGIN, size: "LETTER", bufferPages: true });
     const chunks: Buffer[] = [];
     doc.on("data", (chunk) => chunks.push(chunk));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
 
-    const projectSummary = opts.showLineItemDetail
-      ? estimate.lineItems.map((li) => `${li.description} — ${formatDocumentNumber(li.quantity)} ${li.unitOfMeasure}`).join("\n")
-      : estimate.lineItems.map((li) => `• ${li.description}`).join("\n");
+    const fonts = registerCopperlineFonts(doc);
+    // F9-G7: the brand header repeats on every page added after the first.
+    repeatHeaderOnNewPages(doc, () => drawHeader(doc, fonts, opts.brand, "Client Proposal", opts.logoImage));
 
-    drawHeader(doc, opts.brand, "Client Proposal", opts.logoImage);
-    writeContactRail(doc, opts.brand);
-    drawProjectMetaGrid(doc, {
+    drawHeader(doc, fonts, opts.brand, "Client Proposal", opts.logoImage);
+    writeContactRail(doc, fonts, opts.brand);
+    drawProjectMetaGrid(doc, fonts, {
       customerName: estimate.project.customer?.name ?? "Customer",
       customerEmail: estimate.project.customer?.email ?? null,
       projectName: estimate.project.name,
@@ -144,22 +189,37 @@ export function renderEstimateProposalPdf(
       dateLabel: `Issued ${formatDocumentDate(estimate.createdAt)}`,
       statusLabel: `Estimate v${estimate.version}`,
     });
+    writeCaptionedProjectImage(doc, fonts, estimate.project, opts.projectImages);
     const priceRange = opts.finalPrice == null && (opts.priceLow != null || opts.priceHigh != null) ? formatPriceRange(opts.priceLow, opts.priceHigh) : null;
     const primaryPrice = opts.finalPrice != null ? formatCurrency(opts.finalPrice) : priceRange ?? "Pricing in progress";
-    drawMoneyPanel(doc, {
+    drawMoneyPanel(doc, fonts, {
       title: "Investment",
       primary: primaryPrice,
       secondary: opts.finalPrice != null ? "Proposal price" : priceRange ? "Proposal price range" : "Lump-sum project price",
     });
-    writeTextSection(doc, "Scope of Work", opts.scopeOfWork ?? projectSummary);
-    writeTextSection(doc, "Assumptions", opts.assumptions ?? "This proposal assumes currently documented site conditions and available access.");
-    writeTextSection(doc, "Exclusions", opts.exclusions ?? "Exclusions will be finalized before issue.");
-    writeTextSection(doc, "Estimated Timeline", opts.timeline ?? "Scheduling to be confirmed after scope approval.");
-    writePaymentScheduleSection(doc, opts.paymentScheduleJson);
-    writeTextSection(doc, "Pricing Notes", "This estimate is presented as a client-facing proposal and may be refined if field conditions or selections change.");
-    writeTextSection(doc, "Terms & Conditions", opts.termsAndConditions);
-    writeAcceptanceBlock(doc, opts.acceptance);
-    drawTrustFooter(doc, opts.brand);
+    drawFinancialSummary(doc, fonts, [
+      { label: "SUBTOTAL", amount: summaryAmount(estimate.subtotalCost) },
+      // No estimate-level allowance or discount data exists: "—" rather
+      // than an invented $0.00 (F9-G4).
+      { label: "ALLOWANCE", amount: "—" },
+      { label: "DISCOUNT", amount: "—" },
+      { label: "TAX", amount: summaryAmount(estimate.taxAmount) },
+      { label: "TOTAL", amount: opts.finalPrice != null ? formatCurrency(opts.finalPrice) : summaryAmount(estimate.totalPrice) },
+    ]);
+    writeScopeSection(doc, fonts, opts.scopeOfWork, estimate.lineItems, opts.showLineItemDetail);
+    writePhotoBlock(doc, fonts, opts.projectImages);
+    // Selections and allowances live on proposals, not estimates: the
+    // estimate path has no data for the section (F9-G3, project path only).
+    writeTextSection(doc, fonts, "Assumptions", opts.assumptions ?? "This proposal assumes currently documented site conditions and available access.");
+    writeTextSection(doc, fonts, "Exclusions", opts.exclusions ?? "Exclusions will be finalized before issue.");
+    writeTextSection(doc, fonts, "Estimated Timeline", opts.timeline ?? "Scheduling to be confirmed after scope approval.");
+    writePaymentScheduleSection(doc, fonts, opts.paymentScheduleJson);
+    writeWarrantySection(doc, fonts, estimate.project.warrantyRecords);
+    writeTextSection(doc, fonts, "Pricing Notes", "This estimate is presented as a client-facing proposal and may be refined if field conditions or selections change.");
+    writeTextSection(doc, fonts, "Terms & Conditions", opts.termsAndConditions);
+    writeAcceptanceBlock(doc, fonts, opts.acceptance);
+    drawTrustFooter(doc, fonts, opts.brand);
+    stampPageNumbers(doc, fonts);
     doc.end();
   });
 }
@@ -172,17 +232,28 @@ function formatPriceRange(low: number | null | undefined, high: number | null | 
   return `${formatCurrency(Math.min(lowValue, highValue))}–${formatCurrency(Math.max(lowValue, highValue))}`;
 }
 
-export function renderProjectProposalPdf(proposal: ProposalWithRelations, brand: DocumentFrameBrand, logoImage?: Buffer | null): Promise<Buffer> {
+export function renderProjectProposalPdf(
+  proposal: ProposalWithRelations,
+  brand: DocumentFrameBrand,
+  logoImage?: Buffer | null,
+  opts?: { projectImages?: Buffer[] | null },
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ margin: 46, size: "LETTER" });
+    // F9-G8: 0.67 in safe margin. bufferPages: true so page numbers
+    // (PAGE 01 / 03) can be stamped once the total is known (F9-G9).
+    const doc = new PDFDocument({ margin: COPPERLINE_MARGIN, size: "LETTER", bufferPages: true });
     const chunks: Buffer[] = [];
     doc.on("data", (chunk) => chunks.push(chunk));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
 
-    drawHeader(doc, brand, "Client Proposal Draft", logoImage);
-    writeContactRail(doc, brand);
-    drawProjectMetaGrid(doc, {
+    const fonts = registerCopperlineFonts(doc);
+    // F9-G7: the brand header repeats on every page added after the first.
+    repeatHeaderOnNewPages(doc, () => drawHeader(doc, fonts, brand, "Client Proposal Draft", logoImage));
+
+    drawHeader(doc, fonts, brand, "Client Proposal Draft", logoImage);
+    writeContactRail(doc, fonts, brand);
+    drawProjectMetaGrid(doc, fonts, {
       customerName: proposal.project.customer?.name ?? "Customer",
       customerEmail: proposal.project.customer?.email ?? null,
       projectName: proposal.project.name,
@@ -190,30 +261,58 @@ export function renderProjectProposalPdf(proposal: ProposalWithRelations, brand:
       dateLabel: `Drafted ${formatDocumentDate(proposal.createdAt)}`,
       statusLabel: "Working proposal",
     });
-    drawMoneyPanel(doc, {
+    writeCaptionedProjectImage(doc, fonts, proposal.project, opts?.projectImages);
+    drawMoneyPanel(doc, fonts, {
       title: "Investment Snapshot",
       primary: choosePrimaryPrice(proposal),
       secondary: chooseSecondaryPrice(proposal),
     });
-
-    writeTextSection(doc, "Project Summary", proposal.scopeOfWork ?? "Scope of work to be finalized after field verification.");
-    writeTextSection(doc, "Assumptions", proposal.assumptions ?? "This draft assumes currently documented site conditions and available access.");
-    writeTextSection(doc, "Exclusions", proposal.exclusions ?? "Exclusions will be finalized before issue.");
-    writeTextSection(doc, "Estimated Timeline", proposal.timeline ?? "Scheduling to be confirmed after scope approval.");
-    writePaymentScheduleSection(doc, proposal.paymentScheduleJson);
-    writeTextSection(doc, "Terms & Conditions", proposal.termsAndConditions ?? DEFAULT_TERMS);
-    writeAcceptanceBlock(doc, {
+    const allowanceTotal = (proposal.allowances ?? []).reduce((sum, item) => sum + (toNullableNumber(item.amount) ?? 0), 0);
+    const hasAllowances = (proposal.allowances ?? []).length > 0;
+    drawFinancialSummary(doc, fonts, [
+      { label: "SUBTOTAL", amount: summaryAmount(proposal.estimate?.subtotalCost) },
+      { label: "ALLOWANCE", amount: hasAllowances ? formatDocumentCurrency(allowanceTotal) : "—" },
+      { label: "DISCOUNT", amount: "—" },
+      { label: "TAX", amount: summaryAmount(proposal.estimate?.taxAmount) },
+      {
+        label: "TOTAL",
+        amount:
+          toNullableNumber(proposal.finalPrice) !== null
+            ? formatCurrency(toNullableNumber(proposal.finalPrice))
+            : toNullableNumber(proposal.estimate?.totalPrice) !== null
+              ? formatCurrency(toNullableNumber(proposal.estimate?.totalPrice))
+              : "Pricing in progress",
+      },
+    ]);
+    writeScopeSection(doc, fonts, proposal.scopeOfWork, proposal.estimate?.lineItems ?? null, proposal.showLineItemDetail ?? false);
+    writePhotoBlock(doc, fonts, opts?.projectImages);
+    writeSelectionsAndAllowances(doc, fonts, proposal.selections ?? [], proposal.allowances ?? []);
+    writeTextSection(doc, fonts, "Assumptions", proposal.assumptions ?? "This draft assumes currently documented site conditions and available access.");
+    writeTextSection(doc, fonts, "Exclusions", proposal.exclusions ?? "Exclusions will be finalized before issue.");
+    writeTextSection(doc, fonts, "Estimated Timeline", proposal.timeline ?? "Scheduling to be confirmed after scope approval.");
+    writePaymentScheduleSection(doc, fonts, proposal.paymentScheduleJson);
+    writeWarrantySection(doc, fonts, proposal.project.warrantyRecords);
+    writeTextSection(doc, fonts, "Terms & Conditions", proposal.termsAndConditions ?? DEFAULT_TERMS);
+    writeAcceptanceBlock(doc, fonts, {
       signerName: proposal.signerName ?? null,
       signerEmail: proposal.signerEmail ?? null,
       signatureDataUrl: proposal.signatureDataUrl ?? null,
       signedAt: proposal.signedAt ?? null,
     });
-    drawTrustFooter(doc, brand);
+    drawTrustFooter(doc, fonts, brand);
+    stampPageNumbers(doc, fonts);
     doc.end();
   });
 }
 
-function drawHeader(doc: any, brand: DocumentFrameBrand, title: string, logoImage?: Buffer | null) {
+/** A summary row amount: a real number formats; a missing value is "—",
+ *  never an invented $0.00. */
+function summaryAmount(value: unknown): string {
+  const number = toNullableNumber(value);
+  return number === null ? "—" : formatDocumentCurrency(number);
+}
+
+function drawHeader(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand, title: string, logoImage?: Buffer | null) {
   const { left, right } = bounds(doc);
   const headerTop = 34;
   const nameY = 54;
@@ -222,8 +321,8 @@ function drawHeader(doc: any, brand: DocumentFrameBrand, title: string, logoImag
   const titleOptions = { characterSpacing: 1.4, width: 250 };
   const taglineOptions = { width: 160, align: "right" as const };
   const label = title.toUpperCase();
-  const titleY = nameY + doc.font("Helvetica-Bold").fontSize(22).heightOfString(brand.companyName, nameOptions) + 4;
-  const titleBottom = titleY + doc.font("Helvetica").fontSize(11).heightOfString(label, titleOptions);
+  const titleY = nameY + doc.font(fonts.displayBold).fontSize(22).heightOfString(brand.companyName, nameOptions) + 4;
+  const titleBottom = titleY + doc.font(fonts.body).fontSize(11).heightOfString(label, titleOptions);
   const taglineBottom = brand.tagline
     ? taglineY + doc.fontSize(10).heightOfString(brand.tagline, taglineOptions)
     : taglineY;
@@ -232,28 +331,29 @@ function drawHeader(doc: any, brand: DocumentFrameBrand, title: string, logoImag
   doc.save();
   doc.roundedRect(left, headerTop, right - left, headerBottom - headerTop, 20).fill(brand.colors.primary);
   doc.restore();
-  doc.fillColor("white").fontSize(22).font("Helvetica-Bold").text(brand.companyName, left + 18, nameY, nameOptions);
-  doc.fontSize(11).font("Helvetica").fillColor(brand.colors.secondary).text(label, left + 18, titleY, titleOptions);
+  doc.fillColor("white").fontSize(22).font(fonts.displayBold).text(brand.companyName, left + 18, nameY, nameOptions);
+  doc.fontSize(11).font(fonts.body).fillColor(brand.colors.secondary).text(label, left + 18, titleY, titleOptions);
   const hasLogo = drawValidatedPdfLogo(doc, logoImage, { x: right - 83, y: 49, width: 52, height: 52 });
   if (!hasLogo && brand.tagline) doc.fillColor("white").fontSize(10).text(brand.tagline, right - 180, taglineY, taglineOptions);
-  doc.fillColor(BRAND.ink).font("Helvetica");
+  doc.fillColor(BRAND.ink).font(fonts.body);
   doc.x = left;
   doc.y = headerBottom + 24;
 }
 
-function writeContactRail(doc: any, brand: DocumentFrameBrand) {
+function writeContactRail(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand) {
   const address = [brand.addressLine1, brand.addressLine2, [brand.city, brand.state].filter(Boolean).join(", "), brand.postalCode]
     .filter(Boolean)
     .join(", ");
   const lines = [brand.phone, brand.email, brand.websiteUrl, address].filter(Boolean) as string[];
   if (lines.length === 0) return;
-  doc.fontSize(9).fillColor(BRAND.muted).text(lines.join("   •   "), { align: "left" });
+  doc.font(fonts.body).fontSize(9).fillColor(BRAND.muted).text(lines.join("   •   "), { align: "left" });
   doc.fillColor(BRAND.ink);
   doc.moveDown(1);
 }
 
 function drawProjectMetaGrid(
   doc: any,
+  fonts: CopperlineFonts,
   data: {
     customerName: string;
     customerEmail: string | null;
@@ -268,7 +368,7 @@ function drawProjectMetaGrid(
   const boxWidth = (right - left - gap) / 2;
   const customerLines = [data.customerName, data.customerEmail].filter(Boolean).map((line) => normalizeLineBreaks(line!));
   const projectLines = [data.projectName, data.projectAddress ?? "No address saved"].map(normalizeLineBreaks);
-  doc.font("Helvetica").fontSize(11);
+  doc.font(fonts.body).fontSize(11);
   const cardHeight = (lines: string[]) => Math.max(84, 32 + lines.reduce(
     (height, line) => height + doc.heightOfString(line, { width: boxWidth - 28 }) + 6, 0
   ) + 8);
@@ -276,57 +376,184 @@ function drawProjectMetaGrid(
   ensureSpace(doc, boxHeight + 40);
   const top = doc.y;
 
-  drawInfoCard(doc, left, top, boxWidth, boxHeight, "Customer", customerLines);
-  drawInfoCard(doc, left + boxWidth + gap, top, boxWidth, boxHeight, "Project", projectLines);
+  drawInfoCard(doc, fonts, left, top, boxWidth, boxHeight, "Customer", customerLines);
+  drawInfoCard(doc, fonts, left + boxWidth + gap, top, boxWidth, boxHeight, "Project", projectLines);
   doc.y = top + boxHeight + 12;
-  doc.fontSize(9).fillColor(BRAND.muted).text(`${data.dateLabel}   •   ${data.statusLabel}`);
+  doc.font(fonts.body).fontSize(9).fillColor(BRAND.muted).text(`${data.dateLabel}   •   ${data.statusLabel}`, left, doc.y);
   doc.fillColor(BRAND.ink);
   doc.moveDown(1.2);
 }
 
-function drawInfoCard(doc: any, x: number, y: number, width: number, height: number, title: string, lines: string[]) {
-  doc.save();
-  doc.roundedRect(x, y, width, height, 14).fill(BRAND.panel);
-  doc.roundedRect(x, y, width, height, 14).stroke(BRAND.line);
-  doc.restore();
-  doc.font("Helvetica-Bold").fontSize(9).fillColor(BRAND.accent).text(title.toUpperCase(), x + 14, y + 12, {
-    characterSpacing: 1.3,
-  });
-  doc.font("Helvetica").fontSize(11).fillColor(BRAND.ink);
-  let cursorY = y + 32;
-  for (const line of lines) {
-    doc.text(line, x + 14, cursorY, { width: width - 28 });
-    cursorY = doc.y + 6;
-  }
-}
-
-function drawMoneyPanel(doc: any, input: { title: string; primary: string; secondary: string }) {
+function drawMoneyPanel(doc: any, fonts: CopperlineFonts, input: { title: string; primary: string; secondary: string }) {
   const { left, right } = bounds(doc);
   const y = doc.y;
   doc.save();
   doc.roundedRect(left, y, right - left, 74, 16).fill(BRAND.soft);
   doc.roundedRect(left, y, right - left, 74, 16).stroke("#fdba74");
   doc.restore();
-  doc.font("Helvetica-Bold").fontSize(10).fillColor(BRAND.accent).text(input.title.toUpperCase(), left + 16, y + 12, {
+  doc.font(fonts.displayBold).fontSize(10).fillColor(BRAND.accent).text(input.title.toUpperCase(), left + 16, y + 12, {
     characterSpacing: 1.4,
   });
-  doc.fontSize(24).fillColor(BRAND.ink).text(input.primary, left + 16, y + 30);
-  doc.font("Helvetica").fontSize(10).fillColor(BRAND.muted).text(input.secondary, left + 16, y + 58);
+  doc.font(fonts.bodyBold).fontSize(24).fillColor(BRAND.ink).text(input.primary, left + 16, y + 30);
+  doc.font(fonts.body).fontSize(10).fillColor(BRAND.muted).text(input.secondary, left + 16, y + 58);
   doc.fillColor(BRAND.ink);
   doc.y = y + 92;
 }
 
-function writeTextSection(doc: any, title: string, content: string) {
+/**
+ * Scope and included work (proposal body `425:45177`): the scope narrative
+ * when the caller supplied one, then the Line Item Table (F9-G2) from the
+ * estimate lines. The old bullet/plain-line folding of lines into scope
+ * text is gone.
+ */
+function writeScopeSection(
+  doc: any,
+  fonts: CopperlineFonts,
+  scopeOfWork: string | null | undefined,
+  lineItems: { description: string; quantity: unknown; unitOfMeasure: string; lineCost: unknown }[] | null | undefined,
+  showLineItemDetail: boolean,
+) {
+  const narrative = normalizeLineBreaks(scopeOfWork ?? "").trim();
+  const lines = lineItems ?? [];
+  if (!narrative && lines.length === 0) {
+    writeTextSection(doc, fonts, "Scope of Work", "Scope of work to be finalized after field verification.");
+    return;
+  }
+  drawSectionHeading(doc, fonts, "Scope of Work", 40);
+  if (narrative) {
+    doc.font(fonts.body).fontSize(10.5).fillColor(BRAND.ink).text(narrative, bounds(doc).left, doc.y, { lineGap: 3, align: "left" });
+    doc.moveDown(1);
+  }
+  if (lines.length > 0) {
+    drawLineItemTable(
+      doc,
+      fonts,
+      lines.map((li) => ({
+        description: li.description,
+        source: showLineItemDetail
+          ? `${formatDocumentNumber(li.quantity)} ${li.unitOfMeasure} — ${formatDocumentCurrency(li.lineCost)}`
+          : `${formatDocumentNumber(li.quantity)} ${li.unitOfMeasure}`,
+        amount: formatDocumentCurrency(li.lineCost),
+      })),
+    );
+  }
+}
+
+/**
+ * Captioned project image (proposal body `425:45164`): the first supplied
+ * project image with the project name as its caption. Data-gated: the
+ * renderers take image bytes as an input (`projectImages`); no service
+ * loader exists yet, because project file storage paths are
+ * client-supplied and unvalidated — fetching one with the service key
+ * could reach another tenant's object. Until a validated path contract
+ * exists, the section is omitted when no bytes are supplied.
+ */
+function writeCaptionedProjectImage(
+  doc: any,
+  fonts: CopperlineFonts,
+  project: { name: string; siteAddress: string | null },
+  projectImages?: Buffer[] | null,
+) {
+  const first = validProjectImage(projectImages?.[0]);
+  if (!first) return;
+  const { left, right } = bounds(doc);
+  ensureSpace(doc, 240);
+  const y = doc.y;
+  const drawn = drawValidatedPdfLogo(doc, first, { x: left, y, width: right - left, height: 200 });
+  if (!drawn) return;
+  doc.font(fonts.body).fontSize(9).fillColor(BRAND.muted).text(
+    [project.name, project.siteAddress].filter(Boolean).join(" — "),
+    left,
+    y + 208,
+    { width: right - left },
+  );
+  doc.fillColor(BRAND.ink);
+  doc.y = y + 232;
+}
+
+/** Photo Block (proposal body `425:47615`): up to three further project
+ *  images in a row. Data-gated like the captioned image above. */
+function writePhotoBlock(doc: any, fonts: CopperlineFonts, projectImages?: Buffer[] | null) {
+  const rest = (projectImages ?? []).slice(1, 4).map(validProjectImage).filter((image): image is Buffer => image !== null);
+  if (rest.length === 0) return;
+  const { left, right } = bounds(doc);
+  ensureSpace(doc, 130);
+  drawSectionHeading(doc, fonts, "Project Photos", 100);
+  const gap = 12;
+  const width = (right - left - gap * (rest.length - 1)) / rest.length;
+  const y = doc.y;
+  rest.forEach((image, index) => {
+    drawValidatedPdfLogo(doc, image, { x: left + index * (width + gap), y, width, height: 90 });
+  });
+  doc.y = y + 106;
+}
+
+/**
+ * Selections and allowances (proposal body `425:45223`): real proposal
+ * data — ProposalSelection rows (label, chosen detail or the "Choose by"
+ * prompt, ACTION REQUIRED / CONFIRMED) and ProposalAllowance rows
+ * (description + amount). Omitted when the proposal carries neither.
+ */
+function writeSelectionsAndAllowances(
+  doc: any,
+  fonts: CopperlineFonts,
+  selections: { label: string; detail: string | null; status: string; dueDate: Date | null }[],
+  allowances: { description: string; amount: unknown }[],
+) {
+  if (selections.length === 0 && allowances.length === 0) return;
+  drawSectionHeading(doc, fonts, "Selections and Allowances", 40);
+  const { left, right } = bounds(doc);
+  for (const selection of selections) {
+    const detail = selection.detail?.trim() ||
+      (selection.dueDate ? `Choose by ${formatDocumentDate(selection.dueDate)}` : "Decision pending");
+    const status = selection.status === "confirmed" ? "CONFIRMED" : "ACTION REQUIRED";
+    ensureSpace(doc, 44);
+    doc.font(fonts.displayBold).fontSize(10).fillColor(BRAND.ink).text(selection.label, left, doc.y, { width: right - left });
+    doc.font(fonts.body).fontSize(10).fillColor(BRAND.ink).text(`${detail}  •  ${status}`, left, doc.y);
+    doc.moveDown(0.7);
+  }
+  for (const allowance of allowances) {
+    ensureSpace(doc, 24);
+    const { left, right } = bounds(doc);
+    const y = doc.y;
+    doc.font(fonts.body).fontSize(10).fillColor(BRAND.ink).text(allowance.description, left, y, { width: (right - left) * 0.7 });
+    doc
+      .font(fonts.body)
+      .fontSize(10)
+      .fillColor(BRAND.ink)
+      .text(formatDocumentCurrency(allowance.amount), left, y, { align: "right", width: right - left });
+    doc.y = y + 18;
+  }
+  doc.moveDown(0.6);
+}
+
+/** Warranty and next steps (proposal body `425:45338`): the project's
+ *  warranty records when they exist; otherwise the same placeholder voice
+ *  the proposal already uses for unfinished sections. */
+function writeWarrantySection(doc: any, fonts: CopperlineFonts, records?: WarrantyRecordForPdf[]) {
+  const list = records ?? [];
+  if (list.length === 0) {
+    writeTextSection(doc, fonts, "Warranty and Next Steps", "Warranty terms to be confirmed before proposal issue.");
+    return;
+  }
+  drawSectionHeading(doc, fonts, "Warranty and Next Steps", 40);
+  const { left } = bounds(doc);
+  for (const record of list) {
+    ensureSpace(doc, 60);
+    doc.font(fonts.displayBold).fontSize(10).fillColor(BRAND.ink).text(record.title, left, doc.y);
+    const dates = [record.startsAt, record.endsAt].map((date) => (date ? formatDocumentDate(date) : null)).filter(Boolean);
+    const detail = [record.coverageText.trim(), dates.length ? `Coverage: ${dates.join(" – ")}` : ""].filter(Boolean).join("\n");
+    doc.font(fonts.body).fontSize(10).fillColor(BRAND.ink).text(detail, left, doc.y, { lineGap: 3 });
+    doc.moveDown(0.7);
+  }
+}
+
+function writeTextSection(doc: any, fonts: CopperlineFonts, title: string, content: string) {
   const normalized = normalizeLineBreaks(content).trim();
   if (!normalized) return;
-  ensureSpace(doc, 120);
-  doc.font("Helvetica-Bold").fontSize(12).fillColor(BRAND.ink).text(title);
-  doc.moveDown(0.35);
-  doc.save();
-  doc.roundedRect(doc.page.margins.left, doc.y, doc.page.width - doc.page.margins.left - doc.page.margins.right, 2, 1).fill(BRAND.line);
-  doc.restore();
-  doc.moveDown(0.55);
-  doc.font("Helvetica").fontSize(10.5).fillColor(BRAND.ink).text(normalized, {
+  drawSectionHeading(doc, fonts, title, 40);
+  const { left } = bounds(doc);
+  doc.font(fonts.body).fontSize(10.5).fillColor(BRAND.ink).text(normalized, left, doc.y, {
     lineGap: 3,
     align: "left",
   });
@@ -339,7 +566,7 @@ function normalizeLineBreaks(text: string): string {
   return text.replace(/\r\n|\r|\u2028|\u2029/g, "\n");
 }
 
-function writePaymentScheduleSection(doc: any, paymentScheduleJson: unknown) {
+function writePaymentScheduleSection(doc: any, fonts: CopperlineFonts, paymentScheduleJson: unknown) {
   const paymentSchedule = Array.isArray(paymentScheduleJson) ? paymentScheduleJson : [];
   const content =
     paymentSchedule.length === 0
@@ -350,7 +577,7 @@ function writePaymentScheduleSection(doc: any, paymentScheduleJson: unknown) {
             return `${entry.label ?? "Payment"} — ${entry.amountPercent ?? 0}%${entry.notes ? `\n${entry.notes}` : ""}`;
           })
           .join("\n\n");
-  writeTextSection(doc, "Payment Schedule", content);
+  writeTextSection(doc, fonts, "Payment Schedule", content);
 }
 
 // The recorded portal signature is embedded only after the same integrity
@@ -374,12 +601,22 @@ function decodeValidatedSignatureImage(dataUrl: string | null | undefined): Buff
   return bytes;
 }
 
-function writeAcceptanceBlock(doc: any, acceptance?: ProposalAcceptance) {
+/** Project images pass the same byte validation as the tenant logo
+ *  (magic bytes + dimension bounds + PNG pixel proof); anything else is
+ *  skipped, never embedded. */
+function validProjectImage(bytes: Buffer | null | undefined): Buffer | null {
+  const valid = validatePdfLogoBytes(bytes);
+  if (!valid) return null;
+  if (valid[0] === 0x89 && !isDecodablePngImage(valid)) return null;
+  return valid;
+}
+
+function writeAcceptanceBlock(doc: any, fonts: CopperlineFonts, acceptance?: ProposalAcceptance) {
   const signed =
     acceptance != null &&
     (acceptance.signerName != null || acceptance.signedAt != null || acceptance.signatureDataUrl != null);
   const signatureImage = signed ? decodeValidatedSignatureImage(acceptance.signatureDataUrl) : null;
-  // The signer label is drawn at 9pt Helvetica in a 220pt column; a long
+  // The signer label is drawn at 9pt in a 220pt column; a long
   // name wraps to several lines, so the signed block grows from the
   // measured label height instead of a fixed 156pt. Short names keep the
   // 156pt minimum and the previous geometry exactly.
@@ -389,7 +626,7 @@ function writeAcceptanceBlock(doc: any, acceptance?: ProposalAcceptance) {
   if (signed) {
     nameLabel = acceptance.signerName ? `Accepted by ${acceptance.signerName}` : "Accepted by";
     dateLabel = acceptance.signedAt ? `Date ${formatDocumentDate(acceptance.signedAt)}` : "Date";
-    doc.font("Helvetica").fontSize(9);
+    doc.font(fonts.body).fontSize(9);
     const labelHeight = Math.max(
       doc.heightOfString(nameLabel, { width: 220 }),
       doc.heightOfString(dateLabel, { width: 120 }),
@@ -404,8 +641,8 @@ function writeAcceptanceBlock(doc: any, acceptance?: ProposalAcceptance) {
   doc.roundedRect(left, y, right - left, blockHeight, 18).fill("#fff");
   doc.roundedRect(left, y, right - left, blockHeight, 18).stroke(BRAND.line);
   doc.restore();
-  doc.font("Helvetica-Bold").fontSize(12).fillColor(BRAND.ink).text("Acceptance", left + 16, y + 14);
-  doc.font("Helvetica").fontSize(10).fillColor(BRAND.muted).text(
+  doc.font(fonts.displayBold).fontSize(12).fillColor(BRAND.ink).text("Acceptance", left + 16, y + 14);
+  doc.font(fonts.body).fontSize(10).fillColor(BRAND.muted).text(
     "Signing below indicates acceptance of the scope, assumptions, exclusions, pricing structure, and terms described in this proposal.",
     left + 16,
     y + 34,
@@ -421,19 +658,19 @@ function writeAcceptanceBlock(doc: any, acceptance?: ProposalAcceptance) {
         // acceptance.
       }
     }
-    drawSignatureLine(doc, left + 16, y + 104, 220, nameLabel);
-    drawSignatureLine(doc, left + 256, y + 104, 120, dateLabel);
+    drawSignatureLine(doc, fonts, left + 16, y + 104, 220, nameLabel);
+    drawSignatureLine(doc, fonts, left + 256, y + 104, 120, dateLabel);
     doc.fillColor(BRAND.ink);
     doc.y = y + blockHeight + 16;
     return;
   }
-  drawSignatureLine(doc, left + 16, y + 78, 220, "Accepted by");
-  drawSignatureLine(doc, left + 256, y + 78, 120, "Date");
+  drawSignatureLine(doc, fonts, left + 16, y + 78, 220, "Accepted by");
+  drawSignatureLine(doc, fonts, left + 256, y + 78, 120, "Date");
   doc.fillColor(BRAND.ink);
   doc.y = y + 124;
 }
 
-function drawTrustFooter(doc: any, brand: DocumentFrameBrand) {
+function drawTrustFooter(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand) {
   const trustSignals = [
     brand.showLicenseNumber !== false && brand.licenseNumber ? `License ${brand.licenseNumber}` : "",
     brand.showInsuranceSummary !== false && brand.insuranceSummary ? brand.insuranceSummary : "",
@@ -443,13 +680,14 @@ function drawTrustFooter(doc: any, brand: DocumentFrameBrand) {
   if (trustSignals.length === 0) return;
   ensureSpace(doc, 32);
   doc.moveDown(0.5);
-  doc.font("Helvetica").fontSize(8).fillColor(BRAND.muted).text(trustSignals.join("   •   "), { align: "center" });
+  const { left, right } = bounds(doc);
+  doc.font(fonts.body).fontSize(8).fillColor(BRAND.muted).text(trustSignals.join("   •   "), left, doc.y, { align: "center", width: right - left });
   doc.fillColor(BRAND.ink);
 }
 
-function drawSignatureLine(doc: any, x: number, y: number, width: number, label: string) {
+function drawSignatureLine(doc: any, fonts: CopperlineFonts, x: number, y: number, width: number, label: string) {
   doc.moveTo(x, y).lineTo(x + width, y).stroke(BRAND.line);
-  doc.font("Helvetica").fontSize(9).fillColor(BRAND.muted).text(label, x, y + 6, { width });
+  doc.font(fonts.body).fontSize(9).fillColor(BRAND.muted).text(label, x, y + 6, { width });
 }
 
 function choosePrimaryPrice(proposal: ProposalWithRelations) {
@@ -466,19 +704,6 @@ function chooseSecondaryPrice(proposal: ProposalWithRelations) {
   if (toNullableNumber(proposal.finalPrice) !== null) return "Final quoted price";
   if (toNullableNumber(proposal.priceLow) !== null || toNullableNumber(proposal.priceHigh) !== null) return "Early planning range";
   return "Draft pending pricing review";
-}
-
-function bounds(doc: any) {
-  return {
-    left: doc.page.margins.left,
-    right: doc.page.width - doc.page.margins.right,
-  };
-}
-
-function ensureSpace(doc: any, needed: number) {
-  if (doc.y + needed > doc.page.height - doc.page.margins.bottom) {
-    doc.addPage();
-  }
 }
 
 function toNullableNumber(value: unknown) {
