@@ -84,8 +84,12 @@ test("Needs You queue filters carry per-source counts from the loaded queue", as
   // estimates are normal progression (Continue Working), not exceptions.
   assert.match(ui, /attentionSourceCounts = new Map<string, number>/);
   assert.match(ui, /for \(const item of data\.attention\) attentionSourceCounts\.set\(item\.source/);
-  assert.match(ui, /All sources \(\$\{data\.attention\.length\}\)/);
-  assert.match(ui, /\$\{value\} \(\$\{attentionSourceCounts\.get\(value\) \?\? 0\}\)/);
+  // The count is visual only: it rides in an aria-hidden span so the
+  // button's accessible name stays the plain source label ("All sources",
+  // "Proposals") — the today-command-center Playwright suite locates the
+  // buttons by exact accessible name.
+  assert.match(ui, /"All sources" : value/);
+  assert.match(ui, /<span aria-hidden="true">\(\{value === "all" \? data\.attention\.length : attentionSourceCounts\.get\(value\) \?\? 0\}\)<\/span>/);
 });
 test("queue summary states the total waiting count (frame 48:2 headline)", async () => {
   const ui = await read("./today-experience.tsx");
