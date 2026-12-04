@@ -20,6 +20,8 @@ related_code:
 
 The existing saved Proposal to contractor PDF handoff preserves its amount and snapshot semantics. The shared renderers now measure wrapped Customer/Project fields and normalize saved line endings so long metadata does not overlap later fields and carriage returns do not print as glyphs. This presentation repair does not certify the complete beta workflow; staged PDF bytes and visual review remain separate evidence.
 
+The same shared proposal header expands to contain wrapped organization branding. The contact rail and project information start after the header, including when the logo falls back to a tagline.
+
 
 # Workflow Lifecycles
 
@@ -29,11 +31,17 @@ Invoice, contract and proposal PDF generation may add the authenticated organiza
 
 ## Tenant PDF logo rendering lifecycle boundary
 
+On long invoice PDFs, the heading and complete financial summary move together to the next page when needed.
+
 Trusted logo rendering is a presentation-only PDFKit option. Estimate/proposal/contract/invoice states, invoices, approvals, prices, signatures and delivery lifecycles are unchanged. The web app's current private SettingsAssetUpload remains authoritative for real tenant logo bytes; PR #873 implements the protected backend organization-scoped loader. Missing credentials or an active same-tenant logo leave the company-name header intact, and staging acceptance remains required under #870.
 
 ## Proposal customer-document presentation — PR #868
 
 The accepted estimate to proposal to signature and invoice lifecycle is unchanged. The customer-facing PDF header now avoids forced TradeOS platform labeling so the organization's branding and explicit `showPoweredByTradeOS` preference remain authoritative. Proposal state transitions, pricing, expiry, permission checks, storage and delivery behavior are unaffected. Real tenant PDF visual acceptance and uploaded-logo embedding remain separate follow-up work.
+
+## Customer PDFs print the document company name — beta item #3 (branch `fix/pdf-company-name`)
+
+Proposal and invoice PDFs printed the bare organization record name ("404 TradeOS LLC") even when the contractor had set the company name to "Demo Contractor Co." on the proposal form. The shared brand resolver now ranks the document's own configured company name above the organization record name, while an explicitly configured Brand Studio display name (or legacy settings company name) still wins; an invoice derived from an accepted proposal inherits that proposal's stored company name. Presentation only: no proposal, invoice, pricing, acceptance, signature, payment, or authorization behavior changes. Staging acceptance (render both PDFs on the staging project and confirm "Demo Contractor Co.") remains owed after merge and promotion.
 
 This file defines canonical display states and the current compatibility layer for persisted values.
 
@@ -71,8 +79,10 @@ Current transition posture:
 - project status is partly direct and partly side-effect-driven from proposal and job workflows
 - proposal send/resend currently pushes persisted project status toward canonical `estimating`
 - proposal accept currently pushes persisted project status toward canonical `awarded`
+- staff proposal accept (sent/viewed) requires the customer's printed name plus a drawn signature (beta fix-list item #7, first slice): the proposal records `signerName`/`signerEmail`/`signatureDataUrl`/`signedAt`, the delivery event carries `signerName` with `source: "staff_recorded"`, and the Acceptance card on the staff proposal page and the portal post-acceptance view show the record; offline acceptance of drafts still records channel + note with no signature
 - proposal accept from the public portal is bound to the revision the customer reviewed (`expectedUpdatedAt`): a staff edit after the page rendered is a 409 — including a selection or allowance change, which advances the proposal revision in the same transaction as the child write
 - proposal draft creation/duplication and decline currently push persisted project status toward canonical `estimating` — except a decline from the public portal (DES-10-F7), which deliberately leaves the project untouched: a project may carry several proposals, and declining one must not un-award a project won through another
+- proposal draft creation defaults (beta fix-list item #11): the new-proposal form preselects the latest ready estimate version when the URL names no estimate (explicit `?estimateId=` still wins; intake remains the default when no estimate is ready), and the company defaults to the org's configured company — the same name the PDFs print — with both estimate-backed and project-first creates storing that default when no company name is supplied, so the stored name agrees with the PDF; an explicitly entered company name still wins everywhere
 - full canonical project transition enforcement remains a compatibility layer, not a single dedicated state machine
 
 ## Estimates
@@ -94,6 +104,7 @@ Current enforced transitions:
 
 - `draft -> ready` is enforced by `EstimateEngineService.finalize`
 - `draft -> ready` additionally requires the DES-10-F2 Review readiness checklist: both review attestations (`exclusions_reviewed_at`, `price_sources_reviewed_at`) set. There is no line-count gate — decision 22-B (Billy's word 2026-11-23) allows finalizing a $0 estimate. A duplicated draft starts with null attestations and must be re-reviewed.
+- `draft -> ready` for a stated-total estimate (`pricingBasis: "stated-total"`) additionally requires the lines to sum to the stored stated total (variance $0, round2 cents). Creation already enforces this before any write; the finalize gate catches post-creation line drift. A refused finalization changes nothing.
 - draft-only mutations are blocked after an estimate leaves `draft`
 
 Compatibility persistence:
@@ -110,6 +121,7 @@ Pricing snapshot invariant:
 - a newly added CostItem or Assembly line captures the current Costbook cost at creation time
 - duplication/versioning preserves the persisted source and pricing snapshot values
 - the estimate detail read additionally attaches a display-only per-line `priceReadiness` signal (DES-10-F3) derived from the backing material's last price update; it changes no state, transition, or price
+- a stated-total estimate (`pricingBasis: "stated-total"`, fix-list item 17 part 2) is created by `EstimateEngineService.createStatedTotal` from a contractor-stated total: scope lines from the project's `simpleScope` or pasted scope text, priced from the contractor's per-line hours/amounts, variance $0 enforced before any write (a refused creation writes nothing). Its lines are owner-stated labor lines with null catalog refs. Draft only; no sending, invoicing, or payments from this path
 
 Implementation notes:
 
@@ -163,6 +175,7 @@ Draft-creation request contract:
 
 - first-party `POST /api/v1/proposals` requests send a UUID `Idempotency-Key`; older web bundles and external clients may omit it during independent deployments, in which case creation keeps legacy non-idempotent behavior
 - a replay with the same canonical request returns the same Proposal without inserting another draft; a changed request under the same key returns `409`; requests without a key do not receive this guarantee
+- the create body accepts an optional `confirmedNoMatch: true` (contractor confirmed on the Status Check screen that no proposal for this project and estimate was present in the loaded list, then created again); a fresh create records a `proposal.status_check_confirmed` activity event, a replay records nothing, and the flag is excluded from the request fingerprint
 - this request contract prevents duplicate draft creation but does not add a proposal lifecycle state, automatic retry, customer send, or pricing transition
 
 - historical `rejected` rows remain accepted by the database constraint and are displayed canonically as `declined`
@@ -174,6 +187,10 @@ Current enforced transitions:
 - `sent|viewed -> accepted`
 - `sent|viewed -> declined`
 - `sent|viewed -> sent` through resend
+
+`draft -> sent` and resend require a linked customer with an email address on the project; without one the request fails with 409 and the proposal keeps its current status, with no delivery event or project side effect.
+
+`draft -> sent` for a proposal whose estimate is `pricingBasis: "stated-total"` additionally runs the owner-stated send gate (fix-list item 17, part 2; design §5): the owner-stated claims are rebuilt from the estimate record and the estimate is rendered as the draft the customer would see, then verified against the `customer-estimate` Truth Protocol destination. The send is refused (409, nothing sent) unless the DES-10-F2 review checklist is complete AND the stated-total variance is $0; when it holds, the amounts pass, labelled "Contractor-stated — confirm before quoting". Catalog proposals skip the gate entirely.
 
 View, accept, and decline writes use organization-scoped conditional updates
 inside the existing request transaction. A competing transition can produce
@@ -319,6 +336,7 @@ Current enforced transitions:
 
 - `draft -> sent`
 - `sent|overdue -> paid`
+- an estimate-derived draft invoice appends one line per approved change order on the project (`Change order #<coNumber> — <description>`, at the persisted change-order amount, scaled by `percentComplete` on progress invoices); draft/rejected change orders are never included, and manual line-item invoices are left alone — a change order approved after the invoice exists belongs to the next invoice
 - a draft invoice may be edited: line replacement plus total recompute for manual full drafts, due-date-only edits for progress and estimate-linked drafts; non-drafts are not editable
 - a recorded-payment reconciliation may transition an eligible `sent` invoice, or an existing raw `overdue` invoice for historical compatibility, to persisted `paid` when recorded payments fully cover the invoice
 - non-paid invoices that have not already been voided may be voided; voiding an already-void invoice returns 409 and records no duplicate event
@@ -359,6 +377,12 @@ Payment reconciliation:
 When an invoice is created from an estimate, the invoice amount is the
 persisted customer-facing `Estimate.totalPrice`, including persisted tax; an
 accepted proposal tied to the estimate supplies the agreed sell total instead.
+Approved change orders on the project add their remaining billable amounts on
+top (the per-invoice `change_order_billings` ledger caps each change order at
+its approved amount across invoices — a change order already billed in full on
+an earlier invoice contributes nothing to a later one, and progress invoices
+charge capped shares of the remainder; voiding an invoice releases its amounts,
+while void is blocked when recorded payments exist).
 The existing estimate line items remain the invoice scope; their customer
 line totals receive a proportional allocation of the pre-tax subtotal based on
 each persisted `lineCost` share of `Estimate.subtotalCost`. Persisted tax is

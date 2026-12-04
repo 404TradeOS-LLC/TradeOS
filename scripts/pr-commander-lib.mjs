@@ -16,8 +16,9 @@
 //     so conflicts are BLOCKED and routed to human resolution.
 //   - There is NO review-dismissal path anywhere in this module or in the
 //     workflow. Dismissing a blocking review (including a stale CodeRabbit
-//     CHANGES_REQUESTED on a superseded head) is founder-only and is surfaced
-//     as a founder item, never performed.
+//     CHANGES_REQUESTED on a superseded head) is an agent-lane decision
+//     under the standing authorization (verify the findings are addressed
+//     on the current head first), never performed by the Commander.
 //   - Drafts never merge. Protected files (migrations / RLS / auth /
 //     protected staging) never merge without a founder item being raised.
 //   - A verdict always stands on one exact head SHA (see headVerdictKey()).
@@ -48,12 +49,38 @@ export const COMMANDER_MARKER = "<!-- tradeos-pr-commander -->";
 
 // Label applied (armed runs only) when a PR needs a genuine founder decision.
 export const FOUNDER_LABEL = "pr-commander:needs-founder";
+export const STAGING_PROOF_LABEL = "needs-staging-proof";
+const DO_NOT_MERGE_LABEL = "do-not-merge";
 
 // Repository variable that arms write-capable actions. The workflow and the
 // CLI treat anything other than exactly "true" as dry-run.
 export const ARMED_VARIABLE = "TRADEOS_PR_COMMANDER_WRITE_ENABLED";
 
 const VALID_SHA = /^[0-9a-f]{40}$/i;
+const STAGING_RUN_ORIGIN = "https://github.com";
+const STAGING_RUN_PATH = /^\/404TradeOS-LLC\/TradeOS\/actions\/runs\/[1-9]\d*$/;
+
+function isStagingRunUrl(value) {
+  if (typeof value !== "string") return false;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  return url?.origin === STAGING_RUN_ORIGIN
+    && STAGING_RUN_PATH.test(url.pathname)
+    && value === STAGING_RUN_ORIGIN + url.pathname;
+}
+const STAGING_PROOF_LINE = /^Staging proof: ([0-9a-f]{40}) (\S+)$/i;
+
+export function parseStagingProof(body) {
+  const match = typeof body === "string" && STAGING_PROOF_LINE.exec(body.trim());
+  return match && isStagingRunUrl(match[2])
+    ? { headSha: match[1].toLowerCase(), runUrl: match[2] }
+    : null;
+}
+
 // GitHub reports SKIPPED/NEUTRAL for some optional checks. Those statuses
 // are harmless on optional checks, but cannot prove required validation ran.
 const GREEN_CONCLUSIONS = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
@@ -287,6 +314,11 @@ export function normalizeSnapshot(raw) {
   const reviews = Array.isArray(raw.reviews)
     ? raw.reviews.map((r) => ({ state: r?.state ?? null, author: r?.author?.login ?? r?.author ?? null }))
     : [];
+  const labels = Array.isArray(raw.labels)
+    ? raw.labels.map((label) => (typeof label === "string" ? label : label?.name))
+      .filter((label) => typeof label === "string")
+      .map((label) => label.toLowerCase())
+    : [];
   return {
     number: raw.number ?? null,
     headSha: raw.headSha ?? raw.headRefOid ?? null,
@@ -300,6 +332,9 @@ export function normalizeSnapshot(raw) {
     baseRefName: raw.baseRefName ?? null,
     headRefName: raw.headRefName ?? null,
     files,
+    labels,
+    stagingProofRequired: raw.stagingProofRequired === true || labels.includes(STAGING_PROOF_LABEL),
+    stagingProof: raw.stagingProof ?? null,
     attempts: Number.isInteger(raw.attempts) ? raw.attempts : undefined,
     // Prefer an explicit flag when a caller already computed one; otherwise
     // detect the record from the PR body (the workflow snapshot now carries
@@ -343,7 +378,7 @@ function checkState(check) {
 //   { number, headSha, isDraft, mergeStateStatus, mergeable, reviewDecision,
 //     checks: [{ name, conclusion, status? }], threads: { total, unresolved },
 //     reviews: [{ state, author? }], baseRefName, headRefName, files[],
-//     attempts?, adr009Record?, prOnlyCategory? }
+//     labels[], stagingProofRequired?, stagingProof?, attempts?, adr009Record?, prOnlyCategory? }
 //
 // Verdicts (worst-first precedence: BLOCKED_ESCALATED > BLOCKED >
 // REPAIRABLE > DRY_RUN_ONLY / MERGE_READY):
@@ -354,8 +389,8 @@ function checkState(check) {
 //                       review threads, or a behind branch (rebase).
 //   BLOCKED           — a hard stop: draft, conflict, missing/pending
 //                       required-check evidence, a standing CHANGES_REQUESTED
-//                       review, an ADR-009 record required but absent, or a
-//                       protected change needing a founder decision.
+//                       review, unresolved staging proof, a do-not-merge hold,
+//                       an absent ADR-009 record, or a protected change.
 //                       Never auto-mergeable from here.
 //   BLOCKED_ESCALATED — repair attempts exhausted (3 per head); stop.
 //
@@ -401,6 +436,24 @@ export function evaluateGate(snapshot, opts = {}) {
     if (rank[candidate] > rank[verdict]) verdict = candidate;
   };
 
+  if (snapshot?.labels?.includes(DO_NOT_MERGE_LABEL)) {
+    reasons.push("GitHub has the do-not-merge hold label.");
+    founderItems.push(`PR #${snapshot.number ?? "?"}: decide when to lift the do-not-merge hold.`);
+    demote("BLOCKED");
+  }
+
+  if (snapshot?.stagingProofRequired || snapshot?.labels?.includes(STAGING_PROOF_LABEL)) {
+    const proof = snapshot.stagingProof;
+    if (headSha && proof?.headSha === headSha.toLowerCase() && isStagingRunUrl(proof.runUrl)) {
+      reasons.push(`Staging proof recorded for head ${headSha}: ${proof.runUrl}`);
+    } else {
+      reasons.push("Two-tenant staging proof is outstanding for the exact PR head.");
+      nextActions.push("After verifying the staging result, have a repository admin post a fresh comment with Staging proof: <head SHA> <TradeOS Actions run URL>.");
+      founderItems.push(`PR #${snapshot.number ?? "?"}: record verified two-tenant staging proof for head ${headSha ?? "unknown"}.`);
+      demote("BLOCKED");
+    }
+  }
+
   if (!headSha) {
     reasons.push("Head SHA unavailable or invalid — no evidence can be trusted for this PR.");
     nextActions.push("Re-read the PR snapshot and re-evaluate once the exact head SHA is known.");
@@ -420,10 +473,12 @@ export function evaluateGate(snapshot, opts = {}) {
 
   if (snapshot?.isDraft) {
     reasons.push("PR is a draft; drafts never merge.");
-    nextActions.push("Complete the implementation and required evidence, then surface as ready-to-undraft for the founder.");
-    founderItems.push(
-      `PR #${snapshot?.number ?? "?"}: undraft decision is founder-only; undraft only when READY.`,
-    );
+    // Standing authorization (2026-11-26, docs/REPOSITORY_GOVERNANCE.md):
+    // undrafting a READY PR is an agent-lane decision, not founder-only.
+    // The Commander has no undraft write path — it escalates the decision
+    // to an agent lane. Undrafting a non-READY draft stays gated. Verdict
+    // stays BLOCKED: a draft never merges.
+    nextActions.push("Complete the implementation and required evidence, then route the undraft decision to an agent lane under the standing authorization; undraft only when the PR meets the READY checklist.");
     demote("BLOCKED");
   }
 
@@ -441,8 +496,9 @@ export function evaluateGate(snapshot, opts = {}) {
     demote("REPAIRABLE");
   } else if (mergeState === "BLOCKED") {
     // BLOCKED merge state has two distinct causes, and they route
-    // differently: a standing CHANGES_REQUESTED review is founder-only
-    // (stays BLOCKED), while failing checks are repairable. GitHub
+    // differently: a standing CHANGES_REQUESTED review stays BLOCKED
+    // (escalates to an agent lane for the dismissal decision), while
+    // failing checks are repairable. GitHub
     // reports BLOCKED whenever a required check fails, so an
     // unconditional demotion here made the "failing required check →
     // REPAIRABLE" mapping unreachable in practice — the repair tiers
@@ -505,7 +561,7 @@ export function evaluateGate(snapshot, opts = {}) {
     reasons.push(`PR touches protected surface(s): ${protectedKinds.join(", ")}.`);
     nextActions.push("Do not apply migrations or change auth/RLS on the Commander's authority; route to the founder with the file list.");
     founderItems.push(
-      `PR #${snapshot?.number ?? "?"}: protected change (${protectedKinds.join(", ")}) needs the founder's word; staging-apply clicks, migration applies, and auth/RLS decisions are founder-only.`,
+      `PR #${snapshot?.number ?? "?"}: protected change (${protectedKinds.join(", ")}); staging-apply clicks, migration applies, and auth/RLS decisions are agent-lane decisions under the standing authorization.`,
     );
     demote("BLOCKED");
   }
@@ -582,9 +638,9 @@ export function evaluateGate(snapshot, opts = {}) {
     reasons.push(
       "A blocking CHANGES_REQUESTED review stands (possibly a stale CodeRabbit review on a superseded head).",
     );
-    nextActions.push("Address the findings and request CodeRabbit re-review after the repair push; if the review is stale on a superseded head, surface it for the founder's dismissal word.");
+    nextActions.push("Address the findings and request CodeRabbit re-review after the repair push; if the review is stale on a superseded head, route the dismissal decision to an agent lane under the standing authorization.");
     founderItems.push(
-      `PR #${snapshot?.number ?? "?"}: standing CHANGES_REQUESTED review — dismissal is founder-only; the Commander never dismisses a blocking review.`,
+      `PR #${snapshot?.number ?? "?"}: standing CHANGES_REQUESTED review — dismissal is an agent-lane decision under the standing authorization (verify the findings are addressed on the current head first); the Commander never dismisses a blocking review.`,
     );
     demote("BLOCKED");
   }

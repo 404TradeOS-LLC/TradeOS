@@ -88,6 +88,12 @@ export async function updateProjectAction(_prev: FormActionState, formData: Form
   const jobType = String(formData.get("jobType") ?? "").trim();
   const siteAddress = String(formData.get("siteAddress") ?? "").trim();
   const simpleScope = String(formData.get("simpleScope") ?? "").trim();
+  // The picker submits customerId only when the selection changed (the form
+  // carries the field solely on change). An untouched picker leaves the link
+  // alone — a linked customer missing from the list is never silently
+  // unlinked by an unrelated edit. An explicit "No customer linked" pick
+  // submits "" and unlinks.
+  const customerId = formData.has("customerId") ? String(formData.get("customerId") ?? "").trim() : undefined;
 
   if (!name) return { error: "Project name is required." };
 
@@ -100,6 +106,7 @@ export async function updateProjectAction(_prev: FormActionState, formData: Form
         jobType: jobType || undefined,
         siteAddress: siteAddress || undefined,
         simpleScope: simpleScope || undefined,
+        ...(customerId !== undefined ? { customerId: customerId || null } : {}),
       }),
     });
   } catch (err) {
@@ -428,8 +435,12 @@ export async function createChangeOrderAction(_prev: FormActionState, formData: 
   const estimateId = String(formData.get("estimateId") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
   const scheduleImpactDays = String(formData.get("scheduleImpactDays") ?? "").trim();
+  const amount = String(formData.get("amount") ?? "").trim();
 
   if (!description) return { error: "Change order description is required." };
+  if (amount && (!Number.isFinite(Number(amount)) || Number(amount) < 0)) {
+    return { error: "Amount must be a non-negative number." };
+  }
 
   try {
     await apiFetch(`/api/v1/change-orders`, {
@@ -440,6 +451,7 @@ export async function createChangeOrderAction(_prev: FormActionState, formData: 
         estimateId: estimateId || undefined,
         description,
         scheduleImpactDays: scheduleImpactDays ? Number(scheduleImpactDays) : undefined,
+        amount: amount ? Number(amount) : undefined,
       }),
     });
   } catch (err) {

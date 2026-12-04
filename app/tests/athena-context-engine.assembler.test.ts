@@ -1,9 +1,8 @@
-import type { AthenaProviderSection } from "../modules/athena-kernel/types";
 import { assembleAthenaContext } from "../modules/athena-context-engine/assembler";
 import { AthenaContextCache } from "../modules/athena-context-engine/cache";
 import { createTestContextProvider } from "../modules/athena-context-engine/fixtures/testContextProvider";
 import { AthenaContextRegistry, createAthenaContextRegistry } from "../modules/athena-context-engine/registry";
-import type { AthenaContextAssemblyRequest } from "../modules/athena-context-engine/types";
+import type { AthenaContextAssemblyRequest, AthenaContextProviderSnapshot } from "../modules/athena-context-engine/types";
 
 function buildRequest(overrides: Partial<AthenaContextAssemblyRequest> = {}): AthenaContextAssemblyRequest {
   return {
@@ -200,7 +199,7 @@ describe("athena context assembler", () => {
       const registry = createAthenaContextRegistry();
       let fetchCount = 0;
       registry.register(createTestContextProvider({ cacheKeyPolicy: "tenant_actor_permission_input", onFetch: () => { fetchCount += 1; } }));
-      const cache = new AthenaContextCache<AthenaProviderSection>();
+      const cache = new AthenaContextCache<AthenaContextProviderSnapshot>();
 
       const first = await assembleAthenaContext(registry, buildRequest(), cache);
       const second = await assembleAthenaContext(registry, buildRequest(), cache);
@@ -209,13 +208,15 @@ describe("athena context assembler", () => {
       expect(first.sections.knowledgeEngine?.freshness.cacheHit).toBe(false);
       expect(second.sections.knowledgeEngine?.freshness.cacheHit).toBe(true);
       expect(second.sections.knowledgeEngine?.freshness.status).toBe("fresh");
+      expect(first.contextUsed).toEqual([{ providerId: "tradeos.athena.context.fixture.test", label: "Test Context Provider", itemCount: 1 }]);
+      expect(second.contextUsed).toEqual(first.contextUsed);
     });
 
     it("does not reuse a cache entry across different organizations", async () => {
       const registry = createAthenaContextRegistry();
       let fetchCount = 0;
       registry.register(createTestContextProvider({ cacheKeyPolicy: "tenant_actor_permission_input", onFetch: () => { fetchCount += 1; } }));
-      const cache = new AthenaContextCache<AthenaProviderSection>();
+      const cache = new AthenaContextCache<AthenaContextProviderSnapshot>();
 
       await assembleAthenaContext(registry, buildRequest({ orgId: "org-a" }), cache);
       await assembleAthenaContext(registry, buildRequest({ orgId: "org-b" }), cache);
@@ -227,13 +228,51 @@ describe("athena context assembler", () => {
       const registry = createAthenaContextRegistry();
       let fetchCount = 0;
       registry.register(createTestContextProvider({ cacheKeyPolicy: "tenant_actor_permission_input", onFetch: () => { fetchCount += 1; } }));
-      const cache = new AthenaContextCache<AthenaProviderSection>();
+      const cache = new AthenaContextCache<AthenaContextProviderSnapshot>();
 
       await assembleAthenaContext(registry, buildRequest({ actor: { userId: "user-1", role: "owner" }, permissions: ["billing.write"] }), cache);
       await assembleAthenaContext(registry, buildRequest({ actor: { userId: "user-1", role: "technician" }, permissions: [] }), cache);
       await assembleAthenaContext(registry, buildRequest({ actor: { userId: "user-1", role: "owner" }, permissions: ["crm.read"] }), cache);
 
       expect(fetchCount).toBe(3);
+    });
+
+    it("does not reuse a cache entry across different queries (AIE-002)", async () => {
+      const registry = createAthenaContextRegistry();
+      let fetchCount = 0;
+      registry.register(createTestContextProvider({ cacheKeyPolicy: "tenant_actor_permission_input", onFetch: () => { fetchCount += 1; } }));
+      const cache = new AthenaContextCache<AthenaContextProviderSnapshot>();
+
+      await assembleAthenaContext(registry, buildRequest({ query: "window" }), cache);
+      await assembleAthenaContext(registry, buildRequest({ query: "copper pipe" }), cache);
+
+      expect(fetchCount).toBe(2);
+    });
+
+    it("reuses a cache entry for the same query (AIE-002)", async () => {
+      const registry = createAthenaContextRegistry();
+      let fetchCount = 0;
+      registry.register(createTestContextProvider({ cacheKeyPolicy: "tenant_actor_permission_input", onFetch: () => { fetchCount += 1; } }));
+      const cache = new AthenaContextCache<AthenaContextProviderSnapshot>();
+
+      await assembleAthenaContext(registry, buildRequest({ query: "window" }), cache);
+      await assembleAthenaContext(registry, buildRequest({ query: "window" }), cache);
+
+      expect(fetchCount).toBe(1);
+    });
+  });
+
+  describe("tenant stamping (AIE-002)", () => {
+    it("stamps available and denied sections with the requesting orgId", async () => {
+      const registry = createAthenaContextRegistry();
+      registry.register(createTestContextProvider({ activation: "eager_minimal" }));
+      registry.register(createTestContextProvider({ id: "tradeos.athena.context.fixture.denied", section: "customers", permissions: ["billing.write"] }));
+
+      const outcome = await assembleAthenaContext(registry, buildRequest({ orgId: "org-1", actor: { userId: "user-1", role: "technician" } }));
+
+      expect(outcome.sections.knowledgeEngine?.orgId).toBe("org-1");
+      expect(outcome.sections.customers?.status).toBe("denied");
+      expect(outcome.sections.customers?.orgId).toBe("org-1");
     });
   });
 });

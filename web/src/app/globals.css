@@ -81,6 +81,20 @@
   --font-sans: var(--font-inter);
   --font-heading-base: var(--font-space-grotesk);
   --font-mono-base: var(--font-ibm-plex-mono);
+  /* Control Dock geometry — single source of truth (beta fix-list item #8,
+     Dec 1, 2026). The dock renders ~76.5px tall at a 390px viewport
+     (measured in tests/components/mobile-bottom-nav-overlap.spec.ts):
+     the 11px dock labels + 20px icons + pill padding + 0.75rem safe-area
+     bottom padding. --control-dock-height rounds that up to 5rem so every
+     element parked above the dock clears it with margin; the old code
+     assumed 4.5rem in three places and 5.5rem in the layout, so parked
+     bars (StickyTaskAction, Athena composer, job Athena sheet) rode ~4.5px
+     too low and slid under the dock pill. --control-dock-clearance is the
+     content padding that keeps in-flow page bottoms above the dock.
+     Everything that offsets from the dock must reference these tokens,
+     never a hardcoded rem value. */
+  --control-dock-height: calc(5rem + env(safe-area-inset-bottom));
+  --control-dock-clearance: calc(var(--control-dock-height) + 0.75rem);
   --copper: #b87333;
   /* White-on-copper is only 3.79:1 (fails WCAG AA's 4.5:1 for normal text -
      confirmed by a real accessibility audit against the deployed preview).
@@ -157,7 +171,13 @@
 }
 
 .dark {
-  --copper: #e8c99a;
+  /* Same copper as light (#b87333). The dark theme previously used pale
+     tan #e8c99a, so copper accents rendered beige in dark mode. The
+     forge-black foreground pair is 5.21:1 in both themes (recomputed).
+     Trade-off, stated plainly: small copper text on dark surfaces is now
+     at the AA threshold (4.55:1 on card, 4.95:1 on background) rather than
+     comfortably above it — the price of one copper in both themes. */
+  --copper: #b87333;
   --copper-foreground: #0d0a07;
   --background: oklch(0.18 0.01 65);
   --foreground: oklch(0.95 0.003 65);
@@ -172,9 +192,10 @@
   --muted: oklch(0.25 0.01 65);
   --muted-foreground: oklch(0.72 0.01 65);
   --accent: color-mix(in oklch, var(--copper) 16%, var(--background));
-  /* #e8c99a (the dark theme's own --copper) on this lightly-tinted-with-
-     itself surface is only 4.33:1 - fails. #f2ddc2 (copper-100, still the
-     same copper family) is 5.20:1. */
+  /* The 16%-copper surface is now rgb(43,31,20). Copper itself on it is
+     only 4.23:1, so --accent-foreground stays the pale copper-100 #f2ddc2,
+     which is 12.15:1 on it (both recomputed; the previous comment's
+     4.33:1 / 5.20:1 did not reproduce against the color-mix surface). */
   --accent-foreground: #f2ddc2;
   --destructive: #ff8785;
   --destructive-foreground: #2b0705;
@@ -186,6 +207,9 @@
   --info-foreground: #0d0a07;
   --border: oklch(1 0 0 / 12%);
   --input: oklch(1 0 0 / 14%);
+  /* Focus ring is copper here, unlike light's #5c3814: #b87333 clears
+     WCAG 1.4.11's 3:1 against the dark surfaces (4.95:1 background,
+     4.55:1 card, 3.35:1 input — recomputed). */
   --ring: var(--copper);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);

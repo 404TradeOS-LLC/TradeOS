@@ -231,10 +231,14 @@
   font-size: 8px;
   letter-spacing: 0.18em;
 }
-.root :global(.intro-film) {
+.root :global(.intro-overlay) {
   position: fixed;
   inset: 0;
   z-index: 20;
+}
+.root :global(.intro-film) {
+  position: absolute;
+  inset: 0;
   background: #080b0b;
   color: var(--ivory);
   overflow: hidden;
@@ -245,6 +249,12 @@
   inset: 0;
   opacity: 0;
   transition: opacity 0.2s;
+  /* The WebGL canvas is purely visual: it must never intercept a tap
+     meant for the skip control (or anything else). The film layers sit
+     below the skip row by z-index, but pointer-events is the explicit
+     guarantee — a canvas that can receive pointer events is a tap trap
+     waiting for a stacking change. */
+  pointer-events: none;
 }
 .root :global(.film-canvas canvas) {
   display: block;
@@ -325,6 +335,8 @@
   padding: 0;
   font-size: 11px;
   letter-spacing: 0;
+  /* Taps fire immediately: no double-tap-zoom delay on mobile. */
+  touch-action: manipulation;
 }
 .root :global(.film-timeline) {
   position: absolute;
@@ -333,6 +345,8 @@
   right: 0;
   height: 1px;
   background: #573b28;
+  /* Purely visual progress bar; never a tap target. */
+  pointer-events: none;
 }
 .root :global(.film-timeline > span) {
   display: block;
@@ -515,13 +529,35 @@
     display: none;
   }
   .root :global(.film-bottom) {
-    bottom: 20px;
+    /* Clear the home-indicator / gesture-navigation zone on notched
+       phones: the row used to sit a flat 20px from the viewport bottom,
+       so its lower edge fell inside the OS gesture zone where taps are
+       swallowed instead of reaching the button. */
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
   }
   .root :global(.film-bottom > span) {
     font-size: 7px;
   }
   .root :global(.film-vignette) {
     box-shadow: inset 0 0 70px 10px #0008;
+  }
+  /*
+   * Narrow viewports: hold the logo at its fitted size through the exit
+   * beat. The desktop zoom-out ends at scale(1.7), which on a 390px phone
+   * blows the wordmark to ~590px wide — cut off on both sides while the
+   * film fades over the sign-in form ("cut off or jumbled", beta Dec 1).
+   * The assemble (0.26 → 1.05) and the 4s duration are unchanged.
+   */
+  @keyframes vector-camera {
+    0% {
+      transform: scale(0.26) rotateY(-18deg);
+      opacity: 0.1;
+    }
+    55%,
+    100% {
+      transform: scale(1.05) rotateY(0);
+      opacity: 1;
+    }
   }
 }
 @media (max-height: 750px) {
@@ -555,7 +591,7 @@
     transition: none !important;
     scroll-behavior: auto !important;
   }
-  .root :global(.intro-film) {
+  .root :global(.intro-overlay) {
     display: none;
   }
   .root :global(.login-schematics path) {

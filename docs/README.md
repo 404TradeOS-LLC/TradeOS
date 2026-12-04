@@ -38,6 +38,7 @@ related_code:
   - .github/workflows/preview-database-url-drift.yml  # drift issues are filed unlabeled (the type:bug/area:backend labels do not exist as GitHub labels)
   - .github/workflows/sprint-governance.yml
   - .github/workflows/migration-safety.yml
+  - .github/workflows/provision-staging-s052-identities.yml
   - .github/workflows/s036-index-evidence.yml
   - app/scripts/s036-index-evidence.sh
   - .github/workflows/stale-pr-check.yml
@@ -81,7 +82,9 @@ source-only infrastructure until reviewed/merged and separately approved for
 staging execution; #810 acceptance remains open.
 
 
-The main-only [staging migration workflow](../.github/workflows/deploy-staging-migrations.yml) now checks for a known collision between Prisma's invoice expand migration and pre-existing Supabase-side schema changes **before** applying pending migrations. A failure indicates required ledger/schema reconciliation, not permission to retry or mark migrations applied without verified DDL. See [the deployment guide](DEPLOYMENT_GUIDE.md) and [the environment audit](research/github-environment-audit-2026-10-23.md).
+The main-only [staging migration workflow](../.github/workflows/deploy-staging-migrations.yml) now checks for a known collision between Prisma's invoice expand migration and pre-existing Supabase-side schema changes **before** applying pending migrations. A failure indicates required ledger/schema reconciliation, not permission to retry or mark migrations applied without verified DDL. After applying, it verifies the Prisma ledger against the build-time manifest with the shared manifest-vs-ledger comparison (`scripts/compare-migration-ledger.mjs`, strict mode). See [the deployment guide](DEPLOYMENT_GUIDE.md) and [the environment audit](research/github-environment-audit-2026-10-23.md).
+
+The manual, staging-only [S052 identity provisioning workflow](../.github/workflows/provision-staging-s052-identities.yml) creates the synthetic S052 admin + inactive app rows (users + TEST Org memberships) for auth users that already exist in staging Auth. It never sets passwords and never reverts a founder flip; the foreign-tenant membership is provisioned only when a foreign owner email is passed at dispatch. Tables with intentionally zero RLS policies (Team & Time, ABC OAuth states) are recorded in [INTENTIONAL_ZERO_POLICY_TABLES.md](architecture/INTENTIONAL_ZERO_POLICY_TABLES.md) — do not add policies to them.
 
 
 
@@ -91,7 +94,7 @@ For staging, read [the Preview deployment QA checklist](QA_PREVIEW_DEPLOYMENT_CH
 
 October 27 live reads found staging Supabase healthy, but a 15-migration gap relative to current `main`, three non-forced Team & Time RLS tables, mismatched older READY Preview builds and HTTP 403 when listing Vercel environment metadata. The ignored later builds were deliberate path-based skips, not evidence of an application build failure. **Do not certify newer staging code until environment isolation is proved, the schema is reconciled, matching builds are READY and authenticated journeys pass.** Never print or copy service-role keys or database URLs into issues, tests or documentation.
 
-The single authoritative staging run is `.github/workflows/staging-orchestrator.yml`: on a push to `staging` (or a manual dispatch of the current staging head) it records one approved SHA, runs a read-only staging database preflight, waits for both Vercel Git deployments of that SHA to reach READY, verifies deployed SHA via backend `/health` plus `/ready` and frontend reachability, re-verifies the staging head, then captures canonical beta evidence through a reusable-workflow call and publishes one PASS/FAIL verdict naming the first failing dependency and its repair. It never applies migrations (the main-only `deploy-staging-migrations.yml` remains the only migration path) and never merges. The preflight itself performs reads only; the guarded full evidence phase invoked through beta-evidence may create records in the non-production smoke tenant. The staging branch itself is fast-forwarded from approved SHAs only; the diverged pre-2026-10-27 staging line is preserved at branch `archive/staging-20261005`.
+The single authoritative staging run is `.github/workflows/staging-orchestrator.yml`: on a push to `staging` (or a manual dispatch of the current staging head) it records one approved SHA, verifies the committed migration manifest matches the tracked Prisma migration folders, runs a read-only staging database preflight (including the shared manifest-vs-ledger comparison), waits for both Vercel Git deployments of that SHA to reach READY and for each staging alias to report the approved SHA from its own live identity endpoint, verifies deployed SHA via backend `/health` plus `/ready` and the frontend runtime identity, re-verifies the staging head, then captures canonical beta evidence through a reusable-workflow call and publishes one PASS/FAIL verdict naming the first failing dependency and its repair. It never applies migrations (the main-only `deploy-staging-migrations.yml` remains the only migration path) and never merges. The preflight itself performs reads only; the guarded full evidence phase invoked through beta-evidence may create records in the non-production smoke tenant. The staging branch itself is fast-forwarded from approved SHAs only; the diverged pre-2026-10-27 staging line is preserved at branch `archive/staging-20261005`.
 
 
 Merge queue operations are documented in [testing/MERGE_QUEUE.md](testing/MERGE_QUEUE.md).
@@ -103,6 +106,8 @@ its default workflow token remains read-only. Both required-check providers
 include `merge_group`, and Docs consistency uses the group's immutable base SHA.
 
 ## PR Commander — autonomous PR coordination (live, armed)
+
+The [staging proof and holds procedure](REPOSITORY_GOVERNANCE.md#pr-commander-staging-proof-and-holds) describes how to make a staging requirement visible to the merge evaluator and record the exact-head evidence.
 
 The [PR Commander](PR_COMMANDER.md) (`.github/workflows/pr-commander.yml`,
 merged as PR #964) sweeps every open pull request hourly at :17 UTC,
@@ -218,7 +223,7 @@ Use these files first:
 - `docs/decisions/ADR-010-customer-magic-link-portal.md` for the approved customer-scoped public portal identity and contract-signing boundary
 - `docs/DEPLOYMENT_GUIDE.md` for deployment environment variables, migration rollout, and approved production migration-history reconciliation procedures
 - `docs/DOC_OWNERSHIP.yml` for required documentation updates by code path
-- `docs/athena/README.md` for Athena platform doctrine, contracts, and the A1 kernel roadmap (implementation truth for the A1 kernel foundation itself still lives in `docs/CURRENT_STATE.md`)
+- `docs/athena/README.md` for Athena platform doctrine, contracts, and the A1 kernel roadmap (implementation truth for the A1 kernel foundation itself still lives in `docs/CURRENT_STATE.md`); performance budgets are recorded in `docs/athena/12-testing/README.md` ("Performance budgets — athena:perf")
 - `docs/athena/SECURITY_MODEL.md` for Athena trust boundaries, approval rules, and forbidden patterns
 
 `docs/CI_ACCELERATION.md` is supporting operational documentation for the CI throughput/evidence workflows. It does not replace Repository Governance or the numbered-sprint protocol.
@@ -312,7 +317,7 @@ npm run pr:preflight -- --base origin/main
 The preflight computes changed paths using the same ownership machinery as `docs:check`, reports the exact required owner documents, fails fast before expensive verification when `--run` is used and required docs are missing, and prints the minimum relevant local app/web verification lanes. `npm run pr:preflight:run -- --base origin/main` runs that scoped local plan after documentation ownership is satisfied. This is a contributor-speed tool; required GitHub checks remain authoritative.
 
 The repository verification workflow runs backend typechecking, unit tests,
-Athena contract/smoke checks, Prisma schema validation, production-dependency
+Athena contract/smoke/perf checks, Prisma schema validation, production-dependency
 security auditing, build verification, live integration/migration rehearsal,
 and tracked-source cleanliness checks. The frontend gate runs production-
 dependency auditing, framework-free unit tests, lint, build, and the same
@@ -527,7 +532,7 @@ The protected `.github/workflows/backfill-abc-materials.yml` operator workflow n
 
 **ABC sandbox workflow startup (2026-10-15):** The pre-checkout confirmation step must use workspace-root `working-directory: .`, while post-checkout tests and the read-only Product API probe use `app`. GitHub run #38797027952 failed on a missing pre-checkout directory before reaching ABC; a green PR validation does not replace an owner-triggered real sandbox verification.
 
-**ABC Supply Product API live proof (issue #735):** The manual [ABC sandbox catalog evidence runbook](operations/ABC_SUPPLY_CATALOG_SANDBOX_EVIDENCE.md) explains how to obtain real `product.read` catalog-pagination evidence without storing supplier content, retrieving customer-specific prices, or claiming full import. The associated workflow is disabled until deliberately dispatched from `main` with authorized sandbox credentials.
+**ABC Supply Product API live proof (issue #735):** The manual [ABC sandbox catalog evidence runbook](operations/ABC_SUPPLY_CATALOG_SANDBOX_EVIDENCE.md) explains how to obtain real `product.read` catalog-pagination evidence without storing supplier content, retrieving customer-specific prices, or claiming full import. The associated workflow is disabled until deliberately dispatched from `main` with authorized sandbox credentials. Its Phase 0 mode (`phase0 = true`) samples three 1000-item pages plus one hierarchy page and reports totals, page latency p50/p95, and a field census — counts only, still zero stored rows. Phase 0 uses a 120 s per-request timeout (2 attempts, 20-minute job cap) because the first live run failed on the 12 s interactive timeout; failures now report a distinct code. The hierarchy census records shape deviations as findings instead of failing, after the second live run failed on real sandbox levels that do not all carry `code`/`label`; the hierarchy page is read through the probe-only `listHierarchyRaw`. The step summary is also echoed to the job log, since the summary markdown is only readable in the authenticated web UI. Phase 2 adds the actual import: the manual [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md) and `abc-sandbox-catalog-import.yml` workflow (confirmation `IMPORT_ABC_SANDBOX_CATALOG`) run `run-abc-catalog-import.ts` — dry-run first, then a bounded write with in-job resume (`resume_to_completion`), and the full import with an optional second identical run that must be 0 adds / 0 updates — against a disposable Postgres in the runner, never prices, never `SupplierProduct`/`Material` rows. A cross-dispatch resume by run id needs a persistent database, so it cannot run against this workflow's disposable DB. Dry runs now log one stderr line per hierarchy and item page (counts only), the workflow tees the CLI's stderr to the live step log, and a CLI exit without a report fails validation with the CLI exit code instead of a bare JSON SyntaxError. The evidence workflow also has a tail probe (`tail_pages`, e.g. `257,258,259`) that re-reads explicit catalog pages in isolation through the importer's own read path (`listRaw`, `familyItems: false`) and reports per-page counts, uniqueness, and status split — counts only — to diagnose the final-page shortfall two full imports hit (page 259 returning 491 items against totals 258,494/259). That shortfall is now accepted as documented provider drift (founder decision 2026-11-30, #735): the importer tolerates a final-page shortfall of up to 3 items, records it as `providerDriftItems` on the run report, and the workflow reconciliation accepts it; anything larger still fails the run. A staging-DB run is blocked on credential placement: no single GitHub environment holds both the ABC credentials (`abc-sandbox`) and a staging database URL (`staging`).
 
 The staging database uses its own manually dispatched Prisma migration workflow at `.github/workflows/deploy-staging-migrations.yml`. It runs only from `main`, targets the verified TradeOS Staging project ref, and calls the repository's `app/scripts/deploy-migrations.sh` so Prisma history and restricted-role grants stay aligned. Configure `STAGING_DATABASE_ADMIN_URL` and `STAGING_APP_DB_ROLE_PASSWORD` as secrets in the GitHub `staging` Environment; never reuse Production secrets. The workflow verifies the database host, invoice backfill precondition, and final Prisma ledger.
 

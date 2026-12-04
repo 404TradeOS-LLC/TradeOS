@@ -24,11 +24,12 @@ interface StickyTaskActionProps {
  *
  * One dominant mobile action above the Control Dock with safe-area clearance
  * (`.stitch/DESIGN.md` §10–11): the shell sticks to
- * `bottom-[calc(4.5rem+env(safe-area-inset-bottom))]` — the 4.5rem dock height
- * plus the device safe area — and renders one full-width primary Button
+ * `bottom-[var(--control-dock-height)]` — the measured dock height from
+ * globals.css, plus the device safe area — and renders one full-width primary Button
  * (`min-h-11`, the 44px touch target) with an optional supporting hint below
- * it. At `md` and above there is no Control Dock, so the shell goes static
- * and unstyled and the button shrinks to its natural width.
+ * it. At `md` and above the shell goes static and unstyled and the button
+ * shrinks to its natural width (the dock itself is fixed at every width,
+ * so the wide-screen composer must clear it too — see athena-workspace).
  *
  * Use only when one bottom action materially advances the current mobile
  * task (Save Expense, Approve Change, Record Payment, Use in Estimate,
@@ -57,7 +58,7 @@ export function StickyTaskAction({
   return (
     <div
       className={cn(
-        "sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-10 border-t border-border/70 bg-card/95 pt-4 backdrop-blur md:static md:z-auto md:border-0 md:bg-transparent md:pt-0 md:backdrop-blur-none",
+        "sticky bottom-[var(--control-dock-height)] z-10 border-t border-border/70 bg-card/95 pt-4 backdrop-blur md:static md:z-auto md:border-0 md:bg-transparent md:pt-0 md:backdrop-blur-none",
         className,
       )}
     >

@@ -29,6 +29,15 @@ const mockPrisma = {
   contract: {
     findFirst: jest.fn(),
   },
+  organization: {
+    findUnique: jest.fn(),
+  },
+  organizationSettings: {
+    findUnique: jest.fn(),
+  },
+  brandProfile: {
+    findUnique: jest.fn(),
+  },
 };
 
 const mockProposalGenerator = {
@@ -40,13 +49,22 @@ const mockAthenaEventService = {
   publish: jest.fn(),
 };
 
+const mockActivityRecord = jest.fn().mockResolvedValue(undefined);
+
 const proposalUpdatedAt = new Date("2026-11-13T12:00:00.000Z");
+
+// Beta item #7: staff acceptance requires a drawn signature. The fixture
+// is the same minimal real PNG the portal acceptance tests use — 8 PNG
+// magic bytes, so it passes the shared `isValidSignatureDataUrl` rule.
+const STAFF_SIGNATURE_DATA_URL = "data:image/png;base64,iVBORw0KGgo=";
+const STAFF_ACCEPT_INPUT = { signerName: "Jamie Carter", signatureDataUrl: STAFF_SIGNATURE_DATA_URL };
 
 function proposalRow(status: string) {
   return {
     id: "proposal-1",
     projectId: "project-1",
     estimateId: "estimate-1",
+    idempotencyKey: "9a8b7c6d-5e4f-4321-8abc-0123456789ab",
     status,
     companyName: null,
     showLineItemDetail: false,
@@ -76,7 +94,7 @@ jest.mock("../modules/proposal-generator/service", () => ({
 }));
 jest.mock("../modules/intelligence/service", () => ({
   ActivityTimelineService: jest.fn().mockImplementation(() => ({
-    record: jest.fn().mockResolvedValue(undefined),
+    record: mockActivityRecord,
   })),
 }));
 jest.mock("../modules/athena-events/service", () => ({
@@ -96,13 +114,40 @@ describe("ProposalsService", () => {
       deliveriesCreated: 0,
       deduplicated: false,
     });
+    // Beta item #11: no brand configured anywhere by default, so the
+    // company default falls through to the organization record name (or
+    // the caller-supplied fallback). Tests opt into a configured name
+    // explicitly.
+    mockPrisma.organization.findUnique.mockResolvedValue(null);
+    mockPrisma.organizationSettings.findUnique.mockResolvedValue(null);
+    mockPrisma.brandProfile.findUnique.mockResolvedValue(null);
   });
 
   it("rejects proposal creation from a draft estimate", async () => {
     mockPrisma.estimate.findFirst.mockResolvedValue({ id: "estimate-1", projectId: "project-1", orgId: "org-1", status: "draft", totalPrice: 0 });
 
     const service = new ProposalsService();
-    await expect(service.create({ orgId: "org-1", estimateId: "estimate-1" })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.create({ orgId: "org-1", estimateId: "estimate-1" })).rejects.toMatchObject({ statusCode: 409, details: { code: "estimate_not_finalized" } });
+    expect(mockPrisma.proposal.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects reusing an idempotency key with different details, with the stable key-reuse code", async () => {
+    const input = { orgId: "org-1", estimateId: "estimate-1", finalPrice: 7125.37 };
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", projectId: "project-1", orgId: "org-1", status: "ready", totalPrice: 7125.37,
+    });
+    // Same key, different request hash: the stored attempt is a different
+    // create, so this is key reuse — not a replay and not a fresh create.
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      ...proposalRow("draft"),
+      idempotencyKey: "9a8b7c6d-5e4f-4321-8abc-0123456789ab",
+      idempotencyHash: "0".repeat(64),
+    });
+
+    const service = new ProposalsService();
+    await expect(
+      service.createWithIdempotency(input, "9a8b7c6d-5e4f-4321-8abc-0123456789ab"),
+    ).rejects.toMatchObject({ statusCode: 409, details: { code: "idempotency_key_reused" } });
     expect(mockPrisma.proposal.create).not.toHaveBeenCalled();
   });
 
@@ -179,6 +224,118 @@ describe("ProposalsService", () => {
     expect(first.replayed).toBe(false);
     expect(replay).toMatchObject({ replayed: true, proposal: { id: "proposal-1" } });
     expect(mockPrisma.proposal.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("records a status-check confirmation event on a fresh create with confirmedNoMatch", async () => {
+    const input = { orgId: "org-1", estimateId: "estimate-1", finalPrice: 7125.37, confirmedNoMatch: true };
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", projectId: "project-1", orgId: "org-1", status: "ready", totalPrice: 7125.37,
+    });
+    mockPrisma.proposal.findFirst.mockResolvedValue(null);
+    mockPrisma.proposal.create.mockResolvedValue({ ...proposalRow("draft"), id: "proposal-1" });
+
+    const service = new ProposalsService();
+    const result = await service.createWithIdempotency(input, "9a8b7c6d-5e4f-4321-8abc-0123456789ab");
+
+    expect(result.replayed).toBe(false);
+    expect(mockActivityRecord).toHaveBeenCalledTimes(1);
+    expect(mockActivityRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orgId: "org-1",
+        entityType: "project",
+        entityId: "project-1",
+        eventType: "proposal.status_check_confirmed",
+      }),
+    );
+  });
+
+  it("records a status-check confirmation event on an unkeyed create with confirmedNoMatch", async () => {
+    const input = { orgId: "org-1", estimateId: "estimate-1", finalPrice: 7125.37, confirmedNoMatch: true };
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", projectId: "project-1", orgId: "org-1", status: "ready", totalPrice: 7125.37,
+    });
+    mockPrisma.proposal.create.mockResolvedValue({ ...proposalRow("draft"), id: "proposal-1" });
+
+    const service = new ProposalsService();
+    const result = await service.create(input);
+
+    expect(result.id).toBe("proposal-1");
+    expect(mockActivityRecord).toHaveBeenCalledTimes(1);
+    expect(mockActivityRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orgId: "org-1",
+        entityType: "project",
+        entityId: "project-1",
+        eventType: "proposal.status_check_confirmed",
+      }),
+    );
+  });
+
+  it("does not record a confirmation event on an unkeyed create without the flag", async () => {
+    const input = { orgId: "org-1", estimateId: "estimate-1", finalPrice: 7125.37 };
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", projectId: "project-1", orgId: "org-1", status: "ready", totalPrice: 7125.37,
+    });
+    mockPrisma.proposal.create.mockResolvedValue({ ...proposalRow("draft"), id: "proposal-1" });
+
+    await new ProposalsService().create(input);
+
+    expect(mockActivityRecord).not.toHaveBeenCalled();
+  });
+
+  it("does not record a second confirmation event on replay", async () => {
+    const input = { orgId: "org-1", estimateId: "estimate-1", finalPrice: 7125.37, confirmedNoMatch: true };
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", projectId: "project-1", orgId: "org-1", status: "ready", totalPrice: 7125.37,
+    });
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce(null).mockImplementationOnce(async () => ({
+      ...proposalRow("draft"),
+      idempotencyHash: mockPrisma.proposal.create.mock.calls[0][0].data.idempotencyHash,
+    }));
+    mockPrisma.proposal.create.mockResolvedValue({ ...proposalRow("draft"), id: "proposal-1" });
+
+    const service = new ProposalsService();
+    await service.createWithIdempotency(input, "9a8b7c6d-5e4f-4321-8abc-0123456789ab");
+    await service.createWithIdempotency(input, "9a8b7c6d-5e4f-4321-8abc-0123456789ab");
+
+    expect(mockActivityRecord).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not record a confirmation event without the flag", async () => {
+    const input = { orgId: "org-1", estimateId: "estimate-1", finalPrice: 7125.37 };
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", projectId: "project-1", orgId: "org-1", status: "ready", totalPrice: 7125.37,
+    });
+    mockPrisma.proposal.findFirst.mockResolvedValue(null);
+    mockPrisma.proposal.create.mockResolvedValue({ ...proposalRow("draft"), id: "proposal-1" });
+
+    await new ProposalsService().createWithIdempotency(input, "9a8b7c6d-5e4f-4321-8abc-0123456789ab");
+
+    expect(mockActivityRecord).not.toHaveBeenCalled();
+  });
+
+  it("confirmedNoMatch does not change the idempotency hash", async () => {
+    const base = { orgId: "org-1", estimateId: "estimate-1", finalPrice: 7125.37 };
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", projectId: "project-1", orgId: "org-1", status: "ready", totalPrice: 7125.37,
+    });
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce(null).mockImplementationOnce(async () => ({
+      ...proposalRow("draft"),
+      idempotencyHash: mockPrisma.proposal.create.mock.calls[0][0].data.idempotencyHash,
+    }));
+    mockPrisma.proposal.create.mockResolvedValue({ ...proposalRow("draft"), id: "proposal-1" });
+
+    const service = new ProposalsService();
+    const first = await service.createWithIdempotency(base, "9a8b7c6d-5e4f-4321-8abc-0123456789ab");
+    const replay = await service.createWithIdempotency(
+      { ...base, confirmedNoMatch: true },
+      "9a8b7c6d-5e4f-4321-8abc-0123456789ab",
+    );
+
+    expect(first.replayed).toBe(false);
+    expect(replay.replayed).toBe(true);
+    expect(mockPrisma.proposal.create).toHaveBeenCalledTimes(1);
+    expect(mockActivityRecord).not.toHaveBeenCalled();
   });
 
   it("an idempotency replay returns the original proposal's selections, allowances, and allowances total", async () => {
@@ -425,6 +582,53 @@ describe("ProposalsService", () => {
     await expect(service.send("proposal-1", "org-1")).rejects.toThrow("already been sent");
   });
 
+  it("rejects sending a proposal with no customer linked", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      ...proposalRow("draft"),
+      project: { orgId: "org-1", customer: null },
+    });
+
+    const service = new ProposalsService();
+    await expect(service.send("proposal-1", "org-1", "owner-1")).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.send("proposal-1", "org-1", "owner-1")).rejects.toThrow("Link a customer");
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+    expect(mockAthenaEventService.publish).not.toHaveBeenCalled();
+  });
+
+  it("rejects sending a proposal whose customer has no email address", async () => {
+    mockPrisma.proposal.findFirst
+      .mockResolvedValueOnce({
+        ...proposalRow("draft"),
+        project: { orgId: "org-1", customer: { id: "customer-1", email: null } },
+      })
+      .mockResolvedValueOnce({
+        ...proposalRow("draft"),
+        project: { orgId: "org-1", customer: { id: "customer-1", email: "   " } },
+      });
+
+    const service = new ProposalsService();
+    await expect(service.send("proposal-1", "org-1", "owner-1")).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.send("proposal-1", "org-1", "owner-1")).rejects.toThrow("Link a customer");
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+    expect(mockAthenaEventService.publish).not.toHaveBeenCalled();
+  });
+
+  it("rejects resending a proposal with no customer linked", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      ...proposalRow("sent"),
+      project: { orgId: "org-1", customer: null },
+    });
+
+    await expect(new ProposalsService().resend("proposal-1", "org-1", "owner-1")).rejects.toMatchObject({ statusCode: 409 });
+    expect(mockPrisma.proposal.update).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+  });
+
   it("accepts a sent proposal", async () => {
     mockPrisma.proposal.findFirst
       .mockResolvedValueOnce({
@@ -454,6 +658,10 @@ describe("ProposalsService", () => {
         sentAt: new Date(),
         viewedAt: null,
         respondedAt: new Date(),
+        signerName: "Jamie Carter",
+        signerEmail: "customer@example.com",
+        signatureDataUrl: STAFF_SIGNATURE_DATA_URL,
+        signedAt: new Date(),
         createdAt: new Date(),
         deliveries: [],
         project: { orgId: "org-1", customer: { email: "customer@example.com" } },
@@ -461,17 +669,63 @@ describe("ProposalsService", () => {
     mockPrisma.proposal.updateMany.mockResolvedValue({ count: 1 });
 
     const service = new ProposalsService();
-    const proposal = await service.accept("proposal-1", "org-1", "owner-1");
+    const proposal = await service.accept("proposal-1", "org-1", "owner-1", STAFF_ACCEPT_INPUT);
 
     expect(proposal.status).toBe("accepted");
+    expect(proposal.signerName).toBe("Jamie Carter");
+    expect(proposal.signerEmail).toBe("customer@example.com");
+    expect(proposal.signatureDataUrl).toBe(STAFF_SIGNATURE_DATA_URL);
+    expect(proposal.signedAt).toBeInstanceOf(Date);
+    expect(mockPrisma.proposal.updateMany).toHaveBeenCalledWith({
+      where: { id: "proposal-1", status: "sent", project: { orgId: "org-1" } },
+      data: expect.objectContaining({
+        status: "accepted",
+        respondedAt: expect.any(Date),
+        signerName: "Jamie Carter",
+        signerEmail: "customer@example.com",
+        signatureDataUrl: STAFF_SIGNATURE_DATA_URL,
+        signedAt: expect.any(Date),
+      }),
+    });
     expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           eventType: "proposal.accepted",
+          metadataJson: {
+            previousStatus: "sent",
+            newStatus: "accepted",
+            signerName: "Jamie Carter",
+            source: "staff_recorded",
+          },
         }),
       })
     );
     expect(mockPrisma.project.update).toHaveBeenCalledWith({ where: { id: "project-1" }, data: { status: "awarded" } });
+  });
+
+  it("rejects staff acceptance without a signer name or a drawn signature", async () => {
+    const service = new ProposalsService();
+    for (const input of [
+      undefined,
+      { signerName: "", signatureDataUrl: STAFF_SIGNATURE_DATA_URL },
+      { signerName: "   ", signatureDataUrl: STAFF_SIGNATURE_DATA_URL },
+      { signerName: "Jamie Carter", signatureDataUrl: "" },
+      // A typed name alone is not attributable.
+      { signerName: "Jamie Carter", signatureDataUrl: "Jamie Carter" },
+      // One zero byte: decodes, but is not an image.
+      { signerName: "Jamie Carter", signatureDataUrl: "data:image/png;base64,AA==" },
+      // Base64-encoded prose: decodes, but has no PNG magic bytes.
+      { signerName: "Jamie Carter", signatureDataUrl: "data:image/png;base64,aGVsbG8gd29ybGQ=" },
+      // PNG bytes declared as JPEG: the magic bytes must match the type.
+      { signerName: "Jamie Carter", signatureDataUrl: "data:image/jpeg;base64,iVBORw0KGgo=" },
+    ]) {
+      // The service validates the signer record before loading the row,
+      // so no findFirst stub is needed for these rejections.
+      await expect(service.accept("proposal-1", "org-1", "owner-1", input as never)).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
   });
 
   it("marks a sent proposal viewed with an organization-scoped conditional transition", async () => {
@@ -504,17 +758,23 @@ describe("ProposalsService", () => {
     mockPrisma.proposalDelivery.create.mockResolvedValue({});
 
     const service = new ProposalsService();
-    await service.accept("proposal-1", "org-1", "owner-1");
+    await service.accept("proposal-1", "org-1", "owner-1", STAFF_ACCEPT_INPUT);
 
     expect(mockPrisma.proposal.updateMany).toHaveBeenCalledWith({
       where: { id: "proposal-1", status: "viewed", project: { orgId: "org-1" } },
-      data: expect.objectContaining({ status: "accepted", respondedAt: expect.any(Date) }),
+      data: expect.objectContaining({
+        status: "accepted",
+        respondedAt: expect.any(Date),
+        signerName: "Jamie Carter",
+        signatureDataUrl: STAFF_SIGNATURE_DATA_URL,
+        signedAt: expect.any(Date),
+      }),
     });
     expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           eventType: "proposal.accepted",
-          metadataJson: { previousStatus: "viewed", newStatus: "accepted" },
+          metadataJson: { previousStatus: "viewed", newStatus: "accepted", signerName: "Jamie Carter", source: "staff_recorded" },
         }),
       })
     );
@@ -602,7 +862,7 @@ describe("ProposalsService", () => {
     mockPrisma.proposal.findFirst.mockResolvedValue({ id: "proposal-1", status: "draft" });
 
     const service = new ProposalsService();
-    await expect(service.accept("proposal-1", "org-1")).rejects.toThrow("cannot be accepted");
+    await expect(service.accept("proposal-1", "org-1", undefined, STAFF_ACCEPT_INPUT)).rejects.toThrow("cannot be accepted");
   });
 
   it("persists a canonical declined status and emits a canonical decline event", async () => {
@@ -645,7 +905,7 @@ describe("ProposalsService", () => {
     mockPrisma.proposal.updateMany.mockResolvedValue({ count: 0 });
 
     const service = new ProposalsService();
-    await expect(service.accept("proposal-1", "org-1", "owner-1")).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.accept("proposal-1", "org-1", "owner-1", STAFF_ACCEPT_INPUT)).rejects.toMatchObject({ statusCode: 409 });
     expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
     expect(mockPrisma.project.update).not.toHaveBeenCalled();
   });
@@ -935,6 +1195,117 @@ describe("ProposalsService", () => {
     expect(preview.paymentSchedule).toHaveLength(3);
   });
 
+  it("previews the org's configured Brand Studio company name instead of the organization record name (beta item #11)", async () => {
+    // Beta staging run Dec 1: the form defaulted to the organization
+    // record name ("404 TradeOS LLC") while the org trades as
+    // "Demo Contractor Co." — the same name the PDFs print after #1227.
+    // The form default and the PDF rendering must agree.
+    mockPrisma.project.findFirst.mockResolvedValue({
+      id: "project-1",
+      name: "Demo Unit A — Condo Turnover",
+      orgId: "org-1",
+      jobType: "remodel",
+      simpleScope: "Condo turnover punch list.",
+      siteAddress: "1 Demo Way",
+      organization: { name: "404 TradeOS LLC" },
+      customer: { name: "Demo Unit A" },
+      siteVisits: [],
+    });
+    mockPrisma.brandProfile.findUnique.mockResolvedValue({ companyDisplayName: "Demo Contractor Co." });
+    mockPrisma.organization.findUnique.mockResolvedValue({ name: "404 TradeOS LLC", phone: null, email: null, address: null, logoUrl: null });
+
+    const service = new ProposalsService();
+    const preview = await service.previewProjectDraft("project-1", "org-1");
+
+    expect(preview.companyName).toBe("Demo Contractor Co.");
+  });
+
+  it("previews the legacy settings company name when no Brand Studio name is configured (beta item #11)", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({
+      id: "project-1",
+      name: "Smith Residence Roof Replacement",
+      orgId: "org-1",
+      jobType: "roofing",
+      simpleScope: "Replace existing shingle roof and haul away debris.",
+      siteAddress: "123 Main St",
+      organization: { name: "404 TradeOS LLC" },
+      customer: { name: "Jane Smith" },
+      siteVisits: [],
+    });
+    mockPrisma.organizationSettings.findUnique.mockResolvedValue({ settingsJson: { companyName: "Demo Contractor Co." } });
+    mockPrisma.organization.findUnique.mockResolvedValue({ name: "404 TradeOS LLC", phone: null, email: null, address: null, logoUrl: null });
+
+    const service = new ProposalsService();
+    const preview = await service.previewProjectDraft("project-1", "org-1");
+
+    expect(preview.companyName).toBe("Demo Contractor Co.");
+  });
+
+  it("keeps an explicit company name ahead of the org default on preview (beta item #11)", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({
+      id: "project-1",
+      name: "Smith Residence Roof Replacement",
+      orgId: "org-1",
+      jobType: "roofing",
+      simpleScope: "Replace existing shingle roof and haul away debris.",
+      siteAddress: "123 Main St",
+      organization: { name: "404 TradeOS LLC" },
+      customer: { name: "Jane Smith" },
+      siteVisits: [],
+    });
+    mockPrisma.brandProfile.findUnique.mockResolvedValue({ companyDisplayName: "Demo Contractor Co." });
+
+    const service = new ProposalsService();
+    const preview = await service.previewProjectDraft("project-1", "org-1", "Acme Roofing");
+
+    expect(preview.companyName).toBe("Acme Roofing");
+    expect(mockPrisma.brandProfile.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("stores the org's configured company name on an estimate-backed create without one (beta item #11)", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      projectId: "project-1",
+      orgId: "org-1",
+      status: "ready",
+      totalPrice: 604,
+    });
+    mockPrisma.brandProfile.findUnique.mockResolvedValue({ companyDisplayName: "Demo Contractor Co." });
+    mockPrisma.organization.findUnique.mockResolvedValue({ name: "404 TradeOS LLC", phone: null, email: null, address: null, logoUrl: null });
+    mockPrisma.proposal.create.mockResolvedValue({ id: "proposal-1", projectId: "project-1", estimateId: "estimate-1", status: "draft", deliveries: [] });
+
+    const service = new ProposalsService();
+    await service.create({ orgId: "org-1", estimateId: "estimate-1" });
+
+    expect(mockPrisma.proposal.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ companyName: "Demo Contractor Co." }) }),
+    );
+  });
+
+  it("stores the org's configured company name on a project-first create without one (beta item #11)", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({
+      id: "project-1",
+      name: "Demo Unit A — Condo Turnover",
+      orgId: "org-1",
+      jobType: "remodel",
+      simpleScope: "Condo turnover punch list.",
+      siteAddress: "1 Demo Way",
+      organization: { name: "404 TradeOS LLC" },
+      customer: { name: "Demo Unit A" },
+      siteVisits: [],
+    });
+    mockPrisma.brandProfile.findUnique.mockResolvedValue({ companyDisplayName: "Demo Contractor Co." });
+    mockPrisma.organization.findUnique.mockResolvedValue({ name: "404 TradeOS LLC", phone: null, email: null, address: null, logoUrl: null });
+    mockPrisma.proposal.create.mockResolvedValue({ id: "proposal-1", projectId: "project-1", estimateId: null, status: "draft", deliveries: [] });
+
+    const service = new ProposalsService();
+    await service.create({ orgId: "org-1", projectId: "project-1" });
+
+    expect(mockPrisma.proposal.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ companyName: "Demo Contractor Co." }) }),
+    );
+  });
+
   it("rejects sending a proposal when the payment schedule does not total 100 percent", async () => {
     mockPrisma.proposal.findFirst.mockResolvedValue({
       id: "proposal-1",
@@ -1003,5 +1374,168 @@ describe("ProposalsService", () => {
         }),
       })
     );
+  });
+});
+
+describe("ProposalsService owner-stated send gate", () => {
+  // Stated-total path (fix-list item 17, part 2; design §5): proposal
+  // send is the wired customer-estimate Truth Protocol boundary. An
+  // owner-stated amount never reaches a customer without the review
+  // gate (DES-10-F2 checklist complete AND stated-total variance $0).
+  // The Crowell numbers are the design's worked case: 7 lines summing
+  // to exactly $700.00, touch-ups 3.875 hrs × $40 = $155.
+  const CROWELL_DESCRIPTIONS = [
+    "Bathtub deep cleaning (cleaning only)",
+    "New flooring cleanup, vacuum + damp-mop, ~600 SF",
+    "Cabinet painting, one 4-ft cabinet, prime + paint white",
+    "Window cleaning, 11 windows inside/out",
+    "Paint touch-ups and caulking (up to 5 labor hrs)",
+    "Final detail cleaning",
+    "Garage door wall switch + remotes, install + sync + test",
+  ];
+  const CROWELL_LINES = [
+    { quantity: 3, unitOfMeasure: "HR", unitCost: 40, lineCost: 120 },
+    { quantity: 2, unitOfMeasure: "HR", unitCost: 40, lineCost: 80 },
+    { quantity: 1.5, unitOfMeasure: "HR", unitCost: 40, lineCost: 60 },
+    { quantity: 11, unitOfMeasure: "EA", unitCost: 15, lineCost: 165 },
+    { quantity: 3.875, unitOfMeasure: "HR", unitCost: 40, lineCost: 155 },
+    { quantity: 2, unitOfMeasure: "HR", unitCost: 40, lineCost: 80 },
+    { quantity: 1, unitOfMeasure: "HR", unitCost: 40, lineCost: 40 },
+  ];
+
+  function draftProposalRow() {
+    return {
+      id: "proposal-1",
+      projectId: "project-1",
+      estimateId: "estimate-1",
+      status: "draft",
+      updatedAt: proposalUpdatedAt,
+      paymentScheduleJson: [
+        { label: "Deposit", amountPercent: 50 },
+        { label: "Final", amountPercent: 50 },
+      ],
+      deliveries: [],
+      project: { orgId: "org-1", customer: { id: "customer-1", email: "customer@example.com" } },
+    };
+  }
+
+  function statedTotalEstimateRow(
+    overrides: {
+      estimate?: Record<string, unknown>;
+      lineItems?: Record<number, Record<string, unknown>>;
+    } = {},
+  ) {
+    const lineItems = CROWELL_LINES.map((line, index) => ({
+      id: `line-${index + 1}`,
+      estimateId: "estimate-1",
+      description: CROWELL_DESCRIPTIONS[index],
+      quantity: line.quantity,
+      unitOfMeasure: line.unitOfMeasure,
+      unitCost: line.unitCost,
+      lineCost: line.lineCost,
+      sortOrder: index + 1,
+      sourceKey: `athena:stated-total:v1:estimate-1:${index + 1}`,
+      ...(overrides.lineItems?.[index] ?? {}),
+    }));
+    return {
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      pricingBasis: "stated-total",
+      statedTotal: 700,
+      exclusionsReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      priceSourcesReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      // The statement date for the rebuilt owner-stated claims; recent
+      // so D1 staleness (12 months) never fires in the fixture.
+      createdAt: new Date("2026-12-03T00:00:00.000Z"),
+      lineItems,
+      ...overrides.estimate,
+    };
+  }
+
+  function mockSuccessfulSend() {
+    mockPrisma.proposal.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce({
+      ...proposalRow("sent"),
+      estimateId: "estimate-1",
+      sentAt: new Date(),
+      deliveries: [
+        {
+          id: "delivery-1",
+          proposalId: "proposal-1",
+          eventType: "proposal.sent",
+          deliveryChannel: "app",
+          recipientEmail: "customer@example.com",
+          actorUserId: "owner-1",
+          metadataJson: { previousStatus: "draft", newStatus: "sent" },
+          occurredAt: new Date(),
+          createdAt: new Date(),
+        },
+      ],
+    });
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockAthenaEventService.publish.mockResolvedValue({
+      event: {},
+      deliveriesCreated: 0,
+      deduplicated: false,
+    });
+  });
+
+  it("sends a reviewed stated-total proposal whose lines sum to the stated total", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce(draftProposalRow());
+    mockPrisma.estimate.findFirst.mockResolvedValue(statedTotalEstimateRow());
+    mockSuccessfulSend();
+
+    const proposal = await new ProposalsService().send("proposal-1", "org-1", "owner-1");
+    expect(proposal.status).toBe("sent");
+    expect(mockPrisma.proposal.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "sent" }) }),
+    );
+  });
+
+  it("refuses to send an unreviewed stated-total proposal and sends nothing", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce(draftProposalRow());
+    mockPrisma.estimate.findFirst.mockResolvedValue(
+      statedTotalEstimateRow({ estimate: { exclusionsReviewedAt: null, priceSourcesReviewedAt: null } }),
+    );
+
+    await expect(new ProposalsService().send("proposal-1", "org-1", "owner-1")).rejects.toThrow(
+      /cannot be sent/,
+    );
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses to send a reviewed stated-total proposal whose lines drifted from the stated total", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce(draftProposalRow());
+    // As first dictated: touch-ups 2 hrs × $40 = $80, lines sum $625.
+    mockPrisma.estimate.findFirst.mockResolvedValue(
+      statedTotalEstimateRow({ lineItems: { 4: { quantity: 2, lineCost: 80 } } }),
+    );
+
+    await expect(new ProposalsService().send("proposal-1", "org-1", "owner-1")).rejects.toThrow(
+      /cannot be sent/,
+    );
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("skips the gate entirely for a catalog estimate", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValueOnce(draftProposalRow());
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      pricingBasis: "catalog",
+      statedTotal: null,
+      lineItems: [],
+    });
+    mockSuccessfulSend();
+
+    const proposal = await new ProposalsService().send("proposal-1", "org-1", "owner-1");
+    expect(proposal.status).toBe("sent");
   });
 });

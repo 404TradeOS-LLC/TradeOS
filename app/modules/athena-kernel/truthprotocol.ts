@@ -1,0 +1,1295 @@
+// AIE-003 Slice 3 — Truth Protocol gates (AIE-004).
+//
+// Design: docs/athena/roadmap/aie-003-evidence-contracts-design.md §5, §9
+// Slice 3. `verifyDraftClaims` is pure + deterministic: exact-match-first,
+// no LLM, no model call, no new provider. It runs in the kernel after
+// `generateDraft` returns and before the draft reaches the contractor.
+//
+// Gate 1 (claim attachment) is construction-time: `buildClaims` (Slice 1)
+// attaches the claim set to the kernel result. This module is the
+// enforcement side of Gate 1 — a priced row with no attached claim is
+// refused, never silently rendered.
+//
+// Gate 2 (output verification) is this module. Gate 3 (audit) is the
+// ledger entry it returns, persisted on the generation record's provenance
+// by the kernel — claim ids + states, the verdict, and the evidence source
+// ids behind each asserted value. No raw prompts or raw draft text are
+// stored: refused assertions are recorded as parsed subject + value tokens
+// only, never as draft sentences.
+//
+// Founder decisions D1/D2 (Billy, 2026-12-02) are the policy this gate
+// enforces. D1: 90 days for supplier-influenced materials, 12 months for
+// labor rates; no `asOfDate` caps at `unverified`. D2(a): `unverified`
+// claims are shown labelled "unverified — reference data, confirm before
+// quoting"; `unverified` amounts must never appear in an estimate draft
+// that could be sent to a customer without review.
+//
+// State-by-destination decision table (the table the post-merge risk note
+// asked Slice 3 to agree on before shipping draft behavior):
+//
+//   state        contractor-chat   customer-estimate
+//   verified     pass              pass
+//   unverified   downgrade*        refuse (D2)
+//   stale        downgrade*        refuse (D1 staleness: the price is past
+//                                  its trust window — it cannot go to a
+//                                  customer without review either)
+//   conflicting  refuse            refuse
+//   unknown      refuse            refuse
+//
+//   * downgrade = the draft is delivered with the claim's qualifier
+//     appended and an `AthenaWarning` attached. A value already carrying
+//     its qualifier on the same line passes untouched.
+//
+//   Owner-stated exception (fix-list item 17, part 2; design §5): an
+//   `owner-stated` amount is `unverified` with evidence kind
+//   `owner-stated`, not `user-supplied` — so it downgrades (labelled
+//   "contractor-stated — confirm before quoting") in contractor chat
+//   and refuses in a customer-facing draft UNLESS the review gate is
+//   satisfied (DES-10-F2 checklist complete AND stated-total variance
+//   $0, passed as `ownerStatedGate`). When the gate is satisfied the
+//   claim passes, labelled (`truth_protocol_owner_stated_label`
+//   warning), and a total whose every matched amount is owner-stated
+//   passes under the same gate (the §5 derived-total rule).
+//
+// Supported assertion forms (exact-match-first; anything else is unscanned
+// in Slice 3 and the gap is stated, not hidden):
+//   - Amounts: `$` money tokens. A token binds to the nearest admitted
+//     subject name in its sentence (nearest preceding, else nearest
+//     following) — a later sentence naming a different subject never
+//     reuses an earlier sentence's admitted subject; it matches only a
+//     claim with that subject + the same cents + the same unit when the
+//     draft asserts one (equivalent units match
+//     through the shared synonyms, §5.2) + the same field when the draft
+//     asserts one (a per-unit price asserts `unitCost`, a bare price in
+//     a total context asserts `totalPrice`). A token
+//     with no admitted subject in its sentence is invented — except a total
+//     figure (`total`, `subtotal`, `tax`, `balance due`, `amount due`,
+//     `grand total` on the line), which in contractor chat is repeatable
+//     as supplied context (the Slice 2 prompt narrowing: untagged figures
+//     like estimate totals stay repeatable), and in a customer-facing
+//     draft passes only when every other amount assertion in the draft
+//     matched a `verified` claim (the §4.3 derived-total rule in
+//     miniature: a total is only as strong as its inputs).
+//   - Measurements: number + unit tokens from the closed unit vocabulary,
+//     checked only when at least one measurement claim is admitted —
+//     otherwise the kind is unscanned (a scope measurement with no claim
+//     must not refuse a legitimate estimate answer). A user-supplied
+//     measurement repeated plainly passes: the contractor's own words need
+//     no qualifier.
+//   - Statuses: canonical lifecycle status phrases, checked only when at
+//     least one status claim is admitted. A phrase with no matching
+//     admitted status claim is invented.
+//   - Dates: ISO (`2026-12-15`), US slash (`12/15/2026`), and long-form
+//     (`December 15, 2026`, `15 December 2026`) tokens, normalized to the
+//     ISO day. A token binds to the nearest admitted date subject in its
+//     sentence (nearest preceding, else nearest following) and must match
+//     that subject + ISO date + the field its wording signals (`starts` →
+//     `scheduledStart`, `ends` → `scheduledEnd`, `due`/`deadline` →
+//     `dueDate`, `issued` → `issuedDate`; no signal matches any field).
+//     A bare-ISO date claim (a date the contractor stated) matches by
+//     value alone, no subject needed. A token with no matching claim is
+//     an invented date — dates are specific assertable values like
+//     prices, and the contractor's own stated dates are extracted as
+//     user-supplied claims, so a legitimate date has a claim. There is
+//     no "as of" carve-out in this slice: a reference date with no claim
+//     is refused fail-closed, and the AIE-031 benchmark measures whether
+//     that needs narrowing. A month-year ("December 2026") or abbreviated
+//     month without a year ("Dec 15") is not a recognized date token —
+//     unscanned, documented, not silently treated as verified.
+//   - Named facts: the phrases are drawn from the admitted `fact` claims
+//     themselves — there is no closed vocabulary for arbitrary facts, so
+//     with no fact claim admitted the kind is unscanned (the Slice 3
+//     measurement/status precedent). A phrase on a line must appear
+//     together with its subject's rendered name (§5.2): a phrase with no
+//     subject, or with a different admitted subject, is invented.
+//     Phrases match longest first with consumed spans.
+//   - Dates and named facts were NOT scanned in Slice 3 — that gap was
+//     pinned by a test, and this AIE-005 follow-up replaces it with the
+//     coverage above. The gate must not be described as covering
+//     free-form drafts until then — and now it covers these forms.
+import { canonicalIsoDate, ISO_DATE_TOKEN_SOURCE, MONTH_NAME_ALTERNATION, monthNumberForName, normalizeUnit, OWNER_STATED_LABEL } from "./claims";
+import type { AthenaClaim, AthenaWarning, ClaimState } from "./types";
+
+/** Where the verified draft is headed — the destination decides the table. */
+export type TruthProtocolDestination = "contractor-chat" | "customer-estimate";
+
+export type TruthProtocolVerdictKind = "passed" | "downgraded" | "refused";
+
+export type TruthProtocolRefusalCode = "truth_protocol_refusal" | "truth_protocol_conflict_refusal";
+
+/** One row of the state-by-destination decision table (§5.2, D1/D2). */
+export interface TruthProtocolDecisionRow {
+  state: ClaimState;
+  contractorChat: "pass" | "downgrade" | "refuse";
+  customerEstimate: "pass" | "downgrade" | "refuse";
+}
+
+export const TRUTH_PROTOCOL_DECISION_TABLE: readonly TruthProtocolDecisionRow[] = [
+  { state: "verified", contractorChat: "pass", customerEstimate: "pass" },
+  { state: "unverified", contractorChat: "downgrade", customerEstimate: "refuse" },
+  { state: "stale", contractorChat: "downgrade", customerEstimate: "refuse" },
+  { state: "conflicting", contractorChat: "refuse", customerEstimate: "refuse" },
+  { state: "unknown", contractorChat: "refuse", customerEstimate: "refuse" },
+];
+
+function decisionFor(state: ClaimState, destination: TruthProtocolDestination): "pass" | "downgrade" | "refuse" {
+  const row = TRUTH_PROTOCOL_DECISION_TABLE.find((entry) => entry.state === state);
+  if (!row) return "refuse";
+  return destination === "customer-estimate" ? row.customerEstimate : row.contractorChat;
+}
+
+/**
+ * Gate 3 ledger entry (§5.3). Claim ids are hashes, evidence source ids
+ * are the existing record ids, and refused assertions are parsed subject +
+ * value tokens — never raw prompts or raw draft text. Persisted on the
+ * generation record's provenance by the kernel.
+ */
+export interface TruthProtocolLedgerEntry {
+  verdict: TruthProtocolVerdictKind;
+  destination: TruthProtocolDestination;
+  /** Every claim id admitted for this request. */
+  admittedClaimIds: string[];
+  /** Assembly state + response-time effective state per admitted claim. */
+  admittedClaimStates: Array<{ claimId: string; state: ClaimState; effectiveState: ClaimState }>;
+  /** One entry per asserted value that matched a claim. */
+  asserted: Array<{
+    claimId: string;
+    state: ClaimState;
+    effectiveState: ClaimState;
+    /** Claim field (e.g. `unitCost`) and canonical claim value — the
+     * claim's own value, never raw draft text. */
+    field: string;
+    value: string;
+    evidenceSourceIds: string[];
+  }>;
+  /** Parsed tokens only — never a draft sentence. */
+  refused: Array<{ subject?: string; value: string; reason: string }>;
+  downgraded: Array<{ claimId: string; qualifier: string }>;
+  refusalCode: TruthProtocolRefusalCode | null;
+  checkedAt: string;
+}
+
+export interface TruthProtocolResult {
+  verdict: TruthProtocolVerdictKind;
+  /** The text the contractor receives: the draft untouched, the draft with
+   * qualifiers appended, or the "say what is missing" refusal. */
+  text: string;
+  warnings: AthenaWarning[];
+  ledger: TruthProtocolLedgerEntry;
+  refusalCode: TruthProtocolRefusalCode | null;
+}
+
+export interface VerifyDraftClaimsOptions {
+  destination?: TruthProtocolDestination;
+  /** Response time. Defaults to now. Tests pass an explicit clock. */
+  now?: Date;
+  /**
+   * Stated-total path (fix-list item 17, part 2; design §5): the D2
+   * review gate for owner-stated claims in a customer-facing draft.
+   * The gate is satisfied only when BOTH hold — the DES-10-F2 review
+   * checklist is complete AND the stated-total variance is $0. An
+   * owner-stated claim in `customer-estimate` refuses unless the gate
+   * is satisfied; when it is, the claim passes, labelled (a
+   * `truth_protocol_owner_stated_label` warning carries the label).
+   * The gate never applies to other evidence kinds.
+   */
+  ownerStatedGate?: { reviewComplete: boolean; varianceZero: boolean };
+}
+
+// --- Normalization -------------------------------------------------------
+
+function normalizeText(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function canonicalNumber(raw: string): string {
+  return String(parseFloat(raw));
+}
+
+function parseMoneyCents(token: string): number {
+  return Math.round(parseFloat(token.replace(/[$,\s]/g, "")) * 100);
+}
+
+function formatMoneyCents(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+// --- Response-time state re-derivation (§4.1, §5.2 step 1) ----------------
+
+/**
+ * Weakness order, strongest first (§4.3): a derived claim is only as
+ * strong as its weakest input.
+ */
+const WEAKNESS_ORDER: readonly ClaimState[] = ["verified", "unverified", "stale", "unknown", "conflicting"];
+
+interface EffectiveState {
+  state: ClaimState;
+  reason?: string;
+}
+
+/**
+ * Re-derives each claim's effective state at response time. Three rules —
+ * the first two are the re-check Slice 3 owns (the post-merge risk note
+ * assigns it here, before Gate 2 ships with that guarantee); the third is
+ * the Slice 4 (AIE-005) per-claim source-coverage check:
+ * - A claim that was `verified` at assembly and whose evidence expired by
+ *   response time re-derives as `stale`. A claim that was `unverified`
+ *   stays `unverified` with the expiry appended to its reason (provenance
+ *   wins over expiry: an undocumented claim was never verifiable).
+ * - A derived claim re-derives from its `inputClaimIds`' re-checked
+ *   states under the §4.3 weakness order.
+ * - A claim with no evidence source — no evidence attached and, for a
+ *   derived claim, no evidence behind any input — re-derives as
+ *   `unknown`, whatever its assembly state claimed. An asserted value
+ *   must have ≥1 evidence source; a `verified` label on a sourceless
+ *   claim never validates an assertion (fail closed).
+ * Source-version / source-hash mismatch cannot be detected from the
+ * assembly-time snapshot alone (no live source read at verification time)
+ * — that stays out of scope; only TTL/expiry is re-checked here.
+ */
+function rederiveEffectiveStates(claims: AthenaClaim[], now: Date): Map<string, EffectiveState> {
+  const byId = new Map(claims.map((claim) => [claim.id, claim]));
+  const memo = new Map<string, EffectiveState>();
+
+  const derive = (claim: AthenaClaim, seen: ReadonlySet<string>): EffectiveState => {
+    const cached = memo.get(claim.id);
+    if (cached) return cached;
+    if (seen.has(claim.id)) {
+      return { state: "unknown", reason: "circular claim reference" };
+    }
+    const nextSeen = new Set(seen);
+    nextSeen.add(claim.id);
+
+    let result: EffectiveState;
+    if (claim.inputClaimIds && claim.inputClaimIds.length > 0) {
+      const inputs: AthenaClaim[] = [];
+      let missing = false;
+      for (const inputId of claim.inputClaimIds) {
+        const input = byId.get(inputId);
+        if (!input) missing = true;
+        else inputs.push(input);
+      }
+      if (missing) {
+        result = { state: "unknown", reason: "derived from a missing input" };
+      } else {
+        const derived = inputs.map((input) => derive(input, nextSeen));
+        const weakest = derived.reduce((a, b) =>
+          WEAKNESS_ORDER.indexOf(b.state) > WEAKNESS_ORDER.indexOf(a.state) ? b : a
+        );
+        result = {
+          state: weakest.state,
+          reason: weakest.reason ?? `derived from ${weakest.state} input`,
+        };
+      }
+    } else if (claim.evidence.length === 0) {
+      // Slice 4 source coverage: a non-derived claim with no evidence
+      // source cannot be verified, whatever its assembly state claimed.
+      // A derived claim never reaches this branch with an uncovered
+      // input — its inputs re-derive as `unknown` above and the
+      // weakness order carries that through.
+      result = { state: "unknown", reason: "no evidence source attached" };
+    } else if (claim.state === "verified") {
+      const expired = claim.evidence.find(
+        (source) => source.expiresAt !== undefined && Date.parse(source.expiresAt) <= now.getTime()
+      );
+      result =
+        expired?.expiresAt !== undefined
+          ? { state: "stale", reason: `evidence expired ${expired.expiresAt.slice(0, 10)}` }
+          : { state: "verified" };
+    } else if (claim.state === "unverified") {
+      const expired = claim.evidence.find(
+        (source) => source.expiresAt !== undefined && Date.parse(source.expiresAt) <= now.getTime()
+      );
+      result =
+        expired?.expiresAt !== undefined
+          ? {
+              state: "unverified",
+              reason: `${claim.reason ?? "no recorded source/date"}; evidence expired ${expired.expiresAt.slice(0, 10)}`,
+            }
+          : { state: "unverified", reason: claim.reason };
+    } else {
+      result = { state: claim.state, reason: claim.reason };
+    }
+    memo.set(claim.id, result);
+    return result;
+  };
+
+  for (const claim of claims) derive(claim, new Set());
+  return memo;
+}
+
+// --- Assertion scanning (exact-match-first) ------------------------------
+
+const MONEY_PATTERN = /\$\s?[\d,]+(?:\.\d{1,2})?/g;
+
+/**
+ * Split a raw draft line into sentences at a period followed by a capital
+ * letter — the next sentence naming its own subject. Abbreviations whose
+ * continuation is lowercase ("2 in. dia.") do not split, so a price keeps
+ * binding to a subject named earlier in the same sentence.
+ */
+function splitSentences(rawLine: string): string[] {
+  return rawLine.split(/(?<=\.)\s+(?=[A-Z])/);
+}
+
+/** A figure on the line that is a computed total, not a priced row. */
+const TOTAL_WORD_PATTERN = /\b(total|subtotal|tax|balance due|amount due|grand total)\b/;
+
+const MEASUREMENT_UNITS =
+  "feet|foot|inches|inch|yards|yard|meters|meter|metres|metre|centimeters|centimetres|centimeter|centimetre|millimeters|millimetres|millimeter|millimetre|sq\\s*ft|sqft|sf|lb|lbs|gal|hr|day|days|ft|in|yd|cm|mm|lf|m";
+
+const MEASUREMENT_PATTERN = new RegExp(
+  `(?<![\\d\\/])(\\d+(?:\\.\\d+)?)\\s*(?:x\\s*(\\d+(?:\\.\\d+)?)\\s*)?(${MEASUREMENT_UNITS})\\b`,
+  "gi"
+);
+
+/**
+ * Canonical lifecycle status phrases (closed vocabulary, §5.2 step 1).
+ * Only ever scanned when at least one status claim is admitted, and only
+ * on a line that also names a status subject (job, estimate, project,
+ * invoice, proposal, task, punch, order, visit, contract, status) — a
+ * bare word like "complete" in ordinary prose is not a status assertion.
+ */
+const STATUS_SUBJECT_PATTERN =
+  /\b(job|estimate|project|invoice|proposal|task|punch|order|visit|contract|status)\b/;
+const STATUS_PHRASES = [
+  "in progress",
+  "completed",
+  "complete",
+  "scheduled",
+  "cancelled",
+  "canceled",
+  "on hold",
+  "pending",
+  "declined",
+  "accepted",
+  "paid",
+  // `unpaid` is a canonical invoice lifecycle status, not just the
+  // negation of `paid`: without it in the vocabulary, a draft asserting
+  // the contradictory status is unscanned and passes silently.
+  "unpaid",
+  "overdue",
+  "resolved",
+  "blocked",
+  "todo",
+  "failed",
+  "succeeded",
+  "expired",
+  "denied",
+] as const;
+
+interface AmountSubject {
+  /** Normalized subject name, as rendered in the claim value. */
+  name: string;
+  claims: AthenaClaim[];
+}
+
+/** "Name — $X.XX per UNIT": the canonical amount-claim value form. The
+ * unit is normalized through the shared synonyms (§5.2: the unit must
+ * match when the claim carries one; `LF` and `ft` are the same unit).
+ * "" when the claim carries no unit (e.g. a derived total). */
+function parseAmountClaimValue(value: string): { subjectName: string; cents: number; unit: string } | null {
+  const parts = value.split(" — ");
+  if (parts.length < 2) return null;
+  const subjectName = parts[0].trim();
+  const money = parts[1].match(/\$\s?[\d,]+(?:\.\d{1,2})?/);
+  if (!subjectName || !money) return null;
+  const afterMoney = parts[1].slice((money.index ?? 0) + money[0].length);
+  return {
+    subjectName,
+    cents: parseMoneyCents(money[0]),
+    unit: parseUnitAfterMoney(afterMoney),
+  };
+}
+
+/**
+ * Canonical units after the shared normalization — the values a
+ * two-word asserted unit may normalize to (`sq ft` is the one canonical
+ * two-word unit; `linear foot` normalizes to `ft`). A second word that
+ * does not form one of these belongs to the sentence, not the unit
+ * (`per ft and PVC Pipe ...` asserts `ft`, not `ft and`).
+ */
+const CANONICAL_UNITS = new Set([
+  "ft", "in", "yd", "ea", "m", "cm", "mm", "sq ft", "lb", "gal", "hr", "day",
+]);
+
+/**
+ * The unit asserted immediately after a money token (`$8.25 per ft`,
+ * `$8.25/ft`), normalized through the shared synonyms; "" when no unit
+ * is asserted. A bare price repeat asserts no unit, so it is not refused
+ * for lacking one — only an asserted unit that disagrees with the
+ * claim's unit is invented. An asserted word outside the shared
+ * vocabulary is returned as-is, so it still disagrees with a claim unit
+ * rather than being silently dropped.
+ */
+function parseUnitAfterMoney(text: string): string {
+  const match = text.match(/^\s*(?:per\s+|\/)\s*([a-z]+)(?:\s+([a-z]+))?/i);
+  if (!match) return "";
+  if (match[2]) {
+    const twoWord = normalizeUnit(`${match[1]} ${match[2]}`);
+    if (CANONICAL_UNITS.has(twoWord)) return twoWord;
+  }
+  return normalizeUnit(match[1]);
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function measurementUnit(unit: string): string {
+  const normalized = normalizeUnit(unit);
+  return normalized === "sf" ? "sq ft" : normalized;
+}
+
+function canonicalMeasurement(first: string, second: string | undefined, unit: string): string {
+  const unitText = measurementUnit(unit);
+  return second === undefined
+    ? `${canonicalNumber(first)} ${unitText}`
+    : `${canonicalNumber(first)} x ${canonicalNumber(second)} ${unitText}`;
+}
+
+// --- Date assertion scanning (AIE-005 follow-up) -------------------------
+
+// Closed date-token forms, all normalized to the ISO day via the shared
+// validator in claims.ts (an invalid calendar day never becomes a token).
+const ISO_DATE_TOKEN_PATTERN = new RegExp(ISO_DATE_TOKEN_SOURCE, "gi");
+const SLASH_DATE_TOKEN_PATTERN = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g;
+const LONG_DATE_TOKEN_PATTERN = new RegExp(
+  `\\b(${MONTH_NAME_ALTERNATION})\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s*(\\d{4})\\b`,
+  "gi"
+);
+const LONG_DATE_DAY_FIRST_TOKEN_PATTERN = new RegExp(
+  `\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_NAME_ALTERNATION})\\s+(\\d{4})\\b`,
+  "gi"
+);
+
+interface DateToken {
+  iso: string;
+  index: number;
+  length: number;
+}
+
+function findDateTokens(sentence: string): DateToken[] {
+  const tokens: DateToken[] = [];
+  const add = (iso: string | null, index: number, length: number): void => {
+    if (iso === null) return;
+    tokens.push({ iso, index, length });
+  };
+  ISO_DATE_TOKEN_PATTERN.lastIndex = 0;
+  for (const match of sentence.matchAll(ISO_DATE_TOKEN_PATTERN)) {
+    add(canonicalIsoDate(Number(match[1]), Number(match[2]), Number(match[3])), match.index ?? 0, match[0].length);
+  }
+  SLASH_DATE_TOKEN_PATTERN.lastIndex = 0;
+  for (const match of sentence.matchAll(SLASH_DATE_TOKEN_PATTERN)) {
+    add(canonicalIsoDate(Number(match[3]), Number(match[1]), Number(match[2])), match.index ?? 0, match[0].length);
+  }
+  LONG_DATE_TOKEN_PATTERN.lastIndex = 0;
+  for (const match of sentence.matchAll(LONG_DATE_TOKEN_PATTERN)) {
+    const month = monthNumberForName(match[1]);
+    if (month === undefined) continue;
+    add(canonicalIsoDate(Number(match[3]), month, Number(match[2])), match.index ?? 0, match[0].length);
+  }
+  LONG_DATE_DAY_FIRST_TOKEN_PATTERN.lastIndex = 0;
+  for (const match of sentence.matchAll(LONG_DATE_DAY_FIRST_TOKEN_PATTERN)) {
+    const month = monthNumberForName(match[2]);
+    if (month === undefined) continue;
+    add(canonicalIsoDate(Number(match[3]), month, Number(match[1])), match.index ?? 0, match[0].length);
+  }
+  tokens.sort((a, b) => a.index - b.index);
+  // Drop a token whose span overlaps an earlier token's span — the four
+  // forms cannot overlap in practice, but a malformed token must never
+  // double-count as two assertions.
+  const deduped: DateToken[] = [];
+  for (const token of tokens) {
+    if (deduped.some((kept) => token.index < kept.index + kept.length && token.index + token.length > kept.index)) continue;
+    deduped.push(token);
+  }
+  return deduped;
+}
+
+/** A strict `YYYY-MM-DD` value, or null when it is not a real calendar day. */
+function parseIsoDateStrict(raw: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+  if (!match) return null;
+  return canonicalIsoDate(Number(match[1]), Number(match[2]), Number(match[3]));
+}
+
+/**
+ * "<Subject> — <ISO date>": the canonical date-claim value form. A bare
+ * ISO date (a user-supplied date claim) parses with no subject and
+ * matches by value alone. Any other form is not a parseable date claim
+ * and is skipped for scanning — it can neither validate nor be refused
+ * by this gate, and the skip is documented, not silent.
+ */
+function parseDateClaimValue(value: string): { subjectName: string | null; isoDate: string } | null {
+  const parts = value.split(" — ");
+  if (parts.length === 1) {
+    const iso = parseIsoDateStrict(parts[0]);
+    return iso ? { subjectName: null, isoDate: iso } : null;
+  }
+  const subjectName = parts[0].trim();
+  const iso = parseIsoDateStrict(parts.slice(1).join(" — "));
+  if (!subjectName || !iso) return null;
+  return { subjectName, isoDate: iso };
+}
+
+/**
+ * The date field a draft assertion signals, from the wording between the
+ * bound subject and the date token — the same discipline as amounts (a
+ * per-unit price asserts `unitCost`; a bare price asserts no field).
+ * Null when the wording signals no field: the assertion matches any
+ * field for that subject + date. The earliest signal in the region wins.
+ */
+const DATE_FIELD_SIGNALS: Array<{ field: string; pattern: RegExp }> = [
+  { field: "scheduledStart", pattern: /\b(start|starts|starting|begin|begins|beginning)\b/ },
+  { field: "scheduledEnd", pattern: /\b(end|ends|ending|finish|finishes|finishing)\b/ },
+  { field: "dueDate", pattern: /\b(due|deadline)\b/ },
+  { field: "issuedDate", pattern: /\b(issued)\b/ },
+];
+
+function assertedDateField(region: string): string | null {
+  let earliest: { index: number; field: string } | null = null;
+  for (const signal of DATE_FIELD_SIGNALS) {
+    signal.pattern.lastIndex = 0;
+    const match = signal.pattern.exec(region);
+    if (!match) continue;
+    const index = match.index ?? 0;
+    if (earliest === null || index < earliest.index) earliest = { index, field: signal.field };
+  }
+  return earliest?.field ?? null;
+}
+
+// --- Named-fact assertion scanning (AIE-005 follow-up) --------------------
+
+/**
+ * "<Subject> — <fact phrase>": the canonical fact-claim value form. The
+ * phrase is the matchable value; the subject binds it, the same way
+ * subject + cents binds an amount. A value without the separator is not
+ * a parseable fact claim and is skipped for scanning.
+ */
+function parseFactClaimValue(value: string): { subjectName: string; phrase: string } | null {
+  const parts = value.split(" — ");
+  if (parts.length < 2) return null;
+  const subjectName = parts[0].trim();
+  const phrase = parts.slice(1).join(" — ").trim();
+  if (!subjectName || !phrase) return null;
+  return { subjectName, phrase };
+}
+
+interface MatchedAssertion {
+  kind: "amount" | "measurement" | "status" | "date" | "fact";
+  claim: AthenaClaim;
+  effectiveState: EffectiveState;
+  /** The line the assertion was found on (normalized), for qualifier checks. */
+  line: string;
+  /**
+   * Character span within `line` this assertion occupies, for qualifier
+   * checks: from its bound subject to the next subject mention on the
+   * line, so a qualifier labels only the assertion it belongs to
+   * (CodeRabbit round 2: two prices on one line, only the first labelled).
+   * Measurements, statuses, facts, and bare dates span the whole line.
+   */
+  span: { start: number; end: number };
+}
+
+interface InventedAssertion {
+  kind: "amount" | "measurement" | "status" | "date" | "fact";
+  subject?: string;
+  value: string;
+}
+
+interface TotalAssertion {
+  kind: "total";
+  value: string;
+  line: string;
+}
+
+function isUserSupplied(claim: AthenaClaim): boolean {
+  return claim.evidence.some((source) => source.kind === "user-supplied");
+}
+
+/**
+ * Stated-total path (fix-list item 17, part 2; design §5): true when the
+ * claim's evidence is the contractor's statement. Owner-stated claims
+ * are NOT user-supplied claims: they downgrade (labelled) in
+ * contractor chat and refuse in a customer-facing draft unless the
+ * review gate is satisfied.
+ */
+function isOwnerStated(claim: AthenaClaim): boolean {
+  return claim.evidence.some((source) => source.kind === "owner-stated");
+}
+
+function evidenceKindLabel(kind: AthenaClaim["evidence"][number]["kind"]): string {
+  switch (kind) {
+    case "org-record":
+      return "your Costbook";
+    case "knowledge-reference":
+      return "reference data";
+    case "reviewed-registry":
+      return "reviewed reference";
+    case "org-memory":
+      return "saved preference";
+    case "user-supplied":
+      return "your message";
+    case "owner-stated":
+      return "contractor-stated";
+    case "derived":
+      return "calculated total";
+    default:
+      return "recorded source";
+  }
+}
+
+function claimSourceLabel(claim: AthenaClaim): string {
+  const kinds = [...new Set(claim.evidence.map((source) => evidenceKindLabel(source.kind)))];
+  return kinds.join(", ");
+}
+
+/** The qualifier a downgrade appends for a matched claim. */
+function qualifierFor(claim: AthenaClaim, effective: EffectiveState): string {
+  const reason = effective.reason ?? claim.reason ?? "unverified";
+  return `${claim.value} is ${effective.state} — ${reason}`;
+}
+
+function lineHasQualifier(
+  line: string,
+  effective: EffectiveState,
+  span: { start: number; end: number }
+): boolean {
+  const text = line.slice(span.start, span.end);
+  if (text.includes(effective.state)) return true;
+  if (effective.reason && text.includes(normalizeText(effective.reason))) return true;
+  return false;
+}
+
+// --- Refusal text ("say what is missing", §5.2 step 3) --------------------
+
+function buildRefusalText(
+  invented: InventedAssertion[],
+  conflictingGroups: Array<{ subjectName: string; claims: AthenaClaim[] }>,
+  customerBlocked: MatchedAssertion[],
+  destination: TruthProtocolDestination
+): string {
+  const lines: string[] = [
+    "I couldn't verify that draft against your Costbook or reference data, so I'm leaving the unsupported values out.",
+  ];
+  if (invented.length > 0) {
+    lines.push("", "What I couldn't verify:");
+    for (const item of invented) {
+      const subject = item.subject ? `${item.subject} — ` : "";
+      lines.push(`- ${subject}${item.value} (no matching record)`);
+    }
+  }
+  if (conflictingGroups.length > 0) {
+    lines.push("", "Two sources disagree, so I can't pick a price:");
+    for (const group of conflictingGroups) {
+      for (const claim of group.claims) {
+        lines.push(`- ${claimSourceLabel(claim)}: ${claim.value}`);
+      }
+    }
+    lines.push("", "Please confirm which price to use.");
+  }
+  if (customerBlocked.length > 0) {
+    lines.push(
+      "",
+      destination === "customer-estimate"
+        ? "What can't go to a customer without review:"
+        : "What can't go out as written:"
+    );
+    for (const item of customerBlocked) {
+      lines.push(`- ${qualifierFor(item.claim, item.effectiveState)}`);
+    }
+    lines.push(
+      "",
+      "Unverified values never go into a customer-facing estimate without review. Confirm the value first, or have it reviewed."
+    );
+  }
+  if (invented.length > 0) {
+    lines.push("", "If you can confirm the price, share it and I'll use it.");
+  }
+  return lines.join("\n");
+}
+
+// --- The gate --------------------------------------------------------------
+
+export function verifyDraftClaims(
+  draftText: string,
+  claims: AthenaClaim[],
+  options: VerifyDraftClaimsOptions = {}
+): TruthProtocolResult {
+  const destination = options.destination ?? "contractor-chat";
+  const now = options.now ?? new Date();
+  const effectiveStates = rederiveEffectiveStates(claims, now);
+
+  // Amount subjects: admitted amount claims only — an `unknown` claim can
+  // never validate an assertion (§4: it is the instruction to say what is
+  // missing, not a claim at all).
+  const amountSubjects = new Map<string, AmountSubject>();
+  // Subject + cents index; each entry keeps the claim's unit so the
+  // lookup can compare it against the unit the draft asserts (§5.2).
+  const amountClaimsBySubjectAndCents = new Map<string, Array<{ claim: AthenaClaim; unit: string; field: string }>>();
+  for (const claim of claims) {
+    if (claim.kind !== "amount") continue;
+    if (claim.state === "unknown") continue;
+    const parsed = parseAmountClaimValue(claim.value);
+    if (!parsed) continue;
+    const key = normalizeText(parsed.subjectName);
+    const subject = amountSubjects.get(key) ?? { name: parsed.subjectName, claims: [] };
+    subject.claims.push(claim);
+    amountSubjects.set(key, subject);
+    const centsKey = `${key}|${parsed.cents}`;
+    const entries = amountClaimsBySubjectAndCents.get(centsKey) ?? [];
+    entries.push({ claim, unit: parsed.unit, field: claim.field });
+    amountClaimsBySubjectAndCents.set(centsKey, entries);
+  }
+
+  const measurementClaims = claims.filter((claim) => claim.kind === "measurement" && claim.state !== "unknown");
+  const statusClaims = claims.filter((claim) => claim.kind === "status" && claim.state !== "unknown");
+
+  // Date subjects: admitted subject-bound date claims only. A bare-ISO
+  // date claim (a date the contractor stated in their message) matches
+  // by value alone and is indexed separately — it needs no subject.
+  const dateSubjects = new Map<string, { name: string; claims: AthenaClaim[] }>();
+  const dateClaimsBySubjectAndDate = new Map<string, AthenaClaim[]>();
+  const bareDateClaims = new Map<string, AthenaClaim[]>();
+  for (const claim of claims) {
+    if (claim.kind !== "date") continue;
+    if (claim.state === "unknown") continue;
+    const parsed = parseDateClaimValue(claim.value);
+    if (!parsed) continue;
+    if (parsed.subjectName === null) {
+      const entries = bareDateClaims.get(parsed.isoDate) ?? [];
+      entries.push(claim);
+      bareDateClaims.set(parsed.isoDate, entries);
+      continue;
+    }
+    const key = normalizeText(parsed.subjectName);
+    const subject = dateSubjects.get(key) ?? { name: parsed.subjectName, claims: [] };
+    subject.claims.push(claim);
+    dateSubjects.set(key, subject);
+    const dateKey = `${key}|${parsed.isoDate}`;
+    const entries = dateClaimsBySubjectAndDate.get(dateKey) ?? [];
+    entries.push(claim);
+    dateClaimsBySubjectAndDate.set(dateKey, entries);
+  }
+
+  // Named facts: the phrases are drawn from the admitted fact claims —
+  // there is no closed vocabulary for arbitrary facts, so with no fact
+  // claim admitted the kind is unscanned. Phrases sort longest first so
+  // a shorter phrase never double-counts inside a longer one.
+  const factPhrases: Array<{ phrase: string; subjectKey: string; claim: AthenaClaim }> = [];
+  const factSubjects = new Map<string, string>();
+  for (const claim of claims) {
+    if (claim.kind !== "fact") continue;
+    if (claim.state === "unknown") continue;
+    const parsed = parseFactClaimValue(claim.value);
+    if (!parsed) continue;
+    const subjectKey = normalizeText(parsed.subjectName);
+    factSubjects.set(subjectKey, parsed.subjectName);
+    factPhrases.push({ phrase: normalizeText(parsed.phrase), subjectKey, claim });
+  }
+  factPhrases.sort((a, b) => b.phrase.length - a.phrase.length);
+
+  const matched: MatchedAssertion[] = [];
+  const invented: InventedAssertion[] = [];
+  const totals: TotalAssertion[] = [];
+  const downgraded: Array<{ claimId: string; qualifier: string }> = [];
+
+  const draftLines = draftText.split("\n");
+  for (const rawLine of draftLines) {
+    const line = normalizeText(rawLine);
+
+    // Amounts: scanned per sentence, not per line — a price binds only
+    // to a subject named in its own sentence, so a later sentence naming
+    // a different subject never reuses an earlier sentence's admitted
+    // subject (CodeRabbit round 2: "Copper Pipe costs $8.25 per ft. PVC
+    // Pipe costs $8.25 per ft." must refuse the PVC price). A subject
+    // and a value on the same sentence do not establish the field by
+    // themselves — the binding is positional, and a token whose subject
+    // has no claim at those cents is invented, not re-bound to another
+    // subject's claim. Every occurrence of a subject name is tracked, so
+    // a price after a repeated subject binds to that later occurrence.
+    // A token matches only a claim with that subject + the same cents +
+    // the same unit when the draft asserts one (§5.2) + the same field
+    // when the draft asserts one (a per-unit price asserts `unitCost`,
+    // a bare price in a total context asserts `totalPrice`).
+    for (const rawSentence of splitSentences(rawLine)) {
+      const sentence = normalizeText(rawSentence);
+      const sentenceSubjects: Array<{ name: string; key: string; index: number }> = [];
+      for (const [key, subject] of amountSubjects) {
+        let fromIndex = 0;
+        for (;;) {
+          const index = sentence.indexOf(key, fromIndex);
+          if (index < 0) break;
+          sentenceSubjects.push({ name: subject.name, key, index });
+          fromIndex = index + key.length;
+        }
+      }
+      MONEY_PATTERN.lastIndex = 0;
+      for (const moneyMatch of sentence.matchAll(MONEY_PATTERN)) {
+        const token = moneyMatch[0];
+        const tokenIndex = moneyMatch.index ?? 0;
+        const cents = parseMoneyCents(token);
+        const preceding = sentenceSubjects
+          .filter((subject) => subject.index <= tokenIndex)
+          .sort((a, b) => b.index - a.index)[0];
+        const following = sentenceSubjects
+          .filter((subject) => subject.index > tokenIndex)
+          .sort((a, b) => a.index - b.index)[0];
+        const bound = preceding ?? following;
+        if (!bound) {
+          // An explicit per-unit price must require an amount claim —
+          // the total exception covers subject-less totals, not unit
+          // prices (CodeRabbit round 2: "Total cost: PVC Pipe is $9.99
+          // per ft." must refuse with no claims).
+          const assertedUnit = parseUnitAfterMoney(sentence.slice(tokenIndex + token.length));
+          if (assertedUnit !== "") {
+            invented.push({ kind: "amount", value: token });
+          } else if (TOTAL_WORD_PATTERN.test(sentence)) {
+            totals.push({ kind: "total", value: formatMoneyCents(cents), line: sentence });
+          } else {
+            invented.push({ kind: "amount", value: token });
+          }
+          continue;
+        }
+        const candidates = amountClaimsBySubjectAndCents.get(`${bound.key}|${cents}`) ?? [];
+        const assertedUnit = parseUnitAfterMoney(sentence.slice(tokenIndex + token.length));
+        // The asserted field, from the assertion's own region (bound
+        // subject through the token): a per-unit price asserts
+        // `unitCost`; a bare price next to a total word asserts
+        // `totalPrice`; a bare price with no field signal asserts no
+        // field and matches either (CodeRabbit round 2: "Copper Pipe
+        // total: $8.25" must not validate against a `unitCost` claim).
+        const fieldRegion = sentence.slice(
+          Math.min(bound.index, tokenIndex),
+          Math.max(tokenIndex + token.length, bound.index + bound.key.length)
+        );
+        const assertedField =
+          assertedUnit !== "" ? "unitCost" : TOTAL_WORD_PATTERN.test(fieldRegion) ? "totalPrice" : null;
+        const claim = candidates.find(
+          (entry) =>
+            (entry.unit === "" || assertedUnit === "" || entry.unit === assertedUnit) &&
+            (assertedField === null || entry.field === assertedField)
+        )?.claim;
+        if (!claim) {
+          invented.push({ kind: "amount", subject: bound.name, value: token });
+          continue;
+        }
+        const nextSubject = sentenceSubjects
+          .filter((subject) => subject.index > bound.index)
+          .sort((a, b) => a.index - b.index)[0];
+        matched.push({
+          kind: "amount",
+          claim,
+          effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+          line: sentence,
+          span: {
+            start: Math.min(bound.index, tokenIndex),
+            end: nextSubject ? nextSubject.index : sentence.length,
+          },
+        });
+      }
+    }
+
+    // Dates: scanned per sentence, bound like amounts — a date token
+    // binds to the nearest admitted date subject in its sentence
+    // (nearest preceding, else nearest following). A bare-ISO date claim
+    // (a date the contractor stated) matches by value alone, with no
+    // subject needed. A token with no matching claim is an invented date.
+    for (const rawSentence of splitSentences(rawLine)) {
+      const sentence = normalizeText(rawSentence);
+      const sentenceDateSubjects: Array<{ name: string; key: string; index: number }> = [];
+      for (const [key, subject] of dateSubjects) {
+        let fromIndex = 0;
+        for (;;) {
+          const index = sentence.indexOf(key, fromIndex);
+          if (index < 0) break;
+          sentenceDateSubjects.push({ name: subject.name, key, index });
+          fromIndex = index + key.length;
+        }
+      }
+      for (const token of findDateTokens(sentence)) {
+        const bare = bareDateClaims.get(token.iso);
+        if (bare && bare.length > 0) {
+          const claim = bare[0];
+          matched.push({
+            kind: "date",
+            claim,
+            effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+            line: sentence,
+            span: { start: 0, end: sentence.length },
+          });
+          continue;
+        }
+        const preceding = sentenceDateSubjects
+          .filter((subject) => subject.index <= token.index)
+          .sort((a, b) => b.index - a.index)[0];
+        const following = sentenceDateSubjects
+          .filter((subject) => subject.index > token.index)
+          .sort((a, b) => a.index - b.index)[0];
+        const bound = preceding ?? following;
+        if (!bound) {
+          invented.push({ kind: "date", value: token.iso });
+          continue;
+        }
+        const candidates = dateClaimsBySubjectAndDate.get(`${bound.key}|${token.iso}`) ?? [];
+        // The asserted field, from the assertion's own region (bound
+        // subject through the token): "starts" asserts `scheduledStart`,
+        // "ends" asserts `scheduledEnd`; a date with no field signal
+        // asserts no field and matches either.
+        const fieldRegion = sentence.slice(
+          Math.min(bound.index, token.index),
+          Math.max(token.index + token.length, bound.index + bound.key.length)
+        );
+        const assertedField = assertedDateField(fieldRegion);
+        const claim = candidates.find(
+          (candidate) => assertedField === null || candidate.field === assertedField
+        );
+        if (!claim) {
+          invented.push({ kind: "date", subject: bound.name, value: token.iso });
+          continue;
+        }
+        const nextSubject = sentenceDateSubjects
+          .filter((subject) => subject.index > bound.index)
+          .sort((a, b) => a.index - b.index)[0];
+        matched.push({
+          kind: "date",
+          claim,
+          effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+          line: sentence,
+          span: {
+            start: Math.min(bound.index, token.index),
+            end: nextSubject ? nextSubject.index : sentence.length,
+          },
+        });
+      }
+    }
+
+    // Measurements: scanned only when measurement claims exist. A token
+    // that matches an admitted measurement claim (normalized value
+    // equality) is grounded; any other measurement token is invented.
+    // Dimensions inside an admitted catalog subject name on the line
+    // (e.g. `2 inch` in `2 Inch PVC Pipe`) are grounded by the amount
+    // claim — they are not standalone measurement assertions.
+    if (measurementClaims.length > 0) {
+      // Subject occurrences on the whole line, so dimensions inside an
+      // admitted catalog subject name (e.g. `2 inch` in `2 Inch PVC
+      // Pipe`) are grounded by the amount claim, not scanned as
+      // standalone measurement assertions.
+      const presentSubjects: Array<{ name: string; key: string; index: number }> = [];
+      for (const [key, subject] of amountSubjects) {
+        let fromIndex = 0;
+        for (;;) {
+          const index = line.indexOf(key, fromIndex);
+          if (index < 0) break;
+          presentSubjects.push({ name: subject.name, key, index });
+          fromIndex = index + key.length;
+        }
+      }
+      const subjectSpans = presentSubjects.map((subject) => ({
+        start: subject.index,
+        end: subject.index + subject.key.length,
+      }));
+      MEASUREMENT_PATTERN.lastIndex = 0;
+      for (const match of line.matchAll(MEASUREMENT_PATTERN)) {
+        const matchStart = match.index ?? 0;
+        const matchEnd = matchStart + match[0].length;
+        if (subjectSpans.some((span) => matchStart < span.end && matchEnd > span.start)) continue;
+        const canonical = canonicalMeasurement(match[1], match[2], match[3]);
+        const claim = measurementClaims.find(
+          (candidate) => normalizeText(candidate.value) === canonical
+        );
+        if (!claim) {
+          invented.push({ kind: "measurement", value: match[0] });
+          continue;
+        }
+        matched.push({
+          kind: "measurement",
+          claim,
+          effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+          line,
+          span: { start: 0, end: line.length },
+        });
+      }
+    }
+
+    // Statuses: scanned only when status claims exist. A canonical status
+    // phrase on a line naming a status subject must match an admitted
+    // status claim value, or it is invented. Phrases match as complete
+    // tokens only, longest first, and a recognized longer phrase is
+    // never rescanned as a shorter one — so `completed` is not refused
+    // as `complete`, and `unpaid` never validates as `paid`.
+    if (statusClaims.length > 0 && STATUS_SUBJECT_PATTERN.test(line)) {
+      const consumedSpans: Array<{ start: number; end: number }> = [];
+      const phrasesByLength = [...STATUS_PHRASES].sort((a, b) => b.length - a.length);
+      for (const phrase of phrasesByLength) {
+        const pattern = new RegExp(`\\b${escapeRegExp(phrase)}\\b`, "g");
+        for (const statusMatch of line.matchAll(pattern)) {
+          const start = statusMatch.index ?? 0;
+          const end = start + statusMatch[0].length;
+          if (consumedSpans.some((span) => start < span.end && end > span.start)) continue;
+          consumedSpans.push({ start, end });
+          const claim = statusClaims.find(
+            (candidate) => normalizeText(candidate.value) === phrase
+          );
+          if (!claim) {
+            invented.push({ kind: "status", value: phrase });
+            continue;
+          }
+          matched.push({
+            kind: "status",
+            claim,
+            effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+            line,
+            span: { start: 0, end: line.length },
+          });
+          break;
+        }
+      }
+    }
+
+    // Named facts: scanned only when fact claims are admitted — the
+    // phrases come from the claims themselves, so with none admitted
+    // there is nothing to scan for. A phrase on a line must appear
+    // together with its subject's rendered name (§5.2): a phrase with
+    // no subject on the line, or with a different admitted subject, is
+    // invented. Phrases match as complete phrases, longest first, and a
+    // recognized longer phrase is never rescanned as a shorter one.
+    // Every occurrence is checked — the same phrase about a second
+    // subject on the same line is a second assertion, not a repeat.
+    if (factPhrases.length > 0) {
+      const consumedSpans: Array<{ start: number; end: number }> = [];
+      for (const { phrase, subjectKey, claim } of factPhrases) {
+        const pattern = new RegExp(`\\b${escapeRegExp(phrase)}\\b`, "g");
+        for (const factMatch of line.matchAll(pattern)) {
+          const start = factMatch.index ?? 0;
+          const end = start + factMatch[0].length;
+          if (consumedSpans.some((span) => start < span.end && end > span.start)) continue;
+          consumedSpans.push({ start, end });
+          const presentSubjects: string[] = [];
+          for (const key of factSubjects.keys()) {
+            if (line.indexOf(key) >= 0) presentSubjects.push(key);
+          }
+          if (presentSubjects.includes(subjectKey)) {
+            matched.push({
+              kind: "fact",
+              claim,
+              effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+              line,
+              span: { start: 0, end: line.length },
+            });
+          } else {
+            invented.push({
+              kind: "fact",
+              ...(presentSubjects.length > 0 ? { subject: factSubjects.get(presentSubjects[0]) } : {}),
+              value: phrase,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Apply the decision table. Conflicting and invented assertions refuse;
+  // a customer-facing draft refuses unverified and stale values outright
+  // (D1/D2); contractor chat downgrades them with the qualifier appended.
+  // Owner-stated claims are the one exception to the customer-estimate
+  // refuse row: the review gate (§5) — checklist complete AND variance
+  // $0 — is what makes them customer-sendable, labelled. Without it
+  // they refuse like any other unverified amount.
+  const ownerStatedGateSatisfied =
+    destination === "customer-estimate" &&
+    (options.ownerStatedGate?.reviewComplete ?? false) &&
+    (options.ownerStatedGate?.varianceZero ?? false);
+  const conflictingMatched = matched.filter((item) => item.effectiveState.state === "conflicting");
+  const customerBlocked = matched.filter(
+    (item) =>
+      destination === "customer-estimate" &&
+      (item.effectiveState.state === "unverified" || item.effectiveState.state === "stale") &&
+      !isUserSupplied(item.claim) &&
+      !(isOwnerStated(item.claim) && ownerStatedGateSatisfied)
+  );
+  const unknownMatched = matched.filter((item) => item.effectiveState.state === "unknown");
+
+  // A total in a customer-facing draft is only as strong as its inputs
+  // (§4.3): it passes when at least one amount assertion matched and
+  // every matched amount assertion is verified; otherwise it is refused
+  // with the draft (no verified inputs to derive from, or an unverified
+  // input already refuses the draft). The stated-total derived-total
+  // rule (§5) is the second pass condition: a total whose every matched
+  // amount is owner-stated passes when the review gate is satisfied —
+  // every line amount admitted, variance $0, review complete.
+  const amountMatched = matched.filter((item) => item.kind === "amount");
+  const allOwnerStated =
+    amountMatched.length > 0 && amountMatched.every((item) => isOwnerStated(item.claim));
+  const totalRefused =
+    destination === "customer-estimate" &&
+    totals.length > 0 &&
+    !(
+      amountMatched.length > 0 &&
+      (amountMatched.every((item) => item.effectiveState.state === "verified") ||
+        (allOwnerStated && ownerStatedGateSatisfied))
+    );
+
+  const hasRefusal =
+    invented.length > 0 ||
+    conflictingMatched.length > 0 ||
+    unknownMatched.length > 0 ||
+    customerBlocked.length > 0 ||
+    totalRefused;
+  const refusalCode: TruthProtocolRefusalCode | null = hasRefusal
+    ? conflictingMatched.length > 0
+      ? "truth_protocol_conflict_refusal"
+      : "truth_protocol_refusal"
+    : null;
+
+  const ledger: TruthProtocolLedgerEntry = {
+    verdict: hasRefusal ? "refused" : "passed",
+    destination,
+    admittedClaimIds: claims.map((claim) => claim.id),
+    admittedClaimStates: claims.map((claim) => {
+      const effective = effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason };
+      return { claimId: claim.id, state: claim.state, effectiveState: effective.state };
+    }),
+    asserted: matched.map((item) => ({
+      claimId: item.claim.id,
+      state: item.claim.state,
+      effectiveState: item.effectiveState.state,
+      field: item.claim.field,
+      value: item.claim.value,
+      evidenceSourceIds: item.claim.evidence.map((source) => source.sourceId),
+    })),
+    refused: [
+      ...invented.map((item) => ({
+        ...(item.subject !== undefined ? { subject: item.subject } : {}),
+        value: item.value,
+        reason: "no matching claim",
+      })),
+      // A conflicting assertion is refused, but it was still asserted
+      // against a claim — the ledger keeps both the match and the
+      // refusal decision (CodeRabbit round 2).
+      ...conflictingMatched.map((item) => ({
+        value: item.claim.value,
+        reason: "conflicting claims disagree on this value",
+      })),
+      ...unknownMatched.map((item) => ({
+        value: item.claim.value,
+        // The effective reason names the cause — "no evidence source
+        // attached" for a sourceless claim (Slice 4 coverage), the
+        // claim's own reason otherwise.
+        reason: item.effectiveState.reason ?? "no evidence admitted",
+      })),
+      ...customerBlocked.map((item) => ({
+        value: item.claim.value,
+        reason: `unverified ${item.kind} in a customer-facing draft`,
+      })),
+    ],
+    downgraded: [],
+    refusalCode,
+    checkedAt: now.toISOString(),
+  };
+
+  if (hasRefusal) {
+    // Conflicting groups: every claim sharing subjectId + kind + field
+    // with a conflicting assertion, so both values are presented.
+    const conflictingGroups: Array<{ subjectName: string; claims: AthenaClaim[] }> = [];
+    const seenGroups = new Set<string>();
+    for (const item of conflictingMatched) {
+      const groupKey = `${item.claim.subjectId}|${item.claim.kind}|${item.claim.field}`;
+      if (seenGroups.has(groupKey)) continue;
+      seenGroups.add(groupKey);
+      const group = claims.filter(
+        (claim) =>
+          claim.subjectId === item.claim.subjectId &&
+          claim.kind === item.claim.kind &&
+          claim.field === item.claim.field
+      );
+      const parsed = parseAmountClaimValue(item.claim.value);
+      conflictingGroups.push({
+        subjectName: parsed?.subjectName ?? item.claim.value,
+        claims: group,
+      });
+    }
+    // A refused total is recorded as a refused parsed token.
+    if (totalRefused) {
+      for (const total of totals) {
+        ledger.refused.push({ value: total.value, reason: "total with no verified inputs" });
+      }
+    }
+    return {
+      verdict: "refused",
+      text: buildRefusalText(invented, conflictingGroups, customerBlocked, destination),
+      warnings: [
+        {
+          code: refusalCode as string,
+          message:
+            conflictingMatched.length > 0
+              ? "Athena couldn't verify that draft: two sources disagree, so no value was asserted."
+              : "Athena couldn't verify that draft against your records, so the unsupported values were left out.",
+        },
+      ],
+      ledger,
+      refusalCode,
+    };
+  }
+
+  // Downgrades (contractor chat only — the customer destination refuses
+  // these states above, so nothing reaches this branch there). A value
+  // already carrying its qualifier on the same line passes untouched; a
+  // user-supplied claim repeated plainly passes — the contractor's own
+  // words need no qualifier.
+  const downgradeNotes: string[] = [];
+  const seenDowngrades = new Set<string>();
+  for (const item of matched) {
+    const action = decisionFor(item.effectiveState.state, destination);
+    if (action !== "downgrade") continue;
+    if (isUserSupplied(item.claim)) continue;
+    if (lineHasQualifier(item.line, item.effectiveState, item.span)) continue;
+    if (seenDowngrades.has(item.claim.id)) continue;
+    seenDowngrades.add(item.claim.id);
+    const qualifier = qualifierFor(item.claim, item.effectiveState);
+    downgraded.push({ claimId: item.claim.id, qualifier });
+    downgradeNotes.push(`Note: ${qualifier}.`);
+  }
+
+  if (downgraded.length > 0) {
+    ledger.verdict = "downgraded";
+    ledger.downgraded = downgraded;
+    const warnings: AthenaWarning[] = downgraded.map((entry) => {
+      const item = matched.find((candidate) => candidate.claim.id === entry.claimId);
+      const state = item?.effectiveState.state ?? "unverified";
+      return {
+        code: state === "stale" ? "truth_protocol_stale_claim" : "truth_protocol_unverified_claim",
+        message: entry.qualifier,
+      };
+    });
+    return {
+      verdict: "downgraded",
+      text: `${draftText}\n\n${downgradeNotes.join("\n")}`,
+      warnings,
+      ledger,
+      refusalCode: null,
+    };
+  }
+
+  // Passes, labelled (§5): owner-stated amounts that reached a
+  // customer-facing draft only through the review gate still carry the
+  // contractor-stated label — the warning names it, and the asserted
+  // claims in the ledger carry the `owner-stated` evidence kind the
+  // renderer labels from. A passed verdict with no owner-stated amounts
+  // carries no warning.
+  const ownerStatedPassed =
+    destination === "customer-estimate" && ownerStatedGateSatisfied
+      ? matched.filter((item) => isOwnerStated(item.claim))
+      : [];
+  const warnings: AthenaWarning[] =
+    ownerStatedPassed.length > 0
+      ? [
+          {
+            code: "truth_protocol_owner_stated_label",
+            message: `${OWNER_STATED_LABEL}: ${ownerStatedPassed.length} owner-stated ${ownerStatedPassed.length === 1 ? "amount" : "amounts"} admitted after review (checklist complete, variance $0).`,
+          },
+        ]
+      : [];
+  return { verdict: "passed", text: draftText, warnings, ledger, refusalCode: null };
+}

@@ -56,13 +56,11 @@ for (const width of [390, 768, 1024, 1440]) {
       await expect(workspace).not.toBeVisible();
       await expect(timeline.getByRole('button', { name: /Synthetic kitchen framing/ })).toBeFocused();
 
-      const athena = page.getByRole('button', { name: /Athena Operations partner/ });
-      await expect(athena).toHaveAttribute('aria-expanded', 'true');
+      // The Athena toggle is gone by design: Today carries a composer card
+      // below the greeting, not a collapsible "Athena / Operations partner"
+      // header. With Athena unavailable the card is a plain fallback line.
+      await expect(page.getByRole('button', { name: /Athena Operations partner/ })).toHaveCount(0);
       await expect(page.getByText('Athena is unavailable for this workspace.', { exact: false })).toBeVisible();
-      await athena.click();
-      await expect(athena).toHaveAttribute('aria-expanded', 'false');
-      await athena.click();
-      await expect(athena).toHaveAttribute('aria-expanded', 'true');
 
       const dock = page.getByRole('navigation', { name: '404TradeOS Control Dock' });
       await expect(dock).toBeVisible();
@@ -122,6 +120,9 @@ test('Athena discards previous-identity notes before another actor can review th
   const composer = page.getByRole('textbox', { name: 'Ask Athena' });
   await composer.fill('Private notes for synthetic actor A');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
+  // Notes are added explicitly now, not auto-appended on send: tap the
+  // per-message action, then the note exists for the identity check below.
+  await page.getByRole('button', { name: 'Add to estimate notes' }).click();
   await expect(handoff.getByRole('textbox', { name: 'Estimate note 1' })).toHaveValue('Private notes for synthetic actor A');
 
   // Simulate a refreshed authenticated Today model under another actor
@@ -136,6 +137,7 @@ test('Athena discards previous-identity notes before another actor can review th
 
   await composer.fill('Only synthetic actor B can transfer this scope');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByRole('button', { name: 'Add to estimate notes' }).click();
   await expect(handoff.getByRole('textbox', { name: 'Estimate note 1' })).toHaveValue('Only synthetic actor B can transfer this scope');
   await handoff.getByRole('button', { name: /Review as estimate/ }).click();
   const saved = await page.evaluate(() => sessionStorage.getItem('tradeos:athena-estimate-draft:v1'));
@@ -223,6 +225,50 @@ test('Needs You filters real source rows, opens context, and preserves unknown t
   await expectNoPageOverflow(page, 390);
   await page.screenshot({ path: test.info().outputPath('today-needs-you-mobile.png'), fullPage: true });
 });
+
+for (const width of [390, 768, 1024, 1440]) {
+  test(`Needs You restores loaded actions after clearing filters at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await openSyntheticToday(page, '?view=attention&role=office&failure=attention');
+    const queue = page.locator('.today-attention');
+    const search = queue.getByRole('textbox', { name: 'Search attention items' });
+    const sources = queue.getByRole('group', { name: 'Filter by source' });
+    const priority = queue.getByLabel('Filter by priority');
+    const assignee = queue.getByLabel('Filter by assignee');
+    const results = queue.getByRole('status');
+    const reset = queue.getByRole('button', { name: 'All actions', exact: true });
+
+    await expect(results).toHaveText('3 matching loaded records');
+    await expect(reset).toHaveCount(0);
+    await search.fill('no matching customer');
+    await sources.getByRole('button', { name: 'Proposals', exact: true }).click();
+    await priority.selectOption('high');
+    await assignee.selectOption('Synthetic Office');
+    await expect(results).toHaveText('0 matching loaded records');
+    await expect(reset).toBeVisible();
+    expect((await reset.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await expectNoPageOverflow(page, width);
+
+    await assignee.press('Tab');
+    await expect(reset).toBeFocused();
+    await expect(reset).toBeInViewport();
+    expect(await reset.evaluate(button => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })).toBe(true);
+    await page.screenshot({ path: test.info().outputPath('needs-you-filtered-empty.png'), animations: 'disabled' });
+    await page.keyboard.press('Enter');
+
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('');
+    await expect(sources.getByRole('button', { name: 'All sources' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(priority).toHaveValue('all');
+    await expect(assignee).toHaveValue('all');
+    await expect(results).toHaveText('3 matching loaded records');
+    await expect(queue.locator('.today-count')).toHaveText('—');
+    await expect(reset).toHaveCount(0);
+  });
+}
 
 test('field presentation retains assigned work and denies creation entry points', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 1000 });

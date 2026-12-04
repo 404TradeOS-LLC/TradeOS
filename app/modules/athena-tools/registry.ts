@@ -28,6 +28,7 @@ import { CostDatabaseService } from "../cost-database/service";
 import { AssembliesDatabaseService } from "../assemblies-database/service";
 
 import { createEstimateCreateTool } from "./estimator/createEstimate.tool";
+import { createStatedTotalEstimateTool } from "./estimator/createStatedTotalEstimate.tool";
 import { createEstimateUpdateTool } from "./estimator/updateEstimate.tool";
 import { createEstimateAnalyzeTool } from "./estimator/analyzeEstimate.tool";
 import { createEstimateCompareTool } from "./estimator/compareEstimates.tool";
@@ -35,6 +36,7 @@ import { createEstimateCompareTool } from "./estimator/compareEstimates.tool";
 import { createScheduleJobTool } from "./dispatcher/scheduleJob.tool";
 import { createAssignTechnicianTool } from "./dispatcher/assignTechnician.tool";
 import { createOptimizeDayTool } from "./dispatcher/optimizeDay.tool";
+import { createActiveJobsTool } from "./dispatcher/activeJobs.tool";
 import { createWeatherImpactTool } from "./dispatcher/weatherImpact.tool";
 
 import { createCustomerSearchTool } from "./office/searchCustomers.tool";
@@ -65,6 +67,7 @@ export function createProductionAthenaToolRegistry(): AthenaToolRegistry {
 
   const tools = [
     createEstimateCreateTool({ estimateEngine }),
+    createStatedTotalEstimateTool({ estimateEngine }),
     createEstimateUpdateTool({ estimateEngine }),
     createEstimateAnalyzeTool({ estimateEngine }),
     createEstimateCompareTool({ estimateEngine }),
@@ -72,6 +75,7 @@ export function createProductionAthenaToolRegistry(): AthenaToolRegistry {
     createScheduleJobTool({ jobs }),
     createAssignTechnicianTool({ jobs }),
     createOptimizeDayTool({ jobs }),
+    createActiveJobsTool({ jobs }),
     createWeatherImpactTool(),
 
     createCustomerSearchTool({ crm }),

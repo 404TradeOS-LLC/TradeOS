@@ -116,7 +116,7 @@ function resolveTypicalCost(record: KnowledgeCostItemRecord): number {
 /**
  * Classifies a single Knowledge Engine cost item without producing a
  * candidate. Used by the corpus report so counting does not depend on
- * building (and discarding) a draft for all 1,795 records.
+ * building (and discarding) a draft for all 1,802 records.
  */
 export function classifyKnowledgeCostItem(record: KnowledgeCostItemRecord): KnowledgeCandidateClassification {
   return normalizeKnowledgeCostItem(record).classification;

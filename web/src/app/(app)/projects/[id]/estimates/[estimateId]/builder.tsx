@@ -3,9 +3,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { clientFetch } from "@/lib/clientApi";
 import { PageHeader } from "@/components/shared/page-header";
+import { EstimateScopeClarificationForm, ScopeClarificationSummary } from "@/components/estimate-assist/estimate-scope-clarification";
+import { getEstimateScopeClarification, type EstimateScopeClarification } from "@/lib/estimate-scope-clarification";
+import { getSavedScopeInterpretation, type SavedScopeInterpretation } from "@/lib/estimate-scope-interpretation";
 import { ContextualAthenaPanel } from "@/components/estimate-assist/contextual-athena-panel";
 import { assessCostItemMapping, type StarterCatalogComponent, type StarterCatalogTemplate } from "@/components/costbook/assembly-catalog-model";
 import { MappingResolveChecklist } from "@/components/costbook/mapping-resolve-checklist";
@@ -27,10 +30,11 @@ import { PriceDelta } from "@/components/motion/price-delta";
 import { nextRecalculationSnapshot, toMinorUnits } from "@/lib/motion/price-delta";
 import type { RecalculationSnapshot } from "@/lib/motion/price-delta";
 import { groupSavedDirectCosts } from "@/lib/estimate-direct-costs";
-import { isLowGrossMargin, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
+import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
+import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
 
 interface LineItem {
   id: string;
@@ -57,9 +61,18 @@ interface PickerResult {
   name: string;
   code: string;
   unitOfMeasure: string;
-  kind: "costItem" | "assembly" | "starterAssembly";
+  kind: "costItem" | "assembly" | "starterAssembly" | "referenceCostItem" | "referenceAssembly";
   description?: string | null;
   starterTemplate?: StarterCatalogTemplate;
+  /**
+   * Present on reference rows: shared Knowledge Engine reference data
+   * (beta item #5), read-only — a `knowledge:` id has no DB row behind it
+   * and can never be committed to an estimate until it is imported into
+   * the org Costbook.
+   */
+  source?: "organization" | "knowledge-reference";
+  /** Knowledge Engine total unit cost for a reference row; null when the corpus carries no usable price. */
+  referenceUnitCost?: number | null;
 }
 
 interface AssemblyPreviewData {
@@ -76,12 +89,54 @@ interface AssemblyPreviewData {
   total: number;
 }
 
-export function EstimateBuilder({ projectId, projectName, estimateId, simpleScope, customerName, jobType }: { projectId: string; projectName: string; estimateId: string; simpleScope?: string | null; customerName?: string | null; jobType?: string | null }) {
+// Post-mutation estimate refresh, shared by EstimateBuilder and
+// ReviewReadinessChecklist. The proxy serves GET /estimates/{id} with
+// `private, max-age=30`, and a TanStack invalidation cannot clear the
+// browser HTTP cache: invalidating the query would refetch the
+// pre-mutation response for up to 30 s, so a saved line-item edit could
+// appear undone and totals stay stale. Refresh by fetching with
+// `cache: "no-store"` and writing the result into the query cache
+// directly (the pattern `onRefreshFinalizedEstimate` already uses).
+// The initial/navigation load keeps the cached queryFn, so the Fluid
+// saving for repeat navigations is unchanged; only mutation-driven
+// refreshes pay for a fresh fetch. A failed refresh rejects; callers
+// swallow it, leaving the last known estimate visible — the same as a
+// failed background refetch, which TanStack reports without replacing
+// the displayed data.
+// Ordering: saves are not serialized (line-item removal, pricing
+// changes, and the review checklist can each trigger a refresh), and
+// cancelQueries only cancels the query's own fetch — not the direct
+// clientFetch below. A per-estimate sequence number makes the write
+// apply only when this refresh is still the latest: an older response
+// that lands after a newer one is discarded instead of overwriting
+// the newer total.
+const estimateRefreshSequences = new Map<string, number>();
+
+async function refreshEstimateQuery(queryClient: QueryClient, estimateId: string) {
+  const sequence = (estimateRefreshSequences.get(estimateId) ?? 0) + 1;
+  estimateRefreshSequences.set(estimateId, sequence);
+  await queryClient.cancelQueries({ queryKey: ["estimate", estimateId], exact: true });
+  const fresh = await clientFetch<EstimateDetail>(`/estimates/${estimateId}`, { cache: "no-store" });
+  if (estimateRefreshSequences.get(estimateId) !== sequence) return;
+  queryClient.setQueryData(["estimate", estimateId], fresh);
+}
+
+export function EstimateBuilder({ projectId, projectName, estimateId, simpleScope, customerName, jobType, confirmedNoMatch = false }: { projectId: string; projectName: string; estimateId: string; simpleScope?: string | null; customerName?: string | null; jobType?: string | null; confirmedNoMatch?: boolean }) {
+  // DES-10 Status Check: set when the contractor returns from the Status
+  // Check screen after confirming no matching draft was present. The
+  // create-proposal links carry the flag so the create action records the
+  // explicit confirmation as an activity event.
+  const proposalNewHref = `/projects/${projectId}/proposals/new?estimateId=${estimateId}${confirmedNoMatch ? "&confirmedNoMatch=1" : ""}`;
   const queryClient = useQueryClient();
   const router = useRouter();
   const reviewNavigator = useRef(createEstimateReviewNavigator());
   const reviewContext = useRef<{ projectId: string; estimateId: string } | null>(null);
   const [reviewNavigationPending, setReviewNavigationPending] = useState(false);
+  // Clarification saving is owned here, not in the stage flow, so the
+  // header "Athena review" action and the contextual review action both
+  // wait for a pending clarification save instead of navigating away
+  // while the form is still saving (the note would be lost on unmount).
+  const [clarificationBusy, setClarificationBusy] = useState(false);
 
   useEffect(() => {
     reviewContext.current = { projectId, estimateId };
@@ -104,7 +159,11 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
   const { data: estimate, isLoading, isError, error } = useQuery({
     queryKey: estimateKey,
     queryFn: () => clientFetch<EstimateDetail>(`/estimates/${estimateId}`),
-    staleTime: 15_000,
+    // Fluid plan 2.4: 15 s → 30 s. Mutation refreshes go through
+    // refreshEstimateQuery, which bypasses the browser HTTP cache, so a
+    // local edit still shows immediately; only a second tab's edit can
+    // lag up to 30 s.
+    staleTime: 30_000,
   });
 
   const [lastRecalculation, setLastRecalculation] = useState<RecalculationSnapshot | null>(null);
@@ -151,7 +210,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
         // snapshot the new baseline normally.
         const mine = next;
         const startedAt = Date.now();
-        const refetch = queryClient.invalidateQueries({ queryKey: estimateKey });
+        const refetch = refreshEstimateQuery(queryClient, estimateId);
         void refetch.then(() => {
           if (lastRecalculationRef.current !== mine) return;
           const queryState = queryClient.getQueryState(estimateKey);
@@ -162,11 +221,11 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
             lastRecalculationRef.current = null;
             setLastRecalculation(null);
           }
-        });
+        }).catch(() => undefined);
         return;
       }
     }
-    queryClient.invalidateQueries({ queryKey: estimateKey });
+    void refreshEstimateQuery(queryClient, estimateId).catch(() => undefined);
   };
 
   const removeLineItem = useMutation({
@@ -218,13 +277,13 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
   // project scope with the project job type as fallback. Either line renders
   // nothing when its source data is absent. There is no sequential estimate
   // number in the data model (Estimate carries only a uuid id and a
-  // per-project version), so no number is invented here — the title keeps
-  // the existing `Estimate v{version}` identifier and the numbering scheme
-  // (canonical vs new-series format) is a founder decision, not code.
+  // per-project version), so no number is invented here — the title shows
+  // the per-project version as `ESTIMATE #{version}` (F5-A, Billy's decision
+  // 2026-11-26; no new-series format).
   const jobDescription = persistedScope.trim() || jobType?.trim() || null;
 
   const openFullReview = () => {
-    if (saveScope.isPending) return;
+    if (saveScope.isPending || clarificationBusy) return;
     void reviewNavigator.current({
       scope: scopeDraft,
       persistedScope,
@@ -250,18 +309,18 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
-        title={`Estimate v${estimate.version}`}
+        title={`ESTIMATE #${estimate.version}`}
         description="Shape the scope, price the work, and send a clear proposal from one focused workspace."
         breadcrumbs={[
           { label: projectName, href: `/projects/${projectId}` },
-          { label: `Estimate v${estimate.version}` },
+          { label: `ESTIMATE #${estimate.version}` },
         ]}
         action={
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Link href={`/projects/${projectId}/estimates/compare`} className={buttonVariants({ variant: "outline" })}>
               Compare versions
             </Link>
-            <Button type="button" variant="outline" className="min-h-11" onClick={openFullReview} disabled={reviewNavigationPending || saveScope.isPending}>
+            <Button type="button" variant="outline" className="min-h-11" onClick={openFullReview} disabled={reviewNavigationPending || saveScope.isPending || clarificationBusy}>
               {reviewNavigationPending ? "Saving scope…" : "Athena review"}
             </Button>
             {isDraft ? (
@@ -269,7 +328,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
                 Finalize to create proposal
               </span>
             ) : (
-              <Link href={`/projects/${projectId}/proposals/new?estimateId=${estimateId}`} className={buttonVariants({ variant: "outline" })}>
+              <Link href={proposalNewHref} className={buttonVariants({ variant: "outline" })}>
                 Create proposal
               </Link>
             )}
@@ -306,6 +365,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
         projectId={projectId}
         projectName={projectName}
         simpleScope={scopeDraft}
+        persistedScope={persistedScope}
         onScopeChange={(value) => {
           saveScope.reset();
           setScopeDraft(value);
@@ -319,7 +379,15 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
           }
         }}
         onOpenFullReview={openFullReview}
-        fullReviewPending={reviewNavigationPending || saveScope.isPending}
+        fullReviewPending={reviewNavigationPending || saveScope.isPending || clarificationBusy}
+        clarificationBusy={clarificationBusy}
+        onClarificationBusyChange={setClarificationBusy}
+        onRefreshFinalizedEstimate={async () => {
+          const fresh = await clientFetch<EstimateDetail>(`/estimates/${estimateId}`, { cache: "no-store" });
+          if (fresh.status === "draft") throw new Error("Finalized estimate was not returned.");
+          await queryClient.cancelQueries({ queryKey: estimateKey, exact: true });
+          queryClient.setQueryData(estimateKey, fresh);
+        }}
         scopeDirty={scopeDraft.trim() !== persistedScope.trim()}
         scopeSavePending={saveScope.isPending}
         scopeSaveSuccess={saveScope.isSuccess}
@@ -337,6 +405,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
         finalizePending={finalize.isPending || saveScope.isPending}
         finalizeError={finalize.isError ? (finalize.error instanceof Error ? finalize.error.message : "Unable to finalize estimate. Review the items and try again.") : null}
         recalculationDelta={recalculationDelta}
+        confirmedNoMatch={confirmedNoMatch}
       />
     </div>
   );
@@ -389,10 +458,14 @@ function EstimateStageFlow({
   projectId,
   projectName,
   simpleScope,
+  persistedScope,
   onScopeChange,
   onSaveScope,
   onOpenFullReview,
   fullReviewPending,
+  clarificationBusy,
+  onClarificationBusyChange,
+  onRefreshFinalizedEstimate,
   scopeDirty,
   scopeSavePending,
   scopeSaveSuccess,
@@ -410,14 +483,19 @@ function EstimateStageFlow({
   finalizePending,
   finalizeError,
   recalculationDelta,
+  confirmedNoMatch = false,
 }: {
   projectId: string;
   projectName: string;
   simpleScope: string;
+  persistedScope: string;
   onScopeChange: (value: string) => void;
   onSaveScope: () => Promise<boolean>;
   onOpenFullReview: () => void;
   fullReviewPending: boolean;
+  clarificationBusy: boolean;
+  onClarificationBusyChange: (busy: boolean) => void;
+  onRefreshFinalizedEstimate: () => Promise<void>;
   scopeDirty: boolean;
   scopeSavePending: boolean;
   scopeSaveSuccess: boolean;
@@ -435,6 +513,11 @@ function EstimateStageFlow({
   finalizePending: boolean;
   finalizeError: string | null;
   recalculationDelta: { previousTotalMinor: number; currentTotalMinor: number; reason: string } | null;
+  // DES-10 Status Check: carried from the Status Check screen's "Return to
+  // Estimate Review" action after the contractor confirmed no matching
+  // draft was present. The finalized estimate's "Review proposal draft"
+  // link carries the flag so the create action records the confirmation.
+  confirmedNoMatch?: boolean;
 }) {
   // DES-10-F2: the Review readiness checklist gates Finalize. The flags
   // are server state (persisted review attestations); the button stays
@@ -443,7 +526,54 @@ function EstimateStageFlow({
   // There is no line-count gate: decision 22-B (Billy's word 2026-11-23)
   // allows finalizing a $0 estimate, so the button must not disable on
   // an empty line list.
+  // DES-10 Status Check: the finalized estimate's "Review proposal draft"
+  // link carries the confirmation flag when the contractor arrived from
+  // the Status Check screen, so the create action records it.
+  const proposalNewHref = `/projects/${projectId}/proposals/new?estimateId=${estimateId}${confirmedNoMatch ? "&confirmedNoMatch=1" : ""}`;
   const reviewChecklistComplete = estimate.exclusionsReviewedAt != null && estimate.priceSourcesReviewedAt != null;
+  // Stated-total path (design §2–§3): the live variance against the
+  // contractor-stated total, shown where the total renders. The saved
+  // total is the live total at 0% markup; any drift from line edits
+  // after creation shows here and blocks finalize (§3).
+  const statedTotalVariance =
+    estimate.pricingBasis === "stated-total" && estimate.statedTotal != null
+      ? Math.round((estimate.statedTotal - runningTotals.totalPrice) * 100) / 100
+      : null;
+  // Decision rail (DES-10): the same readiness summary the Price stage
+  // renders, computed once here so the aside needs no second pass.
+  const priceReadinessSummary = summarizePriceReadiness(estimate.lineItems);
+  const queryClient = useQueryClient();
+  const scopeCheckHeadingId = useId();
+  const clarificationKey = ["estimate-scope-clarification", estimateId, persistedScope.trim()];
+  const clarification = useQuery({
+    queryKey: clarificationKey,
+    queryFn: () => getEstimateScopeClarification(estimateId),
+    enabled: Boolean(persistedScope.trim()),
+    retry: false,
+  });
+  // ATHENA UNDERSTOOD in the Scope stage (2026-11-30): the saved scope's
+  // interpretation, re-derived on read by the same endpoint the assist
+  // page reads server-side. Same failure rule as the clarification query
+  // — a failed read shows the same nonblocking notice + retry as the
+  // clarification's, never a blocking error state. Keyed on the trimmed
+  // persisted scope so a saved scope change re-derives the summary; the
+  // section is suppressed while the scope is dirty, so it never
+  // describes unsaved text. The render also requires the response's
+  // scopeOfWork to match the persisted scope, so a refetch can never
+  // show another scope's parse (CodeRabbit #1203).
+  const interpretationKey = ["estimate-scope-interpretation", estimateId, persistedScope.trim()];
+  const interpretation = useQuery({
+    queryKey: interpretationKey,
+    queryFn: () => getSavedScopeInterpretation(estimateId),
+    enabled: Boolean(persistedScope.trim()),
+    retry: false,
+  });
+  const [openClarification, setOpenClarification] = useState<EstimateScopeClarification | null>(null);
+  const scopeCheckTrigger = useRef<HTMLButtonElement>(null);
+  const rememberClarification = (saved: EstimateScopeClarification) => {
+    void queryClient.cancelQueries({ queryKey: clarificationKey, exact: true });
+    queryClient.setQueryData(clarificationKey, saved);
+  };
   const stages: Array<{ id: EstimateStage; label: string }> = [
     { id: "scope", label: "Scope" },
     { id: "items", label: "Items" },
@@ -487,13 +617,28 @@ function EstimateStageFlow({
   }, [activeStage]);
 
   const goToStage = async (stage: EstimateStage) => {
-    if (stage === activeStage || scopeSavePending) return;
+    if (stage === activeStage || scopeSavePending || clarificationBusy) return;
     if (activeStage === "scope" && isDraft && scopeDirty) {
       const saved = await onSaveScope();
       if (!saved) return;
     }
     focusOnStageChange.current = true;
     onStageChange(stage);
+  };
+
+  // Decision rail footing action (DES-10): from another stage, navigate
+  // to Scope — goToStage saves a dirty scope first, same as the stage
+  // nav. Already on Scope, focus the scope-check action instead; the
+  // stage heading already has focus from the navigation. When the
+  // clarification form is open the trigger is hidden and the focus is a
+  // no-op, which is correct — the contractor is already answering it.
+  const reviewFootingsFromRail = () => {
+    if (activeStage !== "scope") {
+      void goToStage("scope");
+      return;
+    }
+    scopeCheckTrigger.current?.focus();
+    scopeCheckTrigger.current?.scrollIntoView({ block: "nearest" });
   };
 
   const advance = () => {
@@ -503,6 +648,7 @@ function EstimateStageFlow({
 
   return (
     <section className="space-y-4" aria-label="Estimate workflow">
+      <EstimateOfflineNotice />
       <nav aria-label="Estimate stages">
         <div className="relative">
           <ol className="grid grid-cols-4 border-b border-border/70 lg:max-w-2xl lg:gap-5" ref={stageNavRef}>
@@ -513,7 +659,7 @@ function EstimateStageFlow({
                   type="button"
                   aria-current={activeStage === stage.id ? "step" : undefined}
                   onClick={() => void goToStage(stage.id)}
-                  disabled={scopeSavePending && activeStage === "scope" && stage.id !== "scope"}
+                  disabled={(scopeSavePending || clarificationBusy) && activeStage === "scope" && stage.id !== "scope"}
                   className={cn(
                     "min-h-11 w-full border-b-2 border-transparent px-1 text-xs font-semibold transition-colors lg:text-left lg:text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                     activeStage === stage.id ? "text-primary" : "text-muted-foreground"
@@ -540,20 +686,78 @@ function EstimateStageFlow({
         <div className="min-w-0 bg-card px-4 py-6 sm:px-6">
           <div hidden={activeStage !== "scope"} className="space-y-4">
             <h2 ref={(node) => { stageHeadingRefs.current.scope = node; }} tabIndex={-1} className="font-heading text-xl font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Start with the work.</h2>
-            <EstimateScopeEditor
-              value={simpleScope}
-              onChange={onScopeChange}
-              onSave={onSaveScope}
-              isDraft={isDraft}
-              pending={scopeSavePending}
-              saved={scopeSaveSuccess && !scopeDirty}
-              error={scopeSaveError}
-            />
-            <div className="text-sm text-muted-foreground">
-              Athena suggestions are review-first. Nothing is added automatically; open Athena review for deeper scope analysis.
+            {openClarification ? (
+              <EstimateScopeClarificationForm
+                estimateId={estimateId}
+                initial={openClarification}
+                onBusyChange={onClarificationBusyChange}
+                onSaved={rememberClarification}
+                onBack={() => {
+                  setOpenClarification(null);
+                  requestAnimationFrame(() => scopeCheckTrigger.current?.focus());
+                }}
+                onFinalizedBack={async () => {
+                  await onRefreshFinalizedEstimate();
+                  setOpenClarification(null);
+                  requestAnimationFrame(() => stageHeadingRefs.current.scope?.focus());
+                }}
+                onContinue={() => {
+                  setOpenClarification(null);
+                  void goToStage("items");
+                }}
+              />
+            ) : null}
+            <div hidden={openClarification !== null} className="space-y-4">
+              <EstimateScopeEditor
+                value={simpleScope}
+                onChange={onScopeChange}
+                onSave={onSaveScope}
+                isDraft={isDraft}
+                pending={scopeSavePending}
+                saved={scopeSaveSuccess && !scopeDirty}
+                error={scopeSaveError}
+              />
+              <div className="text-sm text-muted-foreground">
+                Athena suggestions are review-first. Nothing is added automatically; open Athena review for deeper scope analysis.
+              </div>
+              {clarification.data && !scopeDirty ? (
+                <section aria-labelledby={scopeCheckHeadingId} className="space-y-2 border-t border-border pt-3">
+                  <h3 id={scopeCheckHeadingId} className="font-heading text-lg font-medium">
+                    {clarification.data.answer ? "Saved footing review" : "One detail to confirm"}
+                  </h3>
+                  <ScopeClarificationSummary
+                    clarification={clarification.data}
+                    action={isDraft ? (
+                      <Button
+                        ref={scopeCheckTrigger}
+                        type="button"
+                        variant="outline"
+                        size="lg"
+                        className="min-h-11 w-full lg:w-auto"
+                        onClick={() => setOpenClarification(clarification.data ?? null)}
+                      >
+                        {clarification.data.answer ? "Reopen clarification" : "Review footing assumption"}
+                      </Button>
+                    ) : null}
+                  />
+                </section>
+              ) : null}
+              {clarification.isError && !scopeDirty ? (
+                <p className="text-sm text-destructive" role="alert">
+                  Scope check could not load. <Button variant="link" className="min-h-11 px-1" onClick={() => void clarification.refetch()}>Retry scope check</Button>
+                </p>
+              ) : null}
+              {interpretation.data?.parsedScope && !scopeDirty && interpretation.data.scopeOfWork.trim() === persistedScope.trim() ? (
+                <ScopeInterpretationSummary interpretation={interpretation.data} />
+              ) : null}
+              {interpretation.isError && !scopeDirty ? (
+                <p className="text-sm text-destructive" role="alert">
+                  Athena summary could not load. <Button variant="link" className="min-h-11 px-1" onClick={() => void interpretation.refetch()}>Retry Athena summary</Button>
+                </p>
+              ) : null}
+              <EstimateCodesHints estimateId={estimateId} />
+              <StickyTaskAction label={scopeSavePending ? "Saving scope…" : "Continue to items"} onClick={advance} disabled={scopeSavePending} />
             </div>
-            <EstimateCodesHints estimateId={estimateId} />
-            <StickyTaskAction label={scopeSavePending ? "Saving scope…" : "Continue to items"} onClick={advance} disabled={scopeSavePending} />
           </div>
 
           <div hidden={activeStage !== "items"} className="space-y-4">
@@ -611,6 +815,11 @@ function EstimateStageFlow({
             <PriceReadinessSignals
               lineItems={estimate.lineItems}
               marginPct={runningTotals.marginPct}
+              pricingBasis={estimate.pricingBasis}
+              onReviewPrices={() => void goToStage("items")}
+            />
+            <PricingProvenanceDisclosure
+              lineItems={estimate.lineItems}
               onReviewPrices={() => void goToStage("items")}
             />
             <EstimateDirectCostBreakdown lineItems={estimate.lineItems} />
@@ -659,10 +868,27 @@ function EstimateStageFlow({
                 <span className="text-2xl font-semibold tabular-nums text-primary">{formatCurrency(runningTotals.totalPrice)}</span>
               </div>
               <p className="mt-2 text-sm text-muted-foreground">{formatPercent(runningTotals.marginPct)} gross margin · {runningTotals.lineItemCount} line items</p>
+              {estimate.pricingBasis === "stated-total" ? (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {OWNER_STATED_LABEL}
+                  {estimate.statedTotal != null ? ` · stated total ${formatCurrency(estimate.statedTotal)}` : ""}
+                  {statedTotalVariance !== null && statedTotalVariance !== 0
+                    ? ` · variance ${formatCurrency(statedTotalVariance)} — finalize is blocked until the lines sum to the stated total`
+                    : ""}
+                </p>
+              ) : null}
             </div>
             <EstimateCodesHints estimateId={estimateId} />
             {isDraft ? (
               <>
+                <FootingAssumptionReview
+                  clarification={clarification.data}
+                  clarificationEnabled={Boolean(persistedScope.trim())}
+                  clarificationPending={clarification.isPending}
+                  clarificationFailed={clarification.isError}
+                  onRetry={() => void clarification.refetch()}
+                  onReviewInScope={() => void goToStage("scope")}
+                />
                 <EstimateReviewChecklist
                   estimateId={estimateId}
                   exclusionsReviewedAt={estimate.exclusionsReviewedAt}
@@ -673,7 +899,7 @@ function EstimateStageFlow({
                 <StickyTaskAction label={finalizePending ? "Finalizing…" : finalizeError ? "Retry finalization" : "Finalize estimate"} onClick={onFinalize} disabled={finalizePending || !reviewChecklistComplete} />
               </>
             ) : (
-              <Link href={`/projects/${estimate.projectId}/proposals/new?estimateId=${estimateId}`} className={buttonVariants({ variant: "default" }) + " flex min-h-11 w-full items-center justify-center"}>
+              <Link href={proposalNewHref} className={buttonVariants({ variant: "default" }) + " flex min-h-11 w-full items-center justify-center"}>
                 Review proposal draft
               </Link>
             )}
@@ -685,10 +911,32 @@ function EstimateStageFlow({
         >
           <div className="space-y-3 border-b border-primary/40 pb-5">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Athena / Estimate context</p>
-            <p className="text-sm text-muted-foreground">Saved estimate total</p>
+            <p className="text-sm text-muted-foreground">{estimate.pricingBasis === "stated-total" ? "Contractor-stated total" : "Saved estimate total"}</p>
             <p className="font-mono text-3xl tabular-nums">{formatCurrency(runningTotals.totalPrice)}</p>
+            {estimate.pricingBasis === "stated-total" && estimate.statedTotal != null ? (
+              <p className="text-xs text-muted-foreground">
+                {OWNER_STATED_LABEL} · stated {formatCurrency(estimate.statedTotal)}
+                {statedTotalVariance !== null && statedTotalVariance !== 0
+                  ? ` · variance ${formatCurrency(statedTotalVariance)} — the lines no longer sum to the stated total`
+                  : " · variance $0.00"}
+              </p>
+            ) : null}
             <p className="text-xs text-muted-foreground">Saved pricing snapshot. Suggestions stay separate until you review and add them.</p>
           </div>
+          <EstimateDecisionRail
+            clarification={clarification.data}
+            clarificationQuery={{
+              isPending: clarification.isPending,
+              isError: clarification.isError,
+              enabled: Boolean(persistedScope.trim()),
+            }}
+            summary={priceReadinessSummary}
+            activeStage={activeStage}
+            isDraft={isDraft}
+            disabled={scopeSavePending || clarificationBusy}
+            onReviewFootings={reviewFootingsFromRail}
+            onGoToStage={(stage) => void goToStage(stage)}
+          />
           <ContextualAthenaPanel
             estimateId={estimateId}
             projectId={projectId}
@@ -742,10 +990,156 @@ function EstimateFinalizationError({ message }: { message: string }) {
  * survives a reload. A failed save leaves the checkbox at the server
  * value — never an optimistic checked state.
  *
+ * Each attestation saves independently (beta item #13, Dec 1 2026):
+ * the two boxes used to share one mutation and both were disabled
+ * while either save was pending, so a fast tap on the second box
+ * while the first save was still in flight was silently swallowed —
+ * no PATCH, no checkmark, no feedback — and the box looked unsaved
+ * until a reload. Each box now has its own mutation and is disabled
+ * only while its own save is pending, with a per-item "Saving…"
+ * state so every tap produces visible feedback; the server-confirmed
+ * refresh then shows the tick as saved without a reload. The backend
+ * updates only the field present in the PATCH and concurrent PATCHes
+ * serialize on the estimate row lock, so two overlapping saves are
+ * safe.
+ *
  * Shipped items only. Figma item 01 (reconcile the $1,670 difference)
- * depends on DES-10-F4 (no imported-draft concept exists); item 02
- * (review the footing assumption) depends on DES-10-F1 (Codex lane).
+ * depends on DES-10-F4 (no imported-draft concept exists). Item 02
+ * (review the footing assumption) is the `FootingAssumptionReview`
+ * section rendered above this checklist in the Review stage: its state
+ * derives from the persisted DES-10-F1 clarification answer and it does
+ * not gate finalization.
  */
+/**
+ * ATHENA UNDERSTOOD in the Scope stage (2026-11-30, Billy's word "Put it
+ * in the builder Scope stage too"): the saved scope's parsed-scope
+ * summary, re-derived on read by the same endpoint the assist route
+ * reads server-side. Read-only display of deterministic parse data —
+ * detected trade, quantities, materials, site constraints, missing
+ * information — in the Figma one-line style ("192 sq ft · demolition &
+ * disposal · PT framing and decking", frame 383:302). Quantities render
+ * from the parser's own source text so the wording stays the
+ * contractor's, never a re-mapped unit label. It never feeds
+ * suggestions or apply: no button, no mutation, no draft input. Renders
+ * nothing when the scope has no parsed scope or the parse carries
+ * nothing to summarize. A failed read is disclosed by the nonblocking
+ * notice at the call site (same pattern as the clarification's
+ * "Scope check could not load"); the summary itself never renders
+ * error UI.
+ */
+function ScopeInterpretationSummary({ interpretation }: { interpretation: SavedScopeInterpretation }) {
+  const parsed = interpretation.parsedScope;
+  if (parsed === null) return null;
+  const summaryParts = [
+    ...parsed.quantities.map((quantity) => (quantity.sourceText.trim() ? quantity.sourceText : `${quantity.value} ${quantity.unit}`)),
+    ...parsed.materials,
+  ];
+  const detectedTrade = parsed.detectedTrade ?? interpretation.detectedTrade;
+  if (
+    summaryParts.length === 0 &&
+    !detectedTrade &&
+    parsed.siteConstraints.length === 0 &&
+    parsed.missingInformation.length === 0
+  ) {
+    return null;
+  }
+  return (
+    <section aria-label="Athena understood" className="space-y-2 border-t border-border pt-3">
+      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-foreground">Athena understood</p>
+      {summaryParts.length > 0 ? <p className="text-sm">{summaryParts.join(" · ")}</p> : null}
+      {detectedTrade ? (
+        <p className="text-sm text-muted-foreground">
+          Detected trade: {detectedTrade}
+          {interpretation.confidenceScore ? ` · ${interpretation.confidenceScore}% confidence` : ""}
+        </p>
+      ) : null}
+      {parsed.siteConstraints.length > 0 ? (
+        <p className="text-sm text-muted-foreground">Site constraints: {parsed.siteConstraints.join("; ")}</p>
+      ) : null}
+      {parsed.missingInformation.length > 0 ? (
+        <p className="text-sm text-muted-foreground">Still to confirm: {parsed.missingInformation.join("; ")}</p>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * DES-10 Review item 02 — footing assumption (Figma 378:443 / 287:240).
+ * A status row, not a third checkbox: the state derives from the
+ * persisted DES-10-F1 clarification answer, so there is nothing to
+ * attest by checking a box — a derived checkbox the contractor cannot
+ * toggle would misread as an attestation. It does NOT gate finalization:
+ * the two-item gate (decision 22-B) is unchanged, and making the footing
+ * review gating needs a founder decision. Rendered only for drafts and
+ * only when the scope raises a footing question; otherwise null. The
+ * clarification query is disabled when no scope text is saved, so the
+ * row also renders nothing in that case: with the query disabled its
+ * data stays `undefined` and `isPending` stays true forever, and
+ * rendering a "Checking scope…" row for a check that will never run
+ * would be a permanent spinner.
+ */
+function FootingAssumptionReview({
+  clarification,
+  clarificationEnabled,
+  clarificationPending,
+  clarificationFailed,
+  onRetry,
+  onReviewInScope,
+}: {
+  clarification: EstimateScopeClarification | null | undefined;
+  clarificationEnabled: boolean;
+  clarificationPending: boolean;
+  clarificationFailed: boolean;
+  onRetry: () => void;
+  onReviewInScope: () => void;
+}) {
+  if (!clarificationEnabled || clarification === null) return null;
+  return (
+    <section aria-label="Footing assumption review" className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-4">
+      <div>
+        <h3 className="text-sm font-semibold text-foreground">Review the footing assumption</h3>
+        <p className="mt-1 text-xs text-muted-foreground">Footing replacement is unconfirmed — review before pricing replacement.</p>
+      </div>
+      {/* The status text lives in one persistent polite live region so a
+        completed scope check is announced without moving focus; the
+        Scope action stays outside it (CodeRabbit Minor on PR #1179).
+        The failed load keeps its own assertive alert outside the polite
+        region instead of nesting live regions. */}
+      {clarificationFailed ? (
+        <p className="text-sm text-destructive" role="alert">
+          Scope check could not load. <Button variant="link" className="min-h-11 px-1" onClick={onRetry}>Retry scope check</Button>
+        </p>
+      ) : (
+        <>
+          <div role="status" className="space-y-3">
+            {clarificationPending ? (
+              <p className="text-sm text-muted-foreground">Checking scope…</p>
+            ) : clarification?.answer ? (
+              <>
+                <p className="text-sm font-medium">{clarification.answer.kind === "details" ? "Detail recorded" : "Assumption kept"}</p>
+                {clarification.answer.kind === "details" && clarification.answer.detail ? (
+                  <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{clarification.answer.detail}</p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Replacement stays unconfirmed until a site check — review before pricing it.</p>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-medium">No answer yet</p>
+                <p className="text-sm text-muted-foreground">Existing footing suitability is unknown. Replacement is unconfirmed — review before pricing it.</p>
+              </>
+            )}
+          </div>
+          {clarificationPending ? null : (
+            <Button type="button" variant="outline" size="sm" onClick={onReviewInScope}>Review in Scope</Button>
+          )}
+        </>
+      )}
+      <p className="text-xs text-muted-foreground">This review does not block finalizing — exclusions and price sources are the finalize gate.</p>
+    </section>
+  );
+}
+
 function EstimateReviewChecklist({
   estimateId,
   exclusionsReviewedAt,
@@ -760,17 +1154,39 @@ function EstimateReviewChecklist({
   const exclusionsId = useId();
   const priceSourcesId = useId();
 
-  const saveReview = useMutation({
-    mutationFn: ({ field, reviewed }: { field: "exclusions" | "priceSources"; reviewed: boolean }) =>
+  // Shared save outcome: both mutations confirm through the same
+  // server-confirmed refresh (see refreshEstimateQuery). Shared here so
+  // the post-mutation refresh call stays a single site; the mutations
+  // themselves stay per-field so one box's pending save never disables
+  // the other (beta item #13).
+  const onSaveSuccess = () => {
+    setError(null);
+    // Same browser-cache bypass as the builder's invalidate(): the
+    // checklist PATCH must be followed by a fresh read, not the
+    // HTTP-cached pre-save estimate.
+    void refreshEstimateQuery(queryClient, estimateId).catch(() => undefined);
+  };
+  const onSaveError = (err: unknown) =>
+    setError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again.");
+
+  const saveExclusions = useMutation({
+    mutationFn: (reviewed: boolean) =>
       clientFetch(`/estimates/${estimateId}`, {
         method: "PATCH",
-        body: JSON.stringify(field === "exclusions" ? { exclusionsReviewed: reviewed } : { priceSourcesReviewed: reviewed }),
+        body: JSON.stringify({ exclusionsReviewed: reviewed }),
       }),
-    onSuccess: () => {
-      setError(null);
-      void queryClient.invalidateQueries({ queryKey: ["estimate", estimateId] });
-    },
-    onError: (err) => setError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again."),
+    onSuccess: onSaveSuccess,
+    onError: onSaveError,
+  });
+
+  const savePriceSources = useMutation({
+    mutationFn: (reviewed: boolean) =>
+      clientFetch(`/estimates/${estimateId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ priceSourcesReviewed: reviewed }),
+      }),
+    onSuccess: onSaveSuccess,
+    onError: onSaveError,
   });
 
   const complete = exclusionsReviewedAt != null && priceSourcesReviewedAt != null;
@@ -786,26 +1202,28 @@ function EstimateReviewChecklist({
           <Checkbox
             id={exclusionsId}
             checked={exclusionsReviewedAt != null}
-            disabled={saveReview.isPending}
-            onCheckedChange={(checked) => saveReview.mutate({ field: "exclusions", reviewed: checked === true })}
+            disabled={saveExclusions.isPending}
+            onCheckedChange={(checked) => saveExclusions.mutate(checked === true)}
             className="mt-0.5"
           />
           <div className="min-w-0">
             <Label htmlFor={exclusionsId} className="text-sm font-medium">Exclusions reviewed</Label>
             <p className="mt-0.5 text-xs text-muted-foreground">Confirm the exclusions that will appear on the customer proposal have been reviewed. Exclusions are entered on the proposal form after finalizing.</p>
+            {saveExclusions.isPending ? <p role="status" className="mt-0.5 text-xs text-muted-foreground">Saving…</p> : null}
           </div>
         </div>
         <div className="flex items-start gap-3">
           <Checkbox
             id={priceSourcesId}
             checked={priceSourcesReviewedAt != null}
-            disabled={saveReview.isPending}
-            onCheckedChange={(checked) => saveReview.mutate({ field: "priceSources", reviewed: checked === true })}
+            disabled={savePriceSources.isPending}
+            onCheckedChange={(checked) => savePriceSources.mutate(checked === true)}
             className="mt-0.5"
           />
           <div className="min-w-0">
             <Label htmlFor={priceSourcesId} className="text-sm font-medium">Price sources reviewed</Label>
             <p className="mt-0.5 text-xs text-muted-foreground">Confirm each line&apos;s Costbook price source was reviewed in Items before adding.</p>
+            {savePriceSources.isPending ? <p role="status" className="mt-0.5 text-xs text-muted-foreground">Saving…</p> : null}
           </div>
         </div>
       </div>
@@ -819,14 +1237,21 @@ function EstimateReviewChecklist({
 function PriceReadinessSignals({
   lineItems,
   marginPct,
+  pricingBasis,
   onReviewPrices,
 }: {
   lineItems: LineItem[];
   marginPct: number;
+  pricingBasis?: string | null;
   onReviewPrices: () => void;
 }) {
   const summary = summarizePriceReadiness(lineItems);
-  const lowMargin = isLowGrossMargin(marginPct);
+  // Stated-total path (design §6): the Low-margin badge is suppressed
+  // for stated-total labor-only estimates — the contractor's rate IS the
+  // price, and the system holds no separate cost basis from which a
+  // margin could be computed. The stored marginPct stays 0 in data.
+  const statedTotalLaborOnly = isStatedTotalLaborOnly(pricingBasis, lineItems);
+  const lowMargin = isLowGrossMargin(marginPct) && !statedTotalLaborOnly;
   const attentionCount = summary.missing + summary.toReview;
   const namedLines = (names: string[], limit = 3) =>
     names.length > limit ? `${names.slice(0, limit).join(", ")} +${names.length - limit} more` : names.join(", ");
@@ -834,9 +1259,9 @@ function PriceReadinessSignals({
     <section aria-label="Pricing readiness" className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-4">
       <div>
         <h3 className="text-sm font-semibold text-foreground">Pricing readiness</h3>
-        <p className="mt-1 text-xs text-muted-foreground">Missing and stale supplier prices on the saved lines. This check never changes a price.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Missing and stale supplier prices, and lump-sum allowance lines, on the saved lines. This check never changes a price.</p>
       </div>
-      {attentionCount > 0 || summary.unchecked > 0 || lowMargin ? (
+      {attentionCount > 0 || summary.unchecked > 0 || lowMargin || summary.allowances > 0 || summary.ownerStated > 0 || statedTotalLaborOnly ? (
         <ul className="flex flex-wrap gap-2" aria-label="Price readiness signals">
           {summary.missing > 0 ? (
             <li><Badge variant="destructive">{summary.missing} missing {summary.missing === 1 ? "price" : "prices"}</Badge></li>
@@ -846,6 +1271,15 @@ function PriceReadinessSignals({
           ) : null}
           {summary.unchecked > 0 ? (
             <li><Badge variant="outline">{summary.unchecked} unchecked</Badge></li>
+          ) : null}
+          {summary.allowances > 0 ? (
+            <li><Badge variant="outline">{summary.allowances} {summary.allowances === 1 ? "allowance" : "allowances"}{summary.allowanceTotal !== null ? ` · ${formatCurrency(summary.allowanceTotal)}` : ""}</Badge></li>
+          ) : null}
+          {summary.ownerStated > 0 ? (
+            <li><Badge variant="outline">{summary.ownerStated} contractor-stated {summary.ownerStated === 1 ? "rate" : "rates"}</Badge></li>
+          ) : null}
+          {statedTotalLaborOnly ? (
+            <li><Badge variant="outline">{OWNER_STATED_MARGIN_NOTE}</Badge></li>
           ) : null}
           {lowMargin ? (
             <li><Badge variant="outline">Low margin: {formatPercent(marginPct)}</Badge></li>
@@ -872,7 +1306,86 @@ function PriceReadinessSignals({
             ? `Omission check: ${summary.missing} missing · ${summary.toReview} to review.`
             : "Omission check complete · no missing or stale prices."}
       </p>
+      {summary.allowances > 0 ? (
+        <p className="text-sm text-muted-foreground">
+          Allowances: {summary.allowances} lump-sum {summary.allowances === 1 ? "line" : "lines"}
+          {summary.allowanceTotal !== null ? ` · ${formatCurrency(summary.allowanceTotal)}` : ""}
+          {summary.unsetAllowances > 0
+            ? ` · ${summary.unsetAllowances} ${summary.unsetAllowances === 1 ? "has" : "have"} no amount set — ${namedLines(summary.unsetAllowanceLines)}.`
+            : "."}
+        </p>
+      ) : null}
+      {summary.ownerStated > 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {OWNER_STATED_LABEL}: {summary.ownerStated} {summary.ownerStated === 1 ? "line" : "lines"} priced from the contractor&apos;s stated rates — {namedLines(summary.ownerStatedLines)}.
+        </p>
+      ) : null}
     </section>
+  );
+}
+
+/** Pricing provenance disclosure (DES-10, Figma 378:442): what backs the saved prices. Display only — nothing here reprices a line, and no price is upgraded to "verified". The counts come from the same readiness summary as the signals above; source identity (Costbook / assembly / custom) is the per-line source the Items stage already shows. */
+function PricingProvenanceDisclosure({
+  lineItems,
+  onReviewPrices,
+}: {
+  lineItems: LineItem[];
+  onReviewPrices: () => void;
+}) {
+  const summary = summarizePriceReadiness(lineItems);
+  const costbook = lineItems.filter((line) => line.costItemId !== null).length;
+  const assemblies = lineItems.filter((line) => line.costItemId === null && line.assemblyId !== null).length;
+  const custom = lineItems.length - costbook - assemblies;
+  const parts: string[] = [];
+  if (summary.supplierCurrent > 0) parts.push(`${summary.supplierCurrent} current supplier ${summary.supplierCurrent === 1 ? "price" : "prices"}`);
+  if (summary.noSupplierEvidence > 0) parts.push(`${summary.noSupplierEvidence} ${summary.noSupplierEvidence === 1 ? "line" : "lines"} with no supplier evidence`);
+  if (summary.ownerStated > 0) parts.push(`${summary.ownerStated} contractor-stated ${summary.ownerStated === 1 ? "rate" : "rates"}`);
+  if (summary.toReview > 0) parts.push(`${summary.toReview} to review`);
+  if (summary.missing > 0) parts.push(`${summary.missing} missing`);
+  if (summary.unchecked > 0) parts.push(`${summary.unchecked} unchecked`);
+  return (
+    <section aria-label="Pricing provenance" className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-4">
+      <div>
+        <h3 className="text-sm font-semibold text-foreground">Pricing provenance</h3>
+        <p className="mt-1 text-xs text-muted-foreground">What backs the saved prices on this estimate.</p>
+      </div>
+      {lineItems.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Add priced items in Items to see pricing provenance.</p>
+      ) : (
+        <>
+          <p className="text-sm text-muted-foreground">{parts.join(" · ")}.</p>
+          <p className="text-sm text-muted-foreground">
+            Sources: {costbook} Costbook · {assemblies} assembly · {custom} custom.
+          </p>
+          <p className="text-sm text-muted-foreground">Source, region and freshness stay visible. Athena never marks a price verified without evidence.</p>
+          <p className="text-sm text-muted-foreground">Per-line supplier name and price date are not attached to estimate lines — freshness is the readiness status above; source identity is shown per line in Items.</p>
+          <Button type="button" variant="outline" size="sm" onClick={onReviewPrices}>
+            Review in Items
+          </Button>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Builder-wide offline notice (DES-10, Figma 287:201 / 1045:28935). Follows the Today / Field pattern (`navigator.onLine` + `online` / `offline` listeners): the notice shows on every stage while offline and clears on reconnect. The copy states the shipped truth — the builder's saves use TanStack Query's default mutation network mode, which PAUSES a save attempted offline and sends it on reconnect while the page stays open, so the notice tells the contractor to keep the page open rather than claiming nothing is queued. */
+function EstimateOfflineNotice() {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+  if (online) return null;
+  return (
+    <p role="status" className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
+      You&apos;re offline. Saves are held until you reconnect — keep this page open so they can send.
+    </p>
   );
 }
 
@@ -889,11 +1402,12 @@ function EstimateDirectCostBreakdown({ lineItems }: { lineItems: LineItem[] }) {
         <dl className="space-y-2 text-sm">
           {amounts.map((item) => {
             const counts = priceReadinessCountsFor(readiness, item.type);
+            const allowanceCount = allowanceCountFor(readiness, item.type);
             return (
               <div key={item.type} className="flex items-center justify-between gap-3">
                 <dt>
                   {item.label}
-                  {counts.missing > 0 || counts.toReview > 0 || counts.unchecked > 0 ? (
+                  {counts.missing > 0 || counts.toReview > 0 || counts.unchecked > 0 || allowanceCount > 0 ? (
                     <span className="text-muted-foreground">
                       {" · "}
                       {counts.missing > 0 ? `${counts.missing} missing` : ""}
@@ -901,6 +1415,8 @@ function EstimateDirectCostBreakdown({ lineItems }: { lineItems: LineItem[] }) {
                       {counts.toReview > 0 ? `${counts.toReview} to review` : ""}
                       {(counts.missing > 0 || counts.toReview > 0) && counts.unchecked > 0 ? " · " : ""}
                       {counts.unchecked > 0 ? `${counts.unchecked} unchecked` : ""}
+                      {(counts.missing > 0 || counts.toReview > 0 || counts.unchecked > 0) && allowanceCount > 0 ? " · " : ""}
+                      {allowanceCount > 0 ? `${allowanceCount} ${allowanceCount === 1 ? "allowance" : "allowances"}` : ""}
                     </span>
                   ) : null}
                 </dt>
@@ -945,10 +1461,10 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
     queryFn: async (): Promise<{ items: PickerResult[]; failedSources: string[] }> => {
       if (!debouncedQuery) return { items: [], failedSources: [] };
       const [costItemsResult, assembliesResult, starterCatalogResult] = await Promise.allSettled([
-        catalogKind === "costItems" ? clientFetch<{ id: string; name: string; code: string; unitOfMeasure: string }[]>(
+        catalogKind === "costItems" ? clientFetch<{ id: string; name: string; code: string; unitOfMeasure: string; source?: "organization" | "knowledge-reference"; referenceUnitCost?: number | null }[]>(
           `/cost-database/cost-items/search?q=${encodeURIComponent(debouncedQuery)}`
         ) : Promise.resolve([]),
-        catalogKind === "assemblies" ? clientFetch<Array<{ id: string; name: string; code: string; unitOfMeasure: string; description?: string | null }>>(
+        catalogKind === "assemblies" ? clientFetch<Array<{ id: string; name: string; code: string; unitOfMeasure: string; description?: string | null; source?: "organization" | "knowledge-reference" }>>(
           `/assemblies/search?q=${encodeURIComponent(debouncedQuery)}`
         ) : Promise.resolve([]),
         catalogKind === "assemblies" ? clientFetch<{
@@ -969,7 +1485,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
             .slice(0, 12)
         : [];
       const items: PickerResult[] = [
-        ...assemblies.map((assembly) => ({ ...assembly, kind: "assembly" as const })),
+        ...assemblies.map((assembly) => ({ ...assembly, kind: (assembly.source === "knowledge-reference" ? "referenceAssembly" : "assembly") as PickerResult["kind"] })),
         ...starterAssemblies.map((template) => ({
           id: template.id,
           name: template.name,
@@ -979,7 +1495,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
           kind: "starterAssembly" as const,
           starterTemplate: template,
         })),
-        ...costItems.map((costItem) => ({ ...costItem, kind: "costItem" as const })),
+        ...costItems.map((costItem) => ({ ...costItem, kind: (costItem.source === "knowledge-reference" ? "referenceCostItem" : "costItem") as PickerResult["kind"] })),
       ];
       if (
         items.length === 0 &&
@@ -1002,11 +1518,13 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   });
 
   const orderedResults = useMemo(() => {
-    const items = (searchData?.items ?? []).filter((item) => catalogKind === "costItems" ? item.kind === "costItem" : item.kind !== "costItem");
+    const items = (searchData?.items ?? []).filter((item) => catalogKind === "costItems" ? item.kind === "costItem" || item.kind === "referenceCostItem" : item.kind !== "costItem" && item.kind !== "referenceCostItem");
     return [
       ...items.filter((result) => result.kind === "assembly"),
       ...items.filter((result) => result.kind === "starterAssembly"),
+      ...items.filter((result) => result.kind === "referenceAssembly"),
       ...items.filter((result) => result.kind === "costItem"),
+      ...items.filter((result) => result.kind === "referenceCostItem"),
     ];
   }, [searchData, catalogKind]);
 
@@ -1092,6 +1610,10 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
       setError("Setup required. Map this starter recipe to your active Costbook items before it can be priced or added.");
       return;
     }
+    if (target.kind === "referenceCostItem" || target.kind === "referenceAssembly") {
+      setError("Reference data. Import this item into your Costbook before it can be priced or added.");
+      return;
+    }
     const qty = Number(quantity);
     if (!Number.isFinite(qty) || qty <= 0) {
       setError("Quantity must be a positive number");
@@ -1107,6 +1629,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   const addLineItem = useMutation({
     mutationFn: ({ item, quantity, section: itemSection, costType: itemCostType, taxable: itemTaxable, sourceKey }: { item: PickerResult; quantity: number; section: string; costType?: LineItem["costType"]; taxable: boolean; sourceKey: string }) => {
       if (item.kind === "starterAssembly") throw new Error("Starter assemblies must be mapped before they can be added.");
+      if (item.kind === "referenceCostItem" || item.kind === "referenceAssembly") throw new Error("Reference data must be imported into your Costbook before it can be added.");
       return clientFetch(`/estimates/${estimateId}/line-items`, {
         method: "POST",
         body: JSON.stringify({
@@ -1283,7 +1806,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
             onClick={() => commitLineItem()}
             disabled={!canAddReviewedLine}
           >
-            {addLineItem.isPending ? "Adding…" : selected?.kind === "starterAssembly" ? "Setup required" : "Add to estimate"}
+            {addLineItem.isPending ? "Adding…" : selected?.kind === "starterAssembly" ? "Setup required" : selected?.kind === "referenceCostItem" || selected?.kind === "referenceAssembly" ? "Reference data" : "Add to estimate"}
           </Button>
         </div>
 
@@ -1331,9 +1854,9 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
                 }}
               />
               <ResultGroup
-                title="Cost items"
-                description="Individual labor or material items"
-                results={orderedResults.filter((result) => result.kind === "costItem")}
+                title="Reference assemblies"
+                description="Shared reference data · import into your Costbook before use"
+                results={orderedResults.filter((result) => result.kind === "referenceAssembly")}
                 baseIndex={
                   orderedResults.filter((result) => result.kind === "assembly").length +
                   orderedResults.filter((result) => result.kind === "starterAssembly").length
@@ -1344,7 +1867,42 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
                   setActiveIndex(index);
                   setQuery(result.name);
                   setError(null);
+                }}
+              />
+              <ResultGroup
+                title="Cost items"
+                description="Individual labor or material items"
+                results={orderedResults.filter((result) => result.kind === "costItem")}
+                baseIndex={
+                  orderedResults.filter((result) => result.kind === "assembly").length +
+                  orderedResults.filter((result) => result.kind === "starterAssembly").length +
+                  orderedResults.filter((result) => result.kind === "referenceAssembly").length
+                }
+                activeIndex={activeResultIndex}
+                onSelect={(result, index) => {
+                  setSelected(result);
+                  setActiveIndex(index);
+                  setQuery(result.name);
+                  setError(null);
                   quantityInputRef.current?.focus();
+                }}
+              />
+              <ResultGroup
+                title="Reference cost items"
+                description="Shared reference data · import into your Costbook before use"
+                results={orderedResults.filter((result) => result.kind === "referenceCostItem")}
+                baseIndex={
+                  orderedResults.filter((result) => result.kind === "assembly").length +
+                  orderedResults.filter((result) => result.kind === "starterAssembly").length +
+                  orderedResults.filter((result) => result.kind === "referenceAssembly").length +
+                  orderedResults.filter((result) => result.kind === "costItem").length
+                }
+                activeIndex={activeResultIndex}
+                onSelect={(result, index) => {
+                  setSelected(result);
+                  setActiveIndex(index);
+                  setQuery(result.name);
+                  setError(null);
                 }}
               />
             </div>
@@ -1369,8 +1927,8 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
         {selected && (
           <div className="space-y-3 rounded-lg border border-border/70 bg-background px-3 py-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant={selected.kind === "assembly" ? "default" : selected.kind === "starterAssembly" ? "outline" : "secondary"}>
-                {selected.kind === "assembly" ? "Installed assembly" : selected.kind === "starterAssembly" ? "Starter assembly" : "Cost item"}
+              <Badge variant={selected.kind === "assembly" ? "default" : selected.kind === "starterAssembly" || selected.kind === "referenceCostItem" || selected.kind === "referenceAssembly" ? "outline" : "secondary"}>
+                {selected.kind === "assembly" ? "Installed assembly" : selected.kind === "starterAssembly" ? "Starter assembly" : selected.kind === "referenceCostItem" || selected.kind === "referenceAssembly" ? "Reference data" : "Cost item"}
               </Badge>
               <span className="font-medium">{selected.name}</span>
               <span className="text-muted-foreground">
@@ -1462,6 +2020,18 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Quantity</p>
                   <p className="mt-1 font-mono text-lg font-semibold tabular-nums">{quantity || "0"} {selected.unitOfMeasure}</p>
                 </div>
+              </div>
+            ) : null}
+
+            {(selected.kind === "referenceCostItem" || selected.kind === "referenceAssembly") ? (
+              <div className="space-y-1 rounded-lg border border-primary/20 bg-primary/5 p-3" aria-live="polite">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Reference data</p>
+                {selected.kind === "referenceCostItem" && selected.referenceUnitCost != null ? (
+                  <p className="text-sm"><strong className="font-medium">{formatCurrency(selected.referenceUnitCost)}</strong> / {selected.unitOfMeasure} reference cost · unverified pricing</p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">No reference price in the Knowledge Engine dataset for this row.</p>
+                )}
+                <p className="text-xs text-muted-foreground">Shared reference data, not your Costbook. Import it into your Costbook before it can be priced or added to this estimate.</p>
               </div>
             ) : null}
 
@@ -1626,6 +2196,7 @@ function StarterAssemblySetup({
           method: "POST",
           body: JSON.stringify({
             templateId: template.id,
+            expectedRecipeVersion: template.version,
             componentMappings: template.components.map((component) => ({
               componentKey: component.key,
               costItemId: mappings[component.key].id,
@@ -1800,7 +2371,7 @@ function StarterComponentMappingPicker({
   const displayValue = editing ? query : value ? `${value.code} · ${value.name}` : "";
   const assessment = value ? assessCostItemMapping(component, value) : null;
   const results = search.isError || search.isFetching || query.trim() !== debouncedQuery ? [] : search.data ?? [];
-  const selectableResults = results.filter((item) => !unavailableIds.has(item.id) && assessCostItemMapping(component, item).compatible);
+  const selectableResults = results.filter((item) => item.source !== "knowledge-reference" && !unavailableIds.has(item.id) && assessCostItemMapping(component, item).compatible);
   const activeItem = selectableResults.find((item) => item.id === activeId);
   const optionId = (id: string) => `${resultsId}-option-${id}`;
 
@@ -1878,12 +2449,18 @@ function StarterComponentMappingPicker({
               results.map((item) => {
                 const itemAssessment = assessCostItemMapping(component, item);
                 const unavailable = unavailableIds.has(item.id);
-                const selectable = !unavailable && itemAssessment.compatible;
+                // Reference rows cannot be mapped to a recipe slot: a slot
+                // needs a real org CostItem id, and a `knowledge:` id has
+                // no DB row behind it.
+                const isReference = item.source === "knowledge-reference";
+                const selectable = !unavailable && !isReference && itemAssessment.compatible;
                 const detail = unavailable
                   ? "Already mapped to another slot"
-                  : itemAssessment.compatible
-                    ? `${item.unitOfMeasure} · ${itemAssessment.kind}`
-                    : itemAssessment.reasons.join(" · ");
+                  : isReference
+                    ? "Reference data — import it into your Costbook before mapping"
+                    : itemAssessment.compatible
+                      ? `${item.unitOfMeasure} · ${itemAssessment.kind}`
+                      : itemAssessment.reasons.join(" · ");
                 return (
                   <button
                     key={item.id}
@@ -2192,8 +2769,8 @@ function ResultGroup({
                   {result.code} · {result.unitOfMeasure}
                 </div>
               </div>
-              <Badge variant={result.kind === "assembly" ? "default" : result.kind === "starterAssembly" ? "outline" : "secondary"} className="shrink-0">
-                {result.kind === "assembly" ? "Assembly" : result.kind === "starterAssembly" ? "Setup required" : "Cost item"}
+              <Badge variant={result.kind === "assembly" ? "default" : result.kind === "starterAssembly" || result.kind === "referenceCostItem" || result.kind === "referenceAssembly" ? "outline" : "secondary"} className="shrink-0">
+                {result.kind === "assembly" ? "Assembly" : result.kind === "starterAssembly" ? "Setup required" : result.kind === "referenceCostItem" || result.kind === "referenceAssembly" ? "Reference" : "Cost item"}
               </Badge>
             </button>
           );

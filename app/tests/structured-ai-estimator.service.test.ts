@@ -18,6 +18,7 @@ const mockPrisma = {
   estimate: {
     findFirst: jest.fn(),
   },
+  estimateScopeClarification: { findFirst: jest.fn() },
   estimateLineItem: {
     findFirst: jest.fn(),
   },
@@ -115,6 +116,116 @@ describe("StructuredAIEstimatorService", () => {
     process.env.NODE_ENV = originalNodeEnv;
   });
 
+  it("uses the saved footing note as interpretation context without changing reviewed item quantities", async () => {
+    const scope = "Replace 12x16 deck, reuse existing footings";
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", orgId: "org-1", projectId: "project-1", status: "draft",
+      project: { simpleScope: scope },
+    });
+    mockPrisma.estimateScopeClarification.findFirst.mockResolvedValue({
+      questionKey: "existing-deck-footing-site-check.v1",
+      question: "Have the footings been checked?",
+      answerKind: "details", detail: "Observed 24 LF of damaged foundation", revision: 1,
+    });
+    const estimator = new StructuredAIEstimatorService();
+    const draft = await estimator.generateDraft({ estimateId: "estimate-1", orgId: "org-1", scopeOfWork: scope });
+    expect(draft.clarification).toMatchObject({ revision: 1, answer: { kind: "details", detail: "Observed 24 LF of damaged foundation" } });
+    expect(draft.parsedScope.quantities).not.toContainEqual(expect.objectContaining({ value: 24, unit: "LF" }));
+    expect(draft.validation.warnings).toContain("Verify the saved footing field note before including replacement in the estimate.");
+    expect(mockEstimateEngine.addLineItem).not.toHaveBeenCalled();
+    expect(mockPrisma.estimateScopeClarification.findFirst).toHaveBeenCalledWith({
+      where: { estimateId: "estimate-1", questionKey: "existing-deck-footing-site-check.v1", estimate: { orgId: "org-1" } },
+    });
+    const edited = await estimator.generateDraft({ estimateId: "estimate-1", orgId: "org-1", scopeOfWork: "Build a different deck" });
+    expect(edited.clarification).toBeUndefined();
+  });
+
+  it("re-derives the parsed scope and saved footing clarification from the saved project scope on read", async () => {
+    const scope = "Replace 12x16 deck, reuse existing footings";
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", orgId: "org-1", projectId: "project-1", status: "draft",
+      project: { simpleScope: scope },
+    });
+    mockPrisma.estimateScopeClarification.findFirst.mockResolvedValue({
+      questionKey: "existing-deck-footing-site-check.v1",
+      question: "Have the footings been checked?",
+      answerKind: "details", detail: "Observed 24 LF of damaged foundation", revision: 1,
+    });
+    const estimator = new StructuredAIEstimatorService();
+    const interpretation = await estimator.getSavedScopeInterpretation({ estimateId: "estimate-1", orgId: "org-1" });
+
+    expect(interpretation).toEqual({
+      estimateId: "estimate-1",
+      scopeOfWork: scope,
+      parsedScope: {
+        normalizedText: scope,
+        detectedTrade: "Concrete",
+        quantities: [{ type: "dimension", value: 192, unit: "SF", sourceText: "12x16" }],
+        materials: [],
+        siteConstraints: [],
+        missingInformation: ["Confirm demolition thickness."],
+      },
+      clarification: { questionKey: "existing-deck-footing-site-check.v1", question: "Have the footings been checked?", revision: 1, answer: { kind: "details", detail: "Observed 24 LF of damaged foundation" } },
+      detectedTrade: "Concrete",
+      confidenceScore: 88,
+    });
+    expect(mockKnowledgeRuntime.matchScope).toHaveBeenCalledWith(scope, 6);
+    // A read-only re-derivation writes nothing: no generation record, no
+    // activity entry, no estimate mutation.
+    expect(mockGenerationRunCreate).not.toHaveBeenCalled();
+    expect(mockActivityService.record).not.toHaveBeenCalled();
+  });
+
+  it("returns nulls without calling the Knowledge Runtime when the project has no saved scope", async () => {
+    const interpretation = await new StructuredAIEstimatorService().getSavedScopeInterpretation({ estimateId: "estimate-1", orgId: "org-1" });
+    expect(interpretation).toEqual({
+      estimateId: "estimate-1",
+      scopeOfWork: "",
+      parsedScope: null,
+      clarification: null,
+      detectedTrade: null,
+      confidenceScore: 0,
+    });
+    expect(mockKnowledgeRuntime.matchScope).not.toHaveBeenCalled();
+    expect(mockPrisma.estimateScopeClarification.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("throws 404 for an unknown estimate on interpretation read", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue(null);
+    await expect(
+      new StructuredAIEstimatorService().getSavedScopeInterpretation({ estimateId: "missing", orgId: "org-1" })
+    ).rejects.toThrow("Estimate missing not found");
+  });
+
+  it("throws 503 when the Knowledge Runtime is unavailable for interpretation", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", orgId: "org-1", projectId: "project-1", status: "draft",
+      project: { simpleScope: "Replace 250 sq ft concrete driveway" },
+    });
+    mockKnowledgeRuntime.matchScope.mockImplementation(() => { throw new Error("matcher down"); });
+    await expect(
+      new StructuredAIEstimatorService().getSavedScopeInterpretation({ estimateId: "estimate-1", orgId: "org-1" })
+    ).rejects.toThrow("Knowledge Runtime is unavailable for AI estimator interpretation");
+  });
+
+  it("re-derives the same parsed scope as draft generation for the saved scope", async () => {
+    const scope = "Replace 250 sq ft concrete driveway with a 4 inch slab and haul-off.";
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", orgId: "org-1", projectId: "project-1", status: "draft",
+      project: { simpleScope: scope },
+    });
+    const estimator = new StructuredAIEstimatorService();
+    const interpretation = await estimator.getSavedScopeInterpretation({ estimateId: "estimate-1", orgId: "org-1" });
+    const draft = await estimator.generateDraft({ estimateId: "estimate-1", orgId: "org-1", scopeOfWork: scope });
+    expect(interpretation.parsedScope).toEqual(draft.parsedScope);
+    expect(interpretation.detectedTrade).toBe(draft.detectedTrade);
+    expect(interpretation.confidenceScore).toBe(draft.confidenceScore);
+    expect(interpretation.clarification).toBeNull();
+    // Two reads of the same saved scope are identical.
+    const again = await estimator.getSavedScopeInterpretation({ estimateId: "estimate-1", orgId: "org-1" });
+    expect(again).toEqual(interpretation);
+  });
+
   it("converts contractor language into a priced structured draft using resolved assembly targets", async () => {
     mockKnowledgeRuntime.matchScope.mockReturnValue({
       detectedTrade: "Concrete",
@@ -164,7 +275,9 @@ describe("StructuredAIEstimatorService", () => {
     });
 
     expect(result.validation.reviewRequired).toBe(true);
-    expect(result.lineItems[0]).toEqual(
+    // Scope lines lead the draft (beta item #4), so the resolved assembly
+    // line is found by source, not by position.
+    expect(result.lineItems.find((line) => line.source === "knowledge-runtime")).toEqual(
       expect.objectContaining({
         targetId: "assembly-db-1",
         reviewToken: expect.stringMatching(/^v1\./),
@@ -371,7 +484,9 @@ describe("StructuredAIEstimatorService", () => {
     });
 
     expect(mockCostDatabase.getUnitCost).toHaveBeenCalledWith("cost-item-1", 192, undefined, "org-1");
-    expect(result.lineItems[0]?.costBreakdown).toEqual({
+    // Scope lines lead the draft (beta item #4), so the priced cost-item
+    // line is found by source, not by position.
+    expect(result.lineItems.find((line) => line.source === "knowledge-runtime")?.costBreakdown).toEqual({
       laborCostPerUnit: 6,
       materialCostPerUnit: 12,
       equipmentCostPerUnit: 2,
@@ -513,7 +628,9 @@ describe("StructuredAIEstimatorService", () => {
     });
 
     expect(result.validation.reviewRequired).toBe(true);
-    expect(result.lineItems[0]).toEqual(
+    // Scope lines lead the draft (beta item #4), so the resolved
+    // cost-item line is found by source, not by position.
+    expect(result.lineItems.find((line) => line.source === "knowledge-runtime")).toEqual(
       expect.objectContaining({
         targetId: "cost-item-supported",
         reviewToken: expect.stringMatching(/^v1\./),

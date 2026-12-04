@@ -257,9 +257,14 @@ try {
   }
 
   // Non-draft proposal A -> accepted (fixture setup only, see header) ->
-  // pending contract A, the signing target.
+  // pending contract A, the signing target. Staff acceptance requires the
+  // signer record (beta item #7): the synthetic signer name plus a drawn
+  // signature (minimal real PNG, same fixture as the service tests).
   const proposalA = await sendProposal(await createProposal(projectA.id, 1500));
-  const acceptedA = await staffProxy("POST", `proposals/${proposalA.id}/accept`, {}, 200);
+  const acceptedA = await staffProxy("POST", `proposals/${proposalA.id}/accept`, {
+    signerName: "S059 Synthetic Signer",
+    signatureDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+  }, 200);
   assert.equal(acceptedA.status, "accepted", "Fixture proposal A must be accepted before a contract can be created");
   const contractA = await staffProxy("POST", "contracts", { proposalId: proposalA.id }, 201);
   assert.equal(contractA.status, "pending_signature", "Fixture contract A must be pending signature");

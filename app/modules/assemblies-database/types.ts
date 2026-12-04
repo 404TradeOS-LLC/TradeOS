@@ -1,3 +1,5 @@
+import type { CostDataProvenanceStatus } from "../costbook/provenance";
+
 export interface CreateAssemblyInput {
   orgId: string;
   code: string;
@@ -34,10 +36,26 @@ export interface AssemblyDTO {
   description: string | null;
   isTemplate: boolean;
   isActive: boolean;
+  installedRecipeId: string | null;
+  installedRecipeVersion: number | null;
+  installedAt: Date | null;
+  currentRecipeVersion: number | null;
+  updateAvailable: boolean;
   /** Absolute waste % override for this install (NULL = recipe/mapped-item defaults). */
   wasteOverridePct: number | null;
   /** Production-rate factor override for this install (NULL = recipe default, 1.0). */
   productionRateFactor: number | null;
+  /**
+   * Where this row came from. Absent for rows owned by the caller's org.
+   * "knowledge-reference" rows are read-only shared Knowledge Engine
+   * reference data (beta item #5): no org id, no DB row behind the
+   * `knowledge:` id, and the UI must not offer edit, deactivate, install,
+   * or add-to-estimate on them. Additive and optional so existing org rows
+   * serialize exactly as before.
+   */
+  source?: "organization" | "knowledge-reference";
+  /** Trust state of a reference row's pricing; absent on org rows. */
+  provenanceStatus?: CostDataProvenanceStatus;
 }
 
 export interface AssemblyItemDTO {
@@ -61,6 +79,7 @@ export interface AssemblyUnitCostResult {
 export interface InstallCatalogAssemblyInput {
   orgId: string;
   templateId: string;
+  expectedRecipeVersion?: number;
   componentMappings: Array<{ componentKey: string; costItemId: string }>;
   /**
    * Optional install-time overrides (DEV-17 S10, issue #518). wasteOverridePct
@@ -107,4 +126,9 @@ export interface MappingReuseResultDTO {
   suggestions: MappingReuseSuggestionDTO[];
   mappedCount: number;
   unmappedComponentKeys: string[];
+}
+
+export interface ConfirmRecipeUpgradeInput {
+  reviewToken: string;
+  componentMappings: InstallCatalogAssemblyInput["componentMappings"];
 }

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { isSoftwareRendererName, readRendererName } from "./entry-state";
-import { createLogoParts } from "./cinema-geometry";
+import { createLogoParts, exitPushForAspect } from "./cinema-geometry";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { markSource, wordSource } from "./logo-sources";
 
@@ -196,7 +196,8 @@ export function createCinema(
     camera.position.set(
       0.7 * (1 - approach),
       0.35,
-      THREE.MathUtils.lerp(fit * 2.5, fit * 0.92, approach) * (1 - exit * 0.53),
+      THREE.MathUtils.lerp(fit * 2.5, fit * 0.92, approach) *
+        (1 - exit * exitPushForAspect(camera.aspect)),
     );
     camera.lookAt(0, -0.15, 0);
     root.rotation.set(

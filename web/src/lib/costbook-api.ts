@@ -12,6 +12,20 @@ export interface CostbookAssembly {
   description: string | null;
   isTemplate: boolean;
   isActive: boolean;
+  installedRecipeId?: string | null;
+  installedRecipeVersion?: number | null;
+  installedAt?: string | null;
+  currentRecipeVersion?: number | null;
+  updateAvailable?: boolean;
+  /**
+   * Where this row came from. Absent for org-owned rows. "knowledge-reference"
+   * rows are read-only shared Knowledge Engine reference data (beta item #5):
+   * no org id, no DB row behind the `knowledge:` id — never offer edit,
+   * deactivate, install, or add-to-estimate on them.
+   */
+  source?: "organization" | "knowledge-reference";
+  /** Trust state of a reference row's pricing; absent on org rows. */
+  provenanceStatus?: "documented" | "unverified-legacy" | "placeholder";
   /** Absolute waste % override for this install (null = recipe/mapped-item defaults). DEV-17 S10. */
   wasteOverridePct: number | null;
   /** Production-rate factor override for this install (null = recipe default, 1.0). DEV-17 S10. */

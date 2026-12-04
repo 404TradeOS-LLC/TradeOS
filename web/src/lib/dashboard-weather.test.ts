@@ -1,31 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadDashboardWeather, selectDashboardWeatherAddress } from "./dashboard-weather.ts";
+import { selectDashboardWeatherJob } from "./dashboard-weather.ts";
 
-test("selectDashboardWeatherAddress suppresses standing dashboard weather even when addresses exist", () => {
-  const result = selectDashboardWeatherAddress({
-    jobSiteAddresses: ["101 Jobsite Lane, Terre Haute, IN 47802"],
-    persistedOrganizationAddress: "404 Office Avenue, Terre Haute, IN 47807",
-  });
+const job = {
+  kind: "job",
+  start: "2026-12-02T09:00:00-05:00",
+  siteAddress: "101 Jobsite Lane, Terre Haute, IN 47802",
+} as const;
 
-  assert.equal(result, null);
+test("selects the earliest addressed job by instant, independent of other work and input order", () => {
+  const sameHourLater = { ...job, start: "2026-12-02T09:00:00-06:00" };
+  assert.equal(selectDashboardWeatherJob([
+    sameHourLater,
+    { ...job, start: "2026-12-02T04:00:00-05:00", kind: "visit" },
+    { ...job, start: "2026-12-02T07:00:00-05:00", siteAddress: " " },
+    { ...job, start: "invalid" },
+    job,
+  ]), job);
 });
 
-test("loadDashboardWeather skips the upstream lookup when no dashboard weather address is selected", async () => {
-  let calls = 0;
-  const result = await loadDashboardWeather(null, async () => {
-    calls += 1;
-    return { shortForecast: "Sunny" };
-  });
-
-  assert.equal(result, null);
-  assert.equal(calls, 0);
-});
-
-test("loadDashboardWeather still fails soft for compatibility callers", async () => {
-  const result = await loadDashboardWeather("404 Office Avenue, Terre Haute, IN 47807", async () => {
-    throw new Error("weather upstream unavailable");
-  });
-
-  assert.equal(result, null);
+test("does not choose a site without an addressed scheduled job", () => {
+  assert.equal(selectDashboardWeatherJob([{ ...job, start: null }, { ...job, siteAddress: null }]), null);
 });

@@ -155,14 +155,41 @@ const TRADE_METADATA: Record<Trade, { projectType: string; category: string }> =
 export function classifyScope(scope: string): ClassificationResult {
   const normalized = scope.toLowerCase();
 
-  let bestTrade: Trade | null = null;
-  let bestScore = 0;
-
+  const scores = new Map<Trade, number>();
   for (const rule of TRADE_RULES) {
     const score = rule.keywords.reduce((count, keyword) => (normalized.includes(keyword) ? count + 1 : count), 0);
+    if (score > 0) scores.set(rule.trade, score);
+  }
+
+  if (scores.size === 0) {
+    return { trade: null, projectType: "General Contracting", category: "Uncategorized" };
+  }
+
+  // Whole-scope winner: highest keyword count, earliest rule on ties
+  // (the long-standing behavior — a single-trade scope resolves exactly
+  // as before).
+  let bestTrade: Trade | null = null;
+  let bestScore = 0;
+  for (const rule of TRADE_RULES) {
+    const score = scores.get(rule.trade) ?? 0;
     if (score > bestScore) {
       bestScore = score;
       bestTrade = rule.trade;
+    }
+  }
+
+  // Near-tie break by lead work (AM-003): when the count winner leads the
+  // first-mentioned trade by at most one keyword hit, the scope's own
+  // ordering decides. The lead item is the primary work; a later clause
+  // describing a secondary repair must not outrank it on keyword count
+  // alone. "Install new windows and repair roof flashing." counts
+  // Roofing 2 ("roof", "flashing") over Windows 1 ("window"), but the
+  // lead work is windows. A clear winner (margin > 1) still wins outright.
+  const firstMentioned = firstMentionedTrade(scope);
+  if (firstMentioned && bestTrade && firstMentioned !== bestTrade) {
+    const firstScore = scores.get(firstMentioned) ?? 0;
+    if (bestScore - firstScore <= 1) {
+      return { trade: firstMentioned, ...TRADE_METADATA[firstMentioned] };
     }
   }
 
@@ -171,4 +198,60 @@ export function classifyScope(scope: string): ClassificationResult {
   }
 
   return { trade: bestTrade, ...TRADE_METADATA[bestTrade] };
+}
+
+// Best-scoring trade in one text fragment, earliest rule on ties — the
+// same scoring the whole-scope winner uses, applied per clause.
+function bestTradeInText(normalized: string): Trade | null {
+  let bestTrade: Trade | null = null;
+  let bestScore = 0;
+  for (const rule of TRADE_RULES) {
+    const score = rule.keywords.reduce((count, keyword) => (normalized.includes(keyword) ? count + 1 : count), 0);
+    if (score > bestScore) {
+      bestScore = score;
+      bestTrade = rule.trade;
+    }
+  }
+  return bestTrade;
+}
+
+// Clause separators contractors type between punch-list items (see
+// scopeItems.ts), plus the word "and" joining two described items.
+// Multiword trade keywords that contain a separator ("tape and mud"
+// contains "and") are masked before splitting and restored after, so the
+// keyword still matches as one phrase in its clause — splitting on every
+// "and" broke it into fragments that cannot match, and the lead work then
+// read as the wrong trade (Codex P2, #1265).
+// Mask character for the inner spaces of a protected keyword. It must be a
+// word character ("_" is one; a control character is not), so that \band\b
+// finds no word boundary around the "and" inside the masked keyword.
+const CLAUSE_MASK = "_";
+const KEYWORDS_WITH_SEPARATOR = TRADE_RULES.flatMap((rule) => rule.keywords).filter((keyword) =>
+  /\band\b/i.test(keyword),
+);
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function splitScopeClauses(scope: string): string[] {
+  let masked = scope;
+  for (const keyword of KEYWORDS_WITH_SEPARATOR) {
+    masked = masked.replace(
+      new RegExp(escapeRegExp(keyword), "gi"),
+      keyword.replace(/ /g, CLAUSE_MASK),
+    );
+  }
+  return masked
+    .split(/[;\n,]+|\band\b/i)
+    .map((clause) => clause.trim().replaceAll(CLAUSE_MASK, " "))
+    .filter((clause) => clause.length > 0);
+}
+
+function firstMentionedTrade(scope: string): Trade | null {
+  for (const clause of splitScopeClauses(scope)) {
+    const trade = bestTradeInText(clause.toLowerCase());
+    if (trade) return trade;
+  }
+  return null;
 }

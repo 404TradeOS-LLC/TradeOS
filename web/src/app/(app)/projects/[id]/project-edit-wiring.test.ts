@@ -22,7 +22,17 @@ function readSource(relativePath: string): string {
 test("project edit page renders the existing EditProjectForm behind the shared PageHeader", () => {
   const source = readSource("edit/page.tsx");
   assert.match(source, /import\s*\{\s*EditProjectForm\s*\}\s*from\s*["']\.\.\/edit-form["']/, "must import EditProjectForm");
-  assert.match(source, /<EditProjectForm\s+project=\{project\}\s*\/>/, "must render EditProjectForm for the loaded project");
+  assert.match(
+    source,
+    /<EditProjectForm\s+project=\{project\}\s+customers=\{customers\}\s*\/>/,
+    "must render EditProjectForm for the loaded project with the org customer list"
+  );
+  assert.match(
+    source,
+    /import\s*\{\s*getProject,\s*listCustomers\s*\}\s*from\s*["']@\/lib\/api["']/,
+    "must load the org customer list for the picker"
+  );
+  assert.match(source, /listCustomers\(token/, "must load customers with the session token");
   assert.match(
     source,
     /import\s*\{\s*PageHeader\s*\}\s*from\s*["']@\/components\/shared\/page-header["']/,
@@ -52,8 +62,59 @@ test("project detail page wires canEditProject into both views", () => {
 
 test("EditProjectForm covers the core editable project fields", () => {
   const source = readSource("edit-form.tsx");
-  for (const field of ["projectId", "name", "jobType", "siteAddress", "simpleScope"]) {
+  for (const field of ["projectId", "name", "customerId", "jobType", "siteAddress", "simpleScope"]) {
     assert.match(source, new RegExp(`name="${field}"`), `EditProjectForm must submit a ${field} field`);
   }
   assert.match(source, /updateProjectAction/, "EditProjectForm must submit through updateProjectAction");
+});
+
+test("EditProjectForm offers a customer picker that can link and unlink", () => {
+  const source = readSource("edit-form.tsx");
+  assert.match(
+    source,
+    /import\s*\{\s*SelectField\s*\}\s*from\s*["']@\/components\/ui\/select-field["']/,
+    "must use the canonical SelectField for the customer picker"
+  );
+  assert.match(source, /<SelectField/, "must render a SelectField for the customer");
+  assert.match(
+    source,
+    /const initialCustomerId = project\.customerId \?\? ""/,
+    "picker state must start from the linked customer"
+  );
+  assert.match(source, /value=\{customerId\}/, "picker must be controlled by the selection state");
+  assert.match(source, /<option value="">No customer linked<\/option>/, "picker must offer an explicit unlink option");
+  assert.match(
+    source,
+    /customers\.map\(\(customer\)/,
+    "picker must list the org customers passed by the edit page"
+  );
+  assert.match(source, /value=\{customer\.id\}/, "each option must submit the customer id");
+});
+
+test("EditProjectForm only submits customerId when the selection changes", () => {
+  const source = readSource("edit-form.tsx");
+  // A linked customer missing from the list (e.g. soft-deleted) must never be
+  // silently unlinked by an unrelated edit: the field is omitted unless the
+  // user changes the selection.
+  assert.match(
+    source,
+    /\{customerId !== initialCustomerId && <input type="hidden" name="customerId" value=\{customerId\} \/>\}/,
+    "customerId must be submitted only when the selection differs from the loaded link"
+  );
+  assert.match(
+    source,
+    /linkedCustomerMissing/,
+    "must detect a linked customer absent from the picker options"
+  );
+  assert.match(
+    source,
+    /<option value=\{project\.customerId \?\? ""\} disabled>/,
+    "a missing linked customer must stay visible as a disabled option, never as a silently dropped link"
+  );
+});
+
+test("updateProjectAction sends the picked customer (or an explicit unlink) to the project PATCH", () => {
+  const source = readSource("../../../../app/actions/projects.ts");
+  assert.match(source, /formData\.has\("customerId"\)/, "must send customerId only when the picker changed");
+  assert.match(source, /customerId: customerId \|\| null/, "an explicit empty pick must send null (unlink), not omit the field");
 });

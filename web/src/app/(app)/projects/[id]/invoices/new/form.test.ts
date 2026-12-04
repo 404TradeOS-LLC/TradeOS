@@ -86,3 +86,43 @@ test("NewInvoiceForm announces the unsaved state from the persistent status regi
   const source = readNewInvoiceFormSource();
   assert.match(source, /<p role="status" className="sr-only">\{isPending \? "Saving invoice draft" : confirmed \? "Invoice draft saved" : showNotSavedBadge \? "Not saved — unsaved changes" : ""\}<\/p>/);
 });
+
+// Beta fix-list item #2: the approved-change-orders notice must not break
+// callers that render the form without change orders — the isolated
+// component spec (tests/components/invoice-draft-recovery.spec.ts) mounts
+// NewInvoiceForm with only estimates/proposals, and a required changeOrders
+// prop throws during render (changeOrders.filter of undefined) so the whole
+// form fails to mount. The prop defaults to [].
+test("NewInvoiceForm does not require changeOrders", () => {
+  const source = readNewInvoiceFormSource();
+  assert.match(source, /changeOrders = \[\]/);
+  assert.match(source, /changeOrders\?: ChangeOrder\[\]/);
+});
+
+test("NewInvoiceForm lists approved change orders when an estimate is selected", () => {
+  const source = readNewInvoiceFormSource();
+  assert.match(source, /const approvedChangeOrders = changeOrders\.filter\(\(changeOrder\) => changeOrder\.status === "approved"\);/);
+  assert.match(source, /!\s*manualMode && approvedChangeOrders\.length > 0/);
+  assert.match(source, /aria-label="Approved change orders"/);
+  assert.match(source, /Added to this invoice as lines\./);
+  // A progress invoice bills only percentComplete of each change order's
+  // APPROVED amount, capped at the remaining amount — the preview shows
+  // that charge through the shared `changeOrderPreviewCharge` rule (same
+  // rule the backend bills by), never the full approved amount.
+  assert.match(source, /const changeOrderScale = type === "progress" \? \(Number\(percentComplete\) \|\| 0\) \/ 100 : 1;/);
+  assert.match(source, /Change order #\{changeOrder\.coNumber\} · \$\{changeOrderDisplayAmount\(changeOrder\)\}/);
+  assert.match(source, /changeOrderPreviewCharge\(Number\(changeOrder\.amount\), remainingAmount\(changeOrder\), changeOrderScale\)\.toFixed\(2\)/);
+});
+
+// Option A ledger (PR #1222): an approved change order already billed on an
+// earlier invoice must not preview at its full approved amount — the form
+// shows the remaining amount and marks fully-billed change orders as
+// excluded, so the preview matches what the next invoice will actually bill.
+test("NewInvoiceForm previews remaining change-order amounts and excludes fully-billed ones", () => {
+  const source = readNewInvoiceFormSource();
+  assert.match(source, /const remainingAmount = \(changeOrder: ChangeOrder\): number =>/);
+  assert.match(source, /changeOrder\.remainingAmount \?\? Number\(changeOrder\.amount\)/);
+  assert.match(source, /const billableChangeOrders = approvedChangeOrders\.filter\(\(changeOrder\) => remainingAmount\(changeOrder\) > 0\);/);
+  assert.match(source, /const fullyBilledChangeOrders = approvedChangeOrders\.filter\(\(changeOrder\) => remainingAmount\(changeOrder\) <= 0\);/);
+  assert.match(source, /Already billed — not added/);
+});

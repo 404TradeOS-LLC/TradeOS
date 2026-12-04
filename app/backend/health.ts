@@ -36,17 +36,36 @@ export interface ReadinessPayload {
     };
     schema: {
       status: "ok" | "error";
+      // How many frontend-critical pairs the probe checked. Additive: the
+      // S071 identity contract does not read it, and existing consumers
+      // only assert status/missingColumns.
+      checkedColumns?: number;
       missingColumns?: string[];
     };
   };
 }
 
-const DASHBOARD_SCHEMA_REQUIREMENTS = [
+// Frontend-critical schema contract (S072). Each pair is named in a
+// `where`/`data`/DTO path of a release-critical read, so a missing column
+// breaks that journey instead of degrading it — see the derivation record
+// in docs/architecture/S072_FRONTEND_CRITICAL_CONTRACT.md for the matrix
+// action (or live route, for the expense pairs the S051 matrix predates),
+// the reading code, and the migration that added each pair. The list is
+// checked against that record by scripts/validate-s072-schema-contract.mjs,
+// so the record and the code cannot drift apart. It is deliberately not
+// exhaustive: bare Prisma reads make any column of a bare-queried model
+// breaking, and the migration-head (manifest-vs-ledger) gate is what
+// covers the rest — see scripts/compare-migration-ledger.mjs.
+export const FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS = [
+  // Estimate totals feed the workbench, finalization, and invoice tax.
   ["estimates", "tax_pct"],
   ["estimates", "tax_amount"],
+  // Invoice money fields feed invoice detail, send/mark-paid/void, the
+  // project workspace, and the customer portal.
   ["invoices", "subtotal"],
   ["invoices", "tax_pct"],
   ["invoices", "tax_amount"],
+  // Contract value/snapshot feed contract creation, the portal, and PDF.
   ["contracts", "contract_amount"],
   ["contracts", "snapshot_json"],
   ["contracts", "signature_user_agent_reported"],
@@ -60,9 +79,75 @@ const DASHBOARD_SCHEMA_REQUIREMENTS = [
   ["job_expenses", "idempotency_key"],
   ["job_expenses", "voided_at"],
   ["job_expense_events", "expense_id"],
+  // S072 additions: the contract signature twin, proposal pricing and
+  // idempotency, invoice idempotency and viewed state, portal signature
+  // fields, the accepted-proposal job handoff, the customer soft-delete
+  // flag, estimate review gates, and the line-item tax/source keys.
+  ["contracts", "signature_ip_reported"],
+  ["proposals", "final_price"],
+  ["proposals", "idempotency_key"],
+  ["proposals", "idempotency_hash"],
+  ["invoices", "create_request_key"],
+  ["invoices", "create_request_hash"],
+  ["invoices", "viewed_at"],
+  ["proposals", "signer_name"],
+  ["proposals", "signer_email"],
+  ["proposals", "signature_data_url"],
+  ["proposals", "signed_at"],
+  ["proposals", "declined_reason"],
+  ["proposals", "signature_ip_reported"],
+  ["proposals", "signature_user_agent_reported"],
+  ["jobs", "source_proposal_id"],
+  ["jobs", "accepted_baseline_json"],
+  ["customers", "deleted_at"],
+  ["estimates", "exclusions_reviewed_at"],
+  ["estimates", "price_sources_reviewed_at"],
+  ["estimate_line_items", "taxable"],
+  ["estimate_line_items", "source_key"],
 ] as const;
 
 type SchemaColumn = { table_name: string; column_name: string };
+
+// The probe is two cheap queries; its healthy latency is connection
+// establishment, not query cost — but a hung database must fail fast
+// with 503 instead of holding the function until the platform limit.
+// Two bounds, belt and suspenders: SET LOCAL statement_timeout cancels
+// a hung query server-side inside the probe transaction, and the
+// application-level race bounds the wall clock even when the hang is
+// before any query runs (e.g. waiting on the single pooled connection).
+// Neither changes the response shape.
+const HEALTH_PROBE_STATEMENT_TIMEOUT = "5s";
+const HEALTH_PROBE_TIMEOUT_MS = 5_000;
+
+async function runReadinessProbes(): Promise<SchemaColumn[]> {
+  // Explicit maxWait: Prisma defaults interactive-transaction acquisition
+  // to 2,000 ms, and the pool holds one connection — without this, an
+  // ordinary request holding that connection for 2–5 s would make /ready
+  // 503 before its advertised 5 s budget even though the connection would
+  // free in time. The acquisition budget matches the outer race so normal
+  // contention does not prematurely mark the service unready.
+  const probes = basePrisma.$transaction(async (tx) => {
+    await tx.$queryRawUnsafe(`SET LOCAL statement_timeout = '${HEALTH_PROBE_STATEMENT_TIMEOUT}'`);
+    await tx.$queryRawUnsafe("SELECT 1");
+    return tx.$queryRawUnsafe<SchemaColumn[]>(`
+      SELECT table_name, column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND (table_name, column_name) IN (${FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS.map(([table, column]) => `('${table}', '${column}')`).join(", ")})
+    `);
+  }, { maxWait: HEALTH_PROBE_TIMEOUT_MS });
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      probes,
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("readiness probe timed out")), HEALTH_PROBE_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout);
+  }
+}
 
 function serviceMetadata() {
   return {
@@ -140,15 +225,9 @@ export async function checkReadiness(now: Date = new Date()): Promise<ReadinessP
   const projectRef = resolveDatabaseProjectRef();
 
   try {
-    await basePrisma.$queryRawUnsafe("SELECT 1");
-    const columns = await basePrisma.$queryRawUnsafe<SchemaColumn[]>(`
-      SELECT table_name, column_name
-      FROM information_schema.columns
-      WHERE table_schema = 'public'
-        AND (table_name, column_name) IN (${DASHBOARD_SCHEMA_REQUIREMENTS.map(([table, column]) => `('${table}', '${column}')`).join(", ")})
-    `);
+    const columns = await runReadinessProbes();
     const present = new Set((columns ?? []).map(({ table_name, column_name }) => `${table_name}.${column_name}`));
-    const missingColumns = DASHBOARD_SCHEMA_REQUIREMENTS
+    const missingColumns = FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS
       .map(([table, column]) => `${table}.${column}`)
       .filter((column) => !present.has(column));
     const latencyMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
@@ -163,7 +242,7 @@ export async function checkReadiness(now: Date = new Date()): Promise<ReadinessP
         timestamp: now.toISOString(),
         checks: {
           database: { status: "ok", latencyMs: Number(latencyMs.toFixed(1)), ...(projectRef ? { projectRef } : {}) },
-          schema: { status: "error", missingColumns },
+          schema: { status: "error", checkedColumns: FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS.length, missingColumns },
         },
       };
     }
@@ -177,7 +256,7 @@ export async function checkReadiness(now: Date = new Date()): Promise<ReadinessP
           latencyMs: Number(latencyMs.toFixed(1)),
           ...(projectRef ? { projectRef } : {}),
         },
-        schema: { status: "ok" },
+        schema: { status: "ok", checkedColumns: FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS.length },
       },
     };
   } catch (error) {

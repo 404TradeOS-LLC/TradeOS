@@ -98,7 +98,7 @@ export function BottomSheet({
         ref={panelRef}
         tabIndex={-1}
         className={cn(
-          "absolute inset-x-0 bottom-0 max-h-[82dvh] overflow-y-auto rounded-t-2xl border-t border-border/70 bg-card p-4 pb-[calc(env(safe-area-inset-bottom)+6rem)] shadow-(--elev-4) outline-none animate-in slide-in-from-bottom duration-(--dur-3) ease-(--ease-emphasized)",
+          "absolute inset-x-0 bottom-0 max-h-[82dvh] overflow-y-auto rounded-t-2xl border-t border-border/70 bg-card p-4 pb-[var(--control-dock-clearance)] shadow-(--elev-4) outline-none animate-in slide-in-from-bottom duration-(--dur-3) ease-(--ease-emphasized)",
           panelClassName
         )}
       >

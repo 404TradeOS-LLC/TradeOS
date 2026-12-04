@@ -58,14 +58,14 @@ test("mobile stages expose native sequential step navigation instead of an incom
 
 test("stage navigation preserves fail-closed asynchronous scope-save transitions", async () => {
   const builder = await readSource("./builder.tsx");
-  assert.match(builder, /if \(stage === activeStage \|\| scopeSavePending\) return;/);
+  assert.match(builder, /if \(stage === activeStage \|\| scopeSavePending \|\| clarificationBusy\) return;/);
   assert.match(builder, /if \(activeStage === "scope" && isDraft && scopeDirty\)/);
   assert.match(builder, /const saved = await onSaveScope\(\);\s*if \(!saved\) return;\s*\}\s*focusOnStageChange\.current = true;\s*onStageChange\(stage\);/);
   assert.match(builder, /if \(!focusOnStageChange\.current\) return;/);
   assert.match(builder, /stageHeadingRefs\.current\[activeStage\]\?\.focus\(\)/);
   assert.match(builder, /tabIndex=\{-1\}/);
   assert.match(builder, /onClick=\{\(\) => void goToStage\(stage.id\)\}/);
-  assert.match(builder, /disabled=\{scopeSavePending && activeStage === "scope" && stage.id !== "scope"\}/);
+  assert.match(builder, /disabled=\{\(scopeSavePending \|\| clarificationBusy\) && activeStage === "scope" && stage.id !== "scope"\}/);
   assert.match(builder, /min-h-11 w-full/);
   assert.match(builder, /<section className="space-y-4" aria-label="Estimate workflow">/);
 });
@@ -216,6 +216,21 @@ test("Review readiness checklist gates Finalize until exclusions and price sourc
   // finalizing a $0 estimate, so an empty line list must not disable it.
   assert.match(builder, /disabled=\{finalizePending \|\| !reviewChecklistComplete\}/);
   assert.match(builder, /Checklist complete — Finalize estimate is available/);
+  // Beta item #13 (Dec 1, 2026): each attestation saves independently.
+  // The two boxes shared one mutation and both were disabled while
+  // either save was pending, so a fast tap on the second box was
+  // silently swallowed. Each box is now disabled only while its own
+  // save is pending, with a per-item "Saving…" status, so a tick on
+  // either box registers and shows as saved without a reload (proven
+  // at runtime by tests/components/estimate-finalize-checklist.spec.ts).
+  const checklist = builder.slice(builder.indexOf("function EstimateReviewChecklist"));
+  assert.match(checklist, /const saveExclusions = useMutation/);
+  assert.match(checklist, /const savePriceSources = useMutation/);
+  assert.match(checklist, /disabled=\{saveExclusions\.isPending\}/);
+  assert.match(checklist, /disabled=\{savePriceSources\.isPending\}/);
+  assert.doesNotMatch(checklist, /saveReview\.isPending/);
+  assert.match(checklist, /saveExclusions\.isPending \? <p role="status"[^>]*>Saving…<\/p>/);
+  assert.match(checklist, /savePriceSources\.isPending \? <p role="status"[^>]*>Saving…<\/p>/);
 });
 
 test("failed finalization preserves the saved estimate and offers a retry without inventing success", async () => {
@@ -267,7 +282,12 @@ test("Athena stays review-first and Review preserves finalize-before-proposal li
   assert.equal(contextualPanelBlocks.length, 1);
   assert.ok(contextualPanelBlocks.every((block) => block.includes("isDraft={isDraft}")));
   assert.ok(contextualAthena.includes("isDraft: boolean"));
-  assert.ok(contextualAthena.includes("isDraft && suggestion.resolution.target"));
+  // Add is offered on drafts only, for a resolved-target suggestion or
+  // for a scope line (beta item #4b): a scope line is a verbatim
+  // transcription of the reviewed scope, shown for review before adding
+  // — not an unreviewed catalog match — so it may be added as a $0
+  // custom line while an unresolved package still may not.
+  assert.ok(contextualAthena.includes("isDraft && (isScopeLine || suggestion.resolution.target)"));
 });
 
 
@@ -303,10 +323,38 @@ test("estimate builder header shows customer and job-description identity lines 
   assert.match(builder, /className="min-w-0 truncate text-sm font-medium text-foreground">\{customerName\}/);
   assert.match(builder, /className="line-clamp-2 text-sm text-muted-foreground">\{jobDescription\}/);
 
-  // The existing version identifier and status badge are kept; no sequential
-  // estimate number is invented (none exists in the data model — Estimate
-  // carries only a uuid id and a per-project version).
-  assert.match(builder, /title=\{`Estimate v\$\{estimate\.version\}`\}/);
+  // F5-A (Billy's decision 2026-11-26): the version identifier displays as
+  // `ESTIMATE #<per-project version>` — the number shown IS the existing
+  // per-project version, so no sequential number is invented and no
+  // new-series (EST-####) format is used.
+  assert.match(builder, /title=\{`ESTIMATE #\$\{estimate\.version\}`\}/);
   assert.match(builder, /<StatusBadge status=\{estimate\.status\} \/>/);
-  assert.doesNotMatch(builder, /EST-\d+|ESTIMATE #\d+/);
+  assert.match(builder, /ESTIMATE #\$\{estimate\.version\}/);
+  assert.doesNotMatch(builder, /EST-\d+/);
+});
+
+test("review navigation waits for a pending clarification save (DES-10-F1 CodeRabbit)", async () => {
+  const builder = await readSource("./builder.tsx");
+
+  // The clarification busy flag is owned by the builder, not the stage
+  // flow, so both review entrypoints see it: the header action and the
+  // contextual review action both go through openFullReview.
+  assert.match(builder, /const \[clarificationBusy, setClarificationBusy\] = useState\(false\);/);
+  assert.match(builder, /if \(saveScope\.isPending \|\| clarificationBusy\) return;/);
+  assert.match(builder, /disabled=\{reviewNavigationPending \|\| saveScope\.isPending \|\| clarificationBusy\}/);
+  assert.match(builder, /fullReviewPending=\{reviewNavigationPending \|\| saveScope\.isPending \|\| clarificationBusy\}/);
+  assert.match(builder, /clarificationBusy=\{clarificationBusy\}/);
+  assert.match(builder, /onClarificationBusyChange=\{setClarificationBusy\}/);
+  // No second local copy: the stage flow must not own its own flag.
+  assert.equal((builder.match(/const \[clarificationBusy, setClarificationBusy\] = useState\(false\);/g) ?? []).length, 1);
+});
+
+test("returning from a finalized clarification refreshes estimate state before closing", async () => {
+  const builder = await readSource("./builder.tsx");
+  const form = await readSource("../../../../../../components/estimate-assist/estimate-scope-clarification.tsx");
+
+  assert.match(builder, /onRefreshFinalizedEstimate=\{async \(\) => \{\s+const fresh = await clientFetch<EstimateDetail>\([^\n]+cache: "no-store"[^\n]+\n\s+if \(fresh\.status === "draft"\) throw new Error\([^\n]+\n\s+await queryClient\.cancelQueries\([^\n]+\n\s+queryClient\.setQueryData\(estimateKey, fresh\);/);
+  assert.match(builder, /onFinalizedBack=\{async \(\) => \{\s+await onRefreshFinalizedEstimate\(\);\s+setOpenClarification\(null\);\s+requestAnimationFrame\(\(\) => stageHeadingRefs\.current\.scope\?\.focus\(\)\);/);
+  assert.match(form, /if \(isFinalized\) \{[\s\S]*?finalizedBackButton\.current\?\.focus\(\)/);
+  assert.match(form, /await onFinalizedBack\(\);\s+\} catch \{\s+setError\("Could not reload the finalized estimate/);
 });

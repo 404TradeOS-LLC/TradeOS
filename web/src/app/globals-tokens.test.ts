@@ -12,7 +12,9 @@ import { readFileSync } from "node:fs";
 // vs #94542f). Hex is deliberate: it is verbatim what Figma reports.
 // Dark-mode Figma values were not sampled in that pass, so .dark is not
 // pinned here; secondary/sidebar/destructive/ring/chart tokens were not
-// sampled either.
+// sampled either. One exception: dark --copper is pinned unified with
+// light (#b87333) since 2026-12-02 — the dark theme previously used pale
+// tan #e8c99a and copper accents rendered beige in dark mode.
 const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
 const light = css.slice(0, css.indexOf(".dark {"));
 
@@ -44,6 +46,12 @@ test("light theme tokens match the Figma design-system values exactly", () => {
       `globals.css :root should carry ${token}: ${value} (Figma value)`,
     );
   }
+});
+
+test("dark theme copper is the same copper as light, not the old pale tan", () => {
+  const dark = css.slice(css.indexOf(".dark {"));
+  assert.ok(dark.includes("--copper: #b87333;"), "dark --copper must be #b87333, unified with light");
+  assert.ok(!dark.includes("--copper: #e8c99a;"), "old dark tan #e8c99a is gone");
 });
 
 test("light accent is the flat Figma value, not the old color-mix approximation", () => {

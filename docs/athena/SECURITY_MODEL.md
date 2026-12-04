@@ -36,12 +36,32 @@ authentication, membership, and database-session model as the rest of the app.
    validation decide what can execute.
 4. Tool to domain service:
    tools call application services, never Prisma directly.
+5. Contractor-stated amounts to a customer:
+   owner-stated totals and line amounts are untrusted contractor input,
+   admitted as `unverified` claims with `owner-stated` evidence — never
+   verified prices. They are refused at the `customer-estimate`
+   destination unless the owner-stated gate holds (DES-10-F2 review
+   checklist complete AND stated-total variance $0), enforced at the
+   proposal-send boundary (`ProposalsService.send()`). In contractor
+   chat they downgrade with the "Contractor-stated — confirm before
+   quoting" qualifier. See `docs/athena/07-context-engine/README.md`
+   (stated-total path) and `docs/athena/roadmap/stated-total-estimate-design.md` §5.
 
 ## Required security layers
 
 - identity: authenticated user or explicit system actor only;
 - tenant isolation: `orgId` is server-derived and carried through every Athena
   request, context provider, permission decision, audit event, and approval;
+  since AIE-002 (2026-12-01) the assembler also stamps every assembled
+  context section with the requesting `orgId`, and the model-provider boundary
+  renders only sections whose stamp equals that organization — a
+  foreign-tenant section or an unstamped section contributes nothing to the
+  model input. That stamp check is a last-hop defense-in-depth control, not
+  a proof of data provenance: it rejects a mismatched or missing stamp, but
+  it cannot detect a provider that returned another organization's data
+  stamped with the requesting `orgId`. Tenant isolation still depends on
+  organization-scoped provider reads and forced RLS; app-side filtering is
+  defense in depth, not a replacement for RLS;
 - permission policy: capability checks run outside the model through
   `athena-permissions`;
 - object scope: when a tool declares `resourceScope`, Athena resolves
@@ -54,8 +74,21 @@ authentication, membership, and database-session model as the rest of the app.
   security decisions, tenant-boundary and privilege denials, and sensitive
   action attempts/completions over the same store;
 - action idempotency: dedup-eligible production actions use a durable
-  organization/tool/version/key claim inside the same request-scoped RLS
-  transaction as tool execution rather than process-local memory.
+  organization/tool/version/key claim inside the same scoped RLS transaction
+  as tool execution rather than process-local memory. On the chat route the
+  scoped transaction is a short RLS session opened from the controller's
+  actor (Fluid PR-4): the kernel wraps a whole tool action — reserve,
+  mutation, complete — in one short transaction, so the reservation still
+  guards the mutation it reserves. When the action fails, expires, or is
+  cancelled, the kernel rolls that transaction back instead of committing a
+  partial write, so a retry with the same key re-executes rather than
+  replaying the cached failure. Fluid PR-5 coalesces the kernel's other
+  writes around that transaction: audit events (including the S043 security
+  events) are buffered during the request and flushed once in a batch after
+  the response is determined, and only the `created` and one terminal
+  lifecycle transition row are persisted. The terminal audit event is still
+  persisted on every request; buffered events are lost only if the process
+  dies before the flush.
 
 ## Contractor workspace capability boundary
 
@@ -206,6 +239,75 @@ Athena may summarize or route on that input, but it may not:
   domains and selected-scope support rather than hydrating every recognized
   context section.
 
+## Chat context attribution
+
+`contextUsed` exposes registered provider IDs and labels plus the bounded
+item counts of admitted sections. Since AIE-005 Slice 4 (2026-12-02) each
+entry also carries the claims built from its section (`claims:
+{ claimId, state }[]`); claim ids are deterministic hashes and states are
+enums, so the field adds no raw text, record ids, or internal source ids
+to the response. The assembler derives the list after
+provider permission, activation, validation, and budget checks. The response
+omits record content and identities, freshness details, and denial reasons.
+Attribution stays in the chat response and creates no persisted event or
+model input. The budgets behind the assembler's permission, activation,
+validation, and budget checks are gate-enforced by `npm run athena:perf`
+(Volume 12, "Performance budgets — athena:perf").
+
+`claims` (AIE-003 Slice 1) ride alongside `contextUsed`: per-claim evidence
+metadata — provider id/version, source record id, provenance status,
+fetched date, and TTL/expiry — for the requesting org's own rows, shared
+public reference rows, and the request itself. Claim values repeat facts
+already admitted to the model input; source ids name only the requester's
+own records, public vendored reference rows, or their own request id, never
+another tenant's records — claims inherit the section tenant boundary, so a
+foreign-tenant, unstamped, denied, or budget-withheld section yields zero
+claims. Since Slice 2 (2026-12-02) claim states are also rendered to the
+model as inline tags on the rows they describe — the tag is model input,
+not a new data flow: it repeats the state the kernel already derived from
+the same budget-admitted sections, and no new identifiers reach the model
+(the tag carries only the state and a one-phrase reason). Since Slice 3
+(2026-12-02, Truth Protocol gates, AIE-004) claims are enforced for the supported assertion forms only: the
+kernel verifies every draft's amounts, measurements (only when measurement claims are admitted), statuses (closed lifecycle vocabulary, only when status claims are admitted), dates, and named facts (phrases from admitted `fact` claims, only when fact claims are admitted) against the attached claims before it
+returns — invented or `conflicting` values refuse the draft with a
+`truth_protocol_refusal` / `truth_protocol_conflict_refusal` warning,
+`unverified` / `stale` values asserted as certain downgrade it with the
+qualifier appended, and the verdict + per-claim ledger (claim ids,
+states, asserted values, evidence source ids, refusal code, `checkedAt`;
+no raw draft text) are recorded on the generation record's provenance.
+Since Slice 4 (AIE-005, 2026-12-02) the gate also fails closed on source
+coverage: an asserted value whose matched claim carries zero evidence
+sources re-derives as `unknown` and the draft is refused.
+Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims yet (the AIE-006 reviewed registry is the first source). Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape — no new identifiers reach the client, since the validators check shape only.
+The `customer-estimate` destination refuses `unverified` and `stale`
+amounts outright (D2), so an unverified price can never reach a
+customer-facing estimate draft without review — but that destination is not wired into any send path yet: the kernel calls the verifier only for `contractor-chat`, so the D2 refusal is enforced only where the `customer-estimate` destination is passed. Wiring the customer destination into the estimate/proposal send path is a disclosed follow-up (the kernel has no customer-draft call site today; `applyReviewedDraft` is human-reviewed).
+
+## Intent-matched tool discovery (2026-11-25)
+
+The kernel offers discovered tools by router intent and never invents a
+tool call. `dispatch_overview` discovers the read-only dispatcher tools.
+`code_references` discovers the reviewed-reference tool with an explicit US
+state. General read-only questions fall through to draft generation. The planner still plans every candidate it is offered (its
+documented contract, covered by the builder tests); the filtering happens
+at discovery, and explicitly supplied candidate tools (the DI seam the
+A5/A6/A7 orchestration tests use) are honored as-is. A selected tool that
+is unregistered or removed still throws instead of silently downgrading.
+Genuine mutation requests still classify as `mutate_business_record`, still
+receive a `needs_clarification` plan, and are still denied by the policy
+gate - the read-only "my schedule" / "active jobs" carve-out changes
+classification of read-only phrases only, never the denial itself.
+
+The new `tradeos.athena.tools.dispatcher.active-jobs` tool declares no
+permission gate (permissions `[]`), following the same precedent as the
+dispatch context provider and `GET /api/v1/jobs/dispatch-summary`: the
+underlying `JobsService.list()` call carries the caller's `AuthContext` and
+the jobs RLS select policy plus `scopedJobAccessWhere()` narrow the rows to
+the caller's assignment for any role other than owner/admin/dispatcher, so
+a technician sees only their own active jobs. Customer contact details are
+omitted from the tool's output by design. The tool is read-only, low risk,
+never requires confirmation, and writes nothing.
+
 ## A12.1 transactional event security invariant
 
 For the six required canonical business events, event persistence now participates in the same database transaction as the authorized business mutation. This does not move authorization into the event layer: identity, organization scope, permissions, object-scope checks, approval policy, service validation, and forced RLS remain authoritative before and during the mutation. A required event-persistence failure rolls the authorized business mutation back; it never creates a permission bypass or cross-tenant fallback. Subscriber delivery remains asynchronous after commit.
@@ -277,6 +379,31 @@ raw prompts and raw model output remain excluded from persisted records by the
 S025 rule. The provider adds no approval, write, or permission surface: draft
 text only, and the router/planner, action engine, and observability flags stay
 off.
+
+The daily spend cap (`ATHENA_DAILY_SPEND_CAP_USD`, default $1.00/day, `0` = kill
+switch) bounds abuse of the key: once the day's recorded generation-run spend
+reaches the cap, the kernel returns a paused response and never calls the
+provider, so a runaway client or retry storm cannot burn unbounded Gemini spend.
+The cap is enforced per organization per UTC day from the generation-run ledger
+and checked before every provider attempt. Provider and request timeouts are
+terminal (`retryable: false`, Fluid PR-3): the kernel no longer invites a retry
+after a timeout, and the web client no longer offers "Retry safely" on a thrown
+504, so a timeout cannot start a retry storm that re-runs the whole kernel per
+attempt. A manual re-send still re-checks the cap before any new provider
+attempt. The fake provider is exempt, so test traffic cannot be blocked — and
+CI/test/evidence paths never hold a real key or a `google` provider mode, so no
+spend can originate there.
+
+The org-wide read is deliberately narrow: `public.athena_org_daily_spend_usd`
+(migration `20261127050000_add_athena_org_daily_spend`) is a read-only STABLE
+SECURITY DEFINER function, following the `app_job_belongs_to_caller_org`
+precedent. The generation-runs SELECT policy is actor-scoped, so a plain read
+would hand every non-admin actor a separate budget; the function instead sums
+the caller's session org and raises 42501 unless the requested org equals the
+session org — it can never return another org's spend, and a call with no
+session org raises instead of silently returning 0. It is left with the
+default PUBLIC execute grant (migrations run before role provisioning); it
+reveals only the org's aggregate spend, never per-actor rows.
 ## Validation runtime dependency repair
 
 Zod 4.6.7 replaces vulnerable validation code, including the nested Vercel validator through `$zod`. Constrained oversized collections reject before element parsing in the regression test. GUID parsing preserves existing identifier syntax only; tool grants, server-side record checks, approval gates, idempotency and forced tenant RLS are unchanged. Production code does not use the bundled Zod 3 compatibility entry point. See `docs/architecture/API_VALIDATION_RUNTIME_UPGRADE.md` for dependency versions, verification and rollback.
@@ -299,6 +426,6 @@ change does not turn an approval state into success or resubmit restricted
 actions. Action-engine dispatch is required for receipt guarantees; calling
 the service or tool handler directly does not provide deduplication.
 
-## Codes & Permits advisory lookup boundary (proposed 2026-11-08)
+## Codes & Permits advisory lookup boundary
 
-The `tradeos.athena.tools.costbook.code.references` tool is a permission-gated, low-risk, read-only reference lookup (`costbook.read`) over reviewed static public metadata. It does not read tenant documents or customer data, access Prisma, run external fetches, trigger code interpretation approval, write Estimate/Costbook/permit records, or mint a new authority status. It always retains `applicability:"unverified"` and advises human verification. Absence of local sources must not be treated as legal permission. No security, RLS or authentication policy change.
+The `tradeos.athena.tools.costbook.code.references` tool requires `costbook.read` and reads reviewed public reference rows through the Costbook service in the existing authenticated action transaction. The service filters by jurisdiction and optional topic. Authenticated identity and organization permissions come from the server session. Citations retain `applicability: "unverified"`. The tool opens no publisher connections and performs no permit, estimate, or pricing writes. Missing local coverage calls for direct verification with the authority.

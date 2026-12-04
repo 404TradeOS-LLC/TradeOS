@@ -56,6 +56,10 @@ See [RBAC_MATRIX.md](../RBAC_MATRIX.md).
 
 The shared document frame defines safe fallback CSS custom properties for its palette and typography so the stylesheet renders deterministically even before organization branding is injected. `renderDocumentFrameHtml()` still injects the organization's configured colors and font families at runtime and those values override the fallbacks. The fallback font stacks include a generic `sans-serif` family and do not change persisted Brand Studio settings or document data.
 
+## Platform defaults — TradeOS master logo package
+
+An organization that has not set its own brand renders the TradeOS master logo package as its default. The package is committed verbatim at `docs/brand/tradeos-master-logo-package/` and served from `web/public/brand/` (byte-identical copies, hash-enforced by `web/src/app/brand-source.test.ts`). Both Brand Studio preview builders (`web/src/lib/brand-studio.ts` and `app/modules/brand-studio/service.ts`, `TRADEOS_BRAND_DEFAULTS`) resolve an unset logo/icon/watermark/cover to the package files and unset colors to copper `#C98460` / charcoal `#222426` / warm ivory `#F7F5F1`. The defaults are display fallbacks only: nothing is persisted into the organization's profile, explicit profile values and uploaded assets always win, clearing an upload returns the slot to the platform default, and the setup checklist and completion score still measure the organization's own branding. The favicon derives from the organization's own logo before falling back to the package mark; mono/print variants derive only from organization-owned art (the package ships its own one-color masters). Fresh-organization documents therefore render with the TradeOS lockup and palette until the organization brands itself.
+
 The warranty frame (`renderWarrantyFrameHtml`, S069) renders its effective date only from an explicitly supplied warranty `startsAt`: when no start was recorded the frame shows "Not recorded" for both the "Effective" field and the "Coverage in force" metric. It never substitutes the warranty record's creation date — that would publish a coverage date staff did not supply. The same rule holds for the recorded expiry: the frame renders an "Expires" field from the warranty `endsAt` exactly as stored, and shows "Not recorded" when no end was recorded — never an invented date.
 
 ## Document rendering integration
@@ -66,9 +70,30 @@ contract PDF generation. The shared resolver applies canonical company
 identity, safe validated colors, contact details, and configured trust-signal
 visibility; missing optional branding falls back deterministically, including
 compatibility contact values from the organization shell or legacy settings
-snapshot. A caller cannot replace persisted organization branding by supplying
-a company name when authenticated `orgId` context is available. No schema,
-asset lifecycle, storage, authorization, or public-branding behavior changes.
+snapshot. Company-name precedence in `getDocumentBrand`
+(`app/modules/documents/branding.ts`) is: explicitly configured
+`BrandProfile.companyDisplayName` (read from the raw row — the profile DTO
+backfills an unconfigured display name with the organization record name, so
+it cannot tell the two apart), then a legacy stored organization-settings
+company name, then a caller-supplied document company name (the proposal
+row's `companyName`, or an invoice's linked proposal), then the organization
+record name, then "Your Company Name". A caller therefore cannot replace
+persisted organization branding, but a document's own configured name does
+outrank the bare organization record name: before this fix the record name
+("404 TradeOS LLC" on the beta org, which had no BrandProfile row) shadowed
+the name the user set on the proposal form ("Demo Contractor Co."), so both
+the proposal and invoice PDFs printed the wrong company (beta fix-list
+item #3). No schema, asset lifecycle, storage, authorization, or
+public-branding behavior changes.
+
+The precedence lives in exactly one place — `resolveCompanyNameFromRows`
+(`app/modules/documents/branding.ts`), which `getDocumentBrand` calls on the
+rows it already fetched. `resolveOrganizationCompanyName` is the name-only
+entry point over the same precedence (three small queries: `BrandProfile`,
+organization settings, organization — no Brand Studio profile/preview,
+logos, or colors); the proposal form default uses it (beta fix-list item
+#11), so the company the form shows and the company the PDFs print cannot
+drift apart.
 
 ## Implementation notes
 
@@ -89,6 +114,7 @@ permissions, fallbacks, and route shapes remain intact.
 - `app/tests/brand-studio.migration.test.ts`
 - `app/tests/document-frame.test.ts`
 - `app/tests/documents.branding.test.ts`
+- `app/tests/documents.pdf-company-name.test.ts`
 
 ## Known limitations
 

@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { evaluateGate, hasAdr009Record, headVerdictKey, normalizeSnapshot } from "../pr-commander-lib.mjs";
 
 // Tests for the PR Commander coordinator gate (Workstream C).
@@ -109,6 +114,10 @@ test("draft flips the verdict away from MERGE_READY", () => {
   assertGateShape(result);
   assert.notEqual(result.verdict, "MERGE_READY");
   assert.ok(result.reasons.length > 0);
+  // Standing authorization (2026-11-26): the undraft decision routes to an
+  // agent lane, not the founder — a draft alone raises no founder item.
+  assert.deepEqual(result.founderItems, []);
+  assert.match(result.nextActions.join(" "), /agent lane/i);
 });
 
 test("one required check failing flips the verdict to REPAIRABLE", () => {
@@ -442,6 +451,120 @@ function rawGhSnapshot(overrides = {}) {
     ...overrides,
   };
 }
+
+const PROOF_RUN = "https://github.com/404TradeOS-LLC/TradeOS/actions/runs/12";
+const gatedLabels = [{ name: "needs-staging-proof" }];
+
+test("outstanding staging proof blocks both modes and names the founder decision", () => {
+  const snapshot = normalizeSnapshot(rawGhSnapshot({ labels: gatedLabels }));
+  for (const armed of [false, true]) {
+    const verdict = evaluateGate(snapshot, { armed });
+    assert.equal(verdict.verdict, "BLOCKED");
+    assert.match(verdict.founderItems.join(" "), /two-tenant staging proof/);
+  }
+  assert.equal(evaluateGate({ ...snapshot, attempts: 3 }).verdict, "BLOCKED_ESCALATED");
+  assert.equal(evaluateGate({ ...snapshot, threads: { total: 1, unresolved: 1 } }).verdict, "BLOCKED");
+});
+
+test("exact-head proof clears the staging gate and exposes the evidence in reasons", () => {
+  const snapshot = normalizeSnapshot(rawGhSnapshot({
+    labels: gatedLabels,
+    stagingProof: { headSha: HEAD_A, runUrl: PROOF_RUN },
+  }));
+  for (const [armed, expected] of [[false, "DRY_RUN_ONLY"], [true, "MERGE_READY"]]) {
+    const verdict = evaluateGate(snapshot, { armed });
+    assert.equal(verdict.verdict, expected);
+    assert.ok(verdict.reasons.some((reason) => reason === `Staging proof recorded for head ${HEAD_A}: ${PROOF_RUN}`));
+    assert.deepEqual(verdict.founderItems, []);
+  }
+  assert.equal(evaluateGate({ ...snapshot, headSha: HEAD_B }).verdict, "BLOCKED");
+  assert.equal(evaluateGate({ ...snapshot, stagingProof: { headSha: HEAD_A } }).verdict, "BLOCKED");
+});
+
+test("staging proof requires a canonical TradeOS Actions run URL", () => {
+  for (const runUrl of [
+    "https://example.test/404TradeOS-LLC/TradeOS/actions/runs/12",
+    "https://github.com/404TradeOS-LLC/TradeOS/actions/runs/12?download=1",
+    "https://github.com/404TradeOS-LLC/AnotherRepo/actions/runs/12",
+  ]) {
+    const snapshot = normalizeSnapshot(rawGhSnapshot({
+      labels: gatedLabels,
+      stagingProof: { headSha: HEAD_A, runUrl },
+    }));
+    assert.equal(evaluateGate(snapshot).verdict, "BLOCKED");
+  }
+});
+
+test("do-not-merge blocks even with valid staging proof", () => {
+  const snapshot = normalizeSnapshot(rawGhSnapshot({
+    labels: [...gatedLabels, { name: "do-not-merge" }],
+    stagingProof: { headSha: HEAD_A, runUrl: PROOF_RUN },
+  }));
+  const verdict = evaluateGate(snapshot);
+  assert.equal(verdict.verdict, "BLOCKED");
+  assert.match(verdict.founderItems.join(" "), /do-not-merge/);
+});
+
+test("unrelated labels leave armed and dry-run verdicts unchanged", () => {
+  const raw = rawGhSnapshot();
+  const snapshot = normalizeSnapshot({ ...raw, labels: [{ name: "documentation" }] });
+  for (const armed of [false, true]) {
+    assert.deepEqual(evaluateGate(snapshot, { armed }), evaluateGate(normalizeSnapshot(raw), { armed }));
+  }
+});
+
+test("workflow snapshot evidence retains removed gates and accepts only an admin's exact-head proof", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "tradeos-pr-gate-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const snapshotPath = join(dir, "snapshot.json");
+  const raw = rawGhSnapshot({ labels: [], body: `Staging proof: ${HEAD_A} ${PROOF_RUN}` });
+  writeFileSync(snapshotPath, JSON.stringify(raw));
+  writeFileSync(join(dir, "gh"), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === "api" && args[1].includes("/timeline?per_page=100&page=")) {
+  if (!args[3].includes("length <= 200")) process.exit(1);
+  const page = Number(args[1].split("&page=")[1]);
+  const pages = JSON.parse(process.env.MOCK_TIMELINE);
+  if (!pages[page - 1]) process.exit(1);
+  console.log(JSON.stringify(pages[page - 1]));
+} else if (args[0] === "api" && args[1] === "graphql" && args.includes("id=fixture-comment")
+    && args.some((arg) => arg.includes("lastEditedAt editor { login }"))) {
+  console.log(process.env.MOCK_COMMENT);
+} else if (args[0] === "api" && args[1].endsWith("/collaborators/operator/permission")) {
+  console.log(process.env.MOCK_PERMISSION);
+} else {
+  process.exitCode = 1;
+}
+`, { mode: 0o755 });
+  const cli = fileURLToPath(new URL("../pr-commander.mjs", import.meta.url));
+  const unrelatedPage = { count: 100, gateSeen: false, comments: [] };
+  const removed = { count: 1, gateSeen: true, comments: [] };
+  const withProof = { ...removed, count: 2, comments: [{ nodeId: "fixture-comment", body: raw.body }] };
+  const comment = { author: { login: "operator", __typename: "User" }, body: raw.body, lastEditedAt: null, editor: null };
+  for (const [pages, currentComment, permission, expected] of [
+    [[unrelatedPage, removed], null, "admin", "BLOCKED"],
+    [[unrelatedPage, withProof], comment, "read", "BLOCKED"],
+    [[withProof], { ...comment, lastEditedAt: "2026-12-01T06:00:00Z" }, "admin", "BLOCKED"],
+    [[withProof], { ...comment, editor: { login: "operator" } }, "admin", "BLOCKED"],
+    [[withProof], { ...comment, body: `Staging proof: ${HEAD_B} ${PROOF_RUN}` }, "admin", "BLOCKED"],
+    [[unrelatedPage, withProof], comment, "admin", "MERGE_READY"],
+  ]) {
+    const result = spawnSync(process.execPath, [cli, "--gate-evidence", snapshotPath], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: [dir, process.env.PATH].join(delimiter),
+        MOCK_TIMELINE: JSON.stringify(pages),
+        MOCK_COMMENT: JSON.stringify(currentComment),
+        MOCK_PERMISSION: permission,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const snapshot = normalizeSnapshot({ ...raw, ...JSON.parse(result.stdout) });
+    assert.equal(snapshot.stagingProofRequired, true);
+    assert.equal(evaluateGate(snapshot).verdict, expected);
+  }
+});
 
 test("missing review-thread evidence blocks merge readiness", () => {
   const raw = rawGhSnapshot({ reviewThreads: undefined });

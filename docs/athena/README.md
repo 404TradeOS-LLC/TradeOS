@@ -106,7 +106,36 @@ The web product has two distinct Athena surfaces:
 
 The reusable browser client lives at `web/src/lib/athena-client.ts` and supports only the public chat contract: message, optional conversation id, optional selected scope, safe interaction metadata, and optional idempotency key. The current contractor workspace deliberately does not generate a `conversationId`, because the platform does not yet have a durable contractor conversation/session lifecycle behind that reference; visible turns are page-local UI history. The workspace renders only fields present in `AthenaKernelResult`. It does not infer hidden planner steps, tool arguments, provider payloads, or business-state changes.
 
-The current result contract has two visible product limits. First, it does not return a provider-by-provider context attribution list; the UI must not invent a “context used” panel beyond selected scope and generic trust boundaries. Second, `awaiting_approval` does not itself provide a contractor-ready confirmation payload; the UI reports that confirmation is required and leaves execution blocked rather than exposing operator IDs/hashes or inventing a direct write. A future contractor approval card must bind to the existing durable approval/risk/idempotency contract.
+The workspace's **Context used** section shows the latest response's
+`contextUsed` provider labels and item counts. An empty or older response
+with no attribution shows “No additional context used.” The job route
+reuses the same section in its desktop rail and compact mobile sheet. See
+[Context used in chat responses](07-context-engine/README.md#context-used-in-chat-responses)
+for how the kernel derives the list. The response also carries a `claims`
+set (AIE-003 Slice 1): per-fact evidence claims built from the
+budget-admitted sections. Since AIE-003 Slice 2 (2026-12-02) the model
+input tags each rendered priced row that has a claim with its claim state (`[claim:
+verified]`, or `[claim: <state> — <one-phrase reason>]`), and the system
+prompt tells the model to repeat a tagged number only as shown with its tag and
+never upgrade an `unverified` or `stale` claim. Since AIE-003 Slice 3
+(2026-12-02, Truth Protocol gates) the prompt is a backstop, not the
+enforcement: the kernel verifies every draft's supported assertions (amounts; measurements only when measurement claims are admitted; statuses from the closed lifecycle vocabulary only when status claims are admitted) against the attached claims
+before it returns — invented or `conflicting` values refuse the draft,
+`unverified` / `stale` values asserted as certain downgrade it with the
+claim's qualifier appended — and records the verdict + per-claim ledger
+on the generation record. Since AIE-005 Slice 4 (2026-12-02) each
+`contextUsed` entry also carries the claims built from its section
+(`claims: { claimId, state }[]`; provider-section counts stay), and the
+gate fails closed on source coverage: an asserted value whose matched
+claim carries zero evidence sources re-derives as `unknown` and the draft
+is refused. Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims yet (the AIE-006 reviewed registry is the first source). Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape. The workspace does not
+render claim states yet (AIE-029 evidence-aware UX); the field is present
+in `AthenaKernelResult` for later slices.
+
+An `awaiting_approval` envelope reports that confirmation is required and
+points authorized users to the approvals queue. A future contractor
+approval execution flow must bind to the durable approval, risk, and
+idempotency contract.
 
 Clarification follows the product behavior contract: when the kernel returns `needs_clarification`, the workspace presents one question at a time.
 
@@ -149,7 +178,11 @@ Before organization-scoped approval list or detail reads, the approval applicati
 
 ## Durable action idempotency
 
-A6 production action execution no longer relies on process-local memory for deduplication when a caller supplies an idempotency key. The production Athena controller injects a PostgreSQL-backed idempotency store that participates in the existing request-scoped RLS transaction, persists completed action/result envelopes, and uses a unique organization/tool/version/key claim to serialize concurrent requests across API instances. Idempotency rows are additionally exact-actor scoped by forced RLS so a peer user cannot recover another actor's persisted action result. The in-memory implementation remains a test/local fixture only.
+A6 production action execution no longer relies on process-local memory for deduplication when a caller supplies an idempotency key. The production Athena controller injects a PostgreSQL-backed idempotency store that opens its own short RLS session from the controller's validated actor (Fluid PR-4: the chat route runs outside the request-scoped RLS transaction so the Gemini wait holds no pool connection), persists completed action/result envelopes, and uses a unique organization/tool/version/key claim to serialize concurrent requests across API instances. The kernel wraps a whole tool action — reserve, mutation, complete — in one short transaction, so the reservation still shares a transaction with the mutation it guards. When the action fails, expires, or is cancelled, the kernel rolls that transaction back instead of committing a partial write, so the reservation and completion roll back with the mutation and a retry with the same key re-executes rather than replaying the cached failure. Idempotency rows are additionally exact-actor scoped by forced RLS so a peer user cannot recover another actor's persisted action result. The in-memory implementation remains a test/local fixture only.
+
+## Write coalescing (Fluid PR-5)
+
+The kernel's per-request write fan-out is coalesced without changing the action transaction above: the in-memory lifecycle state machine is unchanged, but only the `created` and one terminal transition row are persisted per execution (intermediate hops are summarized as `transitionTrail` on the terminal row), and telemetry spans and audit events are buffered during the request and flushed once each in a batch after the response is determined — a successful draft performs 8 kernel Prisma writes (21 before). The audit minimum is intact: execution create, terminal transition, terminal audit event, and generation record. Buffered spans/events are lost if the process dies before the flush.
 
 ## S025 generation persistence
 
@@ -212,20 +245,98 @@ disabled provider; there is no startup crash and no partial answer. The adapter
 is draft-only: one stateless `generateContent` call per kernel request, no
 conversation history, no tools, no streaming, and no approval/action path —
 the DEV-17 S12 findings on the unconnected approval/write path are unchanged.
-The prompt is rendered from the minimal A1 context only (role, selected-scope
-ids, channel metadata) and truncated to `ATHENA_CONTEXT_BUDGET`; scope ids are
-never silently dropped. Token counts come from the response `usageMetadata`
-only, and `estimatedUsd` is a telemetry estimate at the checked paid-tier
-rates ($0.30/1M input, $2.50/1M output, checked 2026-11-23), never the bill.
+The fetch itself is capped at the provider deadline
+(`AbortSignal.timeout` at `ATHENA_PROVIDER_DEADLINE_MS`, default 8,000 ms,
+combined with the kernel signal via `AbortSignal.any`), so a hung socket
+cannot outlive the kernel's provider-timeout race. Provider and request
+timeouts are terminal, not retryable: `athena_provider_timeout` and
+`athena_deadline_exceeded` carry `retryable: false`, and the web client no
+longer offers "Retry safely" on a thrown 504 — a timed-out draft already
+spent its full deadline, and a retry would re-run the whole kernel (auth +
+context + another provider wait) and re-burn the Fluid CPU the timeout just
+burned. Transport 5xx from the provider stays retryable
+(`athenaProviderError`). The deadline *values* are env-only: lowering
+`ATHENA_PROVIDER_DEADLINE_MS` (8,000 → ~5,000 ms) and
+`ATHENA_REQUEST_DEADLINE_MS` (15,000 → ~10,000 ms) is a follow-up gated on
+staging draft latency p95 < 5,000 ms on ~20 requests; `app/vercel.json` sets
+no `functions.maxDuration`, and with Fluid Compute the platform default
+(300 s) is far above either deadline, so the platform cap is not the binding
+constraint.
+The prompt is rendered from the minimal A1 context first (role, selected-scope
+ids, channel metadata), then — since AIE-002 (2026-12-01) — the admitted
+provider sections in a fixed order (customers, estimates, costbook, dispatch,
+knowledge, memory, field), each with a provenance/freshness header (provider
+id and version, freshness status, fetched time, source hash). Sections are
+admitted whole or skipped, never truncated mid-section, and share the
+`ATHENA_CONTEXT_BUDGET` with the minimal block while also staying inside the
+provider aggregate budget; scope ids are never silently dropped. The
+classifier now emits estimate, costbook, and memory intents where the question
+warrants them, and the kernel threads the user's message through as the
+assembly query, so the knowledge provider returns query-matched reference
+results and the costbook provider searches the org catalog by name/SKU
+instead of the first five materials. Tenant boundary at the provider: the
+assembler stamps every section with the requesting `orgId`, and the adapter
+renders only sections whose stamp equals that organization — a foreign-tenant
+or unstamped section contributes nothing to the model input. Token counts come
+from the response `usageMetadata` only, and `estimatedUsd` is a telemetry
+estimate at the checked paid-tier rates ($0.30/1M input, $2.50/1M output,
+checked 2026-11-23), never the bill.
 Known gap: `GET /api/v1/athena/capabilities` reports kernel state only and does
 not reflect provider health — a bad key still reports the kernel as enabled
 and the failure surfaces on the first chat call as a 502 with the safe summary
 only. Staging-first verification with a real Gemini call is required before any
 production env change; the API key is a Vercel env var only, supplied by the
 founder via the Secure Vault.
+
+## Daily Gemini spend cap (2026-11-26)
+
+The kernel enforces a daily spend cap on real Gemini drafts before any provider
+call (`app/modules/athena-kernel/spendCap.ts`, founder-approved 2026-11-26):
+`ATHENA_DAILY_SPEND_CAP_USD`, default $1.00/day (~500 drafts at ~$0.002/call).
+Spend is read from the generation-run ledger (`AthenaGenerationRun`, status
+`succeeded` or `failed` with non-null `estimatedUsd`) for the current UTC
+calendar day, per organization — the ledger is written unconditionally, unlike
+telemetry cost rows, which require the telemetry and cost-tracking flags.
+The read goes through `public.athena_org_daily_spend_usd` (migration
+`20261127050000_add_athena_org_daily_spend`), a read-only STABLE SECURITY
+DEFINER function: the generation-runs SELECT policy is actor-scoped, so a
+plain read would give every non-admin actor a separate budget, and the
+function instead sums the whole org from the caller's session org, raising
+42501 unless the requested org equals the session org. Failed rows count too:
+a safety-blocked or empty Gemini response still consumes input tokens, and
+the kernel persists those as failed rows with their usage, so blocked
+attempts cannot burn spend the cap cannot see. When the day's spend reaches
+the cap, the kernel returns a succeeded response with a null message and an
+`athena_daily_spend_cap_reached` warning ("Athena draft responses are paused for
+today — the daily budget has been reached. They resume tomorrow.") and never calls
+the provider; a `0` cap is a kill switch that blocks all real drafts. The fake
+provider (`ATHENA_PROVIDER_MODE=fake`) is never capped, so tests and evidence
+traffic cannot block on spend. A cap trip also emits a model/error telemetry span
+with `errorCode: "athena_daily_spend_cap_reached"` and feeds the
+`daily_spend_cap_reached` observability alert rule (severity `high`); the
+cost-spike rule (`ATHENA_ALERT_COST_SPIKE_USD_THRESHOLD`, default $10) is
+unchanged. Note: the alert evaluation pipeline is currently unscheduled (no
+workflow or cron runs `run-athena-observability-alerts.ts`), so the in-request
+telemetry span is the live cap-trip signal until that pipeline is scheduled. The
+cap check runs inside `produceDraftResponse` before every provider attempt.
+Provider and request timeouts are terminal (`retryable: false`), so the kernel
+no longer invites a retry after a timeout — a manual re-send by the user still
+re-checks the cap before any new provider attempt and can never double-spend
+past it. Concurrent in-flight calls can overshoot the cap by
+~$0.002 each — the cap is a budget guard, not a real-time ledger. CI, unit
+tests, preview smoke checks, and evidence workflows reach no real provider spend
+(no workflow sets `GEMINI_API_KEY` or `ATHENA_PROVIDER_MODE`; the provider
+resolves to `disabled` in CI), and staging acceptance (S071/S069) deliberately
+keeps the real provider for its single live draft re-check, bounded by the cap.
 ## Patched tool input validation
 
 Athena tool inputs now use the API’s patched Zod 4 runtime. UUID-shaped inputs preserve their former accepted shapes through `z.guid()`; malformed IDs remain invalid. Explicit record schemas retain plugin metadata/action dictionary semantics. Tool permissions, confirmation policy, idempotency, audit and domain ownership remain unchanged. See `docs/architecture/API_VALIDATION_RUNTIME_UPGRADE.md` for dependency versions, verification and rollback.
+
+## Draft-refusal regression fix (2026-11-25)
+
+Turning the deeper Athena flags on in production (router/planner, action engine, observability) exposed a regression: plain read-only questions were refused. "What's on my schedule today?" and "Draft a short summary of my schedule today for me to review." were denied ("Athena can't perform that action yet"), and "How many active jobs do I have today?" failed input validation. Two deterministic root causes, no model involved: the router classifier and kernel policy treated the bare word "schedule" as a mutation keyword, so read-only schedule questions classified as `mutate_business_record` and the policy gate denied them; and the planner emitted a tool-call step for every discovered tool with empty input for any non-mutation intent, so once A12 registered real tools the first step's schema validation failed for every plain question.
+
+The fix: "my schedule" / "active jobs" are read-only phrases in both classifiers (genuine scheduling verbs still classify as mutations and are still denied); the kernel now offers discovered tools by intent — `dispatch_overview` discovers `optimize-day` and `active-jobs`, while general read-only questions fall through to the draft path (explicitly supplied candidate tools, the DI seam the A5/A6/A7 orchestration tests use, are honored as-is). The new `tradeos.athena.tools.dispatcher.active-jobs` tool reports the `getDispatchSummary` active-jobs count plus the first page of `JobsService.list` filtered to non-terminal/non-archived jobs, with customer contact details omitted. The `optimize-day` summary now leads with the active-jobs count. The estimate-handoff side effect is fixed in the same change: typed Athena messages no longer auto-append to the estimate notes (the three refused questions had landed there as notes 1–3); notes are added only by an explicit "Add to estimate notes" tap, and verbatim starters can never be added. No flag rollback, no migration, no write tools. Authenticated live draft re-check is owed after merge + deploy.
 
 ## Today routine follow-up recovery (2026-10-27)
 
@@ -248,3 +359,151 @@ the service or tool handler directly does not provide deduplication.
 ## Codes & Permits source research (proposed, 2026-11-08)
 
 The Costbook domain exposes a new static, read-only `tradeos.athena.tools.costbook.code.references` capability through the existing production Athena tool registry. Input: required two-letter state, optional county, `signage|permits|electrical|structural|right-of-way` topic and search text. Output contains official source citations, source/review dates, jurisdiction, a required verification action and `applicability:"unverified"`. Permission is `costbook.read`, risk low, no confirmation, no persistence, no external calls, no estimate/permit/price mutation. An omitted county gets a separate warning that local sources were excluded; an explicitly selected county with no indexed local sources gets a distinct warning based on unfiltered county coverage. **Not a legal compliance decision or automatically current code.** The branch is draft/unreleased; see `docs/architecture/COSTBOOK_CODES_PERMITS_PILOT.md`.
+
+
+## Reviewed code and permit references
+
+Ask Athena “What permits do I need for a deck in Vigo County, IN?” with the
+state or county and state at the end of the request. With the existing router
+and action flags enabled, chat uses the reviewed Costbook registry and returns
+advisory citations and official URLs. A missing state yields one question.
+Applicability still requires confirmation with the authority.
+[API contract](../API_REFERENCE.md#athena-reviewed-code-and-permit-references)
+
+## Evaluation baseline
+
+`npm run athena:eval` (from `app/`) runs the deterministic AIE-031
+evaluation baseline: `app/tests/athena-eval.test.ts` executes the fixtures in
+`app/modules/athena-eval/` against the real deterministic seams — Knowledge
+Runtime retrieval (`searchKnowledgeRecords`), the #1236 reference search over
+the vendored Knowledge Engine snapshot, per-clause scope parsing
+(`scopeItems`), assembly matching (`KnowledgeRuntimeService.matchScope`), the
+estimate formulas, and the stated-total path (`parseScopeItemsForStatedTotal`,
+the pure `buildStatedTotal` variance core, and the Truth Protocol
+owner-stated review gate) — and prints the aggregate plus a per-case
+breakdown. No network, no live model calls, no randomness. The suite also
+runs inside the full backend suite (`npm test`), so CI covers it the same
+way it runs locally.
+
+Metric definitions (`app/modules/athena-eval/scorer.ts`, `runner.ts`):
+
+- Retrieval is judged-sets-only. True positive = retrieved ∩ mustFind;
+  false positive = retrieved ∩ mustNotFind; false negative = mustFind −
+  retrieved. Retrieved ids in neither set are unjudged: reported, never
+  scored. Precision and recall are micro-averaged across cases (sums of
+  TP/FP/FN, not means of per-case rates). A 0/0 rate is 1 (vacuous).
+- Every retrieval case also asserts its provenance contract: fixture-corpus
+  rows carry `unverified-legacy` + source `knowledge-engine`; reference
+  rows carry source `knowledge-reference`, a known provenance status
+  (`documented` / `unverified-legacy` / `placeholder` — since Dec 3, 2026
+  the seven founder-rate punch-list lines are `documented`), `orgId:
+  null`, and a `knowledge:` id.
+- Reference rows are never verified matches. The Costbook provenance
+  vocabulary (documented / unverified-legacy / placeholder) has no verified
+  status, so the runner's verified-status set is deliberately empty and
+  verified true positives must stay 0; every true positive in this eval is
+  a reference true positive — `documented` only claims a traceable source,
+  never current verified pricing.
+- Estimate accuracy is passed cases / total cases. Every numeric comparison
+  is exact-match-first after round2 (Truth Protocol policy).
+- Aggregate = (retrieval micro-F1 + estimate accuracy) / 2 — equal weight
+  to finding the right records and pricing the right lines.
+
+Uncertainty intervals and sample sizes (AIE-032): every aggregate rate in
+the report carries its sample size `n` and a 95% Wilson score interval
+(z = 1.96), computed deterministically from the counts in
+`app/modules/athena-eval/scorer.ts` (`wilsonInterval`, `rateReport`) —
+never from a model judge, and no live-model scoring is involved.
+
+- Precision, recall, and estimate accuracy are binomial rates, so each
+  gets a Wilson interval over its own denominator: precision n = TP + FP,
+  recall n = TP + FN, accuracy n = total estimate cases. The printed
+  report shows `n` and the interval next to each rate.
+- F1 and the aggregate are derived statistics, not binomial rates, so they
+  have no direct Wilson interval. F1 is monotone in precision and recall
+  and the aggregate is monotone in F1 and accuracy, so each derived
+  interval maps its components' interval endpoints through the same
+  formula; the printed report labels these "derived range". Joint coverage
+  is only bounded below (Bonferroni: at least 90% for F1, which uses
+  precision and recall, and at least 85% for the aggregate, which uses
+  precision, recall, and accuracy), so no 95% level is claimed for a
+  derived range.
+- n = 0 carries no information: the interval spans [0, 1] while the point
+  rate keeps the vacuous-1 convention, so a vacuous 1 never reads as
+  certain. The same small-n honesty applies to the baseline itself: with
+  only 14 judged retrieval outcomes and 16 estimate cases, the intervals
+  are wide — precision/recall 1.0 (n=14) is 95% CI [0.7847, 1.0000] and
+  accuracy 1.0 (n=16) is 95% CI [0.8064, 1.0000], so the aggregate
+  1.0 carries a derived range of [0.7955, 1.0000]. Do not quote a
+  point rate from this eval without its n and interval.
+
+Regression floors (set Dec 2, 2026 from the baseline measured on origin/main
+`b8ea90b3`): retrieval micro-F1 1.0, estimate accuracy 0.875 (7/8),
+aggregate 0.9375. Measured Dec 2, 2026 after the AM-003 fix: retrieval
+micro-F1 1.0, estimate accuracy 1.0 (8/8), aggregate 1.0 — above the
+floors, which are unchanged; raising a floor is a separate decision.
+Measured Dec 4, 2026 after the stated-total path landed (fix-list item
+17, part 2): estimate accuracy 1.0 (16/16 — the 8 original cases plus
+ST-001–ST-008, Crowell scope + $700 with plug, variance, no-total,
+materials, and Truth Protocol destination fixtures), aggregate 1.0.
+The floors are unchanged.
+Any later run below a floor fails: the eval is a regression gate, not a
+vibe check. Raising or lowering a floor requires recording the new numbers
+here with the reason. The floors are duplicated in the test file and in
+`runner.ts` (`EVAL_RETRIEVAL_F1_FLOOR`, `EVAL_ESTIMATE_ACCURACY_FLOOR`,
+`EVAL_AGGREGATE_FLOOR`); if they ever drift apart, the test fails loudly.
+
+Routing baseline (AIE-019, measured Dec 3, 2026): the incumbent keyword
+router is scored on 40 contractor messages (RO-001–RO-040 in
+`app/modules/athena-eval/fixtures.ts`) with pinned intent, risk hint, and
+requested context intents. Intent accuracy 1.0 (40/40, n=40, 95% CI
+[0.9124, 1.0000]); risk-hint accuracy also 1.0 (40/40, same interval).
+Context-intents accuracy is 0.95 (38/40, n=40, 95% CI [0.8350, 0.9862]),
+reported but not gated: RO-037/RO-038 pin the incumbent's known gap —
+a priced question that also asks about a preference never activates the
+memory provider, because the knowledge branch returns before the memory
+branch (the AIE-002 repair added the memory provider to the estimate
+branch only). Routing intent accuracy
+carries its own floor, `EVAL_ROUTING_ACCURACY_FLOOR` 1.0, duplicated in
+the test file. Routing is NOT part of the aggregate — the aggregate stays
+(retrieval micro-F1 + estimate accuracy) / 2 — so a routing change can
+never move the release targets. The candidate comparison (incumbent
+keyword classifier vs a model-routed candidate), the decision rule, and
+the live-scoring design are recorded in Volume 12
+(`docs/athena/12-testing/README.md`, "Model evaluation / routing —
+AIE-019"); no live-model scoring ran in that lane, and live scoring is
+supplemental only, inside the existing Gemini $1/day cap, never the gate.
+
+Former gap, closed Dec 2, 2026 (AM-003): "Install new windows and repair
+roof flashing" expects trade Windows and a window assembly in the top 5.
+Two matcher fixes closed it — a clause-aware near-tie break in
+`classifyScope` (the secondary roof-flashing repair no longer outvotes the
+lead window work) and name/category-only keyword scoring in
+`searchKnowledgeRecords` (a "Remodel" grab-bag package no longer matches
+on linked-item keywords, and plural-insensitive matching lets "windows"
+meet "window"). The AIE-005 date/named-fact
+scanning follow-up is gated on measured precision from this baseline; a
+model-judge, if ever added, is supplemental scoring only, never a
+replacement for the deterministic gate.
+
+Release targets for this eval are recorded in Volume 12
+(`docs/athena/12-testing/README.md`, "Release targets — AIE-033"): retrieval
+micro-F1 1.0, estimate accuracy 1.0 (8/8), aggregate 1.0, verified true
+positives 0, every quoted rate with its n and 95% interval, and the named
+Athena gates green on the release candidate. The baseline meets the
+retrieval, provenance, reporting, estimate-accuracy, and aggregate targets
+— AM-003 closed RT-2/RT-3 on Dec 2, 2026.
+
+Performance budgets (`npm run athena:perf`, Dec 3, 2026, RT-6): the gate
+enforces the context, planner, model, and tool fanout budgets in
+`app/modules/athena-perf/` (budgets, fixtures, runner) with
+`app/tests/athena-perf.test.ts`, deterministic and offline — no live model
+calls, no key, no network. Measured on the release candidate: 15/15
+budget cases pass, compliance 1.0 (n=15, 95% CI [0.7961, 1.0000]).
+Context 131,072 bytes / 32,768 tokens / 4 providers (provider aggregate
+98,304 / 24,576 / 4); round trips 2; model 1,024 max output tokens,
+`gemini-3.5-flash-lite`, $1/day spend cap default, 4,000-char message cap.
+Max plan tool-call steps is 8, PROPOSED — no number exists in repo docs;
+the reasoning is recorded in `budgets.ts` and Volume 12 ("Performance
+budgets — athena:perf"), and a founder may correct it with the reason.
+The full budget table, sources, and measured values live in Volume 12.

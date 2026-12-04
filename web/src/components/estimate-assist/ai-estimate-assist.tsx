@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -15,7 +15,7 @@ import {
   WandSparkles,
   X,
 } from "lucide-react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,6 +28,7 @@ import type {
   StructuredAIEstimateDraft,
   StructuredAIEstimateDraftLineItem,
   CostDataProvenanceStatus,
+  EstimateDetail,
   KnowledgeScopeMatch,
   KnowledgeSearchResult,
   KnowledgeStats,
@@ -38,11 +39,12 @@ import { createEstimateApplySession, isDefinitiveEstimateApplyStatus, snapshotEs
 import {
   EstimateApplyVerificationError,
   verifyEstimateApplyAcknowledgement,
-  type SavedEstimateLineIdentity,
   type VerifiedEstimateApplyLine,
 } from "@/lib/estimate-apply-verification";
 import { ResolveSequence } from "@/components/motion/resolve-sequence";
+import { ScopeClarificationSummary } from "./estimate-scope-clarification";
 import { draftCategories } from "@/lib/motion/adapters";
+import type { SavedScopeInterpretation } from "@/lib/estimate-scope-interpretation";
 
 type SuggestionStatus = "pending" | "accepted" | "rejected";
 
@@ -62,16 +64,16 @@ interface SuggestionDraft extends AIEstimateSuggestion {
   selectedTarget: EstimateTargetOption | null;
   originalTargetId?: string | null;
   originalTargetKind?: "assembly" | "costItem" | null;
+  // Beta item #4: a line transcribed from the scope itself — no costbook
+  // target, no price yet. It applies as a custom line, so it is ready to
+  // apply once accepted, with no target to resolve.
+  isScopeLine: boolean;
 }
 
 interface ApplySuggestionsResponse {
   applied: Array<{ draftLineItemId: string; lineItemId: string; quantity: number; description: string }>;
   skipped: Array<{ draftLineItemId: string; status: string; reason: string; lineItemId?: string; quantity?: number; description?: string }>;
   verified: VerifiedEstimateApplyLine[];
-}
-
-interface EstimateDetailForVerification {
-  lineItems: SavedEstimateLineIdentity[];
 }
 
 const EXAMPLE_PROMPTS = [
@@ -142,6 +144,10 @@ function toDraft(suggestion: AIEstimateSuggestion): SuggestionDraft {
     description: suggestion.title,
     originalTargetId: suggestion.resolution.target?.id ?? null,
     originalTargetKind: suggestion.resolution.target?.kind ?? null,
+    // Legacy scope lines are scope lines too: mark them from their
+    // source so the workspace badges them "From your scope" and applies
+    // them with their reviewed unit, like structured scope lines.
+    isScopeLine: suggestion.source === "scope-parse",
     selectedTarget: suggestion.resolution.target
       ? {
           id: suggestion.resolution.target.id,
@@ -159,7 +165,7 @@ function toDraft(suggestion: AIEstimateSuggestion): SuggestionDraft {
 function structuredToDraft(line: StructuredAIEstimateDraftLineItem): SuggestionDraft {
   return {
     id: line.draftLineItemId,
-    kind: line.targetKind,
+    kind: line.targetKind ?? "costItem",
     code: line.targetCode ?? "UNRESOLVED",
     title: line.description,
     rationale: line.rationale,
@@ -173,8 +179,9 @@ function structuredToDraft(line: StructuredAIEstimateDraftLineItem): SuggestionD
     description: line.description,
     originalTargetId: line.targetId,
     originalTargetKind: line.targetKind,
+    isScopeLine: line.source === "scope-parse",
     selectedTarget: line.targetId && line.targetName && line.targetCode
-      ? { id: line.targetId, kind: line.targetKind, code: line.targetCode, name: line.targetName, unitOfMeasure: line.unitOfMeasure }
+      ? { id: line.targetId, kind: line.targetKind ?? "costItem", code: line.targetCode, name: line.targetName, unitOfMeasure: line.unitOfMeasure }
       : null,
   };
 }
@@ -188,6 +195,8 @@ export function AIEstimateAssist({
   initialKnowledgeTrades,
   initialKnowledgeMatch,
   initialStructuredDraft,
+  initialScopeInterpretation,
+  autoRunReview,
 }: {
   projectId: string;
   estimateId: string;
@@ -197,7 +206,19 @@ export function AIEstimateAssist({
   initialKnowledgeTrades: KnowledgeTrade[];
   initialKnowledgeMatch: KnowledgeScopeMatch | null;
   initialStructuredDraft?: StructuredAIEstimateDraft | null;
+  // ATHENA UNDERSTOOD (Option A, 2026-11-30): the saved scope's
+  // interpretation, re-derived server-side on page load. It seeds the
+  // "Interpreted scope" and "Athena understood" sections until a fresh
+  // draft replaces it — it is never treated as a generated draft, and it
+  // carries no line items, so it never feeds suggestions or apply.
+  initialScopeInterpretation?: SavedScopeInterpretation | null;
+  // DES-3 slice 3 — auto-run Athena review on landing from onboarding.
+  // The assist page sets this only when the landing URL carries
+  // ?autoReview=1; every other landing (including the builder's manual
+  // "Athena review" button) leaves it unset and the review stays manual.
+  autoRunReview?: boolean;
 }) {
+  const queryClient = useQueryClient();
   const [scopeOfWork, setScopeOfWork] = useState(initialScopeOfWork || "");
   const [suggestions, setSuggestions] = useState<SuggestionDraft[]>(initialStructuredDraft?.lineItems.map(structuredToDraft) ?? initialSuggestions.map(toDraft));
   const [structuredDraft, setStructuredDraft] = useState<StructuredAIEstimateDraft | null>(initialStructuredDraft ?? null);
@@ -242,8 +263,11 @@ export function AIEstimateAssist({
     const accepted = suggestions.filter((suggestion) => suggestion.status === "accepted");
     const rejected = suggestions.filter((suggestion) => suggestion.status === "rejected");
     const pending = suggestions.filter((suggestion) => suggestion.status === "pending");
-    const acceptedReady = accepted.filter((suggestion) => suggestion.selectedTarget);
-    const acceptedNeedsResolution = accepted.filter((suggestion) => !suggestion.selectedTarget);
+    // Scope lines apply as custom lines with no target to resolve, so an
+    // accepted scope line is ready; only accepted package suggestions
+    // without a target still need resolution.
+    const acceptedReady = accepted.filter((suggestion) => suggestion.isScopeLine || suggestion.selectedTarget);
+    const acceptedNeedsResolution = accepted.filter((suggestion) => !suggestion.isScopeLine && !suggestion.selectedTarget);
 
     return {
       acceptedCount: accepted.length,
@@ -314,6 +338,8 @@ export function AIEstimateAssist({
           description: suggestion.description,
           targetId: suggestion.selectedTarget?.id,
           targetKind: suggestion.selectedTarget?.kind,
+          // Scope lines apply as custom lines in the draft's unit.
+          unitOfMeasure: suggestion.isScopeLine ? suggestion.unit : undefined,
           reviewToken: suggestion.originalTargetId === suggestion.selectedTarget?.id && suggestion.originalTargetKind === suggestion.selectedTarget?.kind
             ? structuredDraft?.lineItems.find((line) => line.draftLineItemId === suggestion.id)?.reviewToken ?? undefined
             : undefined,
@@ -327,10 +353,20 @@ export function AIEstimateAssist({
           body: snapshot.body,
         });
         try {
-          const estimate = await clientFetch<EstimateDetailForVerification>(`/estimates/${estimateId}`);
+          // Bypass the browser HTTP cache: the apply POST just changed
+          // the estimate, and the cached GET would verify against the
+          // pre-apply line items (see refreshEstimateQuery in
+          // builder.tsx). Fetch the full detail (EstimateLineItem is a
+          // SavedEstimateLineIdentity) and write it into the builder's
+          // ["estimate", estimateId] query, so reopening the builder
+          // within its 30 s staleTime shows the applied lines instead
+          // of the pre-apply estimate.
+          const estimate = await clientFetch<EstimateDetail>(`/estimates/${estimateId}`, { cache: "no-store" });
+          const verified = verifyEstimateApplyAcknowledgement(acknowledgement, snapshot.body, estimate.lineItems);
+          queryClient.setQueryData(["estimate", estimateId], estimate);
           return {
             ...acknowledgement,
-            verified: verifyEstimateApplyAcknowledgement(acknowledgement, snapshot.body, estimate.lineItems),
+            verified,
           };
         } catch (error) {
           throw error instanceof EstimateApplyVerificationError
@@ -363,22 +399,46 @@ export function AIEstimateAssist({
     setSuggestions((current) => current.map((suggestion) => (suggestion.id === id ? updater(suggestion) : suggestion)));
   };
 
-  const acceptedReadyToApply = suggestions.some((suggestion) => suggestion.status === "accepted" && suggestion.selectedTarget && suggestion.originalTargetId === suggestion.selectedTarget.id && suggestion.originalTargetKind === suggestion.selectedTarget.kind);
+  const acceptedReadyToApply = suggestions.some((suggestion) => suggestion.status === "accepted" && (suggestion.isScopeLine || (suggestion.selectedTarget && suggestion.originalTargetId === suggestion.selectedTarget.id && suggestion.originalTargetKind === suggestion.selectedTarget.kind)));
   const reviewLocked = applyState === "pending" || applyState === "unconfirmed" || regenerateSuggestions.isPending;
 
-  const runReview = () => {
+  // Stable enough for the auto-run effect's dependency list: the mutation
+  // callback itself is stable (React Query v5 binds `mutate` to an
+  // observer created once), but the result object identity changes with
+  // mutation state, so the auto-run effect's ref guard — not this
+  // identity — is the once-only guarantee.
+  const runReview = useCallback(() => {
     if (applySession.current.isLocked || generationInFlight.current) return;
     generationInFlight.current = true;
     regenerateSuggestions.mutate();
-  };
+  }, [regenerateSuggestions]);
+
+  // DES-3 slice 3 — auto-run Athena review on landing from onboarding.
+  // Fires exactly once: the ref guard survives re-renders (and React
+  // StrictMode's double-effect in development), and the guards mirror
+  // the manual button — non-empty scope, no draft yet, nothing already
+  // generating. The scope guard precedes the once-guard so a blank scope
+  // never consumes the single attempt. A failed auto-run surfaces
+  // through the existing generation error alert and the manual "Run
+  // Athena review" button stays available — the user is never stuck.
+  const autoRunAttempted = useRef(false);
+  useEffect(() => {
+    if (!autoRunReview || autoRunAttempted.current) return;
+    if (structuredDraft || !scopeOfWork.trim()) return;
+    autoRunAttempted.current = true;
+    runReview();
+  }, [autoRunReview, structuredDraft, scopeOfWork, runReview]);
 
   // Revealed boundary: a draft counts as revealed only once its payload
   // has arrived and no newer generation is in flight. While generating,
   // the prior draft is invalidated and the skeleton shows the scope that
   // was actually submitted. Human acknowledgement (accept/apply) stays in
   // the review flow below; this sequence renders the interpretation only.
+  // Before any draft exists, the saved scope's re-derived interpretation
+  // stands in — same sections, same "Athena understood" box, but no line
+  // items and no suggestion state until a real review runs.
   const interpretationPending = regenerateSuggestions.isPending;
-  const interpretationDraft = interpretationPending ? null : structuredDraft;
+  const interpretationDraft = interpretationPending ? null : (structuredDraft ?? initialScopeInterpretation ?? null);
 
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(320px,0.6fr)]">
@@ -475,15 +535,22 @@ export function AIEstimateAssist({
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            {interpretationPending || structuredDraft ? (
+            {interpretationPending || interpretationDraft ? (
               <div className="space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Interpreted scope</p>
                 <ResolveSequence
                   rawInput={interpretationDraft?.scopeOfWork ?? submittedScope ?? scopeOfWork}
-                  categories={draftCategories(interpretationDraft)}
+                  categories={draftCategories(interpretationPending ? null : structuredDraft)}
                   revealed={interpretationDraft !== null}
                   generationKey={`generation-${generationSequence}`}
                 />
+              </div>
+            ) : null}
+            {interpretationDraft?.clarification ? (
+              <div className="space-y-2 rounded-lg border border-border p-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-foreground">Athena understood</p>
+                <ScopeClarificationSummary clarification={interpretationDraft.clarification} />
+                <Link href={`/projects/${projectId}/estimates/${estimateId}`} className="inline-flex min-h-11 items-center text-sm text-primary underline underline-offset-4">Review clarification in Scope</Link>
               </div>
             ) : null}
             {structuredDraft ? (
@@ -577,7 +644,7 @@ export function AIEstimateAssist({
             ) : null}
 
             <p className="text-sm text-muted-foreground">
-              Resolved suggestions are added as estimate line items through the existing engine. Unresolved suggestions stay review-only until you map them manually.
+              Accepted scope lines are added as custom lines (price them in the estimate builder). Resolved suggestions are added as estimate line items through the existing engine. Unresolved suggestions stay review-only until you map them manually.
             </p>
 
             {applySummary ? (
@@ -592,7 +659,7 @@ export function AIEstimateAssist({
                     {applySummary.verified.map((line) => (
                       <li key={line.lineItemId} className="rounded-lg border border-emerald-600/50 bg-emerald-50/50 px-3 py-2 text-sm dark:bg-emerald-950/20">
                         <div className="font-medium text-foreground">{line.description}</div>
-                        <div className="text-muted-foreground">{line.quantity} {line.unitOfMeasure} · saved line matched the reviewed {line.targetKind === "assembly" ? "assembly" : "cost item"}</div>
+                        <div className="text-muted-foreground">{line.quantity} {line.unitOfMeasure} · {line.targetKind === null ? "saved as a custom line from your scope" : `saved line matched the reviewed ${line.targetKind === "assembly" ? "assembly" : "cost item"}`}</div>
                       </li>
                     ))}
                   </ul>
@@ -718,7 +785,11 @@ function SuggestionCard({
   onAccept: () => void;
   onReject: () => void;
 }) {
-  const [targetSearchMode, setTargetSearchMode] = useState<"assembly" | "costItem">(suggestion.selectedTarget?.kind ?? suggestion.kind);
+  const [targetSearchMode, setTargetSearchMode] = useState<"assembly" | "costItem">(
+    // Scope lines have no costbook target; the search tab is only for
+    // mapping one manually, so it defaults to assemblies for them.
+    suggestion.selectedTarget?.kind ?? (suggestion.kind === "scope" ? "assembly" : suggestion.kind)
+  );
   const [targetSearchQuery, setTargetSearchQuery] = useState("");
   const [targetSearchResults, setTargetSearchResults] = useState<EstimateTargetOption[]>([]);
 
@@ -730,8 +801,11 @@ function SuggestionCard({
           ? `/assemblies/search?q=${encodeURIComponent(targetSearchQuery.trim())}`
           : `/cost-database/cost-items/search?q=${encodeURIComponent(targetSearchQuery.trim())}`;
 
-      const rows = await clientFetch<Array<{ id: string; name: string; code: string; unitOfMeasure: string }>>(path);
-      return rows.map((row) => ({
+      const rows = await clientFetch<Array<{ id: string; name: string; code: string; unitOfMeasure: string; source?: "organization" | "knowledge-reference" }>>(path);
+      // A suggestion target must be a real catalog row: reference rows
+      // carry `knowledge:` ids with no DB row behind them and can never be
+      // committed to an estimate.
+      return rows.filter((row) => row.source !== "knowledge-reference").map((row) => ({
         id: row.id,
         kind: targetSearchMode,
         code: row.code,
@@ -756,7 +830,11 @@ function SuggestionCard({
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline">{suggestion.kind === "assembly" ? "Assembly suggestion" : "Cost item suggestion"}</Badge>
+            {suggestion.isScopeLine ? (
+              <Badge variant="secondary">From your scope</Badge>
+            ) : (
+              <Badge variant="outline">{suggestion.kind === "assembly" ? "Assembly suggestion" : "Cost item suggestion"}</Badge>
+            )}
             <Badge variant={confidenceTone(suggestion.confidence)}>{suggestion.confidence}% confidence</Badge>
             <ProvenanceBadge status={suggestion.provenanceStatus} />
             <span className="text-xs uppercase tracking-[0.2em] text-muted-foreground">{suggestion.code}</span>

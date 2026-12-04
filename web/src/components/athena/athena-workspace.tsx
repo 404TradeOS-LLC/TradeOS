@@ -2,7 +2,7 @@
 
 import { FormEvent, Fragment, useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, ArrowRight, CheckCircle2, CircleSlash2, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, CircleSlash2, Layers, Paperclip, Sparkles, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -14,9 +14,11 @@ import {
   type AthenaKernelState,
   type AthenaSelectedScope,
 } from "@/lib/athena-client";
+import type { AthenaScopeOption } from "@/lib/athena-scope-options";
 import { cn } from "@/lib/utils";
 import { ATHENA_ESTIMATE_DRAFT_KEY, makeAthenaEstimateDraft } from "@/lib/athena-estimate-handoff";
 import { AthenaConfirmationCard, type SaveJobNoteResult } from "./athena-confirmation-card";
+import { AthenaContextUsed } from "./athena-context-used";
 
 interface JobWriteTarget {
   jobId: string;
@@ -51,6 +53,9 @@ interface AthenaWorkspaceProps {
   /** Composer placeholder override; defaults to the scope-aware copy. The
    *  job route uses the frame's "Ask about this job…" wording. */
   composerPlaceholder?: string;
+  /** Records already loaded for Today, offered as explicit scope in the
+   *  compact composer. The workspace never fetches record lists itself. */
+  scopeOptions?: AthenaScopeOption[];
 }
 
 interface ConversationTurn {
@@ -58,6 +63,10 @@ interface ConversationTurn {
   role: "user" | "athena" | "error";
   text: string;
   result?: AthenaKernelResult;
+  /** False for a verbatim starter prompt: starters are real chat requests,
+   *  not contractor-authored scope, so they can never be added to the
+   *  estimate notes. */
+  canAddToEstimate?: boolean;
 }
 
 interface ContractorNote {
@@ -68,6 +77,10 @@ interface ContractorNote {
 interface RetrySubmission {
   message: string;
   idempotencyKey: string;
+  /** Scope the failed request was actually submitted with. A retry replays
+   *  the original operation, so it must reuse this scope — not the picker's
+   *  current state, which the user may have changed after the failure. */
+  selectedScope?: AthenaSelectedScope;
 }
 
 function createAthenaIdempotencyKey(): string {
@@ -96,13 +109,13 @@ function scopeLabel(scope?: AthenaSelectedScope) {
 function scopeRows(scope?: AthenaSelectedScope, details?: Record<string, string>) {
   const rows: Array<{ label: string; detail: string }> = [];
   if (scope?.jobId) rows.push({ label: "Job", detail: details?.Job ?? "Selected Job attached" });
-  if (scope?.projectId) rows.push({ label: "Project", detail: details?.Project ?? "Owning Project attached" });
   if (scope?.customerId) rows.push({ label: "Customer", detail: details?.Customer ?? "Customer attached" });
   // Canonical rail order (Figma 289:2): Job, Customer, Change order,
   // Estimate. The row renders only when the route supplies a change order
   // detail — like "Field notes", it is details-gated, not scope-gated.
   if (details?.["Change order"]) rows.push({ label: "Change order", detail: details["Change order"] });
   if (scope?.estimateId) rows.push({ label: "Estimate", detail: details?.Estimate ?? "Estimate attached" });
+  if (scope?.projectId) rows.push({ label: "Project", detail: details?.Project ?? "Owning Project attached" });
   if (scope?.invoiceId) rows.push({ label: "Invoice", detail: details?.Invoice ?? "Invoice attached" });
   if (scope?.page) rows.push({ label: "Page", detail: details?.Page ?? "Current TradeOS page attached" });
   if (details?.["Field notes"]) rows.push({ label: "Field notes", detail: details["Field notes"] });
@@ -239,6 +252,7 @@ export function AthenaWorkspace({
   canReviewApprovals = false,
   stickyComposer = false,
   composerPlaceholder,
+  scopeOptions,
 }: AthenaWorkspaceProps) {
   const router = useRouter();
   const [draft, setDraft] = useState("");
@@ -252,6 +266,24 @@ export function AthenaWorkspace({
   const [isSavingNote, setIsSavingNote] = useState(false);
   const nextTurnIdRef = useRef(1);
   const scoped = scopeRows(selectedScope, scopeDetails);
+  const latestResult = turns[turns.length - 1]?.result;
+
+  // Compact composer state (Today only). The attached scope overrides the
+  // page scope the route passed in. Attached files travel as a name/type
+  // note only — Athena cannot read file contents in this build (multimodal
+  // is Missing; AIE-022), so the bytes never leave the browser and no
+  // upload endpoint is involved.
+  const [scopeOverride, setScopeOverride] = useState<AthenaScopeOption | null>(null);
+  const [scopePickerOpen, setScopePickerOpen] = useState(false);
+  const [attachedFiles, setAttachedFiles] = useState<Array<{ name: string; type: string; size: number }>>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const effectiveScope = scopeOverride?.scope ?? selectedScope;
+  // The scope picker is a Today control: only Today supplies scopeOptions
+  // (records already loaded for the day). The job sheet renders the same
+  // compact composer with a fixed job scope and no scopeOptions — offering
+  // "Whole business" there would claim no record is attached while the job
+  // scope still applies, so the picker stays out of that workspace.
+  const canOfferScope = scopeOptions !== undefined;
 
   // Tracks a note POST while it is in flight. A new chat request replaces
   // the visible exchange (and its confirmation card), so submitting during a
@@ -303,25 +335,40 @@ export function AthenaWorkspace({
     setHandoffError(null);
   };
 
+  // 2026-11-25 draft-refusal regression (production side effect): every
+  // typed message used to auto-append to the estimate notes, so plain
+  // questions ("What's on my schedule today?") landed in the Estimate
+  // handoff panel as Estimate notes 1-3. Notes are now added only by an
+  // explicit tap on the message itself - asking a question never creates
+  // scope. A note added twice is a no-op (same turn id).
+  const addNote = (turn: ConversationTurn) => {
+    if (!canCreateEstimate || !estimateHandoffIdentity || turn.canAddToEstimate === false) return;
+    setContractorNotes((current) => (current.some((note) => note.id === turn.id) ? current : [...current, { id: turn.id, text: turn.text }]));
+    setHandoffError(null);
+  };
+
   const submitMessage = async (
     message: string,
-    options: { idempotencyKey?: string; addUserTurn?: boolean } = {}
+    options: { idempotencyKey?: string; addUserTurn?: boolean; selectedScope?: AthenaSelectedScope } = {}
   ) => {
     const trimmed = message.trim();
     if (!trimmed || isSending || isSavingNote) return;
 
     const idempotencyKey = options.idempotencyKey ?? createAthenaIdempotencyKey();
+    // A retry replays the scope the original request was submitted with
+    // (recorded in retrySubmission); a fresh submission uses the picker's
+    // current effective scope. Never silently re-scope a retry.
+    const submittedScope = options.selectedScope ?? effectiveScope;
     // A new request replaces the visible exchange, so a pending note draft
     // for the previous result closes with it.
     setPendingNote(null);
 
     if (options.addUserTurn !== false) {
       const userId = nextTurnIdRef.current++;
-      setTurns([{ id: userId, role: "user", text: trimmed }]);
-      // Starter prompts are real chat requests, not contractor-authored scope.
-      if (canCreateEstimate && estimateHandoffIdentity && trimmed !== selectedStarter) {
-        setContractorNotes((current) => [...current, { id: userId, text: trimmed }]);
-      }
+      // Starter prompts are real chat requests, not contractor-authored
+      // scope. A verbatim starter records canAddToEstimate false so its
+      // turn never offers the estimate-notes action.
+      setTurns([{ id: userId, role: "user", text: trimmed, canAddToEstimate: trimmed !== selectedStarter }]);
       setSelectedStarter(null);
       setHandoffError(null);
     } else {
@@ -336,7 +383,7 @@ export function AthenaWorkspace({
     try {
       const result = await sendAthenaMessage({
         message: trimmed,
-        selectedScope,
+        selectedScope: submittedScope,
         channel: "text",
         viewportClass: typeof window !== "undefined" && window.innerWidth < 768 ? "compact" : "regular",
         idempotencyKey,
@@ -352,7 +399,7 @@ export function AthenaWorkspace({
       // ambiguous/retryable. Validation, auth, feature-disabled, and conflict
       // responses require a changed input/session/deployment state instead.
       if (isAthenaRetryableClientError(error)) {
-        setRetrySubmission({ message: trimmed, idempotencyKey });
+        setRetrySubmission({ message: trimmed, idempotencyKey, selectedScope: submittedScope });
       } else {
         setRetrySubmission(null);
       }
@@ -365,7 +412,21 @@ export function AthenaWorkspace({
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    void submitMessage(draft);
+    // Attached files are a name/type note on the request, not an upload:
+    // Athena cannot read file contents yet, so the bytes stay in the
+    // browser and only the names travel with the question.
+    const attachmentNote =
+      attachedFiles.length > 0
+        ? `\n\nAttached files (names only): ${attachedFiles.map((file) => `${file.name} (${file.type || "unknown type"})`).join(", ")}.`
+        : "";
+    setAttachedFiles([]);
+    void submitMessage(draft + attachmentNote);
+  };
+
+  const addFiles = (list: FileList | null) => {
+    if (!list) return;
+    const picked = Array.from(list).map((file) => ({ name: file.name, type: file.type, size: file.size }));
+    setAttachedFiles((current) => [...current, ...picked]);
   };
 
   return (
@@ -388,8 +449,8 @@ export function AthenaWorkspace({
             <div>
               <p className="text-sm font-semibold text-foreground">Start an estimate from your notes</p>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                Transfers only your typed messages into the existing Project scope form for review.
-                Athena replies and earlier questions are not verified scope or preserved conversation memory.
+                Transfers only the notes you add into the existing Project scope form for review.
+                Athena replies and other questions are not verified scope or preserved conversation memory.
               </p>
             </div>
             <Button type="button" onClick={prepareEstimate} disabled={isSending}>
@@ -445,6 +506,7 @@ export function AthenaWorkspace({
                   <p className="mt-0.5 text-xs text-muted-foreground">{row.detail}</p>
                 </div>
               ))}
+              <AthenaContextUsed result={latestResult} />
             </div>
           </section>
 
@@ -469,12 +531,14 @@ export function AthenaWorkspace({
           </section>
         </aside> : null}
 
-        <section aria-labelledby="athena-workspace-heading" className="min-w-0 rounded-2xl border border-border/70 bg-card">
+        <section aria-label={compact ? "Ask Athena" : undefined} aria-labelledby={compact ? undefined : "athena-workspace-heading"} className="min-w-0 rounded-2xl border border-border/70 bg-card">
+          {!compact ? (
           <div className="border-b border-border/70 px-4 py-4 sm:px-5">
             <h2 id="athena-workspace-heading" className="font-heading text-lg font-semibold">Athena Workspace</h2>
             <p className="mt-1 text-sm text-muted-foreground">Tell me what you’re trying to build or fix, and I’ll turn it into TradeOS work.</p>
             <p className="mt-1 text-xs text-muted-foreground">Each submission is independent in this build; include the detail Athena needs in each request.</p>
           </div>
+          ) : null}
 
           <div className={cn("grid content-start gap-4 p-4 sm:p-5", compact ? "min-h-0" : "min-h-[28rem]")} aria-live="polite">
             {turns.length === 0 ? (
@@ -490,10 +554,23 @@ export function AthenaWorkspace({
             ) : (
               turns.map((turn) =>
                 turn.role === "user" ? (
-                  <div key={turn.id} className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-foreground px-4 py-3 text-sm leading-6 text-background">
-                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-background/65">You</p>
-                    {turn.text}
-                  </div>
+                  <Fragment key={turn.id}>
+                    <div className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-foreground px-4 py-3 text-sm leading-6 text-background">
+                      <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-background/65">You</p>
+                      {turn.text}
+                    </div>
+                    {canCreateEstimate && estimateHandoffIdentity && turn.canAddToEstimate ? (
+                      <div className="flex justify-end">
+                        {contractorNotes.some((note) => note.id === turn.id) ? (
+                          <span className="text-xs text-muted-foreground">Added to estimate notes</span>
+                        ) : (
+                          <Button type="button" size="sm" variant="outline" onClick={() => addNote(turn)}>
+                            Add to estimate notes
+                          </Button>
+                        )}
+                      </div>
+                    ) : null}
+                  </Fragment>
                 ) : turn.role === "error" ? (
                   <div key={turn.id} className="rounded-2xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive" role="alert">
                     {turn.text}
@@ -525,6 +602,8 @@ export function AthenaWorkspace({
               )
             )}
 
+            {compact && effectiveScope?.jobId ? <AthenaContextUsed result={latestResult} /> : null}
+
             {retrySubmission && !isSending ? (
               <div className="rounded-2xl border border-warning/30 bg-warning/10 p-4" role="alert">
                 <p className="text-sm font-medium text-foreground">This request is safe to retry.</p>
@@ -540,6 +619,7 @@ export function AthenaWorkspace({
                     void submitMessage(retrySubmission.message, {
                       idempotencyKey: retrySubmission.idempotencyKey,
                       addUserTurn: false,
+                      selectedScope: retrySubmission.selectedScope,
                     })
                   }
                 >
@@ -556,25 +636,131 @@ export function AthenaWorkspace({
             ) : null}
           </div>
 
-          <form onSubmit={onSubmit} className={cn("border-t border-border/70 bg-card/95 p-4 sm:p-5", !compact && "sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] backdrop-blur 2xl:bottom-0", compact && stickyComposer && "sticky bottom-0 backdrop-blur")}>
-            <label htmlFor="athena-message" className="sr-only">Ask Athena</label>
-            <Textarea
-              id="athena-message"
-              value={draft}
-              onChange={(event) => {
-                setDraft(event.target.value);
-                setSelectedStarter(null);
-              }}
-              placeholder={composerPlaceholder ?? (selectedScope ? "Ask about the selected TradeOS work…" : "Ask Athena about your business or describe work to estimate…")}
-              rows={3}
-              disabled={isSending || isSavingNote}
-            />
-            <div className="mt-3 flex items-center justify-between gap-3">
-              <p className="text-xs text-muted-foreground">Selected scope and your authenticated permissions travel with this request. Prior response text does not.</p>
-              <Button type="submit" disabled={isSending || isSavingNote || draft.trim().length === 0}>
-                {isSending ? "Working…" : "Send"}
-              </Button>
-            </div>
+          <form onSubmit={onSubmit} className={cn("border-t border-border/70 bg-card/95 p-4 sm:p-5", !compact && "sticky bottom-[var(--control-dock-height)] backdrop-blur 2xl:bottom-[var(--control-dock-height)]", compact && stickyComposer && "sticky bottom-0 backdrop-blur")}>
+            {compact ? (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  onChange={(event) => {
+                    addFiles(event.target.files);
+                    event.target.value = "";
+                  }}
+                />
+                <div className="flex items-start gap-3">
+                  {/* Plain img, not next/image: the component-test harness
+                    bundles this workspace in a plain webpack bundle with no
+                    `process` global, and next/image reads `process` at module
+                    evaluation (use-image-config), which unmounts the whole
+                    Today page there. A fixed 40px static mark needs no
+                    optimizer. */}
+                  {/* eslint-disable-next-line @next/next/no-img-element -- see comment above */}
+                  <img src="/brand/mark-copper-1024.png" alt="" width={40} height={40} className="mt-1 shrink-0 rounded-lg border border-border" />
+                  <div className="min-w-0 flex-1">
+                    <label htmlFor="athena-message" className="sr-only">Ask Athena</label>
+                    <Textarea
+                      id="athena-message"
+                      value={draft}
+                      onChange={(event) => {
+                        setDraft(event.target.value);
+                        setSelectedStarter(null);
+                      }}
+                      placeholder={composerPlaceholder ?? "Ask about your work…"}
+                      rows={2}
+                      disabled={isSending || isSavingNote}
+                    />
+                  </div>
+                </div>
+                {scopeOverride || attachedFiles.length > 0 ? (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {scopeOverride ? (
+                      <span className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-3 text-xs font-medium text-foreground">
+                        {scopeLabel(scopeOverride.scope)} · {scopeOverride.label}
+                        <button type="button" aria-label="Remove attached scope" onClick={() => setScopeOverride(null)} className="flex min-h-6 min-w-6 items-center justify-center rounded-full hover:bg-primary/20">
+                          <X size={14} aria-hidden="true" />
+                        </button>
+                      </span>
+                    ) : null}
+                    {attachedFiles.map((file, index) => (
+                      <span key={`${file.name}-${index}`} className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-border bg-muted/50 px-3 text-xs font-medium text-foreground">
+                        {file.name}
+                        <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setAttachedFiles((current) => current.filter((_, i) => i !== index))} className="flex min-h-6 min-w-6 items-center justify-center rounded-full hover:bg-muted">
+                          <X size={14} aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                {scopePickerOpen ? (
+                  <div className="mt-3 rounded-xl border border-border/70 bg-background/70 p-2" role="group" aria-label="Attach scope">
+                    <button type="button" onClick={() => { setScopeOverride(null); setScopePickerOpen(false); }} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-muted/60">
+                      <span>Whole business</span><span className="text-xs text-muted-foreground">No record attached</span>
+                    </button>
+                    {(scopeOptions ?? []).length === 0 ? (
+                      <p className="px-3 py-2 text-xs leading-5 text-muted-foreground">No records loaded for today. Ask about the whole business.</p>
+                    ) : (
+                      (["job", "project", "customer", "estimate", "invoice"] as const).map((kind) => {
+                        const options = (scopeOptions ?? []).filter((option) => option.kind === kind);
+                        if (options.length === 0) return null;
+                        return (
+                          <div key={kind} className="mt-2 border-t border-border/60 pt-2 first:mt-0 first:border-t-0 first:pt-0">
+                            <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">{kind === "job" ? "Jobs" : kind === "project" ? "Projects" : kind === "customer" ? "Customers" : kind === "estimate" ? "Estimates" : "Invoices"}</p>
+                            {options.map((option) => (
+                              <button key={`${option.kind}:${option.id}`} type="button" onClick={() => { setScopeOverride(option); setScopePickerOpen(false); }} className="flex min-h-11 w-full flex-col items-start justify-center gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-muted/60">
+                                <span className="text-sm font-medium">{option.label}</span>
+                                <span className="text-xs text-muted-foreground">{option.detail}</span>
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : null}
+                <div className="mt-3 flex items-center gap-2">
+                  <Button type="button" variant="outline" size="sm" disabled={isSending || isSavingNote} onClick={() => fileInputRef.current?.click()}>
+                    <Paperclip size={15} aria-hidden="true" /> Add file
+                  </Button>
+                  {canOfferScope ? (
+                    <Button type="button" variant="outline" size="sm" disabled={isSending || isSavingNote} aria-expanded={scopePickerOpen} onClick={() => setScopePickerOpen((open) => !open)}>
+                      <Layers size={15} aria-hidden="true" /> Add scope
+                    </Button>
+                  ) : null}
+                  <span className="flex-1" />
+                  <Button type="submit" disabled={isSending || isSavingNote || draft.trim().length === 0}>
+                    {isSending ? "Working…" : "Send"}
+                  </Button>
+                </div>
+                {attachedFiles.length > 0 ? (
+                  <p className="mt-2 text-xs leading-5 text-muted-foreground">Only file names travel with your question — Athena cannot read file contents yet.</p>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <label htmlFor="athena-message" className="sr-only">Ask Athena</label>
+                <Textarea
+                  id="athena-message"
+                  value={draft}
+                  onChange={(event) => {
+                    setDraft(event.target.value);
+                    setSelectedStarter(null);
+                  }}
+                  placeholder={composerPlaceholder ?? (selectedScope ? "Ask about the selected TradeOS work…" : "Ask Athena about your business or describe work to estimate…")}
+                  rows={3}
+                  disabled={isSending || isSavingNote}
+                />
+                <div className="mt-3 flex items-center justify-between gap-3">
+                  <p className="text-xs text-muted-foreground">Selected scope and your authenticated permissions travel with this request. Prior response text does not.</p>
+                  <Button type="submit" disabled={isSending || isSavingNote || draft.trim().length === 0}>
+                    {isSending ? "Working…" : "Send"}
+                  </Button>
+                </div>
+              </>
+            )}
           </form>
         </section>
 
@@ -601,12 +787,6 @@ export function AthenaWorkspace({
             </div>
           </section>
 
-          <section className="border-t border-border/70 pt-4">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Not exposed by this response</p>
-            <p className="mt-3 text-sm leading-6 text-muted-foreground">
-              The chat result does not yet return a provider-by-provider “context used” list. This workspace does not invent one. Degraded context appears only when the kernel reports it.
-            </p>
-          </section>
         </aside> : null}
       </div>
     </div>

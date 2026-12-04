@@ -171,9 +171,10 @@ A3 must not implement:
   `athena-context-engine` and `athena-tool-registry`. Structural
   similarity is fine; a shared base class or generic dispatcher is not,
   until a third consumer actually needs one.
-- Performance/perf-budget enforcement (`athena:perf`). Roadmap.md lists it
-  as "when available" for A3; A3 may record provider timing in tests but
-  must not claim perf-gate coverage it doesn't have.
+- Performance/perf-budget enforcement (`athena:perf`). Implemented Dec 3,
+  2026 (`app/modules/athena-perf/` + `app/tests/athena-perf.test.ts`) —
+  the context half of the gate measures the A3 assembler against the
+  aggregate budget; see Volume 12 ("Performance budgets — athena:perf").
 - A database-persisted provider catalog or cache. Both remain code-defined/
   in-memory, matching A2's registry precedent and the roadmap's actual A3
   deliverable list ("Provider contracts, selected scope, sensitivity,
@@ -446,7 +447,8 @@ wiring tests (not built in A3).
   kernel, tool registry, and context engine rather than fragmenting per
   milestone - same reasoning A2 already applied.
 - `athena:smoke` is unchanged - A3 adds no live HTTP path.
-- `athena:perf` remains deferred; A3 must not claim perf coverage.
+- `athena:perf` is implemented Dec 3, 2026 (see Volume 12, "Performance
+  budgets — athena:perf"); A3's context budgets are now gate-enforced.
 - `cd app && npm run test:integration` is required for this PR because A3
   adds a live-RLS-dependent test (`dispatch` provider), matching the same
   rule the A1 plan already established for database-backed/RLS-protected

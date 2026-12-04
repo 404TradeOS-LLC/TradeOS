@@ -53,6 +53,15 @@ export function extractProvenanceDetail(metadata: Record<string, unknown> | unde
 export type AIEstimateSuggestionKind = "assembly" | "costItem";
 export type AIEstimateSuggestionStatus = "pending" | "accepted" | "rejected";
 
+/**
+ * Where a suggestion came from. "knowledge-runtime" lines are Knowledge
+ * Engine package/cost-item candidates; "scope-parse" lines are the
+ * contractor's own described items, transcribed from the scope text with
+ * each item's own quantity (beta item #4). Scope lines have no costbook
+ * target, no price yet, and apply as custom estimate lines.
+ */
+export type AIEstimateSuggestionSource = "knowledge-runtime" | "scope-parse";
+
 export interface AIEstimateSuggestionTarget {
   id: string;
   kind: AIEstimateSuggestionKind;
@@ -71,7 +80,13 @@ export interface AIEstimateSuggestionResolution {
 
 export interface AIEstimateSuggestion {
   id: string;
-  kind: AIEstimateSuggestionKind;
+  /**
+   * "scope" lines are scope-parse transcriptions of the contractor's own
+   * described items (beta item #4): no costbook target, no price yet.
+   * Target-bearing kinds stay "assembly" | "costItem"; the target type on
+   * `resolution.target` is unchanged.
+   */
+  kind: AIEstimateSuggestionKind | "scope";
   code: string;
   title: string;
   rationale: string;
@@ -86,6 +101,37 @@ export interface AIEstimateSuggestion {
   // Item-level source citation, when the matched record carries one. Additive
   // field, present only when the underlying record has real provenance metadata.
   provenanceDetail?: AIEstimateProvenanceDetail;
+  /**
+   * Absent on suggestions produced before the scope-lines slice; those
+   * are knowledge candidates. Scope lines always carry "scope-parse".
+   */
+  source?: AIEstimateSuggestionSource;
+  /**
+   * Human-review notes for this suggestion, e.g. a quantity that
+   * defaulted to 1 because no scope clause it attaches to carries a
+   * quantity in its unit. Scope lines always warn that pricing is not
+   * set yet.
+   */
+  reviewWarnings?: string[];
+}
+
+export type EstimateClarificationAnswer =
+  | { kind: "details"; detail: string }
+  | { kind: "site_check_assumption" };
+
+export interface EstimateScopeClarification {
+  questionKey: string;
+  question: string;
+  revision: number;
+  answer: EstimateClarificationAnswer | null;
+}
+
+export interface SaveEstimateScopeClarificationInput {
+  estimateId: string;
+  orgId: string;
+  questionKey: string;
+  expectedRevision: number;
+  answer: EstimateClarificationAnswer;
 }
 
 export interface GenerateAIEstimateSuggestionsInput {
@@ -96,13 +142,25 @@ export interface GenerateAIEstimateSuggestionsInput {
 
 export interface ReviewedAIEstimateSuggestionInput {
   id: string;
-  kind: AIEstimateSuggestionKind;
+  kind: AIEstimateSuggestionKind | "scope";
   title: string;
   quantity: number;
   status: AIEstimateSuggestionStatus;
   description?: string;
   targetId?: string;
   targetKind?: AIEstimateSuggestionKind;
+  /**
+   * "scope-parse" marks an accepted scope line (no target): it applies as
+   * a $0 custom line in the reviewed unit instead of being skipped for
+   * having no target.
+   */
+  source?: AIEstimateSuggestionSource;
+  /**
+   * Required for accepted scope lines (no target): the unit the custom
+   * estimate line is created with. Ignored for targeted lines, whose
+   * unit comes from the resolved cost item or assembly. Defaults to EA.
+   */
+  unit?: string;
 }
 
 export interface ApplyAIEstimateSuggestionsInput {
@@ -123,6 +181,14 @@ export interface SkippedAIEstimateSuggestion {
   title: string;
   status: AIEstimateSuggestionStatus;
   reason: string;
+  /**
+   * Set only on an idempotent skip for an already-saved line, so the
+   * caller can point at the saved line instead of re-applying. Other
+   * skips do not claim a saved-line ID.
+   */
+  lineItemId?: string;
+  quantity?: number;
+  description?: string;
 }
 
 export type AIEstimatorToolName =
@@ -165,9 +231,18 @@ export interface AIEstimatorCostBreakdown {
 
 export interface StructuredEstimateDraftLineItem {
   draftLineItemId: string;
-  source: "knowledge-runtime";
+  /**
+   * Where the line came from. "knowledge-runtime" lines are Knowledge
+   * Engine package/cost-item candidates; "scope-parse" lines are the
+   * contractor's own described items, transcribed from the scope text
+   * with each item's own quantity. Scope lines have no costbook target
+   * (`targetId` null), no price yet (`unitCost` 0), and no review token —
+   * they apply as custom estimate lines and are priced in the builder.
+   */
+  source: "knowledge-runtime" | "scope-parse";
   reviewToken: string | null;
-  targetKind: AIEstimateSuggestionKind;
+  /** Null on scope lines, which have no costbook target. */
+  targetKind: AIEstimateSuggestionKind | null;
   targetId: string | null;
   targetCode: string | null;
   targetName: string | null;
@@ -201,6 +276,7 @@ export interface StructuredEstimateDraft {
   projectId: string;
   scopeOfWork: string;
   parsedScope: ParsedContractorScope;
+  clarification?: EstimateScopeClarification;
   detectedTrade: string | null;
   confidenceScore: number;
   lineItems: StructuredEstimateDraftLineItem[];
@@ -217,6 +293,30 @@ export interface GenerateStructuredEstimateInput {
   limit?: number;
 }
 
+export interface GetSavedScopeInterpretationInput {
+  estimateId: string;
+  orgId: string;
+}
+
+/**
+ * The saved scope re-interpreted on read (ATHENA UNDERSTOOD, Option A,
+ * 2026-11-30): the deterministic parse + clarification for the scope
+ * already stored on the project. Nothing here is persisted — the caller
+ * re-derives it from the saved scope on every read, so the "Athena
+ * understood" summary can never drift from what the backend can
+ * reproduce. `parsedScope` is null only when the project has no saved
+ * scope yet; `clarification` is null when the saved scope raises no
+ * applicable question.
+ */
+export interface SavedScopeInterpretation {
+  estimateId: string;
+  scopeOfWork: string;
+  parsedScope: ParsedContractorScope | null;
+  clarification: EstimateScopeClarification | null;
+  detectedTrade: string | null;
+  confidenceScore: number;
+}
+
 export interface ReviewedStructuredEstimateLineItemInput {
   draftLineItemId: string;
   status: AIEstimateSuggestionStatus;
@@ -225,6 +325,12 @@ export interface ReviewedStructuredEstimateLineItemInput {
   targetKind?: AIEstimateSuggestionKind;
   description?: string;
   quantity: number;
+  /**
+   * Required for accepted scope lines (no target): the unit the custom
+   * estimate line is created with. Ignored for targeted lines, whose
+   * unit comes from the resolved cost item or assembly.
+   */
+  unitOfMeasure?: string;
 }
 
 export interface ApplyStructuredEstimateInput {

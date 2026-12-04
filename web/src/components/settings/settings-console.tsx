@@ -24,6 +24,7 @@ import { Label } from "@/components/ui/label";
 import { SelectField } from "@/components/ui/select-field";
 import { Textarea } from "@/components/ui/textarea";
 import { removeSettingsAssetAction, uploadSettingsAssetAction } from "@/app/actions/settings";
+import { revalidateOrgDataCache } from "@/app/actions/data-cache";
 import { clientFetch, ClientApiError } from "@/lib/clientApi";
 import { validateSettingsAssetUpload } from "@/lib/settingsAssetUpload";
 import { cn } from "@/lib/utils";
@@ -723,6 +724,17 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, initial
         method: "PATCH",
         body: JSON.stringify(draft),
       });
+      // PATCH /settings writes the same brandProfile Brand Studio reads
+      // (company details, branding), so a successful save must invalidate
+      // the cached profile + preview: without this, navigating to Brand
+      // Studio loads the pre-save settings during the 300 s TTL and saving
+      // from that stale form can overwrite the changes just made here
+      // (Codex P2 on PR #1176). Awaited so the save does not complete
+      // before the invalidation lands; best-effort — a failed revalidation
+      // never fails the save (the TTL expires the entries anyway). Asset
+      // uploads/removes only stage a URL into the draft — the profile is
+      // persisted by this PATCH — so this one call covers them too.
+      await revalidateOrgDataCache(["brand-studio-profile", "brand-studio-preview"]).catch(() => undefined);
       setSavedDraft(draft);
       setPersistedKeys(new Set(Object.keys(draft)));
       showToast({

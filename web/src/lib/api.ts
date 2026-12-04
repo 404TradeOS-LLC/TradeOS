@@ -3,8 +3,12 @@ import type { OrganizationSettingsResponse } from "@/lib/settings";
 import type { BrandAsset, BrandDocumentSettings, BrandProfile, BrandStudioPreview } from "@/lib/brand-studio";
 import { buildEstimateQueueSearchParams, buildInvoiceQueueSearchParams, buildProposalQueueSearchParams } from "@/lib/work-queue-params";
 import { buildCostbookQuery, type CostbookListParams } from "@/lib/costbook-query";
+import { cachedDataFetch } from "@/lib/data-cache";
+import { resolveDataCacheOrgId, type DataCacheNamespace } from "@/lib/data-cache-keys";
+import { isVerifiedOrgMember } from "@/lib/verified-org-access";
 import { customerPortalApiFetch } from "@/lib/customer-portal-session";
 import { getApiErrorPayload, readApiResponseBody } from "@/lib/api-response";
+import type { SavedScopeInterpretation } from "@/lib/estimate-scope-interpretation";
 import {
   contractStatuses,
   estimateStatuses,
@@ -18,6 +22,7 @@ import {
   proposalStatuses,
   type ChangeOrderStatus,
   type ContractStatus,
+  type DomainPermission,
   type EstimateStatus,
   type InvoiceStatus,
   type JobStatus,
@@ -59,6 +64,19 @@ interface ApiFetchOptions extends RequestInit {
 // Authorization header and the error-shape parsing for the backend's
 // consistent { error, details? } JSON error responses (see errorHandler.ts).
 export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
+  const { data } = await apiFetchWithResponse<T>(path, options);
+  return data;
+}
+
+// DES-10 status check: some callers must tell a replay from a create and
+// a known rejection from an unknown outcome. apiFetch returns the body
+// only, so response status and headers never reach the action. This
+// wrapper exposes them (status + the raw Headers) alongside the parsed
+// body; apiFetch above keeps its body-only contract by delegating here.
+export async function apiFetchWithResponse<T>(
+  path: string,
+  options: ApiFetchOptions = {},
+): Promise<{ data: T; status: number; headers: Headers }> {
   const { token, headers, ...rest } = options;
   const response = await fetch(`${BACKEND_API_URL}${path}`, {
     ...rest,
@@ -80,7 +98,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     throw new ApiClientError(error.message, response.status, error.details);
   }
 
-  return body as T;
+  return { data: body as T, status: response.status, headers: response.headers };
 }
 
 export type FinancialSourceStatus = "complete" | "partial" | "unavailable";
@@ -130,6 +148,54 @@ export function getFinancialSummary(token: string) {
 
 export function getOrganizationSettings(token: string, signal?: AbortSignal) {
   return apiFetch<OrganizationSettingsResponse>("/api/v1/settings", { token, signal });
+}
+
+export interface OnboardingStateResponse {
+  state: import("@/lib/onboarding").OnboardingState | null;
+}
+
+export interface SaveOnboardingProgressInput {
+  currentStep?: number;
+  workTypes?: string[];
+  scopeText?: string | null;
+  laborRateCents?: number | null;
+  region?: string | null;
+}
+
+export interface CompleteOnboardingInput {
+  workTypes: string[];
+  scopeText: string;
+  laborRateCents?: number | null;
+  region?: string | null;
+}
+
+/**
+ * Persisted onboarding state (DES-3 slice 2). All four calls ride the
+ * org-scoped onboarding-state record; a missing row is normal (`state`
+ * null) and means the org has never opened the wizard.
+ */
+export function getOnboardingState(token: string, signal?: AbortSignal) {
+  return apiFetch<OnboardingStateResponse>("/api/v1/onboarding/state", { token, signal });
+}
+
+export function saveOnboardingProgress(token: string, input: SaveOnboardingProgressInput) {
+  return apiFetch<OnboardingStateResponse>("/api/v1/onboarding/state", {
+    token,
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function skipOnboarding(token: string) {
+  return apiFetch<OnboardingStateResponse>("/api/v1/onboarding/skip", { token, method: "POST" });
+}
+
+export function completeOnboarding(token: string, input: CompleteOnboardingInput) {
+  return apiFetch<OnboardingStateResponse>("/api/v1/onboarding/complete", {
+    token,
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
 
 export interface AthenaCapabilities {
@@ -222,20 +288,60 @@ export function clearSettingsAssetUpload(token: string, assetKey: SettingsAssetK
   });
 }
 
+// Fluid PR-6 (2.5) review repair (Codex P1, CodeRabbit Critical on #1176):
+// verify the caller with the backend before serving an org-scoped Data
+// Cache entry. The cache key carries the orgId decoded from the session
+// token, and decoding verifies no signature — a forged cookie with another
+// org's orgId would otherwise read that org's warm entry without the
+// backend ever seeing the token. The verification is request-scoped (one
+// backend memberships call per request, shared across getters and the
+// layout), and any failure falls back to the uncached fetch, where the
+// backend enforces JWT + membership exactly as before change 2.5. A token
+// with no org claim never populates the cache (unchanged).
+//
+// When requiredPermission is given, the cache is used only when the
+// backend-verified membership's role holds that permission (CodeRabbit
+// Major on #1176): membership alone would let a viewer read the labor-rate
+// list an owner warmed, including hourly cost and bill rate, which the
+// backend 403s uncached. Getters whose backend endpoints require no
+// permission beyond membership (Brand Studio, Knowledge) pass none.
+async function getVerifiedCachedOrgRead<T>(
+  token: string,
+  namespace: DataCacheNamespace,
+  paramsKey: string,
+  fetchFn: () => Promise<T>,
+  requiredPermission?: DomainPermission,
+): Promise<T> {
+  const orgId = resolveDataCacheOrgId(token);
+  if (!orgId) return fetchFn();
+  if (await isVerifiedOrgMember(token, orgId, requiredPermission)) {
+    return cachedDataFetch(namespace, orgId, paramsKey, fetchFn);
+  }
+  return fetchFn();
+}
+
 export function getBrandStudioProfile(token: string) {
-  return apiFetch<BrandProfile>("/api/v1/brand-studio/profile", { token });
+  return getVerifiedCachedOrgRead(token, "brand-studio-profile", "", () =>
+    apiFetch<BrandProfile>("/api/v1/brand-studio/profile", { token }),
+  );
 }
 
 export function getBrandStudioAssets(token: string) {
-  return apiFetch<BrandAsset[]>("/api/v1/brand-studio/assets", { token });
+  return getVerifiedCachedOrgRead(token, "brand-studio-assets", "", () =>
+    apiFetch<BrandAsset[]>("/api/v1/brand-studio/assets", { token }),
+  );
 }
 
 export function getBrandStudioDocumentSettings(token: string) {
-  return apiFetch<BrandDocumentSettings>("/api/v1/brand-studio/document-settings", { token });
+  return getVerifiedCachedOrgRead(token, "brand-studio-document-settings", "", () =>
+    apiFetch<BrandDocumentSettings>("/api/v1/brand-studio/document-settings", { token }),
+  );
 }
 
 export function getBrandStudioPreview(token: string) {
-  return apiFetch<BrandStudioPreview>("/api/v1/brand-studio/preview", { token });
+  return getVerifiedCachedOrgRead(token, "brand-studio-preview", "", () =>
+    apiFetch<BrandStudioPreview>("/api/v1/brand-studio/preview", { token }),
+  );
 }
 
 export interface CostbookWorkspaceSummary {
@@ -302,7 +408,14 @@ export interface CatalogPage<T> {
 }
 
 export function listCostbookMaterials(token: string, params: CostbookListParams = {}) {
-  return apiFetch<CatalogPage<CostbookMaterial>>(`/api/v1/costbook/materials${buildCostbookQuery(params)}`, { token });
+  const query = buildCostbookQuery(params);
+  return getVerifiedCachedOrgRead(
+    token,
+    "costbook-materials",
+    query,
+    () => apiFetch<CatalogPage<CostbookMaterial>>(`/api/v1/costbook/materials${query}`, { token }),
+    "costbook.read",
+  );
 }
 
 export interface CostbookLaborRate {
@@ -326,7 +439,14 @@ export interface CostbookLaborRateInput {
 }
 
 export function listCostbookLaborRates(token: string, params: CostbookListParams = {}) {
-  return apiFetch<CatalogPage<CostbookLaborRate>>(`/api/v1/costbook/labor-rates${buildCostbookQuery(params)}`, { token });
+  const query = buildCostbookQuery(params);
+  return getVerifiedCachedOrgRead(
+    token,
+    "costbook-labor-rates",
+    query,
+    () => apiFetch<CatalogPage<CostbookLaborRate>>(`/api/v1/costbook/labor-rates${query}`, { token }),
+    "costbook.read",
+  );
 }
 
 export interface CostbookDivision {
@@ -346,7 +466,14 @@ export interface CostbookDivisionInput {
 }
 
 export function listCostbookDivisions(token: string, params: CostbookListParams = {}) {
-  return apiFetch<CatalogPage<CostbookDivision>>(`/api/v1/costbook/divisions${buildCostbookQuery(params)}`, { token });
+  const query = buildCostbookQuery(params);
+  return getVerifiedCachedOrgRead(
+    token,
+    "costbook-divisions",
+    query,
+    () => apiFetch<CatalogPage<CostbookDivision>>(`/api/v1/costbook/divisions${query}`, { token }),
+    "costbook.read",
+  );
 }
 
 export interface CostbookCategory {
@@ -368,7 +495,14 @@ export interface CostbookCategoryInput {
 }
 
 export function listCostbookCategories(token: string, params: CostbookListParams = {}) {
-  return apiFetch<CatalogPage<CostbookCategory>>(`/api/v1/costbook/categories${buildCostbookQuery(params)}`, { token });
+  const query = buildCostbookQuery(params);
+  return getVerifiedCachedOrgRead(
+    token,
+    "costbook-categories",
+    query,
+    () => apiFetch<CatalogPage<CostbookCategory>>(`/api/v1/costbook/categories${query}`, { token }),
+    "costbook.read",
+  );
 }
 
 export interface CostbookSubcategory {
@@ -390,7 +524,14 @@ export interface CostbookSubcategoryInput {
 }
 
 export function listCostbookSubcategories(token: string, params: CostbookListParams = {}) {
-  return apiFetch<CatalogPage<CostbookSubcategory>>(`/api/v1/costbook/subcategories${buildCostbookQuery(params)}`, { token });
+  const query = buildCostbookQuery(params);
+  return getVerifiedCachedOrgRead(
+    token,
+    "costbook-subcategories",
+    query,
+    () => apiFetch<CatalogPage<CostbookSubcategory>>(`/api/v1/costbook/subcategories${query}`, { token }),
+    "costbook.read",
+  );
 }
 
 export interface Customer {
@@ -565,6 +706,16 @@ export interface Estimate {
   /** DES-10-F2: Review checklist attestations; null means not reviewed. */
   exclusionsReviewedAt: string | null;
   priceSourcesReviewedAt: string | null;
+  /**
+   * Stated-total path (fix-list item 17, part 2): how the estimate was
+   * priced — `catalog` (default), `stated-total`, or `mixed`.
+   */
+  pricingBasis: "catalog" | "stated-total" | "mixed";
+  /**
+   * Stated-total path (§3): the contractor-stated total anchor the
+   * finalize-time variance gate checks. Null for catalog estimates.
+   */
+  statedTotal: number | null;
 }
 
 export type EstimateLinePriceReadiness =
@@ -574,6 +725,7 @@ export type EstimateLinePriceReadiness =
   | "refresh"
   | "reject"
   | "unverified"
+  | "owner-stated"
   | null;
 
 export interface EstimateLineItem {
@@ -587,6 +739,7 @@ export interface EstimateLineItem {
   unitCost: number;
   lineCost: number;
   sortOrder: number;
+  sourceKey: string | null;
   section: string;
   costType: "labor" | "material" | "equipment" | "disposal" | "subcontractor" | "other";
   taxable: boolean;
@@ -692,7 +845,7 @@ export interface AIEstimateProvenanceDetail {
 
 export interface AIEstimateSuggestion {
   id: string;
-  kind: "assembly" | "costItem";
+  kind: "assembly" | "costItem" | "scope";
   code: string;
   title: string;
   rationale: string;
@@ -714,13 +867,25 @@ export interface AIEstimateSuggestion {
   };
   provenanceStatus: CostDataProvenanceStatus;
   provenanceDetail?: AIEstimateProvenanceDetail;
+  /**
+   * Absent on suggestions produced before the scope-lines slice; those
+   * are knowledge candidates. "scope-parse" lines are the contractor's
+   * own described items (beta item #4): no costbook target, no price yet.
+   */
+  source?: "knowledge-runtime" | "scope-parse";
+  /** Human-review notes, e.g. a quantity that defaulted to 1. */
+  reviewWarnings?: string[];
 }
 
 export interface StructuredAIEstimateDraftLineItem {
   draftLineItemId: string;
-  source: "knowledge-runtime";
+  // "scope-parse" lines are the contractor's own described items with each
+  // item's own quantity (beta item #4): no costbook target, no price yet,
+  // no review token — they apply as custom estimate lines.
+  source: "knowledge-runtime" | "scope-parse";
   reviewToken: string | null;
-  targetKind: "assembly" | "costItem";
+  // Null on scope lines, which have no costbook target.
+  targetKind: "assembly" | "costItem" | null;
   targetId: string | null;
   targetCode: string | null;
   targetName: string | null;
@@ -739,6 +904,7 @@ export interface StructuredAIEstimateDraftLineItem {
 }
 
 export interface StructuredAIEstimateDraft {
+  clarification?: import("./estimate-scope-clarification").EstimateScopeClarification;
   generationId?: string;
   estimateId: string;
   projectId: string;
@@ -759,6 +925,19 @@ export function getStructuredAIEstimateDraft(token: string, estimateId: string, 
   });
 }
 
+// ATHENA UNDERSTOOD (Option A, 2026-11-30): read-only re-derivation of
+// the saved scope's interpretation. No draft is generated, nothing is
+// persisted, and no LLM is called — the backend replays the deterministic
+// parse over the stored scope. Returns nulls (not an error) when the
+// project has no saved scope yet.
+export async function getSavedScopeInterpretation(token: string, estimateId: string) {
+  const { interpretation } = await apiFetch<{ interpretation: SavedScopeInterpretation }>(
+    `/api/v1/estimates/${estimateId}/ai-estimator/interpretation`,
+    { token },
+  );
+  return interpretation;
+}
+
 export function getAIEstimateSuggestions(token: string, estimateId: string, scopeOfWork: string) {
   return apiFetch<{ scopeOfWork: string; suggestions: AIEstimateSuggestion[]; knowledgeMatch: KnowledgeScopeMatch }>(
     `/api/v1/estimates/${estimateId}/ai-suggestions`,
@@ -775,13 +954,15 @@ export function applyAIEstimateSuggestions(
   estimateId: string,
   suggestions: Array<{
     id: string;
-    kind: "assembly" | "costItem";
+    kind: "assembly" | "costItem" | "scope";
     title: string;
     quantity: number;
     status: "pending" | "accepted" | "rejected";
     description?: string;
     targetId?: string;
     targetKind?: "assembly" | "costItem";
+    source?: "knowledge-runtime" | "scope-parse";
+    unit?: string;
   }>
 ) {
   return apiFetch<{
@@ -848,11 +1029,15 @@ export interface KnowledgeScopeMatch {
 }
 
 export function getKnowledgeStats(token: string) {
-  return apiFetch<KnowledgeStats>("/api/v1/knowledge/stats", { token });
+  return getVerifiedCachedOrgRead(token, "knowledge-stats", "", () =>
+    apiFetch<KnowledgeStats>("/api/v1/knowledge/stats", { token }),
+  );
 }
 
 export function getKnowledgeTrades(token: string) {
-  return apiFetch<KnowledgeTrade[]>("/api/v1/knowledge/trades", { token });
+  return getVerifiedCachedOrgRead(token, "knowledge-trades", "", () =>
+    apiFetch<KnowledgeTrade[]>("/api/v1/knowledge/trades", { token }),
+  );
 }
 
 export function getKnowledgeMatchScope(token: string, scopeText: string) {
@@ -906,6 +1091,11 @@ export interface ChangeOrder {
   description: string;
   status: ChangeOrderStatus;
   amount: number;
+  // Option A ledger (PR #1222): amounts already billed on non-voided
+  // invoices, and what remains billable. Set by the project detail
+  // endpoint; absent on payloads that predate the ledger.
+  billedAmount?: number;
+  remainingAmount?: number;
   scheduleImpactDays: number | null;
   approvedAt: string | null;
   rejectedAt: string | null;
@@ -1218,6 +1408,10 @@ export interface Proposal {
   id: string;
   projectId: string;
   estimateId: string | null;
+  // DES-10 Status Check: the create-attempt identity. Optional because web
+  // and API deploy independently — an older API omits it and the
+  // status-check match falls back to estimateId.
+  idempotencyKey?: string | null;
   status: ProposalStatus;
   companyName: string | null;
   showLineItemDetail: boolean;

@@ -41,6 +41,14 @@ export class ChangeOrdersService {
       if (!estimate) throw new ApiError(404, `Estimate ${input.estimateId} not found`);
     }
 
+    // A priced create must survive the recalculate-on-approve path, which
+    // derives the total from line items. Price as a real line item, never
+    // as a standalone amount that the next recalculate would wipe to $0.
+    const initialAmount = input.amount === undefined ? 0 : round2(input.amount);
+    if (!Number.isFinite(initialAmount) || initialAmount < 0) {
+      throw new ApiError(400, "amount must be a non-negative number");
+    }
+
     const row = await runInDatabaseTransaction(basePrisma, async (transaction) => {
       // MAX(coNumber) + 1 is only safe when competing creates for the same
       // project are serialized. The composite unique constraint prevents
@@ -55,15 +63,32 @@ export class ChangeOrdersService {
         _max: { coNumber: true },
       }))._max.coNumber ?? 0;
 
-      return transaction.changeOrder.create({
+      const created = await transaction.changeOrder.create({
         data: {
           projectId: input.projectId,
           estimateId: input.estimateId,
           coNumber: nextNumber + 1,
           description: input.description,
           scheduleImpactDays: input.scheduleImpactDays,
+          amount: initialAmount,
         },
       });
+
+      if (initialAmount > 0) {
+        await transaction.changeOrderLineItem.create({
+          data: {
+            changeOrderId: created.id,
+            costItemId: null,
+            description: input.description,
+            quantity: 1,
+            unitCost: initialAmount,
+            lineCost: initialAmount,
+            sortOrder: 1,
+          },
+        });
+      }
+
+      return created;
     });
     return toDTO(row);
   }

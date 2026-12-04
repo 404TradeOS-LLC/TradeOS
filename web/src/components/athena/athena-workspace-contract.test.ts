@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import vm from "node:vm";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import * as jsxRuntime from "react/jsx-runtime";
+import ts from "typescript";
+import type { AthenaKernelResult } from "../../lib/athena-client";
 
 async function readSource(path: string): Promise<string> {
   return readFile(new URL(path, import.meta.url), "utf8");
@@ -56,19 +62,89 @@ test("Athena workspace renders truthful kernel states without inventing context 
   assert.match(workspace, /jobWriteTarget/);
   assert.match(workspace, /onSaveJobNote/);
   assert.match(workspace, /Nothing is written until you confirm it/);
-  assert.match(workspace, /does not yet return a provider-by-provider “context used” list/);
-  assert.match(workspace, /This workspace does not invent one/);
   assert.doesNotMatch(workspace, /conversationId:/);
   assert.match(workspace, /Business changes remain behind registered Athena tools and existing service permissions/);
   assert.doesNotMatch(workspace, /result\.error\?\.retryable/);
   assert.match(workspace, /server outcome is genuinely ambiguous/);
-  assert.match(workspace, /setRetrySubmission\(\{ message: trimmed, idempotencyKey \}\)/);
+  // Codex P2 1 (this PR): a retry replays the original operation, so it
+  // must reuse the scope the failed request was submitted with — not the
+  // picker's current state, which may have changed after the failure.
+  assert.match(workspace, /selectedScope\?: AthenaSelectedScope;/);
+  assert.match(workspace, /setRetrySubmission\(\{ message: trimmed, idempotencyKey, selectedScope: submittedScope \}\)/);
+  assert.match(workspace, /selectedScope: retrySubmission\.selectedScope/);
+  assert.match(workspace, /const submittedScope = options\.selectedScope \?\? effectiveScope/);
+  assert.match(workspace, /selectedScope: submittedScope,/);
   assert.match(workspace, /idempotencyKey: retrySubmission\.idempotencyKey/);
   assert.match(workspace, /addUserTurn: false/);
   assert.match(workspace, /Retry safely/);
   assert.doesNotMatch(workspace, /<main className=/);
-  assert.match(workspace, /<section aria-labelledby="athena-workspace-heading"/);
+  // 2026-12-02: the compact composer has no visible heading (Today's
+  // greeting is the page title), so it carries an accessible name instead
+  // of pointing at the non-compact heading.
+  assert.match(workspace, /aria-label=\{compact \? "Ask Athena" : undefined\} aria-labelledby=\{compact \? undefined : "athena-workspace-heading"\}/);
+  assert.match(workspace, /\/brand\/mark-copper-1024\.png/);
+  assert.match(workspace, /Add file/);
+  assert.match(workspace, /Add scope/);
+  // Codex P2 2 (this PR): the scope picker is a Today control — it renders
+  // only when the caller supplies scopeOptions. The job sheet passes a
+  // fixed job scope and no scopeOptions, so "Whole business" must never
+  // appear there claiming no record is attached while the job still applies.
+  assert.match(workspace, /const canOfferScope = scopeOptions !== undefined/);
+  assert.match(workspace, /\{canOfferScope \? \(/);
+  assert.match(workspace, /Attached files \(names only\)/);
+  assert.match(workspace, /scopeOverride/);
+  assert.match(workspace, /Only file names travel with your question — Athena cannot read file contents yet/);
   assert.doesNotMatch(workspace, /clientFetch\(|fetch\("\/api\/v1\/(jobs|projects|estimates|invoices|customers)/);
+});
+
+test("DES-4 displays the latest response's context in the desktop rail and compact job sheet", async () => {
+  const workspace = await readSource("./athena-workspace.tsx");
+  const jobWorkspace = await readSource("../../app/(app)/projects/[id]/jobs/[jobId]/athena/job-athena-workspace.tsx");
+  const jobSheet = await readSource("../../app/(app)/projects/[id]/jobs/[jobId]/athena/job-athena-sheet.tsx");
+
+  assert.match(workspace, /const latestResult = turns\[turns\.length - 1\]\?\.result/);
+  assert.match(workspace, /Selected context[\s\S]*scoped\.map[\s\S]*<AthenaContextUsed result=\{latestResult\}/);
+  assert.match(workspace, /compact && effectiveScope\?\.jobId \? <AthenaContextUsed result=\{latestResult\}/);
+  assert.match(workspace, /label: "Job"[\s\S]*label: "Customer"[\s\S]*label: "Change order"[\s\S]*label: "Estimate"/);
+  assert.match(jobWorkspace, /<AthenaWorkspace[\s\S]*selectedScope=\{\{ jobId, projectId, customerId, estimateId \}\}/);
+  // Codex P2 2 (this PR): the job wrapper supplies a fixed job scope and
+  // no scopeOptions, so the Today scope picker cannot appear in the sheet.
+  assert.doesNotMatch(jobWorkspace, /scopeOptions/);
+  assert.doesNotMatch(jobSheet, /scopeOptions/);
+  assert.match(jobSheet, /<JobAthenaWorkspace[\s\S]*\bcompact\b/);
+});
+
+test("Context used renders ordered labels and counts and handles empty and older responses", async () => {
+  const source = await readSource("./athena-context-used.tsx");
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  type Props = { result?: Pick<AthenaKernelResult, "contextUsed"> };
+  const exports: { AthenaContextUsed?: (props: Props) => ReturnType<typeof createElement> } = {};
+  vm.runInNewContext(compiled, {
+    exports,
+    require(specifier: string) {
+      assert.equal(specifier, "react/jsx-runtime");
+      return jsxRuntime;
+    },
+  });
+
+  const { AthenaContextUsed } = exports;
+  assert.ok(AthenaContextUsed);
+  const render = (props: Props) => renderToStaticMarkup(createElement(AthenaContextUsed, props));
+  const markup = render({ result: { contextUsed: [
+    { providerId: "tradeos.athena.context.estimates", label: "Estimate Context", itemCount: 1 },
+    { providerId: "tradeos.athena.context.customers", label: "Customer Context", itemCount: 2 },
+    { providerId: "tradeos.athena.context.mobile-field", label: "Mobile Field Context", itemCount: 3 },
+  ] } });
+  assert.match(markup, /Context used<\/h3>/);
+  assert.match(markup, /<ul[^>]*>[\s\S]*Mobile Field Context[\s\S]*3 items[\s\S]*Customer Context[\s\S]*2 items[\s\S]*Estimate Context[\s\S]*1 item<\/span>/);
+  assert.doesNotMatch(markup, /No additional context used/);
+  for (const props of [{ result: { contextUsed: [] } }, { result: {} }, {}]) {
+    const empty = render(props);
+    assert.match(empty, /<p[^>]*>No additional context used<\/p>/);
+    assert.doesNotMatch(empty, /<ul\b/);
+  }
 });
 
 test("Athena navigation is feature-gated and retries one transient capability failure", async () => {
@@ -82,8 +158,17 @@ test("Athena navigation is feature-gated and retries one transient capability fa
   assert.match(nav, /const effectiveAthenaEnabled = athenaCapabilityRetryKey/);
   assert.match(nav, /clientAthenaCapability\?\.key === athenaCapabilityRetryKey/);
   assert.match(nav, /ATHENA_CAPABILITY_RETRY_TIMEOUT_MS/);
+  // The 1500ms retry aborted on the same slow production API that aborted
+  // the server lookup (2026-11-25), so the retry never got its chance to
+  // recover Athena. The retry budget must match the layout's advisory
+  // budgets (5000ms).
+  const retryBudget = nav.match(/ATHENA_CAPABILITY_RETRY_TIMEOUT_MS = (\d+)/);
+  assert.ok(retryBudget, "app-nav must define the capability retry timeout");
+  assert.ok(Number(retryBudget[1]) >= 5000, `capability retry timeout must be >= 5000ms, got ${retryBudget[1]}`);
   assert.match(nav, /setClientAthenaCapability\(\{ key: retryKey, enabled:/);
-  assert.match(layout, /getAthenaCapabilities/);
+  // The layout resolves capabilities through the request-cached getter
+  // (Fluid plan 2.2) so the shell and Today share one backend call.
+  assert.match(layout, /getCachedAthenaCapabilities/);
   assert.match(layout, /return \{ enabled: capabilities\.kernelEnabled === true, retryOnClient: false \}/);
   assert.match(layout, /return \{ enabled: false, retryOnClient: true \}/);
   assert.match(layout, /athenaCapability\.retryOnClient \? randomUUID\(\) : null/);

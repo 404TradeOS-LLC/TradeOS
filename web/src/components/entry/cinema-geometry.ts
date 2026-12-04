@@ -28,3 +28,20 @@ export function createLogoParts(
   }
   return parts;
 }
+
+// Exit-beat camera push, as a fraction of the approach distance.
+//
+// The wide-viewport beat pushes the camera 53% closer so the logo fills
+// the frame as the film fades. On narrow viewports the fit is
+// aspect-driven (fit = 4.4 / (tan(18°) × aspect)), so the same push drives
+// the wordmark (~7.2 units wide) past the frame edges: on a 390×844 phone
+// the visible width at full exit would be 3.8 units, the wordmark 189% of
+// the frame — cut off on both sides while the film fades over the sign-in
+// form ("cut off or jumbled", beta Dec 1). Capping the push at 0.08 keeps
+// the visible width at 7.45 units, so the wordmark stays inside the frame
+// while a small push-in remains.
+export function exitPushForAspect(aspect: number): number {
+  // tan(18°): half of the cinema camera's 36° field of view.
+  const aspectDriven = 4.4 / (Math.tan(Math.PI / 10) * aspect) > 9.6;
+  return aspectDriven ? 0.08 : 0.53;
+}

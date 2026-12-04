@@ -304,3 +304,77 @@ test("rejects a saved 2 against a requested 2.00005", () => {
     EstimateApplyVerificationError
   );
 });
+
+test("verifies an accepted scope line saved as a custom line with no target", () => {
+  const scopeBody = JSON.stringify({
+    lineItems: [{
+      draftLineItemId: "scope-item-1",
+      status: "accepted",
+      quantity: 11,
+      description: "cleaning 11 windows",
+      unitOfMeasure: "EA",
+    }],
+  });
+  const verified = verifyEstimateApplyAcknowledgement({
+    applied: [{ draftLineItemId: "scope-item-1", lineItemId: "saved-scope-1", quantity: 11, description: "cleaning 11 windows" }],
+    skipped: [],
+  }, scopeBody, [{
+    id: "saved-scope-1",
+    costItemId: null,
+    assemblyId: null,
+    description: "cleaning 11 windows",
+    quantity: 11,
+    unitOfMeasure: "EA",
+    unitCost: 0,
+    lineCost: 0,
+    sourceKey: "ai-estimator:scope:v1:fingerprint",
+  }]);
+
+  assert.deepEqual(verified, [{
+    draftLineItemId: "scope-item-1",
+    lineItemId: "saved-scope-1",
+    description: "cleaning 11 windows",
+    quantity: 11,
+    unitOfMeasure: "EA",
+    targetKind: null,
+    targetId: null,
+    sourceKey: "ai-estimator:scope:v1:fingerprint",
+  }]);
+});
+
+test("fails closed when a scope line's saved row carries a target or a different unit", () => {
+  const scopeBody = JSON.stringify({
+    lineItems: [{
+      draftLineItemId: "scope-item-4",
+      status: "accepted",
+      quantity: 64,
+      description: "cleaning and painting a small 8x8 patio",
+      unitOfMeasure: "SF",
+    }],
+  });
+  const savedScope = {
+    id: "saved-scope-4",
+    costItemId: null,
+    assemblyId: null,
+    description: "cleaning and painting a small 8x8 patio",
+    quantity: 64,
+    unitOfMeasure: "SF",
+    unitCost: 0,
+    lineCost: 0,
+    sourceKey: "ai-estimator:scope:v1:fingerprint",
+  };
+  assert.throws(
+    () => verifyEstimateApplyAcknowledgement({
+      applied: [{ draftLineItemId: "scope-item-4", lineItemId: "saved-scope-4", quantity: 64, description: "cleaning and painting a small 8x8 patio" }],
+      skipped: [],
+    }, scopeBody, [{ ...savedScope, assemblyId: "assembly-deck" }]),
+    EstimateApplyVerificationError
+  );
+  assert.throws(
+    () => verifyEstimateApplyAcknowledgement({
+      applied: [{ draftLineItemId: "scope-item-4", lineItemId: "saved-scope-4", quantity: 64, description: "cleaning and painting a small 8x8 patio" }],
+      skipped: [],
+    }, scopeBody, [{ ...savedScope, unitOfMeasure: "EA" }]),
+    EstimateApplyVerificationError
+  );
+});

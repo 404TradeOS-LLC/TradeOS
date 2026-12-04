@@ -1,4 +1,4 @@
-import { BrandStudioService } from "../brand-studio/service";
+import { BrandStudioService, isTradeosDefaultUrl } from "../brand-studio/service";
 import { prisma } from "../../db/client";
 import type { DocumentFrameBrand } from "./frame";
 
@@ -15,28 +15,79 @@ const DEFAULT_BRAND = {
 } as const;
 
 /**
- * Resolve document branding from the authenticated organization context.
- * A caller-provided company name is only a fallback when authenticated
- * organization context is absent; it never overrides persisted organization
- * brand data when an orgId is present.
+ * Resolve only the organization company name, with the same precedence
+ * `getDocumentBrand` uses for the PDF header (first non-empty wins):
+ *   1. an explicitly configured Brand Studio display name
+ *      (`BrandProfile.companyDisplayName` — the raw row, not the profile DTO,
+ *      whose display name is backfilled with the organization record name);
+ *   2. a legacy stored organization-settings company name;
+ *   3. a caller-supplied company name — the document's own configured name;
+ *   4. the organization record name;
+ *   5. "Your Company Name".
+ *
+ * The pure row-level form keeps the precedence in exactly one place:
+ * `getDocumentBrand` calls it on the rows it already fetched, and the
+ * proposal form default calls the async form. The two must never drift
+ * apart (beta item #11): the form defaulted to the bare record name
+ * ("404 TradeOS LLC") while the org trades under its configured name.
+ * This resolver deliberately reads only the three name tables — no Brand
+ * Studio profile/preview (logos, colors, typography) — because the
+ * proposal create/preview path needs just the name.
  */
-export async function getDocumentBrand(orgId?: string, fallbackCompanyName = "Your Company Name"): Promise<DocumentFrameBrand> {
+export function resolveCompanyNameFromRows(
+  brandProfile: { companyDisplayName: string | null } | null | undefined,
+  legacySettings: { settingsJson: unknown } | null | undefined,
+  organization: { name: string | null } | null | undefined,
+  fallbackCompanyName?: string,
+): string {
+  const legacy = asStringRecord(legacySettings?.settingsJson);
+  return (
+    firstNonEmpty(brandProfile?.companyDisplayName, legacy.companyName, fallbackCompanyName, organization?.name) ||
+    "Your Company Name"
+  );
+}
+
+export async function resolveOrganizationCompanyName(orgId: string, fallbackCompanyName?: string): Promise<string> {
+  const [brandProfile, legacySettings, organization] = await Promise.all([
+    prisma.brandProfile.findUnique({ where: { organizationId: orgId }, select: { companyDisplayName: true } }),
+    prisma.organizationSettings.findUnique({ where: { orgId }, select: { settingsJson: true } }),
+    prisma.organization.findUnique({ where: { id: orgId }, select: { name: true } }),
+  ]);
+  return resolveCompanyNameFromRows(brandProfile, legacySettings, organization, fallbackCompanyName);
+}
+
+/**
+ * Resolve document branding from the authenticated organization context.
+ *
+ * The company name follows `resolveCompanyNameFromRows` (see above). The
+ * document name outranks the bare organization record name: the record
+ * name is the account name, not the contractor's configured trading name,
+ * and the Brand Studio backfill used to promote it into the display-name
+ * slot, silently discarding the name the user set on the document.
+ * Persisted organization brand data still wins over the document name, so
+ * an org rebrand propagates to older documents whose stored name was only
+ * a form default.
+ */
+export async function getDocumentBrand(orgId?: string, fallbackCompanyName?: string): Promise<DocumentFrameBrand> {
   if (!orgId) return fromFallback(fallbackCompanyName);
 
   const service = new BrandStudioService();
-  const [profile, settings, preview, organization, legacySettings] = await Promise.all([
+  const [profile, settings, preview, organization, legacySettings, brandProfile] = await Promise.all([
     service.getProfile(orgId),
     service.getDocumentSettings(orgId),
     service.getPreview(orgId),
     prisma.organization.findUnique({ where: { id: orgId }, select: { name: true, phone: true, email: true, address: true, logoUrl: true } }),
     prisma.organizationSettings.findUnique({ where: { orgId }, select: { settingsJson: true } }),
+    prisma.brandProfile.findUnique({ where: { organizationId: orgId }, select: { companyDisplayName: true } }),
   ]);
   const legacy = asStringRecord(legacySettings?.settingsJson);
 
   return {
-    companyName: firstNonEmpty(profile.companyDisplayName, legacy.companyName, organization?.name, fallbackCompanyName) || "Your Company Name",
+    companyName: resolveCompanyNameFromRows(brandProfile, legacySettings, organization, fallbackCompanyName),
     tagline: profile.tagline,
-    logoUrl: safeAssetUrl(preview.resolvedLogoUrls.logoUrl || legacy.logoUrl || organization?.logoUrl || null),
+    logoUrl: safeAssetUrl(
+      resolveDocumentLogoUrl(preview.resolvedLogoUrls.logoUrl, legacy.logoUrl, organization?.logoUrl),
+    ),
     colors: {
       primary: safeHex(preview.validatedColors.primary, DEFAULT_BRAND.primary),
       secondary: safeHex(preview.validatedColors.secondary, DEFAULT_BRAND.secondary),
@@ -62,7 +113,7 @@ export async function getDocumentBrand(orgId?: string, fallbackCompanyName = "Yo
   };
 }
 
-function fromFallback(companyName: string): DocumentFrameBrand {
+function fromFallback(companyName?: string): DocumentFrameBrand {
   return {
     companyName: companyName || "Your Company Name",
     tagline: "",
@@ -90,6 +141,23 @@ function fromFallback(companyName: string): DocumentFrameBrand {
 
 function safeHex(value: string, fallback: string): string {
   return /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
+}
+
+/**
+ * A TradeOS package URL is a display fallback, not the organization's own
+ * brand: a legacy stored logo outranks it, exactly as it did before the
+ * master logo package landed (the resolved URL used to be empty for an
+ * unbranded org, so the legacy fallbacks were reached). An explicit or
+ * asset logo — anything that is not a package URL — still wins over legacy,
+ * and an org with no logo anywhere still gets the package lockup.
+ */
+function resolveDocumentLogoUrl(
+  resolved: string | null | undefined,
+  legacySettingsLogo: string | undefined,
+  organizationLogo: string | null | undefined,
+): string | null {
+  if (resolved && !isTradeosDefaultUrl(resolved)) return resolved;
+  return legacySettingsLogo || organizationLogo || resolved || null;
 }
 
 function safeAssetUrl(value: string | null): string | null {

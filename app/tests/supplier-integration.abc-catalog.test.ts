@@ -1,4 +1,5 @@
-import { AbcCatalogClient, isCatalogEnabled } from "../modules/supplier-integration/abcCatalog";
+import { AbcCatalogClient, isCatalogEnabled, type AbcCatalogClientOptions } from "../modules/supplier-integration/abcCatalog";
+import { ABC_CATALOG_IMPORT_CLIENT_OPTIONS } from "../scripts/run-abc-catalog-import";
 
 const config = { clientId: "sandbox-app", clientSecret: "example-secret" };
 
@@ -16,12 +17,13 @@ function page(items: unknown[], pageNumber = 1, totalItems = items.length, total
   };
 }
 
-function clientWith(fetchFn: jest.Mock): AbcCatalogClient {
+function clientWith(fetchFn: jest.Mock, options?: AbcCatalogClientOptions): AbcCatalogClient {
   return new AbcCatalogClient(
     config,
     fetchFn as unknown as typeof fetch,
     () => 1_000_000,
     async () => undefined,
+    options,
   );
 }
 
@@ -86,6 +88,52 @@ describe("ABC Supply provider-backed catalog (#735)", () => {
     expect(result.pagination.totalItems).toBe(30);
   });
 
+  it("listRaw returns the parsed provider page intact for the Phase 0 probe census (#735)", async () => {
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce(json({ access_token: "server-token", expires_in: 1800 }))
+      .mockResolvedValueOnce(json(page([
+        {
+          itemNumber: "RAW-01", status: "Inactive",
+          marketingDescription: "Provider copy",
+          hierarchy: { productGroup: { code: "1", label: "Roofing" } },
+          weights: [{ value: "2", uom: "LB" }],
+          specifications: [{ name: "Future field" }],
+          images: [],
+          branches: [{ number: "579" }],
+          familyItems: [{ itemNumber: "RAW-02" }],
+        },
+        { itemNumber: "RAW-02", status: "Active" },
+      ], 1, 2, 1, 25)));
+    const result = await clientWith(fetchFn).listRaw({ pageNumber: 1, itemsPerPage: 25 });
+    // Inactive rows stay in the raw page (list() filters them); passthrough
+    // fields survive for the census; nothing is persisted or priced.
+    expect(result.items).toHaveLength(2);
+    expect(result.items[0]).toMatchObject({
+      itemNumber: "RAW-01", marketingDescription: "Provider copy",
+      hierarchy: { productGroup: { code: "1", label: "Roofing" } },
+      weights: [{ value: "2", uom: "LB" }],
+    });
+    expect(result).toMatchObject({
+      persisted: false, pricing: "not-requested", environment: "sandbox",
+      pagination: { totalItems: 2 },
+    });
+    expect(JSON.stringify(result)).not.toContain("unitPrice");
+  });
+
+  it("listRaw requests family items only when asked; list() keeps familyItems=false", async () => {
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce(json({ access_token: "server-token", expires_in: 1800 }))
+      .mockResolvedValueOnce(json(page([{ itemNumber: "F-01", familyItems: [{ itemNumber: "F-02" }] }], 1, 1, 1, 25)));
+    await clientWith(fetchFn).listRaw({ pageNumber: 1, itemsPerPage: 25, familyItems: true });
+    expect(String(fetchFn.mock.calls[1][0])).toContain("familyItems=true");
+
+    const plain = jest.fn()
+      .mockResolvedValueOnce(json({ access_token: "server-token", expires_in: 1800 }))
+      .mockResolvedValueOnce(json(page([{ itemNumber: "F-01" }], 1, 1, 1, 25)));
+    await clientWith(plain).list({ pageNumber: 1, itemsPerPage: 25 });
+    expect(String(plain.mock.calls[1][0])).toContain("familyItems=false");
+  });
+
   it("filters inactive provider items and does not invent missing attributes", async () => {
     const fetchFn = jest.fn()
       .mockResolvedValueOnce(json({ access_token: "server-token", expires_in: 1800 }))
@@ -132,10 +180,98 @@ describe("ABC Supply provider-backed catalog (#735)", () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
+  it("refreshes the server token once and retries the page after a mid-run 401", async () => {
+    // Regression for run 46520022960 (2026-11-30): the full import died on
+    // seed page 134/182 with HTTP 401 ~31 min in — the token minted at run
+    // start had expired while slow page fetches were in flight. One refresh
+    // + one page retry must recover, and the retry must carry the fresh token.
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce(json({ access_token: "token-one", expires_in: 1800 }))
+      .mockResolvedValueOnce(json({ message: "unauthorized" }, 401))
+      .mockResolvedValueOnce(json({ access_token: "token-two", expires_in: 1800 }))
+      .mockResolvedValueOnce(json(page([])));
+    const result = await clientWith(fetchFn).list({ pageNumber: 1, itemsPerPage: 25 });
+    expect(result).toMatchObject({ items: [], pricing: "not-requested" });
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+    const firstPage = fetchFn.mock.calls[1][1] as RequestInit;
+    expect((firstPage.headers as Record<string, string>).authorization).toBe("Bearer token-one");
+    const retriedPage = fetchFn.mock.calls[3][1] as RequestInit;
+    expect((retriedPage.headers as Record<string, string>).authorization).toBe("Bearer token-two");
+  });
+
+  it("fails closed when the page still denies after one token refresh", async () => {
+    // Negative control: the refresh is exactly once — a revoked credential
+    // must fail, not spin.
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce(json({ access_token: "token-one", expires_in: 1800 }))
+      .mockResolvedValueOnce(json({ message: "unauthorized" }, 401))
+      .mockResolvedValueOnce(json({ access_token: "token-two", expires_in: 1800 }))
+      .mockResolvedValueOnce(json({ message: "unauthorized" }, 401));
+    await expect(clientWith(fetchFn).list({ pageNumber: 1, itemsPerPage: 25 }))
+      .rejects.toThrow("HTTP 401");
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not refresh the token for other provider denials", async () => {
+    // A 403 (or any other 4xx) is a real denial, not an expired token.
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce(json({ access_token: "token", expires_in: 1800 }))
+      .mockResolvedValueOnce(json({ message: "forbidden" }, 403));
+    await expect(clientWith(fetchFn).list({ pageNumber: 1, itemsPerPage: 25 }))
+      .rejects.toThrow("HTTP 403");
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
   it("rejects out-of-bounds page sizes before making any provider requests", async () => {
     const fetchFn = jest.fn();
     await expect(clientWith(fetchFn).list({ pageNumber: 1, itemsPerPage: 1001 }))
       .rejects.toThrow("Invalid ABC catalog pagination");
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("honors a configured per-request timeout and attempt budget", async () => {
+    const hanging = jest.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    });
+    const client = clientWith(hanging, { requestTimeoutMs: 50, maxAttempts: 2 });
+    await expect(client.list({ pageNumber: 1, itemsPerPage: 25 }))
+      .rejects.toThrow("ABC catalog provider request failed");
+    expect(hanging).toHaveBeenCalledTimes(2);
+  });
+
+  it("recovers from two timed-out attempts within the import's attempt budget", async () => {
+    // Regression for run 46499886501 (2026-11-30): seed page 117/182 died
+    // after both attempts timed out. The import budget carries a third
+    // attempt, so a page that hangs twice and then answers must succeed.
+    // The timeout is shortened for the test; the attempt count comes from
+    // the CLI's budget constant, and the timeout value is pinned by the
+    // CLI test in supplier-integration.abc-catalog-import.test.ts.
+    const hanging = (_url: string, init?: RequestInit) => {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    };
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce(json({ access_token: "token", expires_in: 1800 }))
+      .mockImplementationOnce(hanging)
+      .mockImplementationOnce(hanging)
+      .mockResolvedValueOnce(json(page([])));
+    const client = clientWith(fetchFn, {
+      requestTimeoutMs: 50,
+      maxAttempts: ABC_CATALOG_IMPORT_CLIENT_OPTIONS.maxAttempts,
+    });
+    await expect(client.list({ pageNumber: 1, itemsPerPage: 25 }))
+      .resolves.toMatchObject({ items: [], pricing: "not-requested" });
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+  });
+
+  it("rejects invalid client options before any provider request", () => {
+    const fetchFn = jest.fn();
+    expect(() => clientWith(fetchFn, { requestTimeoutMs: 0 })).toThrow("Invalid ABC catalog client options");
+    expect(() => clientWith(fetchFn, { maxAttempts: 0 })).toThrow("Invalid ABC catalog client options");
+    expect(() => clientWith(fetchFn, { maxAttempts: 6 })).toThrow("Invalid ABC catalog client options");
     expect(fetchFn).not.toHaveBeenCalled();
   });
 });

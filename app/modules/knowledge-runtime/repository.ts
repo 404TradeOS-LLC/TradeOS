@@ -18,6 +18,24 @@ const TRADE_ALIASES: Record<string, string[]> = {
   Siding: ["siding", "soffit", "fascia", "hardie", "smartside"],
 };
 
+// AIE-009: function and question words that never identify a knowledge
+// record. Mirrors the house stopword list in the Athena costbook provider
+// (CATALOG_SEARCH_STOPWORDS in app/modules/athena-context-engine/providers/
+// costbookProvider.ts), extended for contractor scope text — "and" scored
+// 14 points per matched keyword before this list existed. Only words
+// tokenize() can emit (three letters or more) are listed.
+const KNOWLEDGE_SEARCH_STOPWORDS = new Set([
+  "about", "after", "all", "and", "any", "been", "before", "being", "between",
+  "but", "can", "cost", "costing", "costs", "could", "did", "does", "during",
+  "each", "find", "for", "from", "get", "give", "has", "have", "here", "how",
+  "into", "its", "look", "many", "much", "not", "over", "per", "please",
+  "price", "prices", "pricing", "show", "should", "tell", "than", "that",
+  "the", "their", "them", "then", "there", "they", "this", "through",
+  "under", "upon", "was", "were", "what", "whats", "when", "where", "which",
+  "who", "whom", "whose", "why", "will", "with", "within", "without", "would",
+  "you", "your",
+]);
+
 export function getKnowledgeRepositorySnapshot(): KnowledgeRepositorySnapshot {
   return getCachedKnowledgeRepositorySnapshot(() => {
     const source = loadKnowledgeEngineSnapshot();
@@ -103,13 +121,31 @@ export function searchKnowledgeRecords(
   query: string,
   limit: number
 ): KnowledgeSearchResult[] {
-  const normalizedQuery = normalizeText(query);
-  const queryKeywords = tokenize(normalizedQuery);
+  const queryWords = tokenizeToWords(query);
+  if (queryWords.length === 0) return [];
+
+  // AIE-009: function and question words never identify a record — "and"
+  // scored 14 points per matched keyword before this filter, so a scope
+  // full of connectives matched unrelated packages. Filter them from the
+  // keyword set only; queryWords stays whole so a real phrase such as
+  // "kitchen and bath" still earns its name/category phrase bonus below.
+  const queryKeywords = tokenize(query).filter((keyword) => !KNOWLEDGE_SEARCH_STOPWORDS.has(keyword));
 
   return records
     .map((record) => {
-      const matchedKeywords = queryKeywords.filter((keyword) => record.keywords.includes(keyword) || normalizeText(record.description).includes(keyword));
-      const confidence = scoreRecord(record, normalizedQuery, queryKeywords, matchedKeywords);
+      const descriptionWords = new Set(tokenizeToWords(record.description));
+      // AM-003: a keyword match counts only when the record's own NAME or
+      // CATEGORY names it. Assembly keywords also carry every linked
+      // line item's keywords, so a grab-bag "Remodel – Bathroom – 203"
+      // package matched "install, roof, flashing" at 14 points each
+      // through one flashing line item and outranked the package the
+      // scope actually names. The trade signal is not lost: the +10 trade
+      // bonus below still fires on the record's trade keywords.
+      const identityKeywords = new Set([...tokenize(record.name), ...tokenize(record.category)]);
+      const matchedKeywords = queryKeywords.filter((keyword) =>
+        [...identityKeywords].some((identityKeyword) => keywordsMatch(keyword, identityKeyword))
+      );
+      const confidence = scoreRecord(record, queryWords, queryKeywords, matchedKeywords, descriptionWords);
       return {
         id: record.id,
         type: "metadata" in record && "lineItemsCount" in record.metadata ? "assembly" : "costItem",
@@ -459,7 +495,10 @@ function pickDominantCandidateTrade(candidateTrades: string[]): string | null {
   return !second || topCount > second[1] ? topTrade : null;
 }
 
-function containsSubsequence(haystack: string[], needle: string[]): boolean {
+// Exported for matcher.ts (AIE-009): the rerank needs the same token and
+// phrase primitives the repository scores with, so a boost is judged on the
+// same words the search matched on.
+export function containsSubsequence(haystack: string[], needle: string[]): boolean {
   if (needle.length > haystack.length) return false;
   outer: for (let start = 0; start <= haystack.length - needle.length; start += 1) {
     for (let offset = 0; offset < needle.length; offset += 1) {
@@ -470,7 +509,7 @@ function containsSubsequence(haystack: string[], needle: string[]): boolean {
   return false;
 }
 
-function tokenizeToWords(value: string): string[] {
+export function tokenizeToWords(value: string): string[] {
   return normalizeText(value)
     .split(/[^a-z0-9]+/g)
     .filter((token) => token.length > 0);
@@ -494,24 +533,37 @@ function buildTradeKeywords(trade: string, notes?: string) {
 
 function scoreRecord(
   record: KnowledgeAssemblyRecord | KnowledgeCostItemRecord,
-  normalizedQuery: string,
+  queryWords: string[],
   queryKeywords: string[],
-  matchedKeywords: string[]
+  matchedKeywords: string[],
+  descriptionWords: ReadonlySet<string>
 ) {
-  if (!normalizedQuery.trim()) {
-    return 0;
-  }
-
   let score = matchedKeywords.length * 14;
-  if (normalizeText(record.name).includes(normalizedQuery)) score += 30;
-  if (normalizeText(record.category).includes(normalizedQuery)) score += 12;
+  // AIE-009: the phrase bonus needs a content word — a stopword-only query
+  // such as "and" otherwise still scores +30 on any record whose name
+  // contains "and" as a word. "kitchen and bath" keeps its bonus: the
+  // phrase contains content words.
+  const hasContentWord = queryWords.some((word) => !KNOWLEDGE_SEARCH_STOPWORDS.has(word));
+  if (hasContentWord && containsSubsequence(tokenizeToWords(record.name), queryWords)) score += 30;
+  if (hasContentWord && containsSubsequence(tokenizeToWords(record.category), queryWords)) score += 12;
   if (record.trade != null) {
     const trade = record.trade;
-    if (queryKeywords.some((keyword) => buildTradeKeywords(trade).includes(keyword))) score += 10;
+    if (queryKeywords.some((keyword) => buildTradeKeywords(trade).some((tradeKeyword) => keywordsMatch(keyword, tradeKeyword)))) score += 10;
   }
-  if (queryKeywords.some((keyword) => normalizeText(record.description).includes(keyword))) score += 6;
+  if (queryKeywords.some((keyword) => [...descriptionWords].some((word) => keywordsMatch(keyword, word)))) score += 6;
 
   return Math.min(99, score);
+}
+
+// AM-003: plural-insensitive keyword equality — a scope saying "windows"
+// must match a record keyworded "window" (and a description word "window").
+// Exact match first; otherwise a trailing-"s" singular/plural pair. No
+// stemming beyond that: "roofing" still does not match "roof".
+export function keywordsMatch(queryKeyword: string, candidateKeyword: string): boolean {
+  if (queryKeyword === candidateKeyword) return true;
+  if (queryKeyword.endsWith("s") && queryKeyword.slice(0, -1) === candidateKeyword) return true;
+  if (candidateKeyword.endsWith("s") && candidateKeyword.slice(0, -1) === queryKeyword) return true;
+  return false;
 }
 
 function buildSearchRationale(name: string, trade: string | null, matchedKeywords: string[]) {

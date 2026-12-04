@@ -89,6 +89,23 @@ describe("buildAthenaPlan", () => {
     expect(plan.steps[0]).toMatchObject({ input: {} });
   });
 
+  it("throws AthenaPlannerError when the candidate list would exceed the max tool-call steps budget (athena:perf)", () => {
+    const registry = createAthenaToolRegistry();
+    const candidateTools = Array.from({ length: 9 }, (_, i) => {
+      const toolId = `tradeos.athena.fixture.perf-${String(i + 1).padStart(2, "0")}`;
+      registry.register(createEchoFixtureTool({ id: toolId }));
+      return { toolId, toolVersion: "1.0.0", summary: `Perf fixture tool ${i + 1}.`, input: { message: "perf" } };
+    });
+
+    expect(() =>
+      buildAthenaPlan({
+        routerResult: { intent: "dispatch_overview", riskHint: "low" },
+        candidateTools,
+        toolRegistry: registry,
+      })
+    ).toThrow(AthenaPlannerError);
+  });
+
   it("generates a planId when none is supplied", () => {
     const registry = createAthenaToolRegistry();
     const plan = buildAthenaPlan({ routerResult: { intent: "draft_response", riskHint: "low" }, candidateTools: [], toolRegistry: registry });

@@ -10,6 +10,8 @@ export interface EstimateApplyRequestLine {
   description?: string;
   targetId?: string;
   targetKind?: "assembly" | "costItem";
+  // Scope lines (no target) apply as custom lines in this unit.
+  unitOfMeasure?: string;
 }
 
 export interface SavedEstimateLineIdentity {
@@ -30,8 +32,9 @@ export interface VerifiedEstimateApplyLine {
   description: string;
   quantity: number;
   unitOfMeasure: string;
-  targetKind: "assembly" | "costItem";
-  targetId: string;
+  // Null for scope lines, which save as custom lines with no target.
+  targetKind: "assembly" | "costItem" | null;
+  targetId: string | null;
   sourceKey: string | null;
 }
 
@@ -127,7 +130,14 @@ export function verifyEstimateApplyAcknowledgement(
     seenSavedIds.add(lineItemId);
 
     const requested = requestedByDraftId.get(draftLineItemId);
-    if (!requested || requested.status !== "accepted" || !requested.targetId || !requested.targetKind) {
+    if (!requested || requested.status !== "accepted") {
+      throw new EstimateApplyVerificationError(`Apply acknowledgement referenced an unknown accepted review line: ${draftLineItemId}.`);
+    }
+    // A scope line has no target: verify it saved as a custom line (no
+    // assembly or cost item), in the reviewed unit, quantity, and
+    // description. A targeted line must match its reviewed target.
+    const isScopeLine = !requested.targetId && !requested.targetKind;
+    if (!isScopeLine && (!requested.targetId || !requested.targetKind)) {
       throw new EstimateApplyVerificationError(`Apply acknowledgement referenced an unknown accepted review line: ${draftLineItemId}.`);
     }
     const saved = savedById.get(lineItemId);
@@ -135,13 +145,25 @@ export function verifyEstimateApplyAcknowledgement(
       throw new EstimateApplyVerificationError(`Acknowledged line ${lineItemId} was not returned by the authorized Estimate read.`);
     }
 
-    const savedTargetId = requested.targetKind === "assembly" ? saved.assemblyId : saved.costItemId;
-    if (
-      savedTargetId !== requested.targetId ||
-      saved.quantity !== quantity ||
-      normalizeText(saved.description) !== normalizeText(description)
-    ) {
-      throw new EstimateApplyVerificationError(`Acknowledged line ${lineItemId} did not match the reviewed target, quantity, and description.`);
+    if (isScopeLine) {
+      if (
+        saved.assemblyId !== null ||
+        saved.costItemId !== null ||
+        saved.quantity !== quantity ||
+        normalizeText(saved.description) !== normalizeText(description) ||
+        (requested.unitOfMeasure !== undefined && saved.unitOfMeasure !== requested.unitOfMeasure)
+      ) {
+        throw new EstimateApplyVerificationError(`Acknowledged line ${lineItemId} did not match the reviewed scope line, quantity, unit, and description.`);
+      }
+    } else if (requested.targetKind && requested.targetId) {
+      const savedTargetId = requested.targetKind === "assembly" ? saved.assemblyId : saved.costItemId;
+      if (
+        savedTargetId !== requested.targetId ||
+        saved.quantity !== quantity ||
+        normalizeText(saved.description) !== normalizeText(description)
+      ) {
+        throw new EstimateApplyVerificationError(`Acknowledged line ${lineItemId} did not match the reviewed target, quantity, and description.`);
+      }
     }
 
     // An idempotent retry can acknowledge the CURRENT saved row: the
@@ -167,8 +189,8 @@ export function verifyEstimateApplyAcknowledgement(
       description: saved.description,
       quantity: saved.quantity,
       unitOfMeasure: saved.unitOfMeasure,
-      targetKind: requested.targetKind,
-      targetId: requested.targetId,
+      targetKind: requested.targetKind ?? null,
+      targetId: requested.targetId ?? null,
       sourceKey: saved.sourceKey ?? null,
     };
   });

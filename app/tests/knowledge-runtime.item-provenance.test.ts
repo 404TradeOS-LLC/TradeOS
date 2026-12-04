@@ -5,6 +5,23 @@ import {
 } from "../modules/knowledge-runtime/repository";
 import { KnowledgeTrade, RawKnowledgeCostItem } from "../modules/knowledge-runtime/types";
 
+/**
+ * The seven founder-rate punch-list lines (fix-list item 17, Dec 3, 2026)
+ * are the only items in the canonical export that carry item-level
+ * provenance: Billy Showalter stated his own contractor rates, so they are
+ * recorded as "documented" with a named source, source date, retrieval and
+ * review timestamps. Every other item still carries no item-level fields.
+ */
+const FOUNDER_RATE_ITEM_NAMES = new Set([
+  "Bathtub Deep Cleaning",
+  "Flooring Cleanup - Vacuum and Damp-Mop",
+  "Cabinet Painting - One Cabinet, Doors and Exposed Surfaces",
+  "Window Cleaning - Inside and Out, Per Window",
+  "Paint Touch-Up and Caulk - Per Hour (Contractor Rate)",
+  "Final Detail Cleaning - Wipe Down Counters, Fixtures, Trim",
+  "Garage Door Wall Switch Install and Remote Sync",
+]);
+
 function fakeTrade(name: string, provenanceStatus: KnowledgeTrade["provenanceStatus"] = "unverified-legacy"): KnowledgeTrade {
   return {
     id: name.toLowerCase().replace(/\s+/g, "-"),
@@ -103,17 +120,21 @@ describe("item-level provenance against the real Knowledge Engine corpus (backwa
     resetKnowledgeRepositoryCache();
   });
 
-  it("every real cost item's resolved provenanceStatus still matches its trade-level value (no item in the canonical export carries its own field yet)", () => {
+  it("every real cost item's resolved provenanceStatus still matches its trade-level value, except the seven founder-rate lines that carry their own documented field (fix-list item 17, Dec 3, 2026)", () => {
     const snap = getKnowledgeRepositorySnapshot();
     expect(snap.costItems.length).toBeGreaterThan(0);
     for (const item of snap.costItems) {
+      if (FOUNDER_RATE_ITEM_NAMES.has(item.name)) {
+        expect(item.metadata.provenanceStatus).toBe("documented");
+        continue;
+      }
       const trade = snap.trades.find((candidate) => candidate.name === item.trade);
       const expected = trade ? trade.provenanceStatus : "unverified-legacy";
       expect(item.metadata.provenanceStatus).toBe(expected);
     }
   });
 
-  it("no real cost item currently carries item-level source/confidence/review metadata (honest baseline, not fabricated)", () => {
+  it("only the seven founder-rate lines carry item-level source/confidence/review metadata (honest baseline, not fabricated)", () => {
     const snap = getKnowledgeRepositorySnapshot();
     const withSourceMetadata = snap.costItems.filter(
       (item) =>
@@ -123,7 +144,11 @@ describe("item-level provenance against the real Knowledge Engine corpus (backwa
         item.metadata.confidence ||
         item.metadata.retrievedAt
     );
-    expect(withSourceMetadata).toHaveLength(0);
+    expect(withSourceMetadata).toHaveLength(7);
+    for (const item of withSourceMetadata) {
+      expect(FOUNDER_RATE_ITEM_NAMES.has(item.name)).toBe(true);
+      expect(item.metadata.provenanceStatus).toBe("documented");
+    }
   });
 
   it("does not change any cost item's derived pricing (laborCost/materialCost/equipmentCost/totalUnitCost) as a side effect of the added fields", () => {

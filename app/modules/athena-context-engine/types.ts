@@ -1,5 +1,5 @@
 import type { CanonicalRole } from "../../domain";
-import type { AthenaFreshnessEvidence, AthenaInteractionContext, AthenaProviderSection, AthenaSelectedScope, AthenaWarning } from "../athena-kernel/types";
+import type { AthenaContextUsedEntry, AthenaFreshnessEvidence, AthenaInteractionContext, AthenaProviderSection, AthenaSelectedScope, AthenaWarning } from "../athena-kernel/types";
 
 export type { AthenaFreshnessEvidence, AthenaProviderSection, AthenaSelectedScope };
 
@@ -19,6 +19,14 @@ export interface AthenaContextProviderInput {
   interaction?: Omit<AthenaInteractionContext, "voiceConfirmation">;
   deadline: Date;
   cancellationSignal: AbortSignal;
+  /**
+   * The user's message, when the caller has one. Providers that can narrow
+   * their data to the question (knowledge, costbook) use it to return
+   * query-relevant rows instead of an unfiltered first page. AIE-002.
+   * Included in the cache key via scopedInput, so a different question never
+   * reuses another question's rows.
+   */
+  query?: string;
 }
 
 export interface AthenaContextProviderFetchResult<TData> {
@@ -64,12 +72,20 @@ export interface AthenaContextAssemblyRequest {
   requestedIntents: string[];
   explicitSections: AthenaContextSectionName[];
   clientSignal?: AbortSignal;
+  /** The user's message, threaded through to providers that search by query. AIE-002. */
+  query?: string;
 }
 
 export type AthenaContextSectionReasonCode = "activated" | "not_activated" | "denied" | "degraded" | "omitted" | "stopped_by_critical_failure";
 export interface AthenaContextAssemblyAudit { section: AthenaContextSectionName; providerId: string; version: string; reasonCode: AthenaContextSectionReasonCode; }
+export interface AthenaContextProviderSnapshot {
+  section: AthenaProviderSection;
+  itemCount: number;
+}
+
 export interface AthenaContextAssemblyResult {
   sections: Partial<Record<AthenaContextSectionName, AthenaProviderSection>>;
+  contextUsed: AthenaContextUsedEntry[];
   warnings: AthenaWarning[];
   audit: AthenaContextAssemblyAudit[];
   stoppedByCriticalFailure: boolean;

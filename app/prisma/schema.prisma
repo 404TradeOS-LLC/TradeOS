@@ -56,6 +56,7 @@ model Organization {
   punchItems     PunchItem[]
   projectCloseouts ProjectCloseout[]
   warrantyRecords WarrantyRecord[]
+  onboardingState OrganizationOnboardingState?
   feeReviews     CodesFeeReview[]
   estimates      Estimate[]
   serviceAgreements ServiceAgreement[]
@@ -826,9 +827,13 @@ model Assembly {
   // rewritten by an override.
   wasteOverridePct     Decimal? @map("waste_override_pct") @db.Decimal(5, 2)
   productionRateFactor Decimal? @map("production_rate_factor") @db.Decimal(6, 4)
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
+  installedRecipeId      String?   @map("installed_recipe_id")
+  installedRecipeVersion Int?      @map("installed_recipe_version")
+  installedAt            DateTime? @map("installed_at") @db.Timestamptz(6)
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at")
 
+  recipeUpgrades    AssemblyRecipeUpgrade[]
   organization      Organization?      @relation(fields: [orgId], references: [id], onDelete: Cascade)
   items             AssemblyItem[]      @relation("AssemblyToItems")
   usedAsChildIn     AssemblyItem[]      @relation("ChildAssembly")
@@ -847,12 +852,29 @@ model AssemblyItem {
   quantityPerUnit  Decimal @map("quantity_per_unit") @db.Decimal(12, 4)
   sortOrder        Int     @default(0) @map("sort_order")
 
+  recipeComponentKey String? @map("recipe_component_key")
+
   assembly      Assembly  @relation("AssemblyToItems", fields: [assemblyId], references: [id], onDelete: Cascade)
   costItem      CostItem? @relation(fields: [costItemId], references: [id], onDelete: Cascade)
   childAssembly Assembly? @relation("ChildAssembly", fields: [childAssemblyId], references: [id], onDelete: Cascade)
 
   @@index([assemblyId])
   @@map("assembly_items")
+}
+
+model AssemblyRecipeUpgrade {
+  id          String   @id @default(uuid()) @db.Uuid
+  assemblyId  String   @map("assembly_id")
+  recipeId    String   @map("recipe_id")
+  fromVersion Int      @map("from_version")
+  toVersion   Int      @map("to_version")
+  actorId     String   @map("actor_id") @db.Uuid
+  upgradedAt  DateTime @default(now()) @map("upgraded_at") @db.Timestamptz(6)
+
+  assembly Assembly @relation(fields: [assemblyId], references: [id], onDelete: Cascade)
+
+  @@unique([assemblyId, toVersion])
+  @@map("assembly_recipe_upgrades")
 }
 
 // Codes & Permits registry (issue #946 TODO 2; migration
@@ -1094,11 +1116,20 @@ model Estimate {
   taxAmount        Decimal  @default(0) @map("tax_amount") @db.Decimal(14, 2)
   exclusionsReviewedAt   DateTime? @map("exclusions_reviewed_at")
   priceSourcesReviewedAt DateTime? @map("price_sources_reviewed_at")
+  // Stated-total estimate path (fix-list item 17, part 2; design
+  // docs/athena/roadmap/stated-total-estimate-design.md §8): how the
+  // estimate was priced — catalog (default), stated-total, or mixed.
+  // statedTotal is the contractor-stated anchor the §3 variance gate
+  // checks at finalize time; it cannot be re-derived from the lines
+  // (they sum to themselves), so it is stored, not derived.
+  pricingBasis           String   @default("catalog") @map("pricing_basis")
+  statedTotal            Decimal? @map("stated_total") @db.Decimal(14, 2)
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
 
   organization Organization?       @relation(fields: [orgId], references: [id], onDelete: Cascade)
   project      Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  scopeClarifications EstimateScopeClarification[]
   lineItems    EstimateLineItem[]
   codesJobAssessments CodesJobAssessment[]
   changeOrders ChangeOrder[]
@@ -1109,6 +1140,20 @@ model Estimate {
   @@index([projectId])
   @@unique([projectId, version])
   @@map("estimates")
+}
+
+model EstimateScopeClarification {
+  estimateId  String   @map("estimate_id")
+  questionKey String   @map("question_key")
+  question    String
+  revision    Int
+  answerKind  String   @map("answer_kind")
+  detail      String?
+
+  estimate Estimate @relation(fields: [estimateId], references: [id], onDelete: Cascade)
+
+  @@id([estimateId, questionKey])
+  @@map("estimate_scope_clarifications")
 }
 
 model EstimateLineItem {
@@ -1154,9 +1199,33 @@ model ChangeOrder {
   project   Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
   estimate  Estimate?             @relation(fields: [estimateId], references: [id], onDelete: SetNull)
   lineItems ChangeOrderLineItem[]
+  billings  ChangeOrderBilling[]
 
   @@unique([projectId, coNumber])
   @@map("change_orders")
+}
+
+// Option A per-invoice change-order billing ledger (PR #1222, design doc
+// `docs/modules/invoice-change-order-billing-design.md` §3): one row per
+// (invoice, change order) recording how much of the change order that
+// invoice billed. The invoice stays a snapshot; this table is the billing
+// record of truth. Remaining = approved amount − sum over non-voided
+// invoices; void releases by exclusion (rows are kept as history, never
+// deleted). Written atomically with the invoice inside
+// `InvoicesService.create`.
+model ChangeOrderBilling {
+  id            String   @id @default(uuid())
+  invoiceId     String   @map("invoice_id")
+  changeOrderId String   @map("change_order_id")
+  billedAmount  Decimal  @map("billed_amount") @db.Decimal(14, 2)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  invoice     Invoice     @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  changeOrder ChangeOrder @relation(fields: [changeOrderId], references: [id], onDelete: Cascade)
+
+  @@unique([invoiceId, changeOrderId])
+  @@index([changeOrderId])
+  @@map("change_order_billings")
 }
 
 model ChangeOrderLineItem {
@@ -1199,7 +1268,10 @@ model Proposal {
   // DES-10-F7: governed public-portal approval + signature. The portal
   // accept path records the drawn signature + printed name attributed to
   // the token holder's email on file; the portal decline path records an
-  // optional reason. Staff accept()/reject() leave these null.
+  // optional reason. Staff accept() records the same name + drawn
+  // signature (beta item #7) with the linked customer email on file and
+  // no signer IP/user-agent (those would be the staff member's);
+  // reject() and offline acceptance leave these null.
   signerName       String?   @map("signer_name")
   signerEmail      String?   @map("signer_email")
   signatureDataUrl String?   @map("signature_data_url")
@@ -1423,6 +1495,26 @@ model WarrantyRecord {
   @@index([contractId])
   @@index([invoiceId])
   @@map("warranty_records")
+}
+
+model OrganizationOnboardingState {
+  id             String   @id @default(uuid())
+  orgId          String   @unique @map("org_id")
+  status         String   @default("in_progress")
+  currentStep    Int      @default(1) @map("current_step")
+  workTypes      String[] @default([]) @map("work_types")
+  scopeText      String?  @map("scope_text")
+  laborRateCents Int?     @map("labor_rate_cents")
+  region         String?
+  skippedAt      DateTime? @map("skipped_at")
+  completedAt    DateTime? @map("completed_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@map("organization_onboarding_states")
 }
 
 // Codes & Permits execution (issue #946, TODO 5). Companion to the
@@ -1721,6 +1813,7 @@ model Invoice {
   payments  Payment[]
   deliveries InvoiceDelivery[]
   warrantyRecords WarrantyRecord[]
+  changeOrderBillings ChangeOrderBilling[]
 
   @@unique([projectId, invoiceNumber])
   @@unique([projectId, createRequestKey], map: "invoices_project_create_request_key")
@@ -2543,4 +2636,114 @@ model AthenaAuditEvent {
   @@index([orgId, approvalId, createdAt])
   @@index([orgId, actionId, createdAt])
   @@map("athena_audit_events")
+}
+
+// ABC shared catalog (issue #735, Phase 1). Org-less reference data by
+// design: no tenant data, no prices. RLS is defined in migration
+// 20261127010000_add_abc_shared_catalog (global SELECT, ingestion-only
+// writes under the app.abc_catalog_ingestion flag, no DELETE policy).
+model AbcCatalogItem {
+  itemNumber          String   @id @map("item_number")
+  description         String?
+  marketingDescription String? @map("marketing_description")
+  manufacturer        String?
+  familyId            String?  @map("family_id")
+  familyName          String?  @map("family_name")
+  status              String   @default("Active")
+  isDimensional       Boolean  @default(false) @map("is_dimensional")
+  uoms                Json     @default("[]")
+  dimensions          Json?
+  color               Json?
+  finish              Json?
+  weights             Json     @default("[]")
+  variations          Json     @default("[]")
+  prop65Warnings      Json     @default("[]") @map("prop65_warnings")
+  hierarchyPath       Json?    @map("hierarchy_path")
+  contentHash         String   @map("content_hash")
+  firstSeenAt         DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt          DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  lastSyncedAt        DateTime @default(now()) @map("last_synced_at") @db.Timestamptz(6)
+  isDisplayable       Boolean  @default(true) @map("is_displayable")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([hierarchyPath], type: Gin)
+  @@map("abc_catalog_items")
+}
+
+// One row per distinct six-level ABC hierarchy path; path_key is the six
+// level codes joined with '/'. Table, not a view over
+// AbcCatalogItem.hierarchyPath: hierarchy is seeded from its own provider
+// endpoint and needs its own index (see the Phase 1 migration header).
+model AbcCatalogHierarchy {
+  pathKey      String   @id @map("path_key")
+  level1Code   String?  @map("level1_code")
+  level1Label  String?  @map("level1_label")
+  level1Name   String?  @map("level1_name")
+  level2Code   String?  @map("level2_code")
+  level2Label  String?  @map("level2_label")
+  level2Name   String?  @map("level2_name")
+  level3Code   String?  @map("level3_code")
+  level3Label  String?  @map("level3_label")
+  level3Name   String?  @map("level3_name")
+  level4Code   String?  @map("level4_code")
+  level4Label  String?  @map("level4_label")
+  level4Name   String?  @map("level4_name")
+  level5Code   String?  @map("level5_code")
+  level5Label  String?  @map("level5_label")
+  level5Name   String?  @map("level5_name")
+  level6Code   String?  @map("level6_code")
+  level6Label  String?  @map("level6_label")
+  level6Name   String?  @map("level6_name")
+  levels       Json
+  firstSeenAt  DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt   DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([levels], type: Gin)
+  @@map("abc_catalog_hierarchy")
+}
+
+// One row per ABC catalog import/delta run (the audit trail). Never deleted.
+model AbcCatalogSyncRun {
+  id                  String    @id @default(uuid()) @db.Uuid
+  kind                String
+  status              String
+  startedAt           DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt          DateTime? @map("finished_at") @db.Timestamptz(6)
+  providerTotalItems  Int?      @map("provider_total_items")
+  providerTotalPages  Int?      @map("provider_total_pages")
+  pagesProcessed      Int       @default(0) @map("pages_processed")
+  itemsSeen           Int       @default(0) @map("items_seen")
+  itemsAdded          Int       @default(0) @map("items_added")
+  itemsUpdated        Int       @default(0) @map("items_updated")
+  itemsDeactivated    Int       @default(0) @map("items_deactivated")
+  itemsFailed         Int       @default(0) @map("items_failed")
+  checkpointPage      Int?      @map("checkpoint_page")
+  correlationId       String?   @map("correlation_id")
+  error               String?
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  successfulStates AbcCatalogSyncState[] @relation("AbcCatalogSyncStateLastSuccessfulRun")
+
+  @@index([startedAt])
+  @@map("abc_catalog_sync_runs")
+}
+
+// Single-row ABC catalog sync checkpoint (id is always 'abc-catalog').
+// Written only by the importer; read by the scheduler.
+model AbcCatalogSyncState {
+  id                 String   @id @default("abc-catalog")
+  lastFullSyncAt     DateTime? @map("last_full_sync_at") @db.Timestamptz(6)
+  lastDeltaAt        DateTime? @map("last_delta_at") @db.Timestamptz(6)
+  lastSeenTotalItems Int?      @map("last_seen_total_items")
+  lastSeenTotalPages Int?      @map("last_seen_total_pages")
+  lastSuccessfulRunId String?  @map("last_successful_run_id") @db.Uuid
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  lastSuccessfulRun AbcCatalogSyncRun? @relation("AbcCatalogSyncStateLastSuccessfulRun", fields: [lastSuccessfulRunId], references: [id], onDelete: SetNull)
+
+  @@map("abc_catalog_sync_state")
 }

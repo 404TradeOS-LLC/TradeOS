@@ -44,6 +44,8 @@ function makeEstimate(overrides: Partial<EstimateDTO> = {}, lineItems: EstimateL
     preTaxTotalPrice: 100,
     exclusionsReviewedAt: null,
     priceSourcesReviewedAt: null,
+    pricingBasis: "catalog",
+    statedTotal: null,
     lineItems,
     ...overrides,
   };

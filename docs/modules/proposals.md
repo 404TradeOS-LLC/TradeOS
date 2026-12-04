@@ -18,6 +18,8 @@ Customer and Project cards in both Proposal PDF renderers measure wrapped field 
 
 ## Contractor-brand proposal PDF header — merged PR #868
 
+Both estimate-backed and project-backed PDFs measure the organization name before placing the proposal title. The header grows for wrapped branding, and the contact rail always starts at the left document margin. The visual layout is exercised with a valid PNG and with the fallback tagline.
+
 Proposed PDF fix removes the unconditional `TRADEOS` header label from both estimate-backed and project proposal PDFs. Brand Studio organization name/colors and the controlled `showPoweredByTradeOS` footer remain authoritative. Regression tests inspect PDF output with the setting disabled and enabled. The PDFKit renderer supports trusted image bytes and PR #873 implements private Storage retrieval. Live uploaded-logo rendering remains pending staged acceptance.
 
 # Proposals
@@ -64,9 +66,10 @@ Own proposal drafting, sending, viewing, acceptance or decline handling, PDF gen
 - Repeating the key with the same request returns the original proposal with `200` and `Idempotency-Replayed: true`; no second proposal or project status write is made.
 - Reusing a key with different request details returns `409`. The client must inspect the Project's Proposals tab before starting a new draft.
 - The request fingerprint is SHA-256 over canonicalized request JSON; organization context is derived from authentication and is not part of the client fingerprint. The lookup remains scoped through the parent Project and does not relax RLS or permissions.
-- Current first-party Proposal Review forms seed the key per draft and preserve it in the returned React action state, including the ambiguous API-error recovery state. Callers that omit the key receive legacy non-idempotent creation; callers that provide an invalid key receive validation error.
+- Current first-party Proposal Review forms seed the key per (project, estimate) attempt and persist it in `sessionStorage`, so a retry — including after a full page reload — reuses the original key and replays the same attempt instead of creating a duplicate draft. Callers that omit the key receive legacy non-idempotent creation; callers that provide an invalid key receive validation error.
+- The create body accepts an optional `confirmedNoMatch: true`, set only when the contractor explicitly confirmed on the Status Check screen that no proposal for this project and estimate was present in the loaded list, then created again. On a fresh create the service records a `proposal.status_check_confirmed` activity event on the project; a replay records nothing. The flag is excluded from the request fingerprint, so a retry with or without it still replays the same draft.
 
-The key applies to draft creation only; it does not send a proposal or change pricing/lifecycle semantics. Uniqueness is retained for the lifetime of the proposal (there is no TTL cleanup). A full page reload seeds a new key, so the existing recovery instruction to inspect the Project proposal list remains the safe path after leaving the form.
+The key applies to draft creation only; it does not send a proposal or change pricing/lifecycle semantics. Uniqueness is retained for the lifetime of the proposal (there is no TTL cleanup). The Status Check screen (`/projects/{id}?tab=proposals&statusCheck=1`) is the recovery surface when a create outcome cannot be confirmed: a 409 key reuse means the key was already used with different details — inspect the Project proposals list and open the matching draft from the list if one is present (the replay notice is reserved for a successful 200 replay landing, never a 409); a 5xx or transport failure routes to the Status Check screen with a same-key retry; and a known 4xx rejection keeps the inline error with no check. Ask Athena is a follow-up, not part of this build.
 
 ## Proposal selections and allowances (DES-10-F8)
 
@@ -105,6 +108,8 @@ See [RBAC_MATRIX.md](../RBAC_MATRIX.md).
 ## Lifecycle and statuses
 
 See [WORKFLOW_LIFECYCLES.md](../WORKFLOW_LIFECYCLES.md). Proposal actions update the related Project with canonical project lifecycle values: draft creation/duplication/decline, send, and resend use `estimating`; acceptance uses `awarded`. Historical project values such as `proposal_draft`, `proposal_sent`, and `accepted` remain readable through project compatibility normalization but are no longer written by this service.
+
+Send gate for stated-total estimates (fix-list item 17, part 2; design §5): `ProposalsService.send()` runs the owner-stated Truth Protocol gate before any mutation, only for `pricingBasis: "stated-total"` estimates. The gate rebuilds the owner-stated claims from the estimate record, renders the draft as the customer would see it, and verifies it against the `customer-estimate` destination; it refuses (409) unless the DES-10-F2 review checklist is complete AND the stated-total variance is $0. A refusal sends nothing. Catalog proposals skip the gate. Regression coverage: `app/tests/proposals.service.test.ts` ("owner-stated send gate").
 
 Viewed, accepted, and declined transitions use organization-scoped conditional
 writes within the existing request-scoped transaction. If a competing request
@@ -154,6 +159,28 @@ document before answering. Selection and allowance create/update/delete
 each advance the parent proposal's `updatedAt` in the same transaction as
 the child write, so a staff change to either list after the page rendered
 invalidates the reviewed revision the same way a direct proposal edit does.
+
+Staff acceptance of a sent/viewed proposal (`POST
+/api/v1/proposals/:id/accept`, `ProposalsService.accept`,
+`documents.manage`) requires the same signer record since beta fix-list
+item #7 (first slice): `{ signerName, signatureDataUrl }` — the printed
+name (1–200 chars) plus a drawn signature image under the same
+magic-bytes rule and 2,000,000-char cap as the portal path, enforced at
+the HTTP boundary, in the service, and by the migration trigger. A
+request without them fails with `400` before any status check, so the
+one-click "Mark accepted" no longer exists on either staff surface (the
+proposal detail workflow panel and the staff portal preview). The signer
+email is the linked customer record's email on file (null when no
+customer is linked), never a request value, and no signer IP/user-agent
+is recorded — those would be the staff member's, not the signer's. The
+proposal stores `signerName`/`signerEmail`/`signatureDataUrl`/`signedAt`,
+the delivery event carries `signerName` with `source:
+"staff_recorded"`, and the project moves to `awarded`. The staff
+proposal page shows the record in the Acceptance card and the portal
+post-acceptance view shows the same record. Status rules (sent/viewed
+only), the conditional-update concurrency guard, and the permission
+boundary are unchanged. This is bounded in-app acceptance evidence
+(ADR-007), not a legal e-signature claim.
 
 Governance is three layers: the portal service asserts the proposal belongs
 to the session's customer (404 first); the conditional update requires
@@ -235,6 +262,7 @@ for the protected apply dependency, evidence capture and ordered rollout.
 - proposal send, view, accept, decline, and resend actions write delivery history and activity-oriented metadata
 - the compatibility route remains `/reject`, but new proposal declines persist canonical `declined` and emit `proposal.declined`; historical `rejected` rows remain readable and normalize to `declined`
 - `ProposalsService.send()` additionally publishes a canonical Athena `ProposalSent` event (C008, Project Athena A8 — see [athena/10-events/README.md](../athena/10-events/README.md)) after the status mutation commits, via `app/modules/athena-events`. Dark infrastructure: publish failures are caught and logged, never block or roll back the send, and no subscriber consumes the event in this milestone. No other proposal transition publishes an event yet.
+- `ProposalsService.send()` and `resend()` require a linked customer with an email address on the project (beta fix-list item #6): with no customer linked, or a customer with a blank email, both fail with 409 before any status flip, delivery event, Athena event, or project update, so a send is never issued to nobody. The guard applies when Send or Resend is requested — a customer unlinked after sending leaves the already-Sent proposal without a linked customer. The guard runs after the draft's own validation (payment-schedule total) and reads the already-loaded `project.customer` relation — no schema or permission change. The staff proposal page enforces the same rule in the UI: Send is disabled with a "Link a customer first" message and an Edit-project link when there is no recipient, and otherwise shows the recipient and asks for confirmation before submitting; Resend is disabled the same way when there is no recipient.
 
 ## Frontend surfaces
 
@@ -242,6 +270,10 @@ for the protected apply dependency, evidence capture and ordered rollout.
 - `/projects/[id]/proposals/[proposalId]`
 - `/projects/[id]/proposals/[proposalId]/preview`
 - `/portal/proposals/[proposalId]`
+
+### New-proposal form defaults (beta fix-list item #11)
+
+`/projects/[id]/proposals/new` preselects the latest ready estimate version (highest version with status `ready`) when the URL names no estimate, instead of opening on "Use project intake only"; an explicit `?estimateId=` still wins, and with no ready estimate the form keeps its intake default. The company field defaults to the org's configured company — the same name the PDFs print (`resolveOrganizationCompanyName`, sharing the `getDocumentBrand` precedence: Brand Studio display name, legacy organization-settings company name, organization record name) — and both estimate-backed and project-first creates store that default when no company name is supplied, so the stored name agrees with the PDF. An explicitly entered company name still wins everywhere.
 
 ## Branded document generation
 
@@ -256,6 +288,7 @@ absent.
 ## Tests
 
 - `app/tests/proposals.service.test.ts`
+- `web/src/lib/proposal-form-defaults.test.ts` — beta item #11: latest-ready estimate preselection (highest ready version, URL estimate wins, intake fallback) and form wiring
 - `app/tests/proposals.selections-allowances.test.ts` — DES-10-F8: selection/allowance create/update/delete, org scoping, accepted-proposal immutability, display-only allowances total, duplication carry-over, parent row lock inside one transaction per child mutation
 - `app/tests/proposal-selections-allowances.migration.test.ts` — DES-10-F8: both tables, forced RLS, org-scoped policies, portal customer scope through the owning proposal, status/amount checks, cascade
 - `app/tests/rls.integration.ts` ("proposal selections and allowances RLS") — DES-10-F8: live tenant isolation, portal customer isolation within one org, viewer/portal write denial at the database boundary
@@ -319,7 +352,7 @@ This is presentation of the existing `createFromEstimate`/`createFromProject` ru
 
 `tests/playwright/proposal-failure-retention.spec.ts` is an opt-in non-production matrix using `TRADEOS_PROPOSAL_RETENTION_PATH` and optional `TRADEOS_PROPOSAL_RETENTION_STATE` with existing safe target guards. An incomplete payment row deliberately reaches the real server action's validation before its backend create call; two failures at each of four widths preserve edits and focus. Local props are explicitly synthetic. Successful creation, database persistence and authenticated negative permission evidence remain separate.
 
-## Staff-recorded offline proposal acceptance (feature branch; not yet released)
+## Staff-recorded offline proposal acceptance
 
 For an approved written quote accepted face-to-face, by telephone, or by an
 externally signed copy, staff can record the approval without simulating a

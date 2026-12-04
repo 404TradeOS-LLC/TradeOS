@@ -68,7 +68,7 @@ export function FieldJobActions({ job }: { job: FieldJobDetail }) {
       ) : null}
 
       {primaryTransition ? (
-        <div className="fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] z-30 mx-auto max-w-4xl rounded-2xl border border-border/70 bg-card/95 p-2 shadow-(--elev-2) backdrop-blur-xl 2xl:static 2xl:mx-0 2xl:max-w-none 2xl:border-0 2xl:bg-transparent 2xl:p-0 2xl:shadow-none 2xl:backdrop-blur-none">
+        <div className="fixed inset-x-4 bottom-[var(--control-dock-clearance)] z-30 mx-auto max-w-4xl rounded-2xl border border-border/70 bg-card/95 p-2 shadow-(--elev-2) backdrop-blur-xl 2xl:static 2xl:mx-0 2xl:max-w-none 2xl:border-0 2xl:bg-transparent 2xl:p-0 2xl:shadow-none 2xl:backdrop-blur-none">
           <form action={action} className="grid gap-1.5">
             <input type="hidden" name="jobId" value={job.id} />
           <input type="hidden" name="expectedUpdatedAt" value={job.updatedAt ?? ""} />

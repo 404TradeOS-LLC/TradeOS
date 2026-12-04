@@ -46,6 +46,8 @@ import ts from "typescript";
 import { hasPermission, isSupportedRole, normalizeRole } from "../../../app/domain/contracts.ts";
 import * as attentionModel from "../components/dashboard/needs-attention-model.ts";
 import * as todayModel from "./today-model.ts";
+import * as todayMap from "./today-map.ts";
+import * as dashboardWeather from "./dashboard-weather.ts";
 import type { TodayData } from "./today-model.ts";
 
 const FIXTURE_NOW = "2026-10-26T12:00:00.000Z";
@@ -78,10 +80,27 @@ function createLoader(role = "owner", overrides: Record<string, (...args: unknow
         case "react": return { cache: (fn: unknown) => fn };
         case "../../../app/domain/contracts": return { hasPermission, isSupportedRole, normalizeRole };
         case "@/lib/api": return { ...api, toInclusiveEndBoundary: (value: string) => new Date(Date.parse(value) - 1).toISOString() };
+        // The cached getters are request-scoped React cache() wrappers
+        // around the same three api reads (Fluid plan 2.2): in the VM
+        // there is no request store, so the stub passes straight through
+        // to the recording api fns, which keeps the call assertions
+        // (method names, token args) identical to the pre-cache loader.
+        case "@/lib/cached-org-reads": return {
+          getCachedOrganizationSettings: (...args: unknown[]) => (api as Record<string, (...a: unknown[]) => Promise<unknown>>).getOrganizationSettings(...args),
+          getCachedDispatchSummary: (...args: unknown[]) => (api as Record<string, (...a: unknown[]) => Promise<unknown>>).getDispatchSummary(...args),
+          getCachedAthenaCapabilities: (...args: unknown[]) => (api as Record<string, (...a: unknown[]) => Promise<unknown>>).getAthenaCapabilities(...args),
+        };
         case "@/lib/athena-estimate-handoff": return { buildAthenaEstimateIdentity };
         case "@/lib/session": return { getSessionToken: async () => authenticated ? "private-test-token" : null, getSession: async () => authenticated ? { sub: "user-a", email: "billy@example.test" } : null };
         case "@/components/dashboard/needs-attention-model": return attentionModel;
         case "./today-model": return todayModel;
+        // The day-map geocode is stubbed to fail-soft null: the loader
+        // fixture carries no site addresses, and the loader must stay
+        // deterministic and offline. The pin cap comes from the real
+        // module so the constant cannot drift from the stub.
+        case "./geocode": return { geocodeAddress: async () => null };
+        case "./today-map": return todayMap;
+        case "./dashboard-weather": return dashboardWeather;
         default: throw new Error(`Unstubbed dependency ${specifier}`);
       }
     },
@@ -274,7 +293,7 @@ test("task mutation targets come from the source record and completed refreshes 
   const task = { id: "task-saved", projectId: "project-a", projectName: "Kitchen", title: "Inspect flashing", status: "blocked", priority: "high", assignedTo: "Office", dueDate: "2026-10-26T00:00:00.000Z", updatedAt: FIXTURE_NOW };
   const { run } = createLoader("dispatcher", { listOrganizationProjectTasks: async () => [task] });
   const before = (await run())!;
-  assert.deepEqual(JSON.parse(JSON.stringify(before.attention[0].task)), { taskId: task.id, projectId: task.projectId, status: "blocked", updatedAt: FIXTURE_NOW });
+  assert.deepEqual(JSON.parse(JSON.stringify(before.attention[0].task)), { taskId: task.id, projectId: task.projectId, projectName: task.projectName, status: "blocked", updatedAt: FIXTURE_NOW });
   assert.equal(before.attention[0].status, "blocked");
   assert.equal(before.work.find(item => item.id === `task-${task.id}`)?.task?.taskId, task.id);
   task.status = "completed";

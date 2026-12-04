@@ -33,6 +33,17 @@ The tenant boundary for all application data.
 - owns memberships, cost-book records, customers, projects, jobs, activity, document history, settings, branding, and synchronized subscription billing state
 - Settings Console brand asset storage location (bucket/path/content type/size, not the bytes themselves) is tracked per organization in `SettingsAssetUpload`, one row per `(orgId, assetKey)` for the four brand asset fields (`logoUrl`/`darkLogoUrl`/`iconUrl`/`watermarkUrl`); see [modules/settings-and-operations.md](modules/settings-and-operations.md)
 
+## Organization onboarding state
+
+One row per organization tracking first-estimate onboarding progress (DES-3 slice 2).
+
+- persistent model: `OrganizationOnboardingState` (table `organization_onboarding_states`, migration `20261125120000_add_organization_onboarding_state`)
+- `orgId` is unique; `status` is `in_progress` | `skipped` | `completed`; `currentStep` is 1 or 2
+- wizard answers persisted per org: `workTypes` (text array), `scopeText`, `laborRateCents` ($1–$500/hr, default 4800 = $48/hr), `region`
+- `skippedAt` / `completedAt` record the lifecycle transitions; a skipped row reopens on a later progress save, a completed row keeps `completed` on later saves (defaults may still update)
+- forced row-level security is enabled; explicit per-role policies (owner/admin/estimator/dispatcher may write, viewer/technician denied) — no `current_app_can_write()` fallback
+- labor/region live ONLY on this record: they are not copied to `organizations.default_labor_rate` / `region_code` — those are owner-managed settings values the estimate engine does not read today; wiring the engine to the persisted baseline is a follow-up
+
 ## User
 
 An authenticated identity stored in `AppUser`.
@@ -158,6 +169,11 @@ A priced commercial draft stored in `Estimate`.
 - lifecycle values are `draft`, `ready`, `sent`, `viewed`, `approved`, `declined`, `expired`, and `superseded`; historical `rejected` normalizes to `declined`, while canonical `sent` remains distinct from `ready`
 - Estimate Engine currently enforces draft-only mutations and `draft -> ready` finalization; customer-facing later transitions are separate workflow scope
 - carries two nullable Review readiness attestations, `exclusionsReviewedAt` and `priceSourcesReviewedAt` (DES-10-F2): timestamps recording when the estimator confirmed the exclusions and the line price sources were reviewed. Both must be set before `draft -> ready` is allowed; there is no line-count gate — decision 22-B (Billy's word 2026-11-23) allows finalizing a $0 estimate. A duplicated draft starts with null attestations and must be re-reviewed
+- carries `pricingBasis` (`catalog` default | `stated-total` | `mixed`) and nullable `statedTotal` (stated-total path, fix-list item 17 part 2): how the estimate was priced and the contractor-stated total anchor. A stated-total estimate's lines are owner-stated labor lines with null catalog refs and `sourceKey` `athena:stated-total:v1:<estimateId>:<clauseIndex>`; `finalize` refuses when the lines no longer sum to the stored stated total
+
+## EstimateScopeClarification
+
+The internal field note or explicit site-check assumption belongs to one Estimate and one stable question key. The row stores the question as asked, the current answer, and a positive revision. Forced RLS follows the parent Estimate's organization, and writes require the existing billing-write roles and a draft parent. A new estimate version starts without an inherited answer. Saving the row leaves the parent estimate and its line items untouched.
 
 ## Proposal
 
@@ -168,7 +184,7 @@ A customer-facing commercial document stored in `Proposal`.
 - owns proposal delivery history
 - owns proposal selections (`ProposalSelection`, DES-10-F8): one row per customer decision — `label`, nullable `detail` (chosen option), `status` (`action_required` | `confirmed`), nullable `dueDate`
 - owns proposal allowances (`ProposalAllowance`, DES-10-F8): one row per allowance line — `description` and `amount` (>= 0); the allowances total is the sum of the rows, computed at read time, and is display-only — it is never added to `finalPrice`
-- records the governed public-portal response (DES-10-F7): `signerName`, `signerEmail`, `signatureDataUrl` (drawn image — the decoded payload must start with the magic bytes of the declared type, PNG/JPEG/GIF/WebP; migration `20261124185609_add_signature_image_magic_bytes` carries the same check into the trigger), reported IP/user agent, `signedAt` on portal accept; `declinedReason` (≤ 500 chars) on portal decline; staff accept/reject leave these null
+- records the governed public-portal response (DES-10-F7): `signerName`, `signerEmail`, `signatureDataUrl` (drawn image — the decoded payload must start with the magic bytes of the declared type, PNG/JPEG/GIF/WebP; migration `20261124185609_add_signature_image_magic_bytes` carries the same check into the trigger), reported IP/user agent, `signedAt` on portal accept; `declinedReason` (≤ 500 chars) on portal decline. Staff acceptance of a sent/viewed proposal records the same name + drawn signature + `signedAt` (beta item #7), with `signerEmail` from the linked customer record on file and no signer IP/user-agent; staff reject and offline acceptance leave these null
 - selections and allowances are org-scoped through their own `orgId` (forced RLS, mirroring `ProposalDelivery`), cascade on proposal delete, and are immutable once the proposal is accepted or has a contract
 - stores an optional create-attempt idempotency key and request fingerprint; the pair is unique per Project, with null values reserved for historical or non-keyed rows
 - can produce contracts and support invoices
@@ -230,6 +246,28 @@ A scoped commercial amendment stored in `ChangeOrder`.
 - belongs to one project
 - may reference one estimate
 - owns change-order line items
+
+## Change Order Billing
+
+The per-invoice billing record for an approved change order, stored in
+`ChangeOrderBilling` (migration `20261203050354_add_change_order_billings`,
+PR #1222 Option A). One row per (invoice, change order) records how much of
+the change order that invoice billed; the invoice itself stays a snapshot
+and this table is the billing record of truth.
+
+- belongs to one invoice and one change order (unique per pair)
+- `remaining = approved amount − SUM(billed_amount)` over rows joined to
+  non-voided invoices; the next invoice's charge is capped at the remaining
+  amount, so a change order is billed once in full or once through capped
+  progress shares
+- void releases by exclusion (rows are kept as history, never deleted); void
+  is blocked while the invoice has recorded payments, because void reverses
+  no payment
+- written atomically with the invoice inside the create transaction; the
+  change-order rows are locked (`SELECT … FOR UPDATE`) before the remaining
+  amount is computed, so concurrent creates cannot bill the same remainder
+- forced row-level security with the same project-joined policies as
+  `invoice_line_items`
 
 ## Closeout and warranty workspace (S069)
 
@@ -520,6 +558,21 @@ Cost Item and Assembly lookup semantics remain unchanged: both services support 
 
 `Assembly` carries two nullable install-override columns (migration `20261123050000_add_assembly_install_overrides`, DEV-17 S10, issue #518): `waste_override_pct` (absolute waste percentage, 0–100) and `production_rate_factor` (dimensionless multiplier, greater than 0 and at most 10), each guarded by a database CHECK matching the API validation. NULL on either column means "recipe defaults". The columns ride the existing tenant-scoped assembly row — no RLS change, no new role — and they store assumptions only, never prices: the waste override replaces each mapped Material's own `wasteFactorPct` on material legs and the production factor multiplies each mapped CostItem's `productionRate` on labor/equipment legs, applied at pricing time through the existing unit-cost resolver. Stored `AssemblyItem` quantities are never rewritten by an override.
 
+Catalog installs record `installed_recipe_id`, `installed_recipe_version`,
+and `installed_at` on the tenant's Assembly. A catalog-derived AssemblyItem
+also records its stable `recipe_component_key`. Standalone assemblies and
+custom components have null recipe fields. The migration identifies legacy
+installs by the known recipe code and installer description marker, uses the
+assembly creation time as the install time, and assigns slot keys only to
+complete layouts matching the original install positions and quantities.
+
+`AssemblyRecipeUpgrade` is an append-only history of confirmed upgrades. It
+records the parent assembly, recipe ID, from/to versions, authenticated actor
+ID, and timestamp. Forced RLS scopes reads through the tenant's parent Assembly.
+Inserts require a Costbook writer and matching session actor and installed
+recipe version. Tenant roles have no audit update or delete policy.
+
+
 ## Codes & Permits registry (issue #946 TODO 2, draft)
 
 The #945 Codes & Permits advisory pilot's in-code source index moves into four global reference tables (migration `20261109220000_add_codes_authority_jurisdiction_source`). These tables are **not** tenant-scoped: they carry no `org_id`, no pricing, no CostItem, no estimate, no customer and no payment data.
@@ -531,6 +584,18 @@ The #945 Codes & Permits advisory pilot's in-code source index moves into four g
 - all four tables use forced RLS with a single `SELECT` policy each, readable by any authenticated session (`current_app_org_id() IS NOT NULL`); there is no `INSERT`/`UPDATE`/`DELETE` policy for tenant roles — writes go only through the governed ingestion path (TODO 3). `costbook.read` is enforced at the API layer (`GET /api/v1/costbook/codes`, which serves only `reviewed` rows)
 - the six #945 pilot references are seeded as `reviewed` rows; `source_hash` is NULL until the first governed fetch and no effective date is guessed. Full model-code text is never stored: citation + URL + hash + metadata only
 - this registry does not duplicate Costbook evidence: `provenance.ts` is a trust-state vocabulary for cost data, supplier prices and assemblies store pricing/groupings, and none of them stores authority/jurisdiction/versioned-source records
+
+## ABC shared catalog (issue #735, Phase 1)
+
+The ABC shared catalog is one shared, org-less reference copy of ABC Supply product data (migration `20261127010000_add_abc_shared_catalog`). The four tables carry no `org_id`, no tenant data, and **no prices** — prices stay live via the authorized pricing lane (`pricing.read`) and are never stored here; a catalog row containing a price is a defect. Permission record: Penny Simpson (ABC Supply), 2026-11-25, Gmail `1a21437ff648b076` — storing one shared reference copy is allowed when it serves mutual ABC customers doing business with ABC Supply.
+
+- `abc_catalog_items` stores one row per ABC item number (the provider identity, verbatim, case and leading zeroes preserved): `description`, `marketing_description`, `manufacturer`, `family_id`/`family_name`, `status` (`Active`/`Inactive` as returned; only `Active` is displayed), `is_dimensional`, `uoms`/`dimensions`/`color`/`finish`/`weights`/`variations`/`prop65_warnings` as `jsonb`, `hierarchy_path` (six nested levels), sha256 `content_hash` (the Phase 2 delta detector), `first_seen_at`/`last_seen_at`/`last_synced_at`, and `is_displayable` (false for `Inactive` items and anything withheld by the importer). Trigram GIN index over `description` + `manufacturer` + `family_name` for Costbook search; GIN index on `hierarchy_path` for hierarchy browse.
+- `abc_catalog_hierarchy` is a **table**, not a view over `abc_catalog_items.hierarchy_path`: hierarchy is seeded from its own provider endpoint (`GET /api/product/v1/hierarchy` — 9,059 paths per Phase 0), so a view would miss paths with no imported item yet and could carry no index. One row per distinct six-level path, keyed by `path_key` (six level codes joined with `/`; a missing/empty code collapses to `''` — Phase 0 found 8 empty nodes per level in the sample), with per-level code/label/name columns plus the full level objects in `levels` (`jsonb`, GIN-indexed).
+- `abc_catalog_sync_runs` is the audit trail for import/delta runs: `kind` (`full`/`delta`), `status` (`running`/`succeeded`/`failed`/`partial`), provider totals, reconciliation counts, `checkpoint_page` (the resume point), `correlation_id`, sanitized `error`. Never deleted.
+- `abc_catalog_sync_state` is the single-row checkpoint (`id` always `'abc-catalog'`, enforced by CHECK): `last_full_sync_at`, `last_delta_at`, `last_seen_total_items`/`last_seen_total_pages`, `last_successful_run_id`. Read by the scheduler; written only by the importer.
+- all four tables use forced RLS with a global `SELECT` policy for any authenticated session (`current_app_org_id() IS NOT NULL`) plus a flag-scoped SELECT for the ingestion transaction; writes are ingestion-only (INSERT/UPDATE only under the transaction-local `app.abc_catalog_ingestion` flag, set solely by the Phase 2 importer inside its own transaction — the `app.codes_ingestion` pattern). No DELETE policy on any catalog table: rows are soft-deactivated (`is_displayable = false`), never hard-deleted. Live RLS coverage in `app/tests/rls.integration.ts` proves any org can read, no org can write, and the background session can write under the flag; a migration-shape test (`app/tests/abcCatalog.migration.test.ts`) guards the SQL text.
+- the global ABC Supply `Supplier` row is migration-seeded (fixed id `73500001-0000-4000-8000-000000000001`, `org_id` NULL, `apiIntegrationKey` `ABC_SUPPLY`, idempotent `ON CONFLICT`), not hand-made: the migration-seeded equivalent of extending `npm run db:import-suppliers`, which only creates per-org rows. A partial unique index guarantees at most one global row per integration key, and `suppliers_global_select_policy` makes org-less rows readable by any authenticated session (the existing org-scoped SELECT would hide them); the existing write policy still requires an org match, so no tenant session can write the global row. The per-org ABC rows and `ABC_SUPPLY_SANDBOX_SUPPLIER_ID` in the pricing lane are untouched until Phase 5 adoption switches to the global row.
+- Phase 2 importer (`app/modules/supplier-integration/abcCatalogImport.ts`, CLI `app/scripts/run-abc-catalog-import.ts`): pages the sandbox catalog at 1000/page via `AbcCatalogClient.listRaw`, upserts by `item_number` on the SHA-256 content hash (a second identical run is 0 adds / 0 updates), checkpoints after every committed page (`checkpoint_page` in `abc_catalog_sync_runs`; resume from `checkpoint_page + 1`, one sync at a time, ownership serialized with a transaction-scoped advisory lock), seeds `abc_catalog_hierarchy` from the hierarchy endpoint plus item payloads (empty level nodes preserved), fails closed on an empty first page, aborts as `partial` on provider-total drift or a truncated page, and captures per-item failures without aborting the sync (counted in the run report; failing item numbers live in the run row's `error` field, never in the stdout report). A checkpoint-0 resume revalidates page 1 instead of restoring the failed attempt's totals. A pre-flight headroom gate requires `capacity − used ≥ ~2 GB` with capacity from `ABC_CATALOG_DB_CAPACITY_BYTES` (Supabase dashboard figure); without it the import fails closed. Dry-run mode counts only and writes nothing, including no run row; a bounded dry run ends `partial`, not `succeeded`. The manual workflow (`.github/workflows/abc-sandbox-catalog-import.yml`, main-only, `abc-sandbox` environment, exact confirmation `IMPORT_ABC_SANDBOX_CATALOG`) imports into a disposable Postgres in the runner: no single GitHub environment holds both the ABC credentials and a staging database URL, so a staging-DB run is blocked on the owner placing one half with the other (runbook `docs/operations/ABC_SUPPLY_CATALOG_IMPORT.md`).
 
 ## Costbook research candidates (Stage 6 ingestion)
 
@@ -624,6 +689,16 @@ S025 introduces tenant-owned `AthenaGenerationRun` metadata and append-only
 actor, execution correlation, model usage, status, and retention expiry; they
 do not persist raw prompts, model output, tool arguments, or tool results by
 default. Business mutations remain owned by existing review-first services.
+
+The daily Gemini spend cap reads the ledger through
+`public.athena_org_daily_spend_usd(p_org_id, p_day_start, p_day_end)`
+(migration `20261127050000_add_athena_org_daily_spend`), a read-only STABLE
+SECURITY DEFINER function — not a new entity. The generation-runs SELECT
+policy is actor-scoped, so a plain read would give non-admin actors separate
+budgets; the function sums the whole org (`succeeded` plus `failed` rows with
+non-null `estimatedUsd`) from the caller's session org and raises 42501 unless
+the requested org equals the session org. It reveals only the org's aggregate
+spend, never per-actor rows, and changes no entity, relationship, or policy.
 
 
 ## S028 estimate deliverability

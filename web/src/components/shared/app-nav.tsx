@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -112,7 +113,11 @@ const DOCK_LEFT_LINKS: NavLink[] = [
   { href: "/dispatch", label: "Dispatch", shortLabel: "Dispatch", icon: CalendarDays },
 ];
 const DOCK_RIGHT_LINK: NavLink = { href: "/projects", label: "Work", shortLabel: "Work", icon: BriefcaseBusiness };
-const ATHENA_CAPABILITY_RETRY_TIMEOUT_MS = 1500;
+// One bounded client retry for a transient capability failure. 5000ms,
+// matching the layout's advisory budgets: the 1500ms retry aborted on
+// the same slow production API that aborted the server lookup
+// (2026-11-25), so the retry never got its chance to recover Athena.
+const ATHENA_CAPABILITY_RETRY_TIMEOUT_MS = 5000;
 
 function isActive(pathname: string, href: string) {
   return href === "/dashboard" ? pathname === href : pathname.startsWith(href);
@@ -205,7 +210,25 @@ export function AppNav({
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [clientDispatchAttentionCount, setClientDispatchAttentionCount] = useState<number | null>(null);
+  // The dispatch-attention badge refreshes from the dispatch summary
+  // (Fluid plan 2.3): a cached query with the plan's 30 s staleTime
+  // instead of an uncached mount fetch with cache: "no-store" — the old
+  // fetch bypassed the proxy's browser cache too. AppNav sits OUTSIDE the
+  // tenant provider (above the workspace-keyed boundary), so its QueryClient
+  // is the root one that survives workspace switches: the key MUST carry
+  // the orgId (unlike the tenant-provider keys, which are safe org-less
+  // only because that client is discarded on switch). The badge is
+  // advisory — the Dispatch page remains the source of truth — so a failed
+  // refresh keeps the server-rendered count.
+  const dispatchSummaryQuery = useQuery({
+    queryKey: ["dispatch-summary-attention", currentOrgId ?? "unknown"],
+    queryFn: () => clientFetch<{ needsAttention?: unknown }>("/jobs/dispatch-summary"),
+    staleTime: 30_000,
+  });
+  const clientDispatchAttentionCount =
+    typeof dispatchSummaryQuery.data?.needsAttention === "number"
+      ? Math.max(dispatchSummaryQuery.data.needsAttention, 0)
+      : null;
   const [clientAthenaCapability, setClientAthenaCapability] = useState<{ key: string; enabled: boolean } | null>(null);
   const createButtonRef = useRef<HTMLButtonElement>(null);
   const dockMoreButtonRef = useRef<HTMLButtonElement>(null);
@@ -259,27 +282,6 @@ export function AppNav({
   }, [athenaCapabilityRetryKey]);
 
   useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
-    void clientFetch<{ needsAttention?: unknown }>("/api/v1/jobs/dispatch-summary", {
-      signal: controller.signal,
-      cache: "no-store",
-    })
-      .then((summary) => {
-        if (!cancelled && typeof summary.needsAttention === "number") {
-          setClientDispatchAttentionCount(Math.max(summary.needsAttention, 0));
-        }
-      })
-      .catch(() => {
-        // The badge is advisory; the Dispatch page remains the source of truth.
-      });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, []);
-
-  useEffect(() => {
     const closeSheetOnHistoryNavigation = () => {
       setMobileOpen(false);
       setCreateOpen(false);
@@ -295,7 +297,7 @@ export function AppNav({
         <div className="flex min-h-16 items-center justify-between gap-3 py-3">
           <div className="flex min-w-0 items-center gap-3">
             <Link href="/dashboard" className="flex min-w-0 items-center gap-3 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#202225] p-2 shadow-(--elev-1)">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#222426] p-2 shadow-(--elev-1)">
                 <MetalLogo variant="mark" className="size-full" />
               </span>
               <div className="min-w-0">

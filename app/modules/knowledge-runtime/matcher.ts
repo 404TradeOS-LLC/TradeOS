@@ -1,5 +1,5 @@
 import { buildProjectIntake } from "../project-intake/service";
-import { getKnowledgeRepositorySnapshot, searchKnowledgeRecords } from "./repository";
+import { containsSubsequence, getKnowledgeRepositorySnapshot, searchKnowledgeRecords, tokenizeToWords } from "./repository";
 import { DeterministicMatchInput, ScopeMatchResult } from "./types";
 import { findNumberUnitMatches, QuantityUnitAlternative } from "../shared/quantityText";
 
@@ -205,23 +205,34 @@ function hasAccessCue(scopeText: string) {
   return /\b(access|staging|protection|interior|exterior|gate|driveway|traffic|occupied)\b/i.test(scopeText);
 }
 
-function rerankByTradeAndScope(
+// Exported for unit tests: the rerank is a pure function of its inputs.
+// AIE-009: boosts are whole-word / whole-phrase only. The previous version
+// compared raw substrings, so "street" earned the "tree" boost, "overhaul"
+// earned the "haul" boost, and a "Decking" category earned the "Deck"
+// trade boost — a partial word could outrank the record the scope names.
+export function rerankByTradeAndScope(
   results: ScopeMatchResult["matchedAssemblies"] | ScopeMatchResult["matchedCostItems"],
   detectedTrade: string | null,
   scopeText: string,
   limit: number
 ) {
-  const normalizedScope = scopeText.toLowerCase();
+  const scopeTokens = new Set(tokenizeToWords(scopeText));
 
   return [...results]
     .map((result) => {
+      const nameTokens = new Set(tokenizeToWords(result.name));
       let score = result.confidence;
       if (detectedTrade && result.trade === detectedTrade) score += 30;
-      if (detectedTrade && result.category.toLowerCase().includes(detectedTrade.toLowerCase())) score += 12;
-      if (normalizedScope.includes("driveway") && result.name.toLowerCase().includes("driveway")) score += 18;
-      if (normalizedScope.includes("tree") && result.name.toLowerCase().includes("tree")) score += 18;
-      if (normalizedScope.includes("stump") && result.name.toLowerCase().includes("stump")) score += 12;
-      if (normalizedScope.includes("haul") && (result.name.toLowerCase().includes("haul") || result.name.toLowerCase().includes("disposal"))) score += 10;
+      if (
+        detectedTrade &&
+        containsSubsequence(tokenizeToWords(result.category), tokenizeToWords(detectedTrade))
+      ) {
+        score += 12;
+      }
+      if (scopeTokens.has("driveway") && nameTokens.has("driveway")) score += 18;
+      if (scopeTokens.has("tree") && nameTokens.has("tree")) score += 18;
+      if (scopeTokens.has("stump") && nameTokens.has("stump")) score += 12;
+      if (scopeTokens.has("haul") && (nameTokens.has("haul") || nameTokens.has("disposal"))) score += 10;
       return { result, score };
     })
     .sort((a, b) => b.score - a.score || a.result.name.localeCompare(b.result.name))

@@ -59,6 +59,91 @@ that Athena is enabled in production.
 - `workspace`, `dashboard`, `weather`, `calendar`, `inventory`, and
   `notifications` remain contract-recognized future sections.
 
+## Context used in chat responses
+
+The assembler records an attribution entry only when it admits a provider
+section with data and a positive provider-reported `itemCount` into the
+request context. Cache hits use the original item count and pass through the
+same inclusion budget. Empty, denied, failed, skipped, and omitted sections
+produce no entries. The kernel exposes this metadata as `contextUsed` on
+generated drafts and successful tool responses. The count describes items in
+the assembled context supplied to the tool or draft adapter.
+
+Since AIE-002 (2026-12-01) the Gemini adapter renders the admitted sections
+into the model input after the minimal scope block. `contextUsed` is
+assembly-level attribution: it lists the sections admitted into the assembled
+context, not a guarantee of what the model received. A section can still be
+withheld by the renderer's provider aggregate budget, in which case the
+prompt notes the withheld section(s) but `contextUsed` is not reconciled
+with what was actually sent. Rendering is allowlist-based (only
+human-meaningful fields; record ids, organization/user ids, permission
+names, and request ids never render) and fail-closed on tenant: the assembler
+stamps every section with the requesting `orgId`, and the adapter renders
+only sections whose stamp equals that organization — a foreign-tenant or
+unstamped section renders nothing. Sections render whole or are skipped
+under the provider aggregate budget, never truncated mid-section.
+
+Since AIE-003 Slice 1 (2026-12-02) the kernel also attaches a `claims` set
+to the kernel result alongside `contextUsed`. Unlike `contextUsed`, which is
+assembly-level attribution, claims are built from the budget-admitted set
+only — the kernel applies the renderer's budget decision once, before claim
+construction (`selectBudgetAdmittedSections`), so a section withheld by the
+renderer budget contributes zero claims. The Costbook provider retains the
+reference rows dropped by the #1236 name-dedup as read-only
+`competingEvidence` on the section (never rendered); a competing row can
+establish a `conflicting` claim for the same material but never authorizes a
+model assertion on its own. Since Slice 2 (2026-12-02) the renderer tags
+each rendered priced row that has a claim with its claim's state (`formatClaimTag` in
+`claims.ts`: `[claim: verified]`, or `[claim: <state> — <one-phrase
+reason>]`), from the same budget-admitted claim set the kernel built — a
+section withheld by the renderer budget yields no claims and no tags.
+Knowledge Engine reference rows now render their reference unit cost with
+the tag, and the system prompt carries one additive sentence telling the
+model to repeat a number only as shown with its tag and never upgrade an
+`unverified` or `stale` claim. Since Slice 3 (2026-12-02, Truth Protocol
+gates) a draft is verified before it returns, for the supported assertion forms only (amounts; measurements only when measurement claims are admitted; statuses from the closed lifecycle vocabulary only when status claims are admitted): invented or `conflicting`
+values refuse it, `unverified` / `stale` values asserted as certain
+downgrade it with the qualifier appended, and the verdict + per-claim
+ledger land on the generation record (see the design doc §5). Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims yet (the AIE-006 reviewed registry is the first source). Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape. Since Slice 4 (AIE-005, 2026-12-02) each `contextUsed` entry carries the claims built from its section (`claims: { claimId, state }[]`, attached by the kernel after `buildClaims`; provider-section counts stay, and a section that yielded no claims omits the field), and the gate fails closed on source coverage: an asserted value whose matched claim carries zero evidence sources re-derives as `unknown` and the draft is refused. The D1/D2 decisions the tags depend on
+were made by the founder 2026-12-02: 90 days for supplier-influenced
+materials, 12 months for labor rates, a dated claim with no `asOfDate`
+caps at `unverified`; `unverified` claims are shown labelled "unverified
+— reference data, confirm before quoting".
+
+Since the stated-total path (fix-list item 17, part 2, 2026-12-04) the
+Truth Protocol also admits a third user-supplied fact kind, `amount`
+(beside `measurement` and `date`), with a new evidence kind
+`owner-stated`: a contractor-stated total and its per-line amounts are
+admitted as `unverified` claims labelled "Contractor-stated — confirm
+before quoting", never as verified prices. `buildOwnerStatedFacts`
+(`claims.ts`) builds one claim per line amount plus one for the stated
+total, bound to their clauses (`estimate:<id>:clause-<n>`), with the
+statement date as `asOfDate`; D1 staleness applies (12 months, labor).
+In contractor chat an asserted owner-stated amount downgrades the draft
+with the qualifier; at the `customer-estimate` destination it refuses
+the draft unless the owner-stated gate holds — DES-10-F2 review
+checklist complete AND stated-total variance $0 — in which case the
+draft passes with a `truth_protocol_owner_stated_label` warning. The
+gate is enforced at the real draft boundary, proposal send
+(`ProposalsService.send()` → `assertOwnerStatedSendGate`); a stated
+total is also extractable from chat ("Total labor: $700" /
+"Contractor total: $700" / "Total: $700", never a bare `$700`) as an
+`owner-stated` fact. The extractor pattern is `STATED_TOTAL_PATTERN`
+in `claims.ts`.
+
+The kernel threads the user's message through as the assembly query
+(`AthenaContextAssemblyRequest.query`, included in the provider cache key so
+one question never reuses another question's rows). The knowledge provider
+adds query-matched reference results (`searchCostItems`/`searchAssemblies`)
+on top of its stats/trades summary; the costbook provider extracts catalog
+search terms from the question and searches the org catalog by name/SKU
+(`listMaterialsPage`) instead of returning the first five materials. The router classifier emits the intents that activate those
+providers: knowledge questions request `knowledge_lookup` + `costbook_lookup`,
+estimate questions request `estimate_review` + `costbook_lookup` (plus
+`memory_preferences` when the question also asks about preferences), memory
+questions request `memory_preferences` — checked after the mutation match so
+"approve this estimate" stays a mutation.
+
 ## Context Minimization
 
 The Context Engine defaults to least context. It should pass references,
@@ -109,7 +194,11 @@ metadata only; no organization or user ids, no permission list, no
 request/telemetry ids — and truncates that block to
 `ATHENA_CONTEXT_BUDGET.maxEstimatedTokens` (32,768, at ~4 chars per token). If
 truncation would remove a scope id, the call fails closed instead of answering
-with silently narrowed context.
+with silently narrowed context. These budgets are gate-enforced by
+`npm run athena:perf` (Volume 12, "Performance budgets — athena:perf"),
+which measures the real assembler against the provider aggregate budget
+(98,304 bytes / 24,576 estimated tokens / 4 providers) and fails closed
+when a budget is exceeded.
 
 ## Provider Contract
 
@@ -161,13 +250,22 @@ communications.
 - Non-critical provider failure produces warnings and follow-ups.
 - Permission-denied providers disclose only that access is unavailable.
 - Timeout uses fallback cache only when freshness policy allows it.
+- A provider or request timeout is terminal, not retryable (Fluid PR-3):
+  the kernel marks `athena_provider_timeout` / `athena_deadline_exceeded`
+  `retryable: false` and the web client offers no "Retry safely" on a 504,
+  so a timed-out draft never re-runs context assembly via an invited retry.
+  Context assembly itself is unchanged and read-only; the request deadline
+  (`ATHENA_REQUEST_DEADLINE_MS`, default 15,000 ms) still bounds context
+  gathering plus the provider wait, and the provider fetch is additionally
+  capped at the provider deadline (`ATHENA_PROVIDER_DEADLINE_MS`, default
+  8,000 ms) so a hung socket cannot outlive the race.
 - Provider errors are logged with correlation IDs and redacted inputs.
 - Provider failures never cause Athena to fabricate facts or silently widen
   scope to find substitute data.
 
 ## A12.1 transaction-boundary note
 
-A12.1 does not widen or alter context acquisition. The transactional wrappers for the six required canonical business events reuse the same server-derived actor, organization, permissions, and selected resource scope already established before tool/service execution; the Context Engine neither starts those business transactions nor treats event persistence as authorization evidence.
+A12.1 does not widen or alter context acquisition. The transactional wrappers for the six required canonical business events reuse the same server-derived actor, organization, permissions, and selected resource scope already established before tool/service execution; the Context Engine neither starts those business transactions nor treats event persistence as authorization evidence. Fluid PR-4 likewise does not widen context acquisition: on the chat route, context assembly runs inside its own short RLS session opened from the controller's validated actor, so context providers still read only the actor's org-scoped rows under forced RLS; the Context Engine neither starts that session nor treats it as authorization evidence. Fluid PR-5 does not change what context assembly reads or returns — the context telemetry span it emits is now buffered with the kernel's other spans and flushed once in a batch after the response is determined, with the same sanitization; a process crash before the flush loses the span, not the context decision.
 
 ## Approval expiry read boundary
 
@@ -193,6 +291,18 @@ separate application-service seam. Context assembly remains read-only and does
 not persist raw prompts, model output, tool arguments, or tool results; review
 provenance cannot authorize a business write outside the existing application
 services.
+
+The generation-run ledger is also the daily Gemini spend-cap ledger:
+`app/modules/athena-kernel/spendCap.ts` sums `AthenaGenerationRun` rows with
+status `succeeded` or `failed` (failed rows only when they carry a non-null
+`estimatedUsd` — a safety-blocked response still consumed input tokens) for
+the current UTC day, per organization, and the kernel pauses real drafts at
+`ATHENA_DAILY_SPEND_CAP_USD` (default $1.00). The sum is read through the
+`public.athena_org_daily_spend_usd` SECURITY DEFINER function, not a plain
+query, because the generation-runs SELECT policy is actor-scoped: a plain
+read would give non-admin actors a per-actor budget instead of the org-wide
+one. Context assembly itself is unchanged and read-only; the cap is
+a kernel-side budget guard on the provider call, not a context change.
 
 ## S028 boundary
 
@@ -235,6 +345,24 @@ change does not turn an approval state into success or resubmit restricted
 actions. Action-engine dispatch is required for receipt guarantees; calling
 the service or tool handler directly does not provide deduplication.
 
+## Draft-refusal routing (2026-11-25)
+
+The `dispatch_overview` intent now also matches the read-only phrases "my
+schedule" and "active jobs", so questions like "What's on my schedule
+today?" and "How many active jobs do I have today?" activate the dispatch
+provider (and the intent-matched dispatch tools) instead of being
+misclassified as mutations. No provider changed: the dispatch provider
+still returns the same actor-scoped job list, still omits customer contact
+details, and still degrades rather than failing the request when the
+provider itself fails.
+
 ## Code and permits research tool boundary (draft 2026-11-08)
 
 No new contextual provider or automatic jurisdiction resolution was introduced. A registered read-only Costbook tool can return curated official Code & Permits references for an explicitly supplied state/county and topic. Athena receives source citations and warnings rather than a verified permit, zoning district, structural design, code edition or inspection approval. Do not infer jurisdiction from untrusted message text as an authoritative parcel match. This is a draft feature requiring hosted contract and authenticated acceptance evidence.
+
+## Reviewed code reference evidence
+
+Code-reference lookup uses the jurisdiction explicitly written in the request.
+It does not infer jurisdiction from project or mobile context. Citations come
+from the governed Costbook tool result and therefore do not appear as
+`contextUsed` provider entries.

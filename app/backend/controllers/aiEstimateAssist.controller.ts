@@ -7,7 +7,29 @@ import { requireAuthContext, requireOrgId, requirePermissions, requireRoles } fr
 const service = new AIEstimateAssistService();
 const structuredEstimator = new StructuredAIEstimatorService();
 
+const saveClarificationSchema = z.object({
+  questionKey: z.string().min(1).max(100),
+  expectedRevision: z.number().int().min(0).max(2_147_483_646),
+  answer: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("details"), detail: z.string().trim().min(1).max(1000) }).strict(),
+    z.object({ kind: z.literal("site_check_assumption") }).strict(),
+  ]),
+}).strict();
+
 export const aiEstimateAssistController = {
+  async getScopeClarification(req: Request, res: Response) {
+    requirePermissions(req, ["billing.read"]);
+    const estimateId = z.guid().parse(req.params.id);
+    res.json({ clarification: await service.getScopeClarification(estimateId, requireOrgId(req)) });
+  },
+
+  async saveScopeClarification(req: Request, res: Response) {
+    requirePermissions(req, ["billing.write"]);
+    const body = saveClarificationSchema.parse(req.body);
+    const estimateId = z.guid().parse(req.params.id);
+    res.json({ clarification: await service.saveScopeClarification({ ...body, estimateId, orgId: requireOrgId(req) }) });
+  },
+
   async generate(req: Request, res: Response) {
     requirePermissions(req, ["crm.read"]);
     const schema = z.object({
@@ -29,13 +51,19 @@ export const aiEstimateAssistController = {
       suggestions: z.array(
         z.object({
           id: z.string().min(1),
-          kind: z.enum(["assembly", "costItem"]),
+          kind: z.enum(["assembly", "costItem", "scope"]),
           title: z.string().min(1),
           quantity: z.coerce.number().positive(),
           status: z.enum(["pending", "accepted", "rejected"]),
           description: z.string().optional(),
           targetId: z.guid().optional(),
           targetKind: z.enum(["assembly", "costItem"]).optional(),
+          // "scope-parse" marks an accepted scope line (no target): it
+          // applies as a $0 custom line instead of being skipped.
+          source: z.enum(["knowledge-runtime", "scope-parse"]).optional(),
+          // Unit for an accepted scope line; defaults to EA in the
+          // service. Ignored for targeted lines.
+          unit: z.string().trim().min(1).max(40).optional(),
         })
       ),
     });
@@ -48,6 +76,17 @@ export const aiEstimateAssistController = {
         suggestions: body.suggestions,
       })
     );
+  },
+
+  async getScopeInterpretation(req: Request, res: Response) {
+    requirePermissions(req, ["billing.read"]);
+    const estimateId = z.guid().parse(req.params.id);
+    res.json({
+      interpretation: await structuredEstimator.getSavedScopeInterpretation({
+        estimateId,
+        orgId: requireOrgId(req),
+      }),
+    });
   },
 
   async draftStructuredEstimate(req: Request, res: Response) {
@@ -84,6 +123,9 @@ export const aiEstimateAssistController = {
           targetKind: z.enum(["assembly", "costItem"]).optional(),
           description: z.string().trim().max(500).optional(),
           quantity: z.coerce.number().finite().positive().max(1_000_000),
+          // Scope lines (no target) apply as custom lines in this unit;
+          // ignored for targeted lines, whose unit comes from the target.
+          unitOfMeasure: z.enum(["EA", "SF", "LF", "CY", "SQ", "HR", "JOB"]).optional(),
         }).strict()
       ).max(50),
     }).strict();

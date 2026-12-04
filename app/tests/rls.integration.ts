@@ -26,6 +26,7 @@ import {
 } from "../modules/supplier-integration/abcOAuth";
 import { AssembliesDatabaseService } from "../modules/assemblies-database/service";
 import { ProposalsService } from "../modules/proposals/service";
+import { AIEstimateAssistService } from "../modules/ai-estimate-assist/service";
 import { EstimateEngineService } from "../modules/estimate-engine/service";
 import { InvoicesService } from "../modules/invoices/service";
 import { CrmService } from "../modules/crm/service";
@@ -56,6 +57,11 @@ const adminMembership = "10000000-0000-0000-0000-000000000031";
 const viewerMembership = "10000000-0000-0000-0000-000000000032";
 const technicianMembership = "10000000-0000-0000-0000-000000000034";
 const otherMembership = "20000000-0000-0000-0000-000000000041";
+
+// Beta item #7: staff acceptance requires a signer name plus a drawn
+// signature — the same minimal real PNG the portal acceptance tests use
+// (8 PNG magic bytes, passes the shared signature validation rule).
+const staffAcceptInput = { signerName: "Jamie Carter", signatureDataUrl: "data:image/png;base64,iVBORw0KGgo=" };
 const estimatorMembership = "10000000-0000-0000-0000-000000000033";
 const disabledMembership = "10000000-0000-0000-0000-000000000035";
 const divisionA = "10000000-0000-0000-0000-000000000051";
@@ -98,6 +104,12 @@ const featureFlagA = "10000000-0000-0000-0000-000000000108";
 const serviceAgreementA = "10000000-0000-0000-0000-000000000109";
 const invoiceForPaymentA = "10000000-0000-0000-0000-000000000110";
 const paymentA = "10000000-0000-0000-0000-000000000111";
+// Option A ledger (PR #1222): one row per (invoice, change order).
+const changeOrderBillingA = "10000000-0000-0000-0000-000000000140";
+const changeOrderBillingB = "20000000-0000-0000-0000-000000000140";
+const changeOrderA = "10000000-0000-0000-0000-000000000141";
+const changeOrderB = "20000000-0000-0000-0000-000000000141";
+const invoiceForPaymentB = "20000000-0000-0000-0000-000000000142";
 const jobA = "10000000-0000-0000-0000-000000000112";
 const jobB = "20000000-0000-0000-0000-000000000113";
 const technicianAssignmentA = "10000000-0000-0000-0000-000000000114";
@@ -590,6 +602,34 @@ describe("live organization row-level security", () => {
         method: "card",
         status: "recorded",
       },
+    });
+    // Option A ledger rows (PR #1222): invoice #99 on projectA billed $65
+    // of its approved change order; the foreign row on projectB is the
+    // cross-org boundary probe.
+    await adminClient.changeOrder.createMany({
+      data: [
+        { id: changeOrderA, projectId: projectA, coNumber: 1, description: "Ledger CO A", status: "approved", amount: 65 },
+        { id: changeOrderB, projectId: projectB, coNumber: 1, description: "Ledger CO B", status: "approved", amount: 999 },
+      ],
+    });
+    await adminClient.invoice.create({
+      data: {
+        id: invoiceForPaymentB,
+        projectId: projectB,
+        // 992: projectB invoice numbers 1 and 991 are used by the work-queue
+        // tests below; the (project_id, invoice_number) unique key would
+        // collide with either.
+        invoiceNumber: 992,
+        type: "full",
+        status: "sent",
+        amount: 999,
+      },
+    });
+    await adminClient.changeOrderBilling.createMany({
+      data: [
+        { id: changeOrderBillingA, invoiceId: invoiceForPaymentA, changeOrderId: changeOrderA, billedAmount: 65 },
+        { id: changeOrderBillingB, invoiceId: invoiceForPaymentB, changeOrderId: changeOrderB, billedAmount: 999 },
+      ],
     });
     await adminClient.athenaGenerationRun.createMany({
       data: [
@@ -1892,6 +1932,122 @@ describe("live organization row-level security", () => {
     ).rejects.toThrow();
   });
 
+  it("keeps the change-order billing ledger tenant-isolated at the database boundary", async () => {
+    // Option A ledger (PR #1222): the remaining computation reads ledger
+    // rows through the request-scoped RLS session, so a foreign org's rows
+    // must be invisible here — otherwise a cross-org billing would silently
+    // shrink another tenant's remaining amounts.
+    const visibleLedger = await inSession(adminUser, orgA, "admin", async () =>
+      currentTransaction().changeOrderBilling.findUnique({ where: { id: changeOrderBillingA } })
+    );
+    expect(visibleLedger?.changeOrderId).toBe(changeOrderA);
+    expect(Number(visibleLedger?.billedAmount)).toBe(65);
+
+    const hiddenLedger = await inSession(otherUser, orgB, "owner", async () =>
+      currentTransaction().changeOrderBilling.findUnique({ where: { id: changeOrderBillingA } })
+    );
+    expect(hiddenLedger).toBeNull();
+
+    const visibleForeignLedger = await inSession(otherUser, orgB, "owner", async () =>
+      currentTransaction().changeOrderBilling.findUnique({ where: { id: changeOrderBillingB } })
+    );
+    expect(visibleForeignLedger?.changeOrderId).toBe(changeOrderB);
+
+    // A cross-org write is denied by the write policy: org A's session
+    // cannot record billing against org B's invoice/change order (the
+    // policy's EXISTS subquery reads invoices through their own RLS, so
+    // the foreign invoice is invisible to this session).
+    await expect(
+      inSession(adminUser, orgA, "admin", async () =>
+        currentTransaction().changeOrderBilling.create({
+          data: {
+            id: "10000000-0000-0000-0000-000000000143",
+            invoiceId: invoiceForPaymentB,
+            changeOrderId: changeOrderB,
+            billedAmount: 10,
+          },
+        })
+      )
+    ).rejects.toThrow();
+
+    // Same-project validation: an own-org invoice paired with a foreign-org
+    // change order is denied even for an admin. The foreign key alone does
+    // not check this (PostgreSQL FK checks bypass RLS), so without the
+    // policy's same-project clause this insert would succeed.
+    await expect(
+      inSession(adminUser, orgA, "admin", async () =>
+        currentTransaction().changeOrderBilling.create({
+          data: {
+            id: "10000000-0000-0000-0000-000000000147",
+            invoiceId: invoiceForPaymentA,
+            changeOrderId: changeOrderB,
+            billedAmount: 10,
+          },
+        })
+      )
+    ).rejects.toThrow(/row-level security/i);
+
+    // A viewer (no billing.write) cannot write even a same-org row.
+    // The seeded (invoiceForPaymentA, changeOrderA) pair already exists, so
+    // a viewer write against it would fail on the unique key, not RLS, and
+    // this probe would pass without proving isolation. Use a valid, unused
+    // same-project pair instead: a second approved change order on projectA
+    // (created via the admin client, so the fixture never depends on the
+    // policy under test). Note (invoiceForPaymentA, changeOrderB) is NOT
+    // such a pair — changeOrderB is on projectB, so the same-project clause
+    // rejects it even for an admin (see the case above).
+    const probeChangeOrderA2 = "10000000-0000-0000-0000-000000000145";
+    const probeLedgerRow = "10000000-0000-0000-0000-000000000146";
+    try {
+      await adminClient.changeOrder.create({
+        data: {
+          id: probeChangeOrderA2,
+          projectId: projectA,
+          coNumber: 2,
+          description: "Ledger CO A2",
+          status: "approved",
+          amount: 10,
+        },
+      });
+      // An admin can insert the unused pair — proves the pair is valid
+      // under the policy before the viewer probe runs.
+      const inserted = await inSession(adminUser, orgA, "admin", async () =>
+        currentTransaction().changeOrderBilling.create({
+          data: {
+            id: probeLedgerRow,
+            invoiceId: invoiceForPaymentA,
+            changeOrderId: probeChangeOrderA2,
+            billedAmount: 10,
+          },
+        })
+      );
+      expect(inserted.changeOrderId).toBe(probeChangeOrderA2);
+      // Remove it again so the pair is unused for the viewer probe: any
+      // rejection below can then only come from RLS.
+      await inSession(adminUser, orgA, "admin", async () =>
+        currentTransaction().changeOrderBilling.delete({ where: { id: probeLedgerRow } })
+      );
+      // RLS-specific assertion (repo precedent:
+      // costbook-codes-registry.rls.integration.ts): a unique-key failure
+      // would read "Unique constraint failed", never "row-level security".
+      await expect(
+        inSession(viewerUser, orgA, "viewer", async () =>
+          currentTransaction().changeOrderBilling.create({
+            data: {
+              id: "10000000-0000-0000-0000-000000000144",
+              invoiceId: invoiceForPaymentA,
+              changeOrderId: probeChangeOrderA2,
+              billedAmount: 10,
+            },
+          })
+        )
+      ).rejects.toThrow(/row-level security/i);
+    } finally {
+      // Leave no residue for later tests in this file.
+      await adminClient.changeOrder.delete({ where: { id: probeChangeOrderA2 } }).catch(() => undefined);
+    }
+  });
+
   it("enforces core service tenant boundaries before foreign reads or writes", async () => {
     const visibleCustomer = await inSession(adminUser, orgA, "admin", async () => new CrmService().getCustomer(orgA, customerA));
     expect(visibleCustomer.id).toBe(customerA);
@@ -2378,6 +2534,41 @@ describe("live organization row-level security", () => {
     expect(templatesForOrgB.map((row) => row.id)).not.toContain(created.id);
   });
 
+  it("scopes assembly upgrade audit history and blocks forged or rewritten records", async () => {
+    const recipeId = "site-excavation";
+    const assembly = await adminClient.assembly.create({ data: {
+      orgId: orgA, code: "RECIPE-UPGRADE-AUDIT", name: "Upgrade audit fixture", unitOfMeasure: "CY",
+      isTemplate: true, installedRecipeId: recipeId, installedRecipeVersion: 2, installedAt: new Date(),
+    } });
+    const audit = { assemblyId: assembly.id, recipeId, fromVersion: 1, toVersion: 2 };
+    await expect(inSession(otherUser, orgB, "owner", () =>
+      currentTransaction().assemblyRecipeUpgrade.create({ data: { ...audit, actorId: otherUser } }),
+    )).rejects.toThrow(/row-level security/i);
+    await expect(inSession(technicianUser, orgA, "technician", () =>
+      currentTransaction().assemblyRecipeUpgrade.create({ data: { ...audit, actorId: technicianUser } }),
+    )).rejects.toThrow(/row-level security/i);
+    await expect(inSession(adminUser, orgA, "admin", () =>
+      currentTransaction().assemblyRecipeUpgrade.create({ data: { ...audit, actorId: otherUser } }),
+    )).rejects.toThrow(/row-level security/i);
+
+    const saved = await inSession(adminUser, orgA, "admin", () =>
+      currentTransaction().assemblyRecipeUpgrade.create({ data: { ...audit, actorId: adminUser } }),
+    );
+    const where = { id: saved.id };
+    expect(await inSession(technicianUser, orgA, "technician", () =>
+      currentTransaction().assemblyRecipeUpgrade.findUnique({ where }),
+    )).toEqual(saved);
+    expect(await inSession(otherUser, orgB, "owner", () =>
+      currentTransaction().assemblyRecipeUpgrade.findUnique({ where }),
+    )).toBeNull();
+    expect(await inSession(adminUser, orgA, "admin", () =>
+      currentTransaction().assemblyRecipeUpgrade.updateMany({ where, data: { actorId: otherUser } }),
+    )).toEqual({ count: 0 });
+    expect(await inSession(adminUser, orgA, "admin", () =>
+      currentTransaction().assemblyRecipeUpgrade.deleteMany({ where }),
+    )).toEqual({ count: 0 });
+  });
+
   it("persists price changes for admins while hiding audit history from viewers", async () => {
     await inSession(adminUser, orgA, "admin", async () => {
       await new MaterialDatabaseService().update(
@@ -2474,15 +2665,15 @@ describe("live organization row-level security", () => {
 
     const sent = await inSession(adminUser, orgA, "admin", async () => new ProposalsService().send(proposal.id, orgA));
     expect(sent.status).toBe("sent");
-    const accepted = await inSession(adminUser, orgA, "admin", async () => new ProposalsService().accept(proposal.id, orgA));
+    const accepted = await inSession(adminUser, orgA, "admin", async () => new ProposalsService().accept(proposal.id, orgA, adminUser, staffAcceptInput));
     expect(accepted.status).toBe("accepted");
     expect(accepted.deliveries.map((delivery) => delivery.eventType)).toEqual(["proposal.accepted", "proposal.sent"]);
 
     await expect(
-      inSession(otherUser, orgB, "owner", async () => new ProposalsService().accept(proposal.id, orgB, otherUser))
+      inSession(otherUser, orgB, "owner", async () => new ProposalsService().accept(proposal.id, orgB, otherUser, staffAcceptInput))
     ).rejects.toMatchObject({ statusCode: 404 });
     await expect(
-      inSession(adminUser, orgA, "admin", async () => new ProposalsService().accept(proposal.id, orgA, adminUser))
+      inSession(adminUser, orgA, "admin", async () => new ProposalsService().accept(proposal.id, orgA, adminUser, staffAcceptInput))
     ).rejects.toMatchObject({ statusCode: 409 });
 
     const visibleDeliveries = await inSession(adminUser, orgA, "admin", async () =>
@@ -3104,7 +3295,7 @@ describe("live organization row-level security", () => {
       });
 
       const transitionResults = await Promise.allSettled([
-        inSession(adminUser, orgA, "admin", async () => new ProposalsService().accept(proposalConcurrencyA, orgA, adminUser)),
+        inSession(adminUser, orgA, "admin", async () => new ProposalsService().accept(proposalConcurrencyA, orgA, adminUser, staffAcceptInput)),
         inSession(adminUser, orgA, "admin", async () => new ProposalsService().reject(proposalConcurrencyA, orgA, adminUser)),
       ]);
       expect(transitionResults.filter((result) => result.status === "fulfilled")).toHaveLength(1);
@@ -3672,6 +3863,221 @@ describe("live organization row-level security", () => {
       const read = await inSession(otherUser, orgB, "owner", () => getCodeSource(codesOtherAuth, sourceId, {}));
       expect(read.status).toBe("reviewed");
       expect(read.warnings).toContain("expired");
+    });
+  });
+
+  // ABC shared catalog, Phase 1 (issue #735). The four catalog tables are
+  // org-less reference data: any authenticated org can read, no org can
+  // write, and only a transaction that sets the ingestion flag (the
+  // Phase 2 importer, run through the background session) can write.
+  // Fixtures live only for this block — afterAll removes every row this
+  // block created — so no later test sees them. The migration-seeded
+  // global ABC Supply supplier row is permanent seed data and is NOT
+  // removed here (it is asserted readable, never writable, by tenants).
+  describe("abc shared catalog RLS (issue #735, Phase 1)", () => {
+    const globalAbcSupplierId = "73500001-0000-4000-8000-000000000001";
+    const catalogItemNumber = "ABC-RLS-ITEM-001";
+    const catalogItemNumber2 = "ABC-RLS-ITEM-002";
+    const catalogHierarchyPath = "PG-RLS/CA-RLS/PT-RLS/MC-RLS/WA-RLS/BL-RLS";
+    const catalogHash = "e".repeat(64);
+    const catalogHash2 = "f".repeat(64);
+
+    afterAll(async () => {
+      await adminClient.abcCatalogSyncState.deleteMany({ where: { id: "abc-catalog" } });
+      await adminClient.abcCatalogSyncRun.deleteMany({ where: { correlationId: "rls-phase1-fixture" } });
+      await adminClient.abcCatalogHierarchy.deleteMany({ where: { pathKey: catalogHierarchyPath } });
+      await adminClient.abcCatalogItem.deleteMany({ where: { itemNumber: { in: [catalogItemNumber, catalogItemNumber2, "ABC-RLS-NODELETE-001"] } } });
+    });
+
+    async function seedCatalogItem(itemNumber: string, hash: string): Promise<void> {
+      await adminClient.abcCatalogItem.create({
+        data: {
+          itemNumber,
+          description: "RLS fixture item",
+          manufacturer: "Fixture Manufacturer",
+          familyName: "Fixture Family",
+          status: "Active",
+          contentHash: hash,
+          hierarchyPath: [{ level: "productGroup", code: "PG-RLS", label: "Fixture Group" }],
+        },
+      });
+    }
+
+    async function inCatalogIngestionSession<T>(operation: () => Promise<T>): Promise<T> {
+      return runWithBackgroundDatabaseSession(
+        appClient,
+        { jobName: "abc-catalog-import", orgId: orgA, userId: adminUser },
+        async () => {
+          await currentTransaction().$queryRaw(
+            Prisma.sql`select set_config('app.abc_catalog_ingestion', 'true', true)`,
+          );
+          return operation();
+        },
+      );
+    }
+
+    it("reads the shared catalog globally: both tenants see the same item, hierarchy, run, and global supplier", async () => {
+      await seedCatalogItem(catalogItemNumber, catalogHash);
+      await adminClient.abcCatalogHierarchy.create({
+        data: {
+          pathKey: catalogHierarchyPath,
+          level1Code: "PG-RLS",
+          level1Label: "Fixture Group",
+          levels: [{ level: "productGroup", code: "PG-RLS", label: "Fixture Group" }],
+        },
+      });
+      const run = await adminClient.abcCatalogSyncRun.create({
+        data: { kind: "full", status: "succeeded", correlationId: "rls-phase1-fixture" },
+      });
+      await adminClient.abcCatalogSyncState.create({
+        data: { id: "abc-catalog", lastSuccessfulRunId: run.id, lastSeenTotalItems: 1, lastSeenTotalPages: 1 },
+      });
+
+      const seenByOrgA = await inSession(adminUser, orgA, "admin", () =>
+        currentTransaction().abcCatalogItem.findUnique({ where: { itemNumber: catalogItemNumber } }),
+      );
+      const seenByOrgB = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().abcCatalogItem.findUnique({ where: { itemNumber: catalogItemNumber } }),
+      );
+      expect(seenByOrgA?.itemNumber).toBe(catalogItemNumber);
+      expect(seenByOrgB?.itemNumber).toBe(catalogItemNumber);
+      expect(seenByOrgB?.description).toBe("RLS fixture item");
+
+      const hierarchyByOrgB = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().abcCatalogHierarchy.findUnique({ where: { pathKey: catalogHierarchyPath } }),
+      );
+      expect(hierarchyByOrgB?.pathKey).toBe(catalogHierarchyPath);
+
+      const runByOrgB = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().abcCatalogSyncRun.findUnique({ where: { id: run.id } }),
+      );
+      expect(runByOrgB?.correlationId).toBe("rls-phase1-fixture");
+
+      const stateByOrgB = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().abcCatalogSyncState.findUnique({ where: { id: "abc-catalog" } }),
+      );
+      expect(stateByOrgB?.lastSuccessfulRunId).toBe(run.id);
+
+      // The global ABC Supply supplier row is readable by both orgs.
+      const supplierByOrgA = await inSession(adminUser, orgA, "admin", () =>
+        currentTransaction().supplier.findUnique({ where: { id: globalAbcSupplierId } }),
+      );
+      const supplierByOrgB = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().supplier.findUnique({ where: { id: globalAbcSupplierId } }),
+      );
+      expect(supplierByOrgA).toMatchObject({ orgId: null, name: "ABC Supply", apiIntegrationKey: "ABC_SUPPLY" });
+      expect(supplierByOrgB).toMatchObject({ orgId: null, name: "ABC Supply", apiIntegrationKey: "ABC_SUPPLY" });
+    });
+
+    it("denies direct tenant writes without the ingestion flag", async () => {
+      await seedCatalogItem(catalogItemNumber2, catalogHash2);
+      await expect(
+        inSession(adminUser, orgA, "admin", () =>
+          currentTransaction().$queryRaw(Prisma.sql`
+            insert into abc_catalog_items (item_number, description, status, content_hash)
+            values ('ABC-RLS-DIRECT', 'direct write attempt', 'Active', ${"a".repeat(64)})
+          `),
+        ),
+      ).rejects.toThrow(/row-level security/);
+      // UPDATE/DELETE under RLS do NOT throw: a row the session's policy
+      // hides is silently skipped, so the denial is proven by effect —
+      // zero rows affected — not by an error (same split as the
+      // codes_source test above).
+      const updated = await inSession(adminUser, orgA, "admin", () =>
+        currentTransaction().$executeRaw(Prisma.sql`
+          update abc_catalog_items set description = 'direct edit' where item_number = ${catalogItemNumber2}
+        `),
+      );
+      expect(updated).toBe(0);
+      const deleted = await inSession(adminUser, orgA, "admin", () =>
+        currentTransaction().$executeRaw(Prisma.sql`
+          delete from abc_catalog_items where item_number = ${catalogItemNumber2}
+        `),
+      );
+      expect(deleted).toBe(0);
+      await expect(
+        inSession(adminUser, orgA, "admin", () =>
+          currentTransaction().$queryRaw(Prisma.sql`
+            insert into abc_catalog_hierarchy (path_key, levels)
+            values ('DIRECT/WRITE/ATTEMPT', '[]'::jsonb)
+          `),
+        ),
+      ).rejects.toThrow(/row-level security/);
+      await expect(
+        inSession(adminUser, orgA, "admin", () =>
+          currentTransaction().$queryRaw(Prisma.sql`
+            insert into abc_catalog_sync_runs (kind, status) values ('full', 'running')
+          `),
+        ),
+      ).rejects.toThrow(/row-level security/);
+      // The denied writes changed nothing.
+      const stillThere = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().abcCatalogItem.findUnique({ where: { itemNumber: catalogItemNumber2 } }),
+      );
+      expect(stillThere?.description).toBe("RLS fixture item");
+
+      // The global supplier row is read-only to tenants: an org admin
+      // cannot update it (org_id NULL never matches the session org).
+      const supplierUpdated = await inSession(adminUser, orgA, "admin", () =>
+        currentTransaction().$executeRaw(Prisma.sql`
+          update suppliers set name = 'Tenant edit' where id = ${globalAbcSupplierId}::uuid
+        `),
+      );
+      expect(supplierUpdated).toBe(0);
+      const supplierStillThere = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().supplier.findUnique({ where: { id: globalAbcSupplierId } }),
+      );
+      expect(supplierStillThere?.name).toBe("ABC Supply");
+    });
+
+    it("allows writes under the ingestion flag inside a background session", async () => {
+      const run = await inCatalogIngestionSession(() =>
+        currentTransaction().abcCatalogSyncRun.create({
+          data: { kind: "delta", status: "running", correlationId: "rls-phase1-fixture" },
+        }),
+      );
+      expect(run.kind).toBe("delta");
+      const item = await inCatalogIngestionSession(() =>
+        currentTransaction().abcCatalogItem.create({
+          data: {
+            itemNumber: "ABC-RLS-INGEST-001",
+            description: "Ingested item",
+            manufacturer: "Ingest Manufacturer",
+            status: "Active",
+            contentHash: "b".repeat(64),
+          },
+        }),
+      );
+      expect(item.itemNumber).toBe("ABC-RLS-INGEST-001");
+      await inCatalogIngestionSession(() =>
+        currentTransaction().abcCatalogItem.update({
+          where: { itemNumber: "ABC-RLS-INGEST-001" },
+          data: { description: "Ingested item (updated)" },
+        }),
+      );
+      // The ingested row is immediately visible to an ordinary tenant read.
+      const seenByOrgB = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().abcCatalogItem.findUnique({ where: { itemNumber: "ABC-RLS-INGEST-001" } }),
+      );
+      expect(seenByOrgB?.description).toBe("Ingested item (updated)");
+      // Cleanup for the rows this test created (the block afterAll only
+      // covers the named fixtures).
+      await adminClient.abcCatalogItem.delete({ where: { itemNumber: "ABC-RLS-INGEST-001" } });
+      await adminClient.abcCatalogSyncRun.delete({ where: { id: run.id } });
+    });
+
+    it("denies deletes even under the ingestion flag: catalog rows are soft-deactivated, never hard-deleted", async () => {
+      await seedCatalogItem("ABC-RLS-NODELETE-001", "c".repeat(64));
+      const deleted = await inCatalogIngestionSession(() =>
+        currentTransaction().$executeRaw(Prisma.sql`
+          delete from abc_catalog_items where item_number = 'ABC-RLS-NODELETE-001'
+        `),
+      );
+      expect(deleted).toBe(0);
+      const stillThere = await inSession(adminUser, orgA, "admin", () =>
+        currentTransaction().abcCatalogItem.findUnique({ where: { itemNumber: "ABC-RLS-NODELETE-001" } }),
+      );
+      expect(stillThere?.itemNumber).toBe("ABC-RLS-NODELETE-001");
     });
   });
 
@@ -4325,6 +4731,188 @@ describe("live organization row-level security", () => {
       }
     });
   });
+
+  describe("organization onboarding state RLS (DES-3 slice 2)", () => {
+    it("enforces onboarding-state tenant boundaries", async () => {
+      // DES-3 slice 2 table carries a direct org_id with forced RLS
+      // (20261125120000_add_organization_onboarding_state): org-scoped
+      // reads for every role; writes are owner/admin/estimator/dispatcher
+      // spelled out explicitly (NOT via current_app_can_write(), which
+      // the deployed 20260706120000 definition widened to include
+      // technician). One row per org (UNIQUE org_id). The RLS assertions
+      // below go through the request-scoped session (inSession /
+      // currentTransaction), never through mocked Prisma; the admin client
+      // only seeds fixtures and cleans up.
+      const stateA = randomUUID();
+      const stateB = randomUUID();
+      await adminClient.organizationOnboardingState.createMany({
+        data: [
+          { id: stateA, orgId: orgA, status: "in_progress", currentStep: 2, workTypes: ["Painting"], laborRateCents: 4800 },
+          { id: stateB, orgId: orgB, status: "skipped" },
+        ],
+      });
+      try {
+        // Same-org reads are allowed, for every role: the select policy
+        // is org-scoped, not assignment-scoped.
+        const visible = await inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().organizationOnboardingState.findUnique({ where: { id: stateA } }),
+        );
+        expect(visible?.id).toBe(stateA);
+        const technicianVisible = await inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().organizationOnboardingState.findUnique({ where: { id: stateA } }),
+        );
+        expect(technicianVisible?.id).toBe(stateA);
+
+        // Cross-org reads are hidden.
+        const hidden = await inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().organizationOnboardingState.findUnique({ where: { id: stateA } }),
+        );
+        expect(hidden).toBeNull();
+        const foreignOnly = await inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().organizationOnboardingState.findMany(),
+        );
+        expect(foreignOnly.map((row) => row.id)).toEqual([stateB]);
+
+        // Cross-org writes are denied even with a matching org_id claim.
+        await expect(
+          inSession(otherUser, orgB, "owner", async () =>
+            currentTransaction().organizationOnboardingState.update({
+              where: { id: stateA },
+              data: { status: "skipped" },
+            }),
+          ),
+        ).rejects.toThrow();
+
+        // Viewers may read their own org's row but cannot write it.
+        await expect(
+          inSession(viewerUser, orgA, "viewer", async () =>
+            currentTransaction().organizationOnboardingState.update({
+              where: { id: stateA },
+              data: { status: "skipped" },
+            }),
+          ),
+        ).rejects.toThrow();
+
+        // Technicians cannot write onboarding state at all.
+        await expect(
+          inSession(technicianUser, orgA, "technician", async () =>
+            currentTransaction().organizationOnboardingState.update({
+              where: { id: stateA },
+              data: { status: "skipped" },
+            }),
+          ),
+        ).rejects.toThrow();
+
+        // A dispatcher write is allowed: the onboarding manager role
+        // holds crm.write, and the policies name dispatcher explicitly.
+        const dispatcherUser = randomUUID();
+        const dispatcherMembership = randomUUID();
+        await adminClient.appUser.create({
+          data: { id: dispatcherUser, authSubject: "rls-des3-dispatcher", email: "rls-des3-dispatcher@example.com" },
+        });
+        await adminClient.organizationMembership.create({
+          data: { id: dispatcherMembership, orgId: orgA, userId: dispatcherUser, role: "dispatcher", status: "active" },
+        });
+        try {
+          const updated = await inSession(dispatcherUser, orgA, "dispatcher", async () =>
+            currentTransaction().organizationOnboardingState.update({
+              where: { id: stateA },
+              data: { region: "Terre Haute, IN" },
+            }),
+          );
+          expect(updated.region).toBe("Terre Haute, IN");
+        } finally {
+          await adminClient.organizationMembership.deleteMany({ where: { id: dispatcherMembership } });
+          await adminClient.appUser.deleteMany({ where: { id: dispatcherUser } });
+        }
+
+        // The denied writes left the status untouched (the dispatcher
+        // write above changed only the region, which is allowed).
+        const after = await adminClient.organizationOnboardingState.findUniqueOrThrow({ where: { id: stateA } });
+        expect(after.status).toBe("in_progress");
+      } finally {
+        await adminClient.organizationOnboardingState.deleteMany({ where: { id: { in: [stateA, stateB] } } });
+      }
+    });
+  });
+  describe("estimate scope clarification (DES-10-F1)", () => {
+    const service = new AIEstimateAssistService();
+    const deckProject = randomUUID();
+    const deckEstimate = randomUUID();
+    const questionKey = "existing-deck-footing-site-check.v1";
+    const detail = "24 in × 12 in, sound concrete";
+    const payload = {
+      estimateId: deckEstimate,
+      orgId: orgA,
+      questionKey,
+      expectedRevision: 0,
+      answer: { kind: "details", detail: `  ${detail}  ` } as const,
+    };
+    const ownerSession = <T>(operation: () => Promise<T>) => inSession(adminUser, orgA, "admin", operation);
+
+    beforeEach(async () => {
+      await adminClient.project.create({
+        data: { id: deckProject, orgId: orgA, customerId: customerA, name: "Deck", simpleScope: "Replace deck and reuse existing footings" },
+      });
+      await adminClient.estimate.create({
+        data: {
+          id: deckEstimate, orgId: orgA, projectId: deckProject, subtotalCost: 200, totalPrice: 237,
+          lineItems: {
+            create: { description: "Saved deck line", quantity: 1, unitOfMeasure: "EA", unitCost: 200, lineCost: 200 },
+          },
+        },
+      });
+    });
+
+    afterEach(() => adminClient.project.delete({ where: { id: deckProject } }));
+
+    it("saves, reloads and retries one normalized answer without changing saved items or money", async () => {
+      const before = await adminClient.estimate.findUnique({ where: { id: deckEstimate }, include: { lineItems: true } });
+      await expect(ownerSession(() => service.getScopeClarification(deckEstimate, orgA))).resolves.toMatchObject({
+        questionKey, revision: 0, answer: null,
+      });
+      const responses = await Promise.all([
+        ownerSession(() => service.saveScopeClarification(payload)),
+        ownerSession(() => service.saveScopeClarification(payload)),
+      ]);
+      expect(responses[0]).toEqual(responses[1]);
+      expect(responses[0]).toMatchObject({ questionKey, revision: 1, answer: { kind: "details", detail } });
+      await expect(ownerSession(() => service.getScopeClarification(deckEstimate, orgA))).resolves.toEqual(responses[0]);
+      expect(await adminClient.estimate.findUnique({ where: { id: deckEstimate }, include: { lineItems: true } })).toEqual(before);
+    });
+
+    it("denies cross-tenant clarification reads and writes at the service and database", async () => {
+      await ownerSession(() => service.saveScopeClarification(payload));
+      const foreign = <T>(operation: () => Promise<T>) => inSession(otherUser, orgB, "admin", operation);
+      await expect(foreign(() => service.getScopeClarification(deckEstimate, orgB))).rejects.toMatchObject({ statusCode: 404 });
+      await expect(foreign(() => service.saveScopeClarification({ ...payload, orgId: orgB }))).rejects.toMatchObject({ statusCode: 404 });
+      await expect(foreign(() => currentTransaction().estimateScopeClarification.findMany({ where: { estimateId: deckEstimate } }))).resolves.toEqual([]);
+      await expect(foreign(() => currentTransaction().estimateScopeClarification.create({
+        data: { estimateId: deckEstimate, questionKey: "foreign-key", question: "Foreign", revision: 1, answerKind: "site_check_assumption" },
+      }))).rejects.toThrow(/row.level security/i);
+    });
+
+    it("rejects a competing revision, saves the explicit assumption after refresh and denies technician writes", async () => {
+      await ownerSession(() => service.saveScopeClarification(payload));
+      const assumption = { ...payload, answer: { kind: "site_check_assumption" } as const };
+      await expect(ownerSession(() => service.saveScopeClarification(assumption))).rejects.toMatchObject({ statusCode: 409 });
+      const saved = await ownerSession(() => service.saveScopeClarification({ ...assumption, expectedRevision: 1 }));
+      expect(saved).toMatchObject({ revision: 2, answer: { kind: "site_check_assumption" } });
+      await expect(ownerSession(() => service.getScopeClarification(deckEstimate, orgA))).resolves.toEqual(saved);
+      await expect(inSession(technicianUser, orgA, "technician", () => currentTransaction().estimateScopeClarification.create({
+        data: { estimateId: deckEstimate, questionKey: "technician-key", question: "Not allowed", revision: 1, answerKind: "site_check_assumption" },
+      }))).rejects.toThrow(/row.level security/i);
+    });
+
+    it("rejects a clarification save on a finalized estimate with the ESTIMATE_FINALIZED code", async () => {
+      await adminClient.estimate.update({ where: { id: deckEstimate }, data: { status: "finalized" } });
+      await expect(ownerSession(() => service.saveScopeClarification(payload))).rejects.toMatchObject({
+        statusCode: 409,
+        details: { code: "ESTIMATE_FINALIZED" },
+      });
+    });
+  });
+
 });
 
 function inSession<T>(userId: string, orgId: string, role: SupportedRole, operation: () => Promise<T>): Promise<T> {

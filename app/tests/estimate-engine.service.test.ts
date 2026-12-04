@@ -559,3 +559,353 @@ describe("EstimateEngineService", () => {
     expect(duplicate.lineItems).toHaveLength(1);
   });
 });
+
+describe("EstimateEngineService.createStatedTotal", () => {
+  // Stated-total path (fix-list item 17, part 2; design
+  // docs/athena/roadmap/stated-total-estimate-design.md §3, §7, §8).
+  // The Crowell numbers are the design's worked case (Billy's word,
+  // Dec 3, 2026): 7 lines summing to exactly $700.00, touch-ups 3.875
+  // hrs × $40 = $155 with the contractor-named $75 plug.
+  const CROWELL_SCOPE = [
+    "1. Bathtub deep cleaning (cleaning only)",
+    "2. New flooring cleanup, vacuum + damp-mop, ~600 SF",
+    "3. Cabinet painting, one 4-ft cabinet, prime + paint white",
+    "4. Window cleaning, 11 windows inside/out",
+    "5. Paint touch-ups and caulking (up to 5 labor hrs)",
+    "6. Final detail cleaning",
+    "7. Garage door wall switch + remotes, install + sync + test",
+  ].join("\n");
+  const CROWELL_LINE_COSTS = [120, 80, 60, 165, 155, 80, 40];
+  const CROWELL_DESCRIPTIONS = [
+    "Bathtub deep cleaning (cleaning only)",
+    "New flooring cleanup, vacuum + damp-mop, ~600 SF",
+    "Cabinet painting, one 4-ft cabinet, prime + paint white",
+    "Window cleaning, 11 windows inside/out",
+    "Paint touch-ups and caulking (up to 5 labor hrs)",
+    "Final detail cleaning",
+    "Garage door wall switch + remotes, install + sync + test",
+  ];
+  const CROWELL_LINES = [
+    { clauseIndex: 1, quantity: 3, unitOfMeasure: "HR", unitCost: 40 },
+    { clauseIndex: 2, quantity: 2, unitOfMeasure: "HR", unitCost: 40 },
+    { clauseIndex: 3, quantity: 1.5, unitOfMeasure: "HR", unitCost: 40 },
+    { clauseIndex: 4, quantity: 11, unitOfMeasure: "EA", unitCost: 15 },
+    { clauseIndex: 5, quantity: 3.875, unitOfMeasure: "HR", unitCost: 40 },
+    { clauseIndex: 6, quantity: 2, unitOfMeasure: "HR", unitCost: 40 },
+    { clauseIndex: 7, quantity: 1, unitOfMeasure: "HR", unitCost: 40 },
+  ];
+  const CROWELL_PLUG = {
+    clauseIndex: 5,
+    amount: 75,
+    reason: "Contractor-named plug: touch-ups absorb the $75 remainder so the lines sum to the $700 stated total.",
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  function mockCrowellReads() {
+    const lineRows = CROWELL_LINES.map((line, index) => ({
+      id: `line-${index + 1}`,
+      estimateId: "estimate-1",
+      costItemId: null,
+      assemblyId: null,
+      description: CROWELL_DESCRIPTIONS[index],
+      quantity: line.quantity,
+      unitOfMeasure: line.unitOfMeasure,
+      unitCost: line.unitCost,
+      lineCost: CROWELL_LINE_COSTS[index],
+      costType: "labor",
+      sortOrder: index + 1,
+      sourceKey: `athena:stated-total:v1:estimate-1:${index + 1}`,
+      taxable: false,
+    }));
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 700,
+      totalPrice: 700,
+      taxPct: 0,
+      taxAmount: 0,
+      exclusionsReviewedAt: null,
+      priceSourcesReviewedAt: null,
+      pricingBasis: "stated-total",
+      statedTotal: 700,
+      lineItems: lineRows,
+    });
+    mockPrisma.estimate.update.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 700,
+      totalPrice: 700,
+      pricingBasis: "stated-total",
+      statedTotal: 700,
+    });
+    mockPrisma.estimateLineItem.aggregate.mockResolvedValue({ _max: { sortOrder: 0 } });
+    // Source-keyed lines take the idempotent insert path: createMany
+    // with skipDuplicates, then a findFirst reconciliation per line.
+    mockPrisma.estimateLineItem.createMany.mockResolvedValue({ count: 1 });
+    mockPrisma.estimateLineItem.findFirst.mockImplementation(
+      async ({ where }: { where: { estimateId: string; sourceKey: string } }) => ({
+        id: `line-${where.sourceKey}`,
+        estimateId: where.estimateId,
+        costItemId: null,
+        assemblyId: null,
+        description: "reconciled line",
+        quantity: 1,
+        unitOfMeasure: "HR",
+        unitCost: 40,
+        lineCost: 40,
+        costType: "labor",
+        sortOrder: 1,
+        sourceKey: where.sourceKey,
+        taxable: false,
+      }),
+    );
+    mockPrisma.estimateLineItem.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: `line-${data.sourceKey}`,
+      ...data,
+      sortOrder: 1,
+      taxable: false,
+    }));
+  }
+
+  it("creates the Crowell draft: 7 owner-stated lines summing to $700, variance $0", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1", simpleScope: null });
+    mockPrisma.estimate.count.mockResolvedValue(0);
+    mockPrisma.estimate.create.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 0,
+      totalPrice: 0,
+      pricingBasis: "stated-total",
+      statedTotal: 700,
+    });
+    mockCrowellReads();
+
+    const service = new EstimateEngineService();
+    const result = await service.createStatedTotal({
+      orgId: "org-1",
+      projectId: "project-1",
+      statedTotal: { amount: 700, currency: "USD" },
+      scopeText: CROWELL_SCOPE,
+      lines: CROWELL_LINES,
+      plugLine: CROWELL_PLUG,
+      statedBy: "user-1",
+      statedAt: "2026-12-03T00:00:00.000Z",
+    });
+
+    expect(result.estimate.pricingBasis).toBe("stated-total");
+    expect(result.estimate.statedTotal).toBe(700);
+    expect(result.variance).toEqual({ stated: 700, sum: 700, difference: 0 });
+    expect(result.lines).toHaveLength(7);
+    expect(result.lines.map((line) => line.lineCost)).toEqual(CROWELL_LINE_COSTS);
+    expect(result.lines.map((line) => line.clauseIndex)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    const touchUps = result.lines.find((line) => line.clauseIndex === 5);
+    expect(touchUps?.quantity).toBe(3.875);
+    expect(touchUps?.plug).toEqual({ amount: 75, reason: CROWELL_PLUG.reason });
+    expect(result.statedTotal).toEqual({
+      amount: 700,
+      currency: "USD",
+      statedBy: "user-1",
+      statedAt: "2026-12-03T00:00:00.000Z",
+    });
+    expect(mockPrisma.estimate.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ pricingBasis: "stated-total", statedTotal: 700, projectId: "project-1" }),
+      }),
+    );
+    // Owner-stated lines have null catalog refs and the stated-total
+    // source key; no catalog pricing is consulted. The source-keyed
+    // insert is idempotent (createMany + skipDuplicates).
+    expect(mockPrisma.estimateLineItem.createMany).toHaveBeenCalledTimes(7);
+    for (const call of mockPrisma.estimateLineItem.createMany.mock.calls) {
+      const data = call[0].data as Record<string, unknown>;
+      expect(call[0].skipDuplicates).toBe(true);
+      expect(data.costItemId).toBeUndefined();
+      expect(data.assemblyId).toBeUndefined();
+      expect(String(data.sourceKey)).toMatch(/^athena:stated-total:v1:estimate-1:[1-7]$/);
+    }
+    expect(mockPrisma.estimateLineItem.create).not.toHaveBeenCalled();
+    expect(mockCostDatabase.getUnitCost).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the project's stored simpleScope when no scope text is pasted", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1", simpleScope: CROWELL_SCOPE });
+    mockPrisma.estimate.count.mockResolvedValue(0);
+    mockPrisma.estimate.create.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 0,
+      totalPrice: 0,
+      pricingBasis: "stated-total",
+      statedTotal: 700,
+    });
+    mockCrowellReads();
+
+    const result = await new EstimateEngineService().createStatedTotal({
+      orgId: "org-1",
+      projectId: "project-1",
+      statedTotal: { amount: 700, currency: "USD" },
+      lines: CROWELL_LINES,
+      plugLine: CROWELL_PLUG,
+    });
+
+    expect(result.lines).toHaveLength(7);
+    expect(result.variance.difference).toBe(0);
+  });
+
+  it("refuses a variance creation and writes nothing: no estimate, no lines", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1", simpleScope: CROWELL_SCOPE });
+
+    await expect(
+      new EstimateEngineService().createStatedTotal({
+        orgId: "org-1",
+        projectId: "project-1",
+        statedTotal: { amount: 700, currency: "USD" },
+        scopeText: CROWELL_SCOPE,
+        // As first dictated: touch-ups 2 hrs × $40 = $80, lines sum $625.
+        lines: CROWELL_LINES.map((line) => (line.clauseIndex === 5 ? { ...line, quantity: 2 } : line)),
+      }),
+    ).rejects.toThrow(/variance \$75\.00/);
+    expect(mockPrisma.estimate.create).not.toHaveBeenCalled();
+    expect(mockPrisma.estimateLineItem.createMany).not.toHaveBeenCalled();
+    expect(mockPrisma.estimateLineItem.create).not.toHaveBeenCalled();
+    expect(mockPrisma.estimate.count).not.toHaveBeenCalled();
+  });
+
+  it("refuses a line naming a scope clause the parsed scope does not contain", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1", simpleScope: CROWELL_SCOPE });
+
+    await expect(
+      new EstimateEngineService().createStatedTotal({
+        orgId: "org-1",
+        projectId: "project-1",
+        statedTotal: { amount: 700, currency: "USD" },
+        scopeText: CROWELL_SCOPE,
+        lines: [{ clauseIndex: 9, quantity: 1, unitOfMeasure: "HR", unitCost: 40 }],
+      }),
+    ).rejects.toThrow(/does not contain/);
+    expect(mockPrisma.estimate.create).not.toHaveBeenCalled();
+  });
+
+  it("finalizes a stated-total estimate whose lines still sum to the stated total", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 700,
+      totalPrice: 700,
+      exclusionsReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      priceSourcesReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      pricingBasis: "stated-total",
+      statedTotal: 700,
+      lineItems: [{ lineCost: 700 }],
+    });
+    mockPrisma.estimate.update
+      .mockResolvedValueOnce({
+        id: "estimate-1",
+        orgId: "org-1",
+        projectId: "project-1",
+        version: 1,
+        status: "draft",
+        overheadPct: 0,
+        profitPct: 0,
+        targetMarginPct: null,
+        subtotalCost: 700,
+        totalPrice: 700,
+        pricingBasis: "stated-total",
+        statedTotal: 700,
+      })
+      .mockResolvedValueOnce({
+        id: "estimate-1",
+        orgId: "org-1",
+        projectId: "project-1",
+        version: 1,
+        status: "ready",
+        overheadPct: 0,
+        profitPct: 0,
+        targetMarginPct: null,
+        subtotalCost: 700,
+        totalPrice: 700,
+        pricingBasis: "stated-total",
+        statedTotal: 700,
+      });
+
+    const estimate = await new EstimateEngineService().finalize("estimate-1", "org-1");
+    expect(estimate.status).toBe("ready");
+    expect(estimate.pricingBasis).toBe("stated-total");
+    expect(estimate.statedTotal).toBe(700);
+  });
+
+  it("refuses to finalize a stated-total estimate whose lines drifted from the stated total", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 625,
+      totalPrice: 625,
+      exclusionsReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      priceSourcesReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      pricingBasis: "stated-total",
+      statedTotal: 700,
+      lineItems: [{ lineCost: 625 }],
+    });
+    mockPrisma.estimate.update.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 625,
+      totalPrice: 625,
+      pricingBasis: "stated-total",
+      statedTotal: 700,
+    });
+
+    await expect(new EstimateEngineService().finalize("estimate-1", "org-1")).rejects.toThrow(
+      /lines sum to \$625\.00 against a stated total of \$700\.00 \(variance \$75\.00\)/,
+    );
+    expect(mockPrisma.estimate.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "ready" } }),
+    );
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+  });
+});

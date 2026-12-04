@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { AppNav } from "@/components/shared/app-nav";
 import { TenantQueryProvider } from "@/components/shared/tenant-query-provider";
-import { getAthenaCapabilities, getOrganizationSettings, getWorkspaceMemberships, type WorkspaceMembership } from "@/lib/api";
+import { type WorkspaceMembership } from "@/lib/api";
+import { getCachedAthenaCapabilities, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
+import { getCachedWorkspaceMemberships } from "@/lib/verified-org-access";
 import { isAuthorizedBetaOperator } from "@/lib/beta-control";
 import { decodeLocalAccessToken } from "@/lib/local-auth";
 import { getSession, getSessionToken } from "@/lib/session";
@@ -10,6 +12,20 @@ import { isTeamTimeEnabled } from "@/lib/team-time-config";
 import { resolveWorkspaceKey } from "@/lib/workspace-key";
 
 const ATHENA_CAPABILITY_TIMEOUT_MS = 1500;
+
+// The settings lookup backs the Create sheet's role gate, so it gets its
+// own, larger budget like the memberships lookup. GET /api/v1/settings
+// takes as long as the memberships endpoint on a slow production API
+// (311–2202ms observed against staging, 2026-11-24, before serverless
+// cold starts), and the shared 1500ms budget aborted real lookups —
+// 2026-11-25 the layout's settings + capabilities lookups both failed
+// while the untimed page-data load of the same settings endpoint
+// succeeded minutes earlier, and resolveSettingsIdentity failing closed
+// to role null rendered the Create sheet with zero options for an
+// authenticated owner. 5000ms covers the worst observed latency by more
+// than 2x while still bounding shell delay; the token fallback below
+// covers anything slower still.
+const SETTINGS_IDENTITY_TIMEOUT_MS = 5000;
 
 // The memberships lookup gets its own, larger budget than the advisory
 // capability/settings lookups. GET /api/v1/auth/memberships takes
@@ -32,7 +48,7 @@ async function resolveAthenaEnabled(token: string | null): Promise<AthenaCapabil
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), ATHENA_CAPABILITY_TIMEOUT_MS);
   try {
-    const capabilities = await getAthenaCapabilities(token, controller.signal);
+    const capabilities = await getCachedAthenaCapabilities(token, controller.signal);
     return { enabled: capabilities.kernelEnabled === true, retryOnClient: false };
   } catch {
     // Capability discovery is advisory UI gating. Fail closed on the initial
@@ -47,12 +63,19 @@ async function resolveAthenaEnabled(token: string | null): Promise<AthenaCapabil
 async function resolveSettingsIdentity(token: string | null): Promise<{ role: string | null; orgId: string | null }> {
   if (!token) return { role: null, orgId: null };
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), ATHENA_CAPABILITY_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), SETTINGS_IDENTITY_TIMEOUT_MS);
   try {
-    const settings = await getOrganizationSettings(token, controller.signal);
+    const settings = await getCachedOrganizationSettings(token, controller.signal);
     return { role: settings.currentRole, orgId: settings.orgId };
   } catch {
-    return { role: null, orgId: null };
+    // Presentation gating only — server routes remain authoritative. The
+    // session token already carries the active role and org claims (the
+    // layout already trusts its orgId claim for the workspace remount
+    // key), so an advisory lookup failing must not brick the shell for an
+    // authenticated user. Fall back to the token claims; a token without
+    // them still fails closed to null, exactly as before.
+    const claims = decodeLocalAccessToken(token);
+    return { role: claims?.role ?? null, orgId: claims?.orgId ?? null };
   } finally {
     clearTimeout(timeoutId);
   }
@@ -60,13 +83,16 @@ async function resolveSettingsIdentity(token: string | null): Promise<{ role: st
 
 // Workspace memberships power the nav switcher. Advisory like the
 // capability check: fail closed to no switcher on any error so a slow or
-// failed lookup never blocks the shell.
+// failed lookup never blocks the shell. Routed through the same
+// request-scoped fetch the cached getters verify against (Fluid PR-6
+// review repair, PR #1176): one memberships call per request no matter
+// how many cached getters run in it.
 async function resolveWorkspaceMemberships(token: string | null): Promise<WorkspaceMembership[]> {
   if (!token) return [];
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), WORKSPACE_MEMBERSHIPS_TIMEOUT_MS);
   try {
-    return await getWorkspaceMemberships(token, controller.signal);
+    return await getCachedWorkspaceMemberships(token, controller.signal);
   } catch {
     return [];
   } finally {
@@ -140,7 +166,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <main
         id="main-content"
         tabIndex={-1}
-        className="mx-auto w-full max-w-[96rem] flex-1 px-4 py-5 pb-[calc(env(safe-area-inset-bottom)+5.5rem)] outline-none sm:px-6 sm:pt-6 sm:pb-[calc(env(safe-area-inset-bottom)+5.5rem)] lg:px-8"
+        className="mx-auto w-full max-w-[96rem] flex-1 px-4 py-5 pb-[var(--control-dock-clearance)] outline-none sm:px-6 sm:pt-6 sm:pb-[var(--control-dock-clearance)] lg:px-8"
       >
         <TenantQueryProvider>{children}</TenantQueryProvider>
       </main>

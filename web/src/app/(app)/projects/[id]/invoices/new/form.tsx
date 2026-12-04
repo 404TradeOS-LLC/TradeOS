@@ -3,13 +3,14 @@
 import { useActionState, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createInvoiceAction, type CreateInvoiceResult } from "@/app/actions/invoices";
+import { changeOrderPreviewCharge } from "../../../../../../../../app/domain/changeOrderBilling";
 import { submitInvoiceDraft, type InvoiceAttempt } from "./submit-invoice-draft";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SelectField } from "@/components/ui/select-field";
-import type { Estimate, Proposal } from "@/lib/api";
+import type { ChangeOrder, Estimate, Proposal } from "@/lib/api";
 
 interface ManualLine {
   description: string;
@@ -19,7 +20,7 @@ interface ManualLine {
 
 const EMPTY_LINE: ManualLine = { description: "", quantity: "1", unitPrice: "" };
 
-export function NewInvoiceForm({ projectId, projectName, customerName, estimates, proposals, createRequestKey }: { projectId: string; projectName: string; customerName: string; estimates: Estimate[]; proposals: Proposal[]; createRequestKey: string }) {
+export function NewInvoiceForm({ projectId, projectName, customerName, estimates, proposals, changeOrders = [], createRequestKey }: { projectId: string; projectName: string; customerName: string; estimates: Estimate[]; proposals: Proposal[]; changeOrders?: ChangeOrder[]; createRequestKey: string }) {
   const router = useRouter();
   const attempt = useRef<InvoiceAttempt | null>(null);
   const errorContext = useRef<HTMLDivElement>(null);
@@ -41,6 +42,33 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
   const acceptedProposals = proposals.filter(
     (proposal) => proposal.status === "accepted" && proposal.finalPrice !== null && proposal.estimateId === estimateId
   );
+  // Beta fix-list item #2: approved change orders are added to an
+  // estimate-derived invoice as lines by the backend. Show them here so the
+  // contractor sees the extra billing before saving — never a surprise on
+  // the saved draft. Manual (estimate-less) invoices do not add them; the
+  // caller owns those lines in full.
+  const approvedChangeOrders = changeOrders.filter((changeOrder) => changeOrder.status === "approved");
+  // Option A ledger: an approved change order may already be billed in full
+  // (or in part) on an earlier invoice. The preview shows the *remaining*
+  // amount per change order — the backend caps the new charge at it — and
+  // marks fully-billed change orders as excluded, so the preview matches
+  // what the next invoice will actually bill. `remainingAmount` comes from
+  // the project detail (billed on non-voided invoices only); payloads
+  // without it fall back to the full approved amount.
+  const remainingAmount = (changeOrder: ChangeOrder): number =>
+    changeOrder.remainingAmount ?? Number(changeOrder.amount);
+  const billableChangeOrders = approvedChangeOrders.filter((changeOrder) => remainingAmount(changeOrder) > 0);
+  const fullyBilledChangeOrders = approvedChangeOrders.filter((changeOrder) => remainingAmount(changeOrder) <= 0);
+  // A progress invoice bills only percentComplete of each change order's
+  // APPROVED amount, capped at the remaining amount — the same rule the
+  // backend bills by (`changeOrderPreviewCharge`, app/domain/
+  // changeOrderBilling.ts, shared with the service so the preview can never
+  // drift from the saved line). Scaling the remainder instead would
+  // understate the charge: a $100 change order with $50 already billed
+  // shows $50 on a 50% progress invoice, not $25.
+  const changeOrderScale = type === "progress" ? (Number(percentComplete) || 0) / 100 : 1;
+  const changeOrderDisplayAmount = (changeOrder: ChangeOrder): string =>
+    changeOrderPreviewCharge(Number(changeOrder.amount), remainingAmount(changeOrder), changeOrderScale).toFixed(2);
   // The estimate is optional: with no estimate selected, the invoice is built
   // from the manual line items below instead of an estimate's priced scope.
   const manualMode = estimateId === "";
@@ -94,7 +122,7 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
           </section>
           {unconfirmed && !isPending && <section className="space-y-2 rounded-lg border p-3.5" aria-label="Last submitted details">
             <h2 className="font-semibold">Last submitted details</h2>
-            <p className="text-xs text-muted-foreground">{type === "progress" ? `Progress invoice · ${percentComplete}%` : "Full invoice"}{estimateId ? ` · Estimate v${estimates.find(estimate => estimate.id === estimateId)?.version ?? ""}` : " · Manual line items"}</p>
+            <p className="text-xs text-muted-foreground">{type === "progress" ? `Progress invoice · ${percentComplete}%` : "Full invoice"}{estimateId ? ` · ESTIMATE #${estimates.find(estimate => estimate.id === estimateId)?.version ?? ""}` : " · Manual line items"}</p>
             {proposalId && <p className="text-xs text-muted-foreground">Accepted proposal pricing</p>}
             {manualMode && <ul className="space-y-1 text-xs text-muted-foreground">{lines.map((line, index) => <li key={index}>Line {index + 1} · {line.description} · {line.quantity} × ${line.unitPrice}</li>)}</ul>}
             {dueDate && <p className="text-xs text-muted-foreground">Due date · {dueDate}</p>}
@@ -118,7 +146,7 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
               <option value="">No estimate — manual invoice</option>
               {eligibleEstimates.map((estimate) => (
                 <option key={estimate.id} value={estimate.id}>
-                  v{estimate.version} · {estimate.status} · ${Number(estimate.totalPrice).toFixed(2)}
+                  #{estimate.version} · {estimate.status} · ${Number(estimate.totalPrice).toFixed(2)}
                 </option>
               ))}
             </SelectField>
@@ -131,6 +159,24 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
                   </option>
                 ))}
               </SelectField>
+            ) : null}
+            {!manualMode && approvedChangeOrders.length > 0 ? (
+              <section className="space-y-1 rounded-lg border p-3.5" aria-label="Approved change orders">
+                <h2 className="font-semibold">Approved change orders</h2>
+                <p className="text-xs text-muted-foreground">Added to this invoice as lines.</p>
+                <ul className="space-y-1 text-sm">
+                  {billableChangeOrders.map((changeOrder) => (
+                    <li key={changeOrder.id}>
+                      Change order #{changeOrder.coNumber} · ${changeOrderDisplayAmount(changeOrder)}
+                    </li>
+                  ))}
+                  {fullyBilledChangeOrders.map((changeOrder) => (
+                    <li key={changeOrder.id}>
+                      Change order #{changeOrder.coNumber} · Already billed — not added
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ) : null}
             {manualMode && (
               <div className="flex flex-col gap-3">

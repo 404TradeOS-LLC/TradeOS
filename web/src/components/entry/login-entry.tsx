@@ -47,7 +47,7 @@ export function LoginEntry() {
     passwordInput = useRef<HTMLInputElement>(null),
     serverError = useRef<HTMLParagraphElement>(null);
   const finish = useCallback(() => {
-    const restore = document.activeElement?.closest(".intro-film");
+    const restore = document.activeElement?.closest(".intro-overlay");
     setOpening(false);
     if (restore)
       requestAnimationFrame(() =>

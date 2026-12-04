@@ -225,23 +225,13 @@ jobs:
           bash scripts/deploy-migrations.sh
 
       - name: Verify Prisma migration ledger
+        working-directory: .
         run: |
-          PSQL_ADMIN_URL="${DATABASE_ADMIN_URL%%\?*}"
-          expected="$(find prisma/migrations -mindepth 2 -maxdepth 2 -type f -name migration.sql | wc -l | tr -d ' ')"
-          applied="$(psql "$PSQL_ADMIN_URL" -X -v ON_ERROR_STOP=1 -Atqc "
-            SELECT count(*)
-            FROM public._prisma_migrations
-            WHERE finished_at IS NOT NULL
-              AND rolled_back_at IS NULL
-          ")"
-          unfinished="$(psql "$PSQL_ADMIN_URL" -X -v ON_ERROR_STOP=1 -Atqc "
-            SELECT count(*)
-            FROM public._prisma_migrations
-            WHERE finished_at IS NULL
-              AND rolled_back_at IS NULL
-          ")"
-          if [ "$applied" != "$expected" ] || [ "$unfinished" != "0" ]; then
-            echo "::error::Prisma ledger verification failed: expected=$expected applied=$applied unfinished=$unfinished."
-            exit 1
-          fi
-          echo "Verified $applied applied migrations; no unfinished migrations. A historical rolled-back row does not fail this check: a recovered migration is re-applied as a separate row."
+          set -euo pipefail
+          # S072: the shared manifest-vs-ledger comparison
+          # (scripts/compare-migration-ledger.mjs, strict mode) replaces
+          # the inline count-only check. Same privileged ledger path, now
+          # also catching applied-untracked and duplicate-applied rows;
+          # a historical rolled-back row does not fail this check: a
+          # recovered migration is re-applied as a separate row.
+          node scripts/compare-migration-ledger.mjs

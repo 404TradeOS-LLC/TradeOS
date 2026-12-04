@@ -1,6 +1,8 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { TodayExperience } from "@/components/dashboard/today-experience";
+import { JobsiteWeather } from "@/components/dashboard/jobsite-weather";
 import { TodayAccessState } from "@/components/dashboard/today-access-state";
 import { loadTodayData } from "@/lib/today-data";
 import { isFirstRunRedirectNeeded } from "@/lib/onboarding-first-run";
@@ -19,5 +21,10 @@ export default async function DashboardPage() {
   if (await isFirstRunRedirectNeeded()) redirect("/onboarding");
   const data = await loadTodayData();
   if (!data) return <TodayAccessState />;
-  return <TodayExperience data={data} />;
+  return (
+    <TodayExperience
+      data={data}
+      weather={<Suspense fallback={null}><JobsiteWeather work={data.work} /></Suspense>}
+    />
+  );
 }

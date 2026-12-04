@@ -6,6 +6,7 @@ import { ApiError } from "../middleware/errorHandler";
 import { requireAuthContext, requireOrgId, requirePermissions } from "../requestContext";
 import { toEstimateDTO } from "../../modules/estimate-engine/service";
 import { calculateInvoiceFinancials, toInvoicePaymentDTO } from "../../modules/invoices/presentation";
+import { InvoicesService } from "../../modules/invoices/service";
 import { ActivityTimelineService } from "../../modules/intelligence/service";
 import { buildProjectIntake } from "../../modules/project-intake/service";
 import { canTransitionProjectStatus, normalizeProjectStatus, projectStatuses, siteVisitVoiceNoteStatuses } from "../../domain";
@@ -58,7 +59,9 @@ const projectUpdateSchema = z.object({
   siteAddress: z.string().optional(),
   simpleScope: z.string().optional(),
   regionId: z.guid().optional(),
-  customerId: z.guid().optional(),
+  // Nullable so Edit project can unlink ("No customer linked"); a guid must
+  // name a customer in the same organization (verified in update below).
+  customerId: z.guid().nullable().optional(),
 });
 
 const siteVisitDetailsSchema = z.object({
@@ -170,7 +173,17 @@ export const projectsController = {
   async create(req: Request, res: Response) {
     requirePermissions(req, ["crm.write"]);
     const auth = requireAuthContext(req);
-    const project = await prisma.project.create({ data: { ...projectSchema.parse(req.body), orgId: requireOrgId(req) } });
+    const body = projectSchema.parse(req.body);
+    // Same org-scope rule as update: a supplied customer must exist in this
+    // organization, so a new project can never start linked to a foreign or
+    // deleted customer.
+    if (body.customerId) {
+      const customer = await prisma.customer.findFirst({
+        where: { id: body.customerId, orgId: requireOrgId(req), deletedAt: null },
+      });
+      if (!customer) throw new ApiError(404, `Customer ${body.customerId} not found`);
+    }
+    const project = await prisma.project.create({ data: { ...body, orgId: requireOrgId(req) } });
     await activityService.record({
       orgId: requireOrgId(req),
       entityType: "project",
@@ -206,6 +219,12 @@ export const projectsController = {
       },
     });
     if (!row) throw new ApiError(404, `Project ${req.params.id} not found`);
+    // Per-change-order billed/remaining amounts for the New invoice form
+    // preview (Option A ledger): the form lists remaining amounts and marks
+    // fully-billed change orders as excluded, so the preview matches what
+    // the next invoice will actually bill.
+    const changeOrderBilling = await new InvoicesService().getChangeOrderBillingRemaining(req.params.id, requireOrgId(req));
+    const billingByChangeOrderId = new Map(changeOrderBilling.map((billing) => [billing.changeOrderId, billing]));
     // estimates carry Decimal fields, which Prisma/JSON serialize as strings —
     // normalize through the same DTO mapper the estimate-engine module uses so
     // every consumer of "an estimate" sees the same numeric shape.
@@ -218,6 +237,13 @@ export const projectsController = {
       changeOrders: (row.changeOrders ?? []).map((changeOrder) => ({
         ...changeOrder,
         amount: toNullableNumber(changeOrder.amount) ?? 0,
+        billedAmount: billingByChangeOrderId.get(changeOrder.id)?.billedAmount ?? 0,
+        // `getChangeOrderBillingRemaining` maps over every change order on
+        // this same project, so the map cannot miss: a missing row would
+        // mean a change order appeared between the two reads, and the
+        // fail-closed preview is $0 remaining (excluded), never the full
+        // approved amount.
+        remainingAmount: billingByChangeOrderId.get(changeOrder.id)?.remainingAmount ?? 0,
         lineItems: (changeOrder.lineItems ?? []).map((lineItem) => ({
           ...lineItem,
           quantity: toNullableNumber(lineItem.quantity) ?? 0,
@@ -259,6 +285,16 @@ export const projectsController = {
     const body = projectUpdateSchema.parse(req.body);
     const existing = await prisma.project.findFirst({ where: { id: req.params.id, orgId: requireOrgId(req) } });
     if (!existing) throw new ApiError(404, `Project ${req.params.id} not found`);
+    // A linked customer must exist in this organization. Without this check
+    // a guid from another tenant (or a deleted customer) would either link a
+    // foreign customer or fail closed on the foreign key — both wrong.
+    // `null` unlinks; `undefined` leaves the link untouched.
+    if (body.customerId) {
+      const customer = await prisma.customer.findFirst({
+        where: { id: body.customerId, orgId: requireOrgId(req), deletedAt: null },
+      });
+      if (!customer) throw new ApiError(404, `Customer ${body.customerId} not found`);
+    }
     res.json(await prisma.project.update({ where: { id: req.params.id }, data: body }));
   },
   async updateStatus(req: Request, res: Response) {

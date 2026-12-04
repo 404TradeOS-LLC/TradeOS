@@ -100,7 +100,22 @@ describe("AIEstimateAssistService", () => {
 
     expect(result.scopeOfWork).toBe(DEFAULT_SCOPE);
     expect(result.knowledgeMatch.detectedTrade).toBe("Concrete");
-    expect(result.suggestions[0]?.resolution.status).toBe("resolved");
+    // Beta item #4b: the scope's own clause leads as a scope line, ahead
+    // of the package candidate.
+    expect(result.suggestions[0]).toMatchObject({
+      source: "scope-parse",
+      kind: "scope",
+      title: "Tear out and replace 250 sq ft of cracked concrete driveway",
+      quantity: 250,
+      unit: "SF",
+    });
+    const driveway = result.suggestions.find((suggestion) => suggestion.title === "Residential Driveway Base Package");
+    expect(driveway?.resolution.status).toBe("resolved");
+    // The CY quantity is derived from the driveway clause's own area and
+    // the "4 inch slab" fragment — not the scope-global 250 stamped on a
+    // CY package.
+    expect(driveway?.quantity).toBe(3.09);
+    expect(driveway?.reviewWarnings).toBeUndefined();
   });
 
   it("applies only accepted suggestions through the estimate engine", async () => {

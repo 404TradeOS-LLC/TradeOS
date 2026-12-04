@@ -1,29 +1,17 @@
-export interface DashboardWeatherAddressInput {
-  jobSiteAddresses: ReadonlyArray<string | null | undefined>;
-  persistedOrganizationAddress?: string | null;
-}
+import type { TodayWorkItem } from "./today-model";
 
-/**
- * Standing dashboard weather is intentionally disabled. Product direction requires
- * weather to appear only when a scheduled exterior job has an adverse forecast and
- * therefore belongs in the needs-attention queue. Keep this compatibility seam until
- * dashboard/page.tsx drops the old import; it returns null so no Census/NWS request is
- * performed from the generic dashboard header.
- */
-export function selectDashboardWeatherAddress(input: DashboardWeatherAddressInput): string | null {
-  void input;
-  return null;
-}
+type WeatherJob = Pick<TodayWorkItem, "kind" | "start" | "siteAddress">;
 
-export async function loadDashboardWeather<T>(
-  address: string | null,
-  lookup: (address: string) => Promise<T>
-): Promise<T | null> {
-  if (!address) return null;
-
-  try {
-    return await lookup(address);
-  } catch {
-    return null;
+/** Select an addressed job from Today’s authorized schedule, in start-time order. */
+export function selectDashboardWeatherJob<T extends WeatherJob>(work: readonly T[]): T | null {
+  let first: T | null = null;
+  let earliest = Infinity;
+  for (const item of work) {
+    if (item.kind !== "job" || !item.start || !item.siteAddress?.trim()) continue;
+    const start = Date.parse(item.start);
+    if (!Number.isFinite(start) || start >= earliest) continue;
+    first = item;
+    earliest = start;
   }
+  return first;
 }

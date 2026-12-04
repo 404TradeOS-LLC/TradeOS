@@ -54,18 +54,57 @@ const athenaExecutionTransitionCreate = jest.fn(async ({ data }: { data: { execu
 const athenaTelemetryRecordCreate = jest.fn(async ({ data }: { data: (typeof telemetryRows)[number] }) => {
   telemetryRows.push(data);
 });
+// Fluid PR-5: the kernel buffers spans and flushes them in one createMany.
+const athenaTelemetryRecordCreateMany = jest.fn(async ({ data }: { data: Array<(typeof telemetryRows)[number]> }) => {
+  telemetryRows.push(...data);
+  return { count: data.length };
+});
 const athenaGenerationRunCreate = jest.fn(async ({ data }: { data: FakeGenerationCreateData }) => {
   const row: FakeGenerationRow = { ...data, createdAt: new Date() };
   generationRows.push(row);
   return row;
 });
+// Sums the in-memory generation rows the way the SECURITY DEFINER function
+// would (org + chargeable statuses + UTC-day window + non-null
+// estimatedUsd), so the cap tests exercise the service against a faithful
+// ledger. The SQL values arrive as [orgId, dayStart, dayEnd].
+const athenaSpendQueryRaw = jest.fn(async (sql: { values: unknown[] }) => {
+  const [orgId, start, end] = sql.values as [string, Date, Date];
+  let sum = 0;
+  for (const row of generationRows) {
+    if (row.orgId !== orgId) continue;
+    if (row.status !== "succeeded" && row.status !== "failed") continue;
+    if (!(row.createdAt >= start && row.createdAt < end)) continue;
+    if (row.estimatedUsd == null) continue;
+    sum += row.estimatedUsd.toNumber();
+  }
+  return [{ spend_usd: { toNumber: () => sum } }];
+});
+
+const fakeTx = {
+  athenaExecution: { create: athenaExecutionCreate, update: athenaExecutionUpdate, findFirst: athenaExecutionFindFirst },
+  athenaExecutionTransition: { create: athenaExecutionTransitionCreate },
+  athenaTelemetryRecordRow: { create: athenaTelemetryRecordCreate, createMany: athenaTelemetryRecordCreateMany },
+  athenaGenerationRun: { create: athenaGenerationRunCreate },
+  $queryRaw: jest.fn(async () => []),
+};
 
 jest.mock("../db/client", () => ({
   prisma: {
     athenaExecution: { create: athenaExecutionCreate, update: athenaExecutionUpdate, findFirst: athenaExecutionFindFirst },
     athenaExecutionTransition: { create: athenaExecutionTransitionCreate },
-    athenaTelemetryRecordRow: { create: athenaTelemetryRecordCreate },
+    athenaTelemetryRecordRow: { create: athenaTelemetryRecordCreate, createMany: athenaTelemetryRecordCreateMany },
     athenaGenerationRun: { create: athenaGenerationRunCreate },
+    $queryRaw: athenaSpendQueryRaw,
+  },
+  // Fluid PR-4: the Athena stores run every persist through
+  // runInDatabaseTransaction(basePrisma, ...). The fake transaction just
+  // invokes the callback with the fake client — the stores call the mocked
+  // `prisma` proxy, not the transaction handle, so no ALS routing is needed
+  // here; the instrumented transaction behavior (open/close, set_config,
+  // rollback) is covered in tests/athena-chat-tx-split.test.ts.
+  basePrisma: {
+    $transaction: jest.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback(fakeTx)),
   },
 }));
 
@@ -73,9 +112,12 @@ import type { AthenaApprovalVerifier } from "../modules/athena-action-engine/app
 import { createInMemoryAthenaIdempotencyStore } from "../modules/athena-action-engine/idempotency";
 import { computeCanonicalInputHash } from "../modules/athena-action-engine/inputHash";
 import { AthenaKernelService } from "../modules/athena-kernel/service";
-import { AthenaProviderAdapter } from "../modules/athena-kernel/provider";
-import { athenaCancellationError } from "../modules/athena-kernel/errors";
+import * as athenaClaims from "../modules/athena-kernel/claims";
+import * as athenaPlanner from "../modules/athena-planner/planner";
+import { AthenaProviderAdapter, GoogleGeminiAthenaProvider } from "../modules/athena-kernel/provider";
+import { AthenaKernelError, athenaCancellationError } from "../modules/athena-kernel/errors";
 import { AthenaActorContext } from "../modules/athena-kernel/types";
+import { createTestContextProvider } from "../modules/athena-context-engine/fixtures/testContextProvider";
 import { createAthenaContextRegistry } from "../modules/athena-context-engine/registry";
 import { createDispatchProvider } from "../modules/athena-context-engine/providers/dispatchProvider";
 import { createKnowledgeEngineProvider } from "../modules/athena-context-engine/providers/knowledgeEngineProvider";
@@ -88,7 +130,11 @@ import { createAthenaMemoryService } from "../modules/athena-memory/service";
 import type { AthenaMemoryService } from "../modules/athena-memory/service";
 import type { AthenaMemoryCandidateExtractor } from "../modules/athena-memory/types";
 import type { JobsService } from "../modules/jobs/service";
-import type { PaginatedJobsDTO } from "../modules/jobs/types";
+import type { DispatchSummaryDTO, JobSummaryDTO, PaginatedJobsDTO, ScheduleConflictResultDTO } from "../modules/jobs/types";
+import { createOptimizeDayTool } from "../modules/athena-tools/dispatcher/optimizeDay.tool";
+import { createActiveJobsTool } from "../modules/athena-tools/dispatcher/activeJobs.tool";
+import { createCostbookCodeReferencesTool } from "../modules/athena-tools/costbook/codeReferences.tool";
+import { createEstimateCreateTool } from "../modules/athena-tools/estimator/createEstimate.tool";
 import { getRolePermissions } from "../domain";
 
 const baseEnv = { ATHENA_PROVIDER_MODE: "fake" } as NodeJS.ProcessEnv;
@@ -222,6 +268,9 @@ describe("AthenaKernelService", () => {
     expect(result.success).toBe(false);
     expect(result.state).toBe("expired");
     expect(result.error?.code).toBe("athena_deadline_exceeded");
+    // Terminal: a request-deadline timeout must not invite a retry that
+    // re-spends the full deadline.
+    expect(result.error?.retryable).toBe(false);
     expect(transitions.at(-1)?.toState).toBe("expired");
   });
 
@@ -253,6 +302,7 @@ describe("AthenaKernelService", () => {
 
     expect(result.success).toBe(true);
     expect(result.state).toBe("needs_clarification");
+    expect(result.contextUsed).toEqual([]);
     expect(result.followUps.length).toBeGreaterThan(0);
     expect(executions.get(result.executionId)?.roundTrips).toBe(1);
   });
@@ -311,6 +361,7 @@ describe("AthenaKernelService", () => {
       expect(result.state).toBe("expired");
       expect(result.error?.category).toBe("timeout");
       expect(result.error?.code).toBe("athena_deadline_exceeded");
+      expect(result.error?.retryable).toBe(false);
     } finally {
       Date.now = originalNow;
     }
@@ -356,6 +407,10 @@ describe("AthenaKernelService", () => {
     expect(result.state).toBe("cancelled");
     expect(result.error?.category).toBe("timeout");
     expect(result.error?.code).toBe("athena_provider_timeout");
+    expect(result.contextUsed).toEqual([]);
+    // Terminal: a provider timeout must not invite a retry that re-spends
+    // up to another full provider deadline.
+    expect(result.error?.retryable).toBe(false);
   }, 10_000);
 
   it("cancels mid-flight when the client disconnects during a slow provider call, reflecting client cancellation rather than the provider's own rejection reason", async () => {
@@ -417,7 +472,9 @@ describe("AthenaKernelService", () => {
   });
 
   it("emits a kernel span and finalizes the execution record even when telemetry recording itself fails", async () => {
-    athenaTelemetryRecordCreate.mockRejectedValueOnce(new Error("telemetry sink unavailable"));
+    // Fluid PR-5: spans flush in one createMany after the response is
+    // determined, so the failure is mocked on the batch call.
+    athenaTelemetryRecordCreateMany.mockRejectedValueOnce(new Error("telemetry sink unavailable"));
     const service = new AthenaKernelService();
     const result = await service.handleRequest({
       request: { message: "What is the status of this project?", requestSource: "http" },
@@ -509,6 +566,123 @@ describe("AthenaKernelService", () => {
       });
 
       expect(result.success).toBe(true);
+    });
+
+    it("attaches AIE-003 evidence claims to the draft result alongside contextUsed (Slice 1)", async () => {
+      const contextRegistry = createAthenaContextRegistry();
+      contextRegistry.register(createKnowledgeEngineProvider());
+
+      const service = new AthenaKernelService();
+      const result = await service.handleRequest({
+        request: { message: "What's the cost of drywall?", requestSource: "http" },
+        actor: actor(),
+        requestId: "req-a5-claims-1",
+        env: { ...routerEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+        contextRegistry,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.message).toEqual(expect.any(String));
+      // Slice 4 (AIE-005): each entry also carries the claims built from
+      // its section — claim id + assembly state — while the
+      // provider-section counts stay for compatibility.
+      expect(result.contextUsed).toEqual([
+        {
+          providerId: "tradeos.athena.context.knowledge-engine",
+          label: "Knowledge Engine Context",
+          itemCount: expect.any(Number),
+          claims: (result.claims ?? []).map((claim) => ({ claimId: claim.id, state: claim.state })),
+        },
+      ]);
+      // Claims are computed and attached, not yet rendered or enforced:
+      // every KE reference row caps at unverified (unverified-legacy,
+      // orgId null) in Slice 1.
+      expect(result.claims).toBeDefined();
+      expect(result.claims?.length).toBeGreaterThan(0);
+      expect(result.claims?.every((claim) => claim.state === "unverified")).toBe(true);
+      expect(result.claims?.every((claim) => claim.evidence[0]?.kind === "knowledge-reference")).toBe(true);
+      expect(result.claims?.every((claim) => claim.evidence[0]?.orgId === null)).toBe(true);
+    });
+
+    it("reports a malformed claim as a validation error, never an unknown error", async () => {
+      // AIE-020 (C013): a claim that fails the runtime validator must surface
+      // as the documented safe validation error — validator details stay
+      // internal and the client never sees athena_unknown_error for it.
+      const buildClaimsSpy = jest.spyOn(athenaClaims, "buildClaims").mockReturnValue([
+        {
+          id: "claim-bad",
+          kind: "amount",
+          subjectId: "subject-1",
+          field: "unitCost",
+          value: "12.50",
+          evidence: [
+            {
+              kind: "org-record",
+              providerId: "costbook",
+              providerVersion: "1.0.0",
+              sourceId: "mat-1",
+              fetchedAt: "2026-12-02T00:00:00.000Z",
+              provenanceStatus: "documented",
+              orgId: "org-1",
+            },
+          ],
+          state: "verified",
+          derivedAt: "2026-12-02T00:00:00.000Z",
+          undocumentedKey: true,
+        } as never,
+      ]);
+      try {
+        const service = new AthenaKernelService();
+        const result = await service.handleRequest({
+          request: { message: "What is the status of this project this week?", requestSource: "http" },
+          actor: actor(),
+          requestId: "req-bad-claim",
+          env: { ...routerEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+        });
+
+        expect(result.success).toBe(false);
+        expect(result.state).toBe("failed");
+        expect(result.error?.code).toBe("athena_validation_failed");
+        expect(result.error?.category).toBe("validation");
+        expect(result.error?.retryable).toBe(false);
+        expect(result.error?.safeSummary).not.toContain("undocumentedKey");
+      } finally {
+        buildClaimsSpy.mockRestore();
+      }
+    });
+
+    it("reports a malformed plan as a validation error, never an unknown error", async () => {
+      // AIE-020 (C004): same translation on the plan validator — a malformed
+      // plan fails the request closed as a validation error.
+      const buildPlanSpy = jest.spyOn(athenaPlanner, "buildAthenaPlan").mockReturnValue({
+        version: "1.0.0",
+        planId: "plan-1",
+        status: "ready",
+        intent: "dispatch_overview",
+        risk: "low",
+        steps: [],
+        requiredApprovals: [],
+        assumptions: [],
+        undocumentedKey: true,
+      } as never);
+      try {
+        const service = new AthenaKernelService();
+        const result = await service.handleRequest({
+          request: { message: "What is the status of this project this week?", requestSource: "http" },
+          actor: actor(),
+          requestId: "req-bad-plan",
+          env: { ...routerEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+        });
+
+        expect(result.success).toBe(false);
+        expect(result.state).toBe("failed");
+        expect(result.error?.code).toBe("athena_validation_failed");
+        expect(result.error?.category).toBe("validation");
+        expect(result.error?.retryable).toBe(false);
+        expect(result.error?.safeSummary).not.toContain("undocumentedKey");
+      } finally {
+        buildPlanSpy.mockRestore();
+      }
     });
 
     it("denies a tool_call step using the resolved tool's real required permissions, never a hardcoded [] - and never calls the provider", async () => {
@@ -636,6 +810,107 @@ describe("AthenaKernelService", () => {
       });
 
       expect(fetched).toBe(false);
+    });
+  });
+
+  it("denies code-reference lookup when the authenticated grant omits costbook.read", async () => {
+    const tool = createCostbookCodeReferencesTool();
+    const execute = jest.fn(tool.execute);
+    const toolRegistry = createAthenaToolRegistry();
+    toolRegistry.register({ ...tool, execute });
+    const provider: AthenaProviderAdapter = { generateDraft: jest.fn() };
+
+    const result = await new AthenaKernelService().handleRequest({
+      request: { message: "What permits do I need in Vigo County, IN?", requestSource: "http" },
+      actor: actor({ permissions: ["crm.read"] }),
+      requestId: "codes-reference-denied",
+      env: { ...baseEnv, ATHENA_ROUTER_PLANNER_ENABLED: "true", ATHENA_ACTION_ENGINE_ENABLED: "true" },
+      toolRegistry,
+      provider,
+    });
+
+    expect(result.state).toBe("denied");
+    expect(execute).not.toHaveBeenCalled();
+    expect(provider.generateDraft).not.toHaveBeenCalled();
+  });
+
+  describe("context used", () => {
+    const request = { message: "Show me the dispatch board", requestSource: "http" as const };
+    const env = { ...baseEnv, ATHENA_ROUTER_PLANNER_ENABLED: "true", ATHENA_DRAFT_RESPONSES_ENABLED: "true" };
+
+    it.each(["draft", "tool"] as const)("lists exactly the contributing providers on the %s path", async (path) => {
+      const contextRegistry = createAthenaContextRegistry();
+      const customer = createTestContextProvider({ id: "tradeos.athena.context.customers", name: "Customer Context", section: "customers", itemCount: 2, data: { customers: ["Private customer one", "Private customer two"] } });
+      const dispatch = createTestContextProvider({ id: "tradeos.athena.context.dispatch", name: "Dispatch Context", section: "dispatch", itemCount: 1 });
+      const emptyFetch = jest.fn();
+      const failedFetch = jest.fn(async () => { throw new Error("lookup failed"); });
+      const skippedFetch = jest.fn();
+      contextRegistry.register(customer);
+      contextRegistry.register(dispatch);
+      contextRegistry.register(createTestContextProvider({ id: "tradeos.athena.context.estimates", section: "estimates", itemCount: 0, data: { estimates: [] }, onFetch: emptyFetch }));
+      contextRegistry.register(createTestContextProvider({ id: "tradeos.athena.context.memory", section: "memory", provideImpl: failedFetch }));
+      contextRegistry.register(createTestContextProvider({ id: "tradeos.athena.context.mobile-field", section: "mobile", activation: "explicit_only", onFetch: skippedFetch }));
+      contextRegistry.register(createTestContextProvider({ id: "tradeos.athena.context.costbook", section: "costbook", maxBytes: 10 }));
+
+      const toolRegistry = createAthenaToolRegistry();
+      const toolExecuted = jest.fn();
+      const tool = createEchoFixtureTool({ onExecuted: toolExecuted });
+      toolRegistry.register(tool);
+      const generateDraft = jest.fn(async () => ({ text: "Draft from assembled context.", provider: "fixture", model: "test" }));
+
+      const result = await new AthenaKernelService().handleRequest({
+        request,
+        actor: actor(),
+        requestId: "req-context-used",
+        env: { ...env, ATHENA_ACTION_ENGINE_ENABLED: path === "tool" ? "true" : "false" },
+        contextRegistry,
+        provider: { generateDraft },
+        toolRegistry,
+        candidateTools: path === "tool"
+          ? [{ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: { message: "hi" } }]
+          : [],
+      });
+
+      expect(result.state).toBe("succeeded");
+      expect(result.message).toBe(path === "tool" ? "Echoed the provided message." : "Draft from assembled context.");
+      expect(toolExecuted).toHaveBeenCalledTimes(path === "tool" ? 1 : 0);
+      expect(generateDraft).toHaveBeenCalledTimes(path === "draft" ? 1 : 0);
+      expect(emptyFetch).toHaveBeenCalledTimes(1);
+      expect(failedFetch).toHaveBeenCalledTimes(1);
+      expect(skippedFetch).not.toHaveBeenCalled();
+      expect(result.contextUsed).toEqual([
+        { providerId: customer.id, label: customer.name, itemCount: 2 },
+        { providerId: dispatch.id, label: dispatch.name, itemCount: 1 },
+      ]);
+    });
+
+    it("returns an empty list for a generated draft when its only provider returned zero items", async () => {
+      const contextRegistry = createAthenaContextRegistry();
+      const onFetch = jest.fn();
+      contextRegistry.register(createTestContextProvider({ itemCount: 0, data: [], onFetch }));
+
+      const result = await new AthenaKernelService().handleRequest({
+        request, actor: actor(), requestId: "req-context-used-empty", env, contextRegistry,
+      });
+
+      expect(onFetch).toHaveBeenCalledTimes(1);
+      expect(result.message).toEqual(expect.any(String));
+      expect(result.contextUsed).toEqual([]);
+    });
+
+    it("returns an empty list when providers assembled items but the draft was disabled", async () => {
+      const contextRegistry = createAthenaContextRegistry();
+      const onFetch = jest.fn();
+      contextRegistry.register(createTestContextProvider({ onFetch }));
+
+      const result = await new AthenaKernelService().handleRequest({
+        request, actor: actor(), requestId: "req-context-used-disabled",
+        env: { ...env, ATHENA_DRAFT_RESPONSES_ENABLED: "false" }, contextRegistry,
+      });
+
+      expect(onFetch).toHaveBeenCalledTimes(1);
+      expect(result.message).toBeNull();
+      expect(result.contextUsed).toEqual([]);
     });
   });
 
@@ -890,5 +1165,354 @@ describe("AthenaKernelService", () => {
       expect(result.state).toBe("succeeded");
       expect(failingMemoryService.remember).toHaveBeenCalledTimes(1);
     });
+  });
+
+  describe("Draft-refusal regression (2026-11-25, all Athena flags on)", () => {
+    const regressionEnv = {
+      ...baseEnv,
+      ATHENA_ROUTER_PLANNER_ENABLED: "true",
+      ATHENA_ACTION_ENGINE_ENABLED: "true",
+      ATHENA_DRAFT_RESPONSES_ENABLED: "true",
+    } as NodeJS.ProcessEnv;
+
+    function buildFakeDispatchSummary(): DispatchSummaryDTO {
+      return {
+        activeJobs: 5,
+        unscheduledJobs: 0,
+        scheduledToday: 3,
+        overdueActionable: 0,
+        needsAttention: 0,
+        timezone: { source: "organization", value: "America/Chicago" },
+        todayRangeUtc: { start: "2026-11-25T06:00:00.000Z", end: "2026-11-26T06:00:00.000Z" },
+        weekRangeUtc: { start: "2026-11-25T06:00:00.000Z", end: "2026-12-02T06:00:00.000Z" },
+        generatedAt: "2026-11-25T12:00:00.000Z",
+        scope: { source: "organization", role: "owner" },
+      };
+    }
+
+    // Production-shaped registry: both read-only dispatch tools (the
+    // registry used to omit active-jobs, which hid the kernel dropping the
+    // optimize-day schedule summary) plus the write tool whose required
+    // input used to fail every plain question. The estimate tool must
+    // never execute for a read-only question.
+    function buildRegressionRegistry(): {
+      registry: AthenaToolRegistry;
+      counts: () => { optimizeDay: number; activeJobs: number; createEstimate: number };
+    } {
+      const registry = createAthenaToolRegistry();
+      let optimizeDay = 0;
+      let activeJobs = 0;
+      let createEstimate = 0;
+      registry.register(
+        createOptimizeDayTool({
+          jobs: {
+            getDispatchSummary: async () => {
+              optimizeDay += 1;
+              return buildFakeDispatchSummary();
+            },
+            getScheduleConflicts: async (): Promise<ScheduleConflictResultDTO> => ({ conflicts: [], overrideAllowed: true }),
+          },
+        })
+      );
+      const fakeActiveJobs: JobSummaryDTO[] = [
+        {
+          id: "job-1",
+          jobNumber: "JOB-2026-000001",
+          title: "Furnace repair",
+          jobType: "repair",
+          status: "scheduled",
+          priority: "medium",
+          scheduledStart: "2026-11-25T14:00:00.000Z",
+          scheduledEnd: "2026-11-25T16:00:00.000Z",
+          archivedAt: null,
+        },
+        {
+          id: "job-2",
+          jobNumber: "JOB-2026-000002",
+          title: "Roof inspection",
+          jobType: "inspection",
+          status: "dispatched",
+          priority: "medium",
+          scheduledStart: "2026-11-25T16:00:00.000Z",
+          scheduledEnd: "2026-11-25T17:00:00.000Z",
+          archivedAt: null,
+        },
+      ];
+      registry.register(
+        createActiveJobsTool({
+          jobs: {
+            getDispatchSummary: async () => {
+              activeJobs += 1;
+              return buildFakeDispatchSummary();
+            },
+            list: async (): Promise<PaginatedJobsDTO> => ({ items: fakeActiveJobs, page: 1, pageSize: 25, total: fakeActiveJobs.length }),
+          },
+        })
+      );
+      registry.register(
+        createEstimateCreateTool({
+          estimateEngine: {
+            create: async () => {
+              createEstimate += 1;
+              throw new Error("create-estimate must not execute for a read-only question");
+            },
+          } as never,
+        })
+      );
+      return { registry, counts: () => ({ optimizeDay, activeJobs, createEstimate }) };
+    }
+
+    function buildContextRegistry() {
+      const contextRegistry = createAthenaContextRegistry();
+      contextRegistry.register(
+        createDispatchProvider(
+          {},
+          {
+            async list() {
+              return { items: [], page: 1, pageSize: 25, total: 0 };
+            },
+            async getById() {
+              throw new Error("not found");
+            },
+          } as Pick<JobsService, "list" | "getById">
+        )
+      );
+      return contextRegistry;
+    }
+
+    async function ask(message: string, requestId: string) {
+      const { registry, counts } = buildRegressionRegistry();
+      const service = new AthenaKernelService();
+      const result = await service.handleRequest({
+        request: { message, requestSource: "http" },
+        actor: actor(),
+        requestId,
+        env: regressionEnv,
+        toolRegistry: registry,
+        contextRegistry: buildContextRegistry(),
+      });
+      return { result, counts };
+    }
+
+    it("answers 'How many active jobs do I have today?' from the live dispatch tool instead of failing input validation", async () => {
+      const { result, counts } = await ask("How many active jobs do I have today?", "req-regression-q2");
+
+      expect(result.success).toBe(true);
+      expect(result.state).toBe("succeeded");
+      expect(result.message).toContain("5 active jobs");
+      expect(counts().optimizeDay).toBe(1);
+      expect(counts().createEstimate).toBe(0);
+    });
+
+    it("answers 'What's on my schedule today?' instead of denying it as a mutation", async () => {
+      const { result, counts } = await ask("What's on my schedule today?", "req-regression-q1");
+
+      expect(result.success).toBe(true);
+      expect(result.state).toBe("succeeded");
+      expect(result.message).toContain("5 active jobs");
+      expect(counts().optimizeDay).toBe(1);
+      expect(counts().createEstimate).toBe(0);
+    });
+
+    it("preserves the optimize-day schedule summary when active-jobs also runs for a schedule question", async () => {
+      const { result, counts } = await ask("What's on my schedule today?", "req-regression-q1-combined");
+
+      expect(result.success).toBe(true);
+      expect(result.state).toBe("succeeded");
+      // The kernel used to return only the last tool's result, so the
+      // active-job list overwrote the day's schedule summary (scheduled
+      // count, conflicts, warnings). Both halves must survive.
+      expect(result.message).toContain("3 scheduled");
+      expect(result.message).toContain("JOB-2026-000001");
+      expect(counts().optimizeDay).toBe(1);
+      expect(counts().activeJobs).toBe(1);
+      expect(counts().createEstimate).toBe(0);
+    });
+
+    it("answers the draft-a-summary schedule question instead of denying it", async () => {
+      const { result, counts } = await ask("Draft a short summary of my schedule today for me to review.", "req-regression-q3");
+
+      expect(result.success).toBe(true);
+      expect(result.state).toBe("succeeded");
+      expect(result.message).toContain("5 active jobs");
+      expect(counts().optimizeDay).toBe(1);
+      expect(counts().createEstimate).toBe(0);
+    });
+
+    it("returns a provider draft for a plain question and executes no tool", async () => {
+      const { result, counts } = await ask("What is the status of this project?", "req-regression-draft");
+
+      expect(result.success).toBe(true);
+      expect(result.state).toBe("succeeded");
+      expect(result.message).toBe("This is a draft-only Athena response. No business records were changed.");
+      expect(counts().optimizeDay).toBe(0);
+      expect(counts().createEstimate).toBe(0);
+    });
+  });
+});
+
+describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
+  beforeEach(() => {
+    executions.clear();
+    transitions.length = 0;
+    telemetryRows.length = 0;
+    generationRows.length = 0;
+    jest.clearAllMocks();
+  });
+
+  function seedSpendUsd(amounts: number[], status: "succeeded" | "failed" = "succeeded"): void {
+    for (const amount of amounts) {
+      generationRows.push({
+        id: `gen-seed-${generationRows.length}`,
+        orgId: "org-1",
+        actorUserId: "user-1",
+        requestId: "req-seed",
+        traceId: "trace-seed",
+        provider: "google",
+        model: "gemini-3.5-flash-lite",
+        status,
+        inputTokens: 100,
+        outputTokens: 50,
+        estimatedUsd: { toNumber: () => amount },
+        latencyMs: 100,
+        toolNamesJson: [],
+        provenanceJson: {},
+        retentionExpiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000),
+        createdAt: new Date(),
+      });
+    }
+  }
+
+  function realProvider(): GoogleGeminiAthenaProvider {
+    return new GoogleGeminiAthenaProvider({ GEMINI_API_KEY: "test-key" } as NodeJS.ProcessEnv);
+  }
+
+  async function askDraft(requestId: string, env: NodeJS.ProcessEnv, provider?: AthenaProviderAdapter) {
+    const service = new AthenaKernelService();
+    return service.handleRequest({
+      request: { message: "What is the status of this project this week?", requestSource: "http" },
+      actor: actor(),
+      requestId,
+      env,
+      provider,
+    });
+  }
+
+  function hasCapTripSpan(): boolean {
+    return telemetryRows.some(
+      (row) => row.spanType === "model" && row.status === "error" && (row.metadataJson as { errorCode?: string } | null)?.errorCode === "athena_daily_spend_cap_reached"
+    );
+  }
+
+  it("pauses real drafts at the cap without calling the provider", async () => {
+    seedSpendUsd([0.6, 0.5]);
+    const provider = realProvider();
+    const generateDraft = jest.spyOn(provider, "generateDraft");
+
+    const result = await askDraft("req-cap-hit", { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv, provider);
+
+    expect(result.success).toBe(true);
+    expect(result.state).toBe("succeeded");
+    expect(result.message).toBeNull();
+    expect(result.warnings.some((w) => w.code === "athena_daily_spend_cap_reached")).toBe(true);
+    expect(generateDraft).not.toHaveBeenCalled();
+    expect(hasCapTripSpan()).toBe(true);
+  });
+
+  it("calls the real provider once when spend is below the cap", async () => {
+    seedSpendUsd([0.5]);
+    const provider = realProvider();
+    const generateDraft = jest.spyOn(provider, "generateDraft").mockResolvedValue({
+      text: "Here is your draft.",
+      provider: "google",
+      model: "gemini-3.5-flash-lite",
+      inputTokens: 100,
+      outputTokens: 50,
+      estimatedUsd: 0.0002,
+    });
+
+    const result = await askDraft("req-cap-miss", { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv, provider);
+
+    expect(generateDraft).toHaveBeenCalledTimes(1);
+    expect(result.success).toBe(true);
+    expect(result.message).toBe("Here is your draft.");
+    expect(hasCapTripSpan()).toBe(false);
+  });
+
+  it("honors a configured cap below the default", async () => {
+    seedSpendUsd([0.5]);
+    const provider = realProvider();
+    const generateDraft = jest.spyOn(provider, "generateDraft");
+
+    const result = await askDraft(
+      "req-cap-custom",
+      { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true", ATHENA_DAILY_SPEND_CAP_USD: "0.10" } as NodeJS.ProcessEnv,
+      provider
+    );
+
+    expect(generateDraft).not.toHaveBeenCalled();
+    expect(result.message).toBeNull();
+    expect(result.warnings.some((w) => w.code === "athena_daily_spend_cap_reached")).toBe(true);
+  });
+
+  it("never caps the fake provider, even when spend is over the cap", async () => {
+    seedSpendUsd([0.6, 0.5]);
+
+    const result = await askDraft("req-cap-fake", { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv);
+
+    expect(result.success).toBe(true);
+    expect(result.message).not.toBeNull();
+    expect(hasCapTripSpan()).toBe(false);
+  });
+
+  it("counts failed rows with chargeable usage toward the cap", async () => {
+    seedSpendUsd([0.6], "failed");
+    seedSpendUsd([0.5]);
+    const provider = realProvider();
+    const generateDraft = jest.spyOn(provider, "generateDraft");
+
+    const result = await askDraft("req-cap-failed-rows", { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv, provider);
+
+    expect(generateDraft).not.toHaveBeenCalled();
+    expect(result.message).toBeNull();
+    expect(result.warnings.some((w) => w.code === "athena_daily_spend_cap_reached")).toBe(true);
+  });
+
+  it("persists a failed generation row when a blocked response consumed tokens, and still reports the failure", async () => {
+    const provider = realProvider();
+    jest.spyOn(provider, "generateDraft").mockRejectedValue(
+      new AthenaKernelError({
+        code: "athena_provider_empty_response",
+        category: "service",
+        retryable: false,
+        safeSummary: "Athena could not complete this request.",
+        inputTokens: 1000,
+        outputTokens: 0,
+        estimatedUsd: 0.0003,
+        model: "gemini-3.5-flash-lite",
+      })
+    );
+
+    const result = await askDraft("req-cap-blocked", { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv, provider);
+
+    expect(result.success).toBe(false);
+    expect(result.state).toBe("failed");
+    expect(result.error?.code).toBe("athena_provider_empty_response");
+    const failedRow = generationRows.find((row) => row.status === "failed");
+    expect(failedRow).toBeDefined();
+    expect(failedRow?.estimatedUsd?.toNumber()).toBeCloseTo(0.0003);
+    expect(failedRow?.failureCode).toBe("athena_provider_empty_response");
+    expect(failedRow?.provider).toBe("google");
+  });
+
+  it("does not persist a failed row when the provider error carries no chargeable usage", async () => {
+    const provider = realProvider();
+    jest.spyOn(provider, "generateDraft").mockRejectedValue(new Error("raw upstream provider stack trace, do not leak"));
+
+    const result = await askDraft("req-cap-no-usage", { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv, provider);
+
+    expect(result.success).toBe(false);
+    expect(result.state).toBe("failed");
+    expect(generationRows.filter((row) => row.status === "failed")).toHaveLength(0);
   });
 });

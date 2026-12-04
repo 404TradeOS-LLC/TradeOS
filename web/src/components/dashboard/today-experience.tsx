@@ -2,14 +2,17 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
-import { AlertTriangle, ArrowRight, BriefcaseBusiness, CalendarClock, CheckCheck, ChevronDown, ChevronRight, ClipboardList, Clock3, ExternalLink, Filter, ListTodo, MapPin, RefreshCw, Search, ShieldCheck, Sparkles, Users, WifiOff, X } from "lucide-react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import { AlertTriangle, ArrowRight, BriefcaseBusiness, CalendarClock, CheckCheck, ChevronRight, ClipboardList, Clock3, ExternalLink, Filter, ListTodo, MapPin, RefreshCw, Search, ShieldCheck, Users, WifiOff, X } from "lucide-react";
 import { AthenaWorkspace } from "@/components/athena/athena-workspace";
+import { buildAthenaScopeOptions } from "@/lib/athena-scope-options";
 import { ThemeToggle } from "@/components/shared/theme-toggle";
 import { AttentionItem } from "./attention-item";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { canUseUniversalCreate } from "@/lib/universal-create-access";
 import { buildUniversalCreateHref } from "@/lib/universal-create";
+import { buildDayMapPins } from "@/lib/today-map";
+import { DayMap } from "./day-map";
 import { formatInvoiceCurrency } from "@/lib/document-workflow";
 import type { TodayData, TodayAttentionItem, TodayWorkItem } from "@/lib/today-model";
 import { TodayTaskEditor } from "./today-task-editor";
@@ -84,9 +87,12 @@ function WorkRow({ item, onOpen, timeZone, showDate = false }: { item: TodayWork
     <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{item.title}</span><span className="mt-1 block text-xs leading-5 text-muted-foreground">{item.context}</span><span className="text-xs text-muted-foreground">{item.assignee || "Unassigned"} · {item.status.replaceAll("_", " ")}</span></span><ChevronRight className="shrink-0 text-muted-foreground" size={16} />
   </button></li>;
 }
-function Timeline({ work, timeZone, onOpen }: { work: TodayWorkItem[]; timeZone: string; onOpen: (item: Selection) => void }) {
+function Timeline({ work, timeZone, onOpen, weather }: { work: TodayWorkItem[]; timeZone: string; onOpen: (item: Selection) => void; weather?: ReactNode }) {
   const scheduled = work.filter(item => item.start && Number.isFinite(Date.parse(item.start)));
-  return <section className="today-panel"><div className="today-panel-heading"><div><h2>Day timeline</h2><p>Scheduled work · {timeZone}</p></div><span className="text-xs text-muted-foreground" title="Crew-location tracking is not connected">Map unavailable</span></div>
+  const pins = buildDayMapPins(work);
+  return <section className="today-panel"><div className="today-panel-heading"><div><h2>Day timeline</h2><p>Scheduled work · {timeZone}</p></div></div>
+    {pins.length ? <DayMap pins={pins} timeZone={timeZone} /> : null}
+    {weather}
     {scheduled.length ? <div className="today-timeline" tabIndex={0} aria-label="Scrollable daily timeline"><div className="today-timeline-inner">
       <div className="today-hours">{[0,4,8,12,16,20,24].map(hour => <span key={hour}>{hour === 0 || hour === 24 ? 12 : hour > 12 ? hour - 12 : hour}{hour >= 12 && hour < 24 ? " PM" : " AM"}</span>)}</div>
       {scheduled.map(item => {
@@ -118,17 +124,17 @@ function ContextWorkspace({ selected, onClose, timeZone, role, online, onTaskSav
     {selected ? <div className="today-context"><div className="flex items-start justify-between gap-4"><div><p className="today-eyebrow">{selected.source || "Work"} workspace</p><h2 id="today-context-title" className="mt-3 font-heading text-2xl font-semibold">{selected.title}</h2></div><button type="button" autoFocus disabled={saving} onClick={onClose} aria-label="Close workspace" className="today-icon-button"><X size={20} /></button></div><p className="mt-5 text-sm leading-7 text-muted-foreground">{selected.context}</p><dl className="my-6 grid grid-cols-2 gap-5 rounded-xl border border-border p-4 text-sm"><div><dt className="text-xs text-muted-foreground">Responsible party</dt><dd className="mt-1">{selected.assignee || "Not assigned"}</dd></div><div><dt className="text-xs text-muted-foreground">Status</dt><dd className="mt-1 capitalize">{selected.status?.replaceAll("_", " ") || "Requires review"}</dd></div>{selected.dueAt ? <div><dt className="text-xs text-muted-foreground">Due</dt><dd className="mt-1">{localDate(selected.dueAt, selected.task || ["task", "tasks", "job tasks"].includes(selected.source?.toLowerCase() || "") ? "UTC" : timeZone)}</dd></div> : null}</dl>{jobLifecycleState ? <div className="mt-6"><LifecycleLine label="Job progress" stages={JOB_LIFECYCLE_STAGES} current={jobLifecycleState.current} completed={jobLifecycleState.completed} /></div> : null}{selected.task && canUpdateTodayTask(role, selected.task) ? <TodayTaskEditor key={selected.task.taskId} task={selected.task} online={online} onBusy={setSaving} onSaved={onTaskSaved} /> : null}<Link href={selected.href} aria-disabled={saving || undefined} onClick={event => { if (saving) event.preventDefault(); else onClose(); }} className={buttonVariants({ className: "w-full min-h-11" })}>{selected.action}<ExternalLink size={16} /></Link><p className="mt-4 text-xs leading-6 text-muted-foreground">Review details, history, and permitted actions in the source workspace. Today refreshes from saved records; an item stays open until its source is resolved.</p></div> : null}
   </dialog>;
 }
-export function TodayExperience({ data, initialView = "today" }: { data: TodayData; initialView?: View }) {
+export function TodayExperience({ data, initialView = "today", weather }: { data: TodayData; initialView?: View; weather?: ReactNode }) {
   const router = useRouter();
   const [pending, refresh] = useTransition();
   const [selected, setSelected] = useState<Selection | null>(null);
   const [taskFeedback, setTaskFeedback] = useState<string | null>(null);
+  const attentionSearchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [source, setSource] = useState("all");
   const [priority, setPriority] = useState("all");
   const [assignee, setAssignee] = useState("all");
   const [workKind, setWorkKind] = useState("all");
-  const [athenaOpen, setAthenaOpen] = useState(initialView === "today");
   const [online, setOnline] = useState(true);
   const [now, setNow] = useState(data.generatedAt);
   useEffect(() => {
@@ -148,6 +154,14 @@ export function TodayExperience({ data, initialView = "today" }: { data: TodayDa
   const stale = Date.parse(now) - Date.parse(data.generatedAt) > 180_000;
   const roleLabel = data.viewer.presentation === "owner" ? "Owner" : data.viewer.presentation === "office" ? "Office manager" : "Field crew";
   const attention = data.attention.filter(item => (source === "all" || item.source === source) && (priority === "all" || item.priority === priority) && (assignee === "all" || item.assignee === assignee) && `${item.title} ${item.context} ${item.assignee || ""} ${item.action}`.toLowerCase().includes(query.toLowerCase()));
+  const hasAttentionFilters = Boolean(query || source !== "all" || priority !== "all" || assignee !== "all");
+  function clearQueueFilters() {
+    setQuery("");
+    setSource("all");
+    setPriority("all");
+    setAssignee("all");
+    attentionSearchRef.current?.focus();
+  }
   const restrictedSources = data.sources.filter(s => s.state === "restricted");
   const work = data.work.filter(item => workKind === "all" || item.kind === workKind);
   const next = data.attention[0] || data.progress[0];
@@ -157,20 +171,38 @@ export function TodayExperience({ data, initialView = "today" }: { data: TodayDa
     <div className="today-page-toolbar"><div className="flex min-w-0 items-center gap-3"><span className="today-eyebrow">Command center</span><span className="today-role"><ShieldCheck size={12} />{roleLabel}</span></div><div className="flex items-center gap-2"><ThemeToggle /><button type="button" className="today-icon-button" disabled={pending || !online} onClick={() => refresh(() => router.refresh())} aria-label="Refresh Today"><RefreshCw size={17} className={pending ? "animate-spin" : ""} /></button></div></div>
     {taskFeedback ? <p role="status" className="today-service-notice"><CheckCheck size={16} />{taskFeedback}</p> : null}
     {!online ? <p role="status" className="today-service-notice"><WifiOff size={16} />Offline. Showing the last loaded records; reconnect before making changes.</p> : stale ? <p role="status" className="today-service-notice">This view may be stale. Refresh to load current records.</p> : null}
-    <section className="today-panel today-athena mb-4"><button type="button" className="today-athena-toggle" aria-label="Athena Operations partner" aria-expanded={athenaOpen} aria-controls="today-athena-body" onClick={() => setAthenaOpen(!athenaOpen)}><Sparkles size={22} className="text-primary" /><span className="flex-1 text-left"><span className="font-heading text-lg font-semibold">Athena</span><span className="ml-2 text-[10px] font-medium uppercase tracking-widest text-muted-foreground">Operations partner</span><span className="mt-1 block text-xs text-muted-foreground">{data.attention[0] ? `Start here: ${data.attention[0].title}` : "Bring your next operational question."}</span></span><ChevronDown size={18} className={cn("transition-transform", athenaOpen && "rotate-180")} /></button><div id="today-athena-body" hidden={!athenaOpen} className="border-t border-border p-4 sm:p-5">{data.athenaEnabled ? <><div className="mb-5 grid gap-2 md:grid-cols-3">{data.attention.slice(0,3).map((item,i) => <button type="button" className="rounded-xl border border-border bg-background p-3 text-left text-sm" key={item.id} onClick={() => setSelected(item)}><span className="mr-2 text-primary">0{i+1}</span>{item.title}<span className="mt-2 block text-xs text-muted-foreground">{item.action} →</span></button>)}</div><AthenaWorkspace key={data.viewer.estimateHandoffIdentity ?? "no-estimate-handoff"} selectedScope={{ page: initialView === "attention" ? "/dashboard/needs-you" : initialView === "work" ? "/dashboard/work" : "/dashboard" }} compact={initialView === "today"} canCreateEstimate={canUseUniversalCreate("estimate", data.viewer.role, data.athenaEnabled)} estimateHandoffIdentity={data.viewer.estimateHandoffIdentity} /></> : <p className="text-sm text-muted-foreground">Athena is unavailable for this workspace. Your operational records remain available.</p>}</div></section>
     {initialView === "today" ? <section className="today-hero"><div className="today-hero-image" aria-hidden="true" /><div className="today-hero-content"><p className="today-eyebrow">Your day. Under control.</p><h1 className="mt-3 font-heading text-4xl font-semibold tracking-tight sm:text-5xl">Today<span className="text-primary">.</span></h1><p className="mt-3 text-xs text-muted-foreground">{new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date(now))} · {localTime(now, timeZone)}</p><h2 className="mt-6 font-heading text-xl font-semibold sm:text-2xl">{greeting}, {data.viewer.name}.</h2><p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">{attentionCount == null ? "Some attention sources are unavailable. Review the visible items before assuming everything is clear." : attentionCount > 0 ? `${attentionCount} items need attention. Start with the highest-priority action, then keep today's work moving.` : "No unresolved items in the available attention sources. Review today's work and your next commitments."}</p>{next ? <button className="today-primary mt-5" type="button" onClick={() => setSelected(next)}>{next.action}<ArrowRight size={16} /></button> : <Link href={data.viewer.presentation === "field" ? "/field" : "/dispatch"} className="today-primary mt-5">Review today’s work <ArrowRight size={16} /></Link>}</div><div className="today-hero-caption"><span className="size-1.5 rounded-full bg-primary" />{data.companyName || "TradeOS"} · {timeZone}</div></section> : <div className="py-4"><Link href="/dashboard" className="text-sm text-muted-foreground hover:text-foreground">← Back to Today</Link><h1 className="mt-5 font-heading text-3xl font-semibold">{initialView === "attention" ? "Needs You" : "Today’s Work"}</h1><p className="mt-2 text-sm text-muted-foreground">{initialView === "attention" ? "Decisions and unresolved actions, ordered by urgency." : "Scheduled work, assignments, and the next commitment."}</p></div>}
+    {initialView === "today" ? <div className="mb-4">{data.athenaEnabled ? <AthenaWorkspace key={data.viewer.estimateHandoffIdentity ?? "no-estimate-handoff"} selectedScope={{ page: "/dashboard" }} scopeOptions={buildAthenaScopeOptions(data)} compact canCreateEstimate={canUseUniversalCreate("estimate", data.viewer.role, data.athenaEnabled)} estimateHandoffIdentity={data.viewer.estimateHandoffIdentity} /> : <div className="today-panel p-4 sm:p-5"><p className="text-sm text-muted-foreground">Athena is unavailable for this workspace. Your operational records remain available.</p></div>}</div> : null}
     <nav className="today-view-nav" aria-label="Today views"><Link aria-current={initialView === "today" ? "page" : undefined} href="/dashboard">Overview</Link><Link aria-current={initialView === "attention" ? "page" : undefined} href="/dashboard/needs-you">Needs You <span>{attentionBadge}</span></Link><Link aria-current={initialView === "work" ? "page" : undefined} href="/dashboard/work">Today’s Work</Link><span className="ml-auto hidden text-xs text-muted-foreground sm:block">Snapshot {localTime(data.generatedAt, timeZone)}</span></nav>
     {unavailable.length ? <details className="today-service-notice"><summary className="cursor-pointer">{unavailable.length} sources need a refresh · available records remain usable</summary><ul className="mt-2 space-y-2 text-xs">{unavailable.map(s => <li key={s.id}>{s.label}: {s.message || s.state}</li>)}</ul></details> : null}
 
     {initialView === "today" ? <section aria-label="Operational indicators" className="today-stats">{data.stats.map((stat, index) => { const Icon = ICONS[index % ICONS.length]; return <Link href={stat.href} key={stat.id} className="today-stat"><span className="today-record-icon bg-primary/10 text-primary"><Icon size={19} /></span><div><p className="font-heading text-2xl font-semibold tabular-nums">{stat.value == null ? "—" : stat.value}</p><p className="mt-1 text-xs font-medium">{stat.label}</p><p className="mt-1 text-[10px] leading-4 text-muted-foreground">{stat.helper}</p></div><ChevronRight className="ml-auto shrink-0 text-muted-foreground" size={14} /></Link>; })}</section> : null}
     <div className={cn("today-main-grid", initialView !== "today" && "today-main-grid-expanded", initialView === "attention" && "today-attention-grid")}>
       {initialView !== "work" ? <section className="today-panel today-attention"><div className="today-panel-heading"><div><h2>Needs You <span className="today-count">{attentionBadge}</span></h2><p>Unresolved actions · loaded records</p></div>{initialView === "today" ? <Link href="/dashboard/needs-you">View all <ChevronRight size={14} /></Link> : <Filter size={17} className="text-muted-foreground" />}</div>
-        {initialView === "attention" ? <div className="today-queue-filters"><label className="today-search"><Search size={16} /><input aria-label="Search attention items" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search work, customer, or action…" /></label><div className="flex flex-wrap gap-2"><div className="today-work-tabs today-queue-sources basis-full" role="group" aria-label="Filter by source">{["all", ...allSources].map((value) => <button key={value} type="button" aria-pressed={source === value} onClick={() => setSource(value)}>{value === "all" ? "All sources" : value}</button>)}</div><select aria-label="Filter by priority" value={priority} onChange={e => setPriority(e.target.value)}><option value="all">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="medium">Medium</option></select><select aria-label="Filter by assignee" value={assignee} onChange={e => setAssignee(e.target.value)}><option value="all">All assignees</option>{assignees.map(s => <option key={s}>{s}</option>)}</select></div><p className="text-xs text-muted-foreground" role="status">{attention.length} matching loaded records</p></div> : null}
-        {attention.length ? <ul>{attention.slice(0, initialView === "today" ? 4 : undefined).map(item => <AttentionRow key={item.id} item={item} onOpen={setSelected} />)}</ul> : <div className="today-empty"><CheckCheck className="mb-3 text-primary" size={24} /><p>{query || source !== "all" || priority !== "all" || assignee !== "all" ? "No items match these filters." : unavailable.length ? "No attention items loaded from the available sources. Check source status above." : "Nothing is waiting on you in the available sources."}</p></div>}
+        {initialView === "attention" ? <div className="today-queue-filters"><label className="today-search"><Search size={16} /><input ref={attentionSearchRef} aria-label="Search attention items" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search work, customer, or action…" /></label><div className="flex flex-wrap gap-2"><div className="today-work-tabs today-queue-sources basis-full" role="group" aria-label="Filter by source">{["all", ...allSources].map((value) => <button key={value} type="button" aria-pressed={source === value} onClick={() => setSource(value)}>{value === "all" ? "All sources" : value}</button>)}</div><select aria-label="Filter by priority" value={priority} onChange={e => setPriority(e.target.value)}><option value="all">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="medium">Medium</option></select><select aria-label="Filter by assignee" value={assignee} onChange={e => setAssignee(e.target.value)}><option value="all">All assignees</option>{assignees.map(s => <option key={s}>{s}</option>)}</select></div><p className="text-xs text-muted-foreground" role="status">{attention.length} matching loaded records</p></div> : null}
+        {attention.length ? (
+          <ul>{attention.slice(0, initialView === "today" ? 4 : undefined).map(item => <AttentionRow key={item.id} item={item} onOpen={setSelected} />)}</ul>
+        ) : (
+          <div className="today-empty">
+            <CheckCheck aria-hidden="true" className="mb-3 text-primary" size={24} />
+            <p>{hasAttentionFilters ? "No items match these filters." : unavailable.length ? "No attention items loaded from the available sources. Check source status above." : "Nothing is waiting on you in the available sources."}</p>
+            {initialView === "attention" && hasAttentionFilters && (
+              <Button
+                type="button"
+                variant="outline"
+                className="mt-3 min-h-11 scroll-mb-24 px-4"
+                onFocus={event => event.currentTarget.scrollIntoView({ block: "nearest" })}
+                onClick={clearQueueFilters}
+              >
+                All actions
+              </Button>
+            )}
+          </div>
+        )}
       </section> : null}
       {initialView !== "attention" ? <section className="today-panel today-work"><div className="today-panel-heading"><div><h2>Today’s Work</h2><p>{data.viewer.presentation === "field" ? "Your assigned field work" : "Jobs, tasks, and site visits"}</p></div><Link href="/dispatch">Dispatch <ChevronRight size={14} /></Link></div><div className="today-work-tabs" role="group" aria-label="Filter today's work">{([["all", "All"], ["job", "Jobs"], ...(data.viewer.presentation !== "field" || data.work.some(item => item.kind === "task") ? [["task", "Tasks"]] : []), ...(data.work.some(item => item.kind === "visit") ? [["visit", "Site visits"]] : [])]).map(([value,label]) => <button type="button" aria-pressed={workKind === value} onClick={() => setWorkKind(value)} key={value}>{label}</button>)}</div>{work.length ? <ul>{work.slice(0, initialView === "today" ? 6 : undefined).map(item => <WorkRow key={item.id} item={item} timeZone={timeZone} onOpen={setSelected} />)}</ul> : <p className="today-empty">No {workKind === "all" ? "work" : workKind === "visit" ? "site visits" : `${workKind}s`} loaded for this view.</p>}<Link href={data.viewer.presentation === "field" ? "/field" : "/dispatch?view=all&status=unscheduled"} className="today-panel-footer">{data.viewer.presentation === "field" ? "Open my field day" : "Review unscheduled work"}<ArrowRight size={15} /></Link></section> : null}
       {initialView === "attention" ? <AttentionQueueSummary data={data} /> : null}
-      {initialView !== "attention" ? <Timeline work={work} timeZone={timeZone} onOpen={setSelected} /> : null}
+      {initialView !== "attention" ? <Timeline work={work} timeZone={timeZone} onOpen={setSelected} weather={weather} /> : null}
     </div>
     {initialView !== "attention" && data.upcoming?.length ? <section className="today-panel mt-4"><div className="today-panel-heading"><div><h2>Coming up</h2><p>Next commitments in the organization week</p></div><Link href="/dispatch?mode=week">View week <ChevronRight size={14} /></Link></div><ul>{data.upcoming.slice(0, 6).map(item => <WorkRow key={item.id} item={item} onOpen={setSelected} timeZone={timeZone} showDate />)}</ul></section> : null}
     {initialView === "today" && data.progress.length ? <section className="today-panel mt-4"><div className="today-panel-heading"><div><h2>Continue working</h2><p>Normal progression, ready when you are</p></div></div><div className="today-progress">{data.progress.slice(0, 4).map(item => <button type="button" key={item.id} onClick={() => setSelected(item)}><span className="text-xs text-muted-foreground">{item.source}</span><span className="mt-2 block text-sm font-medium">{item.title}</span><span className="mt-3 flex items-center gap-2 text-xs text-accent-foreground">{item.action}<ArrowRight size={14} /></span></button>)}</div></section> : null}

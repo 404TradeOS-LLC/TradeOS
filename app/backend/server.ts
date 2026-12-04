@@ -16,6 +16,7 @@ import {
 import { buildHealthPayload, checkReadiness } from "./health";
 import { adminUiRouter } from "./routes/adminUi.routes";
 import { davisBaconSyncCronRouter } from "./routes/davisBaconSyncCron.routes";
+import { athenaObservabilityAlertsCronRouter } from "./routes/athenaObservabilityAlertsCron.routes";
 import { costbookCodesIngestionRouter, costbookRouter } from "./routes/costbook.routes";
 import { costDatabaseRouter } from "./routes/costDatabase.routes";
 import { laborDatabaseRouter } from "./routes/laborDatabase.routes";
@@ -34,6 +35,7 @@ import { projectCustomerScopeRouter } from "./routes/projectCustomerScope.routes
 import { projectsRouter } from "./routes/projects.routes";
 import { changeOrdersRouter } from "./routes/changeOrders.routes";
 import { closeoutRouter } from "./routes/closeout.routes";
+import { onboardingRouter } from "./routes/onboarding.routes";
 import { supplierIntegrationRouter, abcOAuthCallbackRouter } from "./routes/supplierIntegration.routes";
 import { supplierPriceSyncCronRouter } from "./routes/supplierPriceSyncCron.routes";
 import { organizationProvisioningRouter } from "./routes/organizationProvisioning.routes";
@@ -48,7 +50,7 @@ import { companyRouter, customerImportRouter, customersRouter as crmCustomersRou
 import { jobsRouter, scheduleRouter } from "./routes/jobs.routes";
 import { expensesRouter } from "./routes/expenses.routes";
 import { paymentsRouter } from "./routes/payments.routes";
-import { athenaRouter } from "./routes/athena.routes";
+import { athenaChatRouter, athenaRouter } from "./routes/athena.routes";
 import { athenaObservabilityRouter } from "./routes/athenaObservability.routes";
 import { customerPortalRouter } from "./routes/customerPortal.routes";
 import { billingRouter } from "./routes/billing.routes";
@@ -98,6 +100,7 @@ export function createServer() {
   // The handler itself re-enters the existing tenant-scoped background-session boundary for every configured job.
   app.use("/api/cron", supplierPriceSyncCronRouter);
   app.use("/api/cron", davisBaconSyncCronRouter);
+  app.use("/api/cron", athenaObservabilityAlertsCronRouter);
 
   app.use("/admin", adminUiRouter);
   app.use("/api/v1/platform", organizationProvisioningRouter);
@@ -116,6 +119,14 @@ export function createServer() {
   // but before databaseSession. The store opens its own transaction for the
   // persist phase; the request-scoped session is not needed here.
   app.use("/api/v1/costbook", costbookCodesIngestionRouter);
+  // Fluid PR-4 (Lever 3, transaction split): the Athena chat route awaits the
+  // Gemini provider, so it must not hold the request-scoped RLS transaction
+  // (and its pool connection) across that wait. Mounted after requireAuth but
+  // before databaseSession, like the codes-ingestion route above; the chat
+  // controller establishes the validated session actor and each Athena persist
+  // opens its own short RLS session from it. All other Athena routes stay
+  // behind databaseSession.
+  app.use("/api/v1/athena", athenaChatRouter);
   app.use("/api/v1", databaseSession);
   app.use("/api/v1/account", accountRouter);
   app.use("/api/v1/billing", billingRouter);
@@ -144,6 +155,7 @@ export function createServer() {
   app.use("/api/v1/notes", notesRouter);
   app.use("/api/v1/change-orders", changeOrdersRouter);
   app.use("/api/v1/closeout", closeoutRouter);
+  app.use("/api/v1/onboarding", onboardingRouter);
   app.use("/api/v1/supplier-integrations", supplierIntegrationRouter);
   app.use("/api/v1/project-intake", projectIntakeRouter);
   app.use("/api/v1/knowledge", knowledgeRuntimeRouter);

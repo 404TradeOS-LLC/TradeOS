@@ -137,14 +137,21 @@ describe("CostbookCandidateService.knowledgeCorpusReport", () => {
     resetKnowledgeCorpusReportCache();
   });
 
-  it("reports the real corpus and states plainly that none of it is production-trusted", () => {
+  it("reports the real corpus: seven documented founder-rate lines are queue candidates, the rest unsourced, none of it production-trusted", () => {
     const report = new CostbookCandidateService().knowledgeCorpusReport(auth);
 
-    expect(report.totalItems).toBeGreaterThan(1700);
-    expect(report.documented).toBe(0);
-    expect(report.candidateReady).toBe(0);
-    expect(report.unverifiedLegacy).toBe(report.totalItems);
-    expect(report.interpretation).toMatch(/not production-trusted pricing/);
+    // Updated deliberately Dec 3, 2026 (fix-list item 17): the seven
+    // founder-rate punch-list lines are the first corpus items with real,
+    // cited provenance, so exactly those seven are documented and
+    // candidate-ready. "Documented" claims a traceable source, never
+    // current verified pricing — entering the review queue is not approval
+    // and none of the corpus is production-trusted pricing.
+    expect(report.totalItems).toBe(1802);
+    expect(report.documented).toBe(7);
+    expect(report.candidateReady).toBe(7);
+    expect(report.unverifiedLegacy).toBe(report.totalItems - 7);
+    expect(report.interpretation).toMatch(/carry enough cited evidence to enter the review queue/);
+    expect(report.interpretation).toMatch(/not approval/);
   });
 
   it("never reads tenant data to build the corpus report", () => {

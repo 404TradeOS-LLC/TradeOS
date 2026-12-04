@@ -81,4 +81,15 @@ describe("knowledge runtime service", () => {
     expect(result.matchedAssemblies.length + result.matchedCostItems.length).toBeGreaterThan(0);
     expect(result.assumptions.length).toBeGreaterThan(0);
   });
+
+  it("matches the mixed window + roof-flashing scope to Windows, not Roofing (AM-003)", () => {
+    // The lead work is the window install; the flashing is a secondary
+    // repair. Keyword counting alone scores Roofing 2 ("roof",
+    // "flashing") over Windows 1 ("window"), so the classifier breaks the
+    // near-tie by lead work. The window assembly must rank in the top 5.
+    const result = service.matchScope("Install new windows and repair roof flashing.", 5);
+
+    expect(result.detectedTrade).toBe("Windows");
+    expect(result.matchedAssemblies.some((item) => item.name.toLowerCase().includes("window"))).toBe(true);
+  });
 });

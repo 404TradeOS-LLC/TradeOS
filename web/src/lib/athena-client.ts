@@ -44,6 +44,20 @@ export interface AthenaFollowUp {
   label: string;
 }
 
+export interface AthenaContextUsedEntry {
+  providerId: string;
+  label: string;
+  itemCount: number;
+  // AIE-005 Slice 4: the claims built from this provider's section —
+  // claim id + assembly state per claim. Optional: older responses and
+  // sections that yield no claims omit it. Claim ids are hashes; no raw
+  // text or internal source ids ride here.
+  claims?: Array<{
+    claimId: string;
+    state: "verified" | "unverified" | "stale" | "conflicting" | "unknown";
+  }>;
+}
+
 export interface AthenaKernelResult {
   success: boolean;
   executionId: string;
@@ -53,6 +67,8 @@ export interface AthenaKernelResult {
   message: string | null;
   warnings: AthenaWarning[];
   followUps: AthenaFollowUp[];
+  // Older kernel responses omit this field.
+  contextUsed?: AthenaContextUsedEntry[];
   telemetry: {
     traceId: string;
     executionId: string;
@@ -164,7 +180,11 @@ export function isAthenaRetryableClientError(error: unknown): boolean {
 
   // Deterministic client/auth/configuration outcomes require a changed input,
   // session, or deployment state. Retry only timeouts/rate limits/server faults.
-  return error.status === 408 || error.status === 429 || error.status >= 500;
+  // 504 is excluded: a timed-out draft is terminal on the backend
+  // (retryable:false) after already spending its full provider/request
+  // deadline, so offering "Retry safely" would re-burn a whole draft.
+  // The user can still send the message again as a new request.
+  return error.status === 408 || error.status === 429 || (error.status >= 500 && error.status !== 504);
 }
 
 export function describeAthenaClientError(error: unknown): string {

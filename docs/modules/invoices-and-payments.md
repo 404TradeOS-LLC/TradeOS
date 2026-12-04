@@ -22,6 +22,10 @@ related_code:
 
 The internal invoice PDF service optionally loads the active logo asset belonging to its authenticated organization using private Storage metadata and validated bytes. It does not change invoices, prices, payment records or client-facing API contracts. Missing or disallowed logo files preserve text-only organization identity. Production PDF output needs authenticated staging verification and a server-only key.
 
+## Invoice PDF pagination
+
+The PDF keeps the Invoice summary heading with subtotal, any tax, total, any payments applied, and balance due. If the full summary will not fit below the line items, it starts on the next page.
+
 ## Invoice PDF logo byte rendering
 
 The PDFKit invoice renderer supports an optional validated trusted PNG/JPEG image byte buffer without changing financial totals, invoice status or payment semantics. The source must come from an authenticated organization's private asset storage, not an arbitrary URL. PR #873 implements private organization-scoped Storage retrieval. Until protected staging credentials and a current uploaded logo are available, text-only branding remains the fallback under issue #870.
@@ -115,6 +119,10 @@ basis.
 
 Invoice creation and draft edits validate finite values at the service layer: a progress invoice requires a finite `percentComplete` in (0, 100], manual line items require finite `quantity`, `unitPrice`, and `lineTotal` when supplied, and `dueDate` must parse as a valid date — otherwise the call returns 400. The HTTP controller already rejects non-numeric strings for these fields; the service guard covers in-process callers, where NaN would otherwise pass every range comparison and persist NaN amounts (Postgres `numeric` accepts NaN).
 
+Approved change orders are billable scope the estimate never contained, so an estimate-derived invoice appends one line per approved change order on the project, after the estimate lines: `Change order #<coNumber> — <description>`, quantity 1, unit `job`, priced at the change order's persisted `amount` (scaled by `percentComplete` on progress invoices, like the estimate lines). The change-order total lands in the subtotal with no tax of its own, so the estimate's tax composition is unchanged and the line totals still sum to the subtotal; the `invoice.created` delivery event records the included change-order ids. Draft and rejected change orders are never included, and only change orders in the caller's organization are read (scoped through the project, same shape as the change-orders list). Manual (caller-supplied) line items are an explicit direct-input path and are left alone — the caller owns those lines in full. This closes beta fix-list item #2 (Dec 1 staging: estimate v1 $604 + approved CO-1 $65 invoiced as $604) and the S068 GAP-3 open question for invoices: approved change orders now roll into invoice lines, while estimate totals and contract amounts still do not. A change order approved after an invoice is created belongs to the next invoice; the invoice is a snapshot at creation time. The New invoice form lists the approved change orders that will be added whenever an estimate is selected, so the extra billing is visible before saving.
+
+A per-invoice billing ledger (`change_order_billings`, Option A per the design doc `docs/modules/invoice-change-order-billing-design.md` §3) guards against double-billing: one row per (invoice, change order) records the billed amount, written atomically with the invoice inside `createWithIdempotency`'s transaction. Remaining = approved amount − sum billed on non-voided invoices; the new charge is `min(remaining, scaled amount)`, so a change order is billed once in full or once through capped progress shares, and the final share settles per-share ±1¢ rounding drift. A CO with nothing remaining — including a $0 approval — gets no line. The change-order rows are locked (`SELECT … FOR UPDATE`) inside the create transaction before the remaining amount is computed, so two concurrent creates cannot both bill the same remaining amount. Void releases: the remaining computation excludes ledger rows of voided invoices (rows are kept as history), so a voided invoice's amounts become billable again — but void is blocked (409) when the invoice has recorded payments, because void reverses no payment and releasing a partially-paid share would let the customer pay twice for it. Pre-guard #1222 invoices are backfilled into the ledger from their invoice line descriptions by the migration, which fails loudly if any CO line cannot be matched to a change order on the invoice's project. The table is `FORCE ROW LEVEL SECURITY` with the same project-joined policies as `invoice_line_items`, and the New invoice form previews remaining amounts per change order (fully-billed ones shown as excluded). No permission change (`billing.write`). Live PostgreSQL coverage in `app/tests/invoices.change-orders.integration.ts` proves the $604 + $65 = $669 case end to end through the request-scoped RLS session, with the CO line on the PDF, that draft and foreign-org change orders stay out, plus the two-invoice exclusion, progress-share capping, void release, and void-with-payments block; `app/tests/rls.integration.ts` proves the ledger table's tenant isolation.
+
 `InvoiceLineItem` uses the selling-price names `unitPrice` and `lineTotal`.
 These replace the legacy `unitCost` and `lineCost` names for invoice rows only;
 estimate, change-order, and Costbook line items retain their cost-oriented
@@ -181,13 +189,25 @@ The owner dashboard's Revenue This Week KPI uses the same weekly Payment-ledger 
 
 Invoice PDFs resolve their company identity, contact rail, accent palette, and
 optional trust signals from the authenticated organization's canonical Brand
-Studio profile and document settings. This changes presentation only: invoice
+Studio profile and document settings. The company name follows the shared
+`getDocumentBrand` precedence: an explicitly configured Brand Studio display
+name or legacy settings company name wins, but a document's own configured
+name outranks the bare organization record name. An invoice derived from an
+accepted proposal therefore prints that proposal's stored `companyName`
+(`InvoicesService.getPdf` loads it through the invoice's `proposalId`, scoped
+to the same project and organization); an invoice with no linked proposal
+keeps the organization record name. This changes presentation only: invoice
 amounts, payment records, balance/status derivation, billing permissions,
 payment reconciliation, and organization/RLS boundaries are unchanged.
+Regression coverage: `app/tests/documents.pdf-company-name.test.ts` renders
+real proposal and invoice PDF bytes and asserts the printed company name
+(beta fix-list item #3: both PDFs printed "404 TradeOS LLC" while the
+proposal form said "Demo Contractor Co.").
 
 ## Tests
 
 - `app/tests/invoices.service.test.ts`
+- `app/tests/documents.pdf-company-name.test.ts` — rendered proposal/invoice PDF bytes carry the document company name (beta item #3)
 - `app/tests/invoices.controller.update.test.ts` — PATCH update authorization, payload forwarding, and validation
 - `app/tests/crm.service.test.ts` — payment validation, recorded-payment aggregation, partial-payment derivation, and payment-triggered paid reconciliation
 - `app/tests/invoices.void.test.ts` — regression coverage for raw `void` persistence plus canonical `invoice.voided` delivery/activity metadata

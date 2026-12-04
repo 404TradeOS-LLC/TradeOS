@@ -2,30 +2,40 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AIEstimateAssist } from "@/components/estimate-assist/ai-estimate-assist";
 import { buttonVariants } from "@/components/ui/button";
-import { getKnowledgeStats, getKnowledgeTrades, getProject } from "@/lib/api";
+import { getKnowledgeStats, getKnowledgeTrades, getProject, getSavedScopeInterpretation } from "@/lib/api";
 import { savedScopeForEstimateReview } from "@/lib/estimate-review-navigation";
 import { getSessionToken } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 export default async function AIEstimateAssistPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string; estimateId: string }>;
+  // DES-3 slice 3: onboarding completion lands here with ?autoReview=1 so
+  // the review runs on landing. Every other landing omits it and the
+  // review stays manual (the builder's "Athena review" button navigates
+  // here without the param).
+  searchParams: Promise<{ autoReview?: string }>;
 }) {
-  const { id, estimateId } = await params;
+  const [{ id, estimateId }, { autoReview }] = await Promise.all([params, searchParams]);
   const token = await getSessionToken();
   const project = await getProject(token ?? "", id);
   const initialScope = savedScopeForEstimateReview(project, id, estimateId);
   if (initialScope === null) notFound();
-  const [knowledgeStats, knowledgeTrades] = token
+  const [knowledgeStats, knowledgeTrades, interpretation] = token
     ? await Promise.all([
         // Both are supplementary context for the assist panel (it already
         // renders sensible empty states for null/[]) — a failure here must
         // never crash the whole page into the generic error boundary.
         getKnowledgeStats(token).catch(() => null),
         getKnowledgeTrades(token).catch(() => []),
+        // ATHENA UNDERSTOOD (Option A, 2026-11-30): re-derive the saved
+        // scope's interpretation on read. Same failure rule as the
+        // knowledge context — a failed read leaves the page manual-only.
+        getSavedScopeInterpretation(token, estimateId).catch(() => null),
       ])
-    : [null, []];
+    : [null, [], null];
 
   return (
     <div className="flex flex-col gap-6">
@@ -56,6 +66,11 @@ export default async function AIEstimateAssistPage({
         initialKnowledgeTrades={knowledgeTrades}
         initialKnowledgeMatch={null}
         initialStructuredDraft={null}
+        // Only seed the interpretation when the backend actually parsed
+        // a saved scope; an empty scope (null parsedScope) means there is
+        // nothing interpreted yet, and the page stays manual-only.
+        initialScopeInterpretation={interpretation?.parsedScope ? interpretation : null}
+        autoRunReview={autoReview === "1"}
       />
     </div>
   );

@@ -26,6 +26,8 @@ function createFakeEstimateEngine(): EstimateCreateToolDeps["estimateEngine"] {
       totalPrice: 0,
       exclusionsReviewedAt: null,
       priceSourcesReviewedAt: null,
+      pricingBasis: "catalog" as const,
+      statedTotal: null,
       athenaEvent: { type: "EstimateStarted", id: "event-1" },
     })),
   };
@@ -78,6 +80,8 @@ describe("athena-tools estimator: create-estimate", () => {
         totalPrice: 0,
         exclusionsReviewedAt: null,
         priceSourcesReviewedAt: null,
+        pricingBasis: "catalog" as const,
+        statedTotal: null,
         athenaEvent: undefined,
       })),
     };

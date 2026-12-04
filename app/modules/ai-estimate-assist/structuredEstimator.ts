@@ -11,6 +11,16 @@ import { KnowledgeRuntimeService } from "../knowledge-runtime/service";
 import { CostDatabaseService } from "../cost-database/service";
 import { AssembliesDatabaseService } from "../assemblies-database/service";
 import { createAthenaGenerationRecord, createAthenaGenerationReview, findAthenaGenerationRecord } from "../athena-generation/store";
+import { resolveScopeClarification } from "./scopeClarification";
+import { scoreNameMatch } from "./nameMatching";
+import {
+  buildScopeAcceptedLineKey,
+  buildScopeLineSourceKey,
+  normalizeScopeLineUnit,
+  parseScopeItems,
+  resolveCandidateQuantity,
+  type ScopeItem,
+} from "./scopeItems";
 import { findNumberUnitMatches, QuantityUnitAlternative } from "../shared/quantityText";
 import {
   AIEstimateSuggestionKind,
@@ -19,8 +29,10 @@ import {
   ApplyStructuredEstimateInput,
   CostDataProvenanceStatus,
   GenerateStructuredEstimateInput,
+  GetSavedScopeInterpretationInput,
   ParsedContractorScope,
   ParsedScopeQuantity,
+  SavedScopeInterpretation,
   StructuredEstimateDraft,
   StructuredEstimateDraftLineItem,
   extractProvenanceDetail,
@@ -53,6 +65,10 @@ export class StructuredAIEstimatorService {
       throw new ApiError(400, "scopeOfWork is required when the project does not already have a simple scope");
     }
 
+    const savedProjectScope = estimate.project.simpleScope?.trim();
+    const clarification = savedProjectScope === scopeOfWork
+      ? await resolveScopeClarification(estimate.id, input.orgId, scopeOfWork)
+      : null;
     const toolRuns: AIEstimatorToolRun[] = [];
     let knowledgeMatch: ReturnType<KnowledgeRuntimeService["matchScope"]>;
     try {
@@ -61,6 +77,15 @@ export class StructuredAIEstimatorService {
       throw new ApiError(503, "Knowledge Runtime is unavailable for AI estimator draft generation");
     }
     const parsedScope = parseContractorScope(scopeOfWork, knowledgeMatch.detectedTrade, knowledgeMatch.missingInformation);
+    // Beta item #4: the scope itself is the first source of draft lines.
+    // A punch list the Knowledge Engine has no package for ("cleaning 11
+    // windows; ...; 8x8 patio") used to draft zero usable lines, and the
+    // packages that did match inherited a scope-global quantity — the
+    // patio's 64 SF landed on a kitchen package. Scope items are parsed
+    // per clause, each with only its own quantities, and lead the draft;
+    // package candidates may only draw a quantity from a clause they
+    // actually attach to (see resolveCandidateQuantity).
+    const scopeItems = parseScopeItems(scopeOfWork);
     toolRuns.push({
       name: "scope.parse",
       status: parsedScope.quantities.length > 0 ? "passed" : "warning",
@@ -84,17 +109,19 @@ export class StructuredAIEstimatorService {
       .sort((a, b) => b.confidence - a.confidence || a.name.localeCompare(b.name))
       .slice(0, input.limit ?? DEFAULT_DRAFT_LIMIT);
 
-    const lineItems: StructuredEstimateDraftLineItem[] = [];
+    const scopeLines = scopeItems.map((item) => toScopeDraftLineItem(item));
+    const lineItems: StructuredEstimateDraftLineItem[] = [...scopeLines];
     for (const candidate of candidateResults) {
-      const lineItem = await this.toDraftLineItem(candidate, parsedScope, input.estimateId, input.orgId);
+      const lineItem = await this.toDraftLineItem(candidate, parsedScope, scopeItems, input.estimateId, input.orgId);
       lineItems.push(lineItem);
     }
 
-    const resolvedCount = lineItems.filter((lineItem) => lineItem.targetId).length;
+    const knowledgeLines = lineItems.filter((lineItem) => lineItem.source === "knowledge-runtime");
+    const resolvedCount = knowledgeLines.filter((lineItem) => lineItem.targetId).length;
     toolRuns.push({
       name: "costbook.resolve-targets",
       status: resolvedCount > 0 ? "passed" : "failed",
-      summary: `Resolved ${resolvedCount} of ${lineItems.length} candidate(s) to existing TradeOS estimate targets.`,
+      summary: `Resolved ${resolvedCount} of ${knowledgeLines.length} candidate(s) to existing TradeOS estimate targets.`,
     });
     toolRuns.push({
       name: "costbook.retrieve-pricing",
@@ -104,11 +131,24 @@ export class StructuredAIEstimatorService {
 
     const warnings = [
       ...knowledgeMatch.reviewWarnings,
+      ...(clarification ? [clarification.answer?.kind === "details"
+        ? "Verify the saved footing field note before including replacement in the estimate."
+        : "Confirm existing footings at the site before pricing replacement."] : []),
       ...lineItems.flatMap((lineItem) => lineItem.reviewWarnings),
-      ...(resolvedCount === 0 ? ["No generated line item is currently tied to an existing estimate target."] : []),
+      ...(scopeLines.length > 0
+        ? ["Scope lines have no pricing yet — add a unit price for each line in the estimate builder after applying."]
+        : []),
+      ...(scopeLines.length > 0 && knowledgeLines.length > 0
+        ? ["Review for overlap: scope lines and package suggestions may cover the same work — accept one or the other for the same work, not both."]
+        : []),
+      ...(resolvedCount === 0 && scopeLines.length === 0 ? ["No generated line item is currently tied to an existing estimate target."] : []),
     ];
     const missingInformation = [...new Set([...parsedScope.missingInformation, ...knowledgeMatch.missingInformation])];
-    const validationStatus = resolvedCount === 0 ? "blocked" : missingInformation.length > 0 || warnings.length > 0 ? "needs_review" : "ready_for_review";
+    // "blocked" means nothing in the draft can be applied: no resolved
+    // target and no scope line. A draft with scope lines is reviewable
+    // (needs_review) even when nothing resolves — the scope lines apply
+    // as $0 custom lines priced in the builder.
+    const validationStatus = resolvedCount === 0 && scopeLines.length === 0 ? "blocked" : missingInformation.length > 0 || warnings.length > 0 ? "needs_review" : "ready_for_review";
     toolRuns.push({
       name: "estimate.validate",
       status: validationStatus === "blocked" ? "failed" : validationStatus === "needs_review" ? "warning" : "passed",
@@ -144,6 +184,7 @@ export class StructuredAIEstimatorService {
       projectId: estimate.projectId,
       scopeOfWork,
       parsedScope,
+      ...(clarification ? { clarification } : {}),
       detectedTrade: knowledgeMatch.detectedTrade,
       confidenceScore: knowledgeMatch.confidenceScore,
       lineItems,
@@ -169,8 +210,9 @@ export class StructuredAIEstimatorService {
         engineVersion: ENGINE_VERSION,
         validationStatus,
         lineItemCount: lineItems.length,
+        scopeLineCount: scopeLines.length,
         resolvedCount,
-        unresolvedCount: lineItems.length - resolvedCount,
+        unresolvedCount: knowledgeLines.length - resolvedCount,
         missingInformationCount: missingInformation.length,
         warningCount: warnings.length,
         scopeCharacterCount: scopeOfWork.length,
@@ -178,6 +220,53 @@ export class StructuredAIEstimatorService {
     });
 
     return draft;
+  }
+
+  /**
+   * Re-derive the saved scope's interpretation on read (ATHENA UNDERSTOOD,
+   * Option A, 2026-11-30). Runs the exact derivation `generateDraft`
+   * uses — deterministic Knowledge Runtime match, then the local scope
+   * parser, then the saved-scope clarification — but against the scope
+   * already stored on the project, and without generating line items,
+   * writing a generation record, or calling any LLM. A project with no
+   * saved scope returns nulls instead of an error, so a read-only caller
+   * can render "nothing interpreted yet" rather than fail the page.
+   */
+  async getSavedScopeInterpretation(input: GetSavedScopeInterpretationInput): Promise<SavedScopeInterpretation> {
+    const estimate = await prisma.estimate.findFirst({
+      where: { id: input.estimateId, orgId: input.orgId },
+      include: { project: true },
+    });
+    if (!estimate) throw new ApiError(404, `Estimate ${input.estimateId} not found`);
+
+    const scopeOfWork = estimate.project.simpleScope?.trim() ?? "";
+    if (!scopeOfWork) {
+      return {
+        estimateId: estimate.id,
+        scopeOfWork: "",
+        parsedScope: null,
+        clarification: null,
+        detectedTrade: null,
+        confidenceScore: 0,
+      };
+    }
+
+    let knowledgeMatch: ReturnType<KnowledgeRuntimeService["matchScope"]>;
+    try {
+      knowledgeMatch = this.knowledgeRuntime.matchScope(scopeOfWork, DEFAULT_DRAFT_LIMIT);
+    } catch {
+      throw new ApiError(503, "Knowledge Runtime is unavailable for AI estimator interpretation");
+    }
+    const parsedScope = parseContractorScope(scopeOfWork, knowledgeMatch.detectedTrade, knowledgeMatch.missingInformation);
+    const clarification = await resolveScopeClarification(estimate.id, input.orgId, scopeOfWork);
+    return {
+      estimateId: estimate.id,
+      scopeOfWork,
+      parsedScope,
+      clarification,
+      detectedTrade: knowledgeMatch.detectedTrade,
+      confidenceScore: knowledgeMatch.confidenceScore,
+    };
   }
 
   async applyReviewedDraft(input: ApplyStructuredEstimateInput): Promise<{
@@ -221,11 +310,12 @@ export class StructuredAIEstimatorService {
     const seenAcceptedLineKeys = new Set<string>();
     const pendingApplies: Array<{
       draftLineItemId: string;
-      targetKind: AIEstimateSuggestionKind;
-      targetId: string;
+      targetKind: AIEstimateSuggestionKind | null;
+      targetId: string | null;
       quantity: number;
       description: string;
       sourceKey: string;
+      unitOfMeasure?: string;
     }> = [];
 
     for (const lineItem of input.lineItems) {
@@ -244,6 +334,67 @@ export class StructuredAIEstimatorService {
           draftLineItemId: lineItem.draftLineItemId,
           status: lineItem.status,
           reason: lineItem.status === "rejected" ? "Rejected during human review." : "Left pending during human review.",
+        });
+        continue;
+      }
+
+      // Scope lines carry neither a target nor a review token: there is no
+      // priced target for the token to bind, and the description, quantity,
+      // and unit are already reviewer-editable — the same custom line can
+      // be created directly in the estimate builder. They apply as $0
+      // custom lines through the same Estimate Engine path.
+      if (!lineItem.targetId && !lineItem.targetKind) {
+        const description = lineItem.description?.trim();
+        if (!description) {
+          skipped.push({
+            draftLineItemId: lineItem.draftLineItemId,
+            status: lineItem.status,
+            reason: "Accepted scope line is missing a description.",
+          });
+          continue;
+        }
+        const unitOfMeasure = normalizeScopeLineUnit(lineItem.unitOfMeasure);
+        if (!unitOfMeasure) {
+          skipped.push({
+            draftLineItemId: lineItem.draftLineItemId,
+            status: lineItem.status,
+            reason: "Accepted scope line has an unsupported unit of measure.",
+          });
+          continue;
+        }
+        const sourceKey = buildScopeLineSourceKey(lineItem.draftLineItemId, description, lineItem.quantity, unitOfMeasure);
+        const acceptedLineKey = buildScopeAcceptedLineKey(lineItem.quantity, unitOfMeasure, description);
+        if (seenAcceptedLineKeys.has(acceptedLineKey)) {
+          skipped.push({
+            draftLineItemId: lineItem.draftLineItemId,
+            status: lineItem.status,
+            reason: "Duplicate accepted scope line in review payload.",
+          });
+          continue;
+        }
+        seenAcceptedLineKeys.add(acceptedLineKey);
+
+        const existingSourceLine = await this.findReviewedSourceLine(input.estimateId, input.orgId, sourceKey);
+        if (existingSourceLine) {
+          skipped.push({
+            draftLineItemId: lineItem.draftLineItemId,
+            status: lineItem.status,
+            reason: "Matching reviewed line already exists; skipped for idempotency.",
+            lineItemId: existingSourceLine.id,
+            quantity: existingSourceLine.quantity,
+            description: existingSourceLine.description,
+          });
+          continue;
+        }
+
+        pendingApplies.push({
+          draftLineItemId: lineItem.draftLineItemId,
+          targetKind: null,
+          targetId: null,
+          quantity: lineItem.quantity,
+          description,
+          sourceKey,
+          unitOfMeasure,
         });
         continue;
       }
@@ -333,14 +484,25 @@ export class StructuredAIEstimatorService {
     }
 
     for (const lineItem of pendingApplies) {
-      const created = await this.estimateEngine.addLineItem({
-        estimateId: input.estimateId,
-        orgId: input.orgId,
-        quantity: lineItem.quantity,
-        description: lineItem.description,
-        sourceKey: lineItem.sourceKey,
-        ...(lineItem.targetKind === "assembly" ? { assemblyId: lineItem.targetId } : { costItemId: lineItem.targetId }),
-      });
+      const created =
+        lineItem.targetKind && lineItem.targetId
+          ? await this.estimateEngine.addLineItem({
+              estimateId: input.estimateId,
+              orgId: input.orgId,
+              quantity: lineItem.quantity,
+              description: lineItem.description,
+              sourceKey: lineItem.sourceKey,
+              ...(lineItem.targetKind === "assembly" ? { assemblyId: lineItem.targetId } : { costItemId: lineItem.targetId }),
+            })
+          : await this.estimateEngine.addLineItem({
+              estimateId: input.estimateId,
+              orgId: input.orgId,
+              quantity: lineItem.quantity,
+              description: lineItem.description,
+              sourceKey: lineItem.sourceKey,
+              unitOfMeasure: lineItem.unitOfMeasure ?? "EA",
+              unitCost: 0,
+            });
 
       applied.push({
         draftLineItemId: lineItem.draftLineItemId,
@@ -455,19 +617,25 @@ export class StructuredAIEstimatorService {
       metadata?: Record<string, unknown>;
     },
     parsedScope: ParsedContractorScope,
+    scopeItems: ScopeItem[],
     estimateId: string,
     orgId: string
   ): Promise<StructuredEstimateDraftLineItem> {
     const targetResolution = await this.resolveTarget(candidate.type, candidate.id, candidate.name, candidate.unitOfMeasure, orgId);
     const target = targetResolution.target;
     const unitOfMeasure = target?.unitOfMeasure ?? candidate.unitOfMeasure ?? "EA";
-    const quantity = deriveQuantityForUnit(parsedScope.quantities, unitOfMeasure);
+    // Beta item #4: a candidate may only draw a quantity from a scope
+    // clause it attaches to. Unattached candidates default to 1 — the
+    // scope-global first match (e.g. a patio's 64 SF stamped on a kitchen
+    // package) is never carried across items.
+    const quantityResolution = resolveCandidateQuantity(parsedScope.quantities, scopeItems, candidate.name, unitOfMeasure);
+    const quantity = quantityResolution.quantity;
     const reviewWarnings: string[] = [];
 
     if (!target) {
       reviewWarnings.push("No existing costbook target was resolved for this candidate.");
     }
-    if (quantity === 1 && !["EA", "JOB"].includes(unitOfMeasure.toUpperCase())) {
+    if (!quantityResolution.attributed || (quantity === 1 && !["EA", "JOB"].includes(unitOfMeasure.toUpperCase()))) {
       reviewWarnings.push(`Quantity defaulted to 1 ${unitOfMeasure}; confirm measurement before applying.`);
     }
 
@@ -606,7 +774,10 @@ export class StructuredAIEstimatorService {
 
     for (const query of queries) {
       if (kind === "assembly") {
-        const rows = await this.assembliesDatabase.search(query, orgId);
+        // Org rows only: a reference row's `knowledge:` id has no DB row
+        // behind it, so resolving it as a target fails pricing and apply
+        // cannot validate its synthetic id.
+        const rows = await this.assembliesDatabase.search(query, orgId, { includeReference: false });
         targets.push(
           ...rows.map((row) => ({
             id: row.id,
@@ -619,7 +790,7 @@ export class StructuredAIEstimatorService {
           }))
         );
       } else {
-        const rows = await this.costDatabase.search(query, orgId);
+        const rows = await this.costDatabase.search(query, orgId, { includeReference: false });
         targets.push(
           ...rows.map((row) => ({
             id: row.id,
@@ -653,7 +824,7 @@ function parseContractorScope(scope: string, detectedTrade: string | null, runti
   };
 }
 
-function extractQuantities(scope: string): ParsedScopeQuantity[] {
+export function extractQuantities(scope: string): ParsedScopeQuantity[] {
   const quantities: ParsedScopeQuantity[] = [];
   const lower = scope.toLowerCase();
 
@@ -664,7 +835,7 @@ function extractQuantities(scope: string): ParsedScopeQuantity[] {
   collectMatches(quantities, lower, HOURS_UNITS, "hours", "HR");
   collectMatches(quantities, lower, COUNT_UNITS, "count", "EA");
 
-  for (const match of lower.matchAll(/\b(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\b/g)) {
+  for (const match of lower.matchAll(/\b(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\b/g)) {
     const width = parseBoundedQuantity(match[1]);
     const length = parseBoundedQuantity(match[2]);
     quantities.push({ type: "dimension", value: parseBoundedQuantity(round2(width * length)), unit: "SF", sourceText: match[0] });
@@ -751,7 +922,7 @@ function collectMatches(
   }
 }
 
-function parseBoundedQuantity(value: string | number) {
+export function parseBoundedQuantity(value: string | number) {
   const quantity = Number(value);
   if (!Number.isFinite(quantity) || quantity <= 0 || quantity > MAX_REVIEW_QUANTITY) {
     throw new ApiError(400, `Parsed quantities must be finite, positive, and no greater than ${MAX_REVIEW_QUANTITY}`);
@@ -759,20 +930,37 @@ function parseBoundedQuantity(value: string | number) {
   return quantity;
 }
 
-function deriveQuantityForUnit(quantities: ParsedScopeQuantity[], unitOfMeasure: string): number {
-  const normalizedUnit = unitOfMeasure.toUpperCase();
-  const matching = quantities.find((quantity) => quantity.unit === normalizedUnit);
-  if (matching) return matching.value;
-  if (normalizedUnit === "CY") return quantities.find((quantity) => quantity.unit === "CY")?.value ?? 1;
-  if (normalizedUnit === "SF") return quantities.find((quantity) => quantity.unit === "SF")?.value ?? 1;
-  if (normalizedUnit === "LF") return quantities.find((quantity) => quantity.unit === "LF")?.value ?? 1;
-  if (normalizedUnit === "SQ") {
-    const squareQuantity = quantities.find((quantity) => quantity.unit === "SQ")?.value;
-    const areaQuantity = quantities.find((quantity) => quantity.unit === "SF")?.value;
-    return squareQuantity ?? (areaQuantity ? round2(areaQuantity / 100) : 1);
-  }
-  if (normalizedUnit === "HR") return quantities.find((quantity) => quantity.unit === "HR")?.value ?? 1;
-  return quantities.find((quantity) => quantity.unit === "EA")?.value ?? 1;
+/**
+ * A scope line for one described item: the contractor's own words, the
+ * item's own quantity, no costbook target, no price yet. Confidence is
+ * 100 because the line is a verbatim transcription of the scope, not a
+ * match — the uncertainty lives in the pricing warning, not the wording.
+ */
+function toScopeDraftLineItem(item: ScopeItem): StructuredEstimateDraftLineItem {
+  return {
+    draftLineItemId: `scope-item-${item.index}`,
+    source: "scope-parse",
+    reviewToken: null,
+    targetKind: null,
+    targetId: null,
+    targetCode: null,
+    targetName: null,
+    targetResolution: {
+      status: "unresolved",
+      reason: "Taken from the described scope — no costbook target yet. Accept it as a custom line and price it in the estimate builder, or map it to a cost item or assembly during review.",
+      target: null,
+    },
+    description: item.text,
+    quantity: item.quantity,
+    unitOfMeasure: item.unit,
+    unitCost: 0,
+    lineCost: 0,
+    confidence: 100,
+    rationale: `Described in your scope as "${item.text}". Quantity ${item.quantity} ${item.unit} was read from that item alone — never borrowed from another item.`,
+    reviewWarnings: ["No pricing yet — add a unit price in the estimate builder after applying."],
+    costBreakdown: null,
+    provenanceStatus: "placeholder",
+  };
 }
 
 function buildSearchQueries(title: string) {
@@ -786,16 +974,7 @@ function buildSearchQueries(title: string) {
   return [...new Set([normalized, compact].filter(Boolean))];
 }
 
-function scoreNameMatch(source: string, target: string) {
-  const sourceTokens = new Set(normalizeText(source).split(" ").filter(Boolean));
-  const targetTokens = new Set(normalizeText(target).split(" ").filter(Boolean));
-  if (normalizeText(source) === normalizeText(target)) return 100;
-  if (normalizeText(target).includes(normalizeText(source)) || normalizeText(source).includes(normalizeText(target))) return 84;
-  const overlap = [...sourceTokens].filter((token) => targetTokens.has(token)).length;
-  return Math.round((overlap / Math.max(sourceTokens.size, targetTokens.size, 1)) * 100);
-}
-
-function normalizeText(value: string) {
+export function normalizeText(value: string) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
@@ -912,7 +1091,7 @@ async function lockEstimateApply(orgId: string, estimateId: string) {
   await prisma.$executeRaw(Prisma.sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`);
 }
 
-function normalizeQuantity(quantity: number) {
+export function normalizeQuantity(quantity: number) {
   return Number(quantity).toFixed(4);
 }
 
@@ -929,7 +1108,7 @@ function dedupeTargets(targets: AIEstimateSuggestionTarget[]) {
   return [...seen.values()];
 }
 
-function dedupeQuantities(quantities: ParsedScopeQuantity[]) {
+export function dedupeQuantities(quantities: ParsedScopeQuantity[]) {
   const seen = new Set<string>();
   return quantities.filter((quantity) => {
     const key = `${quantity.type}:${quantity.unit}:${quantity.value}:${quantity.sourceText}`;

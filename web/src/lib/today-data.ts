@@ -2,27 +2,35 @@ import "server-only";
 import { cache } from "react";
 import { hasPermission, isSupportedRole, normalizeRole } from "../../../app/domain/contracts";
 import {
-  getAthenaCapabilities, getDispatchSummary, getOrganizationSettings, getScheduleConflicts,
+  getScheduleConflicts,
   listAthenaApprovals, listEstimateQueue, listInvoiceQueue, listJobsForDispatch,
   listAssignedJobTasks, listOrganizationProjectTasks, listProposalQueue, toInclusiveEndBoundary,
   type DispatchJob, type DispatchSummary,
 } from "@/lib/api";
+import { getCachedAthenaCapabilities, getCachedDispatchSummary, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { getSession, getSessionToken } from "@/lib/session";
 import { buildAthenaEstimateIdentity } from "@/lib/athena-estimate-handoff";
 import { getStaleProposalCutoffIso, buildAttentionInvoiceRows, buildAttentionProposalRows } from "@/components/dashboard/needs-attention-model";
+import { geocodeAddress } from "./geocode";
+import { selectDashboardWeatherJob } from "./dashboard-weather";
+import { MAX_DAY_MAP_PINS } from "./today-map";
 import { prioritizeTodayAttention, safeTodayTimeZone, taskNeedsAttention, isTodayTask, type TodayAttentionItem, type TodayData, type TodaySource, type TodayWorkItem } from "./today-model";
 
 const LIMIT = 50;
 const JOB_PAGE_LIMIT = 5;
+// One Census geocode lookup per site address, run in parallel. 2s bounds
+// the slowest lookup; the map step runs off the schedule read so it
+// overlaps the other queue reads instead of stacking onto the load.
+const GEOCODE_TIMEOUT_MS = 2000;
 
 /** Bounded operational view. Every backend read retains JWT, membership and forced RLS. */
 export const loadTodayData = cache(async (includeRecentUnsigned = false): Promise<TodayData | null> => {
   const [token, session] = await Promise.all([getSessionToken(), getSession()]);
   if (!token || !session) return null;
   const [settings, initialSummary, capabilities] = await Promise.all([
-    getOrganizationSettings(token).catch(() => null),
-    getDispatchSummary(token).catch(() => null),
-    getAthenaCapabilities(token).catch(() => null),
+    getCachedOrganizationSettings(token).catch(() => null),
+    getCachedDispatchSummary(token).catch(() => null),
+    getCachedAthenaCapabilities(token).catch(() => null),
   ]);
   if (!settings || !isSupportedRole(settings.currentRole)) return null;
   const role = settings.currentRole;
@@ -88,11 +96,51 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
       kind: "job", start: job.scheduledStart, end: job.scheduledEnd,
       assignee: job.assignedTechnicians.map((tech) => tech.name).join(", ") || null, status: job.status,
       href: field ? `/field?job=${job.id}` : `/dispatch?view=all&q=${encodeURIComponent(job.jobNumber)}`,
+      siteAddress: job.project?.siteAddress ?? null,
+      jobId: job.id, projectId: job.project?.id ?? null, projectName: job.project?.name ?? null,
+      customerId: job.customer?.id ?? null, customerName: job.customer?.name ?? null,
     });
     addOverdueJobs(todayJobs);
   });
 
   const requests: Promise<void>[] = [schedule];
+  // Pin today's scheduled jobs on the day map. Chained off the schedule
+  // read so geocoding overlaps the other queue reads; capped, one lookup
+  // per unique site address, and fail-soft — a failed lookup drops that
+  // pin, never the timeline or the load.
+  requests.push(schedule.then(async () => {
+    const candidates = work.filter(
+      (item) =>
+        item.kind === "job" &&
+        item.start !== null &&
+        Number.isFinite(Date.parse(item.start)) &&
+        typeof item.siteAddress === "string" &&
+        item.siteAddress.trim().length > 0
+    );
+    // Include the Today forecast’s site even if Dispatch returned a different order.
+    const firstWeatherJob = selectDashboardWeatherJob(candidates);
+    if (firstWeatherJob) candidates.splice(candidates.indexOf(firstWeatherJob), 1);
+    const mapJobs = (firstWeatherJob ? [firstWeatherJob, ...candidates] : candidates).slice(0, MAX_DAY_MAP_PINS);
+    const byAddress = new Map<string, TodayWorkItem[]>();
+    for (const item of mapJobs) {
+      const key = item.siteAddress!.trim();
+      const group = byAddress.get(key);
+      if (group) group.push(item);
+      else byAddress.set(key, [item]);
+    }
+    const addresses = [...byAddress.keys()];
+    const settled = await Promise.allSettled(
+      addresses.map((address) => geocodeAddress(address, AbortSignal.timeout(GEOCODE_TIMEOUT_MS)))
+    );
+    addresses.forEach((address, index) => {
+      const result = settled[index];
+      if (result.status !== "fulfilled" || !result.value) return;
+      for (const item of byAddress.get(address)!) {
+        item.latitude = result.value.lat;
+        item.longitude = result.value.lon;
+      }
+    });
+  }));
   if (summary) requests.push(read("jobs-overdue", "Overdue work", async () => {
     const jobs: DispatchJob[] = [];
     let page = 1, total = 0;
@@ -131,6 +179,9 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
         kind: "job", start: job.scheduledStart, end: job.scheduledEnd,
         assignee: job.assignedTechnicians.map((tech) => tech.name).join(", ") || null, status: job.status,
         href: field ? `/field?job=${job.id}` : `/dispatch?view=all&q=${encodeURIComponent(job.jobNumber)}`,
+        siteAddress: job.project?.siteAddress ?? null,
+        jobId: job.id, projectId: job.project?.id ?? null, projectName: job.project?.name ?? null,
+        customerId: job.customer?.id ?? null, customerName: job.customer?.name ?? null,
       });
     }
   }));
@@ -146,7 +197,7 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
         if (task.status === "completed") continue;
         const jobId = "jobId" in task ? task.jobId : null;
         const href = field ? `/field?job=${encodeURIComponent(String(jobId))}` : `/projects/${task.projectId}?tab=tasks`;
-        const target = { projectId: task.projectId, taskId: task.id, status: task.status, updatedAt: task.updatedAt };
+        const target = { projectId: task.projectId, taskId: task.id, status: task.status, updatedAt: task.updatedAt, ...(task.projectName ? { projectName: task.projectName } : {}) };
         const personallyAssigned = field && task.canUpdateStatus === true && typeof task.assignedUserId === "string" && task.assignedUserId.length > 0 && typeof settings.currentUserId === "string" && task.assignedUserId === settings.currentUserId && typeof jobId === "string";
         const editable = field ? personallyAssigned ? { task: { ...target, access: "assigned-field" as const, jobId } } : {} : { task: target };
         const context = [task.projectName, field ? task.jobTitle : null].filter(Boolean).join(" · ");
@@ -179,7 +230,7 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
     }));
     requests.push(read("estimates", "Estimates in progress", () => listEstimateQueue(token, { status: "draft,ready", limit: LIMIT }), (queue) => {
       if (queue.nextCursor) partial("estimates", "Estimate coverage", `The first ${queue.items.length} of ${queue.total} estimates are loaded.`);
-      for (const estimate of queue.items) progress.push({ id: `estimate-${estimate.id}`, title: `${estimate.projectName} · estimate v${estimate.revision}`,
+      for (const estimate of queue.items) progress.push({ id: `estimate-${estimate.id}`, title: `${estimate.projectName} · ESTIMATE #${estimate.revision}`,
         context: [estimate.customerName, estimate.status].filter(Boolean).join(" · "), source: "Estimates", priority: "medium", assignee: null, dueAt: null,
         href: `/projects/${estimate.projectId}/estimates/${estimate.id}`, action: "Continue estimate", updatedAt: estimate.updatedAt });
     }));

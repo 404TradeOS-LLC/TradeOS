@@ -1,4 +1,5 @@
 import { classifyAthenaIntent } from "../modules/athena-router/classifier";
+import { parseCodeReferenceQuery } from "../modules/athena-router/codeReferences";
 import { routeAthenaRequest } from "../modules/athena-router/router";
 import type { AthenaRoutingStrategy } from "../modules/athena-router/types";
 
@@ -48,9 +49,48 @@ describe("classifyAthenaIntent", () => {
     for (const message of ["What's the cost of drywall?", "What's the price of a water heater?", "What's the labor rate for plumbing?", "What's the material cost for flooring?", "How much does a new roof cost?"]) {
       const result = classifyAthenaIntent(message);
       expect(result.intent).toBe("knowledge_lookup");
-      expect(result.requestedContextIntents).toEqual(["knowledge_lookup"]);
+      // AIE-002: a knowledge question also asks the org costbook, so the
+      // model sees the priced materials behind the reference answer.
+      expect(result.requestedContextIntents).toEqual(["knowledge_lookup", "costbook_lookup"]);
       expect(result.riskHint).toBe("low");
     }
+  });
+
+  it("classifies estimate questions as knowledge_lookup with estimate and costbook intents (AIE-002)", () => {
+    for (const message of ["What's the total on this estimate?", "Quote me a price for a new water heater", "What changed in change order 2?"]) {
+      const result = classifyAthenaIntent(message);
+      expect(result.intent).toBe("knowledge_lookup");
+      expect(result.requestedContextIntents).toEqual(["estimate_review", "costbook_lookup"]);
+      expect(result.riskHint).toBe("low");
+      expect(result.reasonCode).toBe("athena_router_estimate_review_matched");
+    }
+  });
+
+  it("classifies memory/preference questions as draft_response with the memory intent (AIE-002)", () => {
+    for (const message of ["Remember my preferred markup is 20%", "What are my preferences for estimates?", "I prefer copper over PEX"]) {
+      const result = classifyAthenaIntent(message);
+      expect(result.intent).toBe("draft_response");
+      expect(result.requestedContextIntents).toEqual(["memory_preferences"]);
+      expect(result.riskHint).toBe("low");
+      expect(result.reasonCode).toBe("athena_router_memory_preferences_matched");
+    }
+  });
+
+  it("preserves the memory intent when a preference question mentions an estimate (AIE-002 review)", () => {
+    for (const message of ["What are my preferences for this estimate?", "What do you remember about my preferred quote markup?"]) {
+      const result = classifyAthenaIntent(message);
+      expect(result.intent).toBe("knowledge_lookup");
+      expect(result.requestedContextIntents).toEqual(["estimate_review", "costbook_lookup", "memory_preferences"]);
+      expect(result.riskHint).toBe("low");
+      expect(result.reasonCode).toBe("athena_router_estimate_review_matched");
+    }
+  });
+
+  it("keeps an approval verb ahead of an estimate phrase, so approving an estimate is still a mutation (AIE-002)", () => {
+    const result = classifyAthenaIntent("Please approve this estimate");
+    expect(result.intent).toBe("mutate_business_record");
+    expect(result.riskHint).toBe("high");
+    expect(result.requestedContextIntents).toEqual([]);
   });
 
   it("prefers dispatch-overview and knowledge-lookup phrases over the generic mutation match (specific beats generic)", () => {
@@ -59,9 +99,31 @@ describe("classifyAthenaIntent", () => {
     expect(classifyAthenaIntent("Book me a look at the dispatch board").intent).toBe("dispatch_overview");
   });
 
+  it("treats reading your own schedule as a dispatch-overview request, not a mutation (2026-11-25 regression)", () => {
+    // "schedule" is a mutation keyword on its own, but these phrases ask
+    // about the schedule that already exists - they are read-only.
+    for (const message of [
+      "What's on my schedule today?",
+      "How many active jobs do I have today?",
+      "Draft a short summary of my schedule today for me to review.",
+    ]) {
+      const result = classifyAthenaIntent(message);
+      expect(result.intent).toBe("dispatch_overview");
+      expect(result.requestedContextIntents).toEqual(["dispatch_overview"]);
+      expect(result.riskHint).toBe("low");
+    }
+  });
+
+  it("still treats scheduling new work as a mutation request", () => {
+    expect(classifyAthenaIntent("Schedule a job for Friday").intent).toBe("mutate_business_record");
+    expect(classifyAthenaIntent("Schedule a technician for tomorrow").intent).toBe("mutate_business_record");
+  });
+
   it("carries a distinct reasonCode per matched branch", () => {
     expect(classifyAthenaIntent("Show me the dispatch board").reasonCode).toBe("athena_router_dispatch_overview_matched");
     expect(classifyAthenaIntent("What's the cost of drywall?").reasonCode).toBe("athena_router_knowledge_lookup_matched");
+    expect(classifyAthenaIntent("What's the total on this estimate?").reasonCode).toBe("athena_router_estimate_review_matched");
+    expect(classifyAthenaIntent("Remember my preferred markup is 20%").reasonCode).toBe("athena_router_memory_preferences_matched");
     expect(classifyAthenaIntent("Send the invoice").reasonCode).toBe("athena_router_mutation_keyword_matched");
     expect(classifyAthenaIntent("What is the status of this project?").reasonCode).toBe("athena_router_default_draft_response");
   });
@@ -105,5 +167,83 @@ describe("classifyAthenaIntent", () => {
         reasonCode: "athena_router_dispatch_overview_matched",
       },
     ]);
+  });
+});
+
+describe("code and permit references", () => {
+  it.each([
+    "What permits do I need for a deck in Vigo County, Indiana?",
+    "Do I need a permit in IN?",
+    "Find electrical code references in IN.",
+    // CodeRabbit Minor: lowercase state codes resolve ("tx" -> "TX").
+    "Do I need a permit in tx?",
+  ])("routes %s to advisory references", (message) => {
+    expect(classifyAthenaIntent(message)).toMatchObject({ intent: "code_references", riskHint: "low" });
+  });
+
+  it.each(["Show my permits.", "What is my permit status?", "What is the error code?", "Submit a permit in IN."])(
+    "keeps %s outside code-reference retrieval",
+    (message) => {
+      expect(classifyAthenaIntent(message).intent).not.toBe("code_references");
+    },
+  );
+
+  // CodeRabbit Minor: a bare location reply is the answer to the kernel's
+  // "Which state is the job in?" clarification — the chat route sends only
+  // the new reply, so the location alone must still route to the lookup.
+  it.each(["Vigo County, IN", "IN", "Texas"])("routes bare location %s to advisory references", (message) => {
+    expect(classifyAthenaIntent(message)).toMatchObject({ intent: "code_references", riskHint: "low" });
+  });
+
+  it("does not route a priced question with a state in it to code references", () => {
+    expect(classifyAthenaIntent("What's the price of copper in Texas?").intent).toBe("knowledge_lookup");
+  });
+});
+
+describe("parseCodeReferenceQuery", () => {
+  it("normalizes lowercase state codes before the map lookup", () => {
+    expect(parseCodeReferenceQuery("Do I need a permit in tx?")).toEqual({ state: "TX" });
+    expect(parseCodeReferenceQuery("Do I need a permit in IN?")).toEqual({ state: "IN" });
+    expect(parseCodeReferenceQuery("What permits do I need for a deck in Vigo County, Indiana?")).toEqual({
+      state: "IN",
+      county: "Vigo",
+    });
+  });
+
+  it("parses a bare location reply with no topic", () => {
+    expect(parseCodeReferenceQuery("Vigo County, IN")).toEqual({ state: "IN", county: "Vigo" });
+    expect(parseCodeReferenceQuery("IN")).toEqual({ state: "IN" });
+    expect(parseCodeReferenceQuery("Texas")).toEqual({ state: "TX" });
+  });
+
+  it("finds the location when it is not the final segment", () => {
+    expect(parseCodeReferenceQuery("What permits do I need in Texas for electrical work?")).toEqual({
+      state: "TX",
+      topic: "electrical",
+    });
+    expect(parseCodeReferenceQuery("Do I need a permit in Texas for a deck?")).toEqual({ state: "TX" });
+    expect(parseCodeReferenceQuery("Do I need a permit for electrical work in Indiana?")).toEqual({
+      state: "IN",
+      topic: "electrical",
+    });
+  });
+
+  it("does not route conversational words to the lookup", () => {
+    // "Hi" and "Ok" coincide with the HI/OK codes; only an uppercase
+    // two-letter bare code counts. Full questions still resolve lowercase
+    // codes ("in tx?").
+    expect(parseCodeReferenceQuery("Hi")).toBeNull();
+    expect(parseCodeReferenceQuery("Ok")).toBeNull();
+    expect(parseCodeReferenceQuery("in")).toBeNull();
+    expect(classifyAthenaIntent("Hi").intent).toBe("draft_response");
+    expect(classifyAthenaIntent("Ok").intent).toBe("draft_response");
+    expect(parseCodeReferenceQuery("OK")).toEqual({ state: "OK" });
+    expect(classifyAthenaIntent("OK")).toMatchObject({ intent: "code_references" });
+  });
+
+  it("returns null when no state can be resolved", () => {
+    // No location at all, and a county with no state.
+    expect(parseCodeReferenceQuery("Do I need a permit?")).toBeNull();
+    expect(parseCodeReferenceQuery("Vigo County")).toBeNull();
   });
 });

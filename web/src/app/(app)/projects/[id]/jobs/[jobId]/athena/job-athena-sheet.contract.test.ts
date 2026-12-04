@@ -24,7 +24,7 @@ test("BottomSheet is the shared production sheet, promoted from the AppNav sheet
   assert.match(sheet, /returnFocusRef\?\.current/);
   // Drag handle + safe-area bottom padding + slide-in, as drawn in AppNav.
   assert.match(sheet, /mx-auto mb-4 h-1\.5 w-10 rounded-full bg-border/);
-  assert.match(sheet, /pb-\[calc\(env\(safe-area-inset-bottom\)\+6rem\)\]/);
+  assert.match(sheet, /pb-\[var\(--control-dock-clearance\)\]/);
   assert.match(sheet, /animate-in slide-in-from-bottom/);
   // Geometry is caller-overridable through panelClassName (tailwind-merge).
   assert.match(sheet, /panelClassName\?: string/);
@@ -65,7 +65,7 @@ test("job Athena mobile sheet renders the Figma 289:165 chrome around the compac
   assert.match(sheet, /import \{ JobAthenaWorkspace \} from "\.\/job-athena-workspace";/);
   // Floating-card geometry: 8px side margins, below the app header, ending
   // above the Control Dock — the product bar and dock stay visible around it.
-  assert.match(sheet, /panelClassName="inset-x-2 top-28 bottom-\[calc\(4\.5rem\+env\(safe-area-inset-bottom\)\)\] max-h-none rounded-2xl border pb-4"/);
+  assert.match(sheet, /panelClassName="inset-x-2 top-28 bottom-\[var\(--control-dock-height\)\] max-h-none rounded-2xl border pb-4"/);
   // Header per the frame: "Athena" + Job scoped badge + job identity line.
   assert.match(sheet, />Athena<\/h2>/);
   assert.match(sheet, /<Badge variant="outline">Job scoped<\/Badge>/);
@@ -131,8 +131,9 @@ test("Athena workspace supports a sheet-pinned composer and the job placeholder"
   assert.match(workspace, /compact && stickyComposer && "sticky bottom-0 backdrop-blur"/);
   assert.match(workspace, /composerPlaceholder\?: string/);
   assert.match(workspace, /placeholder=\{composerPlaceholder \?\? \(selectedScope/);
-  // The desktop composer is unchanged: still pinned above the dock.
-  assert.match(workspace, /sticky bottom-\[calc\(4\.5rem\+env\(safe-area-inset-bottom\)\)\] backdrop-blur 2xl:bottom-0/);
+  // The desktop composer is pinned above the dock at every width: the old
+  // 2xl:bottom-0 parked it under the dock, which is fixed at every width.
+  assert.match(workspace, /sticky bottom-\[var\(--control-dock-height\)\] backdrop-blur 2xl:bottom-\[var\(--control-dock-height\)\]/);
 
   // The job wrapper passes the sheet props through and uses the frame's
   // composer copy on both presentations.

@@ -3,12 +3,17 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../../db/client";
 import { getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 import { ApiError } from "../../backend/middleware/errorHandler";
+import { resolveOrganizationCompanyName } from "../documents/branding";
 import { ProposalGeneratorService } from "../proposal-generator/service";
 import { ProposalDocument } from "../proposal-generator/types";
 import { ProjectIntakeService } from "../project-intake/service";
 import { ActivityTimelineService } from "../intelligence/service";
 import { getDefaultAthenaEventService } from "../athena-events/service";
 import { legacyProposalStatusMap, normalizeEstimateStatus, normalizeProposalStatus } from "../../domain";
+import { buildClaims, buildOwnerStatedFacts } from "../athena-kernel/claims";
+import { verifyDraftClaims } from "../athena-kernel/truthprotocol";
+import { round2 } from "../estimate-engine/formulas";
+import { computeStatedTotalVariance, parseOwnerStatedClauseIndex } from "../estimate-engine/statedTotal";
 import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, buildUpdatedAtRange, QueuePage } from "../shared/pagination";
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
 import { CreateProposalAllowanceInput, CreateProposalInput, CreateProposalSelectionInput, ProposalAllowanceDTO, ProposalDTO, ProposalDeliveryDTO, ProposalDraftPreviewDTO, ProposalQueueFilters, ProposalQueueItemDTO, ProposalSelectionDTO, ProposalSelectionStatus, UpdateProposalAllowanceInput, UpdateProposalSelectionInput } from "./types";
@@ -29,7 +34,13 @@ function canonicalize(value: unknown): unknown {
 }
 
 function proposalRequestHash(input: CreateProposalInput): string {
-  const request = Object.fromEntries(Object.entries(input).filter(([key]) => key !== "orgId"));
+  // orgId is request scope, not request content; confirmedNoMatch is the
+  // contractor's explicit confirmation, not proposal content. Neither may
+  // change the hash, or a retry that gains (or loses) the flag would 409
+  // instead of replaying the original draft.
+  const request = Object.fromEntries(
+    Object.entries(input).filter(([key]) => key !== "orgId" && key !== "confirmedNoMatch"),
+  );
   return createHash("sha256").update(JSON.stringify(canonicalize(request))).digest("hex");
 }
 
@@ -72,7 +83,42 @@ export class ProposalsService {
     const row = input.estimateId
       ? await this.createFromEstimate(input)
       : await this.createFromProject(input);
+    // DES-10 Status Check: the unkeyed (legacy) create path records the
+    // same confirmation event as the keyed path. A flag without a key
+    // must not silently drop the contractor's explicit confirmation;
+    // this path has no replays, so a retry creates a second draft (the
+    // legacy path's pre-existing behavior).
+    if (input.confirmedNoMatch === true && input.orgId) {
+      await this.recordStatusCheckConfirmation(row, input.orgId, input.estimateId ?? null, null);
+    }
     return toDTO(row);
+  }
+
+  /**
+   * Persist a contractor's explicit Status Check no-match confirmation as
+   * a `proposal.status_check_confirmed` activity event on the project.
+   * Recorded only on a genuinely fresh create, never on a replay; the
+   * flag is never part of the idempotency hash.
+   */
+  private async recordStatusCheckConfirmation(
+    row: { id: string; projectId: string },
+    orgId: string,
+    estimateId: string | null,
+    idempotencyKey: string | null,
+  ): Promise<void> {
+    await this.activityService.record({
+      orgId,
+      entityType: "project",
+      entityId: row.projectId,
+      eventType: "proposal.status_check_confirmed",
+      title:
+        "Contractor confirmed no proposal for this project and estimate was present in the loaded list; created again",
+      metadata: {
+        proposalId: row.id,
+        estimateId,
+        idempotencyKey,
+      },
+    });
   }
 
   /**
@@ -116,7 +162,10 @@ export class ProposalsService {
       });
       if (!existing) return null;
       if (existing.idempotencyHash !== requestHash) {
-        throw new ApiError(409, "This proposal request key was already used with different details. Check the project proposal list before starting a new draft.");
+        // Stable details.code (same convention as organization_name_required):
+        // the web classifies a 409 by this code, not by message text, so a
+        // draft-estimate rejection must not look like key reuse.
+        throw new ApiError(409, "This proposal request key was already used with different details. Check the project proposal list before starting a new draft.", { code: "idempotency_key_reused" });
       }
       return { proposal: toDTO(existing), replayed: true as const };
     };
@@ -130,6 +179,11 @@ export class ProposalsService {
           ? this.createFromEstimate(input, { idempotencyKey, requestHash })
           : this.createFromProject(input, { idempotencyKey, requestHash })
       );
+      if (input.confirmedNoMatch === true) {
+        // A replay records nothing — the original attempt already
+        // recorded it (or never carried the flag).
+        await this.recordStatusCheckConfirmation(row, input.orgId, input.estimateId ?? null, idempotencyKey);
+      }
       return { proposal: toDTO(row), replayed: false };
     } catch (error) {
       if (!isUniqueConstraintViolation(error)) throw error;
@@ -467,11 +521,33 @@ export class ProposalsService {
     await this.bumpProposalRevision(proposalId);
   }
 
+  /**
+   * Beta item #11: the proposal form's company default must be the org's
+   * configured company, not the bare organization record name — the same
+   * name the PDFs print. `resolveOrganizationCompanyName` shares the
+   * `getDocumentBrand` precedence (Brand Studio display name → legacy
+   * organization-settings company name → caller-supplied name →
+   * organization record name → "Your Company Name"); the record name is
+   * the account name, not the contractor's trading name, so defaulting
+   * to it put "404 TradeOS LLC" on the form while the org trades as
+   * something else. The caller-supplied slot carries the project row's
+   * organization name so an org with no brand configured at all still
+   * resolves to its own record name. The name-only resolver is used
+   * here instead of the full `getDocumentBrand` on purpose: the
+   * proposal path needs just the name, not the Brand Studio profile,
+   * preview, logos, or colors.
+   */
+  private async resolveDefaultCompanyName(orgId: string | undefined, fallbackCompanyName?: string): Promise<string> {
+    if (!orgId) return fallbackCompanyName ?? "Your Company";
+    return resolveOrganizationCompanyName(orgId, fallbackCompanyName);
+  }
+
   async previewProjectDraft(projectId: string, orgId?: string, companyName?: string): Promise<ProposalDraftPreviewDTO> {
     const project = await this.getProjectDraftContext(projectId, orgId);
     const latestVisit = project.siteVisits[0];
+    const resolvedCompanyName = companyName ?? (await this.resolveDefaultCompanyName(orgId, project.organization?.name));
     const draft = this.projectIntake.buildProposalDraft({
-      companyName: companyName ?? project.organization?.name ?? "Your Company",
+      companyName: resolvedCompanyName,
       customerName: project.customer?.name,
       projectName: project.name,
       simpleScope: project.simpleScope,
@@ -483,7 +559,7 @@ export class ProposalsService {
     });
 
     return {
-      companyName: companyName ?? project.organization?.name ?? "Your Company",
+      companyName: resolvedCompanyName,
       normalizedJobType: draft.normalizedJobType,
       confidenceScore: latestVisit?.confidenceScore ? toNullableNumber(latestVisit.confidenceScore) : null,
       missingInfo: toStringArray(latestVisit?.missingInfoJson),
@@ -560,10 +636,34 @@ export class ProposalsService {
     });
   }
 
+  /**
+   * Beta fix-list item #6: a proposal must never flip to "sent" with no
+   * recipient. Send and resend both require a linked customer with an email
+   * address on the project; otherwise the status claims the customer
+   * received a proposal nobody got. The web UI disables Send and confirms
+   * the recipient first — this is the server-side backstop for older
+   * bundles and direct API callers.
+   */
+  private assertSendRecipient(row: { project?: { customer?: { email?: string | null } | null } | null }, id: string): void {
+    if (!row.project?.customer?.email?.trim()) {
+      throw new ApiError(409, `Link a customer with an email address to this project before sending proposal ${id}`);
+    }
+  }
+
   async send(id: string, orgId?: string, actorUserId?: string): Promise<ProposalDTO> {
     const row = await this.findOrThrow(id, orgId);
     if (row.status !== "draft") throw new ApiError(409, `Proposal ${id} has already been sent`);
     this.normalizePaymentSchedule(row.paymentScheduleJson);
+    // Recipient guard runs after the draft's own validation and before any
+    // mutation, so a malformed draft still reports its own defect first.
+    this.assertSendRecipient(row, id);
+    // Stated-total path (fix-list item 17, part 2; design §5): the
+    // customer-estimate Truth Protocol destination, wired at the real
+    // draft boundary — proposal send. An owner-stated amount never
+    // reaches a customer without the review gate (DES-10-F2 checklist
+    // complete AND stated-total variance $0). Catalog proposals skip
+    // this gate entirely.
+    await this.assertOwnerStatedSendGate(row, orgId);
     // Sending and staff-recorded offline approval compete for the same draft.
     // Require the exact revision we validated so neither can overwrite the other.
     const updated = await prisma.proposal.updateMany({
@@ -598,6 +698,73 @@ export class ProposalsService {
     return this.getById(id, orgId);
   }
 
+  /**
+   * Stated-total path (fix-list item 17, part 2; design §5) — the
+   * `customer-estimate` Truth Protocol destination at the real draft
+   * boundary. For a proposal whose estimate is `pricingBasis:
+   * "stated-total"`, the owner-stated claims are rebuilt from the
+   * estimate record (one claim per line amount, one for the stated
+   * total, bound to their clauses) and the estimate is rendered as the
+   * draft the customer would see. The gate refuses the send unless the
+   * review gate holds (DES-10-F2 checklist complete AND variance $0);
+   * when it holds, the amounts pass, labelled. The check runs before
+   * any mutation, so a refusal sends nothing.
+   *
+   * Only the stated-total basis is gated: a catalog estimate has no
+   * owner-stated claims, and a proposal with no estimate has nothing
+   * to check. A line whose sourceKey was dropped by duplication falls
+   * back to its sort order for the clause index, so the gate covers the
+   * whole estimate, not just keyed lines.
+   */
+  private async assertOwnerStatedSendGate(
+    row: { id: string; estimateId?: string | null },
+    orgId?: string,
+  ): Promise<void> {
+    if (!row.estimateId) return;
+    const estimate = await prisma.estimate.findFirst({
+      where: { id: row.estimateId, orgId },
+      include: { lineItems: { orderBy: { sortOrder: "asc" } } },
+    });
+    if (!estimate || estimate.pricingBasis !== "stated-total") return;
+    const lines = estimate.lineItems.map((line) => ({
+      clauseIndex: parseOwnerStatedClauseIndex(line.sourceKey) ?? line.sortOrder,
+      description: line.description,
+      quantity: Number(line.quantity),
+      unitOfMeasure: line.unitOfMeasure,
+      unitCost: Number(line.unitCost),
+      lineCost: Number(line.lineCost),
+    }));
+    const statedTotal = estimate.statedTotal != null ? Number(estimate.statedTotal) : null;
+    const sum = round2(lines.reduce((total, line) => total + line.lineCost, 0));
+    const reviewComplete = estimate.exclusionsReviewedAt != null && estimate.priceSourcesReviewedAt != null;
+    const varianceZero = statedTotal !== null && computeStatedTotalVariance(statedTotal, sum) === 0;
+    const claims = buildClaims({
+      sections: {},
+      orgId: orgId ?? estimate.orgId ?? "",
+      userFacts:
+        statedTotal === null
+          ? []
+          : buildOwnerStatedFacts({
+              statedTotal,
+              lines,
+              sourceId: `estimate:${estimate.id}`,
+              statedAt: new Date(estimate.createdAt).toISOString(),
+            }),
+      now: new Date(),
+    });
+    const draftText = [
+      ...lines.map((line) => `${line.description} — $${line.lineCost.toFixed(2)}`),
+      `Total: $${sum.toFixed(2)}`,
+    ].join("\n");
+    const verification = verifyDraftClaims(draftText, claims, {
+      destination: "customer-estimate",
+      ownerStatedGate: { reviewComplete, varianceZero },
+    });
+    if (verification.verdict === "refused") {
+      throw new ApiError(409, `Proposal ${row.id} cannot be sent: ${verification.text}`);
+    }
+  }
+
   async markViewed(id: string, orgId?: string, actorUserId?: string): Promise<ProposalDTO> {
     const row = await this.findOrThrow(id, orgId);
     const currentStatus = normalizeProposalStatus(row.status);
@@ -625,13 +792,52 @@ export class ProposalsService {
     return this.getById(row.id, orgId);
   }
 
-  async accept(id: string, orgId?: string, actorUserId?: string): Promise<ProposalDTO> {
+  /**
+   * Staff-recorded acceptance of a sent/viewed proposal (beta fix-list
+   * item #7, first slice). The beta run showed a one-click "Mark accepted"
+   * with no signer captured, so the acceptance carried no proof of who
+   * accepted. Staff accept now requires the same record the governed
+   * portal path writes (DES-10-F7, `acceptAsPortalCustomer`): the
+   * customer's printed name plus a drawn signature image, validated by
+   * the shared `isValidSignatureDataUrl` rule (magic bytes, ≤ 2,000,000
+   * chars) and by the migration trigger as the last line. The signer
+   * email is the linked customer record's email on file, never a request
+   * value — proposals with no linked customer record it as null. No
+   * signer IP/user-agent is recorded: those would be the staff member's,
+   * not the signer's. The delivery event carries `signerName` and
+   * `source: "staff_recorded"` so the timeline distinguishes this from a
+   * portal acceptance and from offline acceptance. Status rules,
+   * conditional-update concurrency, the `awarded` side effect, and the
+   * `documents.manage` boundary are unchanged. This is bounded in-app
+   * acceptance evidence (ADR-007), not a legal e-signature claim.
+   */
+  async accept(
+    id: string,
+    orgId?: string,
+    actorUserId?: string,
+    input?: { signerName: string; signatureDataUrl: string },
+  ): Promise<ProposalDTO> {
+    const signerName = input?.signerName?.trim() ?? "";
+    if (signerName.length < 1 || signerName.length > 200) {
+      throw new ApiError(400, "Signer name is required");
+    }
+    if (!isValidSignatureDataUrl(input?.signatureDataUrl) || (input?.signatureDataUrl?.length ?? 0) > 2_000_000) {
+      throw new ApiError(400, "A drawn signature is required to accept this proposal");
+    }
     const row = await this.findOrThrow(id, orgId);
     const currentStatus = normalizeProposalStatus(row.status);
     if (!["sent", "viewed"].includes(currentStatus)) throw new ApiError(409, `Proposal ${id} cannot be accepted from status ${currentStatus}`);
+    const now = new Date();
     const updated = await prisma.proposal.updateMany({
       where: { id, status: currentStatus, project: orgId ? { orgId } : undefined },
-      data: { status: "accepted", respondedAt: new Date() },
+      data: {
+        status: "accepted",
+        respondedAt: now,
+        signerName,
+        signerEmail: row.project.customer?.email ?? null,
+        signatureDataUrl: input?.signatureDataUrl,
+        signedAt: now,
+      },
     });
     if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before it could be accepted`);
     await this.recordDeliveryEvent({
@@ -641,7 +847,7 @@ export class ProposalsService {
       actorUserId,
       eventType: "proposal.accepted",
       recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: row.status, newStatus: "accepted" },
+      metadata: { previousStatus: row.status, newStatus: "accepted", signerName, source: "staff_recorded" },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "awarded" } });
     return this.getById(row.id, orgId);
@@ -910,6 +1116,7 @@ export class ProposalsService {
     if (!["sent", "viewed"].includes(currentStatus)) {
       throw new ApiError(409, `Proposal ${id} cannot be resent from status ${currentStatus}`);
     }
+    this.assertSendRecipient(row, id);
 
     const updated = await prisma.proposal.update({
       where: { id },
@@ -1087,16 +1294,23 @@ export class ProposalsService {
 
     const estimateStatus = normalizeEstimateStatus(estimate.status);
     if (estimateStatus === "draft") {
-      throw new ApiError(409, `Estimate ${input.estimateId} must be finalized before creating a proposal`);
+      // Stable details.code (same convention as organization_name_required):
+      // this 409 happens before insertion, so the web must classify it as a
+      // known rejection, never as key reuse with recovery guidance.
+      throw new ApiError(409, `Estimate ${input.estimateId} must be finalized before creating a proposal`, { code: "estimate_not_finalized" });
     }
     const finalizedEstimatePrice = estimate.totalPrice;
     const hasExplicitRange = input.priceLow != null || input.priceHigh != null;
+    // Beta item #11: a proposal created without a company name stores the
+    // org's configured company (the same default the form shows), not null,
+    // so the stored name agrees with what the PDF prints.
+    const resolvedCompanyName = input.companyName ?? (await this.resolveDefaultCompanyName(input.orgId, undefined));
 
     const proposal = await prisma.proposal.create({
       data: {
         projectId: estimate.projectId,
         estimateId: input.estimateId,
-        companyName: input.companyName,
+        companyName: resolvedCompanyName,
         showLineItemDetail: input.showLineItemDetail ?? false,
         scopeOfWork: input.scopeOfWork,
         assumptions: input.assumptions,
@@ -1121,8 +1335,13 @@ export class ProposalsService {
     const project = await this.getProjectDraftContext(input.projectId, input.orgId);
 
     const latestVisit = project.siteVisits[0];
+    // Beta item #11: same org-company default as the draft preview — a
+    // project-first create without a company name stores the org's
+    // configured company, not the bare organization record name (and not
+    // null), so the stored name agrees with what the PDF prints.
+    const resolvedCompanyName = input.companyName ?? (await this.resolveDefaultCompanyName(input.orgId, project.organization?.name));
     const draft = this.projectIntake.buildProposalDraft({
-      companyName: input.companyName ?? project.organization?.name ?? "Your Company",
+      companyName: resolvedCompanyName,
       customerName: project.customer?.name,
       projectName: project.name,
       simpleScope: project.simpleScope,
@@ -1137,7 +1356,7 @@ export class ProposalsService {
       data: {
         projectId: project.id,
         estimateId: null,
-        companyName: input.companyName ?? project.organization?.name ?? null,
+        companyName: resolvedCompanyName,
         showLineItemDetail: input.showLineItemDetail ?? false,
         scopeOfWork: input.scopeOfWork ?? draft.scopeOfWork,
         assumptions: input.assumptions ?? draft.assumptions,
@@ -1261,6 +1480,7 @@ function toDTO(row: {
   id: string;
   projectId: string;
   estimateId: string | null;
+  idempotencyKey: string | null;
   status: string;
   companyName: string | null;
   showLineItemDetail: boolean;
@@ -1322,6 +1542,7 @@ function toDTO(row: {
     id: row.id,
     projectId: row.projectId,
     estimateId: row.estimateId,
+    idempotencyKey: row.idempotencyKey,
     status: normalizeProposalStatus(row.status),
     companyName: row.companyName,
     showLineItemDetail: row.showLineItemDetail,

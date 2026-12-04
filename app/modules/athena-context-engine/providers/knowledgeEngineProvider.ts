@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { KnowledgeRuntimeService } from "../../knowledge-runtime/service";
-import { KnowledgeStats, KnowledgeTrade } from "../../knowledge-runtime/types";
+import { KnowledgeSearchResult, KnowledgeStats, KnowledgeTrade } from "../../knowledge-runtime/types";
 import { AthenaContextProviderDefinition, AthenaContextProviderFetchResult } from "../types";
 
 // First-party knowledgeEngine context provider (docs/athena/roadmap/
@@ -11,14 +11,17 @@ import { AthenaContextProviderDefinition, AthenaContextProviderFetchResult } fro
 // trade knowledge), so sensitivity stays "public" and no RLS/actor-scoping
 // is involved.
 //
-// A3 has no real query/intent signal yet (that's A5's job), so this
-// provider returns cheap, always-useful summary metadata - stats and the
-// trade list - rather than a query-driven search. A query-driven
-// knowledgeEngine.search() activation is future A5+ work once a planner can
-// supply a real query.
+// AIE-002: when the assembler threads the user's question through
+// (`query`), the provider adds query-matched reference results on top of
+// the always-useful summary metadata (stats + trade list), so the model
+// sees the actual items the question is about instead of catalog counts
+// alone. Without a query the provider keeps the old stats/trades-only
+// shape. The results are additive: existing consumers of stats/trades are
+// unaffected.
 export interface AthenaKnowledgeEngineContextData {
   stats: KnowledgeStats;
   trades: KnowledgeTrade[];
+  results?: KnowledgeSearchResult[];
 }
 
 const knowledgeRuntimeService = new KnowledgeRuntimeService();
@@ -29,8 +32,8 @@ const knowledgeRuntimeService = new KnowledgeRuntimeService();
 // instead of fabricating a plausible-looking version string - it changes
 // whenever the underlying Knowledge Engine content changes, even though it
 // isn't a hash of the raw source files themselves.
-function computeSourceHash(stats: KnowledgeStats, trades: KnowledgeTrade[]): string {
-  return createHash("sha256").update(JSON.stringify({ stats, trades })).digest("hex").slice(0, 16);
+function computeSourceHash(stats: KnowledgeStats, trades: KnowledgeTrade[], results?: KnowledgeSearchResult[]): string {
+  return createHash("sha256").update(JSON.stringify({ stats, trades, results: results ?? [] })).digest("hex").slice(0, 16);
 }
 
 export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextProviderDefinition<AthenaKnowledgeEngineContextData>> = {}): AthenaContextProviderDefinition<AthenaKnowledgeEngineContextData> {
@@ -41,7 +44,7 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
     name: "Knowledge Engine Context",
     priority: 60,
     section: "knowledgeEngine",
-    description: "Read-only Knowledge Runtime stats and trade catalog. Non-tenant reference data.",
+    description: "Read-only Knowledge Runtime stats, trade catalog, and query-matched reference results. Non-tenant reference data.",
     permissions: [],
     activation: "lazy_intent",
     allowedIntents: ["knowledge_lookup"],
@@ -53,14 +56,22 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
     cacheKeyPolicy: "tenant_actor_permission_input",
     criticality: "optional",
     failureBehavior: "degrade",
-    async provide(): Promise<AthenaContextProviderFetchResult<AthenaKnowledgeEngineContextData>> {
+    async provide(input): Promise<AthenaContextProviderFetchResult<AthenaKnowledgeEngineContextData>> {
       const stats = knowledgeRuntimeService.getStats();
       const trades = knowledgeRuntimeService.listTrades();
+      const query = input.query?.trim();
+      // AIE-002: with a question, return the reference items the question
+      // matches (cost items first, then assemblies) alongside the summary
+      // metadata. The assembler includes the query in this provider's cache
+      // key, so a different question never reuses these rows.
+      const results = query
+        ? [...knowledgeRuntimeService.searchCostItems(query, 10), ...knowledgeRuntimeService.searchAssemblies(query, 5)]
+        : undefined;
       return {
-        data: { stats, trades },
-        itemCount: trades.length,
+        data: { stats, trades, ...(results ? { results } : {}) },
+        itemCount: trades.length + (results?.length ?? 0),
         omittedFields: [],
-        sourceHash: computeSourceHash(stats, trades),
+        sourceHash: computeSourceHash(stats, trades, results),
       };
     },
     ...overrides,

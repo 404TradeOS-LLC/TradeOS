@@ -1,20 +1,25 @@
 import { randomUUID } from "node:crypto";
 import { normalizeRole } from "../../domain";
 import type { DomainPermission } from "../../domain";
+import { basePrisma } from "../../db/client";
+import { runInDatabaseTransaction } from "../../db/requestSession";
 import type { AthenaAuditStore } from "../athena-audit/types";
 import { buildAthenaSecurityAuditEvent } from "../athena-audit/securityEvents";
-import type { AthenaAuditEventType, AthenaSecurityAuditEventType, AthenaSecurityAuditOutcome } from "../athena-audit/types";
+import type { AthenaAuditEvent, AthenaAuditEventType, AthenaSecurityAuditEventType, AthenaSecurityAuditOutcome } from "../athena-audit/types";
 import { assembleAthenaContext } from "../athena-context-engine/assembler";
 import type { AthenaContextRegistry } from "../athena-context-engine/registry";
 import type { AthenaApprovalVerifier } from "../athena-action-engine/approval";
 import { executeAthenaAction } from "../athena-action-engine/engine";
+import type { AthenaActionOutcome } from "../athena-action-engine/types";
 import type { AthenaIdempotencyStore } from "../athena-action-engine/idempotency";
 import type { AthenaMemoryService } from "../athena-memory/service";
 import type { AthenaMemoryCandidateExtractor } from "../athena-memory/types";
 import { evaluateAthenaChannelToolPolicy } from "../athena-mobile/policy";
 import { buildAthenaPlan } from "../athena-planner/planner";
+import { assertValidAthenaPlan } from "../athena-planner/resultValidation";
 import type { AthenaPlanCandidateTool } from "../athena-planner/types";
 import { evaluateAthenaPermission } from "../athena-permissions/policy";
+import { parseCodeReferenceQuery } from "../athena-router/codeReferences";
 import { routeAthenaRequest, toAthenaRouterResult } from "../athena-router/router";
 import { buildAthenaSecurityAuditMetadata } from "../athena-security/audit";
 import { evaluateAthenaSecurityRisk } from "../athena-security/riskEngine";
@@ -23,13 +28,18 @@ import type { AthenaToolRegistry } from "../athena-tool-registry/registry";
 import { buildMinimalAthenaContext } from "./context";
 import { createLiveAthenaContextRegistry } from "./contextRegistry";
 import * as executionStore from "./executionStore";
+import type { PersistTelemetryInput } from "./executionStore";
 import { AthenaKernelError, athenaValidationError, normalizeAthenaError } from "./errors";
 import { getAthenaFlags } from "./flags";
-import { assertTransition, getMaxRoundTrips, nextRoundTripCount } from "./lifecycle";
+import { assertTransition, getMaxRoundTrips, isTerminalState, nextRoundTripCount } from "./lifecycle";
 import { classifyAthenaCapability, evaluateAthenaPolicy } from "./policy";
-import { AthenaProviderAdapter, resolveAthenaProvider } from "./provider";
-import { buildTelemetryRecord, recordAthenaTelemetry } from "./telemetry";
-import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
+import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, resolveAthenaProvider, selectBudgetAdmittedSections } from "./provider";
+import { attachClaimsToContextUsed, buildClaims, extractUserSuppliedFacts } from "./claims";
+import { assertValidAthenaClaim } from "./resultValidation";
+import { getDailySpendStatus, parseDailySpendCapUsd } from "./spendCap";
+import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
+import { verifyDraftClaims } from "./truthprotocol";
+import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
 
 export const ATHENA_MAX_MESSAGE_LENGTH = 4_000;
 const DEFAULT_REQUEST_DEADLINE_MS = 15_000;
@@ -97,8 +107,50 @@ class AthenaAbortedError extends Error {
   }
 }
 
+// Fluid PR-4 follow-up (Codex P1 on PR #1168): executeAthenaAction()
+// converts tool exceptions into failed outcomes instead of rejecting, so
+// without this check the short transaction wrapping a tool action would
+// commit a partial business write (e.g. a draft estimate whose required
+// event persist failed). The kernel throws this sentinel inside the
+// transaction when the outcome is failed/expired/cancelled, rolling the
+// tool's writes — and the idempotency reservation/completion recorded
+// inside the same transaction — back, and recovers the outcome below so
+// the existing failure handling still runs. A retry with the same
+// idempotency key therefore re-executes instead of replaying the cached
+// failure. Denied/awaiting_approval outcomes never execute the tool, so
+// they commit nothing and are left alone.
+class AthenaFailedActionRollbackError extends Error {
+  constructor(public readonly outcome: AthenaActionOutcome<unknown>) {
+    super("athena_action_failed_rollback");
+    this.name = "AthenaFailedActionRollbackError";
+  }
+}
+
 function buildApprovalActionId(toolId: string, toolVersion: string, planId: string | undefined, stepId: string | undefined, idempotencyKey: string | undefined): string {
   return [toolId, toolVersion, planId ?? "unknown-plan", stepId ?? "unknown-step", idempotencyKey ?? "missing-key"].join(":");
+}
+
+// Discovery is restricted to intent-matched read-only tools. Dispatch tools
+// accept empty input. Code references require an explicit state and optionally
+// a county. Explicit candidateTools remain available to orchestration callers.
+const CODE_REFERENCES_TOOL_ID = "tradeos.athena.tools.costbook.code.references";
+const DISPATCH_OVERVIEW_TOOL_IDS: readonly string[] = [
+  "tradeos.athena.tools.dispatcher.optimize-day",
+  "tradeos.athena.tools.dispatcher.active-jobs",
+];
+
+function selectDiscoveredCandidateTools(
+  intent: string,
+  toolRegistry: Pick<AthenaToolRegistry, "discover">,
+  actor: AthenaActorContext,
+  codeQuery: ReturnType<typeof parseCodeReferenceQuery>,
+): AthenaPlanCandidateTool[] {
+  const toolIds = codeQuery ? [CODE_REFERENCES_TOOL_ID] : intent === "dispatch_overview" ? DISPATCH_OVERVIEW_TOOL_IDS : [];
+  if (toolIds.length === 0) return [];
+  return toolRegistry
+    .discover({ role: actor.role, featureFlags: [] })
+    .filter((tool) => toolIds.includes(tool.id))
+    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery ?? {} }));
 }
 
 export interface AthenaKernelHandleInput {
@@ -147,27 +199,42 @@ export class AthenaKernelService {
 
     let state: AthenaKernelState = "created";
     let roundTrips = 0;
+    // Fluid PR-5 (Lever 3 write coalescing): intermediate lifecycle hops
+    // are kept in memory only — the state machine (assertTransition) is
+    // unchanged — and summarized on the one persisted terminal transition
+    // (see applyTransition). Telemetry spans and audit events are likewise
+    // buffered and flushed once each in the finally block, after the
+    // response is determined, instead of one write per span/event. A
+    // successful draft-only request therefore performs at most 8 Prisma
+    // writes; the audit minimum (execution create, terminal transition,
+    // terminal audit event, generation record) is never cut. Buffered
+    // writes are best-effort, like the immediate writes they replace: a
+    // flush failure never fails the draft, and a process crash before the
+    // finally loses the buffered spans/events (the persisted execution and
+    // generation records still stand).
+    const transitionTrail: Array<{ fromState: AthenaKernelState; toState: AthenaKernelState; reasonCode: string }> = [];
+    const spanBuffer: PersistTelemetryInput[] = [];
+    const auditBuffer: AthenaAuditEvent[] = [];
+
     const recordAudit = async (
       eventType: AthenaAuditEventType,
       metadata: Record<string, unknown>,
       extras: { actionId?: string; approvalId?: string } = {}
     ) => {
       if (!input.auditStore) return;
-      try {
-        await input.auditStore.record({
-          id: randomUUID(),
-          timestamp: new Date(),
-          actor: { userId: actor.userId, role: actor.role },
-          organization: actor.orgId,
-          eventType,
-          metadata,
-          requestId: input.requestId,
-          traceId,
-          executionId,
-          actionId: extras.actionId,
-          approvalId: extras.approvalId,
-        });
-      } catch {}
+      auditBuffer.push({
+        id: randomUUID(),
+        timestamp: new Date(),
+        actor: { userId: actor.userId, role: actor.role },
+        organization: actor.orgId,
+        eventType,
+        metadata,
+        requestId: input.requestId,
+        traceId,
+        executionId,
+        actionId: extras.actionId,
+        approvalId: extras.approvalId,
+      });
     };
 
     const recordSecurityAudit = async (
@@ -177,27 +244,46 @@ export class AthenaKernelService {
       extras: { actionId?: string; approvalId?: string } = {}
     ) => {
       if (!input.auditStore) return;
-      try {
-        await input.auditStore.record(
-          buildAthenaSecurityAuditEvent({
-            eventType,
-            organization: actor.orgId,
-            actor: { userId: actor.userId, role: actor.role },
-            outcome,
-            metadata,
-            requestId: input.requestId,
-            traceId,
-            executionId,
-            actionId: extras.actionId,
-            approvalId: extras.approvalId,
-          })
-        );
-      } catch {}
+      auditBuffer.push(
+        buildAthenaSecurityAuditEvent({
+          eventType,
+          organization: actor.orgId,
+          actor: { userId: actor.userId, role: actor.role },
+          outcome,
+          metadata,
+          requestId: input.requestId,
+          traceId,
+          executionId,
+          actionId: extras.actionId,
+          approvalId: extras.approvalId,
+        })
+      );
     };
 
     const applyTransition = async (to: AthenaKernelState, reasonCode: string, metadata?: Record<string, unknown>) => {
       assertTransition(state, to);
-      await executionStore.recordTransition({ executionId, orgId: actor.orgId, fromState: state, toState: to, reasonCode, metadata, roundTrips });
+      const fromState = state;
+      // Fluid PR-5: only a terminal transition is persisted (the initial
+      // "created" row is written with the execution create). Intermediate
+      // hops are recorded on transitionTrail and summarized on the terminal
+      // row's metadata, so the forensic trail survives in compressed form.
+      // needs_clarification is a request-ending state — the kernel returns
+      // immediately after entering it — so it persists like a terminal
+      // state. The in-memory state advances only after a successful
+      // persist, so a persist failure still leaves the previous state for
+      // the catch block's terminal retry (PR-4 partial-failure shape).
+      if (isTerminalState(to) || to === "needs_clarification") {
+        await executionStore.recordTransition({
+          executionId,
+          orgId: actor.orgId,
+          fromState,
+          toState: to,
+          reasonCode,
+          metadata: { ...(metadata ?? {}), transitionTrail: [...transitionTrail] },
+          roundTrips,
+        });
+      }
+      transitionTrail.push({ fromState, toState: to, reasonCode });
       state = to;
     };
 
@@ -211,8 +297,50 @@ export class AthenaKernelService {
     };
 
     const emitSpan = async (spanType: "kernel" | "context" | "model" | "approval" | "action" | "memory", status: "ok" | "error" | "denied" | "degraded", durationMs: number, metadata: Record<string, unknown>, cost?: AthenaTelemetryCost) => {
+      // Fluid PR-5: spans are validated and sanitized exactly as before
+      // (buildTelemetryRecord strips prompt-shaped keys and redacts
+      // secrets; assertValidTelemetryRecord enforces the C011 shape), then
+      // buffered for one createMany flush in the finally block instead of
+      // one persist per span. A malformed span is still dropped silently
+      // and never fails the draft.
       try {
-        await recordAthenaTelemetry(buildTelemetryRecord({ orgId: actor.orgId, requestId: input.requestId, traceId, executionId, spanType, status, durationMs, metadata, cost }), env);
+        const record = buildTelemetryRecord({ orgId: actor.orgId, requestId: input.requestId, traceId, executionId, spanType, status, durationMs, metadata, cost });
+        assertValidTelemetryRecord(record);
+        if (!getAthenaFlags(env).telemetryEnabled) return;
+        spanBuffer.push({
+          executionId: record.executionId,
+          orgId: record.orgId,
+          requestId: record.requestId,
+          traceId: record.traceId,
+          spanType: record.spanType,
+          status: record.status,
+          durationMs: record.durationMs,
+          redaction: record.redaction,
+          cost: record.cost,
+          metadata: record.metadata,
+        });
+      } catch {}
+    };
+
+    // Fluid PR-5: one bounded write per collection, after the response is
+    // determined. Both flushes are best-effort — a failure is swallowed,
+    // like the immediate writes they replace. The audit flush prefers the
+    // store's batch path and falls back to one record() per event for
+    // stores without one.
+    const flushAuditEvents = async () => {
+      if (!input.auditStore || auditBuffer.length === 0) return;
+      const events = auditBuffer.splice(0, auditBuffer.length);
+      try {
+        if (input.auditStore.recordMany) await input.auditStore.recordMany(events);
+        else for (const event of events) await input.auditStore.record(event);
+      } catch {}
+    };
+
+    const flushTelemetrySpans = async () => {
+      if (spanBuffer.length === 0) return;
+      const spans = spanBuffer.splice(0, spanBuffer.length);
+      try {
+        await executionStore.persistTelemetryRecords(spans);
       } catch {}
     };
 
@@ -227,7 +355,11 @@ export class AthenaKernelService {
       throwIfAborted();
       await applyTransition("context_building", "context_assembly_started");
       const contextStart = Date.now();
-      let context = buildMinimalAthenaContext({ requestId: input.requestId, traceId, executionId, actor, request: input.request });
+      let contextUsed: AthenaContextUsedEntry[] = [];
+      // AIE-003 Slice 1: the claim set built from the budget-admitted
+      // sections, attached alongside contextUsed on the draft and
+      // tool-combined results. Empty when no context was assembled.
+      let claims: AthenaClaim[] = [];      let context = buildMinimalAthenaContext({ requestId: input.requestId, traceId, executionId, actor, request: input.request });
       await emitSpan("context", "ok", Date.now() - contextStart, {
         sectionsIncluded: ["request", "organization", "user", "permissions", "selectedScope", "telemetry", ...(context.conversation ? ["conversation"] : [])],
         sectionsOmitted: ["weather", "calendar", "dispatch", "customers", "costbook", "knowledgeEngine", "inventory", "notifications", "mobile"],
@@ -267,6 +399,20 @@ export class AthenaKernelService {
         const routing = routeAthenaRequest(message);
         const routerDecision = routing.decision;
         const routerResult = toAthenaRouterResult(routerDecision);
+        const codeLookup = routerResult.intent === "code_references";
+        const codeQuery = codeLookup ? parseCodeReferenceQuery(message) : null;
+        const toolRegistry = input.toolRegistry ?? createAthenaToolRegistry();
+        const candidateTools = input.candidateTools ?? selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor, codeQuery);
+
+        if (codeLookup && (!codeQuery || !flags.actionEngineEnabled || candidateTools.length === 0)) {
+          const reason = !codeQuery ? "code_reference_location_required" : "code_reference_lookup_unavailable";
+          const clarification = !codeQuery
+            ? this.buildClarificationResult(executionId, traceId, "Which state is the job in? Include the county if you know it, for example Vigo County, IN.")
+            : this.buildClarificationResult(executionId, traceId, null, "Reviewed code references are unavailable for this request.");
+          await enterRoundTripState("needs_clarification", reason);
+          await executionStore.finalizeExecutionRecord({ executionId, safeSummary: clarification.summary });
+          return clarification;
+        }
 
         // A14: assemble all requested context before planning/execution so the
         // exact same authorized snapshot reaches tools and model generation.
@@ -277,18 +423,27 @@ export class AthenaKernelService {
           throwIfAborted();
           const liveContextStart = Date.now();
           const contextRegistry = input.contextRegistry ?? createLiveAthenaContextRegistry();
-          const assemblyResult = await assembleAthenaContext(contextRegistry, {
-            orgId: actor.orgId,
-            actor: { userId: actor.userId, role: actor.role },
-            permissions: [...actor.permissions],
-            selectedScope: context.selectedScope,
-            interaction: safeInteraction(input.request),
-            featureFlags: [],
-            requestedIntents: routerResult.requestedContextIntents,
-            explicitSections: mobileInteraction ? ["mobile"] : [],
-            clientSignal: controller.signal,
-          });
+          // Fluid PR-4: context reads run in their own short RLS session from
+          // the chat controller's actor — never inside the provider wait.
+          const assemblyResult = await runInDatabaseTransaction(basePrisma, () =>
+            assembleAthenaContext(contextRegistry, {
+              orgId: actor.orgId,
+              actor: { userId: actor.userId, role: actor.role },
+              permissions: [...actor.permissions],
+              selectedScope: context.selectedScope,
+              interaction: safeInteraction(input.request),
+              featureFlags: [],
+              requestedIntents: routerResult.requestedContextIntents,
+              explicitSections: mobileInteraction ? ["mobile"] : [],
+              clientSignal: controller.signal,
+              // AIE-002: thread the user's message through so query-aware
+              // providers (knowledge, costbook) return rows for this
+              // question instead of an unfiltered first page.
+              query: message,
+            })
+          );
           context = { ...context, ...assemblyResult.sections };
+          contextUsed = assemblyResult.contextUsed;
           await emitSpan("context", assemblyResult.stoppedByCriticalFailure ? "degraded" : "ok", Date.now() - liveContextStart, {
             sectionsIncluded: Object.keys(assemblyResult.sections),
             requestedIntents: routerResult.requestedContextIntents,
@@ -298,18 +453,69 @@ export class AthenaKernelService {
           });
         }
 
+        // AIE-003 Slice 1 — build the claim set after assembly, before
+        // generateDraft (design §3.2). One budget decision, made once
+        // (§3.1): the same budget-admitted set goes to `buildClaims` and
+        // (inside the provider) to the renderer, so a budget-withheld
+        // section contributes zero claims and Gate 2 can never accept a
+        // value the model never received. Admission measures the untagged
+        // rendering (Slice 2), so the claim tags the provider adds never
+        // change the admitted set. The builder also receives the
+        // request's user-supplied facts. Claims are computed and attached
+        // only — not yet rendered or enforced.
+        const { admitted } = selectBudgetAdmittedSections(context);
+        claims = buildClaims({
+          sections: Object.fromEntries(admitted.map((entry) => [entry.key, entry.section])),
+          orgId: actor.orgId,
+          userFacts: extractUserSuppliedFacts(message, input.requestId),
+        });
+        // AIE-020 (C013) — the claim set is serialized on the kernel result,
+        // so it is validated here, before it reaches the client or Gate 2.
+        // A malformed claim fails closed as a validation error instead of
+        // shipping an undocumented shape. The validator's message names the
+        // malformed field, so it stays internal: the client sees only the
+        // fixed safe summary, never athena_unknown_error for a contract
+        // failure (C013 documents a safe validation error).
+        try {
+          for (const claim of claims) assertValidAthenaClaim(claim);
+        } catch {
+          throw athenaValidationError("Athena could not validate the response before sending it.");
+        }
+        // AIE-005 Slice 4 — `contextUsed` upgrade (design §9): each entry
+        // carries the claims built from its section (`claims:
+        // { claimId, state }[]`); provider-section counts stay, and a
+        // section that yielded no claims keeps its existing shape. Both
+        // result paths below (tool-combined and draft) return this same
+        // `contextUsed`, so the attachment happens once, here.
+        contextUsed = attachClaimsToContextUsed(contextUsed, claims);
+
         throwIfAborted();
         await applyTransition("planning", "intent_classified", { intent: routerResult.intent, routingStrategy: routerDecision.strategyId, fallbackApplied: routerDecision.fallbackApplied });
 
-        const toolRegistry = input.toolRegistry ?? createAthenaToolRegistry();
-        const candidateTools: AthenaPlanCandidateTool[] = input.candidateTools ?? toolRegistry.discover({ role: actor.role, featureFlags: [] }).map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: {} }));
         const plan = buildAthenaPlan({ routerResult, candidateTools, toolRegistry });
+        // AIE-020 (C004) — the planner contracts test names this validator
+        // as the one buildAthenaPlan()'s callers should validate against;
+        // the kernel is the only production caller and never did. A
+        // malformed plan fails closed here instead of silently skipping
+        // unknown steps in the loop below — as a validation error, with the
+        // validator's detail kept internal (same translation as the claim
+        // validator above).
+        try {
+          assertValidAthenaPlan(plan);
+        } catch {
+          throw athenaValidationError("Athena could not validate the response before sending it.");
+        }
         await recordAudit("tools_considered", { intent: routerResult.intent, toolIds: candidateTools.map((tool) => tool.toolId), planId: plan.planId, stepCount: plan.steps.length });
 
         throwIfAborted();
         await applyTransition("policy_check", "plan_ready", { planId: plan.planId, planStatus: plan.status });
         const policyStart = Date.now();
-        let lastSuccessfulToolResult: AthenaKernelResult | null = null;
+        // 2026-11-25 (Codex P2): several dispatch_overview tools can
+        // succeed for one question (optimize-day + active-jobs). Every
+        // successful result is kept and combined below - returning only
+        // the last one let the active-job list overwrite the day's
+        // schedule summary.
+        const successfulToolResults: Pick<AthenaKernelResult, "summary" | "warnings" | "followUps">[] = [];
 
         if (plan.status === "needs_clarification") {
           const decision = evaluateAthenaPolicy({ rawRole: input.actor.role, orgId: actor.orgId, userId: actor.userId, capability: "mutate_business_record" });
@@ -428,28 +634,44 @@ export class AthenaKernelService {
           await recordSecurityAudit("sensitive_action_attempted", "attempted", { decision: stepDecision.decision, reasonCode: stepDecision.reasonCode, planId: plan.planId, stepId: step.stepId, toolId: step.toolId, toolVersion: step.toolVersion, riskLevel: tool.risk }, { actionId: actionAuditId, approvalId: input.approvalId });
 
           const actionStart = Date.now();
-          const actionOutcome = await executeAthenaAction(
-            { toolRegistry, approvalVerifier: input.approvalVerifier, idempotencyStore: input.idempotencyStore },
-            {
-              planId: plan.planId,
-              stepId: step.stepId,
-              requestId: input.requestId,
-              traceId,
-              executionId,
-              orgId: actor.orgId,
-              actor: { type: "user", id: actor.userId },
-              role: actor.role,
-              toolId: step.toolId,
-              toolVersion: step.toolVersion,
-              input: step.input,
-              aiContext: context,
-              permissionDecision: stepDecision,
-              approvalId: input.approvalId,
-              idempotencyKey: input.idempotencyKey,
-              featureFlags: [],
-              clientSignal: controller.signal,
+          // Fluid PR-4: reserve, tool mutation, and complete share one short
+          // RLS session — the reservation still guards the mutation it
+          // reserves, and no provider wait happens inside it. A failed,
+          // expired, or cancelled outcome rolls the transaction back (see
+          // AthenaFailedActionRollbackError): the tool's partial writes must
+          // not commit, and the kernel's failure handling below still runs
+          // on the recovered outcome.
+          const actionOutcome = await runInDatabaseTransaction(basePrisma, async () => {
+            const outcome = await executeAthenaAction(
+              { toolRegistry, approvalVerifier: input.approvalVerifier, idempotencyStore: input.idempotencyStore },
+              {
+                planId: plan.planId,
+                stepId: step.stepId,
+                requestId: input.requestId,
+                traceId,
+                executionId,
+                orgId: actor.orgId,
+                actor: { type: "user", id: actor.userId },
+                role: actor.role,
+                toolId: step.toolId,
+                toolVersion: step.toolVersion,
+                input: step.input,
+                aiContext: context,
+                permissionDecision: stepDecision,
+                approvalId: input.approvalId,
+                idempotencyKey: input.idempotencyKey,
+                featureFlags: [],
+                clientSignal: controller.signal,
+              }
+            );
+            if (outcome.result.state === "failed" || outcome.result.state === "expired" || outcome.result.state === "cancelled") {
+              throw new AthenaFailedActionRollbackError(outcome);
             }
-          );
+            return outcome;
+          }).catch((error: unknown) => {
+            if (error instanceof AthenaFailedActionRollbackError) return error.outcome;
+            throw error;
+          });
 
           const actionState = actionOutcome.result.state;
           const actionStatus: "ok" | "error" | "denied" = actionState === "succeeded" ? "ok" : actionState === "denied" || actionState === "awaiting_approval" ? "denied" : "error";
@@ -479,29 +701,23 @@ export class AthenaKernelService {
             return failure;
           }
 
-          lastSuccessfulToolResult = {
-            success: true,
-            executionId,
-            traceId,
-            state: "succeeded",
-            summary: actionOutcome.result.toolResult.summary,
-            message: actionOutcome.result.toolResult.summary,
-            warnings: actionOutcome.result.toolResult.warnings,
-            followUps: actionOutcome.result.toolResult.followUps,
-            telemetry: { traceId, executionId },
-          };
+          successfulToolResults.push(actionOutcome.result.toolResult);
           await recordAudit("execution_completed", { toolId: step.toolId, planId: plan.planId, stepId: step.stepId, summary: actionOutcome.result.toolResult.summary });
           await recordSecurityAudit("sensitive_action_completed", "succeeded", { decision: stepDecision.decision, planId: plan.planId, stepId: step.stepId, toolId: step.toolId, toolVersion: step.toolVersion, riskLevel: tool.risk }, { actionId: actionAuditId, approvalId: input.approvalId });
 
           if (input.memoryCandidateExtractor && input.memoryService) {
             const memoryStart = Date.now();
+            const memoryService = input.memoryService;
             try {
               const candidates = await input.memoryCandidateExtractor({
                 orgId: actor.orgId,
                 actor: { orgId: actor.orgId, userId: actor.userId, role: actor.role },
                 action: { actionId: actionOutcome.result.actionId, toolId: step.toolId, toolVersion: step.toolVersion, state: actionState, data: actionOutcome.result.toolResult.data },
               });
-              for (const candidate of candidates) await input.memoryService.remember(candidate);
+              // Fluid PR-4: memory writes share one short RLS session.
+              await runInDatabaseTransaction(basePrisma, async () => {
+                for (const candidate of candidates) await memoryService.remember(candidate);
+              });
               await emitSpan("memory", "ok", Date.now() - memoryStart, { planId: plan.planId, stepId: step.stepId, candidateCount: candidates.length });
             } catch {
               await emitSpan("memory", "degraded", Date.now() - memoryStart, { planId: plan.planId, stepId: step.stepId });
@@ -511,10 +727,23 @@ export class AthenaKernelService {
 
         await emitSpan("approval", "ok", Date.now() - policyStart, { planId: plan.planId, planStatus: plan.status, intent: plan.intent });
 
-        if (lastSuccessfulToolResult) {
+        if (successfulToolResults.length > 0) {
+          const combined: AthenaKernelResult = {
+            success: true,
+            executionId,
+            traceId,
+            state: "succeeded",
+            summary: successfulToolResults.map((result) => result.summary).join("\n"),
+            message: successfulToolResults.map((result) => result.summary).join("\n"),
+            warnings: successfulToolResults.flatMap((result) => result.warnings),
+            followUps: successfulToolResults.flatMap((result) => result.followUps),
+            contextUsed,
+            claims,
+            telemetry: { traceId, executionId },
+          };
           await applyTransition("succeeded", "tool_action_completed");
-          await executionStore.finalizeExecutionRecord({ executionId, safeSummary: lastSuccessfulToolResult.summary });
-          return lastSuccessfulToolResult;
+          await executionStore.finalizeExecutionRecord({ executionId, safeSummary: combined.summary });
+          return combined;
         }
       }
 
@@ -523,7 +752,10 @@ export class AthenaKernelService {
       const draftResult = await this.produceDraftResponse({
         message,
         context,
+        claims,
         flags,
+        orgId: actor.orgId,
+        dailySpendCapUsd: parseDailySpendCapUsd(env),
         provider: input.provider ?? resolveAthenaProvider(env),
         signal: controller.signal,
         deadline,
@@ -537,7 +769,7 @@ export class AthenaKernelService {
 
       await applyTransition("succeeded", "draft_response_completed");
       await executionStore.finalizeExecutionRecord({ executionId, safeSummary: draftResult.summary });
-      return { success: true, executionId, traceId, state: "succeeded", summary: draftResult.summary, message: draftResult.message, warnings: draftResult.warnings, followUps: [], telemetry: { traceId, executionId } };
+      return { success: true, executionId, traceId, state: "succeeded", summary: draftResult.summary, message: draftResult.message, warnings: draftResult.warnings, followUps: [], contextUsed: draftResult.message === null ? [] : contextUsed, claims: draftResult.message === null ? [] : claims, telemetry: { traceId, executionId } };
     } catch (error) {
       if (error instanceof AthenaAbortedError) {
         const isExpired = error.reason === "deadline_exceeded";
@@ -545,7 +777,10 @@ export class AthenaKernelService {
         const toolError: AthenaToolError = {
           code: isExpired ? "athena_deadline_exceeded" : `athena_${error.reason}`,
           category: "timeout",
-          retryable: isExpired || error.reason === "provider_timeout",
+          // Terminal: every abort reason here (deadline_exceeded,
+          // provider_timeout, client_closed, shutdown) already consumed
+          // its full wait. A retry would re-spend it, so none is invited.
+          retryable: false,
           safeSummary: isExpired ? "Athena did not have time to respond. Please try again." : "This Athena request was cancelled.",
           correlationId: traceId,
         };
@@ -565,6 +800,12 @@ export class AthenaKernelService {
       const finalState = (finalRecord?.state as AthenaKernelState | undefined) ?? state;
       const kernelStatus: "ok" | "error" | "denied" = finalState === "denied" ? "denied" : finalState === "succeeded" || finalState === "needs_clarification" ? "ok" : "error";
       await emitSpan("kernel", kernelStatus, Date.now() - kernelStart, { finalState, requestSource: input.request.requestSource, canonicalRole });
+      // Fluid PR-5: buffered audit events and telemetry spans flush once
+      // each, after the response is determined — one bounded write per
+      // collection. The controller's terminal-audit check runs after this
+      // function returns, so it still sees the kernel's terminal event.
+      await flushAuditEvents();
+      await flushTelemetrySpans();
     }
   }
 
@@ -572,16 +813,22 @@ export class AthenaKernelService {
     try { await applyTransition(to, reasonCode); } catch {}
   }
 
-  private buildClarificationResult(executionId: string, traceId: string): AthenaKernelResult {
+  private buildClarificationResult(
+    executionId: string,
+    traceId: string,
+    question: string | null = "Can you share more detail about what you'd like help with?",
+    summary = "Athena needs more detail before it can help.",
+  ): AthenaKernelResult {
     return {
       success: true,
       executionId,
       traceId,
       state: "needs_clarification",
-      summary: "Athena needs more detail before it can help.",
+      summary,
       message: null,
       warnings: [],
-      followUps: [{ kind: "question", label: "Can you share more detail about what you'd like help with?" }],
+      contextUsed: [],
+      followUps: question ? [{ kind: "question", label: question }] : [],
       telemetry: { traceId, executionId },
     };
   }
@@ -594,6 +841,7 @@ export class AthenaKernelService {
       state: "needs_clarification",
       summary: challenge.prompt,
       message: null,
+      contextUsed: [],
       warnings: [{ code: "athena_voice_confirmation_required", message: "No business change was made. Explicit voice confirmation is required." }],
       followUps: [{ kind: "action", label: `Confirm ${challenge.toolId}@${challenge.toolVersion}` }],
       telemetry: { traceId, executionId },
@@ -603,17 +851,25 @@ export class AthenaKernelService {
 
   private buildDeniedResult(executionId: string, traceId: string, reasonCode: string): AthenaKernelResult {
     const error: AthenaToolError = { code: reasonCode, category: "authorization", retryable: false, safeSummary: "Athena can't perform that action yet.", correlationId: traceId };
-    return { success: false, executionId, traceId, state: "denied", summary: error.safeSummary, message: null, warnings: [], followUps: [{ kind: "question", label: "Ask Athena a question instead of requesting a change." }], telemetry: { traceId, executionId }, error };
+    return { success: false, executionId, traceId, state: "denied", summary: error.safeSummary, message: null, warnings: [], contextUsed: [], followUps: [{ kind: "question", label: "Ask Athena a question instead of requesting a change." }], telemetry: { traceId, executionId }, error };
   }
 
   private buildErrorResult(executionId: string, traceId: string, state: AthenaKernelState, error: AthenaToolError): AthenaKernelResult {
-    return { success: false, executionId, traceId, state, summary: error.safeSummary, message: null, warnings: [], followUps: [], telemetry: { traceId, executionId }, error };
+    return { success: false, executionId, traceId, state, summary: error.safeSummary, message: null, warnings: [], contextUsed: [], followUps: [], telemetry: { traceId, executionId }, error };
   }
 
   private async produceDraftResponse(input: {
     message: string;
     context: AthenaAIContext;
+    /**
+     * AIE-003 Slice 2: the claim set built from the same budget-admitted
+     * sections as `context` — passed through to the provider so the
+     * renderer tags each rendered priced row with its claim state.
+     */
+    claims: AthenaClaim[];
     flags: ReturnType<typeof getAthenaFlags>;
+    orgId: string;
+    dailySpendCapUsd: number;
     provider: AthenaProviderAdapter;
     signal: AbortSignal;
     deadline: Date;
@@ -626,7 +882,8 @@ export class AthenaKernelService {
       provider: string;
       model: string;
       providerVersion?: string;
-      status: "succeeded";
+      status: "succeeded" | "failed";
+      failureCode?: string;
       inputTokens?: number;
       outputTokens?: number;
       estimatedUsd?: number;
@@ -638,6 +895,30 @@ export class AthenaKernelService {
   }): Promise<{ summary: string; message: string | null; warnings: { code: string; message: string }[] }> {
     if (!input.flags.draftResponsesEnabled) {
       return { summary: "Athena acknowledged your request. Draft responses are disabled in this environment.", message: null, warnings: [{ code: "athena_draft_responses_disabled", message: "Draft responses are disabled in this environment." }] };
+    }
+
+    // Daily Gemini spend cap (founder-approved 2026-11-26): enforced before
+    // EVERY real provider attempt. The kernel never re-fires generateDraft
+    // inside one request, so each client-level retry is a fresh
+    // produceDraftResponse call and re-checks the cap - a retry can never
+    // double-spend past it. The fake provider never spends, so it is never
+    // capped. On a trip, no model call is made; the pause is recorded as a
+    // model/error telemetry span (errorCode athena_daily_spend_cap_reached)
+    // so it is visible in observability alongside the cost-spike alert.
+    if (input.provider instanceof GoogleGeminiAthenaProvider) {
+      const spend = await getDailySpendStatus({ orgId: input.orgId, capUsd: input.dailySpendCapUsd });
+      if (spend.reached) {
+        await input.emitSpan("model", "error", 0, {
+          errorCode: "athena_daily_spend_cap_reached",
+          dailySpendUsd: spend.spentUsd,
+          dailySpendCapUsd: spend.capUsd,
+        });
+        return {
+          summary: "Athena draft responses are paused for today — the daily budget has been reached. They resume tomorrow.",
+          message: null,
+          warnings: [{ code: "athena_daily_spend_cap_reached", message: "Athena draft responses are paused for today — the daily budget has been reached. They resume tomorrow." }],
+        };
+      }
     }
 
     const providerDeadline = new Date(Math.min(input.deadline.getTime(), Date.now() + input.providerDeadlineMs));
@@ -652,13 +933,21 @@ export class AthenaKernelService {
     });
 
     try {
-      const result = await Promise.race([input.provider.generateDraft({ message: input.message, context: input.context, signal: input.signal, deadline: providerDeadline }), providerTimeoutPromise]);
+      const result = await Promise.race([input.provider.generateDraft({ message: input.message, context: input.context, claims: input.claims, signal: input.signal, deadline: providerDeadline }), providerTimeoutPromise]);
       clearTimeout(providerTimeoutTimer);
       providerTimeoutTimer = undefined;
       const cost: AthenaTelemetryCost | undefined = input.flags.costTrackingEnabled
         ? { provider: result.provider, model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens, estimatedUsd: result.estimatedUsd }
         : undefined;
-      await input.emitSpan("model", "ok", Date.now() - modelStart, { provider: result.provider, model: result.model }, cost);
+      // AIE-004 Slice 3 — Truth Protocol Gate 2 (design §5.2): verify the
+      // draft against the attached claims before it reaches the
+      // contractor. A refusal replaces the draft with the "say what is
+      // missing" response; a downgrade appends the claim's qualifier and
+      // a warning. The verdict rides on the model span and on the
+      // generation record's provenance (Gate 3 ledger, §5.3) — claim ids
+      // + states, verdict, evidence source ids; no raw draft text.
+      const verification = verifyDraftClaims(result.text, input.claims, { destination: "contractor-chat" });
+      await input.emitSpan("model", "ok", Date.now() - modelStart, { provider: result.provider, model: result.model, truthProtocolVerdict: verification.verdict, truthProtocolCheckedClaims: input.claims.length }, cost);
       await persistGenerationWithinDeadline(
         () => input.persistGeneration({
           provider: result.provider,
@@ -669,7 +958,7 @@ export class AthenaKernelService {
           outputTokens: result.outputTokens,
           estimatedUsd: result.estimatedUsd,
           latencyMs: Date.now() - modelStart,
-          provenance: { source: "athena_kernel", executionState: "succeeded" },
+          provenance: { source: "athena_kernel", executionState: "succeeded", truthProtocol: verification.ledger },
           retentionExpiresAt: new Date(Date.now() + input.generationRetentionDays * 24 * 60 * 60 * 1000),
           completedAt: new Date(),
         }),
@@ -679,10 +968,48 @@ export class AthenaKernelService {
         input.getCancellationReason
       );
       if (input.signal.aborted) throw new AthenaAbortedError(input.getCancellationReason() ?? "shutdown");
-      return { summary: "Athena prepared a draft response.", message: result.text, warnings: [] };
+      return {
+        summary: verification.verdict === "refused" ? "Athena couldn't verify that draft against your records." : "Athena prepared a draft response.",
+        message: verification.text,
+        warnings: verification.warnings,
+      };
     } catch (error) {
       const errorCode = error instanceof AthenaAbortedError ? `athena_${error.reason}` : error instanceof AthenaKernelError ? error.code : "unknown";
       await input.emitSpan("model", "error", Date.now() - modelStart, { errorCode });
+      // Chargeable failed attempt (Codex P2 on PR #1144): a safety-blocked
+      // or empty Gemini response still consumed input tokens, and the
+      // provider carries that usage on the thrown error. Persist it as a
+      // 'failed' generation row so the daily spend cap counts it — otherwise
+      // repeated blocked attempts would burn spend the breaker cannot see.
+      // Best-effort only: a persist failure must never mask the provider
+      // error itself, so it is swallowed here (the error span above already
+      // recorded the failure).
+      if (error instanceof AthenaKernelError && error.estimatedUsd !== undefined && error.estimatedUsd > 0 && input.provider instanceof GoogleGeminiAthenaProvider) {
+        try {
+          await persistGenerationWithinDeadline(
+            () =>
+              input.persistGeneration({
+                provider: "google",
+                model: error.model ?? GEMINI_DEFAULT_MODEL,
+                status: "failed",
+                failureCode: error.code,
+                inputTokens: error.inputTokens,
+                outputTokens: error.outputTokens,
+                estimatedUsd: error.estimatedUsd,
+                latencyMs: Date.now() - modelStart,
+                provenance: { source: "athena_kernel", executionState: "failed" },
+                retentionExpiresAt: new Date(Date.now() + input.generationRetentionDays * 24 * 60 * 60 * 1000),
+                completedAt: new Date(),
+              }),
+            input.deadline,
+            input.signal,
+            input.abort,
+            input.getCancellationReason
+          );
+        } catch {
+          // Swallowed deliberately: see the comment above.
+        }
+      }
       if (error instanceof AthenaAbortedError) throw error;
       if (input.signal.aborted) throw new AthenaAbortedError(input.getCancellationReason() ?? "shutdown");
       throw error;
