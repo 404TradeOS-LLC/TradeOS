@@ -413,11 +413,17 @@ describe("live organization row-level security", () => {
     // 1 CY per assembly unit, no waste) so the send-path gate's drift
     // comparison passes; an unpriced assembly rolls up to $0 and the
     // gate refuses the send as drift.
-    await adminClient.category.create({
-      data: { id: categoryForEstimateA, divisionId: divisionA, code: "RLS", name: "RLS Test Category" },
-    });
-    await adminClient.subcategory.create({
-      data: { id: subcategoryForEstimateA, categoryId: categoryForEstimateA, code: "RLS", name: "RLS Test Subcategory" },
+    // The costbook hierarchy triggers require the authenticated org to
+    // match the division's org, so the category/subcategory seeds run
+    // inside an orgA admin session (the costbook.rls pattern); the bare
+    // admin client has no org context and the trigger rejects the insert.
+    await inSession(adminUser, orgA, "admin", async () => {
+      await currentTransaction().category.create({
+        data: { id: categoryForEstimateA, divisionId: divisionA, code: "RLS", name: "RLS Test Category" },
+      });
+      await currentTransaction().subcategory.create({
+        data: { id: subcategoryForEstimateA, categoryId: categoryForEstimateA, code: "RLS", name: "RLS Test Subcategory" },
+      });
     });
     await adminClient.material.create({
       data: {
