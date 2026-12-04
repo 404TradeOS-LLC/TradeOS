@@ -43,9 +43,9 @@ Verified Dec 4, 2026 (`vercel env ls` + staging redeploy):
 | paint-coverage | Paint quantity from area + coats |
 | roofing-squares | Roofing squares from area |
 
-- **Design:** lane in flight (dispatched Dec 4, ~06:25 EST). NOT merged, NOT duplicated by this program.
-- **Implementation gate:** starts ONLY after that design merges. Data dependencies: none new (pure math + catalog quantities); reuses `app/modules/estimate-engine/formulas.ts` (shared — coordinator-owned, §9).
-- **Lane boundary:** `app/modules/athena-tools/calculators/` (new directory).
+- **Design:** DONE — draft PR #1284 (https://github.com/404TradeOS-LLC/TradeOS/pull/1284), branch `feat/athena-takeoff-calculators-design`, head `832af3ef` (verified live Dec 4 ~06:33 EST: draft, mergeable, CI 5 pass / 15 pending / 0 failures). Seven narrow tools in a new `calculator` area (takeoff, convert-units, board-feet, concrete-volume, drywall-sheets, paint-coverage, roofing-squares); shared arithmetic in `app/modules/estimate-engine/calculations.ts`; new `calculated` evidence kind + `quantity` fact kind; 33 pinned eval fixtures. Design already records the decided armed-engine posture.
+- **Implementation gate:** starts ONLY after #1284 merges. Data dependencies: none new (pure math + catalog quantities); reuses `app/modules/estimate-engine/formulas.ts` (shared — coordinator-owned, §9).
+- **Lane boundary:** `app/modules/athena-tools/calculator/` (new directory, per design #1284).
 
 ## 5. Family C — Scheduling (3 tools, state-changing)
 
@@ -129,7 +129,7 @@ If two families both need a shared-file change, the coordinator sequences them: 
 | Lane | Family | Type | Branch | Status |
 |---|---|---|---|---|
 | Web-search design | A | Design | `feat/athena-web-search-design` | DONE — draft PR #1282 (e25f07e4), awaiting queue merge |
-| Takeoff/calculators design | B | Design | (lane's branch) | IN FLIGHT |
+| Takeoff/calculators design | B | Design | `feat/athena-takeoff-calculators-design` | DONE — draft PR #1284 (832af3ef), awaiting queue merge |
 | Scheduling design | C | Design | `feat/athena-scheduling-design` | Dispatched by this program |
 | Documents design | D | Design | `feat/athena-documents-design` | Dispatched by this program |
 | Field design | E | Design | `feat/athena-field-design` | Dispatched by this program |
@@ -140,6 +140,11 @@ If two families both need a shared-file change, the coordinator sequences them: 
 | Documents implementation | D | Implement | — | GATED on #1280 merge + design merge |
 | Field implementation | E | Implement | — | GATED on design merge |
 | Office/business implementation | F | Implement | — | GATED on design merge |
+| Send-path implementation (OUTSIDE program) | — | Implement #1278 design | `feat/send-path-implementation` | RUNNING in parallel — owns the gate refactor; Family A implementation sequences AFTER it (see below) |
+
+### Parallel workstream outside this program — send-path implementation
+
+A send-path implementation lane runs outside this program (Billy: "continue engineering and design work getting TradeOS beta ready"), branch `feat/send-path-implementation`. It implements the MERGED #1278 design — unified `assertSendGate`, `buildSendClaimsForEstimate`, enforcement at send + `acceptOffline` + `resend` — in `app/modules/proposals/service.ts` + estimate send paths, and is instructed NOT to touch `app/modules/athena-tools/` or program design docs. It may touch truthprotocol-adjacent gate code. **Sequencing rule:** the program's Family A (web-search) implementation also touches the send-path gate (per design #1282: `reviewedGate` admits `web-reference`, verified snapshot freezes URL + fetched date + content hash). The two lanes must NOT edit the gate files concurrently — the send-path lane owns the gate refactor first; Family A implementation builds on the merged gate. If the send-path lane is still active when Family A implementation is ready to dispatch, HOLD Family A until the send-path PR merges, or scope Family A to avoid the gate files until then.
 
 ## 12. Open founder decisions
 
