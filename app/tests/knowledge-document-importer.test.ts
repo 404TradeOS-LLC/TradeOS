@@ -1,0 +1,480 @@
+import {
+  DOCUMENT_IMPORT_MAX_BODY_CHARS,
+  DocumentImportError,
+  documentHashForPassages,
+  manifestDigest,
+  passageHashForEntry,
+  planDocumentPublish,
+  publishDocumentManifest,
+  validateDocumentManifest,
+  withdrawDocumentRevision,
+  type DocumentImportClient,
+  type DocumentManifest,
+  type DocumentPassageEntry,
+  type ExistingDocumentRevision,
+} from "../modules/knowledge-runtime/documentImporter";
+
+const DOC_ID = "11111111-1111-4111-8111-111111111111";
+const REV_ID = "22222222-2222-4222-8222-222222222222";
+const REV_ID_2 = "33333333-3333-4333-8333-333333333333";
+const PASSAGE_ID_1 = "44444444-4444-4444-8444-444444444444";
+const PASSAGE_ID_2 = "55555555-5555-4555-8555-555555555555";
+
+function passageEntry(overrides: Partial<DocumentPassageEntry> = {}): DocumentPassageEntry {
+  const base: DocumentPassageEntry = {
+    passageId: PASSAGE_ID_1,
+    passageOrdinal: 0,
+    sourceLocator: "1926.451(g)(1)",
+    bodyText: "Each employee on a scaffold more than 10 feet above a lower level shall be protected from falling.",
+    passageSha256: "",
+  };
+  const entry = { ...base, ...overrides };
+  entry.passageSha256 = passageHashForEntry(entry);
+  return entry;
+}
+
+function validManifest(): DocumentManifest {
+  const passages = [
+    passageEntry(),
+    passageEntry({
+      passageId: PASSAGE_ID_2,
+      passageOrdinal: 1,
+      sourceLocator: "1926.451(g)(2)",
+      bodyText: "Guardrails shall be installed along all open sides and ends of scaffolds.",
+    }),
+  ];
+  return {
+    manifestVersion: 1,
+    collectionKey: "osha-1926",
+    publisherSourceKey: "osha",
+    publisher: "Occupational Safety and Health Administration",
+    approvedBy: "Forge (reviewer sign-off recorded in the manifest)",
+    approvedAt: "2026-12-04T10:00:00.000Z",
+    approvalRef: "AIE-011-staging-batch-1",
+    exclusions: [],
+    documents: [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        title: "OSHA 1926.451 — Scaffolds, general requirements",
+        canonicalUrl: "https://www.osha.gov/laws-regs/regulations/standardnumber/1926/1926.451",
+        authorityKind: "regulation",
+        language: "en",
+        tradeTags: ["scaffolding"],
+        productKeys: [],
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+        edition: null,
+        publishedOn: "2020-01-01",
+        effectiveFrom: "2020-01-01",
+        effectiveTo: null,
+        documentSha256: documentHashForPassages(passages),
+        sourceCheckedAt: "2026-12-01T10:00:00.000Z",
+        passages,
+      },
+    ],
+  };
+}
+
+describe("validateDocumentManifest (offline dry run)", () => {
+  test("accepts a well-formed manifest and reports a stable digest", () => {
+    const manifest = validManifest();
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(result.digest).toBe(manifestDigest(manifest));
+    expect(result.documentCount).toBe(1);
+    expect(result.passageCount).toBe(2);
+  });
+
+  test("digest is stable under key order (canonical JSON)", () => {
+    const a = validManifest();
+    const b = validManifest();
+    // Rebuild with keys in a different insertion order.
+    const reordered: DocumentManifest = {
+      documents: b.documents,
+      exclusions: b.exclusions,
+      manifestVersion: b.manifestVersion,
+      collectionKey: b.collectionKey,
+      publisherSourceKey: b.publisherSourceKey,
+      publisher: b.publisher,
+      approvedBy: b.approvedBy,
+      approvedAt: b.approvedAt,
+      approvalRef: b.approvalRef,
+    };
+    expect(validateDocumentManifest(a)).toEqual(validateDocumentManifest(reordered));
+  });
+
+  test("tampered passage hash quarantines as hash-mismatch", () => {
+    const manifest = validManifest();
+    manifest.documents[0].passages[0].passageSha256 = "0".repeat(64);
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("hash-mismatch");
+    expect(result.details.join(" ")).toContain(PASSAGE_ID_1);
+  });
+
+  test("tampered document hash quarantines as hash-mismatch", () => {
+    const manifest = validManifest();
+    manifest.documents[0].documentSha256 = "0".repeat(64);
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("hash-mismatch");
+  });
+
+  test("duplicate passage id quarantines as duplicate-id", () => {
+    const manifest = validManifest();
+    manifest.documents[0].passages[1].passageId = PASSAGE_ID_1;
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("duplicate-id");
+  });
+
+  test("duplicate passage ordinal quarantines as duplicate-ordinal", () => {
+    const manifest = validManifest();
+    manifest.documents[0].passages[1].passageOrdinal = 0;
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("duplicate-ordinal");
+  });
+
+  test("two revisions of one document in one manifest quarantines as duplicate-id", () => {
+    const manifest = validManifest();
+    const second = JSON.parse(JSON.stringify(manifest.documents[0])) as DocumentManifest["documents"][number];
+    second.revisionId = REV_ID_2;
+    second.passages = second.passages.map((p, i) => ({
+      ...p,
+      passageId: `66666666-6666-4666-8666-66666666666${i}`,
+      passageSha256: passageHashForEntry(p),
+    }));
+    second.documentSha256 = documentHashForPassages(second.passages);
+    manifest.documents.push(second);
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("duplicate-id");
+  });
+
+  test("effective interval ending before it starts quarantines as invalid-dates", () => {
+    const manifest = validManifest();
+    manifest.documents[0].effectiveFrom = "2021-01-01";
+    manifest.documents[0].effectiveTo = "2020-01-01";
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("invalid-dates");
+  });
+
+  test("a document with no date at all quarantines as invalid-dates", () => {
+    const manifest = validManifest();
+    manifest.documents[0].publishedOn = null;
+    manifest.documents[0].effectiveFrom = null;
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("invalid-dates");
+  });
+
+  test("a non-calendar date quarantines as invalid-dates", () => {
+    const manifest = validManifest();
+    manifest.documents[0].publishedOn = "2026-02-30";
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("invalid-dates");
+  });
+
+  test("missing sourceCheckedAt quarantines as missing-check-date", () => {
+    const manifest = validManifest() as unknown as Record<string, unknown>;
+    const docs = manifest.documents as Record<string, unknown>[];
+    delete docs[0].sourceCheckedAt;
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("missing-check-date");
+  });
+
+  test("unknown authority kind quarantines as invalid-authority", () => {
+    const manifest = validManifest() as unknown as Record<string, unknown>;
+    const docs = manifest.documents as Record<string, unknown>[];
+    docs[0].authorityKind = "secret-law";
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("invalid-authority");
+  });
+
+  test("oversized body quarantines as size-limit", () => {
+    const manifest = validManifest();
+    manifest.documents[0].passages[0].bodyText = "x".repeat(DOCUMENT_IMPORT_MAX_BODY_CHARS + 1);
+    manifest.documents[0].passages[0].passageSha256 = passageHashForEntry(
+      manifest.documents[0].passages[0],
+    );
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("size-limit");
+  });
+
+  test("empty documents quarantines as empty-manifest", () => {
+    const manifest = validManifest();
+    manifest.documents = [];
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("empty-manifest");
+  });
+});
+
+describe("planDocumentPublish (pure)", () => {
+  test("fresh document inserts", () => {
+    const plan = planDocumentPublish(validManifest(), []);
+    expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "insert" }]);
+    expect(plan.insertCount).toBe(1);
+    expect(plan.duplicateCount).toBe(0);
+    expect(plan.supersessions).toEqual([]);
+  });
+
+  test("same revision + same digest is a duplicate no-op", () => {
+    const manifest = validManifest();
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: manifestDigest(manifest),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing);
+    expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "duplicate" }]);
+    expect(plan.duplicateCount).toBe(1);
+    expect(plan.insertCount).toBe(0);
+  });
+
+  test("same revision id with a different digest is a revision conflict", () => {
+    const manifest = validManifest();
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "f".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+    ];
+    expect(() => planDocumentPublish(manifest, existing)).toThrow(DocumentImportError);
+    try {
+      planDocumentPublish(manifest, existing);
+    } catch (error) {
+      expect((error as DocumentImportError).reason).toBe("revision-conflict");
+    }
+  });
+
+  test("newer revision supersedes the current one", () => {
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2024-01-01";
+    manifest.documents[0].effectiveFrom = "2024-01-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing);
+    expect(plan.actions).toEqual([
+      { documentId: DOC_ID, action: "supersede", supersedesRevisionId: REV_ID },
+    ]);
+    expect(plan.supersessions).toEqual([
+      { documentId: DOC_ID, supersedesRevisionId: REV_ID, newRevisionId: REV_ID_2 },
+    ]);
+    expect(plan.insertCount).toBe(1);
+  });
+
+  test("older revision than the current one fails revision-order", () => {
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2019-01-01";
+    manifest.documents[0].effectiveFrom = "2019-01-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+    ];
+    expect(() => planDocumentPublish(manifest, existing)).toThrow(DocumentImportError);
+    try {
+      planDocumentPublish(manifest, existing);
+    } catch (error) {
+      expect((error as DocumentImportError).reason).toBe("revision-order");
+    }
+  });
+
+  test("two current revisions in the database fail revision-conflict", () => {
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+      {
+        documentId: DOC_ID,
+        revisionId: "77777777-7777-4777-8777-777777777777",
+        manifestSha256: "b".repeat(64),
+        publicationState: "current",
+        orderDate: "2021-01-01",
+      },
+    ];
+    expect(() => planDocumentPublish(manifest, existing)).toThrow(DocumentImportError);
+  });
+});
+
+/** Recording fake client: answers the publish path's raw SQL against in-memory rows. */
+function fakeClient(existingRows: Record<string, unknown>[] = []): {
+  client: DocumentImportClient;
+  calls: string[];
+  inserts: number;
+  updates: number;
+} {
+  const calls: string[] = [];
+  let inserts = 0;
+  let updates = 0;
+  const client: DocumentImportClient = {
+    async $transaction<T>(fn: (tx: { $queryRaw: (q: { sql: string }) => Promise<unknown> }) => Promise<T>): Promise<T> {
+      const tx = {
+        async $queryRaw(query: { sql: string }): Promise<unknown> {
+          calls.push(query.sql);
+          const sql = query.sql;
+          if (sql.includes("set_config")) return [];
+          if (sql.includes("pg_advisory_xact_lock")) return [];
+          if (sql.includes("insert into knowledge_document_passage")) {
+            inserts += 1;
+            return [];
+          }
+          if (sql.includes("update knowledge_document_passage")) {
+            updates += 1;
+            return [{ passage_id: PASSAGE_ID_1 }];
+          }
+          if (sql.includes("from knowledge_document_passage")) return existingRows;
+          return [];
+        },
+      };
+      return fn(tx as never);
+    },
+  };
+  return {
+    client,
+    calls,
+    get inserts() {
+      return inserts;
+    },
+    get updates() {
+      return updates;
+    },
+  };
+}
+
+describe("publishDocumentManifest (recording fake)", () => {
+  test("fresh publish sets the flag, locks, and inserts every passage", async () => {
+    const fake = fakeClient();
+    const manifest = validManifest();
+    const result = await publishDocumentManifest(fake.client, manifest, { batchId: "batch-1" });
+    expect(result.digest).toBe(manifestDigest(manifest));
+    expect(result.batchId).toBe("batch-1");
+    expect(result.insertedDocuments).toBe(1);
+    expect(result.insertedPassages).toBe(2);
+    expect(result.supersededDocuments).toBe(0);
+    expect(result.duplicateDocuments).toBe(0);
+    expect(fake.inserts).toBe(2);
+    expect(fake.updates).toBe(0);
+    expect(fake.calls[0]).toContain("set_config");
+    expect(fake.calls.some((c) => c.includes("pg_advisory_xact_lock"))).toBe(true);
+  });
+
+  test("duplicate publish writes nothing", async () => {
+    const manifest = validManifest();
+    const fake = fakeClient([
+      {
+        document_id: DOC_ID,
+        revision_id: REV_ID,
+        manifest_sha256: manifestDigest(manifest),
+        publication_state: "current",
+        published_on: "2020-01-01",
+        effective_from: "2020-01-01",
+      },
+    ]);
+    const result = await publishDocumentManifest(fake.client, manifest, { batchId: "batch-2" });
+    expect(result.insertedDocuments).toBe(0);
+    expect(result.insertedPassages).toBe(0);
+    expect(result.duplicateDocuments).toBe(1);
+    expect(fake.inserts).toBe(0);
+    expect(fake.updates).toBe(0);
+  });
+
+  test("newer revision supersedes the current one before inserting", async () => {
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2024-01-01";
+    manifest.documents[0].effectiveFrom = "2024-01-01";
+    const fake = fakeClient([
+      {
+        document_id: DOC_ID,
+        revision_id: REV_ID,
+        manifest_sha256: "a".repeat(64),
+        publication_state: "current",
+        published_on: "2020-01-01",
+        effective_from: "2020-01-01",
+      },
+    ]);
+    const result = await publishDocumentManifest(fake.client, manifest, { batchId: "batch-3" });
+    expect(result.supersededDocuments).toBe(1);
+    expect(result.insertedDocuments).toBe(1);
+    expect(fake.updates).toBe(1);
+    expect(fake.inserts).toBe(2);
+  });
+
+  test("invalid manifest never reaches the transaction", async () => {
+    const manifest = validManifest();
+    manifest.documents[0].passages[0].passageSha256 = "0".repeat(64);
+    const fake = fakeClient();
+    await expect(publishDocumentManifest(fake.client, manifest)).rejects.toThrow(DocumentImportError);
+    expect(fake.calls).toEqual([]);
+  });
+});
+
+describe("withdrawDocumentRevision (recording fake)", () => {
+  test("withdraws the named revision under the ingestion flag", async () => {
+    const fake = fakeClient();
+    const result = await withdrawDocumentRevision(fake.client, {
+      documentId: DOC_ID,
+      revisionId: REV_ID,
+    });
+    expect(result.withdrawnPassages).toBe(1);
+    expect(fake.calls[0]).toContain("set_config");
+    expect(fake.calls.some((c) => c.includes("publication_state = 'withdrawn'"))).toBe(true);
+  });
+
+  test("rejects a non-UUID document id without touching the database", async () => {
+    const fake = fakeClient();
+    await expect(
+      withdrawDocumentRevision(fake.client, { documentId: "not-a-uuid", revisionId: REV_ID }),
+    ).rejects.toThrow(DocumentImportError);
+    expect(fake.calls).toEqual([]);
+  });
+});
