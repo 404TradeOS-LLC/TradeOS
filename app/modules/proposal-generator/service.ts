@@ -5,6 +5,7 @@ import { ApiError } from "../../backend/middleware/errorHandler";
 import { getDocumentBrand } from "../documents/branding";
 import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
 import { isValidSignatureDataUrl } from "../proposals/signatureValidation";
+import type { SendSnapshot } from "../proposals/sendClaims";
 import type { DocumentFrameBrand } from "../documents/frame";
 import { formatDocumentCurrency, formatDocumentDate, formatDocumentNumber } from "../documents/format";
 import {
@@ -53,6 +54,7 @@ export class ProposalGeneratorService {
 
     const brand = await getDocumentBrand(input.orgId, input.companyName ?? estimate.project.organization?.name ?? "Your Company Name");
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
+    const snapshot = input.verifiedSnapshot;
     const buffer = await renderEstimateProposalPdf(estimate, {
       brand,
       logoImage,
@@ -62,11 +64,15 @@ export class ProposalGeneratorService {
       assumptions: input.assumptions,
       exclusions: input.exclusions,
       timeline: input.timeline,
-      priceLow: input.priceLow,
-      priceHigh: input.priceHigh,
-      finalPrice: input.finalPrice,
+      // A frozen snapshot wins entirely — including its nulls: a price
+      // added to the proposal after send must not appear until a
+      // re-gated resend freezes a new snapshot.
+      priceLow: snapshot ? snapshot.priceLow : input.priceLow,
+      priceHigh: snapshot ? snapshot.priceHigh : input.priceHigh,
+      finalPrice: snapshot ? snapshot.finalPrice : input.finalPrice,
       paymentScheduleJson: input.paymentScheduleJson,
       acceptance: input.acceptance,
+      verifiedSnapshot: snapshot,
     });
 
     return {
@@ -96,7 +102,7 @@ export class ProposalGeneratorService {
 
     const brand = await getDocumentBrand(input.orgId, proposal.companyName ?? proposal.project.organization?.name ?? "Your Company Name");
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
-    const buffer = await renderProjectProposalPdf(proposal, brand, logoImage);
+    const buffer = await renderProjectProposalPdf(proposal, brand, logoImage, { verifiedSnapshot: input.verifiedSnapshot });
     return {
       buffer,
       filename: `proposal-${proposal.project.name.replace(/\s+/g, "-").toLowerCase()}-draft.pdf`,
@@ -164,7 +170,7 @@ interface ProposalWithRelations {
 
 export function renderEstimateProposalPdf(
   estimate: EstimateWithRelations,
-  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string; assumptions?: string; exclusions?: string; timeline?: string; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; logoImage?: Buffer | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null }
+  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string; assumptions?: string; exclusions?: string; timeline?: string; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; logoImage?: Buffer | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     // F9-G8: 0.67 in safe margin. bufferPages: true so page numbers
@@ -178,6 +184,20 @@ export function renderEstimateProposalPdf(
     const fonts = registerCopperlineFonts(doc);
     // F9-G7: the brand header repeats on every page added after the first.
     repeatHeaderOnNewPages(doc, () => drawHeader(doc, fonts, opts.brand, "Client Proposal", opts.logoImage));
+    // Send-path design §5: a frozen snapshot renders its own lines
+    // (with per-line labels) instead of the live estimate lines. The
+    // F9 scope table renders the frozen lines below a custom scope
+    // narrative when one is set, so the per-line labels always have a
+    // line to attach to; the total label renders on the money panel.
+    const snapshotLines = opts.verifiedSnapshot?.lines;
+    const scopeLineItems = snapshotLines
+      ? snapshotLines.map((li) => ({
+          description: li.label ? `${li.description} ${li.label}` : li.description,
+          quantity: li.quantity,
+          unitOfMeasure: li.unitOfMeasure,
+          lineCost: li.lineCost,
+        }))
+      : estimate.lineItems;
 
     drawHeader(doc, fonts, opts.brand, "Client Proposal", opts.logoImage);
     writeContactRail(doc, fonts, opts.brand);
@@ -192,10 +212,11 @@ export function renderEstimateProposalPdf(
     writeCaptionedProjectImage(doc, fonts, estimate.project, opts.projectImages);
     const priceRange = opts.finalPrice == null && (opts.priceLow != null || opts.priceHigh != null) ? formatPriceRange(opts.priceLow, opts.priceHigh) : null;
     const primaryPrice = opts.finalPrice != null ? formatCurrency(opts.finalPrice) : priceRange ?? "Pricing in progress";
+    const totalLabel = opts.verifiedSnapshot?.totalLabel;
     drawMoneyPanel(doc, fonts, {
       title: "Investment",
       primary: primaryPrice,
-      secondary: opts.finalPrice != null ? "Proposal price" : priceRange ? "Proposal price range" : "Lump-sum project price",
+      secondary: `${opts.finalPrice != null ? "Proposal price" : priceRange ? "Proposal price range" : "Lump-sum project price"}${totalLabel ? ` ${totalLabel}` : ""}`,
     });
     drawFinancialSummary(doc, fonts, [
       { label: "SUBTOTAL", amount: summaryAmount(estimate.subtotalCost) },
@@ -206,7 +227,7 @@ export function renderEstimateProposalPdf(
       { label: "TAX", amount: summaryAmount(estimate.taxAmount) },
       { label: "TOTAL", amount: opts.finalPrice != null ? formatCurrency(opts.finalPrice) : summaryAmount(estimate.totalPrice) },
     ]);
-    writeScopeSection(doc, fonts, opts.scopeOfWork, estimate.lineItems, opts.showLineItemDetail);
+    writeScopeSection(doc, fonts, opts.scopeOfWork, scopeLineItems, opts.showLineItemDetail);
     writePhotoBlock(doc, fonts, opts.projectImages);
     // Selections and allowances live on proposals, not estimates: the
     // estimate path has no data for the section (F9-G3, project path only).
@@ -236,7 +257,7 @@ export function renderProjectProposalPdf(
   proposal: ProposalWithRelations,
   brand: DocumentFrameBrand,
   logoImage?: Buffer | null,
-  opts?: { projectImages?: Buffer[] | null },
+  opts?: { projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot },
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     // F9-G8: 0.67 in safe margin. bufferPages: true so page numbers
@@ -264,8 +285,8 @@ export function renderProjectProposalPdf(
     writeCaptionedProjectImage(doc, fonts, proposal.project, opts?.projectImages);
     drawMoneyPanel(doc, fonts, {
       title: "Investment Snapshot",
-      primary: choosePrimaryPrice(proposal),
-      secondary: chooseSecondaryPrice(proposal),
+      primary: opts?.verifiedSnapshot ? snapshotPrimaryPrice(opts.verifiedSnapshot) : choosePrimaryPrice(proposal),
+      secondary: `${chooseSecondaryPrice(proposal)}${opts?.verifiedSnapshot?.totalLabel ? ` ${opts.verifiedSnapshot.totalLabel}` : ""}`,
     });
     const allowanceTotal = (proposal.allowances ?? []).reduce((sum, item) => sum + (toNullableNumber(item.amount) ?? 0), 0);
     const hasAllowances = (proposal.allowances ?? []).length > 0;
@@ -277,11 +298,16 @@ export function renderProjectProposalPdf(
       {
         label: "TOTAL",
         amount:
-          toNullableNumber(proposal.finalPrice) !== null
-            ? formatCurrency(toNullableNumber(proposal.finalPrice))
-            : toNullableNumber(proposal.estimate?.totalPrice) !== null
-              ? formatCurrency(toNullableNumber(proposal.estimate?.totalPrice))
-              : "Pricing in progress",
+          // Send-path design §5: a frozen snapshot's total wins over the
+          // live proposal price, like the money panel above — an edit
+          // after send must be invisible to the customer.
+          opts?.verifiedSnapshot
+            ? snapshotPrimaryPrice(opts.verifiedSnapshot)
+            : toNullableNumber(proposal.finalPrice) !== null
+              ? formatCurrency(toNullableNumber(proposal.finalPrice))
+              : toNullableNumber(proposal.estimate?.totalPrice) !== null
+                ? formatCurrency(toNullableNumber(proposal.estimate?.totalPrice))
+                : "Pricing in progress",
       },
     ]);
     writeScopeSection(doc, fonts, proposal.scopeOfWork, proposal.estimate?.lineItems ?? null, proposal.showLineItemDetail ?? false);
@@ -706,6 +732,16 @@ function chooseSecondaryPrice(proposal: ProposalWithRelations) {
   return "Draft pending pricing review";
 }
 
+/** Frozen-snapshot headline price: the amounts as checked, never the live proposal row. */
+function snapshotPrimaryPrice(snapshot: SendSnapshot): string {
+  if (snapshot.finalPrice !== null) {
+    return formatCurrency(snapshot.finalPrice);
+  }
+  if (snapshot.priceLow !== null || snapshot.priceHigh !== null) {
+    return `${formatCurrency(snapshot.priceLow)} - ${formatCurrency(snapshot.priceHigh)}`;
+  }
+  return "Pricing in progress";
+}
 function toNullableNumber(value: unknown) {
   if (value === null || value === undefined) return null;
   if (typeof value === "number") return value;

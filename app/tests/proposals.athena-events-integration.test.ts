@@ -16,6 +16,9 @@ const mockPrisma = {
   proposalDelivery: {
     create: jest.fn(),
   },
+  proposalAllowance: {
+    findMany: jest.fn().mockResolvedValue([]),
+  },
 };
 
 const mockProposalGenerator = {

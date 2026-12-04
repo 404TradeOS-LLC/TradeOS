@@ -1,3 +1,5 @@
+import type { SendSnapshot } from "../proposals/sendClaims";
+
 export interface ProposalAcceptance {
   signerName: string | null;
   signerEmail: string | null;
@@ -20,11 +22,19 @@ export interface GenerateProposalInput {
   finalPrice?: number | null;
   paymentScheduleJson?: unknown;
   acceptance?: ProposalAcceptance;
+  /**
+   * Send-path design §2: the frozen verified amounts + labels from the
+   * proposal's last gated transition. When present the PDF renders the
+   * frozen lines/total, not the live estimate lines. Absent for drafts
+   * and legacy sent proposals (live render).
+   */
+  verifiedSnapshot?: SendSnapshot;
 }
 
 export interface GenerateProjectProposalInput {
   proposalId: string;
   orgId?: string;
+  verifiedSnapshot?: SendSnapshot;
 }
 
 export interface ProposalDocument {

@@ -53,6 +53,16 @@ test("the customer portal shows selections and allowances read-only, and nothing
   assert.match(readonlyComponent, /if \(selections\.length === 0 && allowances\.length === 0\) return null;/);
 });
 
+test("the customer portal renders the verified-snapshot labels (send-path design §5)", () => {
+  // The frozen total label renders under Investment, and each allowance
+  // label rides the snapshot into the readonly allowances list — the
+  // customer reads the amounts as checked, not the live rows.
+  assert.match(portalPage, /proposal\.sendSnapshot\?\.totalLabel/);
+  assert.match(portalPage, /allowanceLabels=\{Object\.fromEntries\(/);
+  assert.match(readonlyComponent, /allowanceLabels\?: Record<string, string \| null>/);
+  assert.match(readonlyComponent, /allowanceLabels\?\.\[allowance\.id\]/);
+});
+
 test("each decision-status select has a unique id so its label binds to the right select", () => {
   // SelectField defaults its id to the field name, so without an explicit
   // id every decision-status select rendered as id="status" and every
