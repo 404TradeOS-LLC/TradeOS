@@ -1,0 +1,803 @@
+name: ABC Layerbase staging catalog import (persistent DB)
+
+# Manual-only full import of the ABC Supply sandbox catalog (issue #735)
+# into the PERSISTENT Layerbase staging database
+# `tradeos-abc-catalog-staging` — the durable path the disposable
+# workflow (abc-sandbox-catalog-import.yml) cannot provide. Writes the
+# shared, org-less reference tables — never prices, never
+# SupplierProduct/Material rows, never customer data.
+#
+# PREREQUISITES (none of these exist yet — do NOT dispatch until all hold):
+# 1. Draft #1305 merged and its bootstrap applied to the Layerbase
+#    database by a reviewed operator session (four catalog tables,
+#    forced RLS, ingestion-flag policies, reader/writer grants).
+# 2. The owner placed the writer connection URL as the
+#    `ABC_CATALOG_WRITE_DATABASE_URL` secret in the `abc-sandbox`
+#    GitHub environment (see "SECRET PLACEMENT" below). There is no
+#    database connection and no credential placement yet; this workflow
+#    is ready to run the moment they land, and has never run live.
+# 3. ABC supplier clearance for the interim Layerbase store stands
+#    (Billy, 2026-12-04; design #1271 §6). If ABC narrows or withdraws
+#    permission, stop dispatching and handle the stored copy per ABC's
+#    direction — never a silent purge.
+#
+# SECRET PLACEMENT — environment `abc-sandbox` (chosen over `staging`):
+# the ABC sandbox credentials already live there, so this is the minimal
+# change: one new secret beside them, and the environment's purpose stays
+# "sandbox ABC work". Placing the ABC credentials into `staging` instead
+# would put sandbox API credentials in the environment that guards the
+# staging application database, widening the blast radius of either
+# half. The workflow expects exactly these secrets in `abc-sandbox`:
+#   ABC_SUPPLY_SANDBOX_CLIENT_ID / ABC_SUPPLY_SANDBOX_CLIENT_SECRET
+#     (already present; required by the importer)
+#   ABC_CATALOG_WRITE_DATABASE_URL (NEW — owner action)
+#     Writer-role connection URL for database
+#     `tradeos_abc_catalog_staging` on the Layerbase host, with
+#     `sslmode=verify-full` in the URL. The workflow fails closed when
+#     the secret is missing, when the URL lacks sslmode=verify-full, or
+#     when it points at any Supabase host.
+#   ABC_SUPPLY_SANDBOX_REFRESH_TOKEN (optional; the importer reads it
+#     when present — not needed for client_credentials product.read)
+# The workflow sets env DATABASE_URL from ABC_CATALOG_WRITE_DATABASE_URL
+# at runtime and NEVER references the application's Supabase DATABASE_URL.
+# The reader URL (ABC_CATALOG_READ_DATABASE_URL) belongs in the Vercel
+# staging backend only, per design #1271 §2 — never in this workflow.
+#
+# DURABLE-PATH PROOF: unlike the disposable workflow, this target
+# persists between dispatches, so a bounded write in one dispatch can be
+# resumed by a LATER dispatch: dispatch again with the run id from the
+# first dispatch's step summary as `resume_run_id` and the `resume` job
+# continues from `checkpoint_page + 1` against the same database. A
+# bounded write can also be resumed in the same job with
+# `resume_to_completion` (bounded stops only — see below).
+#
+# HEADROOM / CAPACITY (#1267 reconciliation): the workflow adopts draft
+# #1267's reserve semantics — default reserve 256 MiB, absolute minimum
+# 128 MiB, checked before every write batch inside the importer once
+# #1267 lands — but does NOT assume #1267 merged:
+# - The workflow always exports ABC_CATALOG_DB_MIN_FREE_BYTES (consumed
+#   by #1267's importer, ignored on main) and passes
+#   --db-min-free-bytes only when the checked-out CLI supports the flag
+#   (on main the flag is unknown and would throw invalid_import_arguments).
+# - The workflow's own preflight headroom step enforces the configured
+#   reserve before any write, so the reserve holds even on main.
+# - On main the importer additionally enforces its 2 GiB startup gate;
+#   both gates fail closed and neither guesses a capacity figure.
+# - A capacity pause (catalog_import_capacity_pause, #1267 only) ends a
+#   run `partial` with its checkpoint preserved and is NEVER resumed
+#   automatically: the step fails and names the code, so an operator
+#   frees space (or records a smaller shared-cap figure) and resumes
+#   manually with resume_run_id. A bounded stop is the only partial the
+#   in-job resume accepts.
+#
+# Pre-flight headroom gate: the importer measures live database usage and
+# refuses to start below the configured reserve. The capacity figure
+# comes from the `db_capacity_bytes` input — 5 GiB here, the Layerbase
+# Free shared cap (5368709120 bytes). The Layerbase cap is shared across
+# every database on the account, so if a second database exists on the
+# account the operator must LOWER this input to the allocation left for
+# this database; the importer fails closed when it is not supplied.
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type IMPORT_ABC_SANDBOX_CATALOG to request a live sandbox catalog import into Layerbase staging
+        required: true
+        type: string
+      dry_run:
+        description: Count what would change; write nothing (no run row)
+        type: boolean
+        required: true
+        default: true
+      max_pages:
+        description: Bound the run to this many 1000-item pages (0 = all 259 pages, ~1.5 h provider time)
+        type: number
+        required: true
+        default: 3
+      resume_run_id:
+        description: Resume an interrupted run by its run id (continues from checkpoint_page + 1 against this persistent database; runs the separate resume job instead of a new import)
+        type: string
+        required: false
+        default: ""
+      resume_to_completion:
+        description: After a bounded write run ends partial, resume it to completion in this same job (bounded stops only — a capacity pause is never resumed automatically)
+        type: boolean
+        required: true
+        default: false
+      second_run:
+        description: After a full import, run the identical import again and require 0 adds / 0 updates
+        type: boolean
+        required: true
+        default: false
+      db_capacity_bytes:
+        description: Total database capacity in bytes for the headroom gate (5 GiB = Layerbase Free shared cap)
+        type: number
+        required: true
+        default: 5368709120
+      db_min_free_bytes:
+        description: Space to reserve between batches (default 256 MiB; minimum 128 MiB, per #1267)
+        type: number
+        required: true
+        default: 268435456
+
+permissions:
+  contents: read
+
+concurrency:
+  group: abc-layerbase-staging-import
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Layerbase staging preflight (TLS + schema guards + headroom)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: abc-sandbox
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Require operator confirmation
+        # Checkout has not run yet, so the app/ directory does not exist.
+        working-directory: .
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          if [[ "${CONFIRMATION}" != "IMPORT_ABC_SANDBOX_CATALOG" ]]; then
+            echo "::error::Layerbase staging catalog import requires the exact confirmation IMPORT_ABC_SANDBOX_CATALOG."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install app dependencies
+        run: npm ci
+
+      - name: Validate importer contract without credentials
+        run: npx --no-install jest --runInBand --runTestsByPath tests/supplier-integration.abc-catalog-import.test.ts tests/supplier-integration.abc-catalog.test.ts
+
+      - name: Wire persistent target from writer secret
+        env:
+          WRITE_URL: ${{ secrets.ABC_CATALOG_WRITE_DATABASE_URL }}
+          DB_CAPACITY_BYTES: ${{ inputs.db_capacity_bytes }}
+          DB_MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes }}
+        run: |
+          set -euo pipefail
+          # The secret value itself is never echoed. Each check below
+          # reports only which property failed, never any part of the URL.
+          if [[ -z "${WRITE_URL:-}" ]]; then
+            echo "::error::ABC_CATALOG_WRITE_DATABASE_URL is not set in the abc-sandbox environment. Owner action: place the Layerbase writer-role URL there (sslmode=verify-full) before dispatching."
+            exit 1
+          fi
+          case "${WRITE_URL}" in
+            *sslmode=verify-full*) ;;
+            *)
+              echo "::error::ABC_CATALOG_WRITE_DATABASE_URL must include sslmode=verify-full; refusing to connect without certificate and hostname verification."
+              exit 1
+              ;;
+          esac
+          case "${WRITE_URL}" in
+            *supabase.co*|*supabase.com*)
+              echo "::error::ABC_CATALOG_WRITE_DATABASE_URL points at a Supabase host. This workflow must never use the application DATABASE_URL; it targets the Layerbase staging catalog only."
+              exit 1
+              ;;
+          esac
+          {
+            echo "DATABASE_URL=${WRITE_URL}"
+            echo "ABC_CATALOG_DB_CAPACITY_BYTES=${DB_CAPACITY_BYTES}"
+            echo "ABC_CATALOG_DB_MIN_FREE_BYTES=${DB_MIN_FREE_BYTES}"
+          } >> "${GITHUB_ENV}"
+
+      - name: TLS verify-full preflight and bootstrap guard state
+        env:
+          DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+          # libpq rejects Prisma-only query parameters (?schema=public);
+          # sslmode=verify-full is a real libpq parameter and is kept.
+          psql_url="$(printf '%s' "${DATABASE_URL}" | sed -E 's/[?&]schema=[^&]*//g')"
+          # Free databases sleep after 15 minutes idle and wake in 1-5 s;
+          # allow a few bounded reconnects for the wake, then fail.
+          export PGCONNECT_TIMEOUT=60
+          connected=""
+          for _ in $(seq 1 3); do
+            if psql "${psql_url}" -X -v ON_ERROR_STOP=1 -Atqc "select 1" >/dev/null 2>&1; then
+              connected="yes"
+              break
+            fi
+            sleep 10
+          done
+          if [[ "${connected}" != "yes" ]]; then
+            echo "::error::Could not connect to the Layerbase staging database with sslmode=verify-full (3 attempts). Check that the bootstrap is applied and the writer URL is correct."
+            exit 1
+          fi
+          # Identity, TLS, and the #1305 bootstrap guard state. Every
+          # check raises instead of returning a row the step could miss.
+          psql "${psql_url}" -X -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            missing_tables text[];
+            unforced_tables text[];
+            missing_policies text[];
+            bad_privs text[];
+          BEGIN
+            IF current_database() <> 'tradeos_abc_catalog_staging' THEN
+              RAISE EXCEPTION 'wrong database: % (expected tradeos_abc_catalog_staging)', current_database();
+            END IF;
+            IF current_user <> 'tradeos_abc_catalog_writer' THEN
+              RAISE EXCEPTION 'wrong role: % (expected tradeos_abc_catalog_writer)', current_user;
+            END IF;
+            IF NOT ssl_is_used() THEN
+              RAISE EXCEPTION 'connection to the catalog database is not TLS';
+            END IF;
+            IF (SELECT rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb FROM pg_roles WHERE rolname = current_user) THEN
+              RAISE EXCEPTION 'writer role carries a privilege it must not have (superuser, BYPASSRLS, create role/db)';
+            END IF;
+            SELECT array_agg(c.relname) INTO missing_tables FROM (
+              SELECT unnest(ARRAY['abc_catalog_items','abc_catalog_hierarchy','abc_catalog_sync_runs','abc_catalog_sync_state']) AS relname
+            ) t LEFT JOIN pg_class c ON c.relname = t.relname AND c.relnamespace = 'public'::regnamespace WHERE c.oid IS NULL;
+            IF missing_tables IS NOT NULL THEN
+              RAISE EXCEPTION 'missing catalog tables: % (apply the #1305 bootstrap first)', array_to_string(missing_tables, ', ');
+            END IF;
+            SELECT array_agg(c.relname) INTO unforced_tables FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'public' AND c.relname IN ('abc_catalog_items','abc_catalog_hierarchy','abc_catalog_sync_runs','abc_catalog_sync_state')
+              AND NOT c.relforcerowsecurity;
+            IF unforced_tables IS NOT NULL THEN
+              RAISE EXCEPTION 'tables without FORCE ROW LEVEL SECURITY: %', array_to_string(unforced_tables, ', ');
+            END IF;
+            SELECT array_agg(t.relname || '.' || t.policyname) INTO missing_policies FROM (
+              SELECT t.relname, p.policyname FROM (
+                SELECT unnest(ARRAY['abc_catalog_items','abc_catalog_hierarchy','abc_catalog_sync_runs','abc_catalog_sync_state']) AS relname
+              ) t CROSS JOIN (SELECT unnest(ARRAY['catalog_read','ingestion_insert','ingestion_update']) AS policyname) p
+            ) t LEFT JOIN pg_policies pp ON pp.schemaname = 'public' AND pp.tablename = t.relname AND pp.policyname = t.policyname WHERE pp.policyname IS NULL;
+            IF missing_policies IS NOT NULL THEN
+              RAISE EXCEPTION 'missing RLS policies: %', array_to_string(missing_policies, ', ');
+            END IF;
+            SELECT array_agg(t.relname || ':' || t.priv) INTO bad_privs FROM (
+              SELECT t.relname, p.priv, p.expected FROM (
+                SELECT unnest(ARRAY['abc_catalog_items','abc_catalog_hierarchy','abc_catalog_sync_runs','abc_catalog_sync_state']) AS relname
+              ) t CROSS JOIN (VALUES ('SELECT', true), ('INSERT', true), ('UPDATE', true), ('DELETE', false), ('TRUNCATE', false)) AS p(priv, expected)
+            ) t WHERE has_table_privilege(current_user, 'public.' || t.relname, t.priv) <> t.expected;
+            IF bad_privs IS NOT NULL THEN
+              RAISE EXCEPTION 'writer privilege mismatch (expected SELECT/INSERT/UPDATE only): %', array_to_string(bad_privs, ', ');
+            END IF;
+          END $$;
+          SQL
+          # Negative probe: an INSERT without the ingestion flag must be
+          # refused by RLS, and no probe row may exist afterwards. The
+          # insert is expected to fail; a success would mean the guard
+          # state does not hold.
+          set +e
+          probe_output="$(psql "${psql_url}" -X -v ON_ERROR_STOP=1 -Atqc "insert into public.abc_catalog_items (item_number, content_hash) values ('zzz-layerbase-preflight-probe', '0000000000000000000000000000000000000000000000000000000000000000')" 2>&1)"
+          probe_exit=$?
+          set -e
+          if [[ "${probe_exit}" -eq 0 ]]; then
+            echo "::error::Preflight probe INSERT without the ingestion flag unexpectedly succeeded; the bootstrap guard state does not hold. Refusing to import."
+            exit 1
+          fi
+          probe_rows="$(psql "${psql_url}" -X -v ON_ERROR_STOP=1 -Atqc "select count(*) from public.abc_catalog_items where item_number = 'zzz-layerbase-preflight-probe'")"
+          if [[ "${probe_rows}" != "0" ]]; then
+            echo "::error::Preflight probe row exists after a refused INSERT; the target database is not in the expected state."
+            exit 1
+          fi
+          echo "Preflight guards hold: tradeos_abc_catalog_staging as tradeos_abc_catalog_writer over verify-full TLS; four tables with forced RLS and ingestion-flag policies; writer SELECT/INSERT/UPDATE only; unflagged INSERT refused."
+
+      - name: Pre-flight database headroom (read-only)
+        env:
+          DATABASE_URL: ${{ env.DATABASE_URL }}
+          CAPACITY_BYTES: ${{ inputs.db_capacity_bytes }}
+          MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes }}
+        run: |
+          set -euo pipefail
+          # libpq rejects Prisma-only query parameters (?schema=public).
+          psql_url="$(printf '%s' "${DATABASE_URL}" | sed -E 's/[?&]schema=[^&]*//g')"
+          if [[ ! "${CAPACITY_BYTES}" =~ ^[1-9][0-9]{0,14}$ || ! "${MIN_FREE_BYTES}" =~ ^[1-9][0-9]{0,14}$ ]] ||
+            (( MIN_FREE_BYTES < 128 * 1024 * 1024 )); then
+            echo "::error::Capacity and reserve must be positive whole bytes, with a reserve of at least 128 MiB (per #1267). The Layerbase Free shared cap is 5 GiB; lower db_capacity_bytes if another database shares the account cap."
+            exit 1
+          fi
+          used_bytes="$(psql "${psql_url}" -X -v ON_ERROR_STOP=1 -Atqc "select pg_database_size(current_database())")"
+          if [[ ! "${used_bytes}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not measure live database usage; refusing to import without a headroom reading."
+            exit 1
+          fi
+          free_bytes="$((CAPACITY_BYTES - used_bytes))"
+          min_free_mib="$((MIN_FREE_BYTES / 1024 / 1024))"
+          {
+            echo "## ABC catalog import — pre-flight headroom (Layerbase staging)"
+            echo ""
+            echo "| Field | Result |"
+            echo "|---|---|"
+            echo "| Database size | $((used_bytes / 1024 / 1024)) MB |"
+            echo "| Free (capacity minus size) | $((free_bytes / 1024 / 1024)) MB |"
+            echo "| Minimum free required | ${min_free_mib} MiB |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          echo "Database size: $((used_bytes / 1024 / 1024)) MB; free: $((free_bytes / 1024 / 1024)) MB (minimum ${min_free_mib} MiB)"
+          if [[ "${free_bytes}" -lt "${MIN_FREE_BYTES}" ]]; then
+            echo "::error::Free space is below the configured reserve; refusing to import. Free space, record a smaller shared-cap figure, or resume after space is available — never import without headroom."
+            exit 1
+          fi
+
+  import:
+    name: ABC Layerbase staging catalog import
+    needs: preflight
+    if: github.ref == 'refs/heads/main' && inputs.resume_run_id == ''
+    runs-on: ubuntu-latest
+    environment: abc-sandbox
+    timeout-minutes: 360
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install app dependencies
+        run: npm ci
+
+      - name: Wire persistent target from writer secret
+        # Same fail-closed wiring as preflight: each job validates the
+        # secret independently and never falls back to the app database.
+        env:
+          WRITE_URL: ${{ secrets.ABC_CATALOG_WRITE_DATABASE_URL }}
+          DB_CAPACITY_BYTES: ${{ inputs.db_capacity_bytes }}
+          DB_MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${WRITE_URL:-}" ]]; then
+            echo "::error::ABC_CATALOG_WRITE_DATABASE_URL is not set in the abc-sandbox environment. Owner action: place the Layerbase writer-role URL there (sslmode=verify-full) before dispatching."
+            exit 1
+          fi
+          case "${WRITE_URL}" in
+            *sslmode=verify-full*) ;;
+            *)
+              echo "::error::ABC_CATALOG_WRITE_DATABASE_URL must include sslmode=verify-full; refusing to connect without certificate and hostname verification."
+              exit 1
+              ;;
+          esac
+          case "${WRITE_URL}" in
+            *supabase.co*|*supabase.com*)
+              echo "::error::ABC_CATALOG_WRITE_DATABASE_URL points at a Supabase host. This workflow must never use the application DATABASE_URL; it targets the Layerbase staging catalog only."
+              exit 1
+              ;;
+          esac
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+          {
+            echo "DATABASE_URL=${WRITE_URL}"
+            echo "ABC_CATALOG_DB_CAPACITY_BYTES=${DB_CAPACITY_BYTES}"
+            echo "ABC_CATALOG_DB_MIN_FREE_BYTES=${DB_MIN_FREE_BYTES}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Capture pre-run stored counts
+        # A dry run on a persistent database cannot assert "0 rows" — a
+        # previous import may already hold rows. It asserts counts
+        # UNCHANGED instead (see "Assert dry-run wrote nothing").
+        env:
+          DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          psql_url="$(printf '%s' "${DATABASE_URL}" | sed -E 's/[?&]schema=[^&]*//g')"
+          read -r items runs hierarchy state <<< "$(psql "${psql_url}" -X -v ON_ERROR_STOP=1 -At -F' ' \
+            -c "SET app.abc_catalog_ingestion = 'true'" \
+            -c "select (select count(*) from abc_catalog_items), (select count(*) from abc_catalog_sync_runs), (select count(*) from abc_catalog_hierarchy), (select count(*) from abc_catalog_sync_state)" | tail -n 1)"
+          {
+            echo "BEFORE_ITEMS=${items}"
+            echo "BEFORE_RUNS=${runs}"
+            echo "BEFORE_HIERARCHY=${hierarchy}"
+            echo "BEFORE_STATE=${state}"
+          } >> "${GITHUB_ENV}"
+          echo "Pre-run stored rows — items: ${items}, hierarchy: ${hierarchy}, runs: ${runs}, sync_state: ${state}"
+
+      - name: Run catalog import
+        id: import
+        env:
+          ABC_SUPPLY_SANDBOX_CLIENT_ID: ${{ secrets.ABC_SUPPLY_SANDBOX_CLIENT_ID }}
+          ABC_SUPPLY_SANDBOX_CLIENT_SECRET: ${{ secrets.ABC_SUPPLY_SANDBOX_CLIENT_SECRET }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          MAX_PAGES: ${{ inputs.max_pages }}
+          CAPACITY_BYTES: ${{ inputs.db_capacity_bytes }}
+          MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ABC_SUPPLY_SANDBOX_CLIENT_ID:-}" || -z "${ABC_SUPPLY_SANDBOX_CLIENT_SECRET:-}" ]]; then
+            echo "::error::Sandbox product.read app credentials have not been installed in the abc-sandbox environment or repo secrets."
+            exit 1
+          fi
+          args=(--db-capacity-bytes "${CAPACITY_BYTES}")
+          # --db-min-free-bytes exists only once #1267 lands; on main the
+          # flag is unknown and would throw invalid_import_arguments, so
+          # detect it in the checked-out CLI instead of assuming it. The
+          # env var is exported either way (#1267 consumes it; main
+          # ignores it) and the preflight reserve gate already holds.
+          if grep -q -- "--db-min-free-bytes" scripts/run-abc-catalog-import.ts; then
+            args+=(--db-min-free-bytes "${MIN_FREE_BYTES}")
+          else
+            echo "Note: --db-min-free-bytes is not in this checkout (#1267 has not landed); the importer's 2 GiB startup gate and the workflow preflight reserve apply instead."
+          fi
+          if [[ "${DRY_RUN}" == "true" ]]; then args+=(--dry-run); fi
+          if [[ "${MAX_PAGES}" != "0" ]]; then args+=(--max-pages "${MAX_PAGES}"); fi
+          # Exit 2 is the importer's partial code (bounded stop, capacity
+          # pause, or provider drift); it is expected only for a bounded
+          # stop, never for drift or a capacity pause. stderr is tee'd to
+          # the live step log as well as the file: the CLI's per-page
+          # lines are the only progress signal during a long run, and
+          # catting the file only after the CLI exits leaves a stall with
+          # no output (run 45926477998).
+          set +e
+          npx --no-install ts-node scripts/run-abc-catalog-import.ts "${args[@]}" > "${RUNNER_TEMP}/abc-catalog-import.json" 2> >(tee "${RUNNER_TEMP}/abc-catalog-import.log" >&2)
+          import_exit=$?
+          set -e
+          export IMPORT_EXIT="${import_exit}"
+          node -e '
+            const fs = require("node:fs");
+            const reportPath = process.argv[1];
+            const reportRaw = fs.existsSync(reportPath) ? fs.readFileSync(reportPath, "utf8") : "";
+            if (reportRaw.trim().length === 0) {
+              throw new Error("Import CLI exited " + process.env.IMPORT_EXIT + " without writing a report, so no counts can be validated. The CLI failure is in the step log above — look for \x27ABC shared-catalog import failed: <code>\x27.");
+            }
+            const p = JSON.parse(reportRaw);
+            const maxPages = Number(process.env.MAX_PAGES);
+            const exit = Number(process.env.IMPORT_EXIT);
+            const boundedStop = p.status === "partial" && typeof p.error === "string" &&
+              p.error.startsWith("catalog_import_bounded_stop");
+            const capacityPause = p.status === "partial" && typeof p.error === "string" &&
+              p.error.startsWith("catalog_import_capacity_pause");
+            if (capacityPause) {
+              throw new Error("Database reserve reached; no automatic resume. " + p.error + " Free space (or record a smaller shared-cap figure), then resume manually with resume_run_id " + (p.runId || "(no run id)") + ".");
+            }
+            if (p.kind !== "full" || typeof p.itemsSeen !== "number" ||
+                typeof p.providerTotalItems !== "number" || p.providerTotalItems < 1) {
+              throw new Error("Import report did not meet the validation contract");
+            }
+            if (exit === 2 && !(boundedStop && maxPages > 0)) {
+              throw new Error("Import ended partial without a bounded stop: " + (p.error || "unknown"));
+            }
+            if (exit !== 0 && exit !== 2) throw new Error("Import failed with exit " + exit);
+            // Reconciliation allows the documented provider drift (#735):
+            // the sandbox listing holds 3 fewer items than totalItems
+            // reports, all short on the final page. The importer records
+            // that shortfall as providerDriftItems; anything larger, or a
+            // shortfall the importer did not record, still fails here.
+            const drift = p.providerTotalItems - p.itemsSeen;
+            const driftOk = drift === 0 || (drift > 0 && drift <= 3 && drift === (p.providerDriftItems || 0));
+            if (p.status === "succeeded" && !driftOk) {
+              throw new Error("Succeeded import items_seen " + p.itemsSeen + " does not reconcile with provider totalItems " + p.providerTotalItems + " (documented drift is 3 items, #735)");
+            }
+            const rows = [
+              "| Run id | " + (p.runId || "(dry run — no run row)") + " |",
+              "| Status | " + p.status + (p.dryRun ? " (dry run)" : "") + " |",
+              "| Provider total items / pages | " + p.providerTotalItems + " / " + p.providerTotalPages + " |",
+              "| Pages processed | " + p.pagesProcessed + " |",
+              "| Items seen | " + p.itemsSeen + " |",
+              "| Provider drift (documented, #735) | " + (p.providerDriftItems || 0) + " |",
+              "| Items added / updated / deactivated / failed | " + p.itemsAdded + " / " + p.itemsUpdated + " / " + p.itemsDeactivated + " / " + p.itemsFailed + " |",
+              "| Hierarchy paths seen / added / updated / skipped | " + p.hierarchyPathsSeen + " / " + p.hierarchyAdded + " / " + p.hierarchyUpdated + " / " + p.hierarchySkipped + " |",
+              "| Checkpoint page | " + p.checkpointPage + " |",
+              "| Database used / free | " + Math.round((p.databaseUsedBytes || 0) / 1048576) + " MB / " + Math.round((p.databaseFreeBytes || 0) / 1048576) + " MB |",
+              "| Error | " + (p.error || "none") + " |",
+            ];
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+              "## ABC Layerbase staging catalog import — Phase 2 (#735)\n\n" +
+              "| Field | Result |\n|---|---|\n" + rows.join("\n") + "\n\n" +
+              "Sandbox only, persistent Layerbase staging target. Counts only — no item content, tokens, or payloads. " +
+              "A succeeded full import reconciles items_seen with provider totalItems within the documented 3-item provider drift (#735); " +
+              "a bounded write run ends partial with a checkpoint and is resumed in this job with resume_to_completion " +
+              "or in a later dispatch with its run id (resume_run_id).\n");
+            fs.writeFileSync(process.argv[2], JSON.stringify({
+              runId: p.runId, status: p.status, itemsSeen: p.itemsSeen,
+              itemsAdded: p.itemsAdded, itemsUpdated: p.itemsUpdated,
+              itemsDeactivated: p.itemsDeactivated, providerTotalItems: p.providerTotalItems,
+            }));
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,
+              "run_id=" + (p.runId || "") + "\nimport_status=" + p.status + "\n");
+          ' "${RUNNER_TEMP}/abc-catalog-import.json" "${RUNNER_TEMP}/abc-catalog-import-result.json"
+          rm -f "${RUNNER_TEMP}/abc-catalog-import.json" "${RUNNER_TEMP}/abc-catalog-import-result.json"
+          # The step summary is only readable in the authenticated web UI;
+          # echo it to the log so the numbers are retrievable via the API
+          # (counts and tallies only — no item content, tokens, or payloads).
+          if [ -s "${GITHUB_STEP_SUMMARY}" ]; then cat "${GITHUB_STEP_SUMMARY}"; fi
+
+      - name: Resume bounded write to completion
+        id: resume
+        # A bounded write and its resume run in this same job against this
+        # persistent database. A cross-dispatch resume instead dispatches
+        # this workflow again with resume_run_id (the separate resume job).
+        # Only a bounded stop is resumed here: a capacity pause
+        # (catalog_import_capacity_pause) already failed the import step
+        # above and is never resumed automatically.
+        if: ${{ !inputs.dry_run && inputs.resume_to_completion && steps.import.outputs.import_status == 'partial' }}
+        env:
+          ABC_SUPPLY_SANDBOX_CLIENT_ID: ${{ secrets.ABC_SUPPLY_SANDBOX_CLIENT_ID }}
+          ABC_SUPPLY_SANDBOX_CLIENT_SECRET: ${{ secrets.ABC_SUPPLY_SANDBOX_CLIENT_SECRET }}
+          RUN_ID: ${{ steps.import.outputs.run_id }}
+          CAPACITY_BYTES: ${{ inputs.db_capacity_bytes }}
+          MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${RUN_ID}" ]]; then
+            echo "::error::Bounded run ended partial without a run id; cannot resume."
+            exit 1
+          fi
+          args=(--resume "${RUN_ID}" --db-capacity-bytes "${CAPACITY_BYTES}")
+          if grep -q -- "--db-min-free-bytes" scripts/run-abc-catalog-import.ts; then
+            args+=(--db-min-free-bytes "${MIN_FREE_BYTES}")
+          fi
+          set +e
+          npx --no-install ts-node scripts/run-abc-catalog-import.ts "${args[@]}" > "${RUNNER_TEMP}/abc-catalog-import-resume.json" 2> >(tee "${RUNNER_TEMP}/abc-catalog-import-resume.log" >&2)
+          resume_exit=$?
+          set -e
+          export RESUME_EXIT="${resume_exit}"
+          node -e '
+            const fs = require("node:fs");
+            const reportPath = process.argv[1];
+            const reportRaw = fs.existsSync(reportPath) ? fs.readFileSync(reportPath, "utf8") : "";
+            if (reportRaw.trim().length === 0) {
+              throw new Error("Resume CLI exited " + process.env.RESUME_EXIT + " without writing a report, so no counts can be validated. The CLI failure is in the step log above — look for \x27ABC shared-catalog import failed: <code>\x27.");
+            }
+            const p = JSON.parse(reportRaw);
+            const drift = p.providerTotalItems - p.itemsSeen;
+            const driftOk = drift === 0 || (drift > 0 && drift <= 3 && drift === (p.providerDriftItems || 0));
+            const capacityPause = p.status === "partial" && typeof p.error === "string" &&
+              p.error.startsWith("catalog_import_capacity_pause");
+            if (capacityPause) {
+              throw new Error("Resume hit the database reserve; no automatic resume. " + p.error + " Free space, then resume manually with resume_run_id " + p.runId + ".");
+            }
+            if (Number(process.env.RESUME_EXIT) !== 0 || p.status !== "succeeded" || !driftOk) {
+              throw new Error("Resume did not complete the import: exit " + process.env.RESUME_EXIT + ", status " + p.status + ", seen " + p.itemsSeen + " of " + p.providerTotalItems + " (" + (p.error || "no error") + ")");
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+              "\n## Resume to completion — checkpoint proof\n\n" +
+              "| Field | Result |\n|---|---|\n" +
+              "| Run id | " + p.runId + " |\n" +
+              "| Items seen | " + p.itemsSeen + " |\n" +
+              "| Provider drift (documented, #735) | " + (p.providerDriftItems || 0) + " |\n" +
+              "| Items added / updated | " + p.itemsAdded + " / " + p.itemsUpdated + " |\n" +
+              "| Checkpoint page | " + p.checkpointPage + " |\n");
+            console.log("Resume completed run " + p.runId + ": " + p.itemsSeen + " items seen");
+          ' "${RUNNER_TEMP}/abc-catalog-import-resume.json"
+          rm -f "${RUNNER_TEMP}/abc-catalog-import-resume.json" "${RUNNER_TEMP}/abc-catalog-import-resume.log"
+          if [ -s "${GITHUB_STEP_SUMMARY}" ]; then cat "${GITHUB_STEP_SUMMARY}"; fi
+
+      - name: Assert dry-run wrote nothing
+        if: inputs.dry_run
+        env:
+          DATABASE_URL: ${{ env.DATABASE_URL }}
+          BEFORE_ITEMS: ${{ env.BEFORE_ITEMS }}
+          BEFORE_RUNS: ${{ env.BEFORE_RUNS }}
+          BEFORE_HIERARCHY: ${{ env.BEFORE_HIERARCHY }}
+          BEFORE_STATE: ${{ env.BEFORE_STATE }}
+        run: |
+          set -euo pipefail
+          # libpq rejects Prisma-only query parameters (?schema=public).
+          psql_url="$(printf '%s' "${DATABASE_URL}" | sed -E 's/[?&]schema=[^&]*//g')"
+          # The catalog tables carry forced RLS; set the ingestion flag
+          # in this session before counting, as the disposable workflow
+          # does, so the assertion reads the real stored rows.
+          read -r items runs hierarchy state <<< "$(psql "${psql_url}" -X -v ON_ERROR_STOP=1 -At -F' ' \
+            -c "SET app.abc_catalog_ingestion = 'true'" \
+            -c "select (select count(*) from abc_catalog_items), (select count(*) from abc_catalog_sync_runs), (select count(*) from abc_catalog_hierarchy), (select count(*) from abc_catalog_sync_state)" | tail -n 1)"
+          echo "Dry-run stored rows — before: items ${BEFORE_ITEMS}, hierarchy ${BEFORE_HIERARCHY}, runs ${BEFORE_RUNS}, sync_state ${BEFORE_STATE}; after: items ${items}, hierarchy ${hierarchy}, runs ${runs}, sync_state ${state} (all must be unchanged)"
+          [[ "${items}" == "${BEFORE_ITEMS}" && "${hierarchy}" == "${BEFORE_HIERARCHY}" && "${runs}" == "${BEFORE_RUNS}" && "${state}" == "${BEFORE_STATE}" ]]
+
+      - name: Second identical run must be 0 adds / 0 updates
+        if: ${{ !inputs.dry_run && inputs.second_run && (inputs.max_pages == 0 || inputs.resume_to_completion) }}
+        env:
+          ABC_SUPPLY_SANDBOX_CLIENT_ID: ${{ secrets.ABC_SUPPLY_SANDBOX_CLIENT_ID }}
+          ABC_SUPPLY_SANDBOX_CLIENT_SECRET: ${{ secrets.ABC_SUPPLY_SANDBOX_CLIENT_SECRET }}
+          CAPACITY_BYTES: ${{ inputs.db_capacity_bytes }}
+          MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes }}
+        run: |
+          set -euo pipefail
+          # Same shape as the import/resume steps: capture a non-zero CLI
+          # exit instead of dying before the validation can name it, and
+          # tee stderr to the live step log (see the import step comment).
+          args=(--db-capacity-bytes "${CAPACITY_BYTES}")
+          if grep -q -- "--db-min-free-bytes" scripts/run-abc-catalog-import.ts; then
+            args+=(--db-min-free-bytes "${MIN_FREE_BYTES}")
+          fi
+          set +e
+          npx --no-install ts-node scripts/run-abc-catalog-import.ts "${args[@]}" > "${RUNNER_TEMP}/abc-catalog-import-second.json" 2> >(tee "${RUNNER_TEMP}/abc-catalog-import-second.log" >&2)
+          second_exit=$?
+          set -e
+          export SECOND_EXIT="${second_exit}"
+          node -e '
+            const fs = require("node:fs");
+            const reportPath = process.argv[1];
+            const reportRaw = fs.existsSync(reportPath) ? fs.readFileSync(reportPath, "utf8") : "";
+            if (reportRaw.trim().length === 0) {
+              throw new Error("Second-run CLI exited " + process.env.SECOND_EXIT + " without writing a report, so no counts can be validated. The CLI failure is in the step log above — look for \x27ABC shared-catalog import failed: <code>\x27.");
+            }
+            const p = JSON.parse(reportRaw);
+            const drift = p.providerTotalItems - p.itemsSeen;
+            const driftOk = drift === 0 || (drift > 0 && drift <= 3 && drift === (p.providerDriftItems || 0));
+            if (Number(process.env.SECOND_EXIT) !== 0 || p.status !== "succeeded" || p.itemsAdded !== 0 || p.itemsUpdated !== 0 ||
+                p.itemsDeactivated !== 0 || !driftOk) {
+              throw new Error("Second identical run was not 0 adds / 0 updates: exit " + process.env.SECOND_EXIT + ", status " + p.status + ", added " + p.itemsAdded + ", updated " + p.itemsUpdated + ", seen " + p.itemsSeen + " of " + p.providerTotalItems);
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+              "\n## Second identical run — 0 adds / 0 updates\n\n" +
+              "| Field | Result |\n|---|---|\n" +
+              "| Items seen | " + p.itemsSeen + " |\n" +
+              "| Provider drift (documented, #735) | " + (p.providerDriftItems || 0) + " |\n" +
+              "| Items added / updated | 0 / 0 |\n");
+            console.log("Second identical run: 0 adds / 0 updates over " + p.itemsSeen + " items");
+          ' "${RUNNER_TEMP}/abc-catalog-import-second.json"
+          rm -f "${RUNNER_TEMP}/abc-catalog-import-second.json" "${RUNNER_TEMP}/abc-catalog-import-second.log"
+          if [ -s "${GITHUB_STEP_SUMMARY}" ]; then cat "${GITHUB_STEP_SUMMARY}"; fi
+
+  resume:
+    name: Resume Layerbase staging import from checkpoint (separate dispatch)
+    needs: preflight
+    if: github.ref == 'refs/heads/main' && inputs.resume_run_id != ''
+    runs-on: ubuntu-latest
+    environment: abc-sandbox
+    timeout-minutes: 360
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install app dependencies
+        run: npm ci
+
+      - name: Wire persistent target from writer secret
+        # Same fail-closed wiring as preflight: each job validates the
+        # secret independently and never falls back to the app database.
+        env:
+          WRITE_URL: ${{ secrets.ABC_CATALOG_WRITE_DATABASE_URL }}
+          DB_CAPACITY_BYTES: ${{ inputs.db_capacity_bytes }}
+          DB_MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${WRITE_URL:-}" ]]; then
+            echo "::error::ABC_CATALOG_WRITE_DATABASE_URL is not set in the abc-sandbox environment. Owner action: place the Layerbase writer-role URL there (sslmode=verify-full) before dispatching."
+            exit 1
+          fi
+          case "${WRITE_URL}" in
+            *sslmode=verify-full*) ;;
+            *)
+              echo "::error::ABC_CATALOG_WRITE_DATABASE_URL must include sslmode=verify-full; refusing to connect without certificate and hostname verification."
+              exit 1
+              ;;
+          esac
+          case "${WRITE_URL}" in
+            *supabase.co*|*supabase.com*)
+              echo "::error::ABC_CATALOG_WRITE_DATABASE_URL points at a Supabase host. This workflow must never use the application DATABASE_URL; it targets the Layerbase staging catalog only."
+              exit 1
+              ;;
+          esac
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+          {
+            echo "DATABASE_URL=${WRITE_URL}"
+            echo "ABC_CATALOG_DB_CAPACITY_BYTES=${DB_CAPACITY_BYTES}"
+            echo "ABC_CATALOG_DB_MIN_FREE_BYTES=${DB_MIN_FREE_BYTES}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Resume run from checkpoint
+        id: resume
+        # This is the durable-path proof the disposable workflow cannot
+        # do: the run id comes from an EARLIER dispatch's step summary,
+        # and the run row + checkpoint live in this persistent database.
+        # A capacity pause is never resumed automatically (see the header).
+        env:
+          ABC_SUPPLY_SANDBOX_CLIENT_ID: ${{ secrets.ABC_SUPPLY_SANDBOX_CLIENT_ID }}
+          ABC_SUPPLY_SANDBOX_CLIENT_SECRET: ${{ secrets.ABC_SUPPLY_SANDBOX_CLIENT_SECRET }}
+          RUN_ID: ${{ inputs.resume_run_id }}
+          CAPACITY_BYTES: ${{ inputs.db_capacity_bytes }}
+          MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${RUN_ID}" ]]; then
+            echo "::error::resume_run_id is empty; this job only runs for a cross-dispatch resume."
+            exit 1
+          fi
+          args=(--resume "${RUN_ID}" --db-capacity-bytes "${CAPACITY_BYTES}")
+          if grep -q -- "--db-min-free-bytes" scripts/run-abc-catalog-import.ts; then
+            args+=(--db-min-free-bytes "${MIN_FREE_BYTES}")
+          fi
+          set +e
+          npx --no-install ts-node scripts/run-abc-catalog-import.ts "${args[@]}" > "${RUNNER_TEMP}/abc-catalog-import-resume.json" 2> >(tee "${RUNNER_TEMP}/abc-catalog-import-resume.log" >&2)
+          resume_exit=$?
+          set -e
+          export RESUME_EXIT="${resume_exit}"
+          node -e '
+            const fs = require("node:fs");
+            const reportPath = process.argv[1];
+            const reportRaw = fs.existsSync(reportPath) ? fs.readFileSync(reportPath, "utf8") : "";
+            if (reportRaw.trim().length === 0) {
+              throw new Error("Resume CLI exited " + process.env.RESUME_EXIT + " without writing a report, so no counts can be validated. The CLI failure is in the step log above — look for \x27ABC shared-catalog import failed: <code>\x27.");
+            }
+            const p = JSON.parse(reportRaw);
+            const drift = p.providerTotalItems - p.itemsSeen;
+            const driftOk = drift === 0 || (drift > 0 && drift <= 3 && drift === (p.providerDriftItems || 0));
+            const capacityPause = p.status === "partial" && typeof p.error === "string" &&
+              p.error.startsWith("catalog_import_capacity_pause");
+            if (capacityPause) {
+              throw new Error("Resume hit the database reserve; no automatic resume. " + p.error + " Free space, then resume manually with resume_run_id " + p.runId + ".");
+            }
+            if (Number(process.env.RESUME_EXIT) !== 0 || p.status !== "succeeded" || !driftOk) {
+              throw new Error("Cross-dispatch resume did not complete the import: exit " + process.env.RESUME_EXIT + ", status " + p.status + ", seen " + p.itemsSeen + " of " + p.providerTotalItems + " (" + (p.error || "no error") + ")");
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+              "## Cross-dispatch resume — checkpoint proof (Layerbase staging)\n\n" +
+              "| Field | Result |\n|---|---|\n" +
+              "| Run id | " + p.runId + " |\n" +
+              "| Items seen | " + p.itemsSeen + " |\n" +
+              "| Provider drift (documented, #735) | " + (p.providerDriftItems || 0) + " |\n" +
+              "| Items added / updated | " + p.itemsAdded + " / " + p.itemsUpdated + " |\n" +
+              "| Checkpoint page | " + p.checkpointPage + " |\n");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "resume_status=" + p.status + "\n");
+            console.log("Cross-dispatch resume completed run " + p.runId + ": " + p.itemsSeen + " items seen");
+          ' "${RUNNER_TEMP}/abc-catalog-import-resume.json"
+          rm -f "${RUNNER_TEMP}/abc-catalog-import-resume.json" "${RUNNER_TEMP}/abc-catalog-import-resume.log"
+          if [ -s "${GITHUB_STEP_SUMMARY}" ]; then cat "${GITHUB_STEP_SUMMARY}"; fi
+
+      - name: Second identical run must be 0 adds / 0 updates
+        if: ${{ inputs.second_run }}
+        env:
+          ABC_SUPPLY_SANDBOX_CLIENT_ID: ${{ secrets.ABC_SUPPLY_SANDBOX_CLIENT_ID }}
+          ABC_SUPPLY_SANDBOX_CLIENT_SECRET: ${{ secrets.ABC_SUPPLY_SANDBOX_CLIENT_SECRET }}
+          CAPACITY_BYTES: ${{ inputs.db_capacity_bytes }}
+          MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes }}
+        run: |
+          set -euo pipefail
+          args=(--db-capacity-bytes "${CAPACITY_BYTES}")
+          if grep -q -- "--db-min-free-bytes" scripts/run-abc-catalog-import.ts; then
+            args+=(--db-min-free-bytes "${MIN_FREE_BYTES}")
+          fi
+          set +e
+          npx --no-install ts-node scripts/run-abc-catalog-import.ts "${args[@]}" > "${RUNNER_TEMP}/abc-catalog-import-second.json" 2> >(tee "${RUNNER_TEMP}/abc-catalog-import-second.log" >&2)
+          second_exit=$?
+          set -e
+          export SECOND_EXIT="${second_exit}"
+          node -e '
+            const fs = require("node:fs");
+            const reportPath = process.argv[1];
+            const reportRaw = fs.existsSync(reportPath) ? fs.readFileSync(reportPath, "utf8") : "";
+            if (reportRaw.trim().length === 0) {
+              throw new Error("Second-run CLI exited " + process.env.SECOND_EXIT + " without writing a report, so no counts can be validated. The CLI failure is in the step log above — look for \x27ABC shared-catalog import failed: <code>\x27.");
+            }
+            const p = JSON.parse(reportRaw);
+            const drift = p.providerTotalItems - p.itemsSeen;
+            const driftOk = drift === 0 || (drift > 0 && drift <= 3 && drift === (p.providerDriftItems || 0));
+            if (Number(process.env.SECOND_EXIT) !== 0 || p.status !== "succeeded" || p.itemsAdded !== 0 || p.itemsUpdated !== 0 ||
+                p.itemsDeactivated !== 0 || !driftOk) {
+              throw new Error("Second identical run was not 0 adds / 0 updates: exit " + process.env.SECOND_EXIT + ", status " + p.status + ", added " + p.itemsAdded + ", updated " + p.itemsUpdated + ", seen " + p.itemsSeen + " of " + p.providerTotalItems);
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+              "\n## Second identical run — 0 adds / 0 updates\n\n" +
+              "| Field | Result |\n|---|---|\n" +
+              "| Items seen | " + p.itemsSeen + " |\n" +
+              "| Provider drift (documented, #735) | " + (p.providerDriftItems || 0) + " |\n" +
+              "| Items added / updated | 0 / 0 |\n");
+            console.log("Second identical run: 0 adds / 0 updates over " + p.itemsSeen + " items");
+          ' "${RUNNER_TEMP}/abc-catalog-import-second.json"
+          rm -f "${RUNNER_TEMP}/abc-catalog-import-second.json" "${RUNNER_TEMP}/abc-catalog-import-second.log"
+          if [ -s "${GITHUB_STEP_SUMMARY}" ]; then cat "${GITHUB_STEP_SUMMARY}"; fi
