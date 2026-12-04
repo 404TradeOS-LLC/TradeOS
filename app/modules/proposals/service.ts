@@ -10,6 +10,10 @@ import { ProjectIntakeService } from "../project-intake/service";
 import { ActivityTimelineService } from "../intelligence/service";
 import { getDefaultAthenaEventService } from "../athena-events/service";
 import { legacyProposalStatusMap, normalizeEstimateStatus, normalizeProposalStatus } from "../../domain";
+import { buildClaims, buildOwnerStatedFacts } from "../athena-kernel/claims";
+import { verifyDraftClaims } from "../athena-kernel/truthprotocol";
+import { round2 } from "../estimate-engine/formulas";
+import { computeStatedTotalVariance, parseOwnerStatedClauseIndex } from "../estimate-engine/statedTotal";
 import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, buildUpdatedAtRange, QueuePage } from "../shared/pagination";
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
 import { CreateProposalAllowanceInput, CreateProposalInput, CreateProposalSelectionInput, ProposalAllowanceDTO, ProposalDTO, ProposalDeliveryDTO, ProposalDraftPreviewDTO, ProposalQueueFilters, ProposalQueueItemDTO, ProposalSelectionDTO, ProposalSelectionStatus, UpdateProposalAllowanceInput, UpdateProposalSelectionInput } from "./types";
@@ -653,6 +657,13 @@ export class ProposalsService {
     // Recipient guard runs after the draft's own validation and before any
     // mutation, so a malformed draft still reports its own defect first.
     this.assertSendRecipient(row, id);
+    // Stated-total path (fix-list item 17, part 2; design §5): the
+    // customer-estimate Truth Protocol destination, wired at the real
+    // draft boundary — proposal send. An owner-stated amount never
+    // reaches a customer without the review gate (DES-10-F2 checklist
+    // complete AND stated-total variance $0). Catalog proposals skip
+    // this gate entirely.
+    await this.assertOwnerStatedSendGate(row, orgId);
     // Sending and staff-recorded offline approval compete for the same draft.
     // Require the exact revision we validated so neither can overwrite the other.
     const updated = await prisma.proposal.updateMany({
@@ -685,6 +696,73 @@ export class ProposalsService {
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
     return this.getById(id, orgId);
+  }
+
+  /**
+   * Stated-total path (fix-list item 17, part 2; design §5) — the
+   * `customer-estimate` Truth Protocol destination at the real draft
+   * boundary. For a proposal whose estimate is `pricingBasis:
+   * "stated-total"`, the owner-stated claims are rebuilt from the
+   * estimate record (one claim per line amount, one for the stated
+   * total, bound to their clauses) and the estimate is rendered as the
+   * draft the customer would see. The gate refuses the send unless the
+   * review gate holds (DES-10-F2 checklist complete AND variance $0);
+   * when it holds, the amounts pass, labelled. The check runs before
+   * any mutation, so a refusal sends nothing.
+   *
+   * Only the stated-total basis is gated: a catalog estimate has no
+   * owner-stated claims, and a proposal with no estimate has nothing
+   * to check. A line whose sourceKey was dropped by duplication falls
+   * back to its sort order for the clause index, so the gate covers the
+   * whole estimate, not just keyed lines.
+   */
+  private async assertOwnerStatedSendGate(
+    row: { id: string; estimateId?: string | null },
+    orgId?: string,
+  ): Promise<void> {
+    if (!row.estimateId) return;
+    const estimate = await prisma.estimate.findFirst({
+      where: { id: row.estimateId, orgId },
+      include: { lineItems: { orderBy: { sortOrder: "asc" } } },
+    });
+    if (!estimate || estimate.pricingBasis !== "stated-total") return;
+    const lines = estimate.lineItems.map((line) => ({
+      clauseIndex: parseOwnerStatedClauseIndex(line.sourceKey) ?? line.sortOrder,
+      description: line.description,
+      quantity: Number(line.quantity),
+      unitOfMeasure: line.unitOfMeasure,
+      unitCost: Number(line.unitCost),
+      lineCost: Number(line.lineCost),
+    }));
+    const statedTotal = estimate.statedTotal != null ? Number(estimate.statedTotal) : null;
+    const sum = round2(lines.reduce((total, line) => total + line.lineCost, 0));
+    const reviewComplete = estimate.exclusionsReviewedAt != null && estimate.priceSourcesReviewedAt != null;
+    const varianceZero = statedTotal !== null && computeStatedTotalVariance(statedTotal, sum) === 0;
+    const claims = buildClaims({
+      sections: {},
+      orgId: orgId ?? estimate.orgId ?? "",
+      userFacts:
+        statedTotal === null
+          ? []
+          : buildOwnerStatedFacts({
+              statedTotal,
+              lines,
+              sourceId: `estimate:${estimate.id}`,
+              statedAt: new Date(estimate.createdAt).toISOString(),
+            }),
+      now: new Date(),
+    });
+    const draftText = [
+      ...lines.map((line) => `${line.description} — $${line.lineCost.toFixed(2)}`),
+      `Total: $${sum.toFixed(2)}`,
+    ].join("\n");
+    const verification = verifyDraftClaims(draftText, claims, {
+      destination: "customer-estimate",
+      ownerStatedGate: { reviewComplete, varianceZero },
+    });
+    if (verification.verdict === "refused") {
+      throw new ApiError(409, `Proposal ${row.id} cannot be sent: ${verification.text}`);
+    }
   }
 
   async markViewed(id: string, orgId?: string, actorUserId?: string): Promise<ProposalDTO> {

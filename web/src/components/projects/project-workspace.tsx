@@ -242,7 +242,7 @@ export async function ProjectWorkspace({
                       ESTIMATE #{estimate.version}
                     </Link>
                     <div className="text-sm text-muted-foreground">
-                      {estimate.status} • {formatCurrency(estimate.totalPrice)}
+                      {estimate.status} • {formatCurrency(estimate.totalPrice)}{estimate.pricingBasis === "stated-total" ? " • Contractor-stated total" : ""}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">

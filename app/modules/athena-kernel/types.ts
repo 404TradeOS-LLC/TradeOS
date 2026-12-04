@@ -127,6 +127,7 @@ export type EvidenceKind =
   | "reviewed-registry"    // AIE-006 reviewed Costbook references / source-authority registry
   | "org-memory"           // Athena memory preference/fact, confidence-gated by writePolicy
   | "user-supplied"        // fact the contractor stated in their own request message
+  | "owner-stated"         // contractor-stated amount on the stated-total path (fix-list item 17, part 2): the price's evidence is the contractor's statement, never a supplier price
   | "derived";             // deterministic computation over admitted evidence (AIE-018 formulas)
 
 export interface EvidenceSource {

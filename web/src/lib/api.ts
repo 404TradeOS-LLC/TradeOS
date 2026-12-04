@@ -706,6 +706,16 @@ export interface Estimate {
   /** DES-10-F2: Review checklist attestations; null means not reviewed. */
   exclusionsReviewedAt: string | null;
   priceSourcesReviewedAt: string | null;
+  /**
+   * Stated-total path (fix-list item 17, part 2): how the estimate was
+   * priced — `catalog` (default), `stated-total`, or `mixed`.
+   */
+  pricingBasis: "catalog" | "stated-total" | "mixed";
+  /**
+   * Stated-total path (§3): the contractor-stated total anchor the
+   * finalize-time variance gate checks. Null for catalog estimates.
+   */
+  statedTotal: number | null;
 }
 
 export type EstimateLinePriceReadiness =
@@ -715,6 +725,7 @@ export type EstimateLinePriceReadiness =
   | "refresh"
   | "reject"
   | "unverified"
+  | "owner-stated"
   | null;
 
 export interface EstimateLineItem {
@@ -728,6 +739,7 @@ export interface EstimateLineItem {
   unitCost: number;
   lineCost: number;
   sortOrder: number;
+  sourceKey: string | null;
   section: string;
   costType: "labor" | "material" | "equipment" | "disposal" | "subcontractor" | "other";
   taxable: boolean;

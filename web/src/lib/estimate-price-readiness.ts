@@ -20,6 +20,34 @@ export function isLowGrossMargin(marginPct: number): boolean {
   return Number.isFinite(marginPct) && marginPct < LOW_GROSS_MARGIN_THRESHOLD_PCT;
 }
 
+/**
+ * Stated-total path (fix-list item 17, part 2; design §4, §6): the label
+ * every owner-stated line and total carries, and the note shown in place
+ * of the Low-margin badge for stated-total labor-only estimates.
+ */
+export const OWNER_STATED_LABEL = "Contractor-stated — confirm before quoting";
+export const OWNER_STATED_MARGIN_NOTE = "Contractor rate — margin not applicable";
+
+/**
+ * Whether the Low-margin badge is suppressed (design §6): for a
+ * stated-total estimate whose every line is an owner-stated labor line,
+ * the contractor's rate IS the price, and the system holds no separate
+ * cost basis (wage, burden) from which a margin could be computed.
+ * Margin is undefined from the system's perspective, not zero. The
+ * stored marginPct stays 0 in data — no math change, no repricing.
+ * Mixed estimates keep the existing flag.
+ */
+export function isStatedTotalLaborOnly(
+  pricingBasis: string | undefined | null,
+  lineItems: ReadonlyArray<PriceReadinessLine>,
+): boolean {
+  return (
+    pricingBasis === "stated-total" &&
+    lineItems.length > 0 &&
+    lineItems.every((line) => line.priceReadiness === "owner-stated" && line.costType === "labor")
+  );
+}
+
 export type PriceReadinessLine = Pick<
   EstimateLineItem,
   "priceReadiness" | "costType" | "description" | "unitOfMeasure" | "lineCost"
@@ -98,6 +126,16 @@ export interface PriceReadinessSummary {
   supplierCurrentLines: string[];
   /** Descriptions of lines with no supplier evidence behind the price, in estimate order. */
   noSupplierEvidenceLines: string[];
+  /**
+   * Stated-total path (fix-list item 17, part 2; design §4): lines whose
+   * price is a contractor-stated rate (priceReadiness "owner-stated").
+   * Counted here, never under `noSupplierEvidence` — the Price stage
+   * shows "Contractor-stated rate" for these lines instead of "no
+   * supplier evidence".
+   */
+  ownerStated: number;
+  /** Descriptions of contractor-stated-rate lines, in estimate order. */
+  ownerStatedLines: string[];
   /** Per cost-type counts, for the direct-cost breakdown groups. */
   byCostType: Record<string, PriceReadinessCounts>;
   /** Lump-sum (allowance) lines. */
@@ -139,11 +177,13 @@ export function summarizePriceReadiness(
     unchecked: 0,
     supplierCurrent: 0,
     noSupplierEvidence: 0,
+    ownerStated: 0,
     missingLines: [],
     toReviewLines: [],
     uncheckedLines: [],
     supplierCurrentLines: [],
     noSupplierEvidenceLines: [],
+    ownerStatedLines: [],
     byCostType: {},
     allowances: 0,
     allowanceTotal: 0,
@@ -198,6 +238,11 @@ export function summarizePriceReadiness(
     } else if (readiness === "current") {
       summary.supplierCurrent += 1;
       summary.supplierCurrentLines.push(line.description);
+    } else if (readiness === "owner-stated") {
+      // Contractor-stated rate, not a supplier price: it is not
+      // "no supplier evidence" and never counts toward it.
+      summary.ownerStated += 1;
+      summary.ownerStatedLines.push(line.description);
     } else if (readiness === null) {
       // No supplier price backs the line, so no supplier signal applies
       // — and no regional basis is asserted either. Null only means the

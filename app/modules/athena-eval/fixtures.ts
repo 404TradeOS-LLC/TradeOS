@@ -56,7 +56,83 @@ export type EvalEstimateCase =
       formula: "sell-price-markup" | "adjusted-material-cost" | "labor-cost";
       inputs: Record<string, number>;
       expectedTotals: number[];
+    }
+  | {
+      id: string;
+      kind: "stated-total-parse";
+      scope: string;
+      expectedLines: Array<{ quantity: number; unit: string }>;
+    }
+  | {
+      id: string;
+      kind: "stated-total-variance";
+      scope: string;
+      statedTotal: number | null;
+      lines: Array<{ clauseIndex: number; quantity: number; unitOfMeasure: string; unitCost: number }>;
+      plugLine?: { clauseIndex: number; amount: number; reason: string };
+      includesMaterials?: boolean;
+      expectedOutcome: "create" | "refuse";
+      expectedSum?: number;
+      expectedVariance?: number;
+      expectedCode?: "no-total" | "no-lines" | "invalid" | "materials" | "plug" | "variance";
+    }
+  | {
+      id: string;
+      kind: "stated-total-truth-protocol";
+      destination: "contractor-chat" | "customer-estimate";
+      reviewComplete: boolean;
+      varianceZero: boolean;
+      expectedVerdict: "passed" | "downgraded" | "refused";
+      expectedWarningCode?: string;
     };
+
+/**
+ * Stated-total eval fixtures (fix-list item 17, part 2; design
+ * docs/athena/roadmap/stated-total-estimate-design.md §1, §3, §10).
+ * The Crowell Condo #3 Final Punch List & Cleanup scope, total labor
+ * $700 (Billy's word, Dec 3, 2026 — the only numbers this fixture
+ * treats as given). The scope is the design table's wordings as a
+ * numbered list, the Crowell shape; the per-line hours/rates are the
+ * design table's. Touch-ups are 3.875 hrs × $40 = $155 — the plug
+ * (+$75 over the as-first-dictated $80) — and must NOT be "fixed" to
+ * 4 hrs, which would total $705 and contradict the $700 scope total.
+ */
+export const CROWELL_STATED_TOTAL = 700;
+export const CROWELL_STATED_TOTAL_SCOPE = [
+  "1. Bathtub deep cleaning (cleaning only)",
+  "2. New flooring cleanup, vacuum + damp-mop, ~600 SF",
+  "3. Cabinet painting, one 4-ft cabinet, prime + paint white",
+  "4. Window cleaning, 11 windows inside/out",
+  "5. Paint touch-ups and caulking (up to 5 labor hrs)",
+  "6. Final detail cleaning",
+  "7. Garage door wall switch + remotes, install + sync + test",
+].join("\n");
+
+export interface CrowellStatedTotalLine {
+  clauseIndex: number;
+  description: string;
+  quantity: number;
+  unitOfMeasure: string;
+  unitCost: number;
+  lineCost: number;
+}
+
+export const CROWELL_STATED_TOTAL_LINES: CrowellStatedTotalLine[] = [
+  { clauseIndex: 1, description: "Bathtub deep cleaning (cleaning only)", quantity: 3, unitOfMeasure: "HR", unitCost: 40, lineCost: 120 },
+  { clauseIndex: 2, description: "New flooring cleanup, vacuum + damp-mop, ~600 SF", quantity: 2, unitOfMeasure: "HR", unitCost: 40, lineCost: 80 },
+  { clauseIndex: 3, description: "Cabinet painting, one 4-ft cabinet, prime + paint white", quantity: 1.5, unitOfMeasure: "HR", unitCost: 40, lineCost: 60 },
+  { clauseIndex: 4, description: "Window cleaning, 11 windows inside/out", quantity: 11, unitOfMeasure: "EA", unitCost: 15, lineCost: 165 },
+  { clauseIndex: 5, description: "Paint touch-ups and caulking (up to 5 labor hrs)", quantity: 3.875, unitOfMeasure: "HR", unitCost: 40, lineCost: 155 },
+  { clauseIndex: 6, description: "Final detail cleaning", quantity: 2, unitOfMeasure: "HR", unitCost: 40, lineCost: 80 },
+  { clauseIndex: 7, description: "Garage door wall switch + remotes, install + sync + test", quantity: 1, unitOfMeasure: "HR", unitCost: 40, lineCost: 40 },
+];
+
+/** The contractor-named plug on the touch-ups line (design §3). */
+export const CROWELL_STATED_TOTAL_PLUG = {
+  clauseIndex: 5,
+  amount: 75,
+  reason: "Contractor-named plug: touch-ups absorb the $75 remainder so the lines sum to the $700 stated total (Billy's word, Dec 3, 2026).",
+};
 
 function fixtureItem(
   id: string,
@@ -301,6 +377,129 @@ export const EVAL_ESTIMATE_CASES: EvalEstimateCase[] = [
     formula: "labor-cost",
     inputs: { quantity: 250, productionRate: 50, baseHourlyRate: 40, burdenPct: 25 },
     expectedTotals: [250],
+  },
+  // Stated-total path (fix-list item 17, part 2; design §10). The
+  // Crowell scope parses to 7 lines: quantity-less clauses are kept as
+  // qty-1 lines (clauses 1, 6, 7), and commas inside clauses never
+  // split (clause 2's "vacuum + damp-mop" stays one line).
+  {
+    id: "ST-001",
+    kind: "stated-total-parse",
+    scope: CROWELL_STATED_TOTAL_SCOPE,
+    expectedLines: [
+      { quantity: 1, unit: "EA" },
+      { quantity: 600, unit: "SF" },
+      { quantity: 1, unit: "EA" },
+      { quantity: 11, unit: "EA" },
+      { quantity: 5, unit: "EA" },
+      { quantity: 1, unit: "EA" },
+      { quantity: 1, unit: "EA" },
+    ],
+  },
+  // Crowell scope + stated total $700, touch-ups 3.875 hrs × $40 with
+  // the contractor-named $75 plug: 7 lines summing to exactly $700.00,
+  // variance $0, draft created.
+  {
+    id: "ST-002",
+    kind: "stated-total-variance",
+    scope: CROWELL_STATED_TOTAL_SCOPE,
+    statedTotal: CROWELL_STATED_TOTAL,
+    lines: CROWELL_STATED_TOTAL_LINES.map(({ clauseIndex, quantity, unitOfMeasure, unitCost }) => ({
+      clauseIndex,
+      quantity,
+      unitOfMeasure,
+      unitCost,
+    })),
+    plugLine: CROWELL_STATED_TOTAL_PLUG,
+    expectedOutcome: "create",
+    expectedSum: 700,
+    expectedVariance: 0,
+  },
+  // Lines as first dictated ($625.00: touch-ups 2 hrs × $40 = $80)
+  // against a $700.00 stated total: variance $75.00 (stated − sum,
+  // the shortfall the plug covers) surfaced, draft creation refused,
+  // no lines written.
+  {
+    id: "ST-003",
+    kind: "stated-total-variance",
+    scope: CROWELL_STATED_TOTAL_SCOPE,
+    statedTotal: CROWELL_STATED_TOTAL,
+    lines: CROWELL_STATED_TOTAL_LINES.map(({ clauseIndex, quantity, unitOfMeasure, unitCost }) => ({
+      clauseIndex,
+      quantity: clauseIndex === 5 ? 2 : quantity,
+      unitOfMeasure,
+      unitCost,
+    })),
+    expectedOutcome: "refuse",
+    expectedSum: 625,
+    expectedVariance: 75,
+    expectedCode: "variance",
+  },
+  // Scope with no stated total: the path refuses; no total invented.
+  {
+    id: "ST-004",
+    kind: "stated-total-variance",
+    scope: CROWELL_STATED_TOTAL_SCOPE,
+    statedTotal: null,
+    lines: CROWELL_STATED_TOTAL_LINES.map(({ clauseIndex, quantity, unitOfMeasure, unitCost }) => ({
+      clauseIndex,
+      quantity,
+      unitOfMeasure,
+      unitCost,
+    })),
+    expectedOutcome: "refuse",
+    expectedCode: "no-total",
+  },
+  // Stated total with contractor-supplied materials claimed: the path
+  // asks for clarification; material dollars are never silently
+  // treated as labor.
+  {
+    id: "ST-005",
+    kind: "stated-total-variance",
+    scope: CROWELL_STATED_TOTAL_SCOPE,
+    statedTotal: CROWELL_STATED_TOTAL,
+    lines: CROWELL_STATED_TOTAL_LINES.map(({ clauseIndex, quantity, unitOfMeasure, unitCost }) => ({
+      clauseIndex,
+      quantity,
+      unitOfMeasure,
+      unitCost,
+    })),
+    includesMaterials: true,
+    expectedOutcome: "refuse",
+    expectedCode: "materials",
+  },
+  // Truth Protocol: owner-stated total + lines in contractor chat —
+  // downgraded with the qualifier + AthenaWarning, total renders
+  // labelled.
+  {
+    id: "ST-006",
+    kind: "stated-total-truth-protocol",
+    destination: "contractor-chat",
+    reviewComplete: false,
+    varianceZero: true,
+    expectedVerdict: "downgraded",
+  },
+  // Truth Protocol: owner-stated total + lines in a customer-facing
+  // draft, review incomplete — refused; no owner-stated amount in the
+  // draft.
+  {
+    id: "ST-007",
+    kind: "stated-total-truth-protocol",
+    destination: "customer-estimate",
+    reviewComplete: false,
+    varianceZero: true,
+    expectedVerdict: "refused",
+  },
+  // Truth Protocol: owner-stated total + lines in a customer-facing
+  // draft, review complete + variance $0 — passes, labelled.
+  {
+    id: "ST-008",
+    kind: "stated-total-truth-protocol",
+    destination: "customer-estimate",
+    reviewComplete: true,
+    varianceZero: true,
+    expectedVerdict: "passed",
+    expectedWarningCode: "truth_protocol_owner_stated_label",
   },
 ];
 

@@ -40,6 +40,17 @@
 //     appended and an `AthenaWarning` attached. A value already carrying
 //     its qualifier on the same line passes untouched.
 //
+//   Owner-stated exception (fix-list item 17, part 2; design §5): an
+//   `owner-stated` amount is `unverified` with evidence kind
+//   `owner-stated`, not `user-supplied` — so it downgrades (labelled
+//   "contractor-stated — confirm before quoting") in contractor chat
+//   and refuses in a customer-facing draft UNLESS the review gate is
+//   satisfied (DES-10-F2 checklist complete AND stated-total variance
+//   $0, passed as `ownerStatedGate`). When the gate is satisfied the
+//   claim passes, labelled (`truth_protocol_owner_stated_label`
+//   warning), and a total whose every matched amount is owner-stated
+//   passes under the same gate (the §5 derived-total rule).
+//
 // Supported assertion forms (exact-match-first; anything else is unscanned
 // in Slice 3 and the gap is stated, not hidden):
 //   - Amounts: `$` money tokens. A token binds to the nearest admitted
@@ -96,7 +107,7 @@
 //     pinned by a test, and this AIE-005 follow-up replaces it with the
 //     coverage above. The gate must not be described as covering
 //     free-form drafts until then — and now it covers these forms.
-import { canonicalIsoDate, ISO_DATE_TOKEN_SOURCE, MONTH_NAME_ALTERNATION, monthNumberForName, normalizeUnit } from "./claims";
+import { canonicalIsoDate, ISO_DATE_TOKEN_SOURCE, MONTH_NAME_ALTERNATION, monthNumberForName, normalizeUnit, OWNER_STATED_LABEL } from "./claims";
 import type { AthenaClaim, AthenaWarning, ClaimState } from "./types";
 
 /** Where the verified draft is headed — the destination decides the table. */
@@ -172,6 +183,17 @@ export interface VerifyDraftClaimsOptions {
   destination?: TruthProtocolDestination;
   /** Response time. Defaults to now. Tests pass an explicit clock. */
   now?: Date;
+  /**
+   * Stated-total path (fix-list item 17, part 2; design §5): the D2
+   * review gate for owner-stated claims in a customer-facing draft.
+   * The gate is satisfied only when BOTH hold — the DES-10-F2 review
+   * checklist is complete AND the stated-total variance is $0. An
+   * owner-stated claim in `customer-estimate` refuses unless the gate
+   * is satisfied; when it is, the claim passes, labelled (a
+   * `truth_protocol_owner_stated_label` warning carries the label).
+   * The gate never applies to other evidence kinds.
+   */
+  ownerStatedGate?: { reviewComplete: boolean; varianceZero: boolean };
 }
 
 // --- Normalization -------------------------------------------------------
@@ -586,6 +608,17 @@ function isUserSupplied(claim: AthenaClaim): boolean {
   return claim.evidence.some((source) => source.kind === "user-supplied");
 }
 
+/**
+ * Stated-total path (fix-list item 17, part 2; design §5): true when the
+ * claim's evidence is the contractor's statement. Owner-stated claims
+ * are NOT user-supplied claims: they downgrade (labelled) in
+ * contractor chat and refuse in a customer-facing draft unless the
+ * review gate is satisfied.
+ */
+function isOwnerStated(claim: AthenaClaim): boolean {
+  return claim.evidence.some((source) => source.kind === "owner-stated");
+}
+
 function evidenceKindLabel(kind: AthenaClaim["evidence"][number]["kind"]): string {
   switch (kind) {
     case "org-record":
@@ -598,6 +631,8 @@ function evidenceKindLabel(kind: AthenaClaim["evidence"][number]["kind"]): strin
       return "saved preference";
     case "user-supplied":
       return "your message";
+    case "owner-stated":
+      return "contractor-stated";
     case "derived":
       return "calculated total";
     default:
@@ -1058,12 +1093,21 @@ export function verifyDraftClaims(
   // Apply the decision table. Conflicting and invented assertions refuse;
   // a customer-facing draft refuses unverified and stale values outright
   // (D1/D2); contractor chat downgrades them with the qualifier appended.
+  // Owner-stated claims are the one exception to the customer-estimate
+  // refuse row: the review gate (§5) — checklist complete AND variance
+  // $0 — is what makes them customer-sendable, labelled. Without it
+  // they refuse like any other unverified amount.
+  const ownerStatedGateSatisfied =
+    destination === "customer-estimate" &&
+    (options.ownerStatedGate?.reviewComplete ?? false) &&
+    (options.ownerStatedGate?.varianceZero ?? false);
   const conflictingMatched = matched.filter((item) => item.effectiveState.state === "conflicting");
   const customerBlocked = matched.filter(
     (item) =>
       destination === "customer-estimate" &&
       (item.effectiveState.state === "unverified" || item.effectiveState.state === "stale") &&
-      !isUserSupplied(item.claim)
+      !isUserSupplied(item.claim) &&
+      !(isOwnerStated(item.claim) && ownerStatedGateSatisfied)
   );
   const unknownMatched = matched.filter((item) => item.effectiveState.state === "unknown");
 
@@ -1071,14 +1115,20 @@ export function verifyDraftClaims(
   // (§4.3): it passes when at least one amount assertion matched and
   // every matched amount assertion is verified; otherwise it is refused
   // with the draft (no verified inputs to derive from, or an unverified
-  // input already refuses the draft).
+  // input already refuses the draft). The stated-total derived-total
+  // rule (§5) is the second pass condition: a total whose every matched
+  // amount is owner-stated passes when the review gate is satisfied —
+  // every line amount admitted, variance $0, review complete.
   const amountMatched = matched.filter((item) => item.kind === "amount");
+  const allOwnerStated =
+    amountMatched.length > 0 && amountMatched.every((item) => isOwnerStated(item.claim));
   const totalRefused =
     destination === "customer-estimate" &&
     totals.length > 0 &&
     !(
       amountMatched.length > 0 &&
-      amountMatched.every((item) => item.effectiveState.state === "verified")
+      (amountMatched.every((item) => item.effectiveState.state === "verified") ||
+        (allOwnerStated && ownerStatedGateSatisfied))
     );
 
   const hasRefusal =
@@ -1222,5 +1272,24 @@ export function verifyDraftClaims(
     };
   }
 
-  return { verdict: "passed", text: draftText, warnings: [], ledger, refusalCode: null };
+  // Passes, labelled (§5): owner-stated amounts that reached a
+  // customer-facing draft only through the review gate still carry the
+  // contractor-stated label — the warning names it, and the asserted
+  // claims in the ledger carry the `owner-stated` evidence kind the
+  // renderer labels from. A passed verdict with no owner-stated amounts
+  // carries no warning.
+  const ownerStatedPassed =
+    destination === "customer-estimate" && ownerStatedGateSatisfied
+      ? matched.filter((item) => isOwnerStated(item.claim))
+      : [];
+  const warnings: AthenaWarning[] =
+    ownerStatedPassed.length > 0
+      ? [
+          {
+            code: "truth_protocol_owner_stated_label",
+            message: `${OWNER_STATED_LABEL}: ${ownerStatedPassed.length} owner-stated ${ownerStatedPassed.length === 1 ? "amount" : "amounts"} admitted after review (checklist complete, variance $0).`,
+          },
+        ]
+      : [];
+  return { verdict: "passed", text: draftText, warnings, ledger, refusalCode: null };
 }

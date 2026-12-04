@@ -8,21 +8,32 @@ import { AssembliesDatabaseService } from "../assemblies-database/service";
 import { getDefaultAthenaEventService } from "../athena-events/service";
 import { applyOverhead, estimateTaxAmount, sellPrice, round2 } from "./formulas";
 import { attachLinePriceReadiness } from "./priceReadiness";
+import {
+  buildStatedTotal,
+  buildStatedTotalSourceKey,
+  computeStatedTotalVariance,
+  parseOwnerStatedClauseIndex,
+} from "./statedTotal";
+import { parseScopeItemsForStatedTotal } from "../ai-estimate-assist/scopeItems";
 import { canTransitionEstimateStatus, legacyEstimateStatusMap, normalizeEstimateStatus } from "../../domain";
 import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, buildUpdatedAtRange, QueuePage } from "../shared/pagination";
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
 import {
   AddLineItemInput,
   CreateEstimateInput,
+  CreateStatedTotalInput,
   EstimateComparisonDTO,
   EstimateDTO,
   EstimateLineItemDTO,
   EstimateQueueFilters,
   EstimateQueueItemDTO,
   EstimateCostType,
+  StatedTotalEstimateResult,
+  StatedTotalLineResult,
   UpdateEstimateInput,
   UpdateLineItemInput,
   SetPricingModeInput,
+  isEstimatePricingBasis,
 } from "./types";
 
 export interface EstimateEventRef {
@@ -60,6 +71,142 @@ export class EstimateEngineService {
     return { ...toEstimateDTO(row), athenaEvent };
   }
 
+  /**
+   * Stated-total estimate path (fix-list item 17, part 2; design §2–§4,
+   * §8). Creates a draft estimate whose lines are the contractor's own
+   * per-line hours/amounts, summed and verified against the contractor's
+   * stated total — no catalog pricing is consulted, no rate is invented.
+   *
+   * Ordering is the safety property: the pure variance build runs BEFORE
+   * any write, so a refused creation writes nothing (no empty draft, no
+   * partial lines). The remaining writes run in one transaction, reusing
+   * `addLineItemInTransaction` (custom lines: description +
+   * unitOfMeasure + unitCost, `sourceKey` idempotency via
+   * `@@unique([estimateId, sourceKey])`) and `recalculate`. No change to
+   * line pricing, `recalculate`, or `finalize` semantics — `finalize`
+   * gains only the §3 variance gate below. Draft only, like `create`.
+   */
+  async createStatedTotal(input: CreateStatedTotalInput): Promise<StatedTotalEstimateResult> {
+    const operation = () => this.createStatedTotalInTransaction(input);
+    if (typeof prisma.$transaction !== "function") return operation();
+    return runInDatabaseTransaction(prisma, operation);
+  }
+
+  private async createStatedTotalInTransaction(input: CreateStatedTotalInput): Promise<StatedTotalEstimateResult> {
+    if (!input.orgId) throw new ApiError(400, "Organization context is required for estimate mutations");
+    if (input.statedTotal.currency !== "USD") {
+      throw new ApiError(400, `Stated totals are USD only; received ${input.statedTotal.currency}`);
+    }
+    const project = await prisma.project.findFirst({ where: { id: input.projectId, orgId: input.orgId } });
+    if (!project) throw new ApiError(404, `Project ${input.projectId} not found`);
+    // Scope source precedence (§7): the stored Project.simpleScope first
+    // when the contractor invokes from the project, pasted scope text
+    // otherwise. Both feed the same parser; the scope text used is the
+    // provenance for the lines (recorded on the creation event below).
+    const scopeText = input.scopeText?.trim() || project.simpleScope?.trim() || null;
+    if (!scopeText) {
+      throw new ApiError(400, "No scope text was supplied or stored for this project, so the stated-total path cannot build lines. Add the scope to the project or paste it with the total.");
+    }
+    const clauses = parseScopeItemsForStatedTotal(scopeText);
+    if (clauses.length === 0) {
+      throw new ApiError(400, "The scope text parsed to no described items, so no stated-total lines can be built from it. Check the scope text and try again.");
+    }
+    // A supplied line must name a clause the parsed scope contains — a
+    // typo'd clause index is a refusal, not a silently dropped line.
+    // Clauses with no supplied line are left unpriced (the contractor's
+    // confirmed lines are the estimate); the variance check below is
+    // still the gate on the total. A line without its own description
+    // takes the parsed clause's text.
+    const resolvedLines = input.lines.map((line) => {
+      const clause = clauses.find((candidate) => candidate.index === line.clauseIndex);
+      if (!clause) {
+        throw new ApiError(400, `Line ${line.clauseIndex} names a scope clause the parsed scope does not contain (the scope parsed to ${clauses.length} ${clauses.length === 1 ? "clause" : "clauses"}). Check the clause numbers and try again.`);
+      }
+      return { ...line, description: line.description?.trim() || clause.text };
+    });
+    // Variance check BEFORE any write (§3, §9): a refused creation
+    // writes nothing — no empty draft, no partial lines.
+    const built = buildStatedTotal({
+      statedTotal: input.statedTotal.amount,
+      lines: resolvedLines,
+      plugLine: input.plugLine,
+      includesMaterials: input.includesMaterials,
+    });
+    if (!built.ok) throw new ApiError(400, built.message);
+
+    if (input.orgId && typeof prisma.$queryRaw === "function") {
+      await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        select id
+        from projects
+        where id = cast(${input.projectId} as uuid)
+          and org_id = cast(${input.orgId} as uuid)
+        for update
+      `);
+    }
+    const statedAt = input.statedAt ?? new Date().toISOString();
+    const priorVersions = await prisma.estimate.count({ where: { projectId: input.projectId } });
+    const row = await prisma.estimate.create({
+      data: {
+        orgId: input.orgId,
+        projectId: input.projectId,
+        version: priorVersions + 1,
+        overheadPct: 0,
+        pricingBasis: "stated-total",
+        statedTotal: input.statedTotal.amount,
+      },
+    });
+    for (const line of built.lines) {
+      await this.addLineItemInTransaction({
+        estimateId: row.id,
+        orgId: input.orgId,
+        description: line.description,
+        quantity: line.quantity,
+        unitOfMeasure: line.unitOfMeasure,
+        unitCost: line.unitCost,
+        costType: "labor",
+        sourceKey: buildStatedTotalSourceKey(row.id, line.clauseIndex),
+      });
+    }
+    const recalculated = await this.recalculate(row.id, input.orgId);
+    const athenaEvent = await this.publishEstimateEvent(input.orgId, "EstimateStarted", row.id, `estimate:${row.id}:started:v1`, {
+      projectId: row.projectId,
+      version: row.version,
+      pricingBasis: "stated-total",
+      statedTotal: input.statedTotal.amount,
+      statedBy: input.statedBy ?? null,
+      statedAt,
+      lineCount: built.lines.length,
+      scopeText,
+      plug: built.lines.filter((line) => line.plug !== undefined).map((line) => ({ clauseIndex: line.clauseIndex, ...line.plug })),
+    });
+    const detail = await this.getById(row.id, input.orgId);
+    // The created rows carry the stored fields (incl. priceReadiness);
+    // the built lines carry the clause index and the contractor-named
+    // plug, which has no line column. Merge on sourceKey so the result
+    // carries both.
+    const lines: StatedTotalLineResult[] = detail.lineItems.map((line) => {
+      const builtLine = built.lines.find((candidate) => buildStatedTotalSourceKey(row.id, candidate.clauseIndex) === line.sourceKey);
+      return {
+        clauseIndex: builtLine?.clauseIndex ?? parseOwnerStatedClauseIndex(line.sourceKey) ?? 0,
+        description: line.description,
+        quantity: line.quantity,
+        unitOfMeasure: line.unitOfMeasure,
+        unitCost: line.unitCost,
+        lineCost: line.lineCost,
+        costType: line.costType,
+        sourceKey: line.sourceKey ?? "",
+        ...(builtLine?.plug !== undefined ? { plug: builtLine.plug } : {}),
+      };
+    });
+    return {
+      estimate: recalculated,
+      lines,
+      statedTotal: { amount: input.statedTotal.amount, currency: "USD", statedBy: input.statedBy ?? null, statedAt },
+      variance: built.variance,
+      ...(athenaEvent ? { athenaEvent } : {}),
+    };
+  }
+
   private async publishEstimateEvent(orgId: string | undefined, type: string, estimateId: string, idempotencyKey: string, payload: unknown): Promise<EstimateEventRef | undefined> {
     if (!orgId) return undefined;
     try {
@@ -88,7 +235,7 @@ export class EstimateEngineService {
     // fails, the detail read still succeeds and the lines carry no signal
     // rather than taking the whole estimate down with them.
     try {
-      return { ...toEstimateDTO(row), lineItems: await attachLinePriceReadiness(lineItems, orgId) };
+      return { ...toEstimateDTO(row), lineItems: await attachLinePriceReadiness(lineItems, orgId, { pricingBasis: isEstimatePricingBasis(row.pricingBasis) ? row.pricingBasis : undefined }) };
     } catch (error) {
       console.error("[estimate-engine] price readiness lookup failed for estimate", id, error);
       return { ...toEstimateDTO(row), lineItems };
@@ -190,6 +337,15 @@ export class EstimateEngineService {
         totalPrice: source.totalPrice,
         taxPct: source.taxPct ?? 0,
         taxAmount: source.taxAmount ?? 0,
+        // A duplicated stated-total estimate keeps its basis and its
+        // stated-total anchor, so the finalize-time variance gate still
+        // applies to the copy. Its lines are copied without sourceKeys
+        // (as all duplicates are), so the copy's lines do not carry the
+        // owner-stated readiness signal — the basis + anchor are what
+        // the gates read, and the copy must complete the Review
+        // checklist again like any duplicate.
+        pricingBasis: isEstimatePricingBasis(source.pricingBasis) ? source.pricingBasis : "catalog",
+        statedTotal: source.statedTotal ?? null,
         // DES-10-F2: review attestations are deliberately NOT copied —
         // a duplicated draft must complete the Review checklist again
         // before it can finalize.
@@ -463,6 +619,21 @@ export class EstimateEngineService {
         `Estimate ${estimateId} cannot be finalized until ${unreviewed.join(" and ")} ${unreviewed.length > 1 ? "have" : "has"} been reviewed`
       );
     }
+    // Stated-total path (§3): the variance check is an additional
+    // pre-finalize gate. The creation-time check guarantees the lines
+    // summed to the stated total when the draft was created, but
+    // post-creation line edits can drift the sum — finalize catches
+    // that drift here, against the stored stated total, before the
+    // draft can become customer-sendable.
+    if (estimate.pricingBasis === "stated-total" && estimate.statedTotal != null) {
+      const variance = computeStatedTotalVariance(Number(estimate.statedTotal), Number(estimate.subtotalCost));
+      if (variance !== 0) {
+        throw new ApiError(
+          409,
+          `Estimate ${estimateId} is a contractor-stated-total estimate, but its lines sum to $${Number(estimate.subtotalCost).toFixed(2)} against a stated total of $${Number(estimate.statedTotal).toFixed(2)} (variance $${variance.toFixed(2)}). Adjust the lines or correct the stated total before finalizing.`
+        );
+      }
+    }
     const row = await prisma.estimate.update({ where: { id: estimateId }, data: { status: "ready" } });
     await prisma.proposal.updateMany({
       where: { estimateId: row.id, finalPrice: null, priceLow: null, priceHigh: null },
@@ -525,6 +696,8 @@ export function toEstimateDTO(row: {
   taxAmount?: unknown;
   exclusionsReviewedAt?: Date | string | null;
   priceSourcesReviewedAt?: Date | string | null;
+  pricingBasis?: unknown;
+  statedTotal?: unknown;
 }): EstimateDTO {
   const subtotalCost = Number(row.subtotalCost);
   const costAfterOverhead = applyOverhead(subtotalCost, 0, Number(row.overheadPct ?? 0));
@@ -547,6 +720,10 @@ export function toEstimateDTO(row: {
     preTaxTotalPrice: round2(totalPrice - taxAmount),
     exclusionsReviewedAt: row.exclusionsReviewedAt ? new Date(row.exclusionsReviewedAt).toISOString() : null,
     priceSourcesReviewedAt: row.priceSourcesReviewedAt ? new Date(row.priceSourcesReviewedAt).toISOString() : null,
+    // Rows predating the pricing-basis migration carry no value; the
+    // default is `catalog`, the same default the column carries.
+    pricingBasis: isEstimatePricingBasis(row.pricingBasis) ? row.pricingBasis : "catalog",
+    statedTotal: row.statedTotal != null ? Number(row.statedTotal) : null,
   };
 }
 
