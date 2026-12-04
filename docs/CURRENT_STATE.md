@@ -38,6 +38,13 @@ related_code:
   - app/modules/athena-observability
   - app/modules/athena-action-engine
   - app/modules/athena-mobile
+  - app/modules/knowledge-runtime
+  - app/modules/knowledge-runtime/documentSearch.ts
+  - app/modules/knowledge-runtime/documentImporter.ts
+  - app/modules/knowledge-runtime/documentFixtures.ts
+  - app/prisma/migrations/20261204120000_add_knowledge_document_passage
+  - web/src/app/(app)/costbook/references
+  - web/src/lib/costbook-documents.ts
   - web/src/app
   - web/src/app/(app)/dashboard
   - web/src/app/(app)/settings/billing
@@ -2832,6 +2839,14 @@ Founder decision Dec 4, 2026 (Billy: "use your recommendation for most" — Forg
 ## Athena dictation and jobsite photo review
 
 Today, the job workspace, and the Athena page share the same composer. The dictation control inserts browser-recognized speech into editable text and falls back to keyboard typing or system dictation. A single jobsite photo is resized and re-encoded to JPEG on-device. The composer shows a removable thumbnail before Send, and the authenticated Athena chat sends the image to Gemini for a draft response. No new storage, action authority, or credentials are needed. Live device and staging acceptance are pending.
+
+## AIE-011 document intelligence implemented — 2026-12-04 (branch `feat/aie-011-document-intelligence`, draft PR pending)
+
+The AIE-011 design (merged as PR #1269, squash `0f19564b`) is implemented. Approved reference files flow through a reviewer-approved manifest into a shared document index (`knowledge_document_passage`, migration `20261204120000_add_knowledge_document_passage`: passage/document/revision identity, collection/publisher/jurisdiction/applicability facets, edition and effective interval, 64-hex document + passage hashes, source locator, body text, generated `search_vector` tsvector, manifest/batch/review/publication state; GIN index on the search vector; ENABLE + FORCE RLS). Runtime reads admit approved current/superseded rows for any authenticated org session; ingestion writes only under the transaction-local `app.knowledge_document_ingestion` flag; no DELETE policy (withdraw, never hard-delete).
+
+One read-only search service (`app/modules/knowledge-runtime/documentSearch.ts`) serves both entry points: `GET /api/v1/knowledge/documents/search` and `GET /api/v1/knowledge/documents/:passageId` (both explicitly guarded by `costbook.read`, independent of the legacy search which has no permission check), and the Athena provider (`knowledgeEngineProvider.ts`, in-process, never HTTP loopback). Admission: approved only, withdrawn never, superseded only on explicit `includeHistorical`, effective interval must cover the as-of date. Freshness clocks: 30-day recheck for codes/ordinances/regulations/amendments, 180-day for guides; stale and unverified labels are computed from the passage's own check date. The claim builder admits a `"document"` evidence kind (sourceId = passage_id, sourceVersion = revision_id, sourceHash = passage_sha256, orgId null, expiry from the passage's own recheck clock); the Truth Protocol gains a signal-based document-assertion scan that withholds unsupported cited sentences (listed as unverified with a labeled reference pointer, recorded in the ledger's `withheldDocuments`, never in `invented`). The eval gains a documents section (11 cases DOC-001–DOC-011, micro-F1 1.0 with its own floor, reported separately and never in the aggregate) plus the §5 worked case as DOC-TP-001. The importer (`documentImporter.ts` + `npm run knowledge:import-documents`) takes a reviewer-approved manifest only: offline dry-run validation (schema, hashes, uniqueness, authority/jurisdiction, dates, locators, size limits) with bounded quarantine reasons and zero rows on failure; transactional publish under the ingestion flag with per-document advisory locks, duplicate no-op, revision-conflict and revision-order failures, supersession of the previous current revision; withdrawal support. A read-only References view (`/costbook/references`) shows source/edition/freshness per passage. Two-tenant RLS integration coverage is in `app/tests/rls.integration.ts` (CI-only; `test:integration` needs Docker Postgres, not installed in this VM).
+
+No real archive is imported by this lane (DOE 317 guides, Indiana/OSHA 964 records stay staged reference only): archive-format adapters and a reviewer-approved manifest are follow-ups, as are the withdrawal re-check at render time and the customer-estimate surface (document evidence stays OFF the customer-estimate surface until the send-path check proves the destination gate). Known gap, measured not hidden: paraphrases with no verbatim term fail under AND term matching — the AIE-010 synonym/alias decision, not a case the eval pretends to cover. Staging acceptance (small approved batch; catalog + Athena cite the same passage/revision; duplicate import; failed refresh; supersession; withdrawal; two-tenant live RLS run) is owed after merge and promotion.
 
 ## ABC catalog import capacity guard
 
