@@ -17,13 +17,18 @@
  * retrieval micro-F1 1.0, estimate accuracy 0.875 (7/8 — AM-003, the
  * mixed window + roof-flashing scope, was the known gap). Measured
  * Dec 2, 2026 after the AM-003 fix: retrieval micro-F1 1.0, estimate
- * accuracy 1.0 (8/8), aggregate 1.0 — above the floors, which are
- * unchanged; raising a floor is a separate decision, recorded in
- * docs/athena/README.md ("Evaluation baseline") with the reason.
- * The floors are duplicated in app/tests/athena-eval.test.ts;
- * if they ever drift apart, the test's independent assertions fail
- * loudly. Raising or lowering a floor requires recording the new numbers
- * in docs/athena/README.md ("Evaluation baseline") with the reason.
+ * accuracy 1.0 (8/8), aggregate 1.0 — above the floors, which were
+ * unchanged at the time; raising a floor is a separate decision,
+ * recorded in docs/athena/README.md ("Evaluation baseline") with the
+ * reason. Raised Dec 4, 2026 to F1 1.0 / accuracy 1.0 / aggregate 1.0
+ * (founder decision: Billy, "use your recommendation for most" —
+ * Forge's recommendation was to raise, since the evals measured 1.0
+ * across the board: retrieval 1.0, estimate accuracy 1.0, aggregate
+ * 1.0, routing 40/40). The floors are duplicated in
+ * app/tests/athena-eval.test.ts; if they ever drift apart, the test's
+ * independent assertions fail loudly. Raising or lowering a floor
+ * requires recording the new numbers in docs/athena/README.md
+ * ("Evaluation baseline") with the reason.
  *
  * AIE-032 uncertainty reporting: every aggregate rate in the report
  * carries its sample size and a 95% Wilson score interval (see scorer).
@@ -78,8 +83,8 @@ import {
 } from "./scorer";
 
 export const EVAL_RETRIEVAL_F1_FLOOR = 1;
-export const EVAL_ESTIMATE_ACCURACY_FLOOR = 0.875;
-export const EVAL_AGGREGATE_FLOOR = 0.9375;
+export const EVAL_ESTIMATE_ACCURACY_FLOOR = 1;
+export const EVAL_AGGREGATE_FLOOR = 1;
 /** AIE-019: incumbent keyword-router intent accuracy on EVAL_ROUTING_CASES. */
 export const EVAL_ROUTING_ACCURACY_FLOOR = 1;
 
