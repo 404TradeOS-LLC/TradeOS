@@ -116,6 +116,28 @@
 //     together with its subject's rendered name (§5.2): a phrase with no
 //     subject, or with a different admitted subject, is invented.
 //     Phrases match longest first with consumed spans.
+//   - Document assertions (AIE-011 §5): a signal-based scan, separate
+//     from the named-fact scan above. It fires on a sentence that cites
+//     a code section (e.g. `210.52`, `1926.451(g)(1)`) or that pairs
+//     rule language (requires/must/shall/prohibited/minimum/maximum)
+//     with a document-source mention (code/standard/permit/guide/
+//     ordinance/citation/regulation/NEC/OSHA) — even when zero fact
+//     claims are admitted. A triggered sentence must bind to an
+//     admitted document `fact` claim with the same source subject +
+//     same phrase (exact-match-first); otherwise it is an invented
+//     document assertion. Its outcome differs from invented amounts:
+//     the sentence is WITHHELD from the rendered text (never added to
+//     the `invented` array that forces whole-draft refusal), listed as
+//     unverified in the refusal text with a labeled reference pointer
+//     ("see References" — the pure verifier has no canonical URL for
+//     an assertion with no admitted source, so it never invents one),
+//     verdict "downgraded" in contractor-chat; in customer-estimate
+//     the assertion never appears without review (the draft refuses).
+//     A sentence already grounded by any admitted fact claim — the
+//     named-fact scan matched its subject + phrase, or it names the
+//     subject / repeats the phrase of a line-bound fact claim — is
+//     never withheld, and a line the named-fact scan already marked
+//     invented is left to that refusal.
 //   - Dates and named facts were NOT scanned in Slice 3 — that gap was
 //     pinned by a test, and this AIE-005 follow-up replaces it with the
 //     coverage above. The gate must not be described as covering
@@ -177,6 +199,12 @@ export interface TruthProtocolLedgerEntry {
   }>;
   /** Parsed tokens only — never a draft sentence. */
   refused: Array<{ subject?: string; value: string; reason: string }>;
+  /**
+   * AIE-011: document assertions withheld from the rendered text.
+   * Parsed labels only (a citation, or "<source> <rule word>") —
+   * never a draft sentence. Present only when non-empty.
+   */
+  withheldDocuments?: Array<{ subject?: string; value: string }>;
   downgraded: Array<{ claimId: string; qualifier: string }>;
   refusalCode: TruthProtocolRefusalCode | null;
   checkedAt: string;
@@ -678,6 +706,8 @@ function evidenceKindLabel(kind: AthenaClaim["evidence"][number]["kind"]): strin
       return "reference data";
     case "reviewed-registry":
       return "reviewed reference";
+    case "document":
+      return "document passage";
     case "org-memory":
       return "saved preference";
     case "user-supplied":
@@ -713,13 +743,160 @@ function lineHasQualifier(
   return false;
 }
 
+// --- Document-assertion scan (AIE-011 §5) --------------------------------
+
+/**
+ * A withheld document assertion, recorded as parsed tokens only —
+ * never a draft sentence. `value` is the label the refusal text
+ * lists: a citation ("210.52", "NEC 210.52") or a "<source> <rule
+ * word>" pair ("permit required").
+ */
+interface WithheldDocumentAssertion {
+  subject?: string;
+  value: string;
+  lineIndex: number;
+  sentenceIndex: number;
+}
+
+/**
+ * Code-section citation: a letter-prefixed section (R311.7) or two
+ * or more digits on both sides of the dot (210.52, 1926.451), with
+ * optional sub-paragraphs ((g)(1)). A bare decimal needs two digits
+ * after the dot, so "10.5 feet" never matches; "$10.50" is excluded
+ * by the money guard in `findDocumentCitation`, and a dotted date
+ * ("12.15.2026") by the year-component guard there.
+ */
+const DOCUMENT_CITATION_PATTERN =
+  /\b(?:[A-Za-z]\d{1,4}\.\d{1,4}|\d{2,4}\.\d{2,4})(?:\([a-z0-9]+\))*/gi;
+
+const DOCUMENT_RULE_WORD_PATTERN =
+  /\b(requires?|required|must|shall|prohibited|prohibits?|minimum|maximum)\b/i;
+
+const DOCUMENT_SOURCE_PATTERN =
+  /\b(code|standard|permit|guide|ordinance|citation|regulation|nec|osha)\b/i;
+
+/** Source words that may name a citation ("NEC 210.52"). */
+const DOCUMENT_CITATION_SOURCE_WORDS = new Set([
+  "nec",
+  "osha",
+  "code",
+  "section",
+  "standard",
+  "ordinance",
+  "regulation",
+  "guide",
+  "permit",
+]);
+
+const DOCUMENT_UNIT_AFTER_PATTERN =
+  /^\s*(feet|foot|inches|inch|yards|yard|meters|meter|metres|metre|centimeters|centimetres|centimeter|centimetre|millimeters|millimetres|millimeter|millimetre|sq\s*ft|sqft|sf|lb|lbs|gal|hr|day|days|ft|in|yd|cm|mm|lf|m)\b/i;
+
+/**
+ * The citation in a sentence, if any — with the source word naming
+ * it when one immediately precedes it ("NEC 210.52"). Guards: a
+ * match that is part of a money token ($10.50), part of a larger
+ * number (1,210.52), followed by a measurement unit (10.50 feet),
+ * or part of a dotted date (12.15.2026) is not a citation.
+ */
+function findDocumentCitation(sentence: string): { citation: string; subject?: string } | null {
+  DOCUMENT_CITATION_PATTERN.lastIndex = 0;
+  for (const match of sentence.matchAll(DOCUMENT_CITATION_PATTERN)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    const before = sentence[start - 1];
+    // Money ($10.50), a larger number (1,210.52), and a time
+    // (09:00:00.000Z — the ".000" milliseconds are not a section).
+    if (before === "$" || before === "," || before === ":" || (before !== undefined && /\d/.test(before))) continue;
+    if (DOCUMENT_UNIT_AFTER_PATTERN.test(sentence.slice(end))) continue;
+    // A dotted run whose later component is a year is a date, not a
+    // section ("12.15.2026"): the year must not be the FIRST
+    // component — "1926.451" starts with 1926, and that is the OSHA
+    // part number, not a year.
+    let runStart = start;
+    while (runStart > 0 && /[\d.]/.test(sentence[runStart - 1] ?? "")) runStart -= 1;
+    let runEnd = end;
+    while (runEnd < sentence.length && /[\d.]/.test(sentence[runEnd] ?? "")) runEnd += 1;
+    const runComponents = sentence.slice(runStart, runEnd).split(".");
+    if (runComponents.slice(1).some((component) => /^(?:19|20)\d\d$/.test(component))) continue;
+    const precedingWord = sentence
+      .slice(0, start)
+      .match(/([A-Za-z]+)\s*$/);
+    const sourceWord = precedingWord?.[1]?.toLowerCase();
+    return {
+      citation: match[0],
+      ...(sourceWord !== undefined && DOCUMENT_CITATION_SOURCE_WORDS.has(sourceWord)
+        ? { subject: sourceWord }
+        : {}),
+    };
+  }
+  return null;
+}
+
+/** Rule language + document-source mention in one sentence, if any. */
+function findDocumentRuleAssertion(sentence: string): { sourceMention: string; ruleWord: string } | null {
+  const rule = sentence.match(DOCUMENT_RULE_WORD_PATTERN);
+  const source = sentence.match(DOCUMENT_SOURCE_PATTERN);
+  if (!rule || !source) return null;
+  return { sourceMention: source[0].toLowerCase(), ruleWord: rule[0].toLowerCase() };
+}
+
+/**
+ * Whether a sentence is already grounded by an admitted fact claim
+ * (any evidence kind — the named-fact scan owns grounded facts, the
+ * document scan only fires on ungrounded ones). Grounded means the
+ * line binds to a claim (subject + phrase both on the line) and the
+ * sentence names the subject or repeats the phrase: that covers a
+ * same-sentence assertion, a citation-pointer sentence naming the
+ * subject, and a restatement sentence repeating the phrase. A
+ * sentence asserting something else on the same line is not
+ * grounded by it.
+ */
+function sentenceGroundedByFactClaim(
+  sentence: string,
+  line: string,
+  factPhrases: Array<{ phrase: string; subjectKey: string; claim: AthenaClaim }>,
+  factSubjects: Map<string, string>
+): boolean {
+  for (const entry of factPhrases) {
+    const subjectName = factSubjects.get(entry.subjectKey);
+    if (!subjectName) continue;
+    const subjectKey = normalizeText(subjectName);
+    if (!line.includes(subjectKey) || !line.includes(entry.phrase)) continue;
+    if (sentence.includes(subjectKey) || sentence.includes(entry.phrase)) return true;
+  }
+  return false;
+}
+
+/** Rebuilds the draft with withheld sentences removed. */
+function pruneWithheldSentences(
+  draftLines: string[],
+  withheld: WithheldDocumentAssertion[]
+): string {
+  const byLine = new Map<number, Set<number>>();
+  for (const item of withheld) {
+    const set = byLine.get(item.lineIndex) ?? new Set<number>();
+    set.add(item.sentenceIndex);
+    byLine.set(item.lineIndex, set);
+  }
+  return draftLines
+    .map((line, lineIndex) => {
+      const remove = byLine.get(lineIndex);
+      if (!remove || remove.size === 0) return line;
+      return splitSentences(line)
+        .filter((_, sentenceIndex) => !remove.has(sentenceIndex))
+        .join(" ");
+    })
+    .join("\n");
+}
+
 // --- Refusal text ("say what is missing", §5.2 step 3) --------------------
 
 function buildRefusalText(
   invented: InventedAssertion[],
   conflictingGroups: Array<{ subjectName: string; claims: AthenaClaim[] }>,
   customerBlocked: MatchedAssertion[],
-  destination: TruthProtocolDestination
+  destination: TruthProtocolDestination,
+  withheldDocuments: WithheldDocumentAssertion[] = []
 ): string {
   const lines: string[] = [
     "I couldn't verify that draft against your Costbook or reference data, so I'm leaving the unsupported values out.",
@@ -757,6 +934,17 @@ function buildRefusalText(
   }
   if (invented.length > 0) {
     lines.push("", "If you can confirm the price, share it and I'll use it.");
+  }
+  // AIE-011: withheld document assertions are listed as unverified
+  // with a labeled reference pointer — never a URL (the pure verifier
+  // has no canonical URL for an assertion with no admitted source).
+  // The renderer may deep-link "References" to the References view.
+  if (withheldDocuments.length > 0) {
+    lines.push("", "What I couldn't verify as a document rule (withheld as unverified):");
+    for (const item of withheldDocuments) {
+      const subject = item.subject ? `${item.subject} — ` : "";
+      lines.push(`- ${subject}${item.value} (unverified — no admitted document source; see References)`);
+    }
   }
   return lines.join("\n");
 }
@@ -845,9 +1033,14 @@ export function verifyDraftClaims(
   const invented: InventedAssertion[] = [];
   const totals: TotalAssertion[] = [];
   const downgraded: Array<{ claimId: string; qualifier: string }> = [];
+  // AIE-011: document assertions withheld from the rendered text.
+  // Kept separate from `invented` on purpose: they downgrade the
+  // draft in contractor-chat instead of refusing it outright.
+  const withheldDocuments: WithheldDocumentAssertion[] = [];
 
   const draftLines = draftText.split("\n");
-  for (const rawLine of draftLines) {
+  for (let lineIndex = 0; lineIndex < draftLines.length; lineIndex++) {
+    const rawLine = draftLines[lineIndex];
     const line = normalizeText(rawLine);
 
     // Amounts: scanned per sentence, not per line — a price binds only
@@ -1139,6 +1332,48 @@ export function verifyDraftClaims(
         }
       }
     }
+
+    // Document assertions (AIE-011 §5): signal-based, and the only
+    // scan that fires with zero admitted fact claims. A triggered
+    // sentence must bind to an admitted document fact claim — same
+    // source subject + same phrase, exact-match-first — or it is
+    // withheld, never invented: it never enters the `invented` array
+    // that forces whole-draft refusal. A sentence already grounded by
+    // any admitted fact claim, or on a line the named-fact scan just
+    // marked invented, is left alone.
+    {
+      // The named-fact scan above already ran for this line: a fact
+      // invention on this line means the draft refuses anyway, so the
+      // document scan leaves the line to that refusal.
+      const factInventedOnLine = invented.some(
+        (item) => item.kind === "fact" && line.includes(normalizeText(item.value))
+      );
+      if (!factInventedOnLine) {
+        const sentences = splitSentences(rawLine);
+        sentences.forEach((rawSentence, sentenceIndex) => {
+          const sentence = normalizeText(rawSentence);
+          if (!sentence) return;
+          if (sentenceGroundedByFactClaim(sentence, line, factPhrases, factSubjects)) return;
+          const citation = findDocumentCitation(sentence);
+          const rule = citation ? null : findDocumentRuleAssertion(sentence);
+          if (!citation && !rule) return;
+          if (citation) {
+            withheldDocuments.push({
+              ...(citation.subject !== undefined ? { subject: citation.subject } : {}),
+              value: citation.citation,
+              lineIndex,
+              sentenceIndex,
+            });
+          } else if (rule) {
+            withheldDocuments.push({
+              value: `${rule.sourceMention} ${rule.ruleWord}`,
+              lineIndex,
+              sentenceIndex,
+            });
+          }
+        });
+      }
+    }
   }
 
   // Apply the decision table. Conflicting and invented assertions refuse;
@@ -1194,7 +1429,12 @@ export function verifyDraftClaims(
     conflictingMatched.length > 0 ||
     unknownMatched.length > 0 ||
     customerBlocked.length > 0 ||
-    totalRefused;
+    totalRefused ||
+    // AIE-011: in customer-estimate a withheld document assertion
+    // refuses the draft — the assertion never appears without review.
+    // In contractor-chat it downgrades instead (handled below), so
+    // it never enters `hasRefusal` there.
+    (destination === "customer-estimate" && withheldDocuments.length > 0);
   const refusalCode: TruthProtocolRefusalCode | null = hasRefusal
     ? conflictingMatched.length > 0
       ? "truth_protocol_conflict_refusal"
@@ -1243,6 +1483,14 @@ export function verifyDraftClaims(
       })),
     ],
     downgraded: [],
+    ...(withheldDocuments.length > 0
+      ? {
+          withheldDocuments: withheldDocuments.map((item) => ({
+            ...(item.subject !== undefined ? { subject: item.subject } : {}),
+            value: item.value,
+          })),
+        }
+      : {}),
     refusalCode,
     checkedAt: now.toISOString(),
   };
@@ -1276,7 +1524,7 @@ export function verifyDraftClaims(
     }
     return {
       verdict: "refused",
-      text: buildRefusalText(invented, conflictingGroups, customerBlocked, destination),
+      text: buildRefusalText(invented, conflictingGroups, customerBlocked, destination, withheldDocuments),
       warnings: [
         {
           code: refusalCode as string,
@@ -1310,20 +1558,39 @@ export function verifyDraftClaims(
     downgradeNotes.push(`Note: ${qualifier}.`);
   }
 
-  if (downgraded.length > 0) {
+  if (downgraded.length > 0 || withheldDocuments.length > 0) {
     ledger.verdict = "downgraded";
     ledger.downgraded = downgraded;
-    const warnings: AthenaWarning[] = downgraded.map((entry) => {
-      const item = matched.find((candidate) => candidate.claim.id === entry.claimId);
-      const state = item?.effectiveState.state ?? "unverified";
-      return {
-        code: state === "stale" ? "truth_protocol_stale_claim" : "truth_protocol_unverified_claim",
-        message: entry.qualifier,
-      };
-    });
+    // AIE-011: withheld document assertions are listed as unverified
+    // with the labeled reference pointer, and their sentences are
+    // removed from the rendered text. The pointer names the
+    // References view — no URL is invented for an assertion with no
+    // admitted source.
+    const documentLabel = (item: WithheldDocumentAssertion): string =>
+      `${item.subject ? `${item.subject} — ` : ""}${item.value}`;
+    const documentNotes = withheldDocuments.map(
+      (item) => `Note: withheld as unverified — ${documentLabel(item)} (no admitted document source; see References).`
+    );
+    const warnings: AthenaWarning[] = [
+      ...downgraded.map((entry) => {
+        const item = matched.find((candidate) => candidate.claim.id === entry.claimId);
+        const state = item?.effectiveState.state ?? "unverified";
+        return {
+          code: state === "stale" ? "truth_protocol_stale_claim" : "truth_protocol_unverified_claim",
+          message: entry.qualifier,
+        };
+      }),
+      ...withheldDocuments.map((item) => ({
+        code: "truth_protocol_document_withheld",
+        message: `Withheld as unverified — ${documentLabel(item)} (no admitted document source; see References).`,
+      })),
+    ];
+    const text =
+      withheldDocuments.length > 0 ? pruneWithheldSentences(draftLines, withheldDocuments) : draftText;
+    const notes = [...downgradeNotes, ...documentNotes];
     return {
       verdict: "downgraded",
-      text: `${draftText}\n\n${downgradeNotes.join("\n")}`,
+      text: notes.length > 0 ? `${text}\n\n${notes.join("\n")}` : text,
       warnings,
       ledger,
       refusalCode: null,
