@@ -38,7 +38,11 @@ export function useTeamTimeWorkspace() {
   // Switching companies resets the payroll selection; same-org reloads
   // (for example after approving a shift) preserve it.
   const setOrgIdAndResetPayroll = useCallback((next: string) => {
-    setPayPeriod((current) => resolvePayPeriodOnOrgChange(orgIdRef.current, next, current, Intl.DateTimeFormat().resolvedOptions().timeZone));
+    // Capture the previous org before scheduling the updater: React may
+    // run the updater after orgIdRef has already advanced to `next`,
+    // which would make the helper see equal ids and keep the old period.
+    const previousOrgId = orgIdRef.current;
+    setPayPeriod((current) => resolvePayPeriodOnOrgChange(previousOrgId, next, current, Intl.DateTimeFormat().resolvedOptions().timeZone));
     orgIdRef.current = next;
     setOrgId(next);
   }, []);
