@@ -25,8 +25,12 @@
  * Forge's recommendation was to raise, since the evals measured 1.0
  * across the board: retrieval 1.0, estimate accuracy 1.0, aggregate
  * 1.0, routing 40/40). The floors are duplicated in
- * app/tests/athena-eval.test.ts; if they ever drift apart, the test's
- * independent assertions fail loudly. Raising or lowering a floor
+ * app/tests/athena-eval.test.ts as BASELINE_* constants, and the test
+ * asserts they equal these exported constants — a drift in either
+ * direction fails that assertion. (The at-floor fixture alone would
+ * not catch every drift: it catches a runner floor raised above the
+ * test floor, but a lowered runner floor passes unless a report or
+ * fixture value falls in the gap.) Raising or lowering a floor
  * requires recording the new numbers in docs/athena/README.md
  * ("Evaluation baseline") with the reason.
  *

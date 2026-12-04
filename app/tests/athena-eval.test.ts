@@ -11,7 +11,15 @@ import {
   scoreRetrieval,
   wilsonInterval,
 } from "../modules/athena-eval/scorer";
-import { evalReportPasses, formatEvalReport, runAthenaEval } from "../modules/athena-eval/runner";
+import {
+  EVAL_AGGREGATE_FLOOR,
+  EVAL_ESTIMATE_ACCURACY_FLOOR,
+  EVAL_RETRIEVAL_F1_FLOOR,
+  EVAL_ROUTING_ACCURACY_FLOOR,
+  evalReportPasses,
+  formatEvalReport,
+  runAthenaEval,
+} from "../modules/athena-eval/runner";
 
 /**
  * AIE-031 evaluation baseline — deterministic, no live model calls.
@@ -225,6 +233,18 @@ const BASELINE_AGGREGATE_FLOOR = 1;
 const BASELINE_ROUTING_ACCURACY_FLOOR = 1;
 
 describe("AIE-031 eval baseline (full run, deterministic)", () => {
+  test("test floor constants match the runner's exported floor constants", () => {
+    // Regression test for the CodeRabbit finding on PR #1290: the
+    // at-floor fixture alone catches a runner floor raised above the
+    // test floor, but a lowered runner floor passes unless a report or
+    // fixture value falls in the gap. Pinning the two sets equal here
+    // catches drift in either direction.
+    expect(BASELINE_RETRIEVAL_F1_FLOOR).toBe(EVAL_RETRIEVAL_F1_FLOOR);
+    expect(BASELINE_ESTIMATE_ACCURACY_FLOOR).toBe(EVAL_ESTIMATE_ACCURACY_FLOOR);
+    expect(BASELINE_AGGREGATE_FLOOR).toBe(EVAL_AGGREGATE_FLOOR);
+    expect(BASELINE_ROUTING_ACCURACY_FLOOR).toBe(EVAL_ROUTING_ACCURACY_FLOOR);
+  });
+
   test("athena:eval baseline meets its regression floors", () => {
     const report = runAthenaEval();
     // The report is the deliverable: print it so `npm run athena:eval`
