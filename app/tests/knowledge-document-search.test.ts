@@ -4,11 +4,13 @@
  * integration tests (CI-only); ranking parity on close calls is a
  * known, measured-later gap (AIE-010).
  */
+import { prisma } from "../db/client";
 import {
   DOCUMENT_FACT_MAX_BODY_LENGTH,
   freshnessForPassage,
   scoreDocumentPassageWithQuery,
   searchDocumentPassages,
+  searchDocuments,
   snippetForPassage,
 } from "../modules/knowledge-runtime/documentSearch";
 import {
@@ -42,6 +44,14 @@ describe("AIE-011 document search (pure)", () => {
   it("finds the scaffold rule by plain language", () => {
     const page = searchDocumentPassages(DOCUMENT_FIXTURE_CORPUS, { query: "scaffold fall protection" }, NOW);
     expect(ids(page)).toContain(OSHA_SCAFFOLD_PASSAGE_ID);
+  });
+
+  it("finds the NEC rule for the plural query, as full-text stemming does", () => {
+    // Postgres `english` stemming matches "receptacles" to the
+    // document word "receptacle"; the pure scorer must not reject
+    // that admission with a literal substring test.
+    const page = searchDocumentPassages(DOCUMENT_FIXTURE_CORPUS, { query: "receptacles outlets 210.52" }, NOW);
+    expect(ids(page)).toContain("10000000-0000-4000-8000-000000000002");
   });
 
   it("finds a passage by product key and by trade term, not only by body text", () => {
@@ -204,5 +214,109 @@ describe("AIE-011 document search (pure)", () => {
 
   it("the worked-case passage body is quotable within the fact-claim bound", () => {
     expect(OSHA_SCAFFOLD_PASSAGE.bodyText.length).toBeLessThanOrEqual(DOCUMENT_FACT_MAX_BODY_LENGTH);
+  });
+});
+
+/**
+ * Live-path candidate selection, against a recording fake client
+ * (no database): the SQL must match product keys and trade tags
+ * like the pure scorer does, and admission filters must run before
+ * LIMIT, or excluded rows crowd out eligible matches. The pure path
+ * re-checks every filter in-process; these tests pin the SQL the
+ * live path sends.
+ */
+describe("AIE-011 document search (live candidate SQL)", () => {
+  function fakePrisma(rows: Record<string, unknown>[] = []) {
+    const queries: string[] = [];
+    const client = {
+      async $queryRaw(query: { sql: string }): Promise<unknown> {
+        queries.push(query.sql);
+        return rows;
+      },
+    };
+    return { client: client as unknown as typeof prisma, queries };
+  }
+
+  /** The OSHA fixture row in database shape (snake_case columns). */
+  const oshaDbRow: Record<string, unknown> = {
+    passage_id: OSHA_SCAFFOLD_PASSAGE_ID,
+    document_id: OSHA_SCAFFOLD_PASSAGE.documentId,
+    revision_id: OSHA_SCAFFOLD_PASSAGE.revisionId,
+    passage_ordinal: 0,
+    collection_key: "fixture",
+    publisher_source_key: "fixture",
+    publisher: "Occupational Safety and Health Administration",
+    canonical_url: "https://www.osha.gov/laws-regs/regulations/standardnumber/1926/1926.451",
+    title: "OSHA 1926.451(g)(1) — Fall protection for scaffolds",
+    authority_kind: "regulation",
+    language: "en",
+    trade_tags: ["scaffolding", "fall-protection"],
+    product_keys: [],
+    jurisdiction_key: "US",
+    applicability_tags: [],
+    edition: null,
+    published_on: new Date("2026-01-01"),
+    effective_from: new Date("2026-01-01"),
+    effective_to: null,
+    superseded_by_revision_id: null,
+    document_sha256: "a".repeat(64),
+    passage_sha256: "b".repeat(64),
+    source_locator: "1926.451(g)(1)",
+    body_text: OSHA_SCAFFOLD_PASSAGE.bodyText,
+    manifest_sha256: "c".repeat(64),
+    import_batch_id: "fixture-batch-1",
+    review_state: "approved",
+    publication_state: "current",
+    source_checked_at: new Date("2026-12-01"),
+    approved_at: new Date("2026-12-01"),
+    approval_ref: "fixture-approval",
+    ingested_at: new Date("2026-12-01"),
+  };
+
+  it("matches product keys and trade tags in candidate selection, not only the title/body vector", async () => {
+    const fake = fakePrisma();
+    await searchDocuments({ query: "scaffolding" }, NOW, fake.client);
+    expect(fake.queries).toHaveLength(1);
+    expect(fake.queries[0]).toContain("array_to_string(product_keys");
+    expect(fake.queries[0]).toContain("array_to_string(trade_tags");
+  });
+
+  it("applies the current-only filter before LIMIT by default, and lifts it on explicit research intent", async () => {
+    const current = fakePrisma();
+    await searchDocuments({ query: "scaffold" }, NOW, current.client);
+    expect(current.queries[0]).toContain("publication_state = 'current'");
+    const historical = fakePrisma();
+    await searchDocuments({ query: "scaffold", includeHistorical: true }, NOW, historical.client);
+    expect(historical.queries[0]).not.toContain("publication_state = 'current'");
+    expect(historical.queries[0]).toContain("publication_state IN ('current', 'superseded')");
+  });
+
+  it("applies explicit metadata filters before LIMIT", async () => {
+    const fake = fakePrisma();
+    await searchDocuments(
+      {
+        query: "receptacle",
+        trade: "electrical",
+        authorityKind: "regulation",
+        jurisdiction: "US-IN",
+        edition: "2020",
+        product: "receptacle",
+      },
+      NOW,
+      fake.client
+    );
+    const sql = fake.queries[0] ?? "";
+    expect(sql).toContain("unnest(trade_tags)");
+    expect(sql).toContain("lower(jurisdiction_key)");
+    expect(sql).toContain("authority_kind =");
+    expect(sql).toContain("lower(coalesce(edition, '')");
+    expect(sql).toContain("unnest(product_keys)");
+    expect(sql).toContain("LIMIT");
+  });
+
+  it("returns admitted rows through the pure ranking", async () => {
+    const fake = fakePrisma([oshaDbRow]);
+    const page = await searchDocuments({ query: "scaffold fall protection" }, NOW, fake.client);
+    expect(ids(page)).toContain(OSHA_SCAFFOLD_PASSAGE_ID);
   });
 });
