@@ -28,7 +28,7 @@ Verified Dec 4, 2026 (`vercel env ls` + staging redeploy):
 | `tradeos.athena.tools.web.fetch` | Fetch + extract a search-result URL; max 3 fetches/request |
 
 - **Design:** draft PR #1282 (`docs/athena/roadmap/athena-web-search-deterministic-tools-design.md`, head `e25f07e4`). NOT merged.
-- **Implementation gate:** starts ONLY after #1282 merges. Then: search vendor + API key (founder-gated secret), trusted-source allowlist (founder decision — empty until named, every search returns `blocked`), `ATHENA_DAILY_WEB_SEARCH_SPEND_USD` budget (proposed $0.50/org/day).
+- **Implementation gate:** starts ONLY after #1282 merges. Then: search vendor **Brave Search API** (DECIDED Dec 4, Billy's word), API key founder-provisioned secret, **no allowlist — open web** (DECIDED Dec 4, Billy's word ~06:50 EST, "Open web: no allowlist"), `ATHENA_DAILY_WEB_SEARCH_SPEND_USD` budget $0.50/org/day (DECIDED Dec 4).
 - **Lane boundary:** `app/modules/athena-tools/web/` (new directory). Gemini grounding is OUT; the kernel keeps control of evidence.
 
 ## 4. Family B — Takeoff + construction calculators (7 tools, read-only)
