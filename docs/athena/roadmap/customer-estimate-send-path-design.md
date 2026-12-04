@@ -65,7 +65,9 @@ gated in v1.**
 | `structuredEstimator.applyReviewedDraft` | **No in v1** | Already human-gated per line: the reviewer explicitly accepts, rejects, or leaves pending each suggested line, and only accepted lines apply. A verifier refusal here would second-guess a human acceptance with a check that lacks the review context. The missing piece is that the reviewer never sees claim states (AIE-029 evidence UI is partial) — surfacing claim tags in the review UI is the follow-up, not a second gate. The send gate remains the backstop for anything the review let through. |
 | `EstimateEngineService.finalize()` (draft → ready) | **No in v1** | Finalize already carries the review attestation: the DES-10-F2 checklist (`exclusionsReviewedAt` + `priceSourcesReviewedAt`) gates it, and the stated-total variance gate sits there too. Finalize is the *review* step; send is the *claim verification* step. Two gates with overlapping refusal surfaces would diverge in wording and behavior; one enforcement point is auditable. Residual risk, stated not hidden: a finalized ("ready") estimate with unverified amounts is customer-sendable in the narrow sense that the contractor can attempt a send — but the send gate refuses at that moment, so no customer ever sees it. |
 | `ProposalsService.duplicate()` | **No** | Creates a fresh draft. A draft is not customer-facing; the copy is gated at its own send. |
-| Portal accept / `markViewed` / `reject` | **No** | All require status `sent` (or `viewed`), so the proposal already passed the send gate. No new customer-visible amounts appear on those transitions. |
+| Portal accept / `markViewed` / `reject` | **No** | All require status `sent` (or `viewed`), so the proposal already passed the send gate at the last transition — but the gate at the transitions is not enough on its own (see the verified-snapshot requirement below): `getPdf` renders the estimate's lines live, so an estimate edited after send changes what the customer sees on the next read without any gate. |
+
+**Verified snapshot (v1, required).** At each gated transition (`send`, `acceptOffline`, `resend`) the gate freezes the verified amounts — every line amount with its claim state/label, the total, and the proposal-level amounts as checked — and customer-visible reads (`getPdf`, the portal proposal view) render that snapshot, not the live estimate lines. An estimate edit after send is invisible to the customer until a re-gated `resend` freezes a new snapshot. The snapshot's storage shape is an implementation decision: it may persist with the proposal (a schema addition, which qualifies §8's "no schema change") or reuse an existing persisted record — the implementation PR states the shape, and the §10 acceptance proves the read path renders the snapshot. The gate does not ship without it: without the snapshot, the read path re-opens the exact bypass the gate exists to close.
 
 **Verification item for implementation.** The design's boundary claim rests
 on proposal send being the only customer-receipt path. Verified by grep for
@@ -101,7 +103,7 @@ adds no new claim states and no new evidence kinds in v1.
 | Line kind (resolved in this order) | Claim source | Resulting state |
 | --- | --- | --- |
 | 1. Stated-total estimate (`pricingBasis === "stated-total"`) | Existing #1276 rebuild: owner-stated claims rebuilt from the estimate record (one per line amount, one for the stated total, bound to their clauses). Reused unchanged. | `unverified` (owner-stated), `stale` after 12 months; passes labelled only under the review gate (§5). |
-| 2. Catalog-backed line (`costItemId` / `assemblyId` set) | Resolve the DB catalog row (CostItem → linked Material/LaborRate; Assembly → its items) and read its provenance: `provenanceStatus`, `sourceDate` / `asOfDate`, `priceKind` by unit (HR/day → labor, else material). Evidence kind `org-record` for an org row, `knowledge-reference` for a vendored/KE reference row. | `verified` only when the evidence is `documented` + fresh + dated (existing Rule 5). A knowledge-reference row caps at `unverified` ("reference data, confirm before quoting") by construction — reference-catalog amounts can never be `verified`, however fresh they are. A row with provenance ≠ `documented`, or with no `asOfDate`, caps at `unverified` ("no recorded source/date"). D1 staleness applies: material price older than 90 days, labor rate older than 12 months → `stale`. A deleted or unresolvable catalog row yields **no claim** → Gate 1 refuse (below). |
+| 2. Catalog-backed line (`costItemId` / `assemblyId` set) | Resolve the DB catalog row (CostItem → linked Material/LaborRate; Assembly → its items) and read its provenance: `provenanceStatus`, `sourceDate` / `asOfDate`, `priceKind` by unit (HR/day → labor, else material). Evidence kind `org-record` for an org row, `knowledge-reference` for a vendored/KE reference row. **Before accepting the row as the claim source, compare the line's current `unitCost` to the catalog row's current price: a mismatch is drift → kind 4 treatment below, never a kind-2 pass. Kind 2 accepts only an amount that still equals its catalog source** — kinds resolve in this order, so without this check kind 4 could never be reached. | `verified` only when the evidence is `documented` + fresh + dated (existing Rule 5). A knowledge-reference row caps at `unverified` ("reference data, confirm before quoting") by construction — reference-catalog amounts can never be `verified`, however fresh they are. A row with provenance ≠ `documented`, or with no `asOfDate`, caps at `unverified` ("no recorded source/date"). D1 staleness applies: material price older than 90 days, labor rate older than 12 months → `stale`. A deleted or unresolvable catalog row yields **no claim** → Gate 1 refuse (below). |
 | 3. Line with no catalog reference (manual custom line, scope line, hand-entered price) | **Contractor-stated amount.** Evidence kind `owner-stated`, exactly as #1276. The contractor typed the price; the contractor is the source. | `unverified`, D2 label "Contractor-stated — confirm before quoting"; passes labelled only under the review gate (§5). This is the correct treatment of the Crowell ESTIMATE #5 lines (all 7 hand-entered custom lines): they are contractor-stated, not catalog prices, and the send gate must treat them as such. |
 | 4. Catalog-backed line whose current `unitCost` ≠ the catalog row's current price (**drift**) | Treated as kind 3 (contractor-stated), not kind 2. The contractor edited the price after application; the draft amount no longer matches any catalog claim. | The refusal names the line and says its price no longer matches its catalog source. The contractor restores the catalog price or re-enters the amount as contractor-stated. No silent conversion, no auto-repricing — silently changing a price's provenance would launder an unverified edit into a catalog price. |
 
@@ -228,7 +230,18 @@ complete checklist counts however old it is. The timestamps exist
 (e.g. a price-sources review older than the D1 window does not count) can
 be added later. Whether a months-old review still counts as "reviewed"
 for a stale price is an open founder decision (§12) — this design does not
-invent the rule.
+invent the rule. **Edit after review (disclosed, not fixed in v1).** The
+timestamps change only when a caller sends an explicit
+`exclusionsReviewed` / `priceSourcesReviewed` flag
+(`estimate-engine/service.ts`: pricing-only PATCHes never disturb the
+checklist) — so a contractor can complete the checklist and then edit a
+line or an allowance, and the checklist still counts as complete at send.
+v1 accepts that: the send gate re-derives every claim from the current
+amounts (§3 staleness re-derivation), so an edit changes the claim state,
+but the review attestation itself is not invalidated by the edit. Whether
+a line/allowance edit after review must invalidate the checklist is an
+open founder decision (§12) — this design records the hole rather than
+inventing the invalidation rule.
 
 ## 6. Derived totals and proposal-level amounts
 
@@ -246,11 +259,14 @@ send. Range endpoints and allowances are contractor-stated claims.**
   derived state.
 - **`finalPrice` drift.** `finalize()` pushes the estimate `totalPrice`
   into linked proposals where `finalPrice` is null; a contractor may also
-  enter `finalPrice` directly. At send, `finalPrice` must equal the
-  estimate's current `totalPrice` (after `round2`). A mismatch is drift —
-  the proposal's headline price disagrees with the estimate it was built
-  from — and the gate refuses with that reason. The contractor re-finalizes
-  or corrects the price and re-sends.
+  enter `finalPrice` directly. At send, when `finalPrice` is present
+  (non-null), it must equal the estimate's current `totalPrice` (after
+  `round2`). A mismatch is drift — the proposal's headline price disagrees
+  with the estimate it was built from — and the gate refuses with that
+  reason. The contractor re-finalizes or corrects the price and re-sends.
+  A null `finalPrice` — a range-only proposal — has no headline price to
+  compare; the range endpoints are verified as their own claims (below)
+  and the equality rule does not apply.
 - **Price ranges.** When the proposal shows `priceLow` / `priceHigh`
   instead of (or in addition to) `finalPrice`, the endpoints are asserted
   amounts and are verified as their own claims. Range endpoints are
@@ -260,6 +276,12 @@ send. Range endpoints and allowances are contractor-stated claims.**
 - **Allowances.** Proposal allowances (`description` + `amount`) are
   contractor-entered amounts shown to the customer: kind 3 treatment
   (labelled, review-gated). Selections carry no amounts and need no claim.
+- **No linked estimate.** When `estimateId` is null, the line section is
+  empty — but the gate still runs: range endpoints and allowances are
+  contractor-stated amounts (kind 3, §3), labelled and review-gated. A
+  proposal with no estimate and no proposal-level amounts passes with
+  nothing to check; a proposal with a range or an allowance is verified
+  on those amounts.
 - **Hidden line detail.** `showLineItemDetail = false` changes what the
   customer sees, not what the gate verifies: the lines are still verified
   (the total is only as strong as its inputs), and labels render on the
@@ -276,7 +298,7 @@ second gate.**
 | --- | --- | --- |
 | One unified gate, dispatching on pricing basis | **Chosen** | One enforcement point, one refusal shape, one call site per transition. The stated-total branch is the #1276 rebuild + `ownerStatedGate` verification, moved intact into the unified gate; the catalog branch is the §3 rebuild. The #1276 tests keep passing — they become the stated-total branch's tests. Two gates would drift apart in wording, ordering, and coverage (the `acceptOffline` bypass exists precisely because the gate was added to one method and not the others). |
 | Keep `assertOwnerStatedSendGate` and add a second catalog gate | Rejected | Two gates, two refusal shapes, and every new customer-receipt path would need to remember to call both. The bypass in `acceptOffline` would recur. |
-| Move the gate into the kernel (`verifyDraftClaims` call site) | Rejected | The kernel has no customer-draft call site — that is the disclosed AIE-004 gap. The gate belongs at the service boundary that owns the customer transition (`proposals/service.ts`), calling the pure verifier (`verifyDraftClaims`) with claims rebuilt from the record. The verifier itself does not change. |
+| Move the gate into the kernel (`verifyDraftClaims` call site) | Rejected | The kernel has no customer-draft call site — that is the disclosed AIE-004 gap. The gate belongs at the service boundary that owns the customer transition (`proposals/service.ts`), calling the pure verifier (`verifyDraftClaims`) with claims rebuilt from the record. The verifier gains only the reviewed-gate exception specified in §8; it does not gain new claim states. |
 
 **Call sites (v1).** `send()`, `acceptOffline()`, `resend()` — each calls
 the unified gate after the recipient guard and before any mutation. The
@@ -295,14 +317,15 @@ unified gate adds the general branch around them; it does not rewrite them.
 ## 8. Components and data shape
 
 **Decision: a service-level gate in `proposals/service.ts` that calls the
-unchanged pure verifier. No migration, no schema change, no decision-table
-change, no new claim state.**
+pure verifier with one specified decision-table extension (below). No
+migration, no schema change, no new claim state.**
 
 | Component | Role in this path |
 | --- | --- |
-| `truthprotocol.ts` (`app/modules/athena-kernel/truthprotocol.ts`) | **Unchanged.** `verifyDraftClaims` already supports the `customer-estimate` destination and the `ownerStatedGate` option. The gate calls it; it does not modify it. No new `ClaimState`, no decision-table change in v1. |
+| `truthprotocol.ts` (`app/modules/athena-kernel/truthprotocol.ts`) | **One decision-table extension, specified here.** `verifyDraftClaims` already supports the `customer-estimate` destination and the `ownerStatedGate` option — but its `customerBlocked` rule refuses every `unverified`/`stale` claim that is neither user-supplied nor owner-stated-gated (`truthprotocol.ts:1105-1111`), and the derived-total rule refuses a total with any unverified input unless every amount is owner-stated-gated. A reviewed catalog amount (evidence `org-record` / `knowledge-reference`) would therefore refuse even with the checklist complete, and the §5 pass-labelled rules could not be implemented. The implementation PR adds a `reviewedGate` option mirroring `ownerStatedGate`: a reviewed `unverified`/`stale` catalog amount passes labelled when (a) the DES-10-F2 checklist is complete and (b) the line amount still equals the catalog row's current amount (drift refuses instead, §3 kind 4). No new `ClaimState`; the extension is one additional exception in the `customerBlocked` / `totalRefused` conditions, with the same labelled-pass warning shape as the owner-stated warning. The §10 fixtures (KE-reference line passes labelled after review; stale passes labelled when unchanged) are the acceptance for this extension. |
 | `claims.ts` (`app/modules/athena-kernel/claims.ts`) | New `buildSendClaimsForEstimate` (name provisional): per-line resolution (§3 kinds 1–4), evidence assembly from catalog rows, `deriveClaimState` reuse. No change to `buildClaims`, `extractUserSuppliedFacts`, or the chat-time section builders. |
 | `proposals/service.ts` (`app/modules/proposals/service.ts`) | Unified `assertSendGate` (§7), called from `send()`, `acceptOffline()`, `resend()`. The only service change. No change to `create`, `update`, `duplicate`, or the delivery-event recording (the gate's refusal is recorded as a proposal activity event, §4). |
+| Verified snapshot (§2) | Frozen at each gated transition; rendered by `getPdf` + the portal proposal view instead of the live estimate lines. Storage shape decided at implementation (§2). |
 | `estimate-engine/service.ts` | **Read-only.** The gate loads the estimate + lines through the existing reads. No change to `recalculate`, `finalize`, or the DES-10-F2 checklist — finalize keeps its review-attestation role (§2). |
 | `proposal-generator` (`app/modules/proposal-generator/service.ts`) + customer portal proposal view | Label rendering (§5): the D2 label next to any labelled amount in the PDF and the portal view. Bounded UI work, in scope for the implementation PR. |
 | `structuredEstimator` / `create-estimate` / `update-estimate` tools | **No change in v1** (§2). |
@@ -313,7 +336,7 @@ change, no new claim state.**
 ```ts
 SendGateInput = {
   proposalId: string;
-  estimateId: string | null;      // null → no estimate: nothing to check, gate passes
+  estimateId: string | null;      // null → no estimate lines to check; the gate still verifies proposal-level amounts (range endpoints + allowances, §6) as contractor-stated claims. A null estimateId never passes the whole gate on its own.
   orgId: string;
   lines: Array<{
     lineId: string;
@@ -345,12 +368,12 @@ SendGateVerdict = {
 }
 ```
 
-**Schema change: none.** Labels are render-time (PDF/portal), the review
+**Schema change: none, except the verified snapshot (§2).** Labels are render-time (PDF/portal), the review
 timestamps already exist, and the gate's verdict is recorded as a proposal
-activity event (existing table), not a new column. If implementation finds
+activity event (existing table), not a new column. The verified snapshot (§2) may need persisting with the proposal — if the implementation stores it as a new column/table, that is the design's one schema addition, stated in the implementation PR. If implementation finds
 a label needs persisting (e.g. the PDF is generated asynchronously from
 stored data), that persistence is an implementation detail to be decided
-then — it is not a schema change this design requires.
+then.
 
 ## 9. Limits: what the gate does NOT do
 
@@ -371,8 +394,9 @@ The gate sits at send. It explicitly does NOT:
 - Invent a price, a claim, a review attestation, or a label. Every amount
   comes from the estimate record or the catalog row; every label comes
   from `deriveClaimState`.
-- Change `applyReviewedDraft`, the matcher, `deriveClaimState`, the
-  decision table, or the kernel's contractor-chat verification. The chat
+- Change `applyReviewedDraft`, the matcher, `deriveClaimState`, or the
+  kernel's contractor-chat verification. The decision table gains only the
+  reviewed-gate exception specified in §8. The chat
   path is untouched.
 - Add a second review checklist, expire the existing checklist, or change
   the DES-10-F2 finalize gate.
@@ -401,8 +425,9 @@ aggregate 0.9375):**
 | Line with deleted/unresolvable catalog row → send | Refused (Gate 1: no claim). |
 | Total with one unverified input, checklist complete | Total passes, labelled with the weakest input's label. |
 | Total with one unverified input, checklist incomplete | Refused. |
-| `finalPrice` ≠ estimate total at send | Refused as drifted. |
+| `finalPrice` present and ≠ estimate total at send | Refused as drifted. `finalPrice` null with a verified range → range endpoints verified, no drift refusal. |
 | Price range (`priceLow`/`priceHigh`) → send, checklist complete | Endpoints pass labelled as contractor-stated. |
+| Proposal with no linked estimate, range + allowance → send, checklist complete | Endpoints + allowance pass labelled as contractor-stated; checklist incomplete → refused. |
 | Allowance amount → send, checklist complete | Passes labelled as contractor-stated. |
 | Stated-total regression (Crowell scope + $700, #1276 fixtures) | Unchanged behavior: refuse pre-review, pass labelled post-review + variance $0. |
 | `acceptOffline` with an unreviewed catalog estimate | Refused; no acceptance recorded. |
@@ -442,6 +467,9 @@ aggregate 0.9375):**
    activity event is visible on the proposal.
 7. The measured verified/unverified split across the staging corpus is
    reported (§3) so the strictness is seen before production use.
+8. A staging proposal sent, then its estimate edited, still shows the
+   gated amounts in the portal/PDF until a re-gated resend; after resend
+   it shows the new amounts (verified snapshot, §2).
 
 ## 11. Sequencing
 
@@ -465,15 +493,20 @@ aggregate 0.9375):**
   its implementation + staging acceptance — not by this design alone.
   Do not mark the Idea done when this design merges.
 - **Roll back:** remove the unified gate call from the three call sites
-  (or flag-gate it). Proposals already sent keep their sent state; the
-  gate is a pre-send check with no persisted state beyond the refusal
-  activity events, so there is nothing to unwind.
+  (or flag-gate only the new general branch) **and restore
+  `assertOwnerStatedSendGate` at `send()`** — the unified gate replaces it
+  (§7), so removing the unified gate without restoring it would also
+  remove the existing stated-total send protection. Proposals already sent
+  keep their sent state; the gate is a pre-send check with no persisted
+  state beyond the refusal activity events, so there is nothing else to
+  unwind.
 
 ## 12. Risks and open decisions
 
 | Open decision or risk | Recommendation |
 | --- | --- |
 | Review freshness (§5) | v1 counts any complete DES-10-F2 checklist, however old. Whether a price-sources review older than the D1 window still counts as "reviewed" for a stale price is a product decision. **Open founder decision.** |
+| Review invalidation on edit (§5) | v1: a complete checklist counts even if lines/allowances changed after the review timestamps. A stricter rule (any line/allowance edit clears the attestation until re-reviewed) is a product decision. **Open founder decision.** |
 | Stale catalog prices: pass labelled after review vs require a fresh re-price (§5) | v1 passes labelled when the checklist is complete and the amount is unchanged from the catalog. If Billy wants stale prices re-priced from a fresh source instead of labelled through, that is a stricter rule — decide before implementation. **Open founder decision.** |
 | Labelling sequencing (§5) | v1 requires the label to render in the PDF + portal in the same implementation PR (fail-closed: refuse until it renders). If Billy wants the gate sooner with labelling as a follow-up, the gate lands refuse-only first. **Open founder decision (sequencing).** |
 | Refuse-whole-send vs hold-lines (§4) | **Decided in this design: refuse the whole send** (§5.2 precedent + D2). A founder word overturns it at implementation review; the alternative (hold/strip lines) is recorded as rejected, not open. |
@@ -484,3 +517,4 @@ aggregate 0.9375):**
 | Review UI gap (§2) | `applyReviewedDraft` reviewers never see claim states (AIE-029 partial). The send gate is the backstop, but a reviewer can still accept a line whose price is stale without knowing it. Surfacing claim tags in the review UI is a follow-up (AIE-029), not this design. |
 | Mixed estimates (`pricingBasis = mixed`) | The unified gate handles per-line basis (stated-total lines via the owner-stated branch, catalog lines via the general branch). No separate mixed-estimate handling is needed in v1. |
 | Resend re-gating (§2) | **Decided in this design: resend re-runs the gate.** A resend after an estimate edit must not re-deliver ungated amounts. |
+| Verified-snapshot storage (§2) | The snapshot must exist before the gate ships; its storage shape (new column/table vs existing record) is decided at implementation. **Implementation decision, recorded here.** |
