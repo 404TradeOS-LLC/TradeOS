@@ -17,10 +17,8 @@ Verified Dec 4, 2026 (`vercel env ls` + staging redeploy):
 
 - **Staging:** `ATHENA_ACTION_ENGINE_ENABLED=true`, `ATHENA_OBSERVABILITY_ENABLED=true` (Preview/staging branch, redeployed, `/health` + `/ready` green). Still owed: an authenticated staging probe of the observability endpoint + an action span (no staging sign-in was available to the lane).
 - **Production:** both flags were ALREADY true since ~Nov 25 — the action engine is ARMED in production, not dormant. It arms 22 real tools, 10 mutating (create/update draft estimates incl. stated-total, schedule job, assign technician, optimize day, create follow-up task, update job status, add note, create recommendation), all risk `low`, so the approval path never engages — no human confirmation step for owner/admin. No tool sends email/messages, deletes data, or touches invoices beyond a read-only preview. Gates that DO apply: A4 role permissions (technicians hold only `notes.write` among mutating), security risk engine, decision identity binding, Zod validation, idempotency (in-memory only), rollback on failure.
-- **Founder decision PENDING:** whether production stays armed. Both branches are real and must be designed for:
-  - **Branch A — production stays armed:** action-tool implementations may verify against production behavior (in addition to staging). New mutating tools are live in production the moment their PR merges and deploys.
-  - **Branch B — production rolled back** (flag false on Production + redeploy): action tools verify on staging only.
-- **Design rule until the founder decides:** every action tool is designed assuming **staging-only verification** and an explicit authorization step in its contract, regardless of branch. No lane flips, assumes, or relies on production flag state.
+- **Founder decision DECIDED Dec 4 ~06:30 EST (Billy's tap): KEEP ARMED in production (Branch A).** No rollback. Action-tool implementation lanes may verify against production behavior (staging verification still required per lane rules — §11). Production stays armed, so lanes design action tools knowing the engine is live in production.
+- **Approval-gap follow-up (OPEN ITEM):** as long as every tool stays low-risk, the approval machinery can never engage — no human confirmation step exists for any currently registered tool. Any future medium/high-risk tool needs review BEFORE registration. The coordinator enforces this at design review: a design proposing a medium/high-risk tool must flag it explicitly, and registration of such a tool requires founder review.
 
 ## 3. Family A — Web search (2 tools, read-only)
 
@@ -59,7 +57,7 @@ Verified Dec 4, 2026 (`vercel env ls` + staging redeploy):
 
 - **Design:** MISSING — Phase 1 design lane dispatched by this program.
 - **Implementation gate:** starts ONLY after its design merges. Data dependencies: existing dispatcher tools (`scheduleJob`, `assignTechnician`, `optimizeDay`), `team_time_*` tables; crew groups may need a data-model decision (recorded in the design).
-- **Lane boundary:** `app/modules/athena-tools/scheduling/` (new directory). All three are action tools: authorization design required; staging-only verification until the founder decides on production arming (§2).
+- **Lane boundary:** `app/modules/athena-tools/scheduling/` (new directory). All three are action tools: authorization design required. Staging verification is required; production verification is permitted (production stays armed — §2).
 
 ## 6. Family D — Documents (3 tools)
 
@@ -145,7 +143,7 @@ If two families both need a shared-file change, the coordinator sequences them: 
 
 ## 12. Open founder decisions
 
-- Production action-engine arming: stay armed (Branch A) or roll back (Branch B)? Pending Billy's word.
+- **Approval-gap follow-up (OPEN):** as long as every tool stays low-risk the approval machinery can never engage, so any future medium/high-risk tool needs review before registration. Coordinator enforces at design review.
 - Web-search trusted-source allowlist contents; search vendor + API key provisioning; per-day web budget ($0.50 proposed); whether web may refresh stale catalog prices (v1: no); whether the contractor may paste URLs for fetch (v1: search-result URLs only).
 - Photo-intake vision capability (Family E): which mechanism, if any.
 - Crew-group data model (Family C): new tables or reuse of existing team structures.
