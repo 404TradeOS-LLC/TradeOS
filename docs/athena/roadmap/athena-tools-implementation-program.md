@@ -141,6 +141,11 @@ If two families both need a shared-file change, the coordinator sequences them: 
 | Field implementation | E | Implement | — | GATED on design merge |
 | Office/business implementation | F | Implement | — | GATED on design merge |
 | Send-path implementation (OUTSIDE program) | — | Implement #1278 design | `feat/send-path-implementation` | RUNNING in parallel — owns the gate refactor; Family A implementation sequences AFTER it (see below) |
+| Staging promotion (decision 12-A) | — | Promote main `42f9adb6` to staging | (promotion lane) | IN PROGRESS — staging `e99b0c89` → `42f9adb6`, incl. pending migrations (two known unapplied + #1276's). See below. |
+
+### Staging promotion — decision 12-A (IN PROGRESS)
+
+Billy approved Dec 4 ~06:37 EST (decision 12-A): promote main `42f9adb6` to staging. A dedicated promotion lane is running (staging only). Staging verification baselines change once the promotion lands: every lane must re-verify staging SHA/health before trusting staging state, and no staging verification runs while the promotion lane is mid-run (beta-evidence concurrency group `tradeos-beta-evidence` — one run at a time). Implementation lanes still start only after their designs merge — the promotion does not change Phase 2 gates.
 
 ### Parallel workstream outside this program — send-path implementation
 
