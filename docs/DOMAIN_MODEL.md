@@ -25,6 +25,10 @@ related_code:
 
 This file defines the canonical business entities as implemented in the repository.
 
+## Concurrent organization settings saves
+
+The organization settings JSON document is shared by Workspace Settings and CRM company profile. Both writers update the parent organization before reading and merging the JSON. The transaction holds the organization row lock until the merged settings are saved.
+
 ## Organization
 
 The tenant boundary for all application data.

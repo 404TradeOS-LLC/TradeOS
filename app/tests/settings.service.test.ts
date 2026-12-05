@@ -273,6 +273,21 @@ describe("OrganizationSettingsService", () => {
       );
     });
 
+    it("acquires the organization write lock before reading the shared settings document", async () => {
+      mockPrisma.organization.findUnique.mockResolvedValue({ id: "org-1" });
+      mockPrisma.organizationSettings.findUnique.mockResolvedValue({ settingsJson: {} });
+      mockPrisma.organizationSettings.upsert.mockResolvedValue({
+        updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+        settingsJson: buildInput(),
+      });
+
+      await new OrganizationSettingsService().updateSettings("org-1", buildInput(), ownerAuth);
+
+      expect(mockPrisma.organization.update.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrisma.organizationSettings.findUnique.mock.invocationCallOrder[0]
+      );
+    });
+
     it("keeps saved legacy Athena data when a current settings payload omits those fields", async () => {
       const input = buildInput();
       delete input.aiProvider;

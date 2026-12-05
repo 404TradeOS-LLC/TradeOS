@@ -74,12 +74,8 @@ export class OrganizationSettingsService {
     if (!organization) throw new ApiError(404, `Organization ${orgId} not found`);
 
     const row = await runInDatabaseTransaction(prisma, async (transaction) => {
-      const existingSettings = await transaction.organizationSettings.findUnique({
-        where: { orgId },
-        select: { settingsJson: true },
-      });
-      const settingsJson = mergeSettingsJson(existingSettings?.settingsJson, input);
-
+      // CRM uses the same organization row as its write lock. Read the
+      // settings JSON only after any concurrent writer has committed.
       await transaction.organization.update({
         where: { id: orgId },
         data: {
@@ -91,6 +87,12 @@ export class OrganizationSettingsService {
           defaultMarkupPercent: toNullableDecimal(input.markupPercent),
         },
       });
+
+      const existingSettings = await transaction.organizationSettings.findUnique({
+        where: { orgId },
+        select: { settingsJson: true },
+      });
+      const settingsJson = mergeSettingsJson(existingSettings?.settingsJson, input);
 
       await transaction.brandProfile.upsert({
         where: { organizationId: orgId },
