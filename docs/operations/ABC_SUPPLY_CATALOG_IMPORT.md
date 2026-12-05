@@ -128,7 +128,13 @@ records it from the Supabase dashboard (Settings → Database → disk usage
 vs the plan's included storage). **Without a capacity figure the import
 fails closed** (`catalog_import_headroom_unconfigured`); the importer
 never guesses headroom. The workflow also runs a read-only `psql`
-headroom step first and echoes used/free MB in its summary.
+headroom step first and echoes used/free MB in its summary. Every `psql`
+step in the workflow (TLS guard, headroom, stored-counts) appends
+`sslrootcert=system` to the writer URL when the owner-placed URL does
+not already set one: #1320 had pointed only the TLS step at the system
+roots, and dry run 47540474816 failed at the headroom step with a
+missing root-certificate file until the append was applied to all four
+`psql_url` constructions.
 
 For the disposable runner the capacity is its disk (10 GiB default). For
 a staging run the operator must replace it with the staging plan's
