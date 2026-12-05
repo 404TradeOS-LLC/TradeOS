@@ -49,6 +49,22 @@ test("Layerbase import preflight prints the error only on the failure branch, re
   assert.match(step.run, /s#:\/\/\.\*@#:\/\/\*\*\*@#/, "any remaining userinfo must be stripped before printing");
 });
 
+test("Layerbase import preflight points libpq at the system roots for verify-full", () => {
+  const workflow = loadWorkflow(WORKFLOW);
+  const step = stepNamed(workflow, "preflight", PREFLIGHT_STEP);
+  assert.ok(step, "preflight must keep the TLS verify-full step");
+  // sslmode=verify-full needs a root CA file; the runner has none at
+  // ~/.postgresql/root.crt (dry run 47523669380), so libpq must use the
+  // system trusted roots. Verification stays full — sslmode is not weakened.
+  assert.match(step.run, /sslrootcert=system/);
+  assert.ok(!step.run.includes("sslmode=disable"), "preflight must not disable verification");
+  assert.ok(!step.run.includes("sslmode=prefer"), "preflight must not fall back to prefer");
+  assert.ok(!step.run.includes("sslmode=verify-ca"), "preflight must keep verify-full, not verify-ca");
+  // Only append when the owner-placed URL does not already set one, so an
+  // explicit sslrootcert in the secret is respected, not duplicated.
+  assert.match(step.run, /\*sslrootcert=\*\)/);
+});
+
 test("Layerbase import workflow jobs stay main-only", () => {
   const workflow = loadWorkflow(WORKFLOW);
   for (const job of ["preflight", "import", "resume"]) {
