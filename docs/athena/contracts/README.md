@@ -557,14 +557,23 @@ non-ISO dates — the same posture as C004's `assertValidAthenaPlan`. The
 kernel enforces both validators at the request boundary
 (`app/modules/athena-kernel/service.ts`): every claim `buildClaims`
 produces is validated before it reaches the client or the Truth Protocol
-gate, and the plan `buildAthenaPlan` produces is validated with
+gate, the registry `fact` claims the kernel appends on the code-reference
+tool path are validated the same way before they reach the client (AIE-006,
+2026-12-05), and the plan `buildAthenaPlan` produces is validated with
 `assertValidAthenaPlan` before any step executes. A malformed claim or plan
 fails the request closed instead of shipping an undocumented shape.
 Compatibility: compatible additions are optional fields; breaking changes
 require a new major version. Example: a documented org Costbook row yields a
 `verified` amount claim; a Knowledge Engine reference row yields an
-`unverified` claim capped by its `unverified-legacy` provenance. Error: an
-invalid claim set or plan fails the request with a safe validation error —
+`unverified` claim capped by its `unverified-legacy` provenance. Since
+AIE-006 (2026-12-05, design
+`docs/athena/roadmap/aie-006-source-authority-registry-design.md`) a
+reviewed registry entry also yields claims in this same shape — a `fact`
+claim per governed code/permit reference (`reviewed-registry` evidence,
+`registry:<entry-id>`) and, at the send path, a catalog amount claim
+whose `org-record` evidence a reviewed entry attests as `documented`
+with a second `reviewed-registry` source attached; no C013 field
+changed to carry them. Error: an invalid claim set or plan fails the request with a safe validation error —
 no draft is returned. Security: claim ids are hashes and evidence source ids
 are existing record ids; no raw prompts, raw drafts, or other tenants' ids
 reach the client — the claim set carries only facts already admitted to the

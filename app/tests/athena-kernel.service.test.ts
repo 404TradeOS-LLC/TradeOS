@@ -133,7 +133,9 @@ import type { JobsService } from "../modules/jobs/service";
 import type { DispatchSummaryDTO, JobSummaryDTO, PaginatedJobsDTO, ScheduleConflictResultDTO } from "../modules/jobs/types";
 import { createOptimizeDayTool } from "../modules/athena-tools/dispatcher/optimizeDay.tool";
 import { createActiveJobsTool } from "../modules/athena-tools/dispatcher/activeJobs.tool";
-import { createCostbookCodeReferencesTool } from "../modules/athena-tools/costbook/codeReferences.tool";
+import { createCostbookCodeReferencesTool, COSTBOOK_CODE_REFERENCES_TOOL_ID } from "../modules/athena-tools/costbook/codeReferences.tool";
+import { defineTool } from "../modules/athena-tool-sdk";
+import { z } from "zod";
 import { createEstimateCreateTool } from "../modules/athena-tools/estimator/createEstimate.tool";
 import { getRolePermissions } from "../domain";
 
@@ -832,6 +834,106 @@ describe("AthenaKernelService", () => {
     expect(result.state).toBe("denied");
     expect(execute).not.toHaveBeenCalled();
     expect(provider.generateDraft).not.toHaveBeenCalled();
+  });
+
+  it("attaches a verified registry fact claim on the code-reference tool path (AIE-006)", async () => {
+    // The kernel keys on the tool id + the tool result's `data` shape,
+    // not on the tool's internals, so a fixture tool carrying the real
+    // code-references id with real-shaped data exercises the wiring
+    // without a database; the real tool's data shape is covered by
+    // `athena-source-registry.test.ts` (tool-data parsing) and the
+    // tool's own contract tests.
+    const tool = defineTool({
+      id: COSTBOOK_CODE_REFERENCES_TOOL_ID,
+      version: "1.0.0",
+      owner: "athena-tools-costbook",
+      name: "Find codes and permits references (fixture)",
+      category: "costbook",
+      description: "Test-only stand-in for the code-references tool.",
+      permissions: ["costbook.read"],
+      risk: "low",
+      confirmationPolicy: "never",
+      timeoutMs: 5_000,
+      idempotency: "not_supported",
+      compensationPolicy: "none",
+      inputSchema: z.object({}).passthrough(),
+      async execute(_input, _aiContext, execution) {
+        return {
+          success: true as const,
+          summary: "Found 1 reviewed reference(s).\nVigo County UZO §16 — https://www.vigocounty.in.gov/egov/docs/1088861399_472198.pdf",
+          data: {
+            status: "advisory",
+            disclaimer: "Source links are research leads only.",
+            items: [
+              {
+                id: "94600003-0000-4000-8000-000000000001",
+                title: "Unified Zoning Ordinance — Sign Regulation",
+                issuer: "Vigo County Area Planning",
+                citation: "Vigo County UZO §16",
+                state: "IN",
+                county: "Vigo",
+                sourceUrl: "https://www.vigocounty.in.gov/egov/docs/1088861399_472198.pdf",
+                sourceDate: "1996-10-21",
+                reviewedAt: "2026-11-08",
+                topics: ["signage", "permits"],
+                summary: "The county-published ordinance includes a sign-regulation section.",
+                nextAction: "Confirm with Vigo County Area Planning.",
+                applicability: "unverified",
+              },
+            ],
+            total: 1,
+          },
+          events: [],
+          warnings: [],
+          followUps: [],
+          telemetry: { traceId: execution.traceId, executionId: execution.executionId },
+        };
+      },
+    });
+    const toolRegistry = createAthenaToolRegistry();
+    toolRegistry.register(tool);
+    const provider: AthenaProviderAdapter = { generateDraft: jest.fn() };
+
+    // Freeze only the clock, inside the entry's 365-day review window
+    // (reviewed 2026-11-08, revalidate-by 2027-11-08): the kernel
+    // reads the real clock on this path, so without the freeze this
+    // assertion goes stale once the window lapses. Timer functions
+    // stay real — only Date is faked — and the real clock is restored
+    // before the test returns.
+    jest.useFakeTimers({
+      doNotFake: ["clearImmediate", "clearInterval", "clearTimeout", "nextTick", "queueMicrotask", "requestAnimationFrame", "cancelAnimationFrame", "setImmediate", "setInterval", "setTimeout"],
+    });
+    jest.setSystemTime(new Date("2027-06-01T12:00:00.000Z"));
+    let result: Awaited<ReturnType<AthenaKernelService["handleRequest"]>>;
+    try {
+      result = await new AthenaKernelService().handleRequest({
+        request: { message: "What permits do I need in Vigo County, IN?", requestSource: "http" },
+        actor: actor(),
+        requestId: "codes-reference-registry-fact",
+        env: { ...baseEnv, ATHENA_ROUTER_PLANNER_ENABLED: "true", ATHENA_ACTION_ENGINE_ENABLED: "true" },
+        toolRegistry,
+        provider,
+        candidateTools: [{ toolId: COSTBOOK_CODE_REFERENCES_TOOL_ID, toolVersion: "1.0.0", summary: "Find codes and permits references.", input: { state: "IN", county: "Vigo" } }],
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+
+    expect(result.state).toBe("succeeded");
+    expect(provider.generateDraft).not.toHaveBeenCalled();
+    expect(result.message).toContain("Vigo County UZO §16");
+    const factClaims = (result.claims ?? []).filter((claim) => claim.kind === "fact");
+    expect(factClaims).toHaveLength(1);
+    expect(factClaims[0]).toMatchObject({
+      field: "sourceAuthority",
+      value: "Vigo County UZO §16 — https://www.vigocounty.in.gov/egov/docs/1088861399_472198.pdf",
+      state: "verified",
+    });
+    expect(factClaims[0].evidence[0]).toMatchObject({
+      kind: "reviewed-registry",
+      sourceId: "registry:code-permit-vigo-uzo",
+      provenanceStatus: "documented",
+    });
   });
 
   describe("context used", () => {

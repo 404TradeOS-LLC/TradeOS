@@ -34,7 +34,8 @@ import { getAthenaFlags } from "./flags";
 import { assertTransition, getMaxRoundTrips, isTerminalState, nextRoundTripCount } from "./lifecycle";
 import { classifyAthenaCapability, evaluateAthenaPolicy } from "./policy";
 import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, resolveAthenaProvider, selectBudgetAdmittedSections } from "./provider";
-import { attachClaimsToContextUsed, buildClaims, extractUserSuppliedFacts } from "./claims";
+import { attachClaimsToContextUsed, buildClaims, buildRegistryFactClaimsFromToolData, extractUserSuppliedFacts } from "./claims";
+import { COSTBOOK_CODE_REFERENCES_TOOL_ID } from "../athena-tools/costbook/codeReferences.tool";
 import { assertValidAthenaClaim } from "./resultValidation";
 import { getDailySpendStatus, parseDailySpendCapUsd } from "./spendCap";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
@@ -516,6 +517,10 @@ export class AthenaKernelService {
         // the last one let the active-job list overwrite the day's
         // schedule summary.
         const successfulToolResults: Pick<AthenaKernelResult, "summary" | "warnings" | "followUps">[] = [];
+        // AIE-006: code-reference tool results feed the first `fact`
+        // claims (the tool's `data` envelope, collected per successful
+        // call — the tool may run more than once in a plan).
+        const codeReferenceToolData: unknown[] = [];
 
         if (plan.status === "needs_clarification") {
           const decision = evaluateAthenaPolicy({ rawRole: input.actor.role, orgId: actor.orgId, userId: actor.userId, capability: "mutate_business_record" });
@@ -702,6 +707,9 @@ export class AthenaKernelService {
           }
 
           successfulToolResults.push(actionOutcome.result.toolResult);
+          if (step.toolId === COSTBOOK_CODE_REFERENCES_TOOL_ID) {
+            codeReferenceToolData.push(actionOutcome.result.toolResult.data);
+          }
           await recordAudit("execution_completed", { toolId: step.toolId, planId: plan.planId, stepId: step.stepId, summary: actionOutcome.result.toolResult.summary });
           await recordSecurityAudit("sensitive_action_completed", "succeeded", { decision: stepDecision.decision, planId: plan.planId, stepId: step.stepId, toolId: step.toolId, toolVersion: step.toolVersion, riskLevel: tool.risk }, { actionId: actionAuditId, approvalId: input.approvalId });
 
@@ -728,6 +736,26 @@ export class AthenaKernelService {
         await emitSpan("approval", "ok", Date.now() - policyStart, { planId: plan.planId, planStatus: plan.status, intent: plan.intent });
 
         if (successfulToolResults.length > 0) {
+          // AIE-006 — first `fact` claims: the code-reference tool's
+          // rendered references resolve against the governed registry
+          // and append as `reviewed-registry` fact claims on the
+          // result's claim set (C013-validated here, like the
+          // section-built claims above). They do NOT join `contextUsed`
+          // — no code-references provider section exists to attach
+          // them to — and Gate 2 does not run on this path: the tool
+          // text is deterministic tool output, not a model draft. The
+          // claims are the audit surface AIE-005 enforcement builds on.
+          const registryFactClaims = codeReferenceToolData.flatMap((data) =>
+            buildRegistryFactClaimsFromToolData(data, new Date())
+          );
+          if (registryFactClaims.length > 0) {
+            try {
+              for (const claim of registryFactClaims) assertValidAthenaClaim(claim);
+            } catch {
+              throw athenaValidationError("Athena could not validate the response before sending it.");
+            }
+            claims.push(...registryFactClaims);
+          }
           const combined: AthenaKernelResult = {
             success: true,
             executionId,
