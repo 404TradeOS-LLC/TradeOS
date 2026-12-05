@@ -41,6 +41,10 @@ of those capabilities remain subject to Athena feature flags and deployment
 controls; repository merge state does not by itself mean Athena is enabled in
 production.
 
+## Athena organization draft policy
+
+Workspace administrators can pause model-backed drafts under Settings → Athena → Organization policy. A pause applies to the next draft attempt. The read uses a short organization-scoped database session before the provider call. Deployment configuration and the daily spend guard still apply.
+
 ## Athena deployment configuration
 
 The deployment configuration resolver in `app/modules/athena-kernel/configuration.ts` defines a versioned, server-only snapshot. It reports whether deployment configuration permits real or fake model drafts and uses the same flag and spend-cap parsers as the live kernel.

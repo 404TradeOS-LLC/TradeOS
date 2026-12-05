@@ -102,6 +102,10 @@ ASC-023 daily spend visibility on `feat/athena-daily-spend-visibility` from `1a8
 
 The diagnostics truth slice on `fix/athena-settings-diagnostic-truth` at `e75c4d4a` removes unsupported health figures and disconnected Knowledge Engine controls and points owners to existing Athena observability. The organization draft-policy PR #1313 remains separately gated for signed-in staging.
 
+## Athena organization draft policy
+
+ASC-007 organization draft-policy slice on `feat/athena-organization-draft-policy` rebased on `c5edcada`. An administrator can pause model-backed drafts with a revision-checked save. Hosted review and exact-head staging remain pending. Personal preferences and broader policy controls are separate follow-ups.
+
 ## Concurrent organization settings saves
 
 Concurrency fix merged as #1311 (squash `86caa054`), built on `06e8c4f6`. Both shared settings writers acquire the existing organization row lock before reading JSON. Tenant policy can reuse this ordering when it adds revision checks and an audit trail. Legacy client adoption merged in #1309 at `06e8c4f6`.
