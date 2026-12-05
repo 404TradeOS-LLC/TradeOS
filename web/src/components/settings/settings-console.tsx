@@ -714,6 +714,12 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
     }
   }
 
+  function confirmSettingsNavigation(event: { preventDefault(): void }) {
+    if (dirty && !window.confirm("Leave Settings and discard unsaved changes?")) {
+      event.preventDefault();
+    }
+  }
+
   async function saveChanges() {
     if (!dirty) return;
 
@@ -1239,10 +1245,10 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
 
           {initialWorkspaceData.canManageWorkspace && ["ai", "knowledge-engine"].includes(selectedSection.id) ? (
             <nav aria-label="Athena observability" className="flex flex-wrap gap-2">
-              <Link href="/athena/ops" className={buttonVariants({ variant: "outline", className: "min-h-10" })}>
+              <Link href="/athena/ops" onNavigate={confirmSettingsNavigation} className={buttonVariants({ variant: "outline", className: "min-h-10" })}>
                 Athena diagnostics
               </Link>
-              <Link href="/athena/models" className={buttonVariants({ variant: "outline", className: "min-h-10" })}>
+              <Link href="/athena/models" onNavigate={confirmSettingsNavigation} className={buttonVariants({ variant: "outline", className: "min-h-10" })}>
                 Model usage and costs
               </Link>
             </nav>
