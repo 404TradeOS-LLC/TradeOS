@@ -569,6 +569,8 @@ The shared Today, job, and Athena composers support one photo with a local previ
 
 The optional `ATHENA_MONTHLY_SPEND_CAP_USD` environment setting is owned by deployment operators. Its default is unset. Gemini’s draft path reads the organization-scoped recorded cost ledger for the UTC calendar month after the daily check passes. Zero or invalid nonempty values fail closed for real drafts. The legacy `OrganizationSettings.settingsJson.aiMonthlyBudget` value remains compatible storage. Token reporting, provider pricing, and approval rules keep their existing consumers. Concurrent requests can pass both ledger checks before recording usage. The monthly total covers retained generation rows. Shorter generation retention can remove usage before the month ends.
 
+The owner/admin Models & Cost panel displays recorded monthly estimates and the configured trigger.
+
 ## Source review status
 
 Owners and admins can view the deployed Source Authority Registry’s review state, data date and revalidation dates in Athena Ops. The panel uses the registry’s evidence freshness calculation and makes no source network requests.

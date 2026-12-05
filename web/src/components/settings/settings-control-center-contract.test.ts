@@ -289,3 +289,11 @@ test("only workspace managers see the revisioned Athena organization policy cont
   assert.match(form, /error\.status === 409/);
   assert.match(form, /role="alert"/);
 });
+
+test("Athena Models loads monthly estimates independently from historical metrics", async () => {
+  const page = await readSource("../../app/(app)/athena/models/page.tsx");
+  assert.match(page, /<Suspense[\s\S]*?<MonthlySpendPanel token=\{token\}/);
+  assert.match(page, /getAthenaMonthlySpend\(token\)\.catch\(\(\) => null\)/);
+  assert.match(page, /Estimated spend this month/);
+  assert.match(page, /Monthly spending limit is unconfigured/);
+});
