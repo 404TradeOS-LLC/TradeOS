@@ -102,6 +102,10 @@ Implements the merged design (`docs/athena/roadmap/customer-estimate-send-path-d
 
 The Gemini adapter factory and draft capability now resolve provider mode and model from the same deployment configuration. Model defaults and the fake and disabled paths remain compatible.
 
+## Athena daily spend visibility
+
+Athena Models & Cost shows the existing daily Gemini circuit breaker when deployment settings enable Gemini drafts. Its spend comes from recorded generation runs. The current UTC day is independent of the historical usage window.
+
 ## Athena Settings diagnostics and model usage
 
 Settings removes sample Knowledge Engine health figures and marks the dormant embeddings and cache controls unavailable. Administrators can open the existing diagnostics and model-usage pages from Settings. The pages label monetary telemetry as estimates.

@@ -16,6 +16,10 @@ related_docs:
 
 ASC-005 provider foundation uses the shared deployment resolver for adapter and Gemini model selection. Merged as #1299 (squash `6e331bc2`); #1289 (dictation/photo, Gemini photo request body) merged as `ba0a96ac`. This slice only changes adapter configuration. Per-request routing and benchmarked fallback remain open.
 
+## Athena daily spend visibility
+
+ASC-023 daily spend visibility on `feat/athena-daily-spend-visibility` from `1a823d5d`. Operator Models & Cost reuses the existing Gemini ledger via the observability role gate. Monthly budgets and atomic reservations remain open.
+
 ## Athena Settings diagnostics and model usage
 
 The diagnostics truth slice on `fix/athena-settings-diagnostic-truth` at `e75c4d4a` removes unsupported health figures and disconnected Knowledge Engine controls and points owners to existing Athena observability. The organization draft-policy PR #1313 remains separately gated for signed-in staging.
