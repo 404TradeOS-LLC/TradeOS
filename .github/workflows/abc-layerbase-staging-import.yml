@@ -208,6 +208,16 @@ jobs:
           # libpq rejects Prisma-only query parameters (?schema=public);
           # sslmode=verify-full is a real libpq parameter and is kept.
           psql_url="$(printf '%s' "${DATABASE_URL}" | sed -E 's/[?&]schema=[^&]*//g')"
+          # sslmode=verify-full needs a root CA file; the runner has none at
+          # ~/.postgresql/root.crt (dry run 47523669380 failed on exactly
+          # this), so point libpq at the system trusted roots instead. Full
+          # verification still holds — this does not weaken sslmode. Only
+          # append when the owner-placed URL does not already set one.
+          case "${psql_url}" in
+            *sslrootcert=*) ;;
+            *"?"*) psql_url="${psql_url}&sslrootcert=system" ;;
+            *) psql_url="${psql_url}?sslrootcert=system" ;;
+          esac
           # Free databases sleep after 15 minutes idle and wake in 1-5 s;
           # allow a few bounded reconnects for the wake, then fail.
           export PGCONNECT_TIMEOUT=60
