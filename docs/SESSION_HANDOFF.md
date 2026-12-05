@@ -22,7 +22,7 @@ related_docs:
 
 ## Athena source review status
 
-AIE-017 and ASC-024 reuse the merged AIE-006 registry in Athena Ops. Registered source review dates and overdue states share the same UTC boundary as evidence verification. Live source availability and ingestion freshness remain open.
+AIE-017 and ASC-024 reuse the merged AIE-006 registry in Athena Ops. The panel uses the registry’s UTC review window. Evidence verification applies its own expiry comparison when evaluating individual claims. Live source availability and ingestion freshness remain open.
 
 ## Shared Athena provider selection (ASC-005)
 
