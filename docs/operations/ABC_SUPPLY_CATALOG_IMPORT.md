@@ -186,7 +186,7 @@ wiring, TLS `verify-full` preflight + bootstrap guard assertions, live
 headroom gate) runs first; `import` runs when no `resume_run_id` is
 given; `resume` runs instead when one is given. The preflight asserts
 the database name is `tradeos_abc_catalog_staging`, the role is
-`tradeos_abc_catalog_writer`, the connection is TLS (proven client-side: psql `\conninfo` must show an `SSL connection` line — the earlier server-side guard read the stock `pg_stat_ssl` view, which observes the pooler-to-server leg behind the pooled host, not the client leg; dry run 47532309899 failed on it), the writer holds
+`tradeos_abc_catalog_writer`, the connection is TLS (proven client-side: psql `\conninfo` must show the psql 18 table row `SSL Connection|true` — the runner installs psql 18, which rewrote `\conninfo` as a table, so the psql <=17 sentence `SSL connection (protocol: ...)` is still accepted as an alternative but no longer matches on the runner; dry run 47535641518 failed on exactly that mismatch, and the failure branch now prints the conninfo output — the earlier server-side guard read the stock `pg_stat_ssl` view, which observes the pooler-to-server leg behind the pooled host, not the client leg; dry run 47532309899 failed on it), the writer holds
 no superuser/BYPASSRLS privilege, all four tables exist with forced
 RLS and the `catalog_read` / `ingestion_insert` / `ingestion_update`
 policies, the writer has exactly SELECT/INSERT/UPDATE (no DELETE or

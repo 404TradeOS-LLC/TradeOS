@@ -255,10 +255,26 @@ jobs:
           # server-side guard raised "connection to the catalog database
           # is not TLS". psql's \conninfo reports the SSL status of its
           # own libpq connection, so it proves the client leg directly and
-          # is pooler-proof. Fail closed when the SSL line is absent.
-          conninfo="$(psql "${psql_url}" -X -At -c '\conninfo')"
-          if ! printf '%s' "${conninfo}" | grep -q 'SSL connection'; then
+          # is pooler-proof. Fail closed when the SSL proof is absent.
+          # Match the psql 18 table row: psql 18 rewrote \conninfo as a
+          # table, so it prints `SSL Connection|true` (under -At) instead
+          # of the psql <=17 sentence `SSL connection (protocol: ...)`.
+          # Grepping for the sentence fails closed on every run against
+          # the runner's psql 18 — dry run 47535641518 on main 62e425b3
+          # connected under sslmode=verify-full yet raised "psql
+          # connection to the catalog database is not TLS". The sentence
+          # stays as an accepted alternative for older clients. Print the
+          # conninfo output on failure: it carries no credentials (only
+          # host/user/database/port and true/false flags), and swallowing
+          # it is what cost a full round to diagnose 47535641518.
+          # Distinguish a psql failure from a plaintext connection.
+          if ! conninfo="$(psql "${psql_url}" -X -At -c '\conninfo')"; then
+            echo "::error::psql \conninfo failed to run; cannot prove TLS. Refusing to import."
+            exit 1
+          fi
+          if ! printf '%s' "${conninfo}" | grep -qiE 'SSL Connection[[:space:]]*[|][[:space:]]*true|SSL connection \(protocol:'; then
             echo "::error::psql connection to the catalog database is not TLS (conninfo shows no SSL connection). Refusing to import."
+            printf '%s\n' "${conninfo}"
             exit 1
           fi
           # Identity and the #1305 bootstrap guard state (TLS is proven

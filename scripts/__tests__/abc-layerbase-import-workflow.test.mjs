@@ -81,7 +81,22 @@ test("Layerbase import preflight proves TLS client-side with psql conninfo", () 
   assert.ok(!step.run.includes("ssl_is_used()"), "preflight must not call the non-existent ssl_is_used()");
   assert.ok(!step.run.includes("pg_stat_ssl"), "preflight must not read pg_stat_ssl: behind the pooled host it sees the pooler leg, not the client leg");
   assert.match(step.run, /\\conninfo/, "preflight must ask psql for its own connection info");
-  assert.match(step.run, /grep -q 'SSL connection'/, "preflight must fail closed when conninfo shows no SSL connection");
+  // psql 18 rewrote \conninfo as a table: it prints the row
+  // `SSL Connection|true` (under -At) instead of the psql <=17 sentence
+  // `SSL connection (protocol: ...)`. Grepping for the sentence fails
+  // closed on every run against the runner's psql 18: dry run
+  // 47535641518 on main 62e425b3 connected under sslmode=verify-full
+  // yet raised "psql connection to the catalog database is not TLS".
+  // The sentence stays as an accepted alternative for older clients.
+  assert.ok(!step.run.includes("grep -q 'SSL connection'"), "preflight must not grep for the psql <=17 sentence: psql 18 prints a table row instead");
+  assert.ok(step.run.includes("SSL Connection[[:space:]]*[|][[:space:]]*true"), "preflight must match the psql 18 \\conninfo table row (SSL Connection|true)");
+  assert.ok(step.run.includes("SSL connection \\(protocol:"), "preflight must still accept the psql <=17 sentence as an alternative");
+  // A psql failure and a plaintext connection must fail differently, and
+  // the not-TLS branch must print the conninfo output: it carries no
+  // credentials, and swallowing it cost a full round to diagnose
+  // 47535641518.
+  assert.match(step.run, /if ! conninfo="\$\(psql /, "a psql failure must fail with its own message, not the not-TLS message");
+  assert.ok(step.run.includes('printf \'%s\\n\' "${conninfo}"'), "the not-TLS branch must print the conninfo output for diagnosis");
 });
 
 test("Layerbase import workflow jobs stay main-only", () => {
