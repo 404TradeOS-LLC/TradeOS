@@ -16,6 +16,10 @@ related_docs:
 
 ASC-005 provider foundation uses the shared deployment resolver for adapter and Gemini model selection. Merged as #1299 (squash `6e331bc2`); #1289 (dictation/photo, Gemini photo request body) merged as `ba0a96ac`. This slice only changes adapter configuration. Per-request routing and benchmarked fallback remain open.
 
+## Athena Settings diagnostics and model usage
+
+The diagnostics truth slice on `fix/athena-settings-diagnostic-truth` at `e75c4d4a` removes unsupported health figures and disconnected Knowledge Engine controls and points owners to existing Athena observability. The organization draft-policy PR #1313 remains separately gated for signed-in staging.
+
 ## Concurrent organization settings saves
 
 Concurrency fix merged as #1311 (squash `86caa054`), built on `06e8c4f6`. Both shared settings writers acquire the existing organization row lock before reading JSON. Tenant policy can reuse this ordering when it adds revision checks and an audit trail. Legacy client adoption merged in #1309 at `06e8c4f6`.

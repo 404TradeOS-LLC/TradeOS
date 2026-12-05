@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import type { ChangeEvent } from "react";
 import {
@@ -15,7 +16,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -713,6 +714,12 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
     }
   }
 
+  function confirmSettingsNavigation(event: { preventDefault(): void }) {
+    if (dirty && !window.confirm("Leave Settings and discard unsaved changes?")) {
+      event.preventDefault();
+    }
+  }
+
   async function saveChanges() {
     if (!dirty) return;
 
@@ -1235,6 +1242,17 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
               />
             ))
           )}
+
+          {initialWorkspaceData.canManageWorkspace && ["ai", "knowledge-engine"].includes(selectedSection.id) ? (
+            <nav aria-label="Athena observability" className="flex flex-wrap gap-2">
+              <Link href="/athena/ops" onNavigate={confirmSettingsNavigation} className={buttonVariants({ variant: "outline", className: "min-h-10" })}>
+                Athena diagnostics
+              </Link>
+              <Link href="/athena/models" onNavigate={confirmSettingsNavigation} className={buttonVariants({ variant: "outline", className: "min-h-10" })}>
+                Model usage and costs
+              </Link>
+            </nav>
+          ) : null}
 
           {selectedSection.id === "team" && authSubject ? (
             <Card className="rounded-[24px] border-border/70">

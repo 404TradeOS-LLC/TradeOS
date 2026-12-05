@@ -86,7 +86,7 @@ export default async function AthenaOpsPage({ searchParams }: { searchParams: Pr
           <SummaryMetricCard label="Latency p50" value={formatAthenaMs(overview.latencyMsP50)} />
           <SummaryMetricCard label="Latency p95" value={formatAthenaMs(overview.latencyMsP95)} />
           <SummaryMetricCard label="Latency p99" value={formatAthenaMs(overview.latencyMsP99)} />
-          <SummaryMetricCard label="Total cost" value={formatAthenaUsd(overview.totalCostUsd)} />
+          <SummaryMetricCard label="Estimated cost" value={formatAthenaUsd(overview.totalCostUsd)} />
           <SummaryMetricCard label="Avg. trace completeness" value={formatAthenaPercent(overview.averageTraceCompleteness)} />
         </div>
       ) : (
