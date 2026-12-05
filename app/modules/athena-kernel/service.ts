@@ -934,23 +934,26 @@ export class AthenaKernelService {
     // Daily Gemini spend cap (founder-approved 2026-11-26): enforced before
     // EVERY real provider attempt. The kernel never re-fires generateDraft
     // inside one request, so each client-level retry is a fresh
-    // produceDraftResponse call and re-checks the cap - a retry can never
-    // double-spend past it. The fake provider never spends, so it is never
-    // capped. On a trip, no model call is made; the pause is recorded as a
+    // produceDraftResponse call and re-checks recorded spend. In-flight
+    // usage can still exceed the threshold. The fake provider never spends,
+    // so it is never capped. On a trip, the pause is recorded as a
     // model/error telemetry span (errorCode athena_daily_spend_cap_reached)
     // so it is visible in observability alongside the cost-spike alert.
     if (input.provider instanceof GoogleGeminiAthenaProvider) {
       const spend = await getDailySpendStatus({ orgId: input.orgId, capUsd: input.dailySpendCapUsd });
       if (spend.reached) {
+        const message = spend.capUsd === 0
+          ? "Athena draft responses are paused because the configured daily budget is zero."
+          : "Athena draft responses are paused because the daily budget has been reached. The budget resets at midnight UTC.";
         await input.emitSpan("model", "error", 0, {
           errorCode: "athena_daily_spend_cap_reached",
           dailySpendUsd: spend.spentUsd,
           dailySpendCapUsd: spend.capUsd,
         });
         return {
-          summary: "Athena draft responses are paused for today — the daily budget has been reached. They resume tomorrow.",
+          summary: message,
           message: null,
-          warnings: [{ code: "athena_daily_spend_cap_reached", message: "Athena draft responses are paused for today — the daily budget has been reached. They resume tomorrow." }],
+          warnings: [{ code: "athena_daily_spend_cap_reached", message }],
         };
       }
     }

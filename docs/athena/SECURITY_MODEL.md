@@ -400,9 +400,10 @@ off.
 The daily spend cap (`ATHENA_DAILY_SPEND_CAP_USD`, default $1.00/day, `0` = kill
 switch) bounds abuse of the key: once the day's recorded generation-run spend
 reaches the cap, the kernel returns a paused response and never calls the
-provider, so a runaway client or retry storm cannot burn unbounded Gemini spend.
-The cap is enforced per organization per UTC day from the generation-run ledger
-and checked before every provider attempt. Provider and request timeouts are
+provider. The cap is checked per organization per UTC day from the
+generation-run ledger before every provider attempt. Concurrent calls can
+pass the same check before their usage is recorded, and timed-out calls may
+consume provider usage that has yet to reach the ledger. Provider and request timeouts are
 terminal (`retryable: false`, Fluid PR-3): the kernel no longer invites a retry
 after a timeout, and the web client no longer offers "Retry safely" on a thrown
 504, so a timeout cannot start a retry storm that re-runs the whole kernel per
@@ -420,7 +421,9 @@ the caller's session org and raises 42501 unless the requested org equals the
 session org — it can never return another org's spend, and a call with no
 session org raises instead of silently returning 0. It is left with the
 default PUBLIC execute grant (migrations run before role provisioning); it
-reveals only the org's aggregate spend, never per-actor rows.
+reveals only the org's aggregate spend, never per-actor rows. The Athena
+observability endpoint exposes this total under its existing owner/admin
+role check and uses the organization derived from the authenticated session.
 ## Validation runtime dependency repair
 
 Zod 4.6.7 replaces vulnerable validation code, including the nested Vercel validator through `$zod`. Constrained oversized collections reject before element parsing in the regression test. GUID parsing preserves existing identifier syntax only; tool grants, server-side record checks, approval gates, idempotency and forced tenant RLS are unchanged. Production code does not use the bundled Zod 3 compatibility entry point. See `docs/architecture/API_VALIDATION_RUNTIME_UPGRADE.md` for dependency versions, verification and rollback.

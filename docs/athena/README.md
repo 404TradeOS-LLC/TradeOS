@@ -294,6 +294,10 @@ summary. Staging-first verification with a real Gemini call is required before a
 production env change; the API key is a Vercel env var only, supplied by the
 founder via the Secure Vault.
 
+## Athena daily spend visibility
+
+The owner/admin Models & Cost page shows recorded daily spend, the circuit-breaker trigger, and the UTC reset boundary. Concurrent in-flight requests can add spend. The panel follows the deployment provider configuration and does not change the spending check.
+
 ## Daily Gemini spend cap (2026-11-26)
 
 The kernel enforces a daily spend cap on real Gemini drafts before any provider
