@@ -15,7 +15,7 @@ import {
   resolveAthenaWindowPreset,
 } from "@/lib/athena-overview-model";
 import { describeAthenaLoadError, type AthenaLoadOutcome } from "@/lib/athena-state";
-import { getAthenaCostSummary, getAthenaModelMetrics, type AthenaCostSummary, type AthenaModelMetric } from "@/lib/api";
+import { getAthenaCostSummary, getAthenaDailySpend, getAthenaModelMetrics, type AthenaCostSummary, type AthenaDailySpend, type AthenaModelMetric } from "@/lib/api";
 
 export const metadata: Metadata = {
   title: "Athena Models & Cost | TradeOS",
@@ -37,6 +37,8 @@ export default async function AthenaModelsPage({ searchParams }: { searchParams:
   const preset = resolveAthenaWindowPreset(query.window);
   const window = buildAthenaWindow(preset);
 
+  const { token } = access;
+  const dailySpend = getAthenaDailySpend(token).catch(() => null);
   let models: AthenaModelMetric[] = [];
   let cost: AthenaCostSummary | null = null;
   let loadState: AthenaLoadOutcome | null = null;
@@ -47,12 +49,14 @@ export default async function AthenaModelsPage({ searchParams }: { searchParams:
     loadState = describeAthenaLoadError(error);
   }
 
+  const budget = await dailySpend;
   const isEmpty = models.length === 0 && (!cost || cost.totalEstimatedUsd === 0);
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Models & Cost" backHref="/athena" backLabel="Athena" description="Per-model usage and estimated cost for Athena." />
       <AthenaSectionTabs active="models" />
+      <DailySpendPanel budget={budget} />
 
       {loadState || !cost ? (
         <AthenaStatePanel state={loadState ?? { kind: "error", message: "Unable to load model and cost metrics." }} />
@@ -154,5 +158,31 @@ export default async function AthenaModelsPage({ searchParams }: { searchParams:
         </>
       )}
     </div>
+  );
+}
+
+function DailySpendPanel({ budget }: { budget: AthenaDailySpend | null }) {
+  const active = budget && budget.state !== "inactive" ? budget : null;
+  return (
+    <TableSection title="Daily Gemini circuit breaker" description="Current UTC day. In-flight requests may add spend.">
+      {active ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <SummaryMetricCard label="Recorded spend today" value={formatAthenaUsd(active.estimatedSpendUsd)} />
+            <SummaryMetricCard label="Daily trigger" value={formatAthenaUsd(active.capUsd)} />
+          </div>
+          <p className="mt-3 text-sm text-muted-foreground">
+            {active.state === "reached" ? "Gemini drafts are paused by the circuit breaker." : "Recorded spend is below the circuit breaker."}
+            {active.capUsd !== 0 ? (
+              <> Resets at <time dateTime={active.resetsAt}>midnight UTC</time>.</>
+            ) : null}
+          </p>
+        </>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {budget?.state === "inactive" ? "Gemini drafts are inactive in this deployment." : "Daily spend status unavailable."}
+        </p>
+      )}
+    </TableSection>
   );
 }

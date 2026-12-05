@@ -16,6 +16,10 @@ related_code:
 
 Workspace Settings and CRM company profile saves serialize updates to the shared organization settings document. Concurrent writes preserve keys owned by the other save path.
 
+## Athena daily spend visibility
+
+`GET /api/v1/athena/observability/daily-spend` uses the existing owner/admin observability gate. When real Gemini drafts are configured, returns `{ state, estimatedSpendUsd, capUsd, resetsAt }` for the authenticated organization and current UTC day. State is `below_limit` or `reached`. Deployments with inactive Gemini drafts receive `{ state: "inactive" }`. The endpoint reads the kernel’s existing recorded-spend ledger.
+
 ## Athena deployment configuration
 
 Authenticated clients can discover model-draft configuration through `GET /api/v1/athena/capabilities`. The endpoint exposes the version and draft capability from the internal deployment resolver.
