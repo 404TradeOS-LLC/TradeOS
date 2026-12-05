@@ -81,15 +81,16 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
       if (!current) return;
       leafletMap = L.map(element, { scrollWheelZoom: false, zoomAnimation: false });
       const failedTiles = new Set<HTMLElement>();
+      const clearTileError = ({ tile }: import("leaflet").TileEvent) => {
+        if (failedTiles.delete(tile) && current) setMapError(failedTiles.size > 0);
+      };
       L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19,
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       }).on("tileerror", ({ tile }: import("leaflet").TileErrorEvent) => {
         failedTiles.add(tile);
         if (current) setMapError(true);
-      }).on("tileload tileunload", ({ tile }: import("leaflet").TileEvent) => {
-        if (failedTiles.delete(tile) && current) setMapError(failedTiles.size > 0);
-      }).addTo(leafletMap);
+      }).on("tileload", clearTileError).on("tileunload", clearTileError).addTo(leafletMap);
       setMap(leafletMap);
     }).catch(() => { if (current) setMapError(true); });
     return () => { current = false; leafletMap?.remove(); };
