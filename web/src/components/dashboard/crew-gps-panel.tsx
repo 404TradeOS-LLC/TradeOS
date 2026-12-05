@@ -1,0 +1,163 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import "leaflet/dist/leaflet.css";
+import { Button } from "@/components/ui/button";
+import { teamTimeRequest } from "@/lib/team-time-api";
+
+type CrewLocation = {
+  shiftId: string;
+  name: string;
+  job: string;
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number;
+  seenAt: string;
+};
+
+export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: string }) {
+  const [receivedLocations, setLocations] = useState<CrewLocation[]>([]);
+  const [status, setStatus] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [displayAt, setDisplayAt] = useState(0);
+  const [showMap, setShowMap] = useState(false);
+  const [map, setMap] = useState<import("leaflet").Map | null>(null);
+  const [mapError, setMapError] = useState(false);
+  const container = useRef<HTMLDivElement>(null);
+  const fitted = useRef<import("leaflet").Map | null>(null);
+
+  const locations = useMemo(() => receivedLocations.filter(
+    (point) => displayAt - Date.parse(point.seenAt) < 600_000
+  ), [displayAt, receivedLocations]);
+
+  useEffect(() => {
+    let current = true;
+    let pending = false;
+    async function refresh() {
+      setDisplayAt(Date.now());
+      if (!pending && document.visibilityState === "visible") {
+        pending = true;
+        try {
+          const data = await teamTimeRequest<{ locations: CrewLocation[] }>("location_list", { orgId });
+          if (!current) return;
+          setLocations(data.locations);
+          setDisplayAt(Date.now());
+          setStatus("ready");
+        } catch {
+          if (!current) return;
+          setLocations([]);
+          setStatus("unavailable");
+        } finally {
+          pending = false;
+        }
+      }
+    }
+    const refreshVisible = () => { if (document.visibilityState === "visible") void refresh(); };
+    const poll = window.setInterval(refreshVisible, 30_000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    void refresh();
+    return () => {
+      current = false;
+      window.clearInterval(poll);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
+  }, [orgId]);
+
+  useEffect(() => {
+    const next = Math.min(...receivedLocations.flatMap(({ seenAt }) => {
+      const seen = Date.parse(seenAt);
+      return [seen + 120_000, seen + 600_000].filter((at) => at > displayAt);
+    }));
+    if (!Number.isFinite(next)) return;
+    const clock = window.setTimeout(() => setDisplayAt(Date.now()), Math.max(0, next - Date.now()));
+    return () => window.clearTimeout(clock);
+  }, [displayAt, receivedLocations]);
+
+  useEffect(() => {
+    if (!showMap || !container.current) return;
+    const element = container.current;
+    let current = true;
+    let leafletMap: import("leaflet").Map | undefined;
+    void import("leaflet").then((L) => {
+      if (!current) return;
+      leafletMap = L.map(element, { scrollWheelZoom: false, zoomAnimation: false });
+      const failedTiles = new Set<HTMLElement>();
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      }).on("tileerror", ({ tile }: import("leaflet").TileErrorEvent) => {
+        failedTiles.add(tile);
+        if (current) setMapError(true);
+      }).on("tileload tileunload", ({ tile }: import("leaflet").TileEvent) => {
+        if (failedTiles.delete(tile) && current) setMapError(failedTiles.size > 0);
+      }).addTo(leafletMap);
+      setMap(leafletMap);
+    }).catch(() => { if (current) setMapError(true); });
+    return () => { current = false; leafletMap?.remove(); };
+  }, [showMap]);
+
+  useEffect(() => {
+    if (!showMap || !map || !locations.length) return;
+    let current = true;
+    let layer: import("leaflet").LayerGroup | undefined;
+    void import("leaflet").then((L) => {
+      if (!current) return;
+      layer = L.layerGroup().addTo(map);
+      const points: import("leaflet").LatLngTuple[] = [];
+      for (const point of locations) {
+        const popup = document.createElement("div");
+        popup.textContent = `${point.name} · ${point.job} · ${new Date(point.seenAt).toLocaleTimeString([], { timeZone, hour: "numeric", minute: "2-digit" })}`;
+        const position: import("leaflet").LatLngTuple = [point.latitude, point.longitude];
+        const color = displayAt - Date.parse(point.seenAt) >= 120_000 ? "#b47831" : "#2563eb";
+        L.marker(position, {
+          title: point.name,
+          icon: L.divIcon({
+            className: "",
+            html: `<span style="display:block;width:18px;height:18px;border:2px solid white;border-radius:50%;background:${color}"></span>`,
+            iconSize: [18, 18],
+            iconAnchor: [9, 9],
+          }),
+        }).bindPopup(popup).addTo(layer);
+        points.push(position);
+      }
+      if (fitted.current !== map) {
+        map.fitBounds(points, { maxZoom: 15, padding: [24, 24] });
+        fitted.current = map;
+      }
+    }).catch(() => { if (current) setMapError(true); });
+    return () => { current = false; layer?.remove(); };
+  }, [displayAt, locations, map, showMap, timeZone]);
+
+  return (
+    <section aria-label="Crew GPS" className="space-y-2 border-t border-border p-4">
+      <h3 className="text-sm font-semibold">Crew GPS</h3>
+      <p className="text-xs text-muted-foreground">Last received device positions from people sharing during an open shift.</p>
+      {status === "loading" ? <p role="status" className="text-xs">Loading crew locations…</p> : null}
+      {status === "unavailable" ? <p role="status" className="text-xs">Crew GPS is unavailable. Scheduled jobsite details are above.</p> : null}
+      {status === "ready" && !locations.length ? <p className="text-xs">No recent locations are being shared.</p> : null}
+      {locations.length > 0 ? (
+        <>
+          <Button type="button" size="sm" variant="outline" aria-expanded={showMap} onClick={() => {
+            setMap(null);
+            setMapError(false);
+            setShowMap(!showMap);
+          }}>{showMap ? "Hide crew map" : "Show crew map"}</Button>
+          {!showMap ? <p className="text-xs text-muted-foreground">The basemap requests the viewed area from OpenStreetMap.</p> : null}
+          <ul className="divide-y divide-border text-sm">
+            {locations.map((point) => (
+              <li key={point.shiftId} className="py-2">
+                <p className="font-medium">{point.name} · {point.job}</p>
+                <p className="text-xs text-muted-foreground">
+                  {displayAt - Date.parse(point.seenAt) >= 120_000 ? "Stale · " : ""}
+                  Last seen <time dateTime={point.seenAt}>{new Date(point.seenAt).toLocaleTimeString([], { timeZone, hour: "numeric", minute: "2-digit" })}</time>
+                  {" · "} Accuracy about {Math.round(point.accuracyMeters)} m
+                </p>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {showMap ? <div hidden={!locations.length}><div ref={container} className="today-day-map" role="region" aria-label="Map of last reported crew locations" /></div> : null}
+      {showMap && mapError ? <p role="status" className="text-xs">The map is unavailable. Crew details are listed above.</p> : null}
+    </section>
+  );
+}

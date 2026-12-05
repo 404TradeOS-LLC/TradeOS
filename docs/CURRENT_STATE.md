@@ -2785,3 +2785,7 @@ Founder decision Dec 4, 2026 (Billy: "use your recommendation for most" — Forg
 ## Athena dictation and jobsite photo review
 
 Today, the job workspace, and the Athena page share the same composer. The dictation control inserts browser-recognized speech into editable text and falls back to keyboard typing or system dictation. A single jobsite photo is resized and re-encoded to JPEG on-device. The composer shows a removable thumbnail before Send, and the authenticated Athena chat sends the image to Gemini for a draft response. No new storage, action authority, or credentials are needed. Live device and staging acceptance are pending.
+
+## Team & Time crew GPS
+
+The staging Team & Time clock lets a worker opt in during an assigned open shift. The foreground page samples the device about once a minute. Authorized supervisors see last-known locations in a separate Crew GPS panel on Today and can open the map. A missing permission, signal or browser capability never prevents a punch or changes payroll. Protected schema rollout and signed-in phone validation are pending. The map and list expire stale points even when a refresh fails. Stop disables sampling immediately and can be retried if the server could not confirm it.

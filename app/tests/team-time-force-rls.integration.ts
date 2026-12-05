@@ -102,3 +102,52 @@ test("migrated source-controlled Team & Time foundation precedes FORCE with audi
   expect(owner[0]?.prosecdef).toBe(true);
   expect(owner[0]?.can_bypass).toBe(true);
 });
+
+test("live points are private, removed on clock-out, and cannot be restarted on a closed shift", async () => {
+  const orgId = randomUUID(), userId = randomUUID(), customerId = randomUUID();
+  const projectId = randomUUID(), jobId = randomUUID(), shiftId = randomUUID(), shareId = randomUUID();
+  const serviceAddressId = randomUUID();
+  await expect(admin.$transaction(async (tx) => {
+    await tx.organization.create({ data: { id: orgId, name: "Crew GPS test" } });
+    await tx.appUser.create({ data: { id: userId, authSubject: userId, email: `${userId}@example.com` } });
+    await tx.customer.create({ data: { id: customerId, orgId, name: "Synthetic customer" } });
+    await tx.project.create({ data: { id: projectId, orgId, customerId, name: "Synthetic project" } });
+    await tx.serviceAddress.create({ data: { id: serviceAddressId, orgId, customerId, label: "Site", addressLine1: "1 Test Street", city: "Indianapolis", state: "IN", postalCode: "46201" } });
+    await tx.job.create({ data: {
+      id: jobId, orgId, customerId, projectId, serviceAddressId, createdById: userId, jobNumber: `GPS-${jobId.slice(0, 8)}`,
+      title: "Synthetic site", jobType: "Punch list", status: "scheduled", priority: "normal",
+    } });
+    await tx.$executeRaw`INSERT INTO public.team_time_shifts
+      (id, org_id, worker_user_id, job_id, last_actor_id, last_action)
+      VALUES (${shiftId}::uuid, ${orgId}::uuid, ${userId}::uuid, ${jobId}::uuid, ${userId}::uuid, 'clock_in')`;
+    const insertPoint = (id = shareId) => tx.$executeRaw`INSERT INTO public.team_time_live_locations
+      (shift_id, share_id, latitude, longitude, accuracy_meters) VALUES
+      (${shiftId}::uuid, ${id}::uuid, 39.4, -87.4, 12)`;
+    const lateShare = randomUUID();
+    const stop = (id: string) => tx.$queryRaw`SELECT public.stop_team_time_location(${shiftId}::uuid, ${id}::uuid)::text`;
+    await stop(lateShare);
+    expect(await insertPoint(lateShare)).toBe(0);
+    await insertPoint();
+    await stop(shareId);
+    expect(await insertPoint()).toBe(0);
+    await insertPoint(randomUUID());
+    const [policy] = await tx.$queryRaw<Array<{ forced: boolean; can_read: boolean }>>`
+      SELECT relrowsecurity AND relforcerowsecurity AS forced,
+        has_table_privilege('tradeos_app', 'public.team_time_live_locations', 'SELECT') AS can_read
+      FROM pg_class WHERE oid = 'public.team_time_live_locations'::regclass`;
+    expect(policy).toEqual({ forced: true, can_read: false });
+    const [event] = await tx.$queryRaw<Array<{ count: number }>>`
+      SELECT count(*)::int FROM public.team_time_events WHERE shift_id = ${shiftId}::uuid`;
+    expect(event.count).toBe(1);
+    await tx.$executeRaw`UPDATE public.team_time_shifts
+      SET ended_at = started_at + interval '1 hour', status = 'pending', last_action = 'clock_out'
+      WHERE id = ${shiftId}::uuid`;
+    const [point] = await tx.$queryRaw<Array<{ count: number }>>`
+      SELECT count(*)::int FROM public.team_time_live_locations WHERE shift_id = ${shiftId}::uuid`;
+    expect(point.count).toBe(0);
+    const [stops] = await tx.$queryRaw<Array<{ count: number }>>`
+      SELECT count(*)::int FROM public.team_time_location_stops WHERE shift_id = ${shiftId}::uuid`;
+    expect(stops.count).toBe(0);
+    await insertPoint();
+  })).rejects.toThrow(/Location sharing requires an open shift/);
+});

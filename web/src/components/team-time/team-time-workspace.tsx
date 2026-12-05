@@ -5,6 +5,7 @@ import { AlertCircle, BriefcaseBusiness, Check, Clock3, Coffee, RefreshCw, Users
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { calculateShiftHours, normalizeCorrectionInput, type Shift } from "@/lib/team-time-model";
+import { ShiftLocationSharing } from "./shift-location-sharing";
 import { PayrollHandoff } from "@/components/team-time/payroll-handoff";
 import { useTeamTimeWorkspace } from "@/components/team-time/use-team-time-workspace";
 
@@ -54,6 +55,7 @@ export function TeamTimeWorkspace() {
         <CardHeader><div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground"><Clock3 className="size-4 text-primary"/>{active ? "On the clock" : "Your assigned job"}</div><CardTitle className="text-xl">{active ? jobs.find((job) => job.id === active.job_id)?.title ?? "Current job" : assigned[0]?.title ?? "Nothing assigned yet"}</CardTitle></CardHeader>
         <CardContent className="space-y-5">
           {active ? <><div className="flex flex-wrap items-baseline gap-3"><strong className="text-3xl tabular-nums">{calculateShiftHours(active, clockNow)} h</strong><span className="text-sm text-muted-foreground">Started {fmt(active.started_at)}{active.break_started_at ? " · On break" : ""}</span></div><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={() => act(active.break_started_at ? "break_end" : "break_start", { shiftId: active.id })}><Coffee className="mr-2 size-4"/>{active.break_started_at ? "End break" : "Start break"}</Button><Button disabled={busy} onClick={() => act("clock_out", { shiftId: active.id, note })}>Clock out</Button></div><label className="grid gap-1.5 text-sm">Work note (optional)<textarea className="min-h-20 rounded-md border bg-background px-3 py-2" maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} placeholder="What did you finish today?"/></label></> : data.workerType && assigned.length ? <><label className="grid gap-1.5 text-sm">Assigned job<select className="h-11 rounded-md border bg-background px-3" value={jobId || assigned[0].id} onChange={(event) => setJobId(event.target.value)}>{assigned.map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}</select></label><Button className="min-h-12 w-full sm:w-auto" disabled={busy} onClick={() => act("clock_in", { jobId: jobId || assigned[0].id })}>Clock in to this job <span aria-hidden="true" className="ml-2">→</span></Button></> : <div className="space-y-2 text-sm text-muted-foreground">{data.workerType ? <p>Ask the office to assign you to a TradeOS job.</p> : <p>Your company needs to set your worker type before you can clock in.</p>}</div>}
+          {active && orgId ? <ShiftLocationSharing key={active.id} orgId={orgId} shiftId={active.id} /> : null}
           <p className="border-t pt-3 text-xs text-muted-foreground">Time is recorded when you submit each action. TradeOS does not verify jobsite location.</p>
         </CardContent>
       </Card>
