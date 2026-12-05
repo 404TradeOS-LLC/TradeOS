@@ -323,6 +323,8 @@ positive cap pauses drafts for the current UTC day. A configured zero cap
 blocks real drafts after the day rolls over as well. Context assembly stays
 read-only.
 
+The optional monthly guard uses the same scoped spend ledger with UTC calendar-month bounds. Context assembly stays read-only. The provider call continues after the spend lookup transaction has closed.
+
 ## S028 boundary
 
 Estimate-to-proposal verification in PR #338 uses the existing authenticated Athena context, permission, and audit/event seams. It does not authorize autonomous AI writes, provider changes, or cross-tenant context expansion.

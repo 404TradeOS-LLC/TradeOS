@@ -24,6 +24,10 @@ Workspace Settings and CRM company profile saves serialize updates to the shared
 
 `GET /api/v1/athena/observability/source-reviews` returns each governed source’s review status, available data date, last review date and revalidation date. The existing observability feature gate and owner/admin roles apply. Review freshness uses the registry’s UTC revalidation rule. This read reports no provider connectivity.
 
+## Athena monthly spend guard
+
+`ATHENA_MONTHLY_SPEND_CAP_USD` is an optional deployment limit per organization per UTC calendar month. A reached positive limit returns a null draft and `athena_monthly_spend_cap_reached`. A configured zero also pauses real drafts. An invalid value pauses them with `athena_monthly_spend_cap_invalid`. The deployment capabilities endpoint reports `restricted` with `monthly-spend-disabled` for zero or invalid monthly configuration if no higher-priority deployment restriction applies.
+
 ## Athena deployment configuration
 
 Authenticated clients can discover model-draft configuration through `GET /api/v1/athena/capabilities`. The endpoint exposes the version and draft capability from the internal deployment resolver.

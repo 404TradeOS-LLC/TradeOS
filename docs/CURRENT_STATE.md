@@ -102,6 +102,10 @@ Implements the merged design (`docs/athena/roadmap/customer-estimate-send-path-d
 
 The Gemini adapter factory and draft capability now resolve provider mode and model from the same deployment configuration. Model defaults and the fake and disabled paths remain compatible.
 
+## Athena monthly spend guard
+
+The optional server deployment variable `ATHENA_MONTHLY_SPEND_CAP_USD` checks each organization’s current UTC month before new Gemini drafts after the daily check passes. It defaults to unset. A nonnegative decimal configures the guard, with zero pausing Gemini drafts. Invalid nonempty values pause Gemini drafts. Concurrent and timed-out requests can incur usage before the ledger reflects it.
+
 ## Athena daily spend visibility
 
 Athena Models & Cost shows the existing daily Gemini circuit breaker when deployment settings enable Gemini drafts. Its spend comes from recorded generation runs. The current UTC day is independent of the historical usage window. Chat identifies a zero-dollar budget as a configured pause, and a reached positive budget as resetting at midnight UTC.
