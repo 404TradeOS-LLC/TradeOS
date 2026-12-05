@@ -24,6 +24,38 @@ const mockPrisma = {
 jest.mock("../db/client", () => ({ prisma: mockPrisma }));
 
 import { buildSendClaimsForEstimate } from "../modules/proposals/sendClaims";
+import {
+  SOURCE_AUTHORITY_REGISTRY,
+  type SourceAuthorityEntry,
+} from "../modules/athena-kernel/sourceRegistry";
+
+/** A reviewed catalog entry for tests: the seed's ABC family is `pending`, so the verified path is exercised through an injected entry — never by promoting the seed. */
+function reviewedAbcEntry(overrides: Partial<SourceAuthorityEntry> = {}): SourceAuthorityEntry {
+  return {
+    id: "test-abc-catalog",
+    family: "abc-catalog",
+    title: "ABC Supply sandbox catalog (test entry)",
+    authority: "ABC Supply",
+    authorityUrl: "https://www.abcsupply.com/",
+    status: "reviewed",
+    provenanceStatus: "documented",
+    reviewer: "test-reviewer",
+    reviewedAt: "2026-11-08",
+    asOfDate: "2026-12-01",
+    revalidateAfterDays: 90,
+    priceKind: "material",
+    reviews: [{ reviewer: "test-reviewer", reviewedAt: "2026-11-08", decision: "approved" }],
+    scope: { suppliers: ["ABC Supply"], note: "Test-only ABC catalog entry." },
+    ...overrides,
+  };
+}
+
+function mockCatalogMaterialWithSupplier(supplierName: string) {
+  mockPrisma.costItem.findMany.mockResolvedValue([
+    { id: "cost-item-1", material: { lastPriceUpdate: RECENT_PRICE, supplier: { name: supplierName } } },
+  ]);
+  mockPrisma.costItem.findFirst.mockResolvedValue(materialCostItemRow());
+}
 
 const NOW = new Date("2026-12-04T12:00:00.000Z");
 const ORG_ID = "org-1";
@@ -147,10 +179,87 @@ describe("buildSendClaimsForEstimate", () => {
 
     // Rule 3 (provenance) fires before Rule 4 (staleness): an
     // undocumented price never reaches the staleness check, so the
-    // service-level stale-material fixture is unachievable in v1 — the
-    // stale label is covered at the verifier level instead.
+    // stale label is covered at the verifier level instead — unless
+    // the AIE-006 registry vouches for the row (see the registry
+    // tests below), which is the one path that makes a service-level
+    // stale-material fixture achievable.
     expect(build.claims[0]?.state).toBe("unverified");
     expect(build.claims[0]?.reason).toBe("no recorded source/date");
+  });
+
+  it("verifies a catalog line whose supplier resolves to a reviewed registry entry (AIE-006)", async () => {
+    mockCatalogMaterialWithSupplier("ABC Supply");
+    const build = await buildSendClaimsForEstimate({
+      proposalId: "proposal-1",
+      estimate: estimateRow(),
+      lines: [lineRow()],
+      proposalAmounts: proposalAmounts(),
+      orgId: ORG_ID,
+      now: NOW,
+      registryEntries: [reviewedAbcEntry(), ...SOURCE_AUTHORITY_REGISTRY],
+    });
+
+    expect(build.refused).toEqual([]);
+    expect(build.claims).toHaveLength(1);
+    const [claim] = build.claims;
+    expect(claim.state).toBe("verified");
+    expect(claim.reason).toBeUndefined();
+    expect(claim.evidence).toHaveLength(2);
+    expect(claim.evidence[0]).toMatchObject({ kind: "org-record", sourceId: "cost-item-1", provenanceStatus: "documented" });
+    expect(claim.evidence[1]).toMatchObject({
+      kind: "reviewed-registry",
+      sourceId: "registry:test-abc-catalog",
+      provenanceStatus: "documented",
+      // The row's lastPriceUpdate wins over the entry date, in full
+      // ISO form (the mock stores it as a Date).
+      asOfDate: "2026-12-01T00:00:00.000Z",
+      expiresAt: "2027-02-06",
+    });
+    expect(build.perLine[0]).toMatchObject({ lineId: "line-1", state: "verified", label: null });
+    expect(build.total.state).toBe("verified");
+  });
+
+  it("keeps a catalog line unverified when its supplier's family is only pending in the seed registry (AIE-006)", async () => {
+    mockCatalogMaterialWithSupplier("ABC Supply");
+    const build = await buildSendClaimsForEstimate({
+      proposalId: "proposal-1",
+      estimate: estimateRow(),
+      lines: [lineRow()],
+      proposalAmounts: proposalAmounts(),
+      orgId: ORG_ID,
+      now: NOW,
+    });
+
+    // No registryEntries passed, so the seed applies — and the seed's
+    // ABC family is pending (no review pass exists), so the row
+    // resolves to nothing and the claim caps at unverified, unchanged
+    // from v1.
+    expect(build.claims[0]?.state).toBe("unverified");
+    expect(build.claims[0]?.evidence).toHaveLength(1);
+    expect(build.claims[0]?.evidence[0]?.kind).toBe("org-record");
+  });
+
+  it("marks a catalog line stale when its registry entry lapsed, even though the price is fresh (AIE-006, D1)", async () => {
+    mockCatalogMaterialWithSupplier("ABC Supply");
+    const build = await buildSendClaimsForEstimate({
+      proposalId: "proposal-1",
+      estimate: estimateRow(),
+      lines: [lineRow()],
+      proposalAmounts: proposalAmounts(),
+      orgId: ORG_ID,
+      now: NOW,
+      registryEntries: [
+        reviewedAbcEntry({ reviewedAt: "2026-08-01", asOfDate: "2026-09-15", reviews: [{ reviewer: "test-reviewer", reviewedAt: "2026-08-01", decision: "approved" }] }),
+        ...SOURCE_AUTHORITY_REGISTRY,
+      ],
+    });
+
+    // The row price (2026-12-01) is 3 days old — inside the 90-day
+    // D1 window — but the entry's revalidate-by date (2026-10-30)
+    // passed, so the claim is stale on the review's expiry, not the
+    // price's age. This is the D1-staleness-fires-for-DB-rows path.
+    expect(build.claims[0]?.state).toBe("stale");
+    expect(build.claims[0]?.reason).toBe("evidence expired 2026-10-30");
   });
 
   it("refuses a catalog line edited after application as drift, naming the fix", async () => {

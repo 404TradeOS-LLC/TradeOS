@@ -2,6 +2,7 @@ import { z } from "zod";
 import { defineTool, successResult, warning } from "../../athena-tool-sdk";
 import type { AthenaToolDefinition, AthenaWarning } from "../../athena-tool-sdk";
 import { listCodeReferencesFromDb } from "../../costbook/codes/service";
+import { selectRenderedCodeReferences } from "../../costbook/codes/registry";
 
 export const costbookCodeReferencesInputSchema = z.object({
   state: z.string().regex(/^[A-Za-z]{2}$/).transform((state) => state.toUpperCase()),
@@ -13,13 +14,15 @@ export const costbookCodeReferencesInputSchema = z.object({
 export type CostbookCodeReferencesInput = z.infer<typeof costbookCodeReferencesInputSchema>;
 export type CostbookCodeReferencesData = Awaited<ReturnType<typeof listCodeReferencesFromDb>>;
 
+export const COSTBOOK_CODE_REFERENCES_TOOL_ID = "tradeos.athena.tools.costbook.code.references";
+
 /** Research only: official references, no legal/engineering certification or tenant data. */
 export function createCostbookCodeReferencesTool(): AthenaToolDefinition<
   CostbookCodeReferencesInput,
   CostbookCodeReferencesData
 > {
   return defineTool({
-    id: "tradeos.athena.tools.costbook.code.references",
+    id: COSTBOOK_CODE_REFERENCES_TOOL_ID,
     version: "1.0.0",
     owner: "athena-tools-costbook",
     name: "Find codes and permits references",
@@ -63,10 +66,9 @@ export function createCostbookCodeReferencesTool(): AthenaToolDefinition<
       }
       // Show local citations first. Keep the chat text bounded even as the
       // registry grows, while retaining the tool's existing data envelope.
-      const references = [
-        ...localReferences,
-        ...data.items.filter((item) => item.county === null),
-      ].slice(0, 3);
+      // The ordering lives in `selectRenderedCodeReferences` so the AIE-006
+      // registry builds `fact` claims from exactly the references shown.
+      const references = selectRenderedCodeReferences(data.items);
       const citations = references.map((item) => `${item.citation} — ${item.sourceUrl}`).join("\n");
       const heading = data.total === 0
         ? "No reviewed references matched this search. Contact the authority having jurisdiction."
