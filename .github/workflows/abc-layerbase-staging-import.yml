@@ -264,7 +264,11 @@ jobs:
             IF current_user <> 'tradeos_abc_catalog_writer' THEN
               RAISE EXCEPTION 'wrong role: % (expected tradeos_abc_catalog_writer)', current_user;
             END IF;
-            IF NOT ssl_is_used() THEN
+            -- There is no ssl_is_used function in PostgreSQL (dry run
+            -- 47525197455 failed the guard on it). The stock
+            -- pg_stat_ssl view carries one row per backend, and the
+            -- current backend's row is visible to its own session.
+            IF NOT (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()) THEN
               RAISE EXCEPTION 'connection to the catalog database is not TLS';
             END IF;
             IF (SELECT rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb FROM pg_roles WHERE rolname = current_user) THEN

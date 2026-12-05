@@ -65,6 +65,24 @@ test("Layerbase import preflight points libpq at the system roots for verify-ful
   assert.match(step.run, /\*sslrootcert=\*\)/);
 });
 
+test("Layerbase import preflight proves TLS with the stock pg_stat_ssl view", () => {
+  const workflow = loadWorkflow(WORKFLOW);
+  const step = stepNamed(workflow, "preflight", PREFLIGHT_STEP);
+  assert.ok(step, "preflight must keep the TLS verify-full step");
+  // ssl_is_used() is not a PostgreSQL function: dry run 47525197455 on
+  // main 13945b8d failed the guard with "function ssl_is_used() does not
+  // exist". The stock pg_stat_ssl view carries one row per backend, and
+  // the current backend's row is visible to its own session.
+  assert.ok(!step.run.includes("ssl_is_used()"), "preflight must not call the non-existent ssl_is_used()");
+  assert.match(step.run, /pg_stat_ssl/);
+  assert.match(step.run, /pg_backend_pid\(\)/);
+  assert.match(
+    step.run,
+    /IF NOT \(SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid\(\)\) THEN/,
+    "the guard must read the current backend's ssl flag from pg_stat_ssl",
+  );
+});
+
 test("Layerbase import workflow jobs stay main-only", () => {
   const workflow = loadWorkflow(WORKFLOW);
   for (const job of ["preflight", "import", "resume"]) {
