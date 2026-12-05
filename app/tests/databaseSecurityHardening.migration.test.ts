@@ -32,6 +32,14 @@ describe("database security hardening migration", () => {
 
     expect(broadGrant).toBeGreaterThanOrEqual(0);
     expect(migrationHistoryRevoke).toBeGreaterThan(broadGrant);
+
+    // Live crew GPS points are service-role-only: the broad grant runs after
+    // every deploy, so the revoke must sit after it or the application role
+    // silently regains SELECT on the table.
+    const liveLocationsRevoke = roleProvisioning.indexOf(
+      "revoke all privileges on table public.team_time_live_locations from %I"
+    );
+    expect(liveLocationsRevoke).toBeGreaterThan(broadGrant);
   });
 
   it("requires updated auth rows to retain their security identity", () => {

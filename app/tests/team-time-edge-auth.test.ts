@@ -14,6 +14,8 @@ const orgB = "20000000-0000-4000-8000-000000000002";
 const userA = "10000000-0000-4000-8000-000000000011";
 const userB = "20000000-0000-4000-8000-000000000021";
 const jobA = "10000000-0000-4000-8000-000000000081";
+const shiftA = "10000000-0000-4000-8000-000000000111";
+const shareId = "10000000-0000-4000-8000-000000000121";
 const shiftB = "20000000-0000-4000-8000-000000000112";
 const rosterRoles = ["owner", "admin", "manager", "dispatcher", "technician"];
 const rosterMemberId = (i: number) => `30000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
@@ -21,9 +23,9 @@ const rosterMemberId = (i: number) => `30000000-0000-4000-8000-${String(i).padSt
 type Call = { table: string; method: string; orgFilter: string | null; key: string | null; offset: string | null; query: string };
 function harness({
   actorId = userA, role = "technician", membershipOrg = orgA,
-  assigned = false, shiftsCount = 0, assignmentDeclined = false, distinctJobs = 0, modernKeys = false, rosterSize = 0,
+  assigned = false, shiftsCount = 0, assignmentDeclined = false, distinctJobs = 0, modernKeys = false, rosterSize = 0, gpsShift = false, stoppedShare = false,
 }: {
-  actorId?: string; role?: string; membershipOrg?: string; assigned?: boolean; shiftsCount?: number; assignmentDeclined?: boolean; distinctJobs?: number; modernKeys?: boolean; rosterSize?: number;
+  actorId?: string; role?: string; membershipOrg?: string; assigned?: boolean; shiftsCount?: number; assignmentDeclined?: boolean; distinctJobs?: number; modernKeys?: boolean; rosterSize?: number; gpsShift?: boolean; stoppedShare?: boolean;
 } = {}) {
   // Fixture job IDs the bootstrap can discover through assignments/shifts.
   // Distinct valid UUIDs so the jobs in-list filter is meaningful.
@@ -119,7 +121,14 @@ function harness({
       const limit = Number(u.searchParams.get("limit") ?? "200");
       return Response.json(rows.slice(offset, offset + limit));
     }
+    if (table === "rpc/stop_team_time_location") return new Response(null, { status: 204 });
+    if (table === "team_time_live_locations") {
+      return Response.json(init.method === "GET" || (stoppedShare && init.method === "POST") ? [] : [{ shift_id: shiftA }]);
+    }
     if (table === "team_time_shifts") {
+      if (gpsShift && u.searchParams.get("id") === `eq.${shiftA}` && u.searchParams.get("org_id") === `eq.${membershipOrg}`) {
+        return Response.json([{ id: shiftA, org_id: membershipOrg, worker_user_id: userA, job_id: jobA, status: "open", ended_at: null }]);
+      }
       const offset = Number(u.searchParams.get("offset") ?? "0");
       const limit = Number(u.searchParams.get("limit") ?? "200");
       const remaining = Math.max(0, shiftsCount - offset);
@@ -139,7 +148,7 @@ function harness({
   vm.runInNewContext(js, {
     Deno: {
       env: { get: (name: string) => ({
-        SUPABASE_URL: "https://staging.supabase.co",
+        SUPABASE_URL: "https://qfbgdkbamfaasmtjfyru.supabase.co",
         SUPABASE_ANON_KEY: "test-publishable",
         SUPABASE_SERVICE_ROLE_KEY: "test-bypass-role",
         ...(modernKeys ? {
@@ -288,4 +297,49 @@ test("the live-source security contract retains server JWT checks and member/job
   expect(edgeSource).toMatch(/job_assignments/);
   expect(edgeSource).toMatch(/service_role|key\('secret'\)/);
   expect(edgeSource).not.toMatch(/Deno\.env\.get\('SUPABASE_SERVICE_ROLE_KEY'\).*console/);
+});
+
+
+test("only supervisors can read live positions and the query restricts open shifts to their organization", async () => {
+  const worker = harness({ gpsShift: true });
+  expect((await worker.request({ action: "location_list", orgId: orgA })).status).toBe(403);
+  expect(worker.calls.some((call) => call.table === "team_time_live_locations")).toBe(false);
+  const supervisor = harness({ role: "dispatcher" });
+  expect((await supervisor.request({ action: "location_list", orgId: orgB })).status).toBe(403);
+  expect((await supervisor.request({ action: "location_list", orgId: orgA })).status).toBe(200);
+  const query = new URLSearchParams(supervisor.calls.find((call) => call.table === "team_time_live_locations")?.query);
+  expect(query.get("shift.org_id")).toBe(`eq.${orgA}`);
+  expect(query.get("shift.ended_at")).toBe("is.null");
+  expect(query.get("seen_at")).toMatch(/^gte\./);
+});
+
+test("only the worker on the open assigned shift can start or refresh their share", async () => {
+  const point = { orgId: orgA, shiftId: shiftA, shareId, latitude: 39.4, longitude: -87.4, accuracyMeters: 12 };
+  const other = harness({ gpsShift: true, actorId: userB, role: "owner" });
+  expect((await other.request({ action: "location_start", ...point })).status).toBe(403);
+  expect(other.calls.some((call) => call.table === "team_time_live_locations")).toBe(false);
+  const unassigned = harness({ gpsShift: true });
+  expect((await unassigned.request({ action: "location_start", ...point })).status).toBe(403);
+  const worker = harness({ gpsShift: true, assigned: true });
+  expect((await worker.request({ action: "location_start", ...point, latitude: 91 })).status).toBe(400);
+  expect((await worker.request({ action: "location_start", ...point })).status).toBe(200);
+  expect((await worker.request({ action: "location_update", ...point })).status).toBe(200);
+  expect((await worker.request({ action: "location_stop", orgId: orgA, shiftId: shiftA, shareId })).status).toBe(200);
+  const queries = worker.calls.filter((call) => call.table === "team_time_live_locations");
+  expect(queries.map((call) => call.method)).toEqual(["POST", "PATCH"]);
+  expect(worker.calls.filter((call) => call.table === "rpc/stop_team_time_location").map((call) => call.method)).toEqual(["POST"]);
+  for (const call of queries.slice(1)) {
+    const query = new URLSearchParams(call.query);
+    expect(query.get("shift_id")).toBe(`eq.${shiftA}`);
+    expect(query.get("share_id")).toBe(`eq.${shareId}`);
+  }
+});
+
+
+test("a start suppressed by the stopped-share fence returns conflict", async () => {
+  const worker = harness({ gpsShift: true, assigned: true, stoppedShare: true });
+  const response = await worker.request({
+    action: "location_start", orgId: orgA, shiftId: shiftA, shareId, latitude: 39.4, longitude: -87.4, accuracyMeters: 12,
+  });
+  expect(response.status).toBe(409);
 });
