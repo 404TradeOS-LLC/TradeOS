@@ -106,6 +106,10 @@ The Gemini adapter factory and draft capability now resolve provider mode and mo
 
 Settings removes sample Knowledge Engine health figures and marks the dormant embeddings and cache controls unavailable. Administrators can open the existing diagnostics and model-usage pages from Settings. The pages label monetary telemetry as estimates.
 
+## Athena usage accounting
+
+Gemini responses that report a valid prompt count and total without output subtotals can now contribute to the existing estimated-spend ledger, including blocked responses with reported input usage.
+
 ## Concurrent organization settings saves
 
 Workspace Settings and CRM company profile saves serialize their shared JSON updates in short database transactions. Independent settings keys survive a concurrent profile save.
