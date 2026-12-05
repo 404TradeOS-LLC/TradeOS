@@ -10,13 +10,13 @@ related_docs:
 
 # Crew GPS staging acceptance
 
-The reviewed [crew GPS candidate](https://github.com/404TradeOS-LLC/TradeOS/pull/1294) is `33bb029289676ccbbe70bb797598bf3546a9faa3`. Its migration is `20261204183000_add_team_time_live_locations` with SHA-256 `3512e4bef64f9a007f9717342ff47d6832ae31a558a13151398863cadd9b0bde`. The candidate's Edge entrypoint has SHA-256 `cfd1b5b5a8058a9b705b220397f7f2080c2bb616bb907e147734b4e3f4c9b82a`. On December 4, the staging ledger listed 94 successful tracked migrations, with this GPS migration the sole missing entry by name. The location table was absent. Team & Time Edge reported version 7 with JWT verification enabled.
+The [crew GPS candidate](https://github.com/404TradeOS-LLC/TradeOS/pull/1294) is selected by its full current PR head SHA. The runner pins the reviewed migration `20261204183000_add_team_time_live_locations` to SHA-256 `637dc63aaa065d64d01a8e1a55360ff4bc6a07699c217750282782e87de8452c` and apply additionally requires that exact PR head to be approved in the staging Environment. The Stop-fence revision of the Edge entrypoint has SHA-256 `8aa3174043eb844d6f5cf547230eeb758c282b0028757d778e97a212e4608f77`. Verify Edge source identity against the same candidate before deploying. On December 4, staging reported the GPS migration and table absent and Team & Time Edge v7 with JWT verification enabled.
 
 ## Protected migration
 
 1. Run **Preflight or apply staging crew GPS migration** from `main` in `preflight` mode with the full reviewed source SHA. The GitHub staging Environment must approve the job. The job compares the full ledger checksums with trusted main plus the pinned GPS SQL and reports any unrelated pending migration, drift or partial schema.
 2. Review a successful preflight and confirm the staging window. Set the protected staging Environment variable `STAGING_CREW_GPS_APPROVED_SHA` to that same full SHA. Dispatch from `main` in `apply` mode with confirmation `APPLY_STAGING_CREW_GPS`; keep the staging reviewer gate. The runner checks the live PR head again and verifies the selected staging database identity.
-3. Retain the run showing that the GPS migration is recorded, browser and app roles have no table access, the service role can operate, and both shift triggers are enabled. If the head, ledger or approval changes, rerun preflight. Stop if the trusted main inventory has any unrelated pending migrations. Remove the one-time SHA approval after use.
+3. Retain the run showing that the GPS migration is recorded, browser and app roles have no table access, the service role can operate, both shift triggers are enabled, and the Stop fence and RPC privileges match the migration. If the head, ledger or approval changes, rerun preflight. Stop if the trusted main inventory has any unrelated pending migrations. Remove the one-time SHA approval after use.
 
 ## Correlate Edge and web
 
