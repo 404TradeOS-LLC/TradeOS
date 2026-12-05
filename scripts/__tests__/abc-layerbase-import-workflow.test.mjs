@@ -65,6 +65,29 @@ test("Layerbase import preflight points libpq at the system roots for verify-ful
   assert.match(step.run, /\*sslrootcert=\*\)/);
 });
 
+test("Layerbase import every psql_url construction points libpq at the system roots", () => {
+  const workflow = loadWorkflow(WORKFLOW);
+  // #1320 pointed only the TLS-guard step at the system roots. The
+  // headroom step and the two stored-counts steps built psql_url from
+  // the bare secret, so dry run 47540474816 (main b5beab84) failed at
+  // headroom with 'root certificate file
+  // "/home/runner/.postgresql/root.crt" does not exist' — under
+  // sslmode=verify-full libpq needs an explicit root source when the
+  // runner has none. Every construction must append sslrootcert=system
+  // (only when the owner-placed URL does not already set one).
+  const constructions = [];
+  for (const job of Object.keys(workflow.jobs)) {
+    for (const step of stepsOf(workflow, job)) {
+      if (step.run?.includes('psql_url="$(printf')) {
+        constructions.push(`${job}/${step.name}`);
+        assert.ok(step.run.includes("sslrootcert=system"), `${job}/${step.name} must point libpq at the system roots for verify-full`);
+        assert.match(step.run, /\*sslrootcert=\*\)/, `${job}/${step.name} must respect an explicit sslrootcert in the secret`);
+      }
+    }
+  }
+  assert.ok(constructions.length >= 4, `expected at least 4 psql_url constructions, found ${constructions.length}: ${constructions.join(", ")}`);
+});
+
 test("Layerbase import preflight proves TLS client-side with psql conninfo", () => {
   const workflow = loadWorkflow(WORKFLOW);
   const step = stepNamed(workflow, "preflight", PREFLIGHT_STEP);

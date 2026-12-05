@@ -358,6 +358,17 @@ jobs:
           set -euo pipefail
           # libpq rejects Prisma-only query parameters (?schema=public).
           psql_url="$(printf '%s' "${DATABASE_URL}" | sed -E 's/[?&]schema=[^&]*//g')"
+          # sslmode=verify-full needs a root CA file; the runner has none
+          # at ~/.postgresql/root.crt (dry run 47540474816 failed here on
+          # exactly this), so point libpq at the system trusted roots
+          # instead. Full verification still holds — this does not weaken
+          # sslmode. Only append when the owner-placed URL does not
+          # already set one.
+          case "${psql_url}" in
+            *sslrootcert=*) ;;
+            *"?"*) psql_url="${psql_url}&sslrootcert=system" ;;
+            *) psql_url="${psql_url}?sslrootcert=system" ;;
+          esac
           if [[ ! "${CAPACITY_BYTES}" =~ ^[1-9][0-9]{0,14}$ || ! "${MIN_FREE_BYTES}" =~ ^[1-9][0-9]{0,14}$ ]] ||
             (( MIN_FREE_BYTES < 128 * 1024 * 1024 )); then
             echo "::error::Capacity and reserve must be positive whole bytes, with a reserve of at least 128 MiB (per #1267). The Layerbase Free shared cap is 5 GiB; lower db_capacity_bytes if another database shares the account cap."
@@ -452,6 +463,18 @@ jobs:
         run: |
           set -euo pipefail
           psql_url="$(printf '%s' "${DATABASE_URL}" | sed -E 's/[?&]schema=[^&]*//g')"
+          # sslmode=verify-full needs a root CA file; the runner has none
+          # at ~/.postgresql/root.crt (the headroom step failed on exactly
+          # this in dry run 47540474816; this step would fail the same way
+          # once reached), so point libpq at the system trusted roots
+          # instead. Full verification still holds — this does not weaken
+          # sslmode. Only append when the owner-placed URL does not
+          # already set one.
+          case "${psql_url}" in
+            *sslrootcert=*) ;;
+            *"?"*) psql_url="${psql_url}&sslrootcert=system" ;;
+            *) psql_url="${psql_url}?sslrootcert=system" ;;
+          esac
           read -r items runs hierarchy state <<< "$(psql "${psql_url}" -X -v ON_ERROR_STOP=1 -At -F' ' \
             -c "SET app.abc_catalog_ingestion = 'true'" \
             -c "select (select count(*) from abc_catalog_items), (select count(*) from abc_catalog_sync_runs), (select count(*) from abc_catalog_hierarchy), (select count(*) from abc_catalog_sync_state)" | tail -n 1)"
@@ -645,6 +668,18 @@ jobs:
           set -euo pipefail
           # libpq rejects Prisma-only query parameters (?schema=public).
           psql_url="$(printf '%s' "${DATABASE_URL}" | sed -E 's/[?&]schema=[^&]*//g')"
+          # sslmode=verify-full needs a root CA file; the runner has none
+          # at ~/.postgresql/root.crt (the headroom step failed on exactly
+          # this in dry run 47540474816; this step would fail the same way
+          # once reached), so point libpq at the system trusted roots
+          # instead. Full verification still holds — this does not weaken
+          # sslmode. Only append when the owner-placed URL does not
+          # already set one.
+          case "${psql_url}" in
+            *sslrootcert=*) ;;
+            *"?"*) psql_url="${psql_url}&sslrootcert=system" ;;
+            *) psql_url="${psql_url}?sslrootcert=system" ;;
+          esac
           # The catalog tables carry forced RLS; set the ingestion flag
           # in this session before counting, as the disposable workflow
           # does, so the assertion reads the real stored rows.
