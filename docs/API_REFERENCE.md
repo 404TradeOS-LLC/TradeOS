@@ -16,6 +16,10 @@ related_code:
 
 Workspace Settings and CRM company profile saves serialize updates to the shared organization settings document. Concurrent writes preserve keys owned by the other save path.
 
+## Athena organization draft policy
+
+`GET /api/v1/athena/organization-policy` requires the existing organization-admin Settings permission and returns `{ version: 1, revision, allowModelDrafts }`. The default for a workspace with no policy is revision 0 and drafts allowed by organization policy. `PATCH` at the same path requires `{ version: 1, expectedRevision, allowModelDrafts }` and returns the persisted policy. A stale revision receives HTTP 409. Organization and actor are derived from authenticated context. Deployment gates remain authoritative.
+
 ## Athena deployment configuration
 
 Authenticated clients can discover model-draft configuration through `GET /api/v1/athena/capabilities`. The endpoint exposes the version and draft capability from the internal deployment resolver.

@@ -106,6 +106,10 @@ The Gemini adapter factory and draft capability now resolve provider mode and mo
 
 Settings removes sample Knowledge Engine health figures and marks the dormant embeddings and cache controls unavailable. Administrators can open the existing diagnostics and model-usage pages from Settings. The pages label monetary telemetry as estimates.
 
+## Athena organization draft policy
+
+Workspace administrators can pause Athena model drafts from Settings. The kernel enforces the policy before model generation and the policy write records the actor and revision. Deterministic actions retain their existing permission and approval rules.
+
 ## Concurrent organization settings saves
 
 Workspace Settings and CRM company profile saves serialize their shared JSON updates in short database transactions. Independent settings keys survive a concurrent profile save.

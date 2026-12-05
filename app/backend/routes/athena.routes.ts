@@ -14,6 +14,8 @@ athenaChatRouter.post("/chat", asyncHandler(athenaController.chat));
 
 export const athenaRouter = Router();
 athenaRouter.get("/capabilities", asyncHandler(athenaController.capabilities));
+athenaRouter.get("/organization-policy", asyncHandler(athenaController.getOrganizationPolicy));
+athenaRouter.patch("/organization-policy", asyncHandler(athenaController.updateOrganizationPolicy));
 athenaRouter.get("/approvals", asyncHandler(athenaApprovalsController.list));
 athenaRouter.get("/approvals/:approvalId", asyncHandler(athenaApprovalsController.get));
 athenaRouter.post("/approvals", asyncHandler(athenaApprovalsController.submit));
