@@ -191,12 +191,30 @@ export function assertValidSourceAuthorityRegistry(entries: readonly SourceAutho
       if (approved.length === 0) {
         throw new Error(`SourceAuthorityEntry ${entry.id} is reviewed but has no approved review pass`);
       }
+      // The top-level summary must be the latest approved pass: the
+      // revalidation date derives from `reviewedAt`, so a summary
+      // dated after its only approved pass would let a fact verify
+      // without an approved renewal. The latest pass is the approved
+      // pass with the newest date (last in array order on ties —
+      // `reviews` is oldest-first).
+      const latestApproved = approved.reduce((latest, pass) =>
+        pass.reviewedAt >= latest.reviewedAt ? pass : latest
+      );
+      if (entry.reviewer !== latestApproved.reviewer || entry.reviewedAt !== latestApproved.reviewedAt) {
+        throw new Error(
+          `SourceAuthorityEntry ${entry.id} summary (reviewer ${entry.reviewer}, reviewedAt ${entry.reviewedAt}) does not match its latest approved pass (${latestApproved.reviewer}, ${latestApproved.reviewedAt})`
+        );
+      }
     } else {
       if (entry.provenanceStatus === "documented") {
         throw new Error(`SourceAuthorityEntry ${entry.id} is not reviewed but claims documented provenance`);
       }
-      if (entry.reviews.length > 0) {
-        throw new Error(`SourceAuthorityEntry ${entry.id} is ${entry.status} but carries review passes`);
+      // Only `pending` entries must carry no review history: a
+      // `retired` or `superseded` entry keeps its approval and
+      // retirement passes as the audit trail. Inactive entries stay
+      // excluded from resolution (the resolvers check `reviewed`).
+      if (entry.status === "pending" && entry.reviews.length > 0) {
+        throw new Error(`SourceAuthorityEntry ${entry.id} is pending but carries review passes`);
       }
     }
     if (entry.asOfDate !== undefined && !isIsoDate(entry.asOfDate)) {
@@ -210,15 +228,25 @@ export function assertValidSourceAuthorityRegistry(entries: readonly SourceAutho
 
 /**
  * The date by which a reviewed entry must be revalidated
- * (`reviewedAt` + `revalidateAfterDays`, YYYY-MM-DD). A claim built
- * from the entry carries this as its evidence `expiresAt`, so the
- * shared claim-state derivation (`deriveClaimState`) marks it `stale`
- * past this date — for `fact` claims as well as prices.
+ * (`reviewedAt` + `revalidateAfterDays`, YYYY-MM-DD). The design
+ * treats the entry as fresh on this day and stale the day after.
  */
 export function revalidateBy(entry: SourceAuthorityEntry): string {
   const reviewedAt = entry.reviewedAt as string;
   const date = new Date(`${reviewedAt}T00:00:00.000Z`);
   return new Date(date.getTime() + entry.revalidateAfterDays * MS_PER_DAY).toISOString().slice(0, 10);
+}
+
+/**
+ * End of the revalidate-by day (23:59:59.999Z) — the claim evidence
+ * `expiresAt`. A date-only `expiresAt` parses to midnight UTC, which
+ * would mark the claim stale at the start of the revalidate-by day;
+ * the design keeps it fresh for that whole day, so both claim paths
+ * (fact claims and catalog evidence) carry this end-of-day instant —
+ * the same boundary `isRegistryEntryFresh` implements.
+ */
+export function revalidateByEndOfDay(entry: SourceAuthorityEntry): string {
+  return new Date(Date.parse(`${revalidateBy(entry)}T00:00:00.000Z`) + MS_PER_DAY - 1).toISOString();
 }
 
 /** True while the entry is reviewed and inside its revalidation window. */
@@ -271,7 +299,9 @@ export interface CatalogRegistryResolution {
   provenanceStatus: "documented";
   /** The freshness datum for the price: the row's date when it has one, else the entry's data date. */
   asOfDate: string;
-  /** The entry's revalidate-by date — the claim's evidence `expiresAt`. */
+  /** The D1 window the entry declares for its prices — the send claim uses this, not the line's unit, so a material price on a "day" line still ages on the 90-day window. */
+  priceKind?: "material" | "labor";
+  /** The entry's revalidate-by day, end of day — the claim's evidence `expiresAt`. */
   expiresAt: string;
 }
 
@@ -297,7 +327,13 @@ export function resolveCatalogRegistryEvidence(
     if (!(entry.scope.suppliers ?? []).some((name) => normalizeSupplierName(name) === supplier)) continue;
     const asOfDate = input.asOfDate ?? entry.asOfDate;
     if (!asOfDate) return null;
-    return { entryId: entry.id, provenanceStatus: "documented", asOfDate, expiresAt: revalidateBy(entry) };
+    return {
+      entryId: entry.id,
+      provenanceStatus: "documented",
+      asOfDate,
+      ...(entry.priceKind !== undefined ? { priceKind: entry.priceKind } : {}),
+      expiresAt: revalidateByEndOfDay(entry),
+    };
   }
   return null;
 }

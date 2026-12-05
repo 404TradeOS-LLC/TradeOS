@@ -108,11 +108,42 @@ describe("Source Authority Registry — seed and validation", () => {
     ["reviewed without a reviewer", [reviewedAbcEntry({ reviewer: undefined, reviews: [{ reviewer: "test-reviewer", reviewedAt: "2026-11-08", decision: "approved" }] })]],
     ["reviewed without reviewedAt", [reviewedAbcEntry({ reviewedAt: undefined })]],
     ["reviewed with no approved pass", [reviewedAbcEntry({ reviews: [{ reviewer: "test-reviewer", reviewedAt: "2026-11-08", decision: "superseded" }] })]],
+    ["reviewed whose summary disagrees with its latest approved pass (reviewedAt)", [reviewedAbcEntry({ reviewedAt: "2027-11-01" })]],
+    ["reviewed whose summary disagrees with its latest approved pass (reviewer)", [reviewedAbcEntry({ reviewer: "someone-else" })]],
     ["pending with a review pass", [reviewedAbcEntry({ status: "pending", reviews: [{ reviewer: "test-reviewer", reviewedAt: "2026-11-08", decision: "approved" }] })]],
     ["unknown family", [reviewedAbcEntry({ family: "unknown-family" as never })]],
     ["non-positive revalidation window", [reviewedAbcEntry({ revalidateAfterDays: 0 })]],
   ])("rejects a registry with %s", (_label, entries) => {
     expect(() => assertValidSourceAuthorityRegistry(entries as SourceAuthorityEntry[])).toThrow();
+  });
+
+  it("accepts a retired entry that retains its approval and retirement passes", () => {
+    const retired = reviewedAbcEntry({
+      status: "retired",
+      provenanceStatus: "unverified-legacy",
+      reviews: [
+        { reviewer: "test-reviewer", reviewedAt: "2026-11-08", decision: "approved" },
+        { reviewer: "test-reviewer", reviewedAt: "2027-01-15", decision: "retired", note: "Superseded by the CY2026 snapshot." },
+      ],
+    });
+    expect(() => assertValidSourceAuthorityRegistry([retired])).not.toThrow();
+    // Retaining history does not make the entry resolvable: inactive
+    // entries stay excluded from resolution.
+    expect(
+      resolveCatalogRegistryEvidence({ supplierName: "ABC Supply", asOfDate: "2026-12-01", now: NOW }, [retired])
+    ).toBeNull();
+  });
+
+  it("accepts a superseded entry that retains its approval pass", () => {
+    const superseded = reviewedAbcEntry({
+      status: "superseded",
+      provenanceStatus: "unverified-legacy",
+      reviews: [
+        { reviewer: "test-reviewer", reviewedAt: "2026-11-08", decision: "approved" },
+        { reviewer: "test-reviewer", reviewedAt: "2027-01-15", decision: "superseded" },
+      ],
+    });
+    expect(() => assertValidSourceAuthorityRegistry([superseded])).not.toThrow();
   });
 });
 
@@ -173,7 +204,10 @@ describe("Source Authority Registry — catalog resolution", () => {
       entryId: "test-abc-catalog",
       provenanceStatus: "documented",
       asOfDate: "2026-12-01",
-      expiresAt: "2027-02-06",
+      // End of the revalidate-by day, not midnight: the claim stays
+      // fresh for the whole revalidate-by day.
+      expiresAt: "2027-02-06T23:59:59.999Z",
+      priceKind: "material",
     });
   });
 
@@ -202,7 +236,7 @@ describe("Source Authority Registry — catalog resolution", () => {
       { supplierName: "ABC Supply", asOfDate: "2026-12-01", now: new Date("2027-03-01T00:00:00.000Z") },
       entries
     );
-    expect(resolution?.expiresAt).toBe("2027-02-06");
+    expect(resolution?.expiresAt).toBe("2027-02-06T23:59:59.999Z");
   });
 });
 
@@ -228,10 +262,31 @@ describe("Source Authority Registry — first fact claims", () => {
       sourceId: "registry:code-permit-vigo-uzo",
       provenanceStatus: "documented",
       asOfDate: "1996-10-21",
-      expiresAt: "2027-11-08",
+      expiresAt: "2027-11-08T23:59:59.999Z",
       orgId: null,
     });
     expect(() => assertValidAthenaClaim(claim)).not.toThrow();
+  });
+
+  it("builds no claim when the reference URL is not the attested authority URL", () => {
+    // Same reviewed citation and issuer, but a different (allowlisted)
+    // official URL: the registry attests only its authorityUrl.
+    expect(
+      buildRegistryFactClaims(
+        [{ citation: VIGO_CITATION, issuer: VIGO_ISSUER, sourceUrl: "https://www.in.gov/dhs/boards-and-commissions/fpbsc-rules/" }],
+        NOW
+      )
+    ).toEqual([]);
+  });
+
+  it("stays verified through the full revalidate-by day, stale the day after", () => {
+    const input = [{ citation: VIGO_CITATION, issuer: VIGO_ISSUER, sourceUrl: VIGO_URL }];
+    // reviewedAt 2026-11-08 + 365 days = 2027-11-08: fresh all day.
+    const [onTheDay] = buildRegistryFactClaims(input, new Date("2027-11-08T12:00:00.000Z"));
+    expect(onTheDay.state).toBe("verified");
+    const [dayAfter] = buildRegistryFactClaims(input, new Date("2027-11-09T00:00:00.000Z"));
+    expect(dayAfter.state).toBe("stale");
+    expect(dayAfter.reason).toBe("evidence expired 2027-11-08");
   });
 
   it("builds no claim for an unreviewed citation or a pending family", () => {
@@ -306,6 +361,25 @@ describe("Source Authority Registry — tool-data fact claims", () => {
       "675 IAC 13-2.6",
     ]);
     for (const claim of claims) expect(() => assertValidAthenaClaim(claim)).not.toThrow();
+  });
+
+  it("covers only references the tool rendered when an invalid row sorts first", () => {
+    // An invalid row (empty citation) sorts local-first, so the tool
+    // renders it plus the next two rows — the fourth row never shows.
+    // Claims select from the raw rows first and drop invalid rows
+    // after, so they never cover that fourth row.
+    const invalidLocal = vigoItem({ id: "invalid-local", citation: "", sourceUrl: "" });
+    const local2 = vigoItem({ id: "local2", citation: "Vigo County UZO §5", sourceUrl: VIGO_URL });
+    const local3 = vigoItem({ id: "local3", citation: "Vigo County UZO §16", sourceUrl: VIGO_URL });
+    const statewide = vigoItem({ id: "statewide", citation: "675 IAC 13-2.6", issuer: "Indiana Department of Homeland Security", county: null, sourceUrl: "https://www.in.gov/dhs/boards-and-commissions/fpbsc-rules/" });
+    const claims = buildRegistryFactClaimsFromToolData(
+      toolData([invalidLocal, local2, local3, statewide]),
+      NOW
+    );
+    expect(claims.map((claim) => claim.value.split(" — ")[0])).toEqual([
+      "Vigo County UZO §5",
+      "Vigo County UZO §16",
+    ]);
   });
 
   it("builds no claims from malformed tool data, and never throws", () => {

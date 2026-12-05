@@ -39,7 +39,7 @@ import { selectRenderedCodeReferences } from "../costbook/codes/registry";
 import {
   SOURCE_AUTHORITY_REGISTRY,
   findRegistryEntryForCodeReference,
-  revalidateBy,
+  revalidateByEndOfDay,
   type SourceAuthorityEntry,
 } from "./sourceRegistry";
 import type {
@@ -734,7 +734,11 @@ export function buildRegistryFactClaims(
       { citation: input.citation, issuer: input.issuer },
       entries
     );
-    if (!entry) continue;
+    // The registry attests only the URL in `authorityUrl`: the lookup
+    // matches citation + issuer, so a reference pairing a reviewed
+    // citation with a different (even allowlisted) URL builds no claim
+    // — the value must be a URL the review pass actually attested.
+    if (!entry || input.sourceUrl !== entry.authorityUrl) continue;
     const value = `${input.citation} — ${input.sourceUrl}`;
     const subjectId = hash(normalizeName(input.citation));
     const evidence: EvidenceSource = {
@@ -745,7 +749,7 @@ export function buildRegistryFactClaims(
       fetchedAt: now.toISOString(),
       provenanceStatus: "documented",
       ...(entry.asOfDate !== undefined ? { asOfDate: entry.asOfDate } : {}),
-      expiresAt: revalidateBy(entry),
+      expiresAt: revalidateByEndOfDay(entry),
       // Shared governed data, not org-scoped — the same null org as a
       // knowledge-reference source.
       orgId: null,
@@ -773,10 +777,14 @@ function isCodeReferenceToolItem(value: unknown): value is RegistryFactInput & {
  * (`{ items, total }`), for the kernel's tool-result path: the claims
  * cover exactly the references the tool rendered (local-county first,
  * at most three — `selectRenderedCodeReferences`), never the full
- * matched set. Defensive by design: malformed tool data yields no
- * claims and never throws — a missing claim is `unknown`, never a
- * crash on the tool path. The kernel C013-validates every claim this
- * returns before it reaches the client.
+ * matched set. The selection runs on the RAW rows first and invalid
+ * rows are dropped after — the same order the tool renders in — so a
+ * row with an empty citation/issuer/sourceUrl cannot shift the
+ * selection: claims are always a subset of what the contractor saw.
+ * Defensive by design: malformed tool data yields no claims and never
+ * throws — a missing claim is `unknown`, never a crash on the tool
+ * path. The kernel C013-validates every claim this returns before it
+ * reaches the client.
  */
 export function buildRegistryFactClaimsFromToolData(
   data: unknown,
@@ -784,8 +792,14 @@ export function buildRegistryFactClaimsFromToolData(
   entries: readonly SourceAuthorityEntry[] = SOURCE_AUTHORITY_REGISTRY
 ): AthenaClaim[] {
   if (!isRecord(data)) return [];
+  const rawItems = asArray(data.items).filter(isRecord);
+  // Select the rendered three from the raw rows, exactly as the tool
+  // does, then drop invalid rows — never the other way around.
+  const rendered = selectRenderedCodeReferences(
+    rawItems as Array<Record<string, unknown> & { county: string | null }>
+  );
   const items: Array<RegistryFactInput & { county: string | null }> = [];
-  for (const entry of asArray(data.items)) {
+  for (const entry of rendered) {
     if (!isCodeReferenceToolItem(entry)) continue;
     items.push({
       citation: entry.citation,
@@ -794,7 +808,7 @@ export function buildRegistryFactClaimsFromToolData(
       county: typeof entry.county === "string" ? entry.county : null,
     });
   }
-  return buildRegistryFactClaims(selectRenderedCodeReferences(items), now, entries);
+  return buildRegistryFactClaims(items, now, entries);
 }
 
 function evidenceForRow(

@@ -213,10 +213,74 @@ describe("buildSendClaimsForEstimate", () => {
       // The row's lastPriceUpdate wins over the entry date, in full
       // ISO form (the mock stores it as a Date).
       asOfDate: "2026-12-01T00:00:00.000Z",
-      expiresAt: "2027-02-06",
+      // End of the revalidate-by day, not midnight: the claim stays
+      // fresh for the whole revalidate-by day.
+      expiresAt: "2027-02-06T23:59:59.999Z",
     });
     expect(build.perLine[0]).toMatchObject({ lineId: "line-1", state: "verified", label: null });
     expect(build.total.state).toBe("verified");
+  });
+
+  it("keeps a composite cost unverified even when its material leg is reviewed (AIE-006)", async () => {
+    // $10 reviewed ABC material + $20 undated labor = a $30 unit cost
+    // the material evidence alone cannot vouch for. The material-only
+    // verified path stays, but this composite line must not promote.
+    mockPrisma.costItem.findMany.mockResolvedValue([
+      { id: "cost-item-1", material: { lastPriceUpdate: RECENT_PRICE, supplier: { name: "ABC Supply" } } },
+    ]);
+    mockPrisma.costItem.findFirst.mockResolvedValue(
+      materialCostItemRow({
+        productionRate: 1,
+        laborRate: { baseHourlyRate: 20, burdenPct: 0, active: true, region: null },
+      })
+    );
+    const build = await buildSendClaimsForEstimate({
+      proposalId: "proposal-1",
+      estimate: estimateRow({ totalPrice: 30 }),
+      lines: [lineRow({ quantity: 1, unitCost: 30, lineCost: 30 })],
+      proposalAmounts: proposalAmounts({ finalPrice: 30 }),
+      orgId: ORG_ID,
+      now: NOW,
+      registryEntries: [reviewedAbcEntry(), ...SOURCE_AUTHORITY_REGISTRY],
+    });
+
+    expect(build.refused).toEqual([]);
+    expect(build.claims).toHaveLength(1);
+    const [claim] = build.claims;
+    // The drift check still passed ($30 == $10 material + $20 labor),
+    // but the claim carries no registry evidence and stays unverified.
+    expect(claim.state).toBe("unverified");
+    expect(claim.reason).toBe("no recorded source/date");
+    expect(claim.evidence).toHaveLength(1);
+    expect(claim.evidence[0]?.kind).toBe("org-record");
+    expect(build.total.state).toBe("unverified");
+  });
+
+  it("ages a catalog line on the registry entry's declared window, not the line unit (AIE-006)", async () => {
+    // A "day" line classifies as labor by unit (365-day window), but
+    // the reviewed entry declares a 90-day material window: a material
+    // price 111 days old is stale, not verified.
+    const OLD_PRICE = new Date("2026-08-15T00:00:00.000Z");
+    mockPrisma.costItem.findMany.mockResolvedValue([
+      { id: "cost-item-1", material: { lastPriceUpdate: OLD_PRICE, supplier: { name: "ABC Supply" } } },
+    ]);
+    mockPrisma.costItem.findFirst.mockResolvedValue(
+      materialCostItemRow({ material: { unitCost: 10, wasteFactorPct: 0, lastPriceUpdate: OLD_PRICE } })
+    );
+    const build = await buildSendClaimsForEstimate({
+      proposalId: "proposal-1",
+      estimate: estimateRow({ totalPrice: 10 }),
+      lines: [lineRow({ quantity: 1, unitOfMeasure: "day", unitCost: 10, lineCost: 10 })],
+      proposalAmounts: proposalAmounts({ finalPrice: 10 }),
+      orgId: ORG_ID,
+      now: NOW,
+      registryEntries: [reviewedAbcEntry(), ...SOURCE_AUTHORITY_REGISTRY],
+    });
+
+    expect(build.refused).toEqual([]);
+    expect(build.claims).toHaveLength(1);
+    expect(build.claims[0]?.state).toBe("stale");
+    expect(build.claims[0]?.reason).toBe("price older than 90 days");
   });
 
   it("keeps a catalog line unverified when its supplier's family is only pending in the seed registry (AIE-006)", async () => {

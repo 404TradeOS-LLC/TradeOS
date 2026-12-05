@@ -894,15 +894,30 @@ describe("AthenaKernelService", () => {
     toolRegistry.register(tool);
     const provider: AthenaProviderAdapter = { generateDraft: jest.fn() };
 
-    const result = await new AthenaKernelService().handleRequest({
-      request: { message: "What permits do I need in Vigo County, IN?", requestSource: "http" },
-      actor: actor(),
-      requestId: "codes-reference-registry-fact",
-      env: { ...baseEnv, ATHENA_ROUTER_PLANNER_ENABLED: "true", ATHENA_ACTION_ENGINE_ENABLED: "true" },
-      toolRegistry,
-      provider,
-      candidateTools: [{ toolId: COSTBOOK_CODE_REFERENCES_TOOL_ID, toolVersion: "1.0.0", summary: "Find codes and permits references.", input: { state: "IN", county: "Vigo" } }],
+    // Freeze only the clock, inside the entry's 365-day review window
+    // (reviewed 2026-11-08, revalidate-by 2027-11-08): the kernel
+    // reads the real clock on this path, so without the freeze this
+    // assertion goes stale once the window lapses. Timer functions
+    // stay real — only Date is faked — and the real clock is restored
+    // before the test returns.
+    jest.useFakeTimers({
+      doNotFake: ["clearImmediate", "clearInterval", "clearTimeout", "nextTick", "queueMicrotask", "requestAnimationFrame", "cancelAnimationFrame", "setImmediate", "setInterval", "setTimeout"],
     });
+    jest.setSystemTime(new Date("2027-06-01T12:00:00.000Z"));
+    let result: Awaited<ReturnType<AthenaKernelService["handleRequest"]>>;
+    try {
+      result = await new AthenaKernelService().handleRequest({
+        request: { message: "What permits do I need in Vigo County, IN?", requestSource: "http" },
+        actor: actor(),
+        requestId: "codes-reference-registry-fact",
+        env: { ...baseEnv, ATHENA_ROUTER_PLANNER_ENABLED: "true", ATHENA_ACTION_ENGINE_ENABLED: "true" },
+        toolRegistry,
+        provider,
+        candidateTools: [{ toolId: COSTBOOK_CODE_REFERENCES_TOOL_ID, toolVersion: "1.0.0", summary: "Find codes and permits references.", input: { state: "IN", county: "Vigo" } }],
+      });
+    } finally {
+      jest.useRealTimers();
+    }
 
     expect(result.state).toBe("succeeded");
     expect(provider.generateDraft).not.toHaveBeenCalled();
