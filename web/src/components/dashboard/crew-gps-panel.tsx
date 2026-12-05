@@ -36,7 +36,10 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
   const fitted = useRef<import("leaflet").Map | null>(null);
   // `seenAt` is stamped by the Edge server, so `displayAt` tracks the
   // server's clock, advanced with the monotonic local clock — never the
-  // viewer wall clock, which may be minutes off.
+  // viewer wall clock, which may be minutes off. A null estimate means the
+  // device slept since the reference was anchored (or the response is too
+  // stale to trust); `displayAt` then becomes Infinity so no cached point
+  // renders as recent until a fresh response re-anchors the clock.
   const serverTimeRef = useRef<ServerTimeReference | null>(null);
 
   const locations = useMemo(() => receivedLocations.filter(
@@ -47,20 +50,25 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
     let current = true;
     let pending = false;
     async function refresh() {
-      setDisplayAt(serverNowEstimate(serverTimeRef.current, performance.now()));
+      setDisplayAt(serverNowEstimate(serverTimeRef.current, performance.now(), Date.now()) ?? Number.POSITIVE_INFINITY);
       if (!pending && document.visibilityState === "visible") {
         pending = true;
+        // Anchor the server-time reference at request-send time: `serverNow`
+        // is stamped when the server builds the response, so the send-time
+        // anchor can only overstate a point's age across a slow response.
+        const sentPerfMs = performance.now();
+        const sentWallMs = Date.now();
         try {
           const data = await teamTimeRequest<{ locations: CrewLocation[]; truncated?: boolean; serverNow?: string }>("location_list", { orgId });
           if (!current) return;
-          const receivedPerfMs = performance.now();
           serverTimeRef.current = {
             serverNowMs: parseServerNow(data.serverNow, Date.now()),
-            receivedPerfMs,
+            sentPerfMs,
+            sentWallMs,
           };
           setLocations(data.locations);
           setTruncated(data.truncated === true);
-          setDisplayAt(serverNowEstimate(serverTimeRef.current, receivedPerfMs));
+          setDisplayAt(serverNowEstimate(serverTimeRef.current, performance.now(), Date.now()) ?? Number.POSITIVE_INFINITY);
           setStatus("ready");
         } catch {
           if (!current) return;
@@ -89,9 +97,13 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
       return [seen + CREW_GPS_STALE_MS, seen + CREW_GPS_RECENT_MS].filter((at) => at > displayAt);
     }));
     if (!Number.isFinite(next)) return;
-    const estimate = serverNowEstimate(serverTimeRef.current, performance.now());
+    const estimate = serverNowEstimate(serverTimeRef.current, performance.now(), Date.now());
+    if (estimate === null) {
+      setDisplayAt(Number.POSITIVE_INFINITY);
+      return;
+    }
     const clock = window.setTimeout(
-      () => setDisplayAt(serverNowEstimate(serverTimeRef.current, performance.now())),
+      () => setDisplayAt(serverNowEstimate(serverTimeRef.current, performance.now(), Date.now()) ?? Number.POSITIVE_INFINITY),
       Math.max(0, next - estimate),
     );
     return () => window.clearTimeout(clock);
