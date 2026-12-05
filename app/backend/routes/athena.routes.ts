@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { athenaApprovalsController } from "../controllers/athenaApprovals.controller";
 import { athenaController } from "../controllers/athena.controller";
+import { athenaMemoryController } from "../controllers/athenaMemory.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
 
 // Fluid PR-4: POST /chat runs outside the request-scoped RLS transaction so
@@ -14,6 +15,7 @@ athenaChatRouter.post("/chat", asyncHandler(athenaController.chat));
 
 export const athenaRouter = Router();
 athenaRouter.get("/capabilities", asyncHandler(athenaController.capabilities));
+athenaRouter.get("/memory/personal", asyncHandler(athenaMemoryController.listPersonal));
 athenaRouter.get("/approvals", asyncHandler(athenaApprovalsController.list));
 athenaRouter.get("/approvals/:approvalId", asyncHandler(athenaApprovalsController.get));
 athenaRouter.post("/approvals", asyncHandler(athenaApprovalsController.submit));

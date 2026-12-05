@@ -570,6 +570,8 @@ Draft [PR #977](https://github.com/404TradeOS-LLC/TradeOS/pull/977) isolates `20
 
 # TradeOS Current State
 
+Settings → Athena provides a Personal memory view for the signed-in member’s active memories in the selected workspace. It reuses A7 and labels whether more records exist beyond the newest 50.
+
 
 ## Assembly Catalog recipe versions and installed-template review (issue #518)
 
