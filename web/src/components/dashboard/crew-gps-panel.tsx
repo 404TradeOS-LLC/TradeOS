@@ -138,7 +138,7 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
       {status === "loading" ? <p role="status" className="text-xs">Loading crew locations…</p> : null}
       {status === "unavailable" ? <p role="status" className="text-xs">Crew GPS is unavailable. Scheduled jobsite details are above.</p> : null}
       {status === "ready" && !locations.length ? <p className="text-xs">No recent locations are being shared.</p> : null}
-      {status === "ready" && truncated ? <p className="text-xs">Showing the first 200 crew positions.</p> : null}
+      {status === "ready" && truncated && locations.length > 0 ? <p className="text-xs">The crew location list was truncated.</p> : null}
       {locations.length > 0 ? (
         <>
           <Button type="button" size="sm" variant="outline" aria-expanded={showMap} onClick={() => {
