@@ -1,5 +1,5 @@
 const ACTIONS = new Set([
-  "bootstrap", "configure_profile", "clock_in", "break_start", "break_end", "clock_out", "correct", "approve", "reopen",
+  "bootstrap", "configure_profile", "clock_in", "break_start", "break_end", "clock_out", "correct", "approve", "reopen", "location_start", "location_update", "location_stop", "location_list",
 ]);
 const MAX_BODY_BYTES = 20_000;
 
