@@ -1455,6 +1455,25 @@ describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
     expect(result.warnings.some((w) => w.code === "athena_daily_spend_cap_reached")).toBe(true);
   });
 
+  it("explains that a zero cap keeps real drafts disabled after the daily reset", async () => {
+    const provider = realProvider();
+    const generateDraft = jest.spyOn(provider, "generateDraft");
+
+    const result = await askDraft(
+      "req-cap-zero",
+      { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true", ATHENA_DAILY_SPEND_CAP_USD: "0" } as NodeJS.ProcessEnv,
+      provider
+    );
+
+    const message = "Athena draft responses are paused because the configured daily budget is zero.";
+    expect(result.success).toBe(true);
+    expect(result.message).toBeNull();
+    expect(result.summary).toBe(message);
+    expect(result.warnings).toContainEqual({ code: "athena_daily_spend_cap_reached", message });
+    expect(generateDraft).not.toHaveBeenCalled();
+    expect(hasCapTripSpan()).toBe(true);
+  });
+
   it("never caps the fake provider, even when spend is over the cap", async () => {
     seedSpendUsd([0.6, 0.5]);
 
