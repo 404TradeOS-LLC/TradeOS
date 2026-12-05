@@ -63,14 +63,14 @@ export default async function AthenaModelsPage({ searchParams }: { searchParams:
           {isEmpty ? (
             <EmptyState
               title="No model activity in this window"
-              description="Athena hasn't called any AI models in the selected time window. Widen the window above, or check back once requests have run."
+              description="No model usage was recorded in the selected time window."
             />
           ) : (
             <>
               <div className="grid gap-3 sm:grid-cols-3">
-                <SummaryMetricCard label="Total cost" value={formatAthenaUsd(cost.totalEstimatedUsd)} />
-                <SummaryMetricCard label="Cost / request" value={formatAthenaUsd(cost.costPerRequestUsd)} />
-                <SummaryMetricCard label="Cost / successful request" value={formatAthenaUsd(cost.costPerSuccessfulRequestUsd)} />
+                <SummaryMetricCard label="Estimated cost" value={formatAthenaUsd(cost.totalEstimatedUsd)} />
+                <SummaryMetricCard label="Est. cost / request" value={formatAthenaUsd(cost.costPerRequestUsd)} />
+                <SummaryMetricCard label="Est. cost / successful request" value={formatAthenaUsd(cost.costPerSuccessfulRequestUsd)} />
               </div>
 
               <div className="grid gap-6 lg:grid-cols-2">

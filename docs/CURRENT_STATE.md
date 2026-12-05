@@ -102,6 +102,10 @@ Implements the merged design (`docs/athena/roadmap/customer-estimate-send-path-d
 
 The Gemini adapter factory and draft capability now resolve provider mode and model from the same deployment configuration. Model defaults and the fake and disabled paths remain compatible.
 
+## Athena Settings diagnostics and model usage
+
+Settings removes sample Knowledge Engine health figures and marks the dormant embeddings and cache controls unavailable. Administrators can open the existing diagnostics and model-usage pages from Settings. The pages label monetary telemetry as estimates.
+
 ## Concurrent organization settings saves
 
 Workspace Settings and CRM company profile saves serialize their shared JSON updates in short database transactions. Independent settings keys survive a concurrent profile save.

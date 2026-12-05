@@ -48,6 +48,10 @@ information in Settings. The duplicate automatic-estimate control in Estimating
 is removed. `settings-control-center-contract.test.ts` covers both surfaces.
 The table describes source behavior. It does not certify deployment status.
 
+## Athena Settings diagnostics and model usage
+
+The Knowledge Engine Settings section reports diagnostics, embedding selection and cache tuning as unavailable. The existing `embeddingsModel` and `cachePolicy` values and settings API contract remain compatible. Owners and admins reach Athena diagnostics at `/athena/ops` and estimated model usage and cost at `/athena/models`. Those pages retain their existing deployment and role checks.
+
 ## Concurrent organization settings saves
 
 Workspace Settings and CRM update the same organization settings JSON document. An update of the parent organization serializes the two save paths before either reads and merges the document.
