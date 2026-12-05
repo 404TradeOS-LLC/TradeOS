@@ -1,11 +1,16 @@
 import type { Request, Response } from "express";
 import { normalizeRole } from "../../domain";
 import { createAthenaMemoryService } from "../../modules/athena-memory/service";
+import { detectSecrets } from "../../modules/athena-security/secretProtection";
 import { ApiError } from "../middleware/errorHandler";
 import { requireAuthContext, requireOrgId } from "../requestContext";
 
 const memoryService = createAthenaMemoryService();
 const PERSONAL_MEMORY_LIMIT = 50;
+
+function redactMemoryField<T>(value: T): T | string {
+  return detectSecrets(value).detected ? "[redacted]" : value;
+}
 
 export const athenaMemoryController = {
   async listPersonal(req: Request, res: Response): Promise<void> {
@@ -25,9 +30,9 @@ export const athenaMemoryController = {
     res.json({
       memories: records.slice(0, PERSONAL_MEMORY_LIMIT).map((record) => ({
         id: record.id,
-        kind: record.kind,
-        value: record.value,
-        sourceKind: record.source.kind,
+        kind: redactMemoryField(record.kind),
+        value: redactMemoryField(record.value),
+        sourceKind: redactMemoryField(record.source.kind),
         updatedAt: record.updatedAt,
         expiresAt: record.retention.expiresAt ?? null,
       })),

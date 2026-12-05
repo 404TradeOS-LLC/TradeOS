@@ -49,6 +49,25 @@ describe("personal Athena memory endpoint", () => {
     });
   });
 
+  it("withholds credential-shaped fields from legacy personal memories", async () => {
+    const res = response();
+    list.mockResolvedValue([{
+      id: "legacy-1",
+      kind: "credential-test",
+      value: { apiKey: "synthetic-secret-placeholder" },
+      source: { kind: "user_message" },
+      retention: { tier: "standard" },
+      updatedAt: "2026-12-05T00:00:00Z",
+    } as never]);
+
+    await athenaMemoryController.listPersonal({ auth: actor, orgId: actor.orgId } as unknown as Request, res as unknown as Response);
+
+    expect(res.json).toHaveBeenCalledWith({
+      memories: [expect.objectContaining({ id: "legacy-1", value: "[redacted]" })],
+      hasMore: false,
+    });
+  });
+
   it("rejects unauthenticated and mismatched workspace requests before loading memory", async () => {
     const res = response() as unknown as Response;
     await expect(athenaMemoryController.listPersonal({} as Request, res)).rejects.toMatchObject({ statusCode: 401 });
