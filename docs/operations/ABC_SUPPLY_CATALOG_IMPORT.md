@@ -204,3 +204,31 @@ the provider (hash upsert corrects changed rows) or, if ABC narrows or
 revokes permission, stop the importer and handle the stored copy per
 ABC's direction as a deliberate Phase 6 operation — never a silent purge.
 Sync runs are the audit trail and are never deleted.
+
+### Dedicated Layerbase staging bootstrap (no supplier data)
+
+The staging-only bootstrap in [abc-layerbase-staging-bootstrap.sql](../../app/scripts/sql/abc-layerbase-staging-bootstrap.sql)
+is separate from the disposable workflow and from all Supabase migrations. Run it only
+from an approved bootstrap session after independently checking the exact Layerbase
+instance and its certificate and hostname with TLS verification. Use `psql -X` with
+`ON_ERROR_STOP=1`; SQL also checks the database name, empty catalog schema and three
+existing restricted NOLOGIN roles before creating anything. The session must be able
+to install `pg_trgm` and transfer ownership. Do not grant either runtime role
+membership in the owner role to work around bootstrap permissions.
+
+An owner provisions the separate reader and writer credentials only after
+bootstrap and supplies them through the protected staging runtime or CI secret
+stores, never through the query console or job output. Before sending supplier
+data, capture live proof on the real login paths per
+[the Layerbase design](../architecture/ABC_CATALOG_LAYERBASE_DESIGN.md):
+the same synthetic reference is readable by two eligible orgs; neither can
+write or assume the writer role; only the writer can insert or update with its
+transaction-local ingestion flag; the flag does not persist, and the writer
+cannot delete or truncate. Include the API eligibility and cross-tenant price
+checks. SQL exercised via a bootstrap session's `SET ROLE` is rehearsal only;
+it is not proof of the actual login, TLS or API tenant boundaries.
+
+This bootstrap does not wire or run a persistent import. Keep the disposable
+workflow unchanged and do not repoint its `DATABASE_URL` or the application's
+Supabase URL. Supplier clearance and successful live proof remain prerequisites
+to a separately reviewed persistent importer dispatch.
