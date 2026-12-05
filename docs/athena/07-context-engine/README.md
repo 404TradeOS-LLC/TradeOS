@@ -321,6 +321,8 @@ read would give non-admin actors a per-actor budget instead of the org-wide
 one. Context assembly itself is unchanged and read-only; the cap is
 a kernel-side budget guard on the provider call, not a context change.
 
+The Gemini adapter estimates spend from reported usage. The stateless adapter sends no tools. If Gemini omits the candidate and thinking counts, the adapter can derive output from the total minus the prompt count.
+
 ## S028 boundary
 
 Estimate-to-proposal verification in PR #338 uses the existing authenticated Athena context, permission, and audit/event seams. It does not authorize autonomous AI writes, provider changes, or cross-tenant context expansion.
