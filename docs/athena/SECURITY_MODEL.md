@@ -426,6 +426,8 @@ attempt. The fake provider is exempt, so test traffic cannot be blocked — and
 CI/test/evidence paths never hold a real key or a `google` provider mode, so no
 spend can originate there.
 
+A blocked Gemini response can carry valid prompt and total usage even when output subtotals are absent. The provider now includes the resulting estimated amount in the existing blocked-generation accounting. Unknown or inconsistent aggregate usage cannot create a negative estimate.
+
 The org-wide read is deliberately narrow: `public.athena_org_daily_spend_usd`
 (migration `20261127050000_add_athena_org_daily_spend`) is a read-only STABLE
 SECURITY DEFINER function, following the `app_job_belongs_to_caller_org`

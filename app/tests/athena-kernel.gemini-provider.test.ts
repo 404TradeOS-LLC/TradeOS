@@ -396,6 +396,47 @@ describe("GoogleGeminiAthenaProvider", () => {
     expect((caught as AthenaKernelError).estimatedUsd).toBeCloseTo(0.001745);
   });
 
+  it("uses reported aggregate usage when a blocked prompt has no output breakdown", async () => {
+    global.fetch = jest.fn(async () => geminiOkResponse({
+      promptFeedback: { blockReason: "SAFETY" },
+      usageMetadata: { promptTokenCount: 2900, totalTokenCount: 2900 },
+    })) as unknown as typeof fetch;
+
+    const result = provider().generateDraft({
+      message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000),
+    });
+    await expect(result).rejects.toMatchObject({
+      code: "athena_provider_empty_response",
+      inputTokens: 2900,
+      outputTokens: 0,
+      estimatedUsd: 0.00087,
+    });
+  });
+
+  it("uses the aggregate output difference when a complete response has no output breakdown", async () => {
+    global.fetch = jest.fn(async () => geminiOkResponse(successPayload({
+      usageMetadata: { promptTokenCount: 2900, totalTokenCount: 3250 },
+    }))) as unknown as typeof fetch;
+
+    const result = await provider().generateDraft({
+      message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000),
+    });
+    expect(result.outputTokens).toBe(350);
+    expect(result.estimatedUsd).toBeCloseTo(0.001745);
+  });
+
+  it("keeps cost unknown when the aggregate is lower than the prompt count", async () => {
+    global.fetch = jest.fn(async () => geminiOkResponse(successPayload({
+      usageMetadata: { promptTokenCount: 2900, totalTokenCount: 2800 },
+    }))) as unknown as typeof fetch;
+
+    const result = await provider().generateDraft({
+      message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000),
+    });
+    expect(result.outputTokens).toBeUndefined();
+    expect(result.estimatedUsd).toBeUndefined();
+  });
+
   it("refuses to respond once its signal is aborted, typed as a cancellation", async () => {
     const controller = new AbortController();
     controller.abort();
