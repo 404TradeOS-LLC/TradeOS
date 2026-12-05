@@ -102,6 +102,13 @@ Implements the merged design (`docs/athena/roadmap/customer-estimate-send-path-d
 
 The Gemini adapter factory and draft capability now resolve provider mode and model from the same deployment configuration. Model defaults and the fake and disabled paths remain compatible.
 
+## Athena draft capability discovery (ASC-004)
+
+Settings shows model draft configuration from the authenticated Athena capability
+endpoint. Its versioned draft status complements the existing kernel flag and
+reports configuration readiness. A live model call still depends on provider health, tenant spend, and
+the request's existing authorization.
+
 ## Athena deployment configuration
 
 The Athena kernel reads deployment flags and the daily spend-cap limit through common configuration parsers. Its internal configuration snapshot distinguishes blocked deployment flags, a disabled provider, missing Google configuration, the zero-dollar kill switch, and effective real or fake draft mode.

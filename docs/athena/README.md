@@ -287,10 +287,10 @@ or unstamped section contributes nothing to the model input. Token counts come
 from the response `usageMetadata` only, and `estimatedUsd` is a telemetry
 estimate at the checked paid-tier rates ($0.30/1M input, $2.50/1M output,
 checked 2026-11-23), never the bill.
-Known gap: `GET /api/v1/athena/capabilities` reports kernel state only and does
-not reflect provider health — a bad key still reports the kernel as enabled
-and the failure surfaces on the first chat call as a 502 with the safe summary
-only. Staging-first verification with a real Gemini call is required before any
+`GET /api/v1/athena/capabilities` reports kernel state and versioned draft
+configuration. A missing Google key reports an unconfigured draft capability.
+A configured key can still fail on a chat request, which returns a safe error
+summary. Staging-first verification with a real Gemini call is required before any
 production env change; the API key is a Vercel env var only, supplied by the
 founder via the Secure Vault.
 

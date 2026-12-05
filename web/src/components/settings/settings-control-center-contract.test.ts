@@ -225,3 +225,12 @@ test("disconnected Athena settings have no editable controls, including in Estim
   assert.match(athena, /value: "Unavailable"/);
   assert.match(athena, /Previously saved values are retained/);
 });
+
+test("the Athena settings panel derives draft status from the authenticated capability read", async () => {
+  const page = await readSource("../../app/(app)/settings/page.tsx");
+  const source = await readSource("./settings-console.tsx");
+
+  assert.match(page, /getCachedAthenaCapabilities\(token, AbortSignal\.timeout\(ATHENA_CAPABILITY_TIMEOUT_MS\)\)/);
+  assert.match(page, /athenaDraftStatus=\{getAthenaDraftStatus\(athenaCapabilities\?\.draftConfiguration\)\}/);
+  assert.match(source, /selectedSection\.id === "ai"[\s\S]*?<StatusGrid items=\{\[athenaDraftStatus\]\} \/>/);
+});

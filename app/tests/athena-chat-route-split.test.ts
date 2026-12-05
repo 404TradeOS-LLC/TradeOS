@@ -23,6 +23,28 @@ jest.mock("../modules/athena-kernel/flags", () => ({
   isAthenaKernelEnabled,
 }));
 
+// ASC-004: capabilities now answers from resolveAthenaConfiguration, not
+// from the isAthenaKernelEnabled flag the chat route still uses. Pin the
+// configuration the same way (kernel enabled, fake provider effective) so
+// this mount-order test stays deterministic and independent of env.
+jest.mock("../modules/athena-kernel/configuration", () => ({
+  resolveAthenaConfiguration: jest.fn(() => ({
+    version: 1,
+    flags: {
+      kernelEnabled: true,
+      providerMode: "fake",
+      draftResponsesEnabled: true,
+      telemetryEnabled: true,
+      costTrackingEnabled: true,
+      routerPlannerEnabled: false,
+      actionEngineEnabled: false,
+      observabilityEnabled: false,
+    },
+    dailySpendCapUsd: 1,
+    draftCapability: { state: "effective", provider: "fake" },
+  })),
+}));
+
 jest.mock("../modules/athena-audit/store", () => ({
   createPrismaAthenaAuditStore: jest.fn(() => ({ record: auditRecord })),
   createTerminalTrackingAthenaAuditStore: jest.fn(() => ({
@@ -95,7 +117,10 @@ describe("Athena chat route split (Fluid PR-4)", () => {
     const response = await request(app).get("/api/v1/athena/capabilities");
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ kernelEnabled: true });
+    expect(response.body).toEqual({
+      kernelEnabled: true,
+      draftConfiguration: { version: 1, state: "effective", provider: "fake" },
+    });
     expect(handleRequest).not.toHaveBeenCalled();
     expect(databaseSessionSpy).toHaveBeenCalledTimes(1);
   });

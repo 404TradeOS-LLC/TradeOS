@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CreditCard } from "lucide-react";
 import { SettingsConsole } from "@/components/settings/settings-console";
+import { getAthenaDraftStatus } from "@/components/settings/athena-draft-status";
+import { ATHENA_CAPABILITY_TIMEOUT_MS, getCachedAthenaCapabilities } from "@/lib/cached-org-reads";
 import { getOrganizationSettings } from "@/lib/api";
 import { mergeTradeOsSettingsDraft } from "@/lib/settings";
 import { resolveSupplierWorkflowIdentity } from "@/lib/supplierWorkflowIdentity";
@@ -18,7 +20,12 @@ export default async function SettingsPage({
   searchParams: Promise<{ abc_oauth?: string | string[] }>;
 }) {
   const token = await getSessionToken();
-  const persisted = token ? await getOrganizationSettings(token) : null;
+  const [persisted, athenaCapabilities] = token
+    ? await Promise.all([
+      getOrganizationSettings(token),
+      getCachedAthenaCapabilities(token, AbortSignal.timeout(ATHENA_CAPABILITY_TIMEOUT_MS)).catch(() => null),
+    ])
+    : [null, null];
   const supplierWorkflowIdentity = resolveSupplierWorkflowIdentity(persisted);
   // The session subject IS the authentication subject: bootstrap stores
   // claims.sub as AppUser.authSubject, local tokens sign sub as the auth
@@ -53,6 +60,7 @@ export default async function SettingsPage({
       <SettingsConsole
         supplierWorkflowIdentity={supplierWorkflowIdentity}
         authSubject={authSubject}
+        athenaDraftStatus={getAthenaDraftStatus(athenaCapabilities?.draftConfiguration)}
         initialDraft={mergeTradeOsSettingsDraft(persisted?.settings)}
         persistedSettingKeys={Object.keys(persisted?.settings ?? {})}
         initialAbcOAuthResult={initialAbcOAuthResult}

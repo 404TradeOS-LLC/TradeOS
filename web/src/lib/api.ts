@@ -200,6 +200,7 @@ export function completeOnboarding(token: string, input: CompleteOnboardingInput
 
 export interface AthenaCapabilities {
   kernelEnabled: boolean;
+  draftConfiguration?: unknown;
 }
 
 export function getAthenaCapabilities(token: string, signal?: AbortSignal) {
