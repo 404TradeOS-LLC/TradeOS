@@ -44,7 +44,7 @@ content.
 
 ## Privacy And Data Minimization
 
-Settings → Athena → Personal memory lists the signed-in member’s newest 50 active, unexpired user-scope records for the selected workspace. The view shows the saved value, source kind, update date, and expiration when set. Listing leaves access timestamps and memory records untouched.
+Settings → Athena → Personal memory lists the signed-in member’s newest 50 active, unexpired user-scope records for the selected workspace. The view shows the saved value, source kind, update date, and expiration when set. Listing leaves access timestamps and memory records untouched. Credential-shaped legacy values display as redacted.
 
 Store the smallest useful summary, not raw conversation transcripts by default.
 Do not store secrets, credentials, raw payment details, private keys, or
