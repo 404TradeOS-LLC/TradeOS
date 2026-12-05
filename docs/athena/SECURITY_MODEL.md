@@ -412,6 +412,10 @@ A14 does not introduce a speech-provider credential surface, a second approval
 mechanism, offline autonomous execution, or a channel-specific permission
 engine.
 
+## Personal memory inspection
+
+The personal-memory endpoint derives tenant and subject from the authenticated request and calls the existing A7 list service inside the established database session. Same-workspace peers and owners cannot enumerate another member’s personal values. The response excludes internal source identifiers and audit metadata and is private and uncached.
+
 ## Google Gemini provider credential surface
 
 The Gemini provider introduces the first real model-credential surface, and it
