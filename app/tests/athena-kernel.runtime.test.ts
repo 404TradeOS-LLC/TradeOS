@@ -31,6 +31,24 @@ describe("Athena deployment configuration", () => {
       .toEqual({ state: "unavailable", reason: "provider-disabled" });
   });
 
+  it("resolves the configured Gemini model into the internal provider configuration", () => {
+    const env = { ...googleDrafts, GEMINI_API_KEY: "test", ATHENA_GEMINI_MODEL: " gemini-configured-model " };
+    expect(resolveAthenaConfiguration(env)).toMatchObject({
+      provider: { mode: "google", model: "gemini-configured-model" },
+      draftCapability: { state: "effective", provider: "google" },
+    });
+    expect(resolveAthenaConfiguration({ ...env, ATHENA_GEMINI_MODEL: " " })).toMatchObject({
+      provider: { mode: "google", model: "gemini-3.5-flash-lite" },
+    });
+  });
+
+  it("resolves an actual disabled adapter when configured Google credentials are blank", () => {
+    expect(resolveAthenaConfiguration({ ...googleDrafts, GEMINI_API_KEY: " " })).toMatchObject({
+      provider: { mode: "disabled", reason: "provider-credentials-missing" },
+      draftCapability: { state: "unconfigured", reason: "provider-credentials-missing" },
+    });
+  });
+
   it("distinguishes the draft rollout switch from provider configuration", () => {
     expect(resolveAthenaConfiguration({ ...googleDrafts, ATHENA_DRAFT_RESPONSES_ENABLED: "false" }).draftCapability)
       .toEqual({ state: "restricted", reason: "drafts-disabled" });

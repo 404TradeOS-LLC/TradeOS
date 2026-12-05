@@ -20,10 +20,15 @@ function parseBooleanFlag(value: string | undefined, fallback: boolean): boolean
   return value.trim().toLowerCase() === "true";
 }
 
+function parseProviderMode(env: NodeJS.ProcessEnv): AthenaProviderMode {
+  const mode = env.ATHENA_PROVIDER_MODE;
+  return mode === "fake" || mode === "google" ? mode : "disabled";
+}
+
 export function getAthenaFlags(env: NodeJS.ProcessEnv = process.env): AthenaFeatureFlags {
   return {
     kernelEnabled: parseBooleanFlag(env.ATHENA_KERNEL_ENABLED, false),
-    providerMode: env.ATHENA_PROVIDER_MODE === "fake" ? "fake" : env.ATHENA_PROVIDER_MODE === "google" ? "google" : "disabled",
+    providerMode: parseProviderMode(env),
     draftResponsesEnabled: parseBooleanFlag(env.ATHENA_DRAFT_RESPONSES_ENABLED, false),
     telemetryEnabled: parseBooleanFlag(env.ATHENA_TELEMETRY_ENABLED, true),
     costTrackingEnabled: parseBooleanFlag(env.ATHENA_COST_TRACKING_ENABLED, true),
@@ -64,6 +69,32 @@ export function parseDailySpendCapUsd(env: NodeJS.ProcessEnv = process.env): num
   return parsed;
 }
 
+export const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
+
+export function resolveGeminiModel(env: NodeJS.ProcessEnv): string {
+  return env.ATHENA_GEMINI_MODEL?.trim() || GEMINI_DEFAULT_MODEL;
+}
+
+type DisabledProviderReason = "provider-disabled" | "provider-credentials-missing";
+
+export type AthenaProviderConfiguration =
+  | { mode: "fake" }
+  | { mode: "google"; model: string }
+  | { mode: "disabled"; reason: DisabledProviderReason };
+
+export function resolveAthenaProviderConfiguration(env: NodeJS.ProcessEnv): AthenaProviderConfiguration {
+  switch (parseProviderMode(env)) {
+    case "fake":
+      return { mode: "fake" };
+    case "google":
+      return env.GEMINI_API_KEY?.trim()
+        ? { mode: "google", model: resolveGeminiModel(env) }
+        : { mode: "disabled", reason: "provider-credentials-missing" };
+    case "disabled":
+      return { mode: "disabled", reason: "provider-disabled" };
+  }
+}
+
 export type AthenaDraftCapability =
   | { state: "restricted"; reason: "kernel-disabled" | "drafts-disabled" | "daily-spend-disabled" }
   | { state: "unavailable"; reason: "provider-disabled" }
@@ -74,6 +105,7 @@ export interface AthenaDeploymentConfiguration {
   version: 1;
   flags: AthenaFeatureFlags;
   dailySpendCapUsd: number;
+  provider: AthenaProviderConfiguration;
   draftCapability: AthenaDraftCapability;
 }
 
@@ -82,25 +114,30 @@ export interface AthenaDeploymentConfiguration {
 export function resolveAthenaConfiguration(env: NodeJS.ProcessEnv = process.env): AthenaDeploymentConfiguration {
   const flags = getAthenaFlags(env);
   const dailySpendCapUsd = parseDailySpendCapUsd(env);
+  const provider = resolveAthenaProviderConfiguration(env);
   return {
     version: 1,
     flags,
     dailySpendCapUsd,
-    draftCapability: resolveDraftCapability(flags, dailySpendCapUsd, Boolean(env.GEMINI_API_KEY?.trim())),
+    provider,
+    draftCapability: resolveDraftCapability(flags, dailySpendCapUsd, provider),
   };
 }
 
 function resolveDraftCapability(
   flags: AthenaFeatureFlags,
   dailySpendCapUsd: number,
-  hasGoogleCredentials: boolean,
+  provider: AthenaProviderConfiguration,
 ): AthenaDraftCapability {
   if (!flags.kernelEnabled) return { state: "restricted", reason: "kernel-disabled" };
   if (!flags.draftResponsesEnabled) return { state: "restricted", reason: "drafts-disabled" };
-  if (flags.providerMode === "disabled") return { state: "unavailable", reason: "provider-disabled" };
-  if (flags.providerMode === "google") {
-    if (!hasGoogleCredentials) return { state: "unconfigured", reason: "provider-credentials-missing" };
-    if (dailySpendCapUsd === 0) return { state: "restricted", reason: "daily-spend-disabled" };
+  if (provider.mode === "disabled") {
+    return provider.reason === "provider-credentials-missing"
+      ? { state: "unconfigured", reason: provider.reason }
+      : { state: "unavailable", reason: provider.reason };
   }
-  return { state: "effective", provider: flags.providerMode };
+  if (provider.mode === "google" && dailySpendCapUsd === 0) {
+    return { state: "restricted", reason: "daily-spend-disabled" };
+  }
+  return { state: "effective", provider: provider.mode };
 }

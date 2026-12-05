@@ -16,6 +16,8 @@ related_code:
 
 The Athena deployment configuration snapshot is an internal versioned type. Existing Athena endpoints continue to enforce deployment flags, and the snapshot has no HTTP representation in this work package.
 
+The Gemini model selected by deployment configuration remains internal. Runtime response metadata continues to describe the actual provider call.
+
 ## Proposal PDF text layout
 
 Existing Proposal PDF endpoints preserve their request/response contract. Rendered Customer/Project metadata now uses measured wrapped field heights; saved narrative line endings are normalized before PDF rendering. No new parameter, pricing computation or tenant-access behavior is introduced.
