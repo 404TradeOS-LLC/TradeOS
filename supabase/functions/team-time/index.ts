@@ -140,7 +140,7 @@ async function liveLocations(req: Request, orgId: string) {
   if (!Array.isArray(page)) throw new HttpError(503, "Team & Time could not load the complete records.");
   const truncated = page.length > LOCATION_LIST_LIMIT;
   const locations = truncated ? page.slice(0, LOCATION_LIST_LIMIT) : page;
-  if (!locations.length) return reply(req, { locations: [], truncated: false });
+  if (!locations.length) return reply(req, { locations: [], truncated: false, serverNow: now() });
   const workerIds = [...new Set(locations.map(({ shift }) => shift.worker_user_id))].filter(validId);
   const jobIds = [...new Set(locations.map(({ shift }) => shift.job_id))].filter(validId);
   const [members, users, jobs] = await Promise.all([
@@ -156,7 +156,7 @@ async function liveLocations(req: Request, orgId: string) {
     const name = names.get(shift.worker_user_id), job = titles.get(shift.job_id);
     if (shift.org_id !== orgId || !active.has(shift.worker_user_id) || !name || !job) return [];
     return [{ shiftId: shift_id, name, job, latitude, longitude, accuracyMeters: accuracy_meters, seenAt: seen_at }];
-  }), truncated });
+  }), truncated, serverNow: now() });
 }
 
 async function handleLocation(req: Request, body: Record<string, unknown>, orgId: string, userId: string, supervisor: boolean) {
