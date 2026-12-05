@@ -16,6 +16,8 @@ related_code:
 
 Workspace Settings and CRM company profile saves serialize updates to the shared organization settings document. Concurrent writes preserve keys owned by the other save path.
 
+The authenticated `GET /api/v1/athena/memory/personal` route returns up to 50 active, unexpired personal memories and `hasMore`. The request uses the acting member and selected workspace from the session. Each item includes its value, kind, source kind, last update, and optional expiration. Responses use `Cache-Control: private, no-store`.
+
 ## Athena deployment configuration
 
 Authenticated clients can discover model-draft configuration through `GET /api/v1/athena/capabilities`. The endpoint exposes the version and draft capability from the internal deployment resolver.

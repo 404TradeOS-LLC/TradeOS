@@ -207,6 +207,19 @@ export function getAthenaCapabilities(token: string, signal?: AbortSignal) {
   return apiFetch<AthenaCapabilities>("/api/v1/athena/capabilities", { token, signal });
 }
 
+export interface AthenaPersonalMemory {
+  id: string;
+  kind: string;
+  value: unknown;
+  sourceKind: string;
+  updatedAt: string;
+  expiresAt: string | null;
+}
+
+export function getAthenaPersonalMemory(token: string, signal?: AbortSignal) {
+  return apiFetch<{ memories: AthenaPersonalMemory[]; hasMore: boolean }>("/api/v1/athena/memory/personal", { token, cache: "no-store", signal });
+}
+
 export interface WorkspaceMembership {
   orgId: string;
   organizationName: string;

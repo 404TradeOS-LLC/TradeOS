@@ -12,6 +12,10 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Athena personal memory
+
+ASC-012 personal inspection opens from Settings → Athena and reuses the existing A7 list service and RLS. Correction, removal, older-record pagination, and signed-in two-tenant staging evidence remain separate work.
+
 ## Shared Athena provider selection (ASC-005)
 
 ASC-005 provider foundation uses the shared deployment resolver for adapter and Gemini model selection. Merged as #1299 (squash `6e331bc2`); #1289 (dictation/photo, Gemini photo request body) merged as `ba0a96ac`. This slice only changes adapter configuration. Per-request routing and benchmarked fallback remain open.

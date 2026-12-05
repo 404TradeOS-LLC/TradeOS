@@ -14,6 +14,8 @@ related_docs:
 
 # Athena Platform Bible
 
+Settings → Athena → Personal memory displays the member’s active user-scope memories and source kinds through the existing A7 service. See [Memory](08-memory/README.md).
+
 Athena is the AI operating system for TradeOS: one assistant that dynamically
 adopts the capabilities needed to help contractors sell, schedule, execute,
 invoice, and retain work without making users re-enter information the business
