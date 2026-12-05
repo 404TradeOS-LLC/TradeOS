@@ -121,6 +121,31 @@ describe("athenaController.capabilities", () => {
   });
 });
 
+describe("Athena organization policy boundary", () => {
+  it("rejects a policy write from a non-admin before persistence", async () => {
+    const res = responseDouble();
+    const request = fakeRequest({
+      auth: { userId: "user-1", orgId: "org-1", role: "technician" },
+      body: { version: 1, expectedRevision: 0, allowModelDrafts: false },
+    });
+
+    await expect(athenaController.updateOrganizationPolicy(request, res as never))
+      .rejects.toMatchObject({ statusCode: 403 });
+    expect(res.json).not.toHaveBeenCalled();
+  });
+
+  it("rejects an organization identity embedded in the policy payload", async () => {
+    const res = responseDouble();
+    const request = fakeRequest({
+      body: { version: 1, expectedRevision: 0, allowModelDrafts: false, orgId: "foreign-org" },
+    });
+
+    await expect(athenaController.updateOrganizationPolicy(request, res as never))
+      .rejects.toMatchObject({ issues: [expect.objectContaining({ code: "unrecognized_keys" })] });
+    expect(res.json).not.toHaveBeenCalled();
+  });
+});
+
 describe("athenaController.chat", () => {
   beforeEach(() => {
     jest.clearAllMocks();

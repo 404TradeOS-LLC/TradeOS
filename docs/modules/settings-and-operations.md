@@ -52,6 +52,10 @@ The table describes source behavior. It does not certify deployment status.
 
 The Knowledge Engine Settings section reports diagnostics, embedding selection and cache tuning as unavailable. The existing `embeddingsModel` and `cachePolicy` values and settings API contract remain compatible. Owners and admins reach Athena diagnostics at `/athena/ops` and estimated model usage and cost at `/athena/models`. Those pages retain their existing deployment and role checks.
 
+## Athena organization draft policy
+
+Athena's version 1 organization draft policy is stored at `OrganizationSettings.settingsJson.athenaOrganizationPolicy`. Missing policy inherits the product default, which allows drafts when deployment configuration permits them. Administrators can pause or allow model drafts. A revision mismatch requires reloading the policy before another write. The kernel reads policy before generation and records changes in Athena's existing audit store.
+
 ## Concurrent organization settings saves
 
 Workspace Settings and CRM update the same organization settings JSON document. An update of the parent organization serializes the two save paths before either reads and merges the document.

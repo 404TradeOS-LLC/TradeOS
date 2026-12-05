@@ -267,3 +267,14 @@ test("Athena diagnostics links protect unsaved Settings changes", async () => {
   assert.match(source, /href="\/athena\/ops" onNavigate=\{confirmSettingsNavigation\}/);
   assert.match(source, /href="\/athena\/models" onNavigate=\{confirmSettingsNavigation\}/);
 });
+
+test("only workspace managers see the revisioned Athena organization policy control", async () => {
+  const consoleSource = await readSource("./settings-console.tsx");
+  const form = await readSource("./athena-organization-policy.tsx");
+
+  assert.match(consoleSource, /selectedSection\.id === "ai" && initialWorkspaceData\.canManageWorkspace[\s\S]*?<AthenaOrganizationPolicy\s*\/>/);
+  assert.match(form, /"\/api\/v1\/athena\/organization-policy"/);
+  assert.match(form, /expectedRevision: policy\.revision/);
+  assert.match(form, /error\.status === 409/);
+  assert.match(form, /role="alert"/);
+});

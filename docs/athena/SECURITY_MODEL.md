@@ -24,6 +24,10 @@ Athena is a server-side orchestration layer inside TradeOS. It is not an
 alternate trust boundary. Every Athena request remains inside the same
 authentication, membership, and database-session model as the rest of the app.
 
+## Athena organization draft policy
+
+The existing Settings administrator permissions and organization RLS scope govern policy writes. The write binds the expected revision while holding the parent organization lock and commits the audit event in the same transaction. The event includes the server-derived actor, decision, and revision. A stored policy with an unsupported version or invalid fields prevents model generation until repaired.
+
 ## Athena deployment configuration
 
 The server-only deployment configuration snapshot classifies credential presence. It includes no credential values. An effective draft capability indicates that deployment settings permit an attempt. The existing request authorization, context checks, generation safeguards, and per-organization spend guard still run.
