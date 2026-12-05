@@ -389,3 +389,14 @@ test("location_list reports no truncation when the fresh points fit the bound", 
   expect(payload.locations).toHaveLength(3);
   expect(payload.truncated).toBe(false);
 });
+
+test("location_list returns a server-time reference so the panel ages points in the server clock domain", async () => {
+  const supervisor = harness({ role: "dispatcher", gpsPoints: 3 });
+  const response = await supervisor.request({ action: "location_list", orgId: orgA });
+  expect(response.status).toBe(200);
+  const payload = response.payload as { serverNow: unknown };
+  expect(typeof payload.serverNow).toBe("string");
+  const parsed = Date.parse(payload.serverNow as string);
+  expect(Number.isFinite(parsed)).toBe(true);
+  expect(Math.abs(parsed - Date.now())).toBeLessThan(60_000);
+});
