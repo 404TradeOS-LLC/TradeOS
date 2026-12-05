@@ -888,14 +888,21 @@ describe("AIE-003 Slice 3 — verifyDraftClaims (Gate 2, exact-match-first)", ()
       expect(result.refusalCode).toBe("truth_protocol_refusal");
     });
 
-    it("does not scan a named fact when no fact claim is admitted — the kind is unscanned then", () => {
-      // Facts have no closed vocabulary of their own: the phrases are
-      // drawn from the admitted fact claims, so with none admitted there
-      // is nothing to scan for — the same precedent as measurements and
-      // statuses in Slice 3.
+    it("withholds a document assertion when no fact claim is admitted — AIE-011 §5 supersedes the Slice 3 precedent", () => {
+      // AIE-011 §5: named facts are still unscanned with no fact claim
+      // admitted (the phrases come from the claims), but a document
+      // assertion is signal-scanned even then — rule language +
+      // document-source mention ("required" + "permit") must bind to
+      // an admitted document fact claim or the sentence is withheld,
+      // downgraded in contractor-chat, never refused outright.
       const result = verify("A permit is required for roofing in Vigo County, IN.", [amountClaim()]);
 
-      expect(result.verdict).toBe("passed");
+      expect(result.verdict).toBe("downgraded");
+      expect(result.refusalCode).toBeNull();
+      expect(result.text).not.toContain("permit is required for roofing");
+      expect(result.text).toContain("withheld as unverified — permit required (no admitted document source; see References)");
+      expect(result.ledger.refused).toHaveLength(0);
+      expect(result.ledger.withheldDocuments).toEqual([{ value: "permit required" }]);
     });
 
     it("downgrades an unverified date in contractor chat and refuses it in a customer-facing draft", () => {

@@ -986,6 +986,57 @@ model CodesSourceHistory {
   @@map("codes_source_history")
 }
 
+// AIE-011 document intelligence (design
+// `docs/athena/roadmap/aie-011-document-intelligence-design.md` §2):
+// one row per searchable passage in an immutable document revision.
+// Org-less by design — vetted shared publisher content only; no
+// tenant columns, foreign keys, or joins. The `search_vector` column
+// is a Postgres generated column (see the migration) and is not
+// mapped here; queries use `to_tsquery` through `$queryRaw`.
+// RLS: forced; runtime SELECT is approved + published current or
+// superseded only; writes are ingestion-only under the
+// `app.knowledge_document_ingestion` transaction-local flag.
+model KnowledgeDocumentPassage {
+  passageId              String    @id @map("passage_id") @db.Uuid
+  documentId             String    @map("document_id") @db.Uuid
+  revisionId             String    @map("revision_id") @db.Uuid
+  passageOrdinal         Int       @map("passage_ordinal")
+  collectionKey          String    @map("collection_key")
+  publisherSourceKey     String    @map("publisher_source_key")
+  publisher              String
+  canonicalUrl           String    @map("canonical_url")
+  title                  String
+  authorityKind          String    @map("authority_kind")
+  language               String    @default("en")
+  tradeTags              String[]  @default([]) @map("trade_tags")
+  productKeys            String[]  @default([]) @map("product_keys")
+  jurisdictionKey        String    @map("jurisdiction_key")
+  applicabilityTags      String[]  @default([]) @map("applicability_tags")
+  edition                String?
+  publishedOn            DateTime? @map("published_on") @db.Date
+  effectiveFrom          DateTime? @map("effective_from") @db.Date
+  effectiveTo            DateTime? @map("effective_to") @db.Date
+  supersededByRevisionId String?   @map("superseded_by_revision_id") @db.Uuid
+  documentSha256         String    @map("document_sha256")
+  passageSha256          String    @map("passage_sha256")
+  sourceLocator          String    @map("source_locator")
+  bodyText               String    @map("body_text")
+  manifestSha256         String    @map("manifest_sha256")
+  importBatchId          String    @map("import_batch_id")
+  reviewState            String    @default("pending") @map("review_state")
+  publicationState       String    @default("current") @map("publication_state")
+  sourceCheckedAt        DateTime? @map("source_checked_at") @db.Timestamptz(6)
+  approvedAt             DateTime? @map("approved_at") @db.Timestamptz(6)
+  approvalRef            String?   @map("approval_ref")
+  ingestedAt             DateTime  @default(now()) @map("ingested_at") @db.Timestamptz(6)
+
+  @@unique([documentId, revisionId, passageOrdinal])
+  @@index([documentId, revisionId])
+  @@index([jurisdictionKey, publicationState])
+  @@index([collectionKey, publicationState])
+  @@map("knowledge_document_passage")
+}
+
 model Customer {
   id              String   @id @default(uuid())
   orgId           String?  @map("org_id")

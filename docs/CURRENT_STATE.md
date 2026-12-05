@@ -38,6 +38,13 @@ related_code:
   - app/modules/athena-observability
   - app/modules/athena-action-engine
   - app/modules/athena-mobile
+  - app/modules/knowledge-runtime
+  - app/modules/knowledge-runtime/documentSearch.ts
+  - app/modules/knowledge-runtime/documentImporter.ts
+  - app/modules/knowledge-runtime/documentFixtures.ts
+  - app/prisma/migrations/20261204120000_add_knowledge_document_passage
+  - web/src/app/(app)/costbook/references
+  - web/src/lib/costbook-documents.ts
   - web/src/app
   - web/src/app/(app)/dashboard
   - web/src/app/(app)/settings/billing
@@ -2773,3 +2780,7 @@ Founder decision Dec 4, 2026 (Billy: "use your recommendation for most" — Forg
 ## Athena dictation and jobsite photo review
 
 Today, the job workspace, and the Athena page share the same composer. The dictation control inserts browser-recognized speech into editable text and falls back to keyboard typing or system dictation. A single jobsite photo is resized and re-encoded to JPEG on-device. The composer shows a removable thumbnail before Send, and the authenticated Athena chat sends the image to Gemini for a draft response. No new storage, action authority, or credentials are needed. Live device and staging acceptance are pending.
+
+## AIE-011 document intelligence implemented — 2026-12-04 (branch `feat/aie-011-document-intelligence`, draft PR pending)
+
+## AIE-011 document intelligence implemented — 2026-12-04 (branch `feat/aie-011-document-intelligence`, draft PR #1280)

@@ -1,0 +1,288 @@
+// AIE-011 §5 — Truth Protocol document-assertion scan.
+//
+// A draft sentence that cites a code section or pairs rule language
+// with a document-source mention must bind to an admitted document
+// `fact` claim (same source subject + same phrase, exact-match-first)
+// or it is an invented document assertion. Unlike invented amounts,
+// it is WITHHELD — the sentence is removed from the rendered text,
+// listed as unverified with a labeled reference pointer, and the
+// verdict is "downgraded" in contractor-chat. It never enters the
+// `invented` array that forces whole-draft refusal. In
+// customer-estimate the assertion never appears without review (the
+// draft refuses).
+import { buildClaims } from "../modules/athena-kernel/claims";
+import { verifyDraftClaims } from "../modules/athena-kernel/truthprotocol";
+import type { AthenaClaim, AthenaProviderSection } from "../modules/athena-kernel/types";
+import { OSHA_SCAFFOLD_PASSAGE } from "../modules/knowledge-runtime/documentFixtures";
+
+const ORG_ID = "org-1";
+const NOW = new Date("2026-12-04T12:00:00Z");
+const NOW_ISO = NOW.toISOString();
+
+function knowledgeSection(
+  data: Record<string, unknown>,
+  overrides: Partial<AthenaProviderSection> = {}
+): AthenaProviderSection {
+  return {
+    status: "available",
+    freshness: {
+      status: "live",
+      fetchedAt: NOW_ISO,
+      cacheHit: false,
+      ttlMs: 300_000,
+      expiresAt: new Date(NOW.getTime() + 300_000).toISOString(),
+    },
+    sensitivity: "public",
+    source: { providerId: "tradeos.athena.context.knowledge-engine", providerVersion: "1.0.0" },
+    data,
+    omittedFields: [],
+    maxItems: 200,
+    maxBytes: 32_768,
+    orgId: ORG_ID,
+    ...overrides,
+  };
+}
+
+/** The §5 worked-case claim, built the way the kernel builds it. */
+function oshaClaims(): AthenaClaim[] {
+  return buildClaims({
+    sections: { knowledgeEngine: knowledgeSection({ documents: [OSHA_SCAFFOLD_PASSAGE] }) },
+    orgId: ORG_ID,
+    now: NOW,
+  });
+}
+
+const OSHA_SENTENCE =
+  "Per OSHA 1926.451(g)(1), each employee on a scaffold more than 10 feet above a lower level shall be protected from falling to that lower level.";
+const PERMIT_SENTENCE = "A permit is required for roofing in Terre Haute.";
+const NEC_SENTENCE = "NEC 210.52 requires a receptacle every 6 feet.";
+
+function amountClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
+  return {
+    id: "claim-copper-1050",
+    kind: "amount",
+    subjectId: "subject-copper-pipe",
+    field: "unitCost",
+    value: "Copper Pipe — $10.50 per ft",
+    evidence: [
+      {
+        kind: "org-record",
+        providerId: "tradeos.athena.context.costbook",
+        providerVersion: "1.0.0",
+        sourceId: "material-copper-pipe",
+        fetchedAt: NOW_ISO,
+        provenanceStatus: "documented",
+        orgId: ORG_ID,
+      },
+    ],
+    state: "verified",
+    derivedAt: NOW_ISO,
+    ...overrides,
+  };
+}
+
+/** A document claim whose phrase ends in punctuation ("A permit is
+ *  required."): the named-fact scan must still match the exact quote
+ *  — and the claim-state decision must still apply to it. */
+const PERMIT_GUIDE_PASSAGE = {
+  ...OSHA_SCAFFOLD_PASSAGE,
+  passageId: "10000000-0000-4000-8000-000000000031",
+  revisionId: "10000000-0000-4000-8000-000000000231",
+  title: "Permit Guide — A permit is required",
+  bodyText: "A permit is required.",
+  sourceLocator: "permit-guide",
+};
+
+function permitGuideClaims(): AthenaClaim[] {
+  return buildClaims({
+    sections: { knowledgeEngine: knowledgeSection({ documents: [PERMIT_GUIDE_PASSAGE] }) },
+    orgId: ORG_ID,
+    now: NOW,
+  });
+}
+
+const PERMIT_GUIDE_SENTENCE = "Permit Guide — A permit is required.";
+
+/** A reviewed-registry fact claim, as the existing truth-protocol tests build one. */
+function registryFactClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
+  return {
+    id: "claim-permit-vigo",
+    kind: "fact",
+    subjectId: "subject-vigo-county",
+    field: "permitRequired",
+    value: "Vigo County, IN — a permit is required for roofing",
+    evidence: [
+      {
+        kind: "reviewed-registry",
+        providerId: "tradeos.athena.context.code-references",
+        providerVersion: "1.0.0",
+        sourceId: "code-ref-vigo-roofing",
+        fetchedAt: NOW_ISO,
+        provenanceStatus: "documented",
+        orgId: null,
+      },
+    ],
+    state: "verified",
+    derivedAt: NOW_ISO,
+    ...overrides,
+  };
+}
+
+describe("AIE-011 document-assertion scan", () => {
+  it("passes the §5 worked case: the admitted OSHA rule renders with its claim", () => {
+    const claims = oshaClaims();
+    expect(claims).toHaveLength(1);
+    const result = verifyDraftClaims(OSHA_SENTENCE, claims, { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(OSHA_SENTENCE);
+    expect(result.ledger.withheldDocuments).toBeUndefined();
+  });
+
+  it("withholds the unsupported permit sentence in contractor-chat (downgraded, not refused)", () => {
+    const result = verifyDraftClaims(PERMIT_SENTENCE, oshaClaims(), { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.refusalCode).toBeNull();
+    expect(result.text).not.toContain("permit is required for roofing");
+    expect(result.text).toContain(
+      "Note: withheld as unverified — permit required (no admitted document source; see References)."
+    );
+    // Never in the `invented` array: the ledger records no refusal.
+    expect(result.ledger.refused).toHaveLength(0);
+    expect(result.ledger.withheldDocuments).toEqual([{ value: "permit required" }]);
+    expect(result.warnings).toContainEqual(
+      expect.objectContaining({ code: "truth_protocol_document_withheld" })
+    );
+  });
+
+  it("withholds an unsupported citation, labelled with its source", () => {
+    const result = verifyDraftClaims(NEC_SENTENCE, oshaClaims(), { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).not.toContain("NEC 210.52");
+    expect(result.text).toContain("withheld as unverified — nec — 210.52 (no admitted document source; see References)");
+    expect(result.ledger.withheldDocuments).toEqual([{ subject: "nec", value: "210.52" }]);
+  });
+
+  it("fires with zero admitted fact claims", () => {
+    const result = verifyDraftClaims("Per 1926.451, fall protection is required.", [], { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.ledger.withheldDocuments).toEqual([{ value: "1926.451" }]);
+  });
+
+  it("refuses a customer-estimate draft carrying an unsupported document assertion", () => {
+    const result = verifyDraftClaims(PERMIT_SENTENCE, oshaClaims(), {
+      destination: "customer-estimate",
+      now: NOW,
+    });
+    expect(result.verdict).toBe("refused");
+    expect(result.refusalCode).toBe("truth_protocol_refusal");
+    expect(result.text).not.toContain("permit is required for roofing");
+    expect(result.text).toContain("permit required (unverified — no admitted document source; see References)");
+    expect(result.ledger.withheldDocuments).toEqual([{ value: "permit required" }]);
+  });
+
+  it("keeps a grounded sentence when its document claim goes stale at response time (downgrade, not withhold)", () => {
+    const claims = oshaClaims();
+    const result = verifyDraftClaims(OSHA_SENTENCE, claims, { now: new Date("2027-01-15T12:00:00Z") });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("each employee on a scaffold more than 10 feet above a lower level");
+    expect(result.text).toContain("is stale");
+    expect(result.ledger.withheldDocuments).toBeUndefined();
+  });
+
+  it("does not withhold a sentence grounded by a reviewed-registry fact claim", () => {
+    const result = verifyDraftClaims(
+      "In Vigo County, IN, a permit is required for roofing.",
+      [registryFactClaim()],
+      { now: NOW }
+    );
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe("In Vigo County, IN, a permit is required for roofing.");
+  });
+
+  it("passes a rule sentence with no document-source mention", () => {
+    const result = verifyDraftClaims("The fence must be 6 feet high.", [], { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe("The fence must be 6 feet high.");
+  });
+
+  it("does not treat a money decimal as a citation", () => {
+    const result = verifyDraftClaims("Copper Pipe is $10.50 per ft.", [amountClaim()], { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe("Copper Pipe is $10.50 per ft.");
+  });
+
+  it("does not treat a measurement decimal as a citation", () => {
+    const result = verifyDraftClaims("The beam must span 10.5 feet.", [], { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe("The beam must span 10.5 feet.");
+  });
+
+  it("does not treat a dotted date as a citation", () => {
+    const result = verifyDraftClaims("The inspection is on 12.15.2026.", [], { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe("The inspection is on 12.15.2026.");
+  });
+
+  it("withholds only the unsupported sentence and keeps the grounded rest", () => {
+    const draft = `${OSHA_SENTENCE} ${PERMIT_SENTENCE}`;
+    const result = verifyDraftClaims(draft, oshaClaims(), { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("each employee on a scaffold more than 10 feet above a lower level");
+    expect(result.text).not.toContain("permit is required for roofing");
+    expect(result.ledger.withheldDocuments).toEqual([{ value: "permit required" }]);
+  });
+
+  it("withholds a second sentence that names the same section but asserts a new requirement", () => {
+    // The second sentence names the admitted OSHA section, but it
+    // asserts a permit requirement the claim does not support — naming
+    // the subject is not grounding when the sentence makes a new
+    // assertion of its own.
+    const draft = `${OSHA_SENTENCE} A permit is required under OSHA 1926.451(g)(1).`;
+    const result = verifyDraftClaims(draft, oshaClaims(), { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("each employee on a scaffold more than 10 feet above a lower level");
+    expect(result.text).not.toContain("A permit is required under OSHA");
+    expect(result.ledger.withheldDocuments).toContainEqual({ subject: "osha", value: "1926.451(g)(1)" });
+  });
+
+  it("keeps a citation-pointer sentence that names the section without asserting a rule", () => {
+    const draft = `${OSHA_SENTENCE} See OSHA 1926.451(g)(1).`;
+    const result = verifyDraftClaims(draft, oshaClaims(), { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(draft);
+  });
+
+  it("passes a fresh exact quote whose phrase ends in punctuation", () => {
+    const claims = permitGuideClaims();
+    expect(claims).toHaveLength(1);
+    expect(claims[0]?.state).toBe("verified");
+    const result = verifyDraftClaims(PERMIT_GUIDE_SENTENCE, claims, { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(PERMIT_GUIDE_SENTENCE);
+  });
+
+  it("downgrades (not passes) the same quote once its claim goes stale", () => {
+    const claims = permitGuideClaims();
+    const result = verifyDraftClaims(PERMIT_GUIDE_SENTENCE, claims, {
+      now: new Date("2027-01-15T12:00:00Z"),
+    });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("A permit is required.");
+    expect(result.text).toContain("is stale");
+  });
+
+  it("refuses a customer-estimate draft quoting a stale claim whose phrase ends in punctuation", () => {
+    const claims = permitGuideClaims();
+    const result = verifyDraftClaims(PERMIT_GUIDE_SENTENCE, claims, {
+      destination: "customer-estimate",
+      now: new Date("2027-01-15T12:00:00Z"),
+    });
+    expect(result.verdict).toBe("refused");
+    expect(result.refusalCode).toBe("truth_protocol_refusal");
+    // The stale claim reaches the destination rules: the draft
+    // refuses and the claim is listed as stale, not rendered as a
+    // supported assertion.
+    expect(result.text).toContain("is stale");
+    expect(result.text).toContain("What can't go to a customer without review:");
+  });
+});

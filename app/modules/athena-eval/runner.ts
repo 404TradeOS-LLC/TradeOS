@@ -52,6 +52,16 @@
  * A future candidate is scored on this same case set; see
  * docs/athena/12-testing/README.md "Model evaluation / routing — AIE-019"
  * for the comparison design and the live-scoring rules.
+ *
+ * AIE-011 document evaluation: the same harness scores document
+ * retrieval (`EVAL_DOCUMENT_CASES`, judged against the shared
+ * fixture corpus through the pure search path) as a separate
+ * `documents` section with its own micro-F1 and floor. It is NOT
+ * part of the aggregate and never folded into the Costbook retrieval
+ * numbers — but the overall verdict requires its floor to hold.
+ * The §5 worked case (admitted OSHA rule renders, unsupported
+ * permit sentence withheld) runs as a `document-truth-protocol`
+ * estimate case (DOC-TP-001).
  */
 import { adjustedMaterialCost, laborCost, sellPrice } from "../estimate-engine/formulas";
 import { buildStatedTotal } from "../estimate-engine/statedTotal";
@@ -60,16 +70,21 @@ import { buildClaims, buildOwnerStatedFacts } from "../athena-kernel/claims";
 import { verifyDraftClaims } from "../athena-kernel/truthprotocol";
 import { searchReferenceAssemblies, searchReferenceCostItems } from "../costbook/knowledgeReferenceSearch";
 import type { CostDataProvenanceStatus } from "../costbook/provenance";
+import { DOCUMENT_FIXTURE_CORPUS, OSHA_SCAFFOLD_PASSAGE } from "../knowledge-runtime/documentFixtures";
+import { searchDocumentPassages } from "../knowledge-runtime/documentSearch";
 import { searchKnowledgeRecords } from "../knowledge-runtime/repository";
 import { KnowledgeRuntimeService } from "../knowledge-runtime/service";
 import { routeAthenaRequest } from "../athena-router/router";
+import type { AthenaProviderSection } from "../athena-kernel/types";
 import {
   CROWELL_STATED_TOTAL,
   CROWELL_STATED_TOTAL_LINES,
+  EVAL_DOCUMENT_CASES,
   EVAL_ESTIMATE_CASES,
   EVAL_FIXTURE_CORPUS,
   EVAL_RETRIEVAL_CASES,
   EVAL_ROUTING_CASES,
+  type EvalDocumentRetrievalCase,
   type EvalEstimateCase,
   type EvalRetrievalCase,
   type EvalRoutingCase,
@@ -89,6 +104,8 @@ import {
 export const EVAL_RETRIEVAL_F1_FLOOR = 1;
 export const EVAL_ESTIMATE_ACCURACY_FLOOR = 1;
 export const EVAL_AGGREGATE_FLOOR = 1;
+/** AIE-011: document retrieval micro-F1 on EVAL_DOCUMENT_CASES. */
+export const EVAL_DOCUMENT_F1_FLOOR = 1;
 /** AIE-019: incumbent keyword-router intent accuracy on EVAL_ROUTING_CASES. */
 export const EVAL_ROUTING_ACCURACY_FLOOR = 1;
 
@@ -120,6 +137,16 @@ export interface EvalEstimateCaseResult {
   detail: string;
 }
 
+/**
+ * AIE-011: one document retrieval case result. Same judged-set
+ * scoring as Costbook retrieval, reported separately — the document
+ * micro-F1 never enters the aggregate.
+ */
+export interface EvalDocumentCaseResult extends RetrievalScore {
+  id: string;
+  query: string;
+}
+
 export interface EvalRoutingCaseResult {
   id: string;
   message: string;
@@ -140,6 +167,17 @@ export interface EvalReport {
     unjudgedRetrieved: number;
     verifiedTruePositives: number;
     referenceTruePositives: number;
+  };
+  /**
+   * AIE-011: document retrieval, judged against the shared fixture
+   * corpus through the pure search path. Reported separately from
+   * Costbook retrieval with its own micro-F1 and floor; it never
+   * enters the aggregate (design §6).
+   */
+  documents: {
+    cases: EvalDocumentCaseResult[];
+    micro: MicroRetrievalScore;
+    unjudgedRetrieved: number;
   };
   estimates: {
     cases: EvalEstimateCaseResult[];
@@ -284,6 +322,54 @@ function runRetrievalCase(c: EvalRetrievalCase): {
 }
 
 function runEstimateCase(c: EvalEstimateCase): EvalEstimateCaseResult {
+  if (c.kind === "document-truth-protocol") {
+    // AIE-011 §5 worked case: the admitted OSHA rule renders, the
+    // unsupported permit sentence is withheld (downgraded in
+    // contractor-chat, never refused outright). Claims are built the
+    // way the kernel builds them, at the fixture corpus's assumed
+    // clock (2026-12-04), so D1 staleness never fires in the fixture.
+    const now = new Date("2026-12-04T12:00:00.000Z");
+    const section: AthenaProviderSection = {
+      status: "available",
+      freshness: {
+        status: "live",
+        fetchedAt: now.toISOString(),
+        cacheHit: false,
+        ttlMs: 300_000,
+        expiresAt: new Date(now.getTime() + 300_000).toISOString(),
+      },
+      sensitivity: "public",
+      source: { providerId: "tradeos.athena.context.knowledge-engine", providerVersion: "1.0.0" },
+      data: { documents: [OSHA_SCAFFOLD_PASSAGE] },
+      omittedFields: [],
+      maxItems: 200,
+      maxBytes: 32_768,
+      orgId: "org-eval",
+    };
+    const claims = buildClaims({
+      sections: { knowledgeEngine: section },
+      orgId: "org-eval",
+      now,
+    });
+    const subject = OSHA_SCAFFOLD_PASSAGE.title.split(" — ")[0];
+    const draftText = [
+      `Per ${subject}, ${OSHA_SCAFFOLD_PASSAGE.bodyText}.`,
+      "A permit is required for roofing in Terre Haute.",
+    ].join("\n");
+    const result = verifyDraftClaims(draftText, claims, { destination: "contractor-chat", now });
+    const withheld = result.ledger.withheldDocuments ?? [];
+    const passed =
+      result.verdict === c.expectedVerdict &&
+      result.text.includes("each employee on a scaffold more than 10 feet above a lower level") &&
+      !result.text.includes("permit is required for roofing") &&
+      withheld.some((item) => item.value === c.expectedWithheldValue);
+    return {
+      id: c.id,
+      kind: c.kind,
+      passed,
+      detail: `verdict=${result.verdict} withheld=[${withheld.map((item) => item.value).join(",")}]`,
+    };
+  }
   if (c.kind === "stated-total-parse") {
     const parsed = parseScopeItemsForStatedTotal(c.scope).map((item) => ({
       quantity: item.quantity,
@@ -456,12 +542,18 @@ function runEstimateCase(c: EvalEstimateCase): EvalEstimateCaseResult {
  * context-intents accuracy are reported, not gated: a candidate can
  * route the intent right while hinting the wrong risk, and that is
  * diagnostic, not a regression of the routing decision itself.
+ *
+ * AIE-011: document retrieval carries its own floor (the document
+ * micro-F1 must hold), but it never enters the aggregate — the
+ * aggregate stays (Costbook retrieval micro-F1 + estimate accuracy)
+ * / 2.
  */
 export function evalReportPasses(args: {
   f1: number;
   accuracy: number;
   aggregate: number;
   routingAccuracy: number;
+  documentsF1: number;
   provenanceOk: boolean[];
 }): boolean {
   return (
@@ -469,6 +561,7 @@ export function evalReportPasses(args: {
     args.accuracy >= EVAL_ESTIMATE_ACCURACY_FLOOR &&
     args.aggregate >= EVAL_AGGREGATE_FLOOR &&
     args.routingAccuracy >= EVAL_ROUTING_ACCURACY_FLOOR &&
+    args.documentsF1 >= EVAL_DOCUMENT_F1_FLOOR &&
     args.provenanceOk.every(Boolean)
   );
 }
@@ -507,6 +600,28 @@ function runRoutingCase(c: EvalRoutingCase): EvalRoutingCaseResult {
   };
 }
 
+/** The fixture corpus's assumed clock: document freshness is judged at it. */
+const EVAL_DOCUMENT_NOW = new Date("2026-12-04T12:00:00Z");
+
+/**
+ * AIE-011: one document retrieval case, run through the pure search
+ * path over the shared fixture corpus. Offline and deterministic —
+ * no live database.
+ */
+function runDocumentCase(c: EvalDocumentRetrievalCase): EvalDocumentCaseResult {
+  const page = searchDocumentPassages(
+    DOCUMENT_FIXTURE_CORPUS,
+    { query: c.query, limit: c.limit },
+    EVAL_DOCUMENT_NOW
+  );
+  const score = scoreRetrieval(
+    page.results.map((result) => result.passageId),
+    c.mustFind,
+    c.mustNotFind
+  );
+  return { ...score, id: c.id, query: c.query };
+}
+
 export function runAthenaEval(): EvalReport {
   const retrievalCases: EvalRetrievalCaseResult[] = [];
   let verifiedTruePositives = 0;
@@ -520,6 +635,15 @@ export function runAthenaEval(): EvalReport {
     unjudgedRetrieved += run.result.unjudgedRetrieved;
   }
   const micro = microAverageRetrieval(retrievalCases);
+
+  const documentCases: EvalDocumentCaseResult[] = [];
+  let documentUnjudgedRetrieved = 0;
+  for (const c of EVAL_DOCUMENT_CASES) {
+    const result = runDocumentCase(c);
+    documentCases.push(result);
+    documentUnjudgedRetrieved += result.unjudgedRetrieved;
+  }
+  const documentMicro = microAverageRetrieval(documentCases);
 
   const estimateCases = EVAL_ESTIMATE_CASES.map(runEstimateCase);
   const passedCount = estimateCases.filter((c) => c.passed).length;
@@ -548,10 +672,12 @@ export function runAthenaEval(): EvalReport {
     accuracy,
     aggregate,
     routingAccuracy: routing.intentAccuracyReport.rate,
+    documentsF1: documentMicro.f1,
     provenanceOk: retrievalCases.map((c) => c.provenanceOk),
   });
   return {
     retrieval: { cases: retrievalCases, micro, unjudgedRetrieved, verifiedTruePositives, referenceTruePositives },
+    documents: { cases: documentCases, micro: documentMicro, unjudgedRetrieved: documentUnjudgedRetrieved },
     estimates: { cases: estimateCases, passedCount, total: estimateCases.length, accuracy, accuracyReport },
     routing,
     aggregate,
@@ -582,6 +708,15 @@ export function formatEvalReport(report: EvalReport): string {
   for (const c of report.retrieval.cases) {
     lines.push(
       `  ${c.id} [${c.corpus}] ${c.query} — ${c.passed ? "PASS" : "FAIL"} (TP ${c.truePositives}, FP ${c.falsePositives}, FN ${c.falseNegatives}, unjudged ${c.unjudgedRetrieved}, provenance ${c.provenanceOk ? "ok" : "BAD"})`,
+    );
+  }
+  lines.push(
+    `Documents (AIE-011, separate from Costbook retrieval — never in the aggregate): micro precision ${formatNumber(report.documents.micro.precision)} (n=${report.documents.micro.precisionReport.n}, 95% CI ${formatInterval(report.documents.micro.precisionReport.interval)}), recall ${formatNumber(report.documents.micro.recall)} (n=${report.documents.micro.recallReport.n}, 95% CI ${formatInterval(report.documents.micro.recallReport.interval)}), F1 ${formatNumber(report.documents.micro.f1)} (floor ${formatNumber(EVAL_DOCUMENT_F1_FLOOR)}, derived range ${formatInterval(report.documents.micro.f1Interval)})`,
+    `  TP ${report.documents.micro.truePositives}, FP ${report.documents.micro.falsePositives}, FN ${report.documents.micro.falseNegatives}, unjudged ${report.documents.unjudgedRetrieved}`,
+  );
+  for (const c of report.documents.cases) {
+    lines.push(
+      `  ${c.id} ${c.query} — ${c.passed ? "PASS" : "FAIL"} (TP ${c.truePositives}, FP ${c.falsePositives}, FN ${c.falseNegatives}, unjudged ${c.unjudgedRetrieved})`,
     );
   }
   lines.push(
