@@ -27,13 +27,13 @@ test("Settings labels match the canonical contractor language", async () => {
   assert.match(schema, /id: "integrations",\n\s+title: "Connections"/);
 });
 
-test("Settings sends the complete draft required by PATCH /settings", async () => {
+test("Settings negotiates the write payload with the authenticated API response", async () => {
   const source = await readSource("./settings-console.tsx");
+  const page = await readSource("../../app/(app)/settings/page.tsx");
 
-  assert.match(source, /PATCH \/settings currently validates the complete organization settings/);
-  assert.match(source, /body: JSON\.stringify\(draft\)/);
-  assert.match(source, /setPersistedKeys\(new Set\(Object\.keys\(draft\)\)\)/);
-  assert.doesNotMatch(source, /Object\.fromEntries\(changedEntries\)|JSON\.stringify\(patch\)/);
+  assert.match(page, /settingsWriteContractVersion=\{persisted\?\.writeContractVersion\}/);
+  assert.match(source, /body: JSON\.stringify\(buildOrganizationSettingsWrite\(draft, settingsWriteContractVersion\)\)/);
+  assert.match(source, /setPersistedKeys\(new Set\(Object\.keys\(result\.settings\)\)\)/);
 });
 
 test("organization-specific fallback values are blank rather than fabricated business facts", async () => {
@@ -224,4 +224,46 @@ test("disconnected Athena settings have no editable controls, including in Estim
   assert.doesNotMatch(estimating, /Auto-estimate|AI first-pass estimates/);
   assert.match(athena, /value: "Unavailable"/);
   assert.match(athena, /Previously saved values are retained/);
+});
+
+test("the Athena settings panel derives draft status from the authenticated capability read", async () => {
+  const page = await readSource("../../app/(app)/settings/page.tsx");
+  const source = await readSource("./settings-console.tsx");
+
+  assert.match(page, /getCachedAthenaCapabilities\(token, AbortSignal\.timeout\(ATHENA_CAPABILITY_TIMEOUT_MS\)\)/);
+  assert.match(page, /athenaDraftStatus=\{getAthenaDraftStatus\(athenaCapabilities\?\.draftConfiguration\)\}/);
+  assert.match(source, /selectedSection\.id === "ai"[\s\S]*?<StatusGrid items=\{\[athenaDraftStatus\]\} \/>/);
+});
+
+test("Knowledge Engine shows unavailable controls without sample runtime statistics", async () => {
+  const schema = await readSource("./settings-schema.tsx");
+  const knowledge = schema.split('id: "knowledge-engine",')[1].split('id: "estimating",')[0];
+
+  assert.doesNotMatch(knowledge, /sampleData: true|98\.7%|81%|Last sync 17 min ago|12,418 SKUs/);
+  assert.doesNotMatch(knowledge, /key: "(embeddingsModel|cachePolicy)"/);
+  assert.match(knowledge, /label: "Knowledge diagnostics", value: "Unavailable"/);
+});
+
+test("workspace administrators can reach existing Athena diagnostics and usage from Settings", async () => {
+  const consoleSource = await readSource("./settings-console.tsx");
+
+  assert.match(consoleSource, /initialWorkspaceData\.canManageWorkspace && \["ai", "knowledge-engine"\]\.includes\(selectedSection\.id\)/);
+  assert.match(consoleSource, /href="\/athena\/ops"/);
+  assert.match(consoleSource, /href="\/athena\/models"/);
+});
+
+test("Athena observability identifies estimated cost as an estimate", async () => {
+  const ops = await readSource("../../app/(app)/athena/ops/page.tsx");
+  const models = await readSource("../../app/(app)/athena/models/page.tsx");
+
+  assert.match(ops, /label="Estimated cost" value=\{formatAthenaUsd\(overview\.totalCostUsd\)\}/);
+  assert.match(models, /label="Estimated cost" value=\{formatAthenaUsd\(cost\.totalEstimatedUsd\)\}/);
+});
+
+test("Athena diagnostics links protect unsaved Settings changes", async () => {
+  const source = await readSource("./settings-console.tsx");
+
+  assert.match(source, /if \(dirty && !window\.confirm\("Leave Settings and discard unsaved changes\?"\)\) \{/);
+  assert.match(source, /href="\/athena\/ops" onNavigate=\{confirmSettingsNavigation\}/);
+  assert.match(source, /href="\/athena\/models" onNavigate=\{confirmSettingsNavigation\}/);
 });

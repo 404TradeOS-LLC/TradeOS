@@ -9,6 +9,7 @@ import { AthenaIdempotencyConflictError, type AthenaIdempotencyStore } from "../
 import { createPrismaAthenaAuditStore, createTerminalTrackingAthenaAuditStore } from "../../modules/athena-audit/store";
 import { buildAthenaSecurityAuditEvent } from "../../modules/athena-audit/securityEvents";
 import { ATHENA_MAX_MESSAGE_LENGTH, AthenaKernelService } from "../../modules/athena-kernel/service";
+import { resolveAthenaConfiguration } from "../../modules/athena-kernel/configuration";
 import { isAthenaKernelEnabled } from "../../modules/athena-kernel/flags";
 import { isAthenaVoiceEnabled } from "../../modules/athena-mobile/policy";
 import { createChannelAwareAthenaToolRegistry } from "../../modules/athena-mobile/toolRegistry";
@@ -67,7 +68,14 @@ const interactionSchema = z.object({
   channel: z.enum(["text", "mobile", "voice"]), platform: z.enum(["ios", "android", "web"]).optional(), viewportClass: z.enum(["compact", "regular"]).optional(), connectivity: z.enum(["online", "degraded", "offline"]).optional(), voiceConfirmation: voiceConfirmationSchema.optional(),
 }).strict().optional();
 
+const photoSchema = z.string().min(16).max(700_000).refine((data) => {
+  const bytes = Buffer.from(data, "base64");
+  return bytes.toString("base64") === data && bytes[0] === 0xff && bytes[1] === 0xd8 &&
+    bytes[2] === 0xff && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9;
+}, "Attach a valid JPEG photo.");
+
 export const athenaChatRequestSchema = z.object({
+  photo: photoSchema.optional(),
   message: z.string().trim().min(1).max(ATHENA_MAX_MESSAGE_LENGTH), conversationId: z.guid().optional(), selectedScope: selectedScopeSchema, interaction: interactionSchema, idempotencyKey: z.string().trim().min(1).max(200).optional(),
 });
 
@@ -77,7 +85,11 @@ export const athenaController = {
     // Resolve auth explicitly as defense in depth, then report the same
     // deployment flag that gates POST /chat so web navigation can fail closed.
     requireAuthContext(req);
-    res.json({ kernelEnabled: isAthenaKernelEnabled() });
+    const { version, flags, draftCapability } = resolveAthenaConfiguration();
+    res.json({
+      kernelEnabled: flags.kernelEnabled,
+      draftConfiguration: { version, ...draftCapability },
+    });
   },
 
   async chat(req: Request, res: Response): Promise<void> {
@@ -112,7 +124,7 @@ export const athenaController = {
         const requestIdempotency = createRequestIdempotencyStore(idempotencyStore, requestId);
         const requestToolRegistry = createChannelAwareAthenaToolRegistry(toolRegistry, body.interaction);
         const result = await service.handleRequest({
-          request: { message: body.message, conversationId: body.conversationId, selectedScope: body.selectedScope, requestSource: "http", interaction: body.interaction },
+          request: { message: body.message, photo: body.photo, conversationId: body.conversationId, selectedScope: body.selectedScope, requestSource: "http", interaction: body.interaction },
           actor: { userId: auth.userId, orgId, role: canonicalRole, permissions: [...(auth.permissions ?? getRolePermissions(auth.role))] },
           requestId,
           clientSignal: controller.signal,

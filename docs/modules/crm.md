@@ -15,6 +15,10 @@ related_code:
 
 # CRM
 
+## Concurrent organization settings saves
+
+Company profile saves acquire the organization row lock before reading shared settings JSON. The organization projection and company settings commit together.
+
 ## Purpose
 
 Own customer records, service addresses, customer equipment, service agreements, notes, customer import, company profile data, and the existing invoice-scoped payment-recording entry point used by the project workflow.

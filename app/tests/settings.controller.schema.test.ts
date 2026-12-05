@@ -6,7 +6,8 @@
 // schema must accept that round-tripped value; rejecting it made it
 // impossible for any accent-unset org to save ANY settings (the failure
 // surfaced as a bare "Validation failed" toast, hiding the field).
-import { organizationSettingsSchema } from "../backend/controllers/settings.controller";
+import { OrganizationSettingsService } from "../modules/settings/service";
+import { organizationSettingsSchema, settingsController } from "../backend/controllers/settings.controller";
 
 // Full PATCH body shape, mirroring a GET-derived draft: every field the
 // controller schema requires, with the accent-unset state under test.
@@ -124,4 +125,30 @@ describe("legacy Athena fields in the organization settings write contract", () 
     });
     expect(organizationSettingsSchema.safeParse({ ...draft, autoEstimate: "yes" }).success).toBe(false);
   });
+});
+
+
+test("authenticated settings discovery identifies the accepted current write contract", async () => {
+  const settings = {
+    orgId: "org-1",
+    currentUserId: "user-1",
+    currentRole: "owner",
+    canManageWorkspace: true,
+    settings: { aiProvider: "OpenAI", autoEstimate: true },
+    updatedAt: null,
+    teamMembers: [],
+    roleProfiles: [],
+  };
+  const getSettings = jest.spyOn(OrganizationSettingsService.prototype, "getSettings").mockResolvedValue(settings);
+  const auth = { orgId: "org-1", userId: "user-1", role: "owner" };
+  const req = { orgId: "org-1", auth } as unknown as Parameters<typeof settingsController.get>[0];
+  const json = jest.fn();
+
+  try {
+    await settingsController.get(req, { json } as unknown as Parameters<typeof settingsController.get>[1]);
+    expect(getSettings).toHaveBeenCalledWith("org-1", auth);
+    expect(json).toHaveBeenCalledWith({ ...settings, writeContractVersion: 2 });
+  } finally {
+    getSettings.mockRestore();
+  }
 });

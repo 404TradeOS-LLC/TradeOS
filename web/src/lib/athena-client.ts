@@ -84,6 +84,7 @@ export interface AthenaKernelResult {
 
 export interface AthenaChatInput {
   message: string;
+  photo?: string;
   conversationId?: string;
   selectedScope?: AthenaSelectedScope;
   channel?: "text" | "mobile";
@@ -137,6 +138,7 @@ export async function sendAthenaMessage(input: AthenaChatInput): Promise<AthenaK
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       message: input.message,
+      photo: input.photo,
       conversationId: input.conversationId,
       selectedScope: input.selectedScope,
       interaction: {

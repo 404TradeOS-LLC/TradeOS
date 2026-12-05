@@ -98,6 +98,25 @@ related_code:
 
 Implements the merged design (`docs/athena/roadmap/customer-estimate-send-path-design.md`, PR #1278): the unified `assertSendGate` in `app/modules/proposals/service.ts` replaces the #1276 stated-total-only gate, and `buildSendClaimsForEstimate` (`app/modules/proposals/sendClaims.ts`) rebuilds amount claims from the stored estimate record at send time — catalog lines against the DB catalog (org-scoped; price compared to the catalog current price first, so an edited price is drift, kind 4, never a pass), owner-stated lines via the #1276 rebuild, no-ref lines as contractor-stated, range endpoints + allowances as contractor-stated. Enforcement at `send()` AND the two bypasses `acceptOffline()` and `resend()`; a violation refuses the whole send (409, nothing sent — no status change, no delivery row, only a `proposal.send_refused` activity event with parsed subject + value tokens). The `reviewedGate` exception (Truth Protocol, `app/modules/athena-kernel/truthprotocol.ts`, destination-gated to customer-estimate): catalog `unverified`/`stale` amounts pass labelled once the DES-10-F2 checklist is complete; `conflicting`/`unknown`/no-claim amounts refuse even after review. The verified snapshot (`SendSnapshot`: lines with per-line labels, total + total label, range labels, allowances) is frozen at each gated transition into the transition's delivery-event `metadataJson.verifiedSnapshot` — no schema change — and `getPdf()` + the customer portal render it instead of the live lines, so an edit after send is invisible to the customer until a re-gated resend. Measured findings: DB catalog rows carry no stored provenance, so catalog claims cap at `unverified` ("no recorded source/date") and a `verified` catalog claim is unachievable at service level until the AIE-006 registry lands (D1 staleness can never fire for DB rows in v1 — provenance caps before staleness); lines never name a KE (vendored-JSON) item in current code, so all catalog-backed lines resolve to DB org rows; no-estimate proposals fail closed (no checklist exists to review them — build the proposal from an estimate); `varianceZero` is vacuous-true for the general branch. Open founder decisions (§12, NOT decided here): review freshness, stale prices labelled vs re-priced, checklist invalidation on edit; the edit-after-review hole (F7) is disclosed, not fixed, per the design. Rollback (§11): remove the unified gate from the three call sites AND restore `assertOwnerStatedSendGate` (in git history at 42f9adb6). Validation: new `sendClaims` suite, `reviewedGate` truth-protocol tests, PDF snapshot-label tests, proposals service gate tests (incl. acceptOffline/resend/idempotent retry), web portal-label test; full backend suite, `athena:eval`, web tests, lint, build, `docs:check` — results in the PR body. `test:integration` not run locally (Docker-blocked in this VM; CI is the backstop). Staging acceptance owed after merge + promotion: reviewed catalog estimate sends labelled with the snapshot frozen in the sent event; pre-review send refuses; drifted line refuses; offline acceptance and resend re-gate; portal shows the total + allowance labels; PDF renders frozen lines/labels.
 
+## Shared Athena provider selection (ASC-005)
+
+The Gemini adapter factory and draft capability now resolve provider mode and model from the same deployment configuration. Model defaults and the fake and disabled paths remain compatible.
+
+## Athena Settings diagnostics and model usage
+
+Settings removes sample Knowledge Engine health figures and marks the dormant embeddings and cache controls unavailable. Administrators can open the existing diagnostics and model-usage pages from Settings. The pages label monetary telemetry as estimates.
+
+## Concurrent organization settings saves
+
+Workspace Settings and CRM company profile saves serialize their shared JSON updates in short database transactions. Independent settings keys survive a concurrent profile save.
+
+## Athena draft capability discovery (ASC-004)
+
+Settings shows model draft configuration from the authenticated Athena capability
+endpoint. Its versioned draft status complements the existing kernel flag and
+reports configuration readiness. A live model call still depends on provider health, tenant spend, and
+the request's existing authorization.
+
 ## Athena deployment configuration
 
 The Athena kernel reads deployment flags and the daily spend-cap limit through common configuration parsers. Its internal configuration snapshot distinguishes blocked deployment flags, a disabled provider, missing Google configuration, the zero-dollar kill switch, and effective real or fake draft mode.
@@ -121,7 +140,8 @@ Implements the F9 gaps (G1–G10) from the DES-10 v5 verdict (`~/workspace/goals
 
 Organization Settings accepts writes that omit the nine dormant Athena keys.
 Existing clients may still supply them, and omission retains stored data.
-The browser currently uses the original full-draft save contract.
+The Settings browser omits the dormant fields after the authenticated API advertises
+write contract version 2. Older API responses retain the full-draft fallback.
 
 ## Stated-total estimates — fix-list item 17, part 2 (2026-12-04, branch `feat/athena-stated-total`, draft PR — queue owns the merge)
 
@@ -866,6 +886,10 @@ PR #841 (`feat/today-attention-item-figma-align`) merged as `335841c0357d75da982
 ## Needs You filtered-empty recovery
 
 The Needs You view offers **All actions** when active filters return zero loaded records. It clears search, source, priority, and assignee in place, restores search focus, and announces the updated loaded-row count. Source failures and unknown totals keep their existing semantics. The reviewed Figma targets are [desktop](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1338-3201) and [mobile](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1338-3272). Authenticated staging acceptance remains pending.
+
+## Needs You canonical queue gaps — 2026-12-04
+
+Frame-vs-main comparison of the canonical queue frames (Desktop Queue `48:2`, Mobile Queue `49:16`, Command Center `295:9`/`295:121`, rhythm `295:189`) against main `7c466aa9` found four small gaps, implemented in `web/src/components/dashboard/today-experience.tsx` with contract coverage in `today-command-board-contract.test.ts`: queue filter buttons now carry per-source counts from the unfiltered loaded queue (chip taxonomy follows the live sources, not the frame fixture's Money/Estimates/Projects labels — estimates stay normal progression in Continue Working, not exceptions); the Queue summary panel now states the total waiting count ("N things actually waiting on you"); the Needs You subtitle states the passive-activity exclusion ("Passive activity stays out of this queue"); and the Today Athena composer uses the frame's scope-entry copy ("Give Athena a rough scope…", the same per-route placeholder pattern the job route uses). No panel reorder: the overview keeps Needs You before Today's Work per the founder-directed rhythm in `.stitch/DESIGN.md` §17 (Briefing / Operational Indicators / Needs You / Today's Work / Coming Up), which supersedes the historical rhythm frame for composition. No Money panel: financial analytics stay off Today by that same direction, enforced by the command-board contract test. Authenticated four-width staging acceptance remains owed; staging evidence is not green.
 
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -2749,3 +2773,7 @@ Dark-mode copper, same PR (Billy's follow-up on the same screenshot): the dark t
 ## Athena eval floors raised to 1.0 — 2026-12-04 (branch `feat/athena-eval-floors-1-0`, PR pending)
 
 Founder decision Dec 4, 2026 (Billy: "use your recommendation for most" — Forge's recommendation was to raise, since the evals measured 1.0 across the board). Regression floors raised from retrieval micro-F1 1.0 / estimate accuracy 0.875 / aggregate 0.9375 to 1.0 / 1.0 / 1.0 (routing intent floor already 1.0, unchanged). Changed in both copies that must agree: `EVAL_ESTIMATE_ACCURACY_FLOOR` and `EVAL_AGGREGATE_FLOOR` in `app/modules/athena-eval/runner.ts` and `BASELINE_ESTIMATE_ACCURACY_FLOOR` / `BASELINE_AGGREGATE_FLOOR` in `app/tests/athena-eval.test.ts`; recorded with the reason in `docs/athena/README.md` ("Evaluation baseline") per the runner's own rule. The 8 intent-gap routing messages are NOT admitted as cases — they stay recorded as found gaps in #1268, not cases, per the founder decision. No case, fixture, formula, or scorer change; no model/provider/spend-cap change; no migration or schema change. This is branch source only until exact-head hosted CI, review, and merge; staging evidence: none — deterministic backend-only change, no user-facing behavior.
+
+## Athena dictation and jobsite photo review
+
+Today, the job workspace, and the Athena page share the same composer. The dictation control inserts browser-recognized speech into editable text and falls back to keyboard typing or system dictation. A single jobsite photo is resized and re-encoded to JPEG on-device. The composer shows a removable thumbnail before Send, and the authenticated Athena chat sends the image to Gemini for a draft response. No new storage, action authority, or credentials are needed. Live device and staging acceptance are pending.

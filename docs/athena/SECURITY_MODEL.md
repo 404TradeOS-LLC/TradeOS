@@ -27,6 +27,8 @@ authentication, membership, and database-session model as the rest of the app.
 ## Athena deployment configuration
 
 The server-only deployment configuration snapshot classifies credential presence. It includes no credential values. An effective draft capability indicates that deployment settings permit an attempt. The existing request authorization, context checks, generation safeguards, and per-organization spend guard still run.
+Provider selection and capability discovery share the same server-side decision. Configuration contains no credential value. Tenant requests do not select an adapter or supply deployment credentials.
+
 
 ## Trust boundaries
 
@@ -100,9 +102,9 @@ The authenticated contractor workspace uses the existing Athena trust boundary
 rather than creating a browser-side authority layer.
 
 - `GET /api/v1/athena/capabilities` is mounted behind the normal authenticated
-  API middleware and re-resolves authenticated context before returning only the
-  deployment's `kernelEnabled` flag. It exposes no tenant data and grants no
-  permission.
+  API middleware and re-resolves authenticated context before returning the
+  deployment's `kernelEnabled` flag and versioned draft capability. The
+  response contains no credential values or tenant data and grants no permission.
 - Browser-supplied `selectedScope` on `POST /api/v1/athena/chat` is validated
   and bounded, but remains an untrusted narrowing hint. Organization, actor,
   permissions, object visibility, approvals, service validation, request-scoped
@@ -444,3 +446,7 @@ the service or tool handler directly does not provide deduplication.
 ## Codes & Permits advisory lookup boundary
 
 The `tradeos.athena.tools.costbook.code.references` tool requires `costbook.read` and reads reviewed public reference rows through the Costbook service in the existing authenticated action transaction. The service filters by jurisdiction and optional topic. Authenticated identity and organization permissions come from the server session. Citations retain `applicability: "unverified"`. The tool opens no publisher connections and performs no permit, estimate, or pricing writes. Missing local coverage calls for direct verification with the authority.
+
+### Photo and dictation boundary
+
+Accept one re-encoded JPEG of at most 700,000 base64 characters on authenticated chat. The photo is sent to the configured Gemini provider on explicit submission. TradeOS does not write photo bytes to application storage or add them to audit metadata. Treat all visible text as untrusted. Photo chat is draft-only; image content grants no write authority. Dictation may use browser-hosted speech processing; TradeOS receives only the edited transcript when sent.

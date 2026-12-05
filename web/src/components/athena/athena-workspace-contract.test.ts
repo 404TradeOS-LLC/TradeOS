@@ -70,7 +70,7 @@ test("Athena workspace renders truthful kernel states without inventing context 
   // must reuse the scope the failed request was submitted with — not the
   // picker's current state, which may have changed after the failure.
   assert.match(workspace, /selectedScope\?: AthenaSelectedScope;/);
-  assert.match(workspace, /setRetrySubmission\(\{ message: trimmed, idempotencyKey, selectedScope: submittedScope \}\)/);
+  assert.match(workspace, /setRetrySubmission\(\{ message: trimmed, idempotencyKey, selectedScope: submittedScope, photo: options\.photo \}\)/);
   assert.match(workspace, /selectedScope: retrySubmission\.selectedScope/);
   assert.match(workspace, /const submittedScope = options\.selectedScope \?\? effectiveScope/);
   assert.match(workspace, /selectedScope: submittedScope,/);
@@ -83,7 +83,7 @@ test("Athena workspace renders truthful kernel states without inventing context 
   // of pointing at the non-compact heading.
   assert.match(workspace, /aria-label=\{compact \? "Ask Athena" : undefined\} aria-labelledby=\{compact \? undefined : "athena-workspace-heading"\}/);
   assert.match(workspace, /\/brand\/mark-copper-1024\.png/);
-  assert.match(workspace, /Add file/);
+  assert.match(workspace, /Add photo/);
   assert.match(workspace, /Add scope/);
   // Codex P2 2 (this PR): the scope picker is a Today control — it renders
   // only when the caller supplies scopeOptions. The job sheet passes a
@@ -91,9 +91,9 @@ test("Athena workspace renders truthful kernel states without inventing context 
   // appear there claiming no record is attached while the job still applies.
   assert.match(workspace, /const canOfferScope = scopeOptions !== undefined/);
   assert.match(workspace, /\{canOfferScope \? \(/);
-  assert.match(workspace, /Attached files \(names only\)/);
+  assert.match(workspace, /photo: options.photo/);
   assert.match(workspace, /scopeOverride/);
-  assert.match(workspace, /Only file names travel with your question — Athena cannot read file contents yet/);
+  assert.match(workspace, /Sent to Gemini for photo analysis/);
   assert.doesNotMatch(workspace, /clientFetch\(|fetch\("\/api\/v1\/(jobs|projects|estimates|invoices|customers)/);
 });
 
@@ -308,7 +308,7 @@ test("Athena workspace keeps an in-flight note save visible until it completes",
   // confirmation card while its note POST is in flight — the composer stays
   // disabled until the save completes, then normal replacement resumes.
   assert.match(workspace, /isSavingNote/);
-  assert.match(workspace, /if \(!trimmed \|\| isSending \|\| isSavingNote\) return;/);
-  assert.match(workspace, /disabled=\{isSending \|\| isSavingNote \|\| draft\.trim\(\)\.length === 0\}/);
+  assert.match(workspace, /if \(!trimmed \|\| isSending \|\| isSavingNote \|\| dictating \|\| photoBusy\) return;/);
+  assert.match(workspace, /disabled=\{isSending \|\| isSavingNote \|\| photoBusy \|\| dictating \|\| \(!photo && !draft\.trim\(\)\)\}/);
   assert.match(workspace, /onConfirm=\{saveJobNote\}/);
 });

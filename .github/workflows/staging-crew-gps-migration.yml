@@ -1,0 +1,93 @@
+name: Preflight or apply staging crew GPS migration
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full reviewed #1294 head SHA
+        required: true
+        type: string
+      mode:
+        type: choice
+        required: true
+        default: preflight
+        options: [preflight, apply]
+      confirmation:
+        description: Apply only, type APPLY_STAGING_CREW_GPS
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: deploy-migrations-staging
+  cancel-in-progress: false
+
+jobs:
+  crew-gps-migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    env:
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      MIGRATION_MODE: ${{ inputs.mode }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+      APPROVED_SOURCE_SHA: ${{ vars.STAGING_CREW_GPS_APPROVED_SHA }}
+    steps:
+      - name: Require trusted main
+        run: test "$GITHUB_REF" = refs/heads/main
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Validate request and fetch the reviewed object without checking it out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          CURRENT_HEAD="$(gh api "repos/$GITHUB_REPOSITORY/pulls/1294" --jq .head.sha)"
+          export CURRENT_HEAD
+          node --input-type=module <<'NODE'
+          import { validateRequest } from './scripts/staging-crew-gps-migration.mjs';
+          validateRequest({ sourceSha: process.env.SOURCE_SHA, currentHead: process.env.CURRENT_HEAD,
+            approvedSha: process.env.APPROVED_SOURCE_SHA, mode: process.env.MIGRATION_MODE,
+            confirmation: process.env.CONFIRMATION, ref: process.env.GITHUB_REF });
+          NODE
+          git fetch --no-tags origin "$SOURCE_SHA"
+
+      - name: Test the trusted runner and install the PostgreSQL client
+        run: |
+          node --test scripts/__tests__/staging-crew-gps-migration.test.mjs
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Install trusted main Prisma tooling
+        if: inputs.mode == 'apply'
+        run: |
+          npm ci --prefix app --ignore-scripts
+          npm run --prefix app prisma:generate
+
+      - name: Check the exact head again before touching staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current_head="$(gh api "repos/$GITHUB_REPOSITORY/pulls/1294" --jq .head.sha)"
+          test "$current_head" = "$SOURCE_SHA"
+          printf 'CURRENT_HEAD=%s\n' "$current_head" >> "$GITHUB_ENV"
+
+      - name: Preflight or apply only the reviewed GPS SQL
+        env:
+          STAGING_DATABASE_ADMIN_URL: ${{ secrets.STAGING_DATABASE_ADMIN_URL }}
+          STAGING_APP_DB_ROLE_NAME: ${{ vars.STAGING_APP_DB_ROLE_NAME }}
+        run: node scripts/staging-crew-gps-migration.mjs

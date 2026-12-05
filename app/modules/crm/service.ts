@@ -359,34 +359,38 @@ export class CrmService {
     const organization = await prisma.organization.findUnique({ where: { id: orgId } });
     if (!organization) throw new ApiError(404, `Organization ${orgId} not found`);
 
-    const previous = await prisma.organizationSettings.findUnique({ where: { orgId } });
-    const previousJson = isRecord(previous?.settingsJson) ? previous.settingsJson : {};
-    const settingsJson: Prisma.InputJsonValue = {
-      ...previousJson,
-      companyName: input.companyName,
-      phone: input.phone ?? "",
-      email: input.email ?? "",
-      address: input.address ?? "",
-      logoUrl: input.logoUrl ?? "",
-      primaryColor: input.primaryColor ?? "",
-      secondaryColor: input.secondaryColor ?? "",
-    };
+    await runInDatabaseTransaction(prisma, async (transaction) => {
+      // Workspace Settings writes the same row before merging the JSON.
+      // Read the latest document once this writer owns the organization lock.
+      await transaction.organization.update({
+        where: { id: orgId },
+        data: {
+          name: input.companyName,
+          phone: emptyToNull(input.phone),
+          email: emptyToNull(input.email),
+          address: emptyToNull(input.address),
+          logoUrl: emptyToNull(input.logoUrl),
+        },
+      });
 
-    await prisma.organization.update({
-      where: { id: orgId },
-      data: {
-        name: input.companyName,
-        phone: emptyToNull(input.phone),
-        email: emptyToNull(input.email),
-        address: emptyToNull(input.address),
-        logoUrl: emptyToNull(input.logoUrl),
-      },
-    });
+      const previous = await transaction.organizationSettings.findUnique({ where: { orgId } });
+      const previousJson = isRecord(previous?.settingsJson) ? previous.settingsJson : {};
+      const settingsJson: Prisma.InputJsonValue = {
+        ...previousJson,
+        companyName: input.companyName,
+        phone: input.phone ?? "",
+        email: input.email ?? "",
+        address: input.address ?? "",
+        logoUrl: input.logoUrl ?? "",
+        primaryColor: input.primaryColor ?? "",
+        secondaryColor: input.secondaryColor ?? "",
+      };
 
-    await prisma.organizationSettings.upsert({
-      where: { orgId },
-      update: { settingsJson },
-      create: { orgId, settingsJson },
+      await transaction.organizationSettings.upsert({
+        where: { orgId },
+        update: { settingsJson },
+        create: { orgId, settingsJson },
+      });
     });
 
     return this.getCompanyProfile(orgId);

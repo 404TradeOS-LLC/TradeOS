@@ -54,6 +54,8 @@ export function withSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promis
 }
 
 const getSettingsFetch = cache((token: string) => getOrganizationSettings(token));
+export const ATHENA_CAPABILITY_TIMEOUT_MS = 1500;
+
 const getCapabilitiesFetch = cache((token: string) => getAthenaCapabilities(token));
 const getDispatchSummaryFetch = cache((token: string) => getDispatchSummary(token));
 

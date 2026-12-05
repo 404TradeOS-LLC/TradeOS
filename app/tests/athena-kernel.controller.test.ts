@@ -56,31 +56,74 @@ function fakeRequest(overrides: Record<string, unknown> = {}) {
   } as unknown as Parameters<typeof athenaController.chat>[0];
 }
 
+describe("athenaController.capabilities", () => {
+  let restoreEnv: () => void;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    const env = jest.replaceProperty(process, "env", { ...process.env });
+    restoreEnv = () => env.restore();
+    process.env.ATHENA_DRAFT_RESPONSES_ENABLED = "true";
+    process.env.ATHENA_PROVIDER_MODE = "google";
+    process.env.ATHENA_DAILY_SPEND_CAP_USD = "1";
+    delete process.env.GEMINI_API_KEY;
+  });
+
+  afterEach(() => restoreEnv());
+
+  it("reports kernel capability false without calling chat", async () => {
+    process.env.ATHENA_KERNEL_ENABLED = "false";
+    const res = responseDouble();
+
+    await athenaController.capabilities(fakeRequest({ method: "GET" }), res as never);
+
+    expect(res.json).toHaveBeenCalledWith({
+      kernelEnabled: false,
+      draftConfiguration: { version: 1, state: "restricted", reason: "kernel-disabled" },
+    });
+    expect(handleRequest).not.toHaveBeenCalled();
+  });
+
+  it("preserves the kernel flag when the provider needs configuration", async () => {
+    process.env.ATHENA_KERNEL_ENABLED = "true";
+    const res = responseDouble();
+
+    await athenaController.capabilities(fakeRequest({ method: "GET" }), res as never);
+
+    expect(res.json).toHaveBeenCalledWith({
+      kernelEnabled: true,
+      draftConfiguration: { version: 1, state: "unconfigured", reason: "provider-credentials-missing" },
+    });
+    expect(handleRequest).not.toHaveBeenCalled();
+  });
+
+  it("returns versioned draft capability without exposing deployment secrets", async () => {
+    process.env.ATHENA_KERNEL_ENABLED = "true";
+    process.env.GEMINI_API_KEY = "secret-test-key";
+    const res = responseDouble();
+
+    await athenaController.capabilities(fakeRequest({ method: "GET" }), res as never);
+
+    expect(res.json).toHaveBeenCalledWith({
+      kernelEnabled: true,
+      draftConfiguration: { version: 1, state: "effective", provider: "google" },
+    });
+    expect(handleRequest).not.toHaveBeenCalled();
+  });
+
+  it("requires an authenticated actor before returning capabilities", async () => {
+    const res = responseDouble();
+    await expect(athenaController.capabilities(
+      fakeRequest({ method: "GET", auth: undefined }),
+      res as never,
+    )).rejects.toMatchObject({ statusCode: 401 });
+    expect(res.json).not.toHaveBeenCalled();
+  });
+});
+
 describe("athenaController.chat", () => {
   beforeEach(() => {
     jest.clearAllMocks();
-  });
-
-  it("reports kernel capability false without exposing the dark chat route", async () => {
-    isAthenaKernelEnabled.mockReturnValue(false);
-    const req = fakeRequest({ method: "GET", path: "/api/v1/athena/capabilities" });
-    const res = responseDouble();
-
-    await athenaController.capabilities(req, res as never);
-
-    expect(res.json).toHaveBeenCalledWith({ kernelEnabled: false });
-    expect(handleRequest).not.toHaveBeenCalled();
-  });
-
-  it("reports kernel capability true from the same deployment flag used by chat", async () => {
-    isAthenaKernelEnabled.mockReturnValue(true);
-    const req = fakeRequest({ method: "GET", path: "/api/v1/athena/capabilities" });
-    const res = responseDouble();
-
-    await athenaController.capabilities(req, res as never);
-
-    expect(res.json).toHaveBeenCalledWith({ kernelEnabled: true });
-    expect(handleRequest).not.toHaveBeenCalled();
   });
 
   it("returns 404 (as if the route does not exist) when the kernel is disabled", async () => {

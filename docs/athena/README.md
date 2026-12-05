@@ -45,6 +45,8 @@ production.
 
 The deployment configuration resolver in `app/modules/athena-kernel/configuration.ts` defines a versioned, server-only snapshot. It reports whether deployment configuration permits real or fake model drafts and uses the same flag and spend-cap parsers as the live kernel.
 
+The runtime adapter factory and draft capability use one provider decision. Google reads `ATHENA_GEMINI_MODEL` and defaults to `gemini-3.5-flash-lite` when unset or blank. Google without a configured key resolves to the disabled adapter. Fake mode remains deployment-selected.
+
 ## Binding Decisions
 
 1. Athena is one assistant that dynamically adopts different capabilities.
@@ -285,10 +287,10 @@ or unstamped section contributes nothing to the model input. Token counts come
 from the response `usageMetadata` only, and `estimatedUsd` is a telemetry
 estimate at the checked paid-tier rates ($0.30/1M input, $2.50/1M output,
 checked 2026-11-23), never the bill.
-Known gap: `GET /api/v1/athena/capabilities` reports kernel state only and does
-not reflect provider health — a bad key still reports the kernel as enabled
-and the failure surfaces on the first chat call as a 502 with the safe summary
-only. Staging-first verification with a real Gemini call is required before any
+`GET /api/v1/athena/capabilities` reports kernel state and versioned draft
+configuration. A missing Google key reports an unconfigured draft capability.
+A configured key can still fail on a chat request, which returns a safe error
+summary. Staging-first verification with a real Gemini call is required before any
 production env change; the API key is a Vercel env var only, supplied by the
 founder via the Secure Vault.
 
@@ -515,3 +517,7 @@ Max plan tool-call steps is 8, PROPOSED — no number exists in repo docs;
 the reasoning is recorded in `budgets.ts` and Volume 12 ("Performance
 budgets — athena:perf"), and a founder may correct it with the reason.
 The full budget table, sources, and measured values live in Volume 12.
+
+### Jobsite photos and dictation
+
+The shared Today, job, and Athena composers support one photo with a local preview and browser dictation into the editable draft. Send requires an explicit tap. An unanswered photo defaults to a request to describe visible conditions. Photo requests are draft-only and require Gemini. Dictation uses the browser’s speech service and submits the edited text through the ordinary chat contract.

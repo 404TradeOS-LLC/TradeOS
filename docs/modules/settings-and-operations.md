@@ -48,14 +48,23 @@ information in Settings. The duplicate automatic-estimate control in Estimating
 is removed. `settings-control-center-contract.test.ts` covers both surfaces.
 The table describes source behavior. It does not certify deployment status.
 
+## Athena Settings diagnostics and model usage
+
+The Knowledge Engine Settings section reports diagnostics, embedding selection and cache tuning as unavailable. The existing `embeddingsModel` and `cachePolicy` values and settings API contract remain compatible. Owners and admins reach Athena diagnostics at `/athena/ops` and estimated model usage and cost at `/athena/models`. Those pages retain their existing deployment and role checks.
+
+## Concurrent organization settings saves
+
+Workspace Settings and CRM update the same organization settings JSON document. An update of the parent organization serializes the two save paths before either reads and merges the document.
+
 ## Legacy Athena write compatibility (ASC-003)
 
 The full organization settings PATCH accepts existing clients that supply the
 nine legacy Athena keys and current clients that omit them. Supplied keys
 retain their existing validation. An omitted key keeps its saved value through
 the existing JSON merge. A missing legacy key on a new organization remains
-absent in storage. The current Settings browser form still sends its existing
-full draft, so a future frontend change can adopt omission after this API is deployed.
+absent in storage. Settings omits the nine dormant values from its save payload when GET advertises
+`writeContractVersion: 2`. The draft still displays the active settings and
+retains the full payload fallback for older servers.
 
 ## ABC selected-account failed-line explanation (2026-10-13)
 
