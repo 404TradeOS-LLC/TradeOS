@@ -17,6 +17,7 @@ type CrewLocation = {
 
 export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: string }) {
   const [receivedLocations, setLocations] = useState<CrewLocation[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [status, setStatus] = useState<"loading" | "ready" | "unavailable">("loading");
   const [displayAt, setDisplayAt] = useState(0);
   const [showMap, setShowMap] = useState(false);
@@ -37,14 +38,16 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
       if (!pending && document.visibilityState === "visible") {
         pending = true;
         try {
-          const data = await teamTimeRequest<{ locations: CrewLocation[] }>("location_list", { orgId });
+          const data = await teamTimeRequest<{ locations: CrewLocation[]; truncated?: boolean }>("location_list", { orgId });
           if (!current) return;
           setLocations(data.locations);
+          setTruncated(data.truncated === true);
           setDisplayAt(Date.now());
           setStatus("ready");
         } catch {
           if (!current) return;
           setLocations([]);
+          setTruncated(false);
           setStatus("unavailable");
         } finally {
           pending = false;
@@ -135,6 +138,7 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
       {status === "loading" ? <p role="status" className="text-xs">Loading crew locations…</p> : null}
       {status === "unavailable" ? <p role="status" className="text-xs">Crew GPS is unavailable. Scheduled jobsite details are above.</p> : null}
       {status === "ready" && !locations.length ? <p className="text-xs">No recent locations are being shared.</p> : null}
+      {status === "ready" && truncated ? <p className="text-xs">Showing the first 200 crew positions.</p> : null}
       {locations.length > 0 ? (
         <>
           <Button type="button" size="sm" variant="outline" aria-expanded={showMap} onClick={() => {

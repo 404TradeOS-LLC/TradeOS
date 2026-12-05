@@ -119,6 +119,7 @@ const LOCATION_STAGING_HOST = "qfbgdkbamfaasmtjfyru.supabase.co";
 const LOCATION_ACTIONS = new Set(["location_start", "location_update", "location_stop", "location_list"]);
 const LOCATION_TTL_MS = 10 * 60_000;
 const LOCATION_INTERVAL_MS = 30_000;
+const LOCATION_LIST_LIMIT = 200;
 
 type LiveLocation = {
   shift_id: string; latitude: number; longitude: number; accuracy_meters: number; seen_at: string;
@@ -126,12 +127,20 @@ type LiveLocation = {
 };
 
 async function liveLocations(req: Request, orgId: string) {
-  const locations = await allRows<LiveLocation>("team_time_live_locations", {
+  // The crew list is a live display, not an export: fetch one bounded page
+  // and say so when more fresh points exist. The shared allRows helper
+  // fails the whole request once its hard limit is crossed, which would
+  // leave supervisors with no positions at all once a 201st point appears.
+  const page = await db("team_time_live_locations", {
     select: "shift_id,latitude,longitude,accuracy_meters,seen_at,shift:team_time_shifts!inner(org_id,worker_user_id,job_id)",
     "shift.org_id": `eq.${orgId}`, "shift.status": "eq.open", "shift.ended_at": "is.null",
     seen_at: `gte.${new Date(Date.now() - LOCATION_TTL_MS).toISOString()}`, order: "shift_id.asc",
-  }, 200);
-  if (!locations.length) return reply(req, { locations: [] });
+    limit: String(LOCATION_LIST_LIMIT + 1),
+  }) as LiveLocation[];
+  if (!Array.isArray(page)) throw new HttpError(503, "Team & Time could not load the complete records.");
+  const truncated = page.length > LOCATION_LIST_LIMIT;
+  const locations = truncated ? page.slice(0, LOCATION_LIST_LIMIT) : page;
+  if (!locations.length) return reply(req, { locations: [], truncated: false });
   const workerIds = [...new Set(locations.map(({ shift }) => shift.worker_user_id))].filter(validId);
   const jobIds = [...new Set(locations.map(({ shift }) => shift.job_id))].filter(validId);
   const [members, users, jobs] = await Promise.all([
@@ -147,7 +156,7 @@ async function liveLocations(req: Request, orgId: string) {
     const name = names.get(shift.worker_user_id), job = titles.get(shift.job_id);
     if (shift.org_id !== orgId || !active.has(shift.worker_user_id) || !name || !job) return [];
     return [{ shiftId: shift_id, name, job, latitude, longitude, accuracyMeters: accuracy_meters, seenAt: seen_at }];
-  }) });
+  }), truncated });
 }
 
 async function handleLocation(req: Request, body: Record<string, unknown>, orgId: string, userId: string, supervisor: boolean) {

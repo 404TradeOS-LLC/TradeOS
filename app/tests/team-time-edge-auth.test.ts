@@ -23,9 +23,9 @@ const rosterMemberId = (i: number) => `30000000-0000-4000-8000-${String(i).padSt
 type Call = { table: string; method: string; orgFilter: string | null; key: string | null; offset: string | null; query: string };
 function harness({
   actorId = userA, role = "technician", membershipOrg = orgA,
-  assigned = false, shiftsCount = 0, assignmentDeclined = false, distinctJobs = 0, modernKeys = false, rosterSize = 0, gpsShift = false, stoppedShare = false,
+  assigned = false, shiftsCount = 0, assignmentDeclined = false, distinctJobs = 0, modernKeys = false, rosterSize = 0, gpsShift = false, stoppedShare = false, gpsPoints = 0,
 }: {
-  actorId?: string; role?: string; membershipOrg?: string; assigned?: boolean; shiftsCount?: number; assignmentDeclined?: boolean; distinctJobs?: number; modernKeys?: boolean; rosterSize?: number; gpsShift?: boolean; stoppedShare?: boolean;
+  actorId?: string; role?: string; membershipOrg?: string; assigned?: boolean; shiftsCount?: number; assignmentDeclined?: boolean; distinctJobs?: number; modernKeys?: boolean; rosterSize?: number; gpsShift?: boolean; stoppedShare?: boolean; gpsPoints?: number;
 } = {}) {
   // Fixture job IDs the bootstrap can discover through assignments/shifts.
   // Distinct valid UUIDs so the jobs in-list filter is meaningful.
@@ -78,6 +78,14 @@ function harness({
       if (wantedOrg && wantedOrg !== `eq.${membershipOrg}`) return Response.json([]);
       const wantedUser = u.searchParams.get("user_id");
       if (wantedUser) {
+        if (wantedUser.startsWith("in.(") && wantedUser.endsWith(")")) {
+          // Honor the id in-list filter like real PostgREST: every listed
+          // member is active, so the GPS membership filter can pass.
+          const ids = wantedUser.slice(4, -1).split(",").filter(Boolean);
+          const offset = Number(u.searchParams.get("offset") ?? "0");
+          const limit = Number(u.searchParams.get("limit") ?? "200");
+          return Response.json(ids.slice(offset, offset + limit).map((user_id) => ({ org_id: membershipOrg, role: "technician", user_id, status: "active" })));
+        }
         if (wantedUser !== `eq.${actorId}`) return Response.json([]);
         return Response.json([{ org_id: membershipOrg, role, user_id: actorId, status: "active" }]);
       }
@@ -123,6 +131,21 @@ function harness({
     }
     if (table === "rpc/stop_team_time_location") return new Response(null, { status: 204 });
     if (table === "team_time_live_locations") {
+      if (init.method === "GET" && gpsPoints > 0) {
+        // One fresh point per distinct worker, honoring limit/offset like
+        // real PostgREST so the 201st point is only visible on page two.
+        const offset = Number(u.searchParams.get("offset") ?? "0");
+        const limit = Number(u.searchParams.get("limit") ?? "200");
+        return Response.json(Array.from({length: Math.max(0, Math.min(limit, gpsPoints - offset))}, (_, i) => {
+          const n = offset + i;
+          return {
+            shift_id: `40000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+            latitude: 39.4, longitude: -87.4, accuracy_meters: 12,
+            seen_at: new Date().toISOString(),
+            shift: { org_id: membershipOrg, worker_user_id: rosterMemberId(n), job_id: jobA },
+          };
+        }));
+      }
       return Response.json(init.method === "GET" || (stoppedShare && init.method === "POST") ? [] : [{ shift_id: shiftA }]);
     }
     if (table === "team_time_shifts") {
@@ -342,4 +365,27 @@ test("a start suppressed by the stopped-share fence returns conflict", async () 
     action: "location_start", orgId: orgA, shiftId: shiftA, shareId, latitude: 39.4, longitude: -87.4, accuracyMeters: 12,
   });
   expect(response.status).toBe(409);
+});
+
+test("location_list returns the first 200 live positions with a truncation flag instead of failing at 201 points", async () => {
+  const supervisor = harness({ role: "dispatcher", gpsPoints: 201 });
+  const response = await supervisor.request({ action: "location_list", orgId: orgA });
+  expect(response.status).toBe(200);
+  const payload = response.payload as { locations: { shiftId: string }[]; truncated: boolean };
+  expect(payload.locations).toHaveLength(200);
+  expect(payload.truncated).toBe(true);
+  // One bounded fetch, not the shared allRows pagination that throws 503
+  // once the second page proves a 201st point exists.
+  const reads = supervisor.calls.filter((call) => call.table === "team_time_live_locations");
+  expect(reads).toHaveLength(1);
+  expect(new URLSearchParams(reads[0].query).get("limit")).toBe("201");
+});
+
+test("location_list reports no truncation when the fresh points fit the bound", async () => {
+  const supervisor = harness({ role: "dispatcher", gpsPoints: 3 });
+  const response = await supervisor.request({ action: "location_list", orgId: orgA });
+  expect(response.status).toBe(200);
+  const payload = response.payload as { locations: unknown[]; truncated: boolean };
+  expect(payload.locations).toHaveLength(3);
+  expect(payload.truncated).toBe(false);
 });
