@@ -318,8 +318,10 @@ the current UTC day, per organization, and the kernel pauses real drafts at
 `public.athena_org_daily_spend_usd` SECURITY DEFINER function, not a plain
 query, because the generation-runs SELECT policy is actor-scoped: a plain
 read would give non-admin actors a per-actor budget instead of the org-wide
-one. Context assembly itself is unchanged and read-only; the cap is
-a kernel-side budget guard on the provider call, not a context change.
+one. The kernel checks the ledger before generating a draft. Reaching a
+positive cap pauses drafts for the current UTC day. A configured zero cap
+blocks real drafts after the day rolls over as well. Context assembly stays
+read-only.
 
 ## S028 boundary
 
