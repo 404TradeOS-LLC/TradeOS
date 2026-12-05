@@ -5,8 +5,16 @@ import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import { CrmService } from "../modules/crm/service";
 
-const admin = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_ADMIN_URL } } });
-const app = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_URL } } });
+function isolatedDatabaseUrl(name: "TEST_DATABASE_ADMIN_URL" | "TEST_DATABASE_URL"): string {
+  const url = process.env[name];
+  if (!url || !/^postgresql:\/\/[^@]+@127\.0\.0\.1:\d+\/tradeos_test\?schema=public$/.test(url)) {
+    throw new Error(`Organization settings concurrency test requires an isolated local ${name}`);
+  }
+  return url;
+}
+
+const admin = new PrismaClient({ datasources: { db: { url: isolatedDatabaseUrl("TEST_DATABASE_ADMIN_URL") } } });
+const app = new PrismaClient({ datasources: { db: { url: isolatedDatabaseUrl("TEST_DATABASE_URL") } } });
 
 describe("organization settings concurrent writes", () => {
   const orgId = randomUUID();
