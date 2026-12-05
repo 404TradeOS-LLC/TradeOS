@@ -20,6 +20,10 @@ related_docs:
 - Coverage: full backend suite 417/417 suites, 4,612/4,612 tests; `athena:eval` 24/24 (aggregate 1.0000, estimates 16/16, routing intent 40/40, all floors at 1.0); `athena:contracts` 49 suites / 486 tests; `athena:smoke` 4/4; `athena:perf` 9/9; lint (`tsc --noEmit`) pass; build pass with `NODE_OPTIONS=--max-old-space-size=4096` (bare `npm run build` OOMs at exit 134 — known heap issue, same as the `fix/ci-app-build-node-heap` branch); `docs:check` PASS; `git diff --check` clean; `test:integration` NOT run locally (`docker: command not found`, exit 127 — CI is the backstop; preflight notes local integration optional for this change, no schema/RLS/auth-sensitive path). New `app/tests/athena-source-registry.test.ts` 32/32.
 - Staging evidence owed after merge + promotion (queue owns): a staging chat code/permit answer carries the `fact` claim with state `verified`; a staging send of a registry-reviewed catalog estimate (once a family is reviewed) verifies.
 
+## Athena source review status
+
+AIE-017 and ASC-024 reuse the merged AIE-006 registry in Athena Ops. The panel uses the registry’s UTC review window. Evidence verification applies its own expiry comparison when evaluating individual claims. Live source availability and ingestion freshness remain open.
+
 ## Shared Athena provider selection (ASC-005)
 
 ASC-005 provider foundation uses the shared deployment resolver for adapter and Gemini model selection. Merged as #1299 (squash `6e331bc2`); #1289 (dictation/photo, Gemini photo request body) merged as `ba0a96ac`. This slice only changes adapter configuration. Per-request routing and benchmarked fallback remain open.

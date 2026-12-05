@@ -2224,6 +2224,20 @@ function buildAthenaWindowQuery(window: AthenaMetricsWindowParams): string {
   return qs ? `?${qs}` : "";
 }
 
+export interface AthenaSourceReview {
+  id: string;
+  title: string;
+  authority: string;
+  state: "pending" | "reviewed" | "stale" | "superseded" | "retired";
+  dataAsOf: string | null;
+  lastReviewedAt: string | null;
+  revalidateBy: string | null;
+}
+
+export function getAthenaSourceReviews(token: string, signal?: AbortSignal) {
+  return apiFetch<{ sources: AthenaSourceReview[] }>("/api/v1/athena/observability/source-reviews", { token, cache: "no-store", signal });
+}
+
 export function getAthenaObservabilityOverview(token: string, window: AthenaMetricsWindowParams = {}) {
   return apiFetch<AthenaOverviewMetrics>(`/api/v1/athena/observability/overview${buildAthenaWindowQuery(window)}`, { token });
 }

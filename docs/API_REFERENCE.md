@@ -20,6 +20,10 @@ Workspace Settings and CRM company profile saves serialize updates to the shared
 
 `GET /api/v1/athena/observability/daily-spend` uses the existing owner/admin observability gate. When real Gemini drafts are configured, returns `{ state, estimatedSpendUsd, capUsd, resetsAt }` for the authenticated organization and current UTC day. State is `below_limit` or `reached`. Deployments with inactive Gemini drafts receive `{ state: "inactive" }`. The endpoint reads the kernel’s existing recorded-spend ledger. A zero cap is reported as reached and continues to pause real drafts after the UTC reset.
 
+## Athena source reviews
+
+`GET /api/v1/athena/observability/source-reviews` returns each governed source’s review status, available data date, last review date and revalidation date. The existing observability feature gate and owner/admin roles apply. Review freshness uses the registry’s UTC revalidation rule. This read reports no provider connectivity.
+
 ## Athena deployment configuration
 
 Authenticated clients can discover model-draft configuration through `GET /api/v1/athena/capabilities`. The endpoint exposes the version and draft capability from the internal deployment resolver.

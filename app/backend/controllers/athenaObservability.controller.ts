@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isAthenaObservabilityEnabled } from "../../modules/athena-kernel/flags";
 import { getCostSummary, getDailySpendVisibility, getEventHealth, getModelMetrics, getOverviewMetrics, getToolMetrics } from "../../modules/athena-observability/metricsService";
 import { getTrace, getTraceByRequest, searchTraces } from "../../modules/athena-observability/traceService";
+import { getSourceReviews } from "../../modules/athena-observability/sourceReviews";
 import { listAthenaAlerts } from "../../modules/athena-observability/alerts";
 import { athenaSecurityAuditEventTypes } from "../../modules/athena-audit/types";
 import { createPrismaAthenaAuditStore } from "../../modules/athena-audit/store";
@@ -151,6 +152,11 @@ export const athenaObservabilityController = {
       throw new ApiError(404, "Trace not found");
     }
     res.json(trace);
+  },
+
+  async sourceReviews(req: Request, res: Response): Promise<void> {
+    requireObservabilityAccess(req);
+    res.json({ sources: getSourceReviews() });
   },
 
   async toolMetrics(req: Request, res: Response): Promise<void> {
