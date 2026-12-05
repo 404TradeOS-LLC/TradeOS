@@ -525,3 +525,7 @@ The full budget table, sources, and measured values live in Volume 12.
 ### Jobsite photos and dictation
 
 The shared Today, job, and Athena composers support one photo with a local preview and browser dictation into the editable draft. Send requires an explicit tap. An unanswered photo defaults to a request to describe visible conditions. Photo requests are draft-only and require Gemini. Dictation uses the browser’s speech service and submits the edited text through the ordinary chat contract.
+
+## Source review status
+
+Owners and admins can view the deployed Source Authority Registry’s review state, data date and revalidation dates in Athena Ops. The panel uses the registry’s evidence freshness calculation and makes no source network requests.

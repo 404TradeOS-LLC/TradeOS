@@ -140,7 +140,7 @@ The gap the diagram used to make visible is closed: the assembler builds seven p
 | AIE-014 | Research isolation | Partially implemented | — | None | `athena-security/promptInjection.ts` exists; SSRF protections, payload limits, audit trails not verified in this audit | Verify isolation controls; add adversarial fixtures |
 | AIE-015 | Knowledge lifecycle management | Pending | AIE-006 | None | Vendored JSON frozen at deploy; no refresh pipeline | Design Discover → Acquire → Validate → Compare → Review → Index → Activate → Revalidate |
 | AIE-016 | Freshness policies | Partially implemented | AIE-003 | None | `priceResolver.ts` freshness tiers exist but are NOT wired into estimate pricing (`getUnitCost` ignores them); KE data has no dates | Wire freshness into estimate pricing, or record the gap as a product decision |
-| AIE-017 | Source health dashboard | Partially implemented | AIE-006 | None | `athena-observability/` + alert rules exist (dark by default); no per-source health view | Expose source availability / staleness in the observability UI |
+| AIE-017 | Source health dashboard | Partially implemented | AIE-006 | Branch `feat/athena-source-review-status` | `athena-observability/` + alert rules exist (dark by default); Athena Ops shows the deployed registry’s review status and overdue revalidation | Measure live source availability and ingestion freshness through governed probes |
 
 ### Priority 2 — become an expert operating partner
 

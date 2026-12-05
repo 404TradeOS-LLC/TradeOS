@@ -17,11 +17,19 @@ import {
   resolveAthenaWindowPreset,
 } from "@/lib/athena-overview-model";
 import { describeAthenaLoadError, type AthenaLoadOutcome } from "@/lib/athena-state";
-import { getAthenaObservabilityOverview, listAthenaAlerts, type AthenaAlertRecord, type AthenaOverviewMetrics } from "@/lib/api";
+import { getAthenaObservabilityOverview, getAthenaSourceReviews, listAthenaAlerts, type AthenaAlertRecord, type AthenaOverviewMetrics, type AthenaSourceReview } from "@/lib/api";
 
 export const metadata: Metadata = {
   title: "Athena Ops | TradeOS",
   description: "Owner/admin observability for Athena request traces, tool/model health, cost, alerts, and event health.",
+};
+
+const sourceReviewLabels: Record<AthenaSourceReview["state"], string> = {
+  pending: "Pending review",
+  reviewed: "Reviewed",
+  stale: "Review overdue",
+  superseded: "Superseded",
+  retired: "Retired",
 };
 
 interface AthenaOpsSearchParams {
@@ -52,9 +60,10 @@ export default async function AthenaOpsPage({ searchParams }: { searchParams: Pr
   let loadState: AthenaLoadOutcome | null = null;
   let alertsLoadState: AthenaLoadOutcome | null = null;
 
-  const [overviewResult, alertsResult] = await Promise.allSettled([
+  const [overviewResult, alertsResult, sourceReviewsResult] = await Promise.allSettled([
     getAthenaObservabilityOverview(access.token, window),
     listAthenaAlerts(access.token, { status: "active" }),
+    getAthenaSourceReviews(access.token, AbortSignal.timeout(3000)),
   ]);
 
   if (overviewResult.status === "fulfilled") overview = overviewResult.value;
@@ -97,6 +106,35 @@ export default async function AthenaOpsPage({ searchParams }: { searchParams: Pr
       )}
 
       {alertsLoadState ? <AthenaStatePanel state={alertsLoadState} /> : <AthenaAlertsPanel alerts={alerts} />}
+
+      <section aria-labelledby="athena-source-reviews" className="space-y-3 rounded-xl border border-border bg-card p-4 sm:p-5">
+        <div>
+          <h2 id="athena-source-reviews" className="font-heading text-lg font-semibold text-foreground">Source review status</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Review dates come from the Source Authority Registry. Provider connectivity is unmeasured.</p>
+        </div>
+        {sourceReviewsResult.status === "rejected" ? (
+          <p className="text-sm text-muted-foreground">Source review status is unavailable.</p>
+        ) : sourceReviewsResult.value.sources.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No sources are registered.</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {sourceReviewsResult.value.sources.map((source) => (
+              <li key={source.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:justify-between sm:gap-4">
+                <div>
+                  <p className="text-sm font-medium text-foreground">{source.title}</p>
+                  <p className="text-sm text-muted-foreground">{source.authority}</p>
+                  <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    {source.dataAsOf ? <span>Data as of <time dateTime={source.dataAsOf}>{source.dataAsOf}</time></span> : null}
+                    {source.lastReviewedAt ? <span>Reviewed <time dateTime={source.lastReviewedAt}>{source.lastReviewedAt}</time></span> : null}
+                    {source.revalidateBy ? <span>Review due <time dateTime={source.revalidateBy}>{source.revalidateBy}</time></span> : null}
+                  </p>
+                </div>
+                <span className="shrink-0 text-sm font-medium text-foreground">{sourceReviewLabels[source.state]}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }
