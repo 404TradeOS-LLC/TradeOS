@@ -62,6 +62,7 @@ export default async function SettingsPage({
         authSubject={authSubject}
         athenaDraftStatus={getAthenaDraftStatus(athenaCapabilities?.draftConfiguration)}
         initialDraft={mergeTradeOsSettingsDraft(persisted?.settings)}
+        settingsWriteContractVersion={persisted?.writeContractVersion}
         persistedSettingKeys={Object.keys(persisted?.settings ?? {})}
         initialAbcOAuthResult={initialAbcOAuthResult}
         initialWorkspaceData={{

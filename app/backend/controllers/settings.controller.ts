@@ -91,7 +91,8 @@ export const organizationSettingsSchema = z.object({
 
 export const settingsController = {
   async get(req: Request, res: Response) {
-    res.json(await service.getSettings(requireOrgId(req), requireAuthContext(req)));
+    const settings = await service.getSettings(requireOrgId(req), requireAuthContext(req));
+    res.json({ ...settings, writeContractVersion: 2 });
   },
   async update(req: Request, res: Response) {
     const auth = requireOrgAdmin(req);

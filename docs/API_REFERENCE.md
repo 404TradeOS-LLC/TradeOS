@@ -1079,6 +1079,7 @@ Promotion writes exclusively through existing Costbook services — `CostbookSer
 Settings asset storage metadata routes under `/api/v1/settings`:
 
 - `GET /api/v1/settings/assets/:assetKey` — any authenticated org member; returns the current storage bucket/path/content-type/size for one of `logoUrl`/`darkLogoUrl`/`iconUrl`/`watermarkUrl`, or 404 if nothing has been uploaded for that slot
+- `GET /api/v1/settings` advertises `writeContractVersion: 2` when the API accepts omission of the nine dormant Athena keys.
 - `PATCH /api/v1/settings` accepts the existing full workspace draft. The nine [legacy Athena keys](modules/settings-and-operations.md#legacy-athena-write-compatibility-asc-003) are optional and retain their validation when supplied. Omitted keys keep stored values. Authorization and the response contract stay compatible.
 - `POST /api/v1/settings/assets` — requires `team.manage`/`company.manage`/`settings.manage` (same gate as `PATCH /api/v1/settings`); accepts only the private `project-files` bucket, the authenticated organization's generated brand-asset path, a supported raster image content type, and a size up to 4 MiB; persists new storage metadata and returns the previous record (if any) so the caller can delete the superseded storage object
 - `DELETE /api/v1/settings/assets/:assetKey` — same permission gate; deletes the metadata record and returns it (if any) for the caller to delete the underlying storage object

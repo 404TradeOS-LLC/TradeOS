@@ -27,13 +27,13 @@ test("Settings labels match the canonical contractor language", async () => {
   assert.match(schema, /id: "integrations",\n\s+title: "Connections"/);
 });
 
-test("Settings sends the complete draft required by PATCH /settings", async () => {
+test("Settings negotiates the write payload with the authenticated API response", async () => {
   const source = await readSource("./settings-console.tsx");
+  const page = await readSource("../../app/(app)/settings/page.tsx");
 
-  assert.match(source, /PATCH \/settings currently validates the complete organization settings/);
-  assert.match(source, /body: JSON\.stringify\(draft\)/);
-  assert.match(source, /setPersistedKeys\(new Set\(Object\.keys\(draft\)\)\)/);
-  assert.doesNotMatch(source, /Object\.fromEntries\(changedEntries\)|JSON\.stringify\(patch\)/);
+  assert.match(page, /settingsWriteContractVersion=\{persisted\?\.writeContractVersion\}/);
+  assert.match(source, /body: JSON\.stringify\(buildOrganizationSettingsWrite\(draft, settingsWriteContractVersion\)\)/);
+  assert.match(source, /setPersistedKeys\(new Set\(Object\.keys\(result\.settings\)\)\)/);
 });
 
 test("organization-specific fallback values are blank rather than fabricated business facts", async () => {

@@ -28,7 +28,7 @@ import { revalidateOrgDataCache } from "@/app/actions/data-cache";
 import { clientFetch, ClientApiError } from "@/lib/clientApi";
 import { validateSettingsAssetUpload } from "@/lib/settingsAssetUpload";
 import { cn } from "@/lib/utils";
-import { type OrganizationSettingsResponse, type SettingsRoleProfile, type SettingsTeamMember, type TradeOsSettingsDraft } from "@/lib/settings";
+import { buildOrganizationSettingsWrite, type OrganizationSettingsResponse, type SettingsRoleProfile, type SettingsTeamMember, type TradeOsSettingsDraft } from "@/lib/settings";
 import {
   settingsSections,
   type SettingsAssetDefinition,
@@ -84,6 +84,7 @@ interface SettingsConsoleProps {
   authSubject: string | null;
   athenaDraftStatus: SettingsStatusItem;
   initialDraft: TradeOsSettingsDraft;
+  settingsWriteContractVersion?: number;
   persistedSettingKeys: string[];
   /** OAuth result flag from the server-rendered URL (?abc_oauth=...); server and client agree, so no hydration mismatch. */
   initialAbcOAuthResult: "success" | "error" | null;
@@ -164,7 +165,7 @@ function isDirtyDraft(current: TradeOsSettingsDraft, saved: TradeOsSettingsDraft
   return JSON.stringify(current) !== JSON.stringify(saved);
 }
 
-export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaDraftStatus, initialDraft, persistedSettingKeys, initialAbcOAuthResult, initialWorkspaceData, developerMeta }: SettingsConsoleProps) {
+export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaDraftStatus, initialDraft, settingsWriteContractVersion, persistedSettingKeys, initialAbcOAuthResult, initialWorkspaceData, developerMeta }: SettingsConsoleProps) {
   const [draft, setDraft] = useState(initialDraft);
   const [savedDraft, setSavedDraft] = useState(initialDraft);
   const [persistedKeys, setPersistedKeys] = useState(() => new Set(persistedSettingKeys));
@@ -717,13 +718,9 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
 
     setIsSaving(true);
     try {
-      // PATCH /settings currently validates the complete organization settings
-      // contract. Send the full draft until the backend explicitly supports
-      // partial updates; omitting required fields would turn ordinary single-
-      // field edits into 400 responses.
       const result = await clientFetch<OrganizationSettingsResponse>("/settings", {
         method: "PATCH",
-        body: JSON.stringify(draft),
+        body: JSON.stringify(buildOrganizationSettingsWrite(draft, settingsWriteContractVersion)),
       });
       // PATCH /settings writes the same brandProfile Brand Studio reads
       // (company details, branding), so a successful save must invalidate
@@ -737,7 +734,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
       // persisted by this PATCH — so this one call covers them too.
       await revalidateOrgDataCache(["brand-studio-profile", "brand-studio-preview"]).catch(() => undefined);
       setSavedDraft(draft);
-      setPersistedKeys(new Set(Object.keys(draft)));
+      setPersistedKeys(new Set(Object.keys(result.settings)));
       showToast({
         tone: "success",
         title: "Settings saved",
