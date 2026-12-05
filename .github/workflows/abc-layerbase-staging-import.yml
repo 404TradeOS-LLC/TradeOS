@@ -248,8 +248,22 @@ jobs:
             printf '%s\n' "${sanitized_error}"
             exit 1
           fi
-          # Identity, TLS, and the #1305 bootstrap guard state. Every
-          # check raises instead of returning a row the step could miss.
+          # TLS proof, client-side. The writer URL uses the pooled host,
+          # so a server-side view observes the pooler-to-server leg
+          # (plaintext) and cannot see the client leg: dry run 47532309899
+          # on main b8863605 connected under sslmode=verify-full yet the
+          # server-side guard raised "connection to the catalog database
+          # is not TLS". psql's \conninfo reports the SSL status of its
+          # own libpq connection, so it proves the client leg directly and
+          # is pooler-proof. Fail closed when the SSL line is absent.
+          conninfo="$(psql "${psql_url}" -X -At -c '\conninfo')"
+          if ! printf '%s' "${conninfo}" | grep -q 'SSL connection'; then
+            echo "::error::psql connection to the catalog database is not TLS (conninfo shows no SSL connection). Refusing to import."
+            exit 1
+          fi
+          # Identity and the #1305 bootstrap guard state (TLS is proven
+          # client-side above). Every check raises instead of returning
+          # a row the step could miss.
           psql "${psql_url}" -X -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
           DECLARE
@@ -264,13 +278,9 @@ jobs:
             IF current_user <> 'tradeos_abc_catalog_writer' THEN
               RAISE EXCEPTION 'wrong role: % (expected tradeos_abc_catalog_writer)', current_user;
             END IF;
-            -- There is no ssl_is_used function in PostgreSQL (dry run
-            -- 47525197455 failed the guard on it). The stock
-            -- pg_stat_ssl view carries one row per backend, and the
-            -- current backend's row is visible to its own session.
-            IF NOT (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()) THEN
-              RAISE EXCEPTION 'connection to the catalog database is not TLS';
-            END IF;
+            -- TLS is proven client-side above (psql conninfo): the pooled
+            -- host makes a server-side view observe the pooler leg, not
+            -- the client leg (dry run 47532309899).
             IF (SELECT rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb FROM pg_roles WHERE rolname = current_user) THEN
               RAISE EXCEPTION 'writer role carries a privilege it must not have (superuser, BYPASSRLS, create role/db)';
             END IF;

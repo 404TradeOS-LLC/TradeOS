@@ -186,7 +186,7 @@ wiring, TLS `verify-full` preflight + bootstrap guard assertions, live
 headroom gate) runs first; `import` runs when no `resume_run_id` is
 given; `resume` runs instead when one is given. The preflight asserts
 the database name is `tradeos_abc_catalog_staging`, the role is
-`tradeos_abc_catalog_writer`, the connection is TLS (checked against the stock `pg_stat_ssl` view for the current backend — the earlier guard called `ssl_is_used`, which is not a PostgreSQL function; dry run 47525197455 failed on it), the writer holds
+`tradeos_abc_catalog_writer`, the connection is TLS (proven client-side: psql `\conninfo` must show an `SSL connection` line — the earlier server-side guard read the stock `pg_stat_ssl` view, which observes the pooler-to-server leg behind the pooled host, not the client leg; dry run 47532309899 failed on it), the writer holds
 no superuser/BYPASSRLS privilege, all four tables exist with forced
 RLS and the `catalog_read` / `ingestion_insert` / `ingestion_update`
 policies, the writer has exactly SELECT/INSERT/UPDATE (no DELETE or

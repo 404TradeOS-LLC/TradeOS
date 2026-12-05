@@ -65,22 +65,23 @@ test("Layerbase import preflight points libpq at the system roots for verify-ful
   assert.match(step.run, /\*sslrootcert=\*\)/);
 });
 
-test("Layerbase import preflight proves TLS with the stock pg_stat_ssl view", () => {
+test("Layerbase import preflight proves TLS client-side with psql conninfo", () => {
   const workflow = loadWorkflow(WORKFLOW);
   const step = stepNamed(workflow, "preflight", PREFLIGHT_STEP);
   assert.ok(step, "preflight must keep the TLS verify-full step");
   // ssl_is_used() is not a PostgreSQL function: dry run 47525197455 on
   // main 13945b8d failed the guard with "function ssl_is_used() does not
-  // exist". The stock pg_stat_ssl view carries one row per backend, and
-  // the current backend's row is visible to its own session.
+  // exist". The pg_stat_ssl replacement is no better behind the pooled
+  // writer host: the view observes the pooler-to-server leg (plaintext),
+  // so dry run 47532309899 on main b8863605 connected under
+  // sslmode=verify-full yet raised "connection to the catalog database
+  // is not TLS". psql's \conninfo reports the SSL status of its own
+  // libpq connection, so it proves the client leg directly and is
+  // pooler-proof.
   assert.ok(!step.run.includes("ssl_is_used()"), "preflight must not call the non-existent ssl_is_used()");
-  assert.match(step.run, /pg_stat_ssl/);
-  assert.match(step.run, /pg_backend_pid\(\)/);
-  assert.match(
-    step.run,
-    /IF NOT \(SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid\(\)\) THEN/,
-    "the guard must read the current backend's ssl flag from pg_stat_ssl",
-  );
+  assert.ok(!step.run.includes("pg_stat_ssl"), "preflight must not read pg_stat_ssl: behind the pooled host it sees the pooler leg, not the client leg");
+  assert.match(step.run, /\\conninfo/, "preflight must ask psql for its own connection info");
+  assert.match(step.run, /grep -q 'SSL connection'/, "preflight must fail closed when conninfo shows no SSL connection");
 });
 
 test("Layerbase import workflow jobs stay main-only", () => {
