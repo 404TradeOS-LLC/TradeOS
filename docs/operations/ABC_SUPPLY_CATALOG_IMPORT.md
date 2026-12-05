@@ -144,14 +144,94 @@ database secret) and the `staging` environment holds only
 `STAGING_DATABASE_ADMIN_URL` / `STAGING_APP_DB_ROLE_PASSWORD` (no ABC
 credentials); a job runs under exactly one environment, and passing
 258k provider items between jobs would need a payload upload, which is
-forbidden. **Owner action:** add `ABC_SUPPLY_SANDBOX_CLIENT_ID` and
-`ABC_SUPPLY_SANDBOX_CLIENT_SECRET` to the `staging` environment (or add
-the staging database URL to `abc-sandbox`). Either placement is secret
-creation and needs the owner. Once placed, the same script runs against
-staging unchanged — the target is just `DATABASE_URL` — and the
-workflow's disposable-DB steps are replaced by the staging secret.
-Staging verification via the deployed app is additionally gated on the
-Vercel 402 clearing.
+forbidden. **Decision (recorded 2026-12-04, this PR's workflow):** the
+Layerbase writer URL goes into the `abc-sandbox` environment as
+`ABC_CATALOG_WRITE_DATABASE_URL`, beside the ABC credentials already
+there — the minimal change, keeping the `staging` environment free of
+sandbox API credentials. The persistent workflow
+`.github/workflows/abc-layerbase-staging-import.yml` is written for that
+placement (see "Persistent Layerbase staging workflow" below).
+**Owner action still open:** the secret does not exist yet — no
+passwords or connection URLs exist in any accessible store, and the
+Layerbase hostname lives only in Billy's Layerbase dashboard. Until the
+owner places it, the workflow fails closed at its wiring step and must
+not be dispatched.
+
+## Persistent Layerbase staging workflow (separate from the disposable workflow)
+
+`.github/workflows/abc-layerbase-staging-import.yml` — dispatch from
+`main` only, `abc-sandbox` environment, exact confirmation
+`IMPORT_ABC_SANDBOX_CATALOG`. It targets the persistent Layerbase
+staging database `tradeos_abc_catalog_staging` (5 GiB Free shared cap)
+and is the only workflow that may write to it. It never touches the
+disposable workflow's database, the application's Supabase database, or
+production. Prerequisites, in order: the #1305 bootstrap applied to the
+Layerbase database; the owner-placed `ABC_CATALOG_WRITE_DATABASE_URL`
+secret in `abc-sandbox` (writer-role URL, `sslmode=verify-full`); ABC
+supplier clearance for the interim store still standing. Until the
+secret exists the workflow fails closed at its wiring step.
+
+| Input | Meaning |
+|---|---|
+| `dry_run` (default `true`) | Count what would change; write nothing, create no run row. Always run this first. On a persistent database the workflow asserts stored counts UNCHANGED (not zero — a previous import may already hold rows). |
+| `max_pages` (default `3`) | Bound the run to N 1000-item pages. `0` = all 259 pages (~1.5 h provider time). |
+| `resume_run_id` | Resume an interrupted run by its run id — runs the separate `resume` job, which continues from `checkpoint_page + 1` against this persistent database. This is the durable-path proof the disposable workflow cannot do. |
+| `resume_to_completion` (default `false`) | After a bounded write ends `partial`, resume it to completion in the same job. Bounded stops only — a capacity pause is never resumed automatically. |
+| `second_run` (default `false`) | After a full import, run the identical import again and require 0 adds / 0 updates. |
+| `db_capacity_bytes` (default `5368709120` = 5 GiB) | Total database capacity for the headroom gate — the Layerbase Free shared cap. The cap is shared across every database on the account: lower this input if a second database shares the account. |
+| `db_min_free_bytes` (default `268435456` = 256 MiB) | Space to reserve between batches (minimum 128 MiB, per #1267). |
+
+Jobs: `preflight` (confirmation, importer contract tests, writer-secret
+wiring, TLS `verify-full` preflight + bootstrap guard assertions, live
+headroom gate) runs first; `import` runs when no `resume_run_id` is
+given; `resume` runs instead when one is given. The preflight asserts
+the database name is `tradeos_abc_catalog_staging`, the role is
+`tradeos_abc_catalog_writer`, the connection is TLS, the writer holds
+no superuser/BYPASSRLS privilege, all four tables exist with forced
+RLS and the `catalog_read` / `ingestion_insert` / `ingestion_update`
+policies, the writer has exactly SELECT/INSERT/UPDATE (no DELETE or
+TRUNCATE), and an INSERT without the ingestion flag is refused with no
+probe row left behind. The headroom gate measures live usage and
+requires `capacity − used ≥ db_min_free_bytes`; without a capacity
+figure the run fails closed.
+
+Capacity (`#1267` reconciliation): the workflow adopts #1267's reserve
+semantics (256 MiB default, 128 MiB minimum, per-batch checks inside
+the importer once #1267 lands) without assuming #1267 merged. It
+always exports `ABC_CATALOG_DB_MIN_FREE_BYTES` and passes
+`--db-min-free-bytes` only when the checked-out CLI supports the flag
+(on `main` the flag is unknown and would throw); the preflight reserve
+gate holds either way, and on `main` the importer's 2 GiB startup gate
+additionally applies. A capacity pause
+(`catalog_import_capacity_pause`, #1267 only) ends a run `partial`
+with its checkpoint preserved and is never resumed automatically: the
+step fails and names the code. Free space (or record a smaller
+shared-cap figure), then resume manually with `resume_run_id`.
+
+Recommended sequence for a first durable import (same shapes as the
+disposable workflow, against the persistent target):
+
+1. **Dry-run, bounded:** dispatch with `dry_run = true`,
+   `max_pages = 3`. Verify provider totals 258,494 items / 259 pages
+   and stored counts unchanged.
+2. **Bounded write, then cross-dispatch resume:** dispatch with
+   `dry_run = false`, `max_pages = 3`. Note the run id from the step
+   summary. Dispatch again with `resume_run_id` set to that id (and
+   `second_run = true` to also prove idempotence once the resume
+   completes). The resume must not re-add the first 3 pages' items.
+3. **Full import:** dispatch with `dry_run = false`, `max_pages = 0`,
+   `second_run = true`. The summary must show `items_seen` equal to
+   provider `totalItems` (± documented drift) and the second pass
+   `0 adds / 0 updates`.
+
+The workflow reuses the disposable workflow's report-validation
+contract (`kind`/`status`/counters, drift ≤ 3 items per #735, counts
+only in summaries and logs — no item content, tokens, or payloads).
+Failure codes and recovery are the same table as above, plus
+`catalog_import_capacity_pause` (`partial`): database reserve reached
+— free space, then resume manually with `--resume <run-id>`; never
+auto-resumed. `catalog_import_headroom_unconfigured` on this workflow
+means `db_capacity_bytes` was not supplied.
 
 ## Inspecting a run
 
