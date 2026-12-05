@@ -171,3 +171,17 @@ test("drift-detector cancellation cannot silently drop a deployment target", () 
   // in the READY list.
   assert.match(drift, /if \[ "\$EVENT_NAME" = "deployment_status" \] && \[ "\$DEPLOYMENT_STATE" = "success" \]/);
 });
+
+test("the required app build has compiler heap headroom and retains its dependency audit", async () => {
+  const { default: yaml } = await import("js-yaml");
+  const workflow = yaml.load(read(".github/workflows/verify-repository.yml"));
+  const appBuild = workflow.jobs["app-build"];
+  const audit = appBuild.steps.findIndex(({ run }) => run === "npm audit --omit=dev --audit-level=high");
+  const compile = appBuild.steps.findIndex(({ run }) => run === "npm run build");
+
+  assert.ok(audit >= 0 && audit < compile);
+  assert.equal(appBuild.steps[compile].env?.NODE_OPTIONS, "--max-old-space-size=4096");
+  assert.equal(appBuild.env?.NODE_OPTIONS, undefined);
+  const detection = workflow.jobs.changes.steps.find(({ id }) => id === "scope").run;
+  assert.match(detection, /-- app\/ packages\/knowledge-engine\/ \.github\/workflows\/verify-repository\.yml; then app=false/);
+});

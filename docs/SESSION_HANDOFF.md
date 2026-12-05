@@ -24,6 +24,10 @@ The diagnostics truth slice on `fix/athena-settings-diagnostic-truth` at `e75c4d
 
 Concurrency fix merged as #1311 (squash `86caa054`), built on `06e8c4f6`. Both shared settings writers acquire the existing organization row lock before reading JSON. Tenant policy can reuse this ordering when it adds revision checks and an audit trail. Legacy client adoption merged in #1309 at `06e8c4f6`.
 
+## Required app build memory
+
+Branch `fix/ci-app-build-node-heap` from `e75c4d4a` addresses the repeated required TypeScript build heap failure. Exact-head run 47500188236 for #1313 failed compiling the app. The workflow gives only the app build step a larger heap and verifies workflow changes through the app lane.
+
 ## Athena legacy Settings write retirement (ASC-003)
 
 - Merged as #1309 (squash `06e8c4f6`), from `ba0a96ac`. Settings consumes the landed legacy omission API after authenticated GET advertises write contract version 2. Older API responses preserve the full draft. The nine legacy keys retain their existing validation when present.

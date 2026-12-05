@@ -39,7 +39,7 @@ jobs:
           app=true
           web=true
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            if git diff --quiet "origin/$BASE_REF...HEAD" -- app/ packages/knowledge-engine/; then app=false; fi
+            if git diff --quiet "origin/$BASE_REF...HEAD" -- app/ packages/knowledge-engine/ .github/workflows/verify-repository.yml; then app=false; fi
             if git diff --quiet "origin/$BASE_REF...HEAD" -- web/ tests/components/ playwright.components.config.ts package.json package-lock.json .github/workflows/verify-repository.yml; then web=false; fi
           fi
           echo "app=$app" >> "$GITHUB_OUTPUT"
@@ -170,6 +170,8 @@ jobs:
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
       - name: Verify tracked source remains clean
         working-directory: .
         run: git diff --check && git diff --exit-code
