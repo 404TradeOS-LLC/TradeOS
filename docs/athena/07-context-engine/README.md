@@ -11,6 +11,10 @@ The Context Engine builds the shared immutable AI Context for one Athena
 request. It gathers facts; it does not implement business logic, choose final
 permissions, or mutate records.
 
+## Athena organization draft policy
+
+The model-draft policy is read before provider delivery. Context assembly, authorization, evidence verification, and deterministic tool routing keep their existing boundaries.
+
 ## Athena deployment configuration
 
 Deployment draft availability is resolved independently of context assembly. The configuration snapshot contains no context, actor identity, or credential value. The resolved deployment adapter controls delivery of the context already admitted by the kernel. The authenticated capability response exposes draft configuration without assembling context. Context providers continue to apply their existing scope and disclosure rules.
