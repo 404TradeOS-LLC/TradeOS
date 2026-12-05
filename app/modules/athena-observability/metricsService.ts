@@ -1,6 +1,6 @@
 import { prisma } from "../../db/client";
 import { resolveAthenaConfiguration } from "../athena-kernel/configuration";
-import { getDailySpendStatus, getUtcDayWindow } from "../athena-kernel/spendCap";
+import { getDailySpendStatus, getMonthlySpendStatus, getUtcDayWindow, getUtcMonthWindow } from "../athena-kernel/spendCap";
 import { computeTraceCompleteness } from "./completeness";
 import type { AthenaKernelState, AthenaTelemetryCost, AthenaTelemetrySpanType } from "../athena-kernel/types";
 import type { AthenaCostSummary, AthenaEventHealthSummary, AthenaMetricsWindow, AthenaModelMetric, AthenaOverviewMetrics, AthenaTelemetrySpan, AthenaToolMetric } from "./types";
@@ -29,6 +29,23 @@ export async function getDailySpendVisibility(orgId: string) {
     estimatedSpendUsd: spend.spentUsd,
     capUsd: spend.capUsd,
     resetsAt: getUtcDayWindow(now).end.toISOString(),
+  } as const;
+}
+
+export async function getMonthlySpendVisibility(orgId: string) {
+  const { flags, provider, monthlySpend } = resolveAthenaConfiguration();
+  if (!flags.kernelEnabled || !flags.draftResponsesEnabled || provider.mode !== "google") {
+    return { state: "inactive" } as const;
+  }
+  if (monthlySpend.state !== "configured") return { state: monthlySpend.state } as const;
+
+  const now = new Date();
+  const spend = await getMonthlySpendStatus({ orgId, capUsd: monthlySpend.capUsd, now });
+  return {
+    state: spend.reached ? "reached" : "below_limit",
+    estimatedSpendUsd: spend.spentUsd,
+    capUsd: spend.capUsd,
+    resetsAt: getUtcMonthWindow(now).end.toISOString(),
   } as const;
 }
 

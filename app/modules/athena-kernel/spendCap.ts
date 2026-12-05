@@ -71,11 +71,14 @@ export async function getDailySpendStatus(input: { orgId: string; capUsd: number
   return { spentUsd, capUsd: input.capUsd, reached: spentUsd >= input.capUsd, dayStartUtc: start };
 }
 
+export function getUtcMonthWindow(now: Date): { start: Date; end: Date } {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  return { start: new Date(Date.UTC(year, month, 1)), end: new Date(Date.UTC(year, month + 1, 1)) };
+}
+
 export async function getMonthlySpendStatus(input: { orgId: string; capUsd: number; now: Date }) {
-  const year = input.now.getUTCFullYear();
-  const month = input.now.getUTCMonth();
-  const start = new Date(Date.UTC(year, month, 1));
-  const end = new Date(Date.UTC(year, month + 1, 1));
+  const { start, end } = getUtcMonthWindow(input.now);
   const spentUsd = await readSpendWindow(input.orgId, start, end);
   return { spentUsd, capUsd: input.capUsd, reached: spentUsd >= input.capUsd };
 }

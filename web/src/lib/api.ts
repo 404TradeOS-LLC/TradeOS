@@ -2168,9 +2168,15 @@ export interface AthenaModelMetric {
   latencyMsP95: number | null;
 }
 
-export type AthenaDailySpend =
-  | { state: "inactive" }
-  | { state: "below_limit" | "reached"; estimatedSpendUsd: number; capUsd: number; resetsAt: string };
+type AthenaRecordedSpend = {
+  state: "below_limit" | "reached";
+  estimatedSpendUsd: number;
+  capUsd: number;
+  resetsAt: string;
+};
+
+export type AthenaDailySpend = { state: "inactive" } | AthenaRecordedSpend;
+export type AthenaMonthlySpend = { state: "inactive" | "unconfigured" | "invalid" } | AthenaRecordedSpend;
 
 export interface AthenaCostSummary {
   window: AthenaMetricsWindow;
@@ -2278,6 +2284,14 @@ export function getAthenaModelMetrics(token: string, window: AthenaMetricsWindow
 
 export function getAthenaDailySpend(token: string) {
   return apiFetch<AthenaDailySpend>("/api/v1/athena/observability/daily-spend", {
+    token,
+    cache: "no-store",
+    signal: AbortSignal.timeout(3_000),
+  });
+}
+
+export function getAthenaMonthlySpend(token: string) {
+  return apiFetch<AthenaMonthlySpend>("/api/v1/athena/observability/monthly-spend", {
     token,
     cache: "no-store",
     signal: AbortSignal.timeout(3_000),
