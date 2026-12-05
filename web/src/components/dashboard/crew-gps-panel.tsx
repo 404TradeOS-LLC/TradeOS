@@ -4,6 +4,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "leaflet/dist/leaflet.css";
 import { Button } from "@/components/ui/button";
 import { teamTimeRequest } from "@/lib/team-time-api";
+import {
+  CREW_GPS_RECENT_MS,
+  CREW_GPS_STALE_MS,
+  isRecentCrewPoint,
+  isStaleCrewPoint,
+  parseServerNow,
+  serverNowEstimate,
+  type ServerTimeReference,
+} from "@/lib/crew-gps-clock";
 
 type CrewLocation = {
   shiftId: string;
@@ -25,24 +34,33 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
   const [mapError, setMapError] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   const fitted = useRef<import("leaflet").Map | null>(null);
+  // `seenAt` is stamped by the Edge server, so `displayAt` tracks the
+  // server's clock, advanced with the monotonic local clock — never the
+  // viewer wall clock, which may be minutes off.
+  const serverTimeRef = useRef<ServerTimeReference | null>(null);
 
   const locations = useMemo(() => receivedLocations.filter(
-    (point) => displayAt - Date.parse(point.seenAt) < 600_000
+    (point) => isRecentCrewPoint(displayAt, point.seenAt)
   ), [displayAt, receivedLocations]);
 
   useEffect(() => {
     let current = true;
     let pending = false;
     async function refresh() {
-      setDisplayAt(Date.now());
+      setDisplayAt(serverNowEstimate(serverTimeRef.current, performance.now()));
       if (!pending && document.visibilityState === "visible") {
         pending = true;
         try {
-          const data = await teamTimeRequest<{ locations: CrewLocation[]; truncated?: boolean }>("location_list", { orgId });
+          const data = await teamTimeRequest<{ locations: CrewLocation[]; truncated?: boolean; serverNow?: string }>("location_list", { orgId });
           if (!current) return;
+          const receivedPerfMs = performance.now();
+          serverTimeRef.current = {
+            serverNowMs: parseServerNow(data.serverNow, Date.now()),
+            receivedPerfMs,
+          };
           setLocations(data.locations);
           setTruncated(data.truncated === true);
-          setDisplayAt(Date.now());
+          setDisplayAt(serverNowEstimate(serverTimeRef.current, receivedPerfMs));
           setStatus("ready");
         } catch {
           if (!current) return;
@@ -68,10 +86,14 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
   useEffect(() => {
     const next = Math.min(...receivedLocations.flatMap(({ seenAt }) => {
       const seen = Date.parse(seenAt);
-      return [seen + 120_000, seen + 600_000].filter((at) => at > displayAt);
+      return [seen + CREW_GPS_STALE_MS, seen + CREW_GPS_RECENT_MS].filter((at) => at > displayAt);
     }));
     if (!Number.isFinite(next)) return;
-    const clock = window.setTimeout(() => setDisplayAt(Date.now()), Math.max(0, next - Date.now()));
+    const estimate = serverNowEstimate(serverTimeRef.current, performance.now());
+    const clock = window.setTimeout(
+      () => setDisplayAt(serverNowEstimate(serverTimeRef.current, performance.now())),
+      Math.max(0, next - estimate),
+    );
     return () => window.clearTimeout(clock);
   }, [displayAt, receivedLocations]);
 
@@ -111,7 +133,7 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
         const popup = document.createElement("div");
         popup.textContent = `${point.name} · ${point.job} · ${new Date(point.seenAt).toLocaleTimeString([], { timeZone, hour: "numeric", minute: "2-digit" })}`;
         const position: import("leaflet").LatLngTuple = [point.latitude, point.longitude];
-        const color = displayAt - Date.parse(point.seenAt) >= 120_000 ? "#b47831" : "#2563eb";
+        const color = isStaleCrewPoint(displayAt, point.seenAt) ? "#b47831" : "#2563eb";
         L.marker(position, {
           title: point.name,
           icon: L.divIcon({
@@ -152,7 +174,7 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
               <li key={point.shiftId} className="py-2">
                 <p className="font-medium">{point.name} · {point.job}</p>
                 <p className="text-xs text-muted-foreground">
-                  {displayAt - Date.parse(point.seenAt) >= 120_000 ? "Stale · " : ""}
+                  {isStaleCrewPoint(displayAt, point.seenAt) ? "Stale · " : ""}
                   Last seen <time dateTime={point.seenAt}>{new Date(point.seenAt).toLocaleTimeString([], { timeZone, hour: "numeric", minute: "2-digit" })}</time>
                   {" · "} Accuracy about {Math.round(point.accuracyMeters)} m
                 </p>
