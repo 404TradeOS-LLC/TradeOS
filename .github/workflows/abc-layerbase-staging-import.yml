@@ -222,8 +222,20 @@ jobs:
           done
           if [[ "${connected}" != "yes" ]]; then
             echo "::error::Could not connect to the Layerbase staging database with sslmode=verify-full (3 attempts). Check that the bootstrap is applied and the writer URL is correct."
-            echo "--- psql error from final attempt (Actions masks secret values in logs) ---"
-            printf '%s\n' "${last_error}"
+            # libpq can echo a credential-bearing token in a URI-parser
+            # error (e.g. an unescaped password), and GitHub secret masking
+            # does not guarantee masking of a password substring — so redact
+            # before printing, never print the raw error: strip the password
+            # value taken from the URL itself, then strip any remaining
+            # userinfo between :// and the last @.
+            url_password="$(printf '%s' "${psql_url}" | sed -nE 's#^[a-zA-Z][a-zA-Z0-9+.-]*://([^/]*)[/?#]?.*$#\1#p' | sed -nE 's#^[^:]*:(.*)@[^@]*$#\1#p')"
+            sanitized_error="${last_error}"
+            if [[ -n "${url_password}" ]]; then
+              sanitized_error="${sanitized_error//"${url_password}"/***}"
+            fi
+            sanitized_error="$(printf '%s' "${sanitized_error}" | sed -E 's#://.*@#://***@#g')"
+            echo "--- psql error from final attempt (credentials redacted) ---"
+            printf '%s\n' "${sanitized_error}"
             exit 1
           fi
           # Identity, TLS, and the #1305 bootstrap guard state. Every
