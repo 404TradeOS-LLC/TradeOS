@@ -12,6 +12,10 @@ related_code:
   - app/backend/middleware/errorHandler.ts
 ---
 
+## Concurrent organization settings saves
+
+Workspace Settings and CRM company profile saves serialize updates to the shared organization settings document. Concurrent writes preserve keys owned by the other save path.
+
 ## Athena deployment configuration
 
 Authenticated clients can discover model-draft configuration through `GET /api/v1/athena/capabilities`. The endpoint exposes the version and draft capability from the internal deployment resolver.

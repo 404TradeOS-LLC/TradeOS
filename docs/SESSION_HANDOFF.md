@@ -16,6 +16,10 @@ related_docs:
 
 ASC-005 provider foundation uses the shared deployment resolver for adapter and Gemini model selection. Base `1620d882`, branch `feat/athena-provider-configuration`. PR #1289 owns the Gemini photo request body, and this slice only changes adapter configuration. Per-request routing and benchmarked fallback remain open.
 
+## Concurrent organization settings saves
+
+Concurrency foundation on `fix/serialize-organization-settings-writes` from `06e8c4f6`. Both shared settings writers acquire the existing organization row lock before reading JSON. Tenant policy can reuse this ordering when it adds revision checks and an audit trail. Legacy client adoption merged in #1309 at `06e8c4f6`.
+
 ## Athena legacy Settings write retirement (ASC-003)
 
 - Branch `fix/athena-retire-legacy-settings-writes` from `ba0a96ac`. Settings consumes the landed legacy omission API after authenticated GET advertises write contract version 2. Older API responses preserve the full draft. The nine legacy keys retain their existing validation when present.

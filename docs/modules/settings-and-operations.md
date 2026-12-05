@@ -48,6 +48,10 @@ information in Settings. The duplicate automatic-estimate control in Estimating
 is removed. `settings-control-center-contract.test.ts` covers both surfaces.
 The table describes source behavior. It does not certify deployment status.
 
+## Concurrent organization settings saves
+
+Workspace Settings and CRM update the same organization settings JSON document. An update of the parent organization serializes the two save paths before either reads and merges the document.
+
 ## Legacy Athena write compatibility (ASC-003)
 
 The full organization settings PATCH accepts existing clients that supply the

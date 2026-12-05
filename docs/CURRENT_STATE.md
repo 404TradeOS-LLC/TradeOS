@@ -102,6 +102,10 @@ Implements the merged design (`docs/athena/roadmap/customer-estimate-send-path-d
 
 The Gemini adapter factory and draft capability now resolve provider mode and model from the same deployment configuration. Model defaults and the fake and disabled paths remain compatible.
 
+## Concurrent organization settings saves
+
+Workspace Settings and CRM company profile saves serialize their shared JSON updates in short database transactions. Independent settings keys survive a concurrent profile save.
+
 ## Athena draft capability discovery (ASC-004)
 
 Settings shows model draft configuration from the authenticated Athena capability
