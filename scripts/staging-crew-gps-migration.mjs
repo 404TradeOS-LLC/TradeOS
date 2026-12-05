@@ -4,14 +4,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { hash, projectRef, stagingConnection } from "./staging-job-handoff-migration.mjs";
 
-export const candidateSha = "33bb029289676ccbbe70bb797598bf3546a9faa3";
 export const migrationName = "20261204183000_add_team_time_live_locations";
-export const migrationHash = "3512e4bef64f9a007f9717342ff47d6832ae31a558a13151398863cadd9b0bde";
+export const migrationHash = "637dc63aaa065d64d01a8e1a55360ff4bc6a07699c217750282782e87de8452c";
 const migrationRoot = "app/prisma/migrations";
 
 export function validateRequest({ sourceSha, currentHead, approvedSha, mode, confirmation, ref }) {
   if (ref !== "refs/heads/main") throw Error("Run the trusted workflow from main");
-  if (sourceSha !== candidateSha || currentHead !== sourceSha) throw Error("GPS source must match the reviewed current #1294 head");
+  if (!/^[0-9a-f]{40}$/.test(sourceSha ?? "") || currentHead !== sourceSha) throw Error("GPS source must match the reviewed current #1294 head");
   if (!["preflight", "apply"].includes(mode)) throw Error("Unknown GPS migration mode");
   if (mode === "apply" && (approvedSha !== sourceSha || confirmation !== "APPLY_STAGING_CREW_GPS")) {
     throw Error("Apply requires the protected approved SHA and typed confirmation");
@@ -33,14 +32,15 @@ export function validateEvidence(inventory, evidence, requireApplied = false) {
   const missing = Object.keys(inventory).filter(name => !applied.has(name));
   if (missing.some(name => name !== migrationName)) throw Error("Unrelated pending staging migration");
   const targetApplied = applied.has(migrationName);
-  if (!targetApplied && (requireApplied || evidence.location !== null)) {
+  if (!targetApplied && (requireApplied || evidence.location !== null || evidence.stopFence !== null || evidence.stopRpc !== null)) {
     throw Error("GPS migration missing from the ledger or untracked GPS schema exists");
   }
   if (targetApplied) {
-    const location = evidence.location;
+    const { location, stopFence, stopRpc } = evidence;
     if (!location || location.rls !== true || location.forced !== true ||
         location.exposed !== false || location.serviceAccess !== true ||
-        location.openShiftGuard !== true || location.closeShiftCleanup !== true) {
+        location.openShiftGuard !== true || location.closeShiftCleanup !== true ||
+        stopFence?.private !== true || stopRpc?.restricted !== true) {
       throw Error("GPS RLS, table privileges or shift triggers failed verification");
     }
   }
@@ -74,7 +74,19 @@ SELECT json_build_object(
       AND tgname='team_time_live_location_open_shift' AND tgenabled IN ('O','A')),
     'closeShiftCleanup', EXISTS (SELECT FROM pg_trigger WHERE tgrelid=to_regclass('public.team_time_shifts')
       AND tgname='team_time_live_location_clock_out' AND tgenabled IN ('O','A')))
-    FROM pg_class AS c WHERE c.oid=to_regclass('public.team_time_live_locations'))
+    FROM pg_class AS c WHERE c.oid=to_regclass('public.team_time_live_locations')),
+  'stopFence', (SELECT json_build_object('private',
+    c.relrowsecurity AND c.relforcerowsecurity
+    AND NOT EXISTS (SELECT FROM aclexplode(coalesce(c.relacl, acldefault('r',c.relowner))) WHERE grantee=0)
+    AND NOT EXISTS (SELECT FROM pg_roles AS r WHERE r.rolname IN ('anon','authenticated','tradeos_app','${role}','service_role')
+      AND has_table_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')))
+    FROM pg_class AS c WHERE c.oid=to_regclass('public.team_time_location_stops')),
+  'stopRpc', (SELECT json_build_object('restricted',
+    p.prosecdef AND has_function_privilege('service_role', p.oid, 'EXECUTE')
+    AND NOT EXISTS (SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f',p.proowner))) WHERE grantee=0)
+    AND NOT EXISTS (SELECT FROM pg_roles AS r WHERE r.rolname IN ('anon','authenticated','tradeos_app','${role}')
+      AND has_function_privilege(r.oid, p.oid, 'EXECUTE')))
+    FROM pg_proc AS p WHERE p.oid=to_regprocedure('public.stop_team_time_location(uuid,uuid)'))
 );
 COMMIT;`;
 }
@@ -121,6 +133,7 @@ function main(env) {
     mode: env.MIGRATION_MODE, confirmation: env.CONFIRMATION, ref: env.GITHUB_REF });
   const root = fileURLToPath(new URL("../", import.meta.url));
   const trustedEnv = { PATH: env.PATH, HOME: env.HOME, CI: "true" };
+  const candidateSha = env.SOURCE_SHA;
   const sql = run("git", ["show", `${candidateSha}:${migrationRoot}/${migrationName}/migration.sql`], { cwd: root, env: trustedEnv });
   if (hash(sql) !== migrationHash) throw Error("The GPS SQL does not match the reviewed checksum");
 

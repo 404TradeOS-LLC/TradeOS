@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { candidateSha, evidenceSql, migrationHash, migrationName, sanitizeStderr, validateEvidence, validateRequest } from "../staging-crew-gps-migration.mjs";
+import { evidenceSql, migrationHash, migrationName, sanitizeStderr, validateEvidence, validateRequest } from "../staging-crew-gps-migration.mjs";
 
+const candidateSha = "a".repeat(40);
 const inventory = { baseline: "baseline-checksum", [migrationName]: migrationHash };
 const baseline = { name: "baseline", checksum: inventory.baseline, finished: true, rolledBack: false };
 const gps = { name: migrationName, checksum: migrationHash, finished: true, rolledBack: false };
 const evidence = {
-  ledger: [baseline], location: null, shiftsForced: true, appRolePresent: true, serviceBypassesRls: true,
+  ledger: [baseline], location: null, stopFence: null, stopRpc: null, shiftsForced: true, appRolePresent: true, serviceBypassesRls: true,
 };
 const location = {
   rls: true, forced: true, exposed: false, serviceAccess: true, openShiftGuard: true, closeShiftCleanup: true,
@@ -16,8 +17,8 @@ test("allows preflight from trusted main for the exact reviewed PR head", () => 
   const request = { sourceSha: candidateSha, currentHead: candidateSha, mode: "preflight", ref: "refs/heads/main" };
   assert.doesNotThrow(() => validateRequest(request));
   assert.throws(() => validateRequest({ ...request, ref: "refs/heads/staging" }), /main/);
-  assert.throws(() => validateRequest({ ...request, sourceSha: "a".repeat(40) }), /head/);
-  assert.throws(() => validateRequest({ ...request, currentHead: "a".repeat(40) }), /head/);
+  assert.throws(() => validateRequest({ ...request, sourceSha: "b".repeat(40) }), /head/);
+  assert.throws(() => validateRequest({ ...request, currentHead: "b".repeat(40) }), /head/);
 });
 
 test("requires both the protected exact SHA and typed confirmation to apply", () => {
@@ -30,7 +31,7 @@ test("requires both the protected exact SHA and typed confirmation to apply", ()
 
 test("admits a clean GPS-only candidate and an already-applied matching migration", () => {
   assert.deepEqual(validateEvidence(inventory, evidence), { targetApplied: false, completed: 1, missing: [migrationName] });
-  assert.deepEqual(validateEvidence(inventory, { ...evidence, ledger: [baseline, gps], location }, true),
+  assert.deepEqual(validateEvidence(inventory, { ...evidence, ledger: [baseline, gps], stopFence: { private: true }, stopRpc: { restricted: true }, location }, true),
     { targetApplied: true, completed: 2, missing: [] });
 });
 
@@ -77,6 +78,14 @@ test("blocks partial schema, wrong role posture, role exposure, or missing shift
   assert.throws(() => validateEvidence(inventory, evidence, true), /missing/);
   assert.throws(() => validateEvidence(inventory, { ...evidence, shiftsForced: false }), /roles/);
   for (const drift of [{ exposed: true }, { forced: false }, { closeShiftCleanup: false }, { serviceAccess: false }]) {
-    assert.throws(() => validateEvidence(inventory, { ...evidence, ledger: [baseline, gps], location: { ...location, ...drift } }), /verification/);
+    assert.throws(() => validateEvidence(inventory, { ...evidence, ledger: [baseline, gps], stopFence: { private: true }, stopRpc: { restricted: true }, location: { ...location, ...drift } }), /verification/);
   }
+});
+
+
+test("requires the private Stop fence and restricted RPC after apply", () => {
+  const applied = { ...evidence, ledger: [baseline, gps], location, stopFence: { private: true }, stopRpc: { restricted: true } };
+  assert.throws(() => validateEvidence(inventory, { ...applied, stopFence: { private: false } }), /verification/);
+  assert.throws(() => validateEvidence(inventory, { ...applied, stopRpc: { restricted: false } }), /verification/);
+  assert.throws(() => validateEvidence(inventory, { ...evidence, stopFence: { private: true } }), /untracked/);
 });
