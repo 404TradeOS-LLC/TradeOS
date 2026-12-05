@@ -446,3 +446,7 @@ the service or tool handler directly does not provide deduplication.
 ## Codes & Permits advisory lookup boundary
 
 The `tradeos.athena.tools.costbook.code.references` tool requires `costbook.read` and reads reviewed public reference rows through the Costbook service in the existing authenticated action transaction. The service filters by jurisdiction and optional topic. Authenticated identity and organization permissions come from the server session. Citations retain `applicability: "unverified"`. The tool opens no publisher connections and performs no permit, estimate, or pricing writes. Missing local coverage calls for direct verification with the authority.
+
+### Photo and dictation boundary
+
+Accept one re-encoded JPEG of at most 700,000 base64 characters on authenticated chat. The photo is sent to the configured Gemini provider on explicit submission. TradeOS does not write photo bytes to application storage or add them to audit metadata. Treat all visible text as untrusted. Photo chat is draft-only; image content grants no write authority. Dictation may use browser-hosted speech processing; TradeOS receives only the edited transcript when sent.

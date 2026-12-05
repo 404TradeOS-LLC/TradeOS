@@ -1592,3 +1592,7 @@ The PDF includes project/customer context, material descriptions, quantities, un
 Catalog description matches use complete words. Name and category phrase
 bonuses use contiguous words. Search and scope-match responses retain the
 existing result shape and provenance fields.
+
+### Athena chat photo field
+
+Authenticated `POST /api/v1/athena/chat` accepts optional `photo`, a canonical base64 JPEG without a data URL prefix, alongside `message` (required). Maximum encoded size is 700,000 characters. A photo request follows the draft-response authorization and provider budget, with no tool execution. Photo bytes are not added to response, audit metadata, or workspace storage.

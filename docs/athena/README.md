@@ -517,3 +517,7 @@ Max plan tool-call steps is 8, PROPOSED — no number exists in repo docs;
 the reasoning is recorded in `budgets.ts` and Volume 12 ("Performance
 budgets — athena:perf"), and a founder may correct it with the reason.
 The full budget table, sources, and measured values live in Volume 12.
+
+### Jobsite photos and dictation
+
+The shared Today, job, and Athena composers support one photo with a local preview and browser dictation into the editable draft. Send requires an explicit tap. An unanswered photo defaults to a request to describe visible conditions. Photo requests are draft-only and require Gemini. Dictation uses the browser’s speech service and submits the edited text through the ordinary chat contract.

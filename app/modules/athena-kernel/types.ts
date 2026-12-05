@@ -38,6 +38,7 @@ export interface AthenaInteractionContext {
 
 export interface AthenaKernelRequest {
   message: string;
+  photo?: string;
   conversationId?: string;
   selectedScope?: AthenaSelectedScope;
   requestSource: AthenaRequestSource;

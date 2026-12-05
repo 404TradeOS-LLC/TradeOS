@@ -2,7 +2,7 @@
 
 import { FormEvent, Fragment, useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, ArrowRight, CheckCircle2, CircleSlash2, Layers, Paperclip, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, CircleSlash2, ImagePlus, Layers, Sparkles, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,6 +18,8 @@ import type { AthenaScopeOption } from "@/lib/athena-scope-options";
 import { cn } from "@/lib/utils";
 import { ATHENA_ESTIMATE_DRAFT_KEY, makeAthenaEstimateDraft } from "@/lib/athena-estimate-handoff";
 import { AthenaConfirmationCard, type SaveJobNoteResult } from "./athena-confirmation-card";
+import { AthenaDictation } from "./athena-dictation";
+import { prepareAthenaPhoto } from "@/lib/athena-photo";
 import { AthenaContextUsed } from "./athena-context-used";
 
 interface JobWriteTarget {
@@ -76,6 +78,7 @@ interface ContractorNote {
 
 interface RetrySubmission {
   message: string;
+  photo?: string;
   idempotencyKey: string;
   /** Scope the failed request was actually submitted with. A retry replays
    *  the original operation, so it must reuse this scope — not the picker's
@@ -268,14 +271,12 @@ export function AthenaWorkspace({
   const scoped = scopeRows(selectedScope, scopeDetails);
   const latestResult = turns[turns.length - 1]?.result;
 
-  // Compact composer state (Today only). The attached scope overrides the
-  // page scope the route passed in. Attached files travel as a name/type
-  // note only — Athena cannot read file contents in this build (multimodal
-  // is Missing; AIE-022), so the bytes never leave the browser and no
-  // upload endpoint is involved.
   const [scopeOverride, setScopeOverride] = useState<AthenaScopeOption | null>(null);
   const [scopePickerOpen, setScopePickerOpen] = useState(false);
-  const [attachedFiles, setAttachedFiles] = useState<Array<{ name: string; type: string; size: number }>>([]);
+  const [photo, setPhoto] = useState<{ name: string; data: string } | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [dictating, setDictating] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const effectiveScope = scopeOverride?.scope ?? selectedScope;
   // The scope picker is a Today control: only Today supplies scopeOptions
@@ -349,10 +350,10 @@ export function AthenaWorkspace({
 
   const submitMessage = async (
     message: string,
-    options: { idempotencyKey?: string; addUserTurn?: boolean; selectedScope?: AthenaSelectedScope } = {}
+    options: { idempotencyKey?: string; addUserTurn?: boolean; selectedScope?: AthenaSelectedScope; photo?: string } = {}
   ) => {
     const trimmed = message.trim();
-    if (!trimmed || isSending || isSavingNote) return;
+    if (!trimmed || isSending || isSavingNote || dictating || photoBusy) return;
 
     const idempotencyKey = options.idempotencyKey ?? createAthenaIdempotencyKey();
     // A retry replays the scope the original request was submitted with
@@ -368,7 +369,7 @@ export function AthenaWorkspace({
       // Starter prompts are real chat requests, not contractor-authored
       // scope. A verbatim starter records canAddToEstimate false so its
       // turn never offers the estimate-notes action.
-      setTurns([{ id: userId, role: "user", text: trimmed, canAddToEstimate: trimmed !== selectedStarter }]);
+      setTurns([{ id: userId, role: "user", text: trimmed, canAddToEstimate: !options.photo && trimmed !== selectedStarter }]);
       setSelectedStarter(null);
       setHandoffError(null);
     } else {
@@ -383,6 +384,7 @@ export function AthenaWorkspace({
     try {
       const result = await sendAthenaMessage({
         message: trimmed,
+        photo: options.photo,
         selectedScope: submittedScope,
         channel: "text",
         viewportClass: typeof window !== "undefined" && window.innerWidth < 768 ? "compact" : "regular",
@@ -399,7 +401,7 @@ export function AthenaWorkspace({
       // ambiguous/retryable. Validation, auth, feature-disabled, and conflict
       // responses require a changed input/session/deployment state instead.
       if (isAthenaRetryableClientError(error)) {
-        setRetrySubmission({ message: trimmed, idempotencyKey, selectedScope: submittedScope });
+        setRetrySubmission({ message: trimmed, idempotencyKey, selectedScope: submittedScope, photo: options.photo });
       } else {
         setRetrySubmission(null);
       }
@@ -412,21 +414,26 @@ export function AthenaWorkspace({
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    // Attached files are a name/type note on the request, not an upload:
-    // Athena cannot read file contents yet, so the bytes stay in the
-    // browser and only the names travel with the question.
-    const attachmentNote =
-      attachedFiles.length > 0
-        ? `\n\nAttached files (names only): ${attachedFiles.map((file) => `${file.name} (${file.type || "unknown type"})`).join(", ")}.`
-        : "";
-    setAttachedFiles([]);
-    void submitMessage(draft + attachmentNote);
+    if (dictating || photoBusy || isSending || isSavingNote) return;
+    const message = draft.trim() || (photo ? "Describe the visible jobsite conditions in this photo. Flag anything uncertain." : "");
+    if (!message) return;
+    const photoData = photo?.data;
+    setPhoto(null);
+    setPhotoError("");
+    void submitMessage(message, { photo: photoData });
   };
 
-  const addFiles = (list: FileList | null) => {
-    if (!list) return;
-    const picked = Array.from(list).map((file) => ({ name: file.name, type: file.type, size: file.size }));
-    setAttachedFiles((current) => [...current, ...picked]);
+  const addPhoto = async (file?: File) => {
+    if (!file) return;
+    setPhotoBusy(true);
+    setPhotoError("");
+    try {
+      setPhoto({ name: file.name, data: await prepareAthenaPhoto(file) });
+    } catch {
+      setPhotoError("That photo could not be prepared. Try a smaller JPEG or PNG.");
+    } finally {
+      setPhotoBusy(false);
+    }
   };
 
   return (
@@ -620,6 +627,7 @@ export function AthenaWorkspace({
                       idempotencyKey: retrySubmission.idempotencyKey,
                       addUserTurn: false,
                       selectedScope: retrySubmission.selectedScope,
+                      photo: retrySubmission.photo,
                     })
                   }
                 >
@@ -639,18 +647,6 @@ export function AthenaWorkspace({
           <form onSubmit={onSubmit} className={cn("border-t border-border/70 bg-card/95 p-4 sm:p-5", !compact && "sticky bottom-[var(--control-dock-height)] backdrop-blur 2xl:bottom-[var(--control-dock-height)]", compact && stickyComposer && "sticky bottom-0 backdrop-blur")}>
             {compact ? (
               <>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  className="hidden"
-                  aria-hidden="true"
-                  tabIndex={-1}
-                  onChange={(event) => {
-                    addFiles(event.target.files);
-                    event.target.value = "";
-                  }}
-                />
                 <div className="flex items-start gap-3">
                   {/* Plain img, not next/image: the component-test harness
                     bundles this workspace in a plain webpack bundle with no
@@ -670,12 +666,13 @@ export function AthenaWorkspace({
                         setSelectedStarter(null);
                       }}
                       placeholder={composerPlaceholder ?? "Ask about your work…"}
+                      maxLength={4000}
                       rows={2}
                       disabled={isSending || isSavingNote}
                     />
                   </div>
                 </div>
-                {scopeOverride || attachedFiles.length > 0 ? (
+                {scopeOverride ? (
                   <div className="mt-3 flex flex-wrap gap-2">
                     {scopeOverride ? (
                       <span className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-3 text-xs font-medium text-foreground">
@@ -685,14 +682,6 @@ export function AthenaWorkspace({
                         </button>
                       </span>
                     ) : null}
-                    {attachedFiles.map((file, index) => (
-                      <span key={`${file.name}-${index}`} className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-border bg-muted/50 px-3 text-xs font-medium text-foreground">
-                        {file.name}
-                        <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setAttachedFiles((current) => current.filter((_, i) => i !== index))} className="flex min-h-6 min-w-6 items-center justify-center rounded-full hover:bg-muted">
-                          <X size={14} aria-hidden="true" />
-                        </button>
-                      </span>
-                    ))}
                   </div>
                 ) : null}
                 {scopePickerOpen ? (
@@ -721,22 +710,10 @@ export function AthenaWorkspace({
                     )}
                   </div>
                 ) : null}
-                <div className="mt-3 flex items-center gap-2">
-                  <Button type="button" variant="outline" size="sm" disabled={isSending || isSavingNote} onClick={() => fileInputRef.current?.click()}>
-                    <Paperclip size={15} aria-hidden="true" /> Add file
+                {canOfferScope ? (
+                  <Button type="button" className="mt-3" variant="outline" size="sm" disabled={isSending || isSavingNote} aria-expanded={scopePickerOpen} onClick={() => setScopePickerOpen((open) => !open)}>
+                    <Layers size={15} aria-hidden="true" /> Add scope
                   </Button>
-                  {canOfferScope ? (
-                    <Button type="button" variant="outline" size="sm" disabled={isSending || isSavingNote} aria-expanded={scopePickerOpen} onClick={() => setScopePickerOpen((open) => !open)}>
-                      <Layers size={15} aria-hidden="true" /> Add scope
-                    </Button>
-                  ) : null}
-                  <span className="flex-1" />
-                  <Button type="submit" disabled={isSending || isSavingNote || draft.trim().length === 0}>
-                    {isSending ? "Working…" : "Send"}
-                  </Button>
-                </div>
-                {attachedFiles.length > 0 ? (
-                  <p className="mt-2 text-xs leading-5 text-muted-foreground">Only file names travel with your question — Athena cannot read file contents yet.</p>
                 ) : null}
               </>
             ) : (
@@ -750,17 +727,42 @@ export function AthenaWorkspace({
                     setSelectedStarter(null);
                   }}
                   placeholder={composerPlaceholder ?? (selectedScope ? "Ask about the selected TradeOS work…" : "Ask Athena about your business or describe work to estimate…")}
+                  maxLength={4000}
                   rows={3}
                   disabled={isSending || isSavingNote}
                 />
-                <div className="mt-3 flex items-center justify-between gap-3">
-                  <p className="text-xs text-muted-foreground">Selected scope and your authenticated permissions travel with this request. Prior response text does not.</p>
-                  <Button type="submit" disabled={isSending || isSavingNote || draft.trim().length === 0}>
-                    {isSending ? "Working…" : "Send"}
-                  </Button>
-                </div>
               </>
             )}
+            <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(event) => {
+              void addPhoto(event.currentTarget.files?.[0]);
+              event.currentTarget.value = "";
+            }} />
+            {photo ? (
+              <div className="mt-3 flex items-center gap-3 rounded-lg border border-border p-2.5">
+                {/* eslint-disable-next-line @next/next/no-img-element -- local preview from the in-memory attachment */}
+                <img src={`data:image/jpeg;base64,${photo.data}`} alt="" width={44} height={44} className="size-11 rounded object-cover" />
+                <div className="min-w-0 grow">
+                  <p className="truncate text-sm font-medium">{photo.name}</p>
+                  <p className="text-xs text-muted-foreground">Sent to Gemini for photo analysis when you tap Send.</p>
+                </div>
+                <button type="button" className="grid size-11 shrink-0 place-items-center rounded hover:bg-muted" aria-label="Remove photo" onClick={() => setPhoto(null)}>
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
+            {photoError ? <p role="alert" className="mt-2 text-sm text-destructive">{photoError}</p> : null}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button type="button" variant="outline" size="sm" disabled={isSending || isSavingNote || photoBusy} onClick={() => fileInputRef.current?.click()}>
+                <ImagePlus size={15} aria-hidden="true" /> {photoBusy ? "Preparing photo…" : "Add photo"}
+              </Button>
+              <AthenaDictation disabled={isSending || isSavingNote} onListeningChange={setDictating} onTranscript={(text) => {
+                setDraft((current) => [current.trimEnd(), text].filter(Boolean).join(" ").slice(0, 4000));
+                setSelectedStarter(null);
+              }} />
+              <Button type="submit" className="ml-auto" disabled={isSending || isSavingNote || photoBusy || dictating || (!photo && !draft.trim())}>
+                {isSending ? "Working…" : "Send"}
+              </Button>
+            </div>
           </form>
         </section>
 

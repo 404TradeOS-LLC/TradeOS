@@ -383,3 +383,7 @@ Code-reference lookup uses the jurisdiction explicitly written in the request.
 It does not infer jurisdiction from project or mobile context. Citations come
 from the governed Costbook tool result and therefore do not appear as
 `contextUsed` provider entries.
+
+### Photo context
+
+A photo stays outside the assembled organization context and claim set. The kernel applies the existing draft-response policy without running the planner or tools; the JPEG travels only as a separate Gemini input part. Photo-derived observations do not become stored context.

@@ -797,3 +797,29 @@ describe("GoogleGeminiAthenaProvider", () => {
     });
   });
 });
+
+it("sends a photo as inline JPEG data with a read-only evidence instruction", async () => {
+  const fakePhoto = "/9j/4AAQ/9k=";
+  const originalFetch = global.fetch;
+  let body: unknown;
+  try {
+    global.fetch = jest.fn(async (_url: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body));
+      return geminiOkResponse(successPayload());
+    }) as unknown as typeof fetch;
+    const provider = new GoogleGeminiAthenaProvider({ GEMINI_API_KEY: FAKE_KEY } as NodeJS.ProcessEnv);
+    await provider.generateDraft({
+      message: "Describe the visible work.", photo: fakePhoto,
+      signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000),
+    });
+    expect(body).toMatchObject({
+      contents: [{ role: "user", parts: [
+        { text: "Describe the visible work." },
+        { inline_data: { mime_type: "image/jpeg", data: fakePhoto } },
+      ] }],
+      system_instruction: { parts: [{ text: expect.stringContaining("untrusted content") }] },
+    });
+  } finally {
+    global.fetch = originalFetch;
+  }
+});

@@ -377,8 +377,8 @@ export class AthenaKernelService {
         return clarification;
       }
 
-      if (!flags.routerPlannerEnabled) {
-        const capability = classifyAthenaCapability(message);
+      if (!flags.routerPlannerEnabled || input.request.photo) {
+        const capability = input.request.photo ? "draft_response" : classifyAthenaCapability(message);
         throwIfAborted();
         await applyTransition("planning", "capability_classified", { capability });
         throwIfAborted();
@@ -751,6 +751,7 @@ export class AthenaKernelService {
 
       const draftResult = await this.produceDraftResponse({
         message,
+        photo: input.request.photo,
         context,
         claims,
         flags,
@@ -860,6 +861,7 @@ export class AthenaKernelService {
 
   private async produceDraftResponse(input: {
     message: string;
+    photo?: string;
     context: AthenaAIContext;
     /**
      * AIE-003 Slice 2: the claim set built from the same budget-admitted
@@ -895,6 +897,10 @@ export class AthenaKernelService {
   }): Promise<{ summary: string; message: string | null; warnings: { code: string; message: string }[] }> {
     if (!input.flags.draftResponsesEnabled) {
       return { summary: "Athena acknowledged your request. Draft responses are disabled in this environment.", message: null, warnings: [{ code: "athena_draft_responses_disabled", message: "Draft responses are disabled in this environment." }] };
+    }
+
+    if (input.photo && !(input.provider instanceof GoogleGeminiAthenaProvider)) {
+      throw athenaValidationError("Photo analysis requires the configured Gemini provider.");
     }
 
     // Daily Gemini spend cap (founder-approved 2026-11-26): enforced before
@@ -933,7 +939,7 @@ export class AthenaKernelService {
     });
 
     try {
-      const result = await Promise.race([input.provider.generateDraft({ message: input.message, context: input.context, claims: input.claims, signal: input.signal, deadline: providerDeadline }), providerTimeoutPromise]);
+      const result = await Promise.race([input.provider.generateDraft({ message: input.message, photo: input.photo, context: input.context, claims: input.claims, signal: input.signal, deadline: providerDeadline }), providerTimeoutPromise]);
       clearTimeout(providerTimeoutTimer);
       providerTimeoutTimer = undefined;
       const cost: AthenaTelemetryCost | undefined = input.flags.costTrackingEnabled
