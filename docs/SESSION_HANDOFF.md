@@ -16,6 +16,11 @@ related_docs:
 
 ASC-005 provider foundation uses the shared deployment resolver for adapter and Gemini model selection. Base `1620d882`, branch `feat/athena-provider-configuration`. PR #1289 owns the Gemini photo request body, and this slice only changes adapter configuration. Per-request routing and benchmarked fallback remain open.
 
+## Athena legacy Settings write retirement (ASC-003)
+
+- Branch `fix/athena-retire-legacy-settings-writes` from `ba0a96ac`. Settings consumes the landed legacy omission API after authenticated GET advertises write contract version 2. Older API responses preserve the full draft. The nine legacy keys retain their existing validation when present.
+- ASC-004 (#1298), the shared provider selection slice (#1299), and dictation/photo (#1289) are merged. Staging run 47431622695 passed on `ec786603`; that revision predates those merges. Updated Settings behavior requires fresh signed-in staging evidence.
+
 ## Athena draft capability discovery (ASC-004)
 
 - Branch `feat/athena-draft-capability-discovery` at base `1620d882`. Extends the authenticated Athena capability endpoint using the landed deployment resolver (#1293). The photo/dictation PR #1289 touches the controller's chat path. This package changes the capability handler and surfaces draft configuration in Settings.

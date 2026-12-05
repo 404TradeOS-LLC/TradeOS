@@ -68,6 +68,8 @@ export interface TradeOsSettingsDraft {
 
 export interface OrganizationSettingsResponse {
   orgId: string;
+  /** Advertised by GET when the API accepts omission of dormant Athena fields. */
+  writeContractVersion?: number;
   /** Backend-authenticated AppUser ID; absent on older backend deployments. */
   currentUserId?: string;
   settings: Partial<TradeOsSettingsDraft>;
@@ -176,4 +178,20 @@ export function mergeTradeOsSettingsDraft(input?: Partial<TradeOsSettingsDraft> 
     ...defaultTradeOsSettingsDraft,
     ...(input ?? {}),
   };
+}
+
+const legacyAthenaSettingKeys = [
+  "aiProvider", "defaultModel", "temperature", "aiMonthlyBudget", "promptTemplate",
+  "aiPermissions", "voiceTranscription", "ocrEnabled", "autoEstimate",
+] as const satisfies readonly (keyof TradeOsSettingsDraft)[];
+
+export function buildOrganizationSettingsWrite(
+  draft: TradeOsSettingsDraft,
+  writeContractVersion?: number,
+): Partial<TradeOsSettingsDraft> {
+  if (writeContractVersion !== 2) return draft;
+
+  const payload: Partial<TradeOsSettingsDraft> = { ...draft };
+  for (const key of legacyAthenaSettingKeys) delete payload[key];
+  return payload;
 }

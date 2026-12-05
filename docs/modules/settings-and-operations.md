@@ -54,8 +54,9 @@ The full organization settings PATCH accepts existing clients that supply the
 nine legacy Athena keys and current clients that omit them. Supplied keys
 retain their existing validation. An omitted key keeps its saved value through
 the existing JSON merge. A missing legacy key on a new organization remains
-absent in storage. The current Settings browser form still sends its existing
-full draft, so a future frontend change can adopt omission after this API is deployed.
+absent in storage. Settings omits the nine dormant values from its save payload when GET advertises
+`writeContractVersion: 2`. The draft still displays the active settings and
+retains the full payload fallback for older servers.
 
 ## ABC selected-account failed-line explanation (2026-10-13)
 

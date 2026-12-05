@@ -132,7 +132,8 @@ Implements the F9 gaps (G1–G10) from the DES-10 v5 verdict (`~/workspace/goals
 
 Organization Settings accepts writes that omit the nine dormant Athena keys.
 Existing clients may still supply them, and omission retains stored data.
-The browser currently uses the original full-draft save contract.
+The Settings browser omits the dormant fields after the authenticated API advertises
+write contract version 2. Older API responses retain the full-draft fallback.
 
 ## Stated-total estimates — fix-list item 17, part 2 (2026-12-04, branch `feat/athena-stated-total`, draft PR — queue owns the merge)
 
