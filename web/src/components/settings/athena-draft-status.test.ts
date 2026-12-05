@@ -18,3 +18,9 @@ test("old and incompatible API responses leave status unknown", () => {
   assert.equal(getAthenaDraftStatus(undefined).value, "Status unavailable");
   assert.equal(getAthenaDraftStatus({ version: 2, state: "effective", provider: "google" }).value, "Status unavailable");
 });
+
+test("attributes the real draft restriction to monthly spending configuration", () => {
+  const status = getAthenaDraftStatus({ version: 1, state: "restricted", reason: "monthly-spend-disabled" });
+  assert.equal(status.value, "Restricted");
+  assert.equal(status.description, "Monthly spending configuration has paused real model drafts.");
+});

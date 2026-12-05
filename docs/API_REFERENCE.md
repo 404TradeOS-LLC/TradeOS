@@ -36,6 +36,10 @@ For a successful Gemini draft, an existing `contextUsed` entry has optional `mod
 
 The kernel estimates cost using Gemini’s reported prompt and output usage. If the response omits output subtotals, it derives output from a valid total and prompt count. This also captures reported usage for blocked drafts with no output tokens.
 
+## Athena monthly spend guard
+
+`ATHENA_MONTHLY_SPEND_CAP_USD` is an optional deployment limit per organization per UTC calendar month. A reached positive limit returns a null draft and `athena_monthly_spend_cap_reached`. A configured zero also pauses real drafts. An invalid value pauses them with `athena_monthly_spend_cap_invalid`. The deployment capabilities endpoint reports `restricted` with `monthly-spend-disabled` for zero or invalid monthly configuration if no higher-priority deployment restriction applies.
+
 ## Athena deployment configuration
 
 Authenticated clients can discover model-draft configuration through `GET /api/v1/athena/capabilities`. The endpoint exposes the version and draft capability from the internal deployment resolver.

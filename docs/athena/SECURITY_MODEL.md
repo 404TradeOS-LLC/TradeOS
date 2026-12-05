@@ -428,6 +428,8 @@ spend can originate there.
 
 A blocked Gemini response can carry valid prompt and total usage even when output subtotals are absent. The provider now includes the resulting estimated amount in the existing blocked-generation accounting. Unknown or inconsistent aggregate usage cannot create a negative estimate.
 
+The optional monthly guard uses the same tenant-scoped aggregate with UTC calendar-month bounds. It is controlled only by the server deployment variable `ATHENA_MONTHLY_SPEND_CAP_USD`. The real provider is paused if the deployment supplies an invalid nonempty limit. An unset monthly limit leaves the daily guard active. The ledger check does not reserve pending or unreported provider spend.
+
 The org-wide read is deliberately narrow: `public.athena_org_daily_spend_usd`
 (migration `20261127050000_add_athena_org_daily_spend`) is a read-only STABLE
 SECURITY DEFINER function, following the `app_job_belongs_to_caller_org`

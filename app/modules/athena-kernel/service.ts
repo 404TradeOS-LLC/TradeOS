@@ -38,7 +38,8 @@ import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider
 import { attachClaimsToContextUsed, buildClaims, buildRegistryFactClaimsFromToolData, extractUserSuppliedFacts } from "./claims";
 import { COSTBOOK_CODE_REFERENCES_TOOL_ID } from "../athena-tools/costbook/codeReferences.tool";
 import { assertValidAthenaClaim } from "./resultValidation";
-import { getDailySpendStatus, parseDailySpendCapUsd } from "./spendCap";
+import { getDailySpendStatus, getMonthlySpendStatus } from "./spendCap";
+import { resolveAthenaConfiguration, type AthenaMonthlySpendConfiguration } from "./configuration";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
 import { summarizeDraftEvidence, verifyDraftClaims } from "./truthprotocol";
 import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaDraftEvidence, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
@@ -178,7 +179,7 @@ export interface AthenaKernelHandleInput {
 export class AthenaKernelService {
   async handleRequest(input: AthenaKernelHandleInput): Promise<AthenaKernelResult> {
     const env = input.env ?? process.env;
-    const flags = getAthenaFlags(env);
+    const { flags, dailySpendCapUsd, monthlySpend } = resolveAthenaConfiguration(env);
     const executionId = randomUUID();
     const traceId = randomUUID();
     const canonicalRole = normalizeRole(input.actor.role);
@@ -786,7 +787,8 @@ export class AthenaKernelService {
         claims,
         flags,
         orgId: actor.orgId,
-        dailySpendCapUsd: parseDailySpendCapUsd(env),
+        dailySpendCapUsd,
+        monthlySpend,
         readOrganizationPolicy: input.readOrganizationPolicy,
         provider: input.provider ?? resolveAthenaProvider(env),
         signal: controller.signal,
@@ -920,7 +922,9 @@ export class AthenaKernelService {
     flags: ReturnType<typeof getAthenaFlags>;
     orgId: string;
     dailySpendCapUsd: number;
+    dailySpendCapUsd: number;
     readOrganizationPolicy?: AthenaKernelHandleInput["readOrganizationPolicy"];
+    monthlySpend: AthenaMonthlySpendConfiguration;
     provider: AthenaProviderAdapter;
     signal: AbortSignal;
     deadline: Date;
@@ -976,7 +980,8 @@ export class AthenaKernelService {
     // model/error telemetry span (errorCode athena_daily_spend_cap_reached)
     // so it is visible in observability alongside the cost-spike alert.
     if (input.provider instanceof GoogleGeminiAthenaProvider) {
-      const spend = await getDailySpendStatus({ orgId: input.orgId, capUsd: input.dailySpendCapUsd });
+      const now = new Date();
+      const spend = await getDailySpendStatus({ orgId: input.orgId, capUsd: input.dailySpendCapUsd, now });
       if (spend.reached) {
         const message = spend.capUsd === 0
           ? "Athena draft responses are paused because the configured daily budget is zero."
@@ -991,6 +996,27 @@ export class AthenaKernelService {
           message: null,
           warnings: [{ code: "athena_daily_spend_cap_reached", message }],
         };
+      }
+
+      const monthly = input.monthlySpend;
+      if (monthly.state !== "unconfigured") {
+        const monthlyStatus = monthly.state === "configured" && monthly.capUsd > 0
+          ? await getMonthlySpendStatus({ orgId: input.orgId, capUsd: monthly.capUsd, now })
+          : null;
+        if (monthlyStatus === null || monthlyStatus.reached) {
+          const message = monthly.state === "invalid"
+            ? "Athena draft responses are paused because the deployment monthly budget is invalid."
+            : monthlyStatus === null
+              ? "Athena draft responses are paused because the configured monthly budget is zero."
+              : "Athena draft responses are paused because the monthly budget has been reached. The budget resets at the start of the next UTC month.";
+          const code = monthly.state === "invalid" ? "athena_monthly_spend_cap_invalid" : "athena_monthly_spend_cap_reached";
+          await input.emitSpan("model", "error", 0, {
+            errorCode: code,
+            monthlySpendUsd: monthlyStatus?.spentUsd,
+            monthlySpendCapUsd: monthly.state === "configured" ? monthly.capUsd : undefined,
+          });
+          return { summary: message, message: null, warnings: [{ code, message }] };
+        }
       }
     }
 

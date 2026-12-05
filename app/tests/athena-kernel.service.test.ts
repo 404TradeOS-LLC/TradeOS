@@ -1511,7 +1511,7 @@ describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
     jest.clearAllMocks();
   });
 
-  function seedSpendUsd(amounts: number[], status: "succeeded" | "failed" = "succeeded"): void {
+  function seedSpendUsd(amounts: number[], status: "succeeded" | "failed" = "succeeded", createdAt = new Date()): void {
     for (const amount of amounts) {
       generationRows.push({
         id: `gen-seed-${generationRows.length}`,
@@ -1529,7 +1529,7 @@ describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
         toolNamesJson: [],
         provenanceJson: {},
         retentionExpiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000),
-        createdAt: new Date(),
+        createdAt,
       });
     }
   }
@@ -1560,7 +1560,9 @@ describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
     const provider = realProvider();
     const generateDraft = jest.spyOn(provider, "generateDraft");
 
-    const result = await askDraft("req-cap-hit", { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv, provider);
+    const result = await askDraft("req-cap-hit", {
+      ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true", ATHENA_MONTHLY_SPEND_CAP_USD: "99",
+    } as NodeJS.ProcessEnv, provider);
 
     expect(result.success).toBe(true);
     expect(result.state).toBe("succeeded");
@@ -1568,6 +1570,7 @@ describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
     expect(result.warnings.some((w) => w.code === "athena_daily_spend_cap_reached")).toBe(true);
     expect(generateDraft).not.toHaveBeenCalled();
     expect(hasCapTripSpan()).toBe(true);
+    expect(athenaSpendQueryRaw).toHaveBeenCalledTimes(1);
   });
 
   it("calls the real provider once when spend is below the cap", async () => {
@@ -1588,6 +1591,7 @@ describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
     expect(result.success).toBe(true);
     expect(result.message).toBe("Here is your draft.");
     expect(hasCapTripSpan()).toBe(false);
+    expect(athenaSpendQueryRaw).toHaveBeenCalledTimes(1);
   });
 
   it("honors a configured cap below the default", async () => {
@@ -1625,14 +1629,73 @@ describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
     expect(hasCapTripSpan()).toBe(true);
   });
 
+  it("blocks a new Gemini draft when the UTC month reaches the cap on an earlier day", async () => {
+    jest.useFakeTimers({ now: new Date("2026-12-15T17:00:00Z") });
+    try {
+      seedSpendUsd([1.25], "failed", new Date("2026-12-14T23:59:00Z"));
+      seedSpendUsd([0.75], "succeeded", new Date("2026-12-01T00:00:00Z"));
+      const provider = realProvider();
+      const generateDraft = jest.spyOn(provider, "generateDraft").mockResolvedValue({
+        text: "Draft", provider: "google", model: "gemini-3.5-flash-lite",
+      });
+      const result = await askDraft("req-month-cap", {
+        ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true", ATHENA_MONTHLY_SPEND_CAP_USD: "2",
+      } as NodeJS.ProcessEnv, provider);
+
+      expect(result.success).toBe(true);
+      expect(result.message).toBeNull();
+      expect(result.warnings).toContainEqual(expect.objectContaining({ code: "athena_monthly_spend_cap_reached" }));
+      expect(generateDraft).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("excludes the previous UTC month from a new month's Gemini budget", async () => {
+    jest.useFakeTimers({ now: new Date("2027-01-01T00:00:00Z") });
+    try {
+      seedSpendUsd([2], "succeeded", new Date("2026-12-31T23:59:59.999Z"));
+      const provider = realProvider();
+      const generateDraft = jest.spyOn(provider, "generateDraft").mockResolvedValue({
+        text: "Draft", provider: "google", model: "gemini-3.5-flash-lite",
+      });
+      await askDraft("req-new-month", {
+        ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true", ATHENA_MONTHLY_SPEND_CAP_USD: "1",
+      } as NodeJS.ProcessEnv, provider);
+
+      expect(generateDraft).toHaveBeenCalledTimes(1);
+      expect(athenaSpendQueryRaw.mock.calls[1]?.[0].values).toEqual([
+        "org-1", new Date("2027-01-01T00:00:00Z"), new Date("2027-02-01T00:00:00Z"),
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(["0", "invalid"])("pauses real drafts for monthly configuration %s", async (monthlyCap) => {
+    const provider = realProvider();
+    const generateDraft = jest.spyOn(provider, "generateDraft").mockResolvedValue({
+      text: "Draft", provider: "google", model: "gemini-3.5-flash-lite",
+    });
+    const result = await askDraft("req-month-config", {
+      ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true", ATHENA_MONTHLY_SPEND_CAP_USD: monthlyCap,
+    } as NodeJS.ProcessEnv, provider);
+
+    expect(result.message).toBeNull();
+    expect(generateDraft).not.toHaveBeenCalled();
+  });
+
   it("never caps the fake provider, even when spend is over the cap", async () => {
     seedSpendUsd([0.6, 0.5]);
 
-    const result = await askDraft("req-cap-fake", { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv);
+    const result = await askDraft("req-cap-fake", {
+      ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true", ATHENA_MONTHLY_SPEND_CAP_USD: "0",
+    } as NodeJS.ProcessEnv);
 
     expect(result.success).toBe(true);
     expect(result.message).not.toBeNull();
     expect(hasCapTripSpan()).toBe(false);
+    expect(athenaSpendQueryRaw).not.toHaveBeenCalled();
   });
 
   it("counts failed rows with chargeable usage toward the cap", async () => {

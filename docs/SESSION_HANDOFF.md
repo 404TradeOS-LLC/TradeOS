@@ -99,6 +99,10 @@ AIE-002 follow-up carries the actual Gemini renderer’s budget omissions throug
 
 AIE-017 and ASC-024 reuse the merged AIE-006 registry in Athena Ops. The panel uses the registry’s UTC review window. Evidence verification applies its own expiry comparison when evaluating individual claims. Live source availability and ingestion freshness remain open.
 
+## Athena monthly spend guard
+
+ASC-009 adds an optional monthly check using the existing organization spend ledger and deployment configuration resolver. Daily precedence, disabled and fake provider behavior, and the legacy JSON contract are covered. No environment value was set. Atomic reservations and signed-in staging evidence remain open.
+
 ## Shared Athena provider selection (ASC-005)
 
 ASC-005 provider foundation uses the shared deployment resolver for adapter and Gemini model selection. Merged as #1299 (squash `6e331bc2`); #1289 (dictation/photo, Gemini photo request body) merged as `ba0a96ac`. This slice only changes adapter configuration. Per-request routing and benchmarked fallback remain open.
