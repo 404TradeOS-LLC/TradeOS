@@ -2773,3 +2773,7 @@ Founder decision Dec 4, 2026 (Billy: "use your recommendation for most" — Forg
 ## Athena dictation and jobsite photo review
 
 Today, the job workspace, and the Athena page share the same composer. The dictation control inserts browser-recognized speech into editable text and falls back to keyboard typing or system dictation. A single jobsite photo is resized and re-encoded to JPEG on-device. The composer shows a removable thumbnail before Send, and the authenticated Athena chat sends the image to Gemini for a draft response. No new storage, action authority, or credentials are needed. Live device and staging acceptance are pending.
+
+## ABC catalog import capacity guard
+
+The importer defaults to a 256 MiB free-space reserve and stops between batches when the target has less room. This does not provision a destination or prove a persistent catalog import. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs).
