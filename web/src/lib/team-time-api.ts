@@ -7,7 +7,11 @@ export type TeamTimeAction =
   | "clock_out"
   | "correct"
   | "approve"
-  | "reopen";
+  | "reopen"
+  | "location_start"
+  | "location_update"
+  | "location_stop"
+  | "location_list";
 
 export async function teamTimeRequest<T = Record<string, unknown>>(
   action: TeamTimeAction,

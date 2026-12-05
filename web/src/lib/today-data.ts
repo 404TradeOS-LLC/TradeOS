@@ -275,6 +275,7 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
   const people = new Set(todayJobs.flatMap((job) => job.assignedTechnicians.map((tech) => tech.userId))).size;
   return {
     companyName: settings.settings.companyName?.trim() || "TradeOS",
+    ...(manager ? { dispatchOrganizationId: settings.orgId } : {}),
     viewer: { name, role, presentation: field ? "field" : owner ? "owner" : "office", timeZone, estimateHandoffIdentity: buildAthenaEstimateIdentity(session.sub, settings.orgId) }, generatedAt,
     stats: [
       { id: "active-jobs", label: field ? "My active jobs" : "Active jobs", value: summaryValue?.activeJobs ?? null, href: field ? "/field" : "/dispatch", helper: summaryValue?.scope.source === "assigned_only" ? "Assigned jobs only" : "Organization operational summary" },
