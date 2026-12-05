@@ -44,7 +44,7 @@ The kernel estimates cost using Gemini’s reported prompt and output usage. If 
 
 ## Athena personal memory
 
-The authenticated `GET /api/v1/athena/memory/personal` route returns up to 50 active, unexpired personal memories and `hasMore`. The request uses the acting member and selected workspace from the session. Each item includes its value, kind, source kind, last update, and optional expiration. Responses use `Cache-Control: private, no-store`.
+The authenticated `GET /api/v1/athena/memory/personal` route returns up to 50 active, unexpired personal memories and `hasMore`. The request uses the acting member and selected workspace from the session. Each item includes its value, kind, source kind, last update, and optional expiration. Credential-shaped legacy fields are redacted. Responses use `Cache-Control: private, no-store`.
 
 ## Athena deployment configuration
 
