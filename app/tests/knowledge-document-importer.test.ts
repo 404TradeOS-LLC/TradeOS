@@ -2,6 +2,7 @@ import {
   DOCUMENT_IMPORT_MAX_BODY_CHARS,
   DocumentImportError,
   documentHashForPassages,
+  documentManifestSchema,
   documentPublishTimeoutMs,
   manifestDigest,
   passageHashForEntry,
@@ -378,6 +379,42 @@ describe("planDocumentPublish (pure)", () => {
     expect(plan.supersessions).toHaveLength(1);
   });
 
+  test("uppercase UUIDs normalize to lowercase so supersession finds the current revision", () => {
+    // The manifest schema accepts any-case UUIDs; the database
+    // returns lowercase. Without normalization the planner compares
+    // an uppercase manifest id with the lowercase row key, finds no
+    // existing revision, and inserts a second current revision.
+    // (The ids below carry hex letters — the digit-only fixture ids
+    // are unchanged by case folding and would make this vacuous.)
+    const upperDocId = "ABCDEFAB-ABCD-4ABC-8ABC-ABCDEFABCDEF";
+    const upperRevId = "FEDCBAFE-DCBA-4DCB-8DCB-FEDCBAFEDCBA";
+    const raw = validManifest();
+    raw.documents[0].documentId = upperDocId;
+    raw.documents[0].revisionId = upperRevId;
+    raw.documents[0].publishedOn = "2024-01-01";
+    raw.documents[0].effectiveFrom = "2024-01-01";
+    raw.documents[0].passages[0].passageId = "ABCDEFAB-1111-4111-8111-111111111111";
+    raw.documents[0].passages[1].passageId = "ABCDEFAB-2222-4222-8222-222222222222";
+    const manifest = documentManifestSchema.parse(raw);
+    expect(manifest.documents[0].documentId).toBe(upperDocId.toLowerCase());
+    expect(manifest.documents[0].revisionId).toBe(upperRevId.toLowerCase());
+    expect(manifest.documents[0].passages[0]?.passageId).toBe("abcdefab-1111-4111-8111-111111111111");
+    expect(manifest.documents[0].passages[1]?.passageId).toBe("abcdefab-2222-4222-8222-222222222222");
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: upperDocId.toLowerCase(),
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing);
+    expect(plan.actions).toEqual([
+      { documentId: upperDocId.toLowerCase(), action: "supersede", supersedesRevisionId: REV_ID },
+    ]);
+  });
+
   test("duplicate publish with multi-passage rows is a duplicate no-op", () => {
     const manifest = validManifest();
     const digest = manifestDigest(manifest);
@@ -607,6 +644,21 @@ describe("withdrawDocumentRevision (recording fake)", () => {
     expect(result.withdrawnPassages).toBe(1);
     expect(fake.calls[0]).toContain("set_config");
     expect(fake.calls.some((c) => c.includes("publication_state = 'withdrawn'"))).toBe(true);
+  });
+
+  test("withdraws with uppercase ids by normalizing before the lock", async () => {
+    // The advisory lock hashes the raw id string, so an uppercase
+    // withdraw would take a different lock from the lowercase
+    // publish of the same document — and its SQL predicates would
+    // miss the lowercase rows. Normalization makes one identity.
+    const fake = fakeClient();
+    const result = await withdrawDocumentRevision(fake.client, {
+      documentId: "ABCDEFAB-ABCD-4ABC-8ABC-ABCDEFABCDEF",
+      revisionId: "FEDCBAFE-DCBA-4DCB-8DCB-FEDCBAFEDCBA",
+    });
+    expect(result.documentId).toBe("abcdefab-abcd-4abc-8abc-abcdefabcdef");
+    expect(result.revisionId).toBe("fedcbafe-dcba-4dcb-8dcb-fedcbafedcba");
+    expect(result.withdrawnPassages).toBe(1);
   });
 
   test("rejects a non-UUID document id without touching the database", async () => {
