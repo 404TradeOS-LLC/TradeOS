@@ -63,16 +63,24 @@ export function resolveProposalInvestment(source: ProposalInvestmentSource): Pro
   return { kind: "none", totalLabel };
 }
 
-// The D2 labels for one Investment display, in display order, with
-// identical strings shown once: the two range endpoints are both
-// contractor-stated, so their labels are usually the same tag, and the
-// total label can coincide with them when the endpoints are the weakest
-// input. Each distinct label still renders next to the amount it labels.
+// The D2 labels for one Investment display, in display order. Each
+// range-endpoint label names its endpoint in the caption ("Low: …" /
+// "High: …"), so a warning on only one endpoint cannot be mistaken for
+// the other: the two endpoints share one amount line, and a bare label
+// would render identically whether it belonged to the low or the high
+// end. Identical endpoint labels render once as "Low and high: …". The
+// derived total label stays a separate caption, never folded into an
+// endpoint warning. A lone endpoint rendered as a single amount needs
+// no endpoint name — its label can only belong to the amount shown.
 export function proposalInvestmentLabels(display: ProposalInvestmentDisplay): string[] {
   const labels: string[] = [];
   if (display.kind === "range") {
-    if (display.lowLabel) labels.push(display.lowLabel);
-    if (display.highLabel) labels.push(display.highLabel);
+    if (display.lowLabel && display.lowLabel === display.highLabel) {
+      labels.push(`Low and high: ${display.lowLabel}`);
+    } else {
+      if (display.lowLabel) labels.push(`Low: ${display.lowLabel}`);
+      if (display.highLabel) labels.push(`High: ${display.highLabel}`);
+    }
   } else if (display.kind === "final" && display.amountLabel) {
     labels.push(display.amountLabel);
   }

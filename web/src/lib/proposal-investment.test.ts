@@ -145,7 +145,10 @@ test("identical endpoint and total labels render once; distinct labels keep orde
       totalLabel: CONTRACTOR_STATED,
     }),
   });
-  assert.deepEqual(proposalInvestmentLabels(same), [CONTRACTOR_STATED]);
+  assert.deepEqual(proposalInvestmentLabels(same), [
+    `Low and high: ${CONTRACTOR_STATED}`,
+    CONTRACTOR_STATED,
+  ]);
 
   const distinct = resolveProposalInvestment({
     finalPrice: null,
@@ -158,7 +161,11 @@ test("identical endpoint and total labels render once; distinct labels keep orde
       totalLabel: REFERENCE,
     }),
   });
-  assert.deepEqual(proposalInvestmentLabels(distinct), [STALE, CONTRACTOR_STATED, REFERENCE]);
+  assert.deepEqual(proposalInvestmentLabels(distinct), [
+    `Low: ${STALE}`,
+    `High: ${CONTRACTOR_STATED}`,
+    REFERENCE,
+  ]);
 });
 
 test("a stale range label passes through unchanged", () => {
@@ -172,5 +179,31 @@ test("a stale range label passes through unchanged", () => {
       rangeLabels: { low: STALE, high: null },
     }),
   });
-  assert.deepEqual(proposalInvestmentLabels(display), [STALE]);
+  assert.deepEqual(proposalInvestmentLabels(display), [`Low: ${STALE}`]);
+});
+
+test("a high-only range warning names its endpoint, distinct from a low-only warning", () => {
+  const highOnly = resolveProposalInvestment({
+    finalPrice: null,
+    priceLow: 5000,
+    priceHigh: 7000,
+    sendSnapshot: snapshot({
+      priceLow: 5000,
+      priceHigh: 7000,
+      rangeLabels: { low: null, high: CONTRACTOR_STATED },
+    }),
+  });
+  assert.deepEqual(proposalInvestmentLabels(highOnly), [`High: ${CONTRACTOR_STATED}`]);
+  const lowOnly = resolveProposalInvestment({
+    finalPrice: null,
+    priceLow: 5000,
+    priceHigh: 7000,
+    sendSnapshot: snapshot({
+      priceLow: 5000,
+      priceHigh: 7000,
+      rangeLabels: { low: CONTRACTOR_STATED, high: null },
+    }),
+  });
+  assert.deepEqual(proposalInvestmentLabels(lowOnly), [`Low: ${CONTRACTOR_STATED}`]);
+  assert.notEqual(proposalInvestmentLabels(highOnly)[0], proposalInvestmentLabels(lowOnly)[0]);
 });
