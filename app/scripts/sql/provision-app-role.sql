@@ -50,6 +50,21 @@ select format('revoke all privileges on table public.team_time_location_stops fr
 where to_regclass('public.team_time_location_stops') is not null
 \gexec
 
+-- AIE-011 §2 (CodeRabbit round on PR #1280): the runtime role must
+-- have no effective DML on `knowledge_document_passage` on EVERY
+-- provisioning run. The broad grant above re-grants it, and the
+-- importer-only revoke below used to be skipped on a runtime-only
+-- re-run (a normal deployment), silently restoring runtime writes.
+-- This unconditional revoke runs whether or not the importer
+-- variables are passed, so a deployment re-run can never re-grant
+-- runtime writes. Default privileges still cannot be scoped to one
+-- table: if the passage table is ever dropped and recreated, the
+-- broad default-privileges grant re-applies — re-run this script
+-- with the importer variables after any such migration.
+select format('revoke insert, update, delete on table public.knowledge_document_passage from %I', :'role_name')
+where exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'knowledge_document_passage')
+\gexec
+
 grant usage, select on all sequences in schema public to :"role_name";
 grant execute on all functions in schema public to :"role_name";
 
@@ -126,8 +141,8 @@ where to_regprocedure('tradeos_private.consume_abc_oauth_state(text,text)') is n
 -- role variables. A plain re-run without them skips it entirely, so
 -- re-provisioning the runtime role alone never breaks the importer
 -- before its role exists. Operator step — one invocation, no gap
--- (the importer role is created and granted in the same run that
--- revokes DML from the runtime role), then set
+-- (the importer role is created and granted in the same run; the
+-- runtime DML revoke above runs on every invocation), then set
 -- KNOWLEDGE_IMPORTER_DATABASE_URL for the operator running
 -- scripts/import-documents.ts:
 --   psql "$DATABASE_ADMIN_URL" -v ON_ERROR_STOP=1 \
@@ -152,9 +167,20 @@ where to_regprocedure('tradeos_private.consume_abc_oauth_state(text,text)') is n
 -- Limitation, recorded: the `ALTER DEFAULT PRIVILEGES` grant above
 -- covers future tables, and default privileges cannot be scoped to
 -- one table — if `knowledge_document_passage` is ever dropped and
--- recreated, the broad grant would re-apply to it. Re-run this
--- script with the importer variables after any such migration to
--- re-apply the revoke (this block runs on every such invocation).
+-- recreated, the broad grant would re-apply to it. The unconditional
+-- revoke above runs on every invocation of this script, so re-run
+-- it after any such migration to re-apply the revoke.
+--
+-- The ingestion SELECT policy is also bound to the importer role
+-- here, where its name is known (the migration cannot name it): the
+-- migration's flag-only policy is permissive, and permissive
+-- policies combine with OR, so it would otherwise let any session
+-- that sets the flag — including the runtime role — read pending and
+-- withdrawn rows. After this runs once, the binding persists across
+-- runtime-only re-runs; the runtime role keeps only the approved
+-- current/superseded SELECT policy. Until importer provisioning
+-- runs once, the migration's permissive policy stands — provision
+-- the importer role before relying on this boundary.
 \if :{?importer_role_name}
 select format('alter role %I with login password %L', :'importer_role_name', :'importer_role_password')
 where exists (select 1 from pg_roles where rolname = :'importer_role_name')
@@ -170,7 +196,7 @@ select format('grant select, insert, update on table public.knowledge_document_p
 where exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'knowledge_document_passage')
 \gexec
 
-select format('revoke insert, update, delete on table public.knowledge_document_passage from %I', :'role_name')
-where exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'knowledge_document_passage')
+select format('alter policy knowledge_document_passage_ingest_select_policy on public.knowledge_document_passage to %I', :'importer_role_name')
+where exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'knowledge_document_passage' and policyname = 'knowledge_document_passage_ingest_select_policy')
 \gexec
 \endif

@@ -41,8 +41,10 @@ import { FinancialSummaryService } from "../modules/intelligence/financialSummar
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
+const importerDatabaseUrl = requiredEnvironment("TEST_IMPORTER_DATABASE_URL");
 const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
 const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const importerClient = new PrismaClient({ datasources: { db: { url: importerDatabaseUrl } } });
 
 const orgA = "10000000-0000-0000-0000-000000000001";
 const orgB = "20000000-0000-0000-0000-000000000002";
@@ -4932,11 +4934,15 @@ describe("live organization row-level security", () => {
 
   // Knowledge document passages (AIE-011). The table is org-less shared
   // reference data, like the ABC catalog: any authenticated org can read
-  // approved current/superseded rows, no tenant can write, and only a
-  // transaction that sets the ingestion flag (the manifest importer)
-  // can write. Withdrawn and unapproved rows are invisible to every
-  // tenant — including the pending tenant canary, which must never
-  // appear in a tenant read. Fixtures live only for this block.
+  // approved current/superseded rows, no tenant can write, and only the
+  // separate importer role — under the ingestion flag — can write. The
+  // runtime role holds no DML grant on this table on any provisioning
+  // run, so even a session that sets the flag cannot write as the
+  // runtime role; the grant (not the flag) is the mutation boundary.
+  // Withdrawn and unapproved rows are invisible to every tenant and to
+  // the runtime role even with the flag set — the ingestion SELECT
+  // policy is bound to the importer role at provisioning. Fixtures
+  // live only for this block.
   describe("knowledge document passage RLS (AIE-011)", () => {
     const documentId = "a1e01101-0000-4000-8000-000000000001";
     const revisionCurrent = "a1e01101-0000-4000-8000-000000000011";
@@ -5007,6 +5013,20 @@ describe("live organization row-level security", () => {
           return operation();
         },
       );
+    }
+
+    // The manifest importer runs on its own database role, not the
+    // runtime role: same flag, separate connection. The importer role
+    // holds SELECT/INSERT/UPDATE on the passage table only.
+    async function inImporterIngestionSession<T>(
+      operation: (tx: Prisma.TransactionClient) => Promise<T>,
+    ): Promise<T> {
+      return importerClient.$transaction(async (tx) => {
+        await tx.$queryRaw(
+          Prisma.sql`select set_config('app.knowledge_document_ingestion', 'true', true)`,
+        );
+        return operation(tx);
+      });
     }
 
     beforeAll(async () => {
@@ -5083,6 +5103,9 @@ describe("live organization row-level security", () => {
     });
 
     it("denies direct tenant writes without the ingestion flag", async () => {
+      // The runtime role holds no DML grant on this table, so the
+      // denial is a privilege error before RLS is even evaluated —
+      // the grant (not the flag or a policy) is the write boundary.
       await expect(
         inSession(adminUser, orgA, "admin", () =>
           currentTransaction().$queryRaw(Prisma.sql`
@@ -5101,28 +5124,73 @@ describe("live organization row-level security", () => {
             )
           `),
         ),
-      ).rejects.toThrow(/row-level security/);
-      // UPDATE/DELETE under RLS do NOT throw: a row the session's policy
-      // hides is silently skipped, so the denial is proven by effect —
-      // zero rows affected — not by an error (same split as the ABC
-      // catalog test above).
-      const updated = await inSession(adminUser, orgA, "admin", () =>
-        currentTransaction().$executeRaw(Prisma.sql`
-          update knowledge_document_passage set body_text = 'direct edit' where passage_id = ${passageCurrent}::uuid
-        `),
-      );
-      expect(updated).toBe(0);
-      const deleted = await inSession(adminUser, orgA, "admin", () =>
-        currentTransaction().$executeRaw(Prisma.sql`
-          delete from knowledge_document_passage where passage_id = ${passageCurrent}::uuid
-        `),
-      );
-      expect(deleted).toBe(0);
+      ).rejects.toThrow(/permission denied for table/i);
+      await expect(
+        inSession(adminUser, orgA, "admin", () =>
+          currentTransaction().$executeRaw(Prisma.sql`
+            update knowledge_document_passage set body_text = 'direct edit' where passage_id = ${passageCurrent}::uuid
+          `),
+        ),
+      ).rejects.toThrow(/permission denied for table/i);
+      await expect(
+        inSession(adminUser, orgA, "admin", () =>
+          currentTransaction().$executeRaw(Prisma.sql`
+            delete from knowledge_document_passage where passage_id = ${passageCurrent}::uuid
+          `),
+        ),
+      ).rejects.toThrow(/permission denied for table/i);
     });
 
-    it("ingestion flag permits insert and withdrawal, and the withdrawn row leaves tenant reads", async () => {
-      await inDocumentIngestionSession(() =>
-        currentTransaction().knowledgeDocumentPassage.create({
+    it("denies runtime writes even with the ingestion flag set, after a runtime-only reprovision", async () => {
+      // The harness provisions the importer role, then re-runs the
+      // runtime-only provisioning exactly as a normal deployment
+      // does. The unconditional revoke in provision-app-role.sql must
+      // survive that re-run: the runtime role still cannot write,
+      // even in a session that sets the flag.
+      await expect(
+        inDocumentIngestionSession(() =>
+          currentTransaction().$queryRaw(Prisma.sql`
+            insert into knowledge_document_passage (
+              passage_id, document_id, revision_id, passage_ordinal,
+              collection_key, publisher_source_key, publisher, canonical_url, title,
+              authority_kind, jurisdiction_key,
+              document_sha256, passage_sha256, source_locator, body_text,
+              manifest_sha256, import_batch_id
+            ) values (
+              ${passageFlagInsert}::uuid, ${documentId}::uuid, ${revisionCurrent}::uuid, 1,
+              'osha-1926', 'osha', 'OSHA', 'https://example.invalid', 'Flagged write',
+              'regulation', 'us-federal',
+              ${fixtureDigest}, ${"e".repeat(64)}, '1926.451(g)(1)', 'flagged write attempt',
+              ${fixtureDigest}, ${fixtureBatch}
+            )
+          `),
+        ),
+      ).rejects.toThrow(/permission denied for table/i);
+      await expect(
+        inDocumentIngestionSession(() =>
+          currentTransaction().$executeRaw(Prisma.sql`
+            update knowledge_document_passage set body_text = 'flagged edit' where passage_id = ${passageCurrent}::uuid
+          `),
+        ),
+      ).rejects.toThrow(/permission denied for table/i);
+    });
+
+    it("keeps pending and withdrawn rows invisible to the runtime role even with the ingestion flag set", async () => {
+      // The ingestion SELECT policy is bound to the importer role at
+      // provisioning; permissive policies combine with OR, so a
+      // flag-only policy would otherwise bypass the approved-only
+      // rule for any session that sets the flag.
+      for (const hidden of [passageWithdrawn, passagePendingCanary]) {
+        const seen = await inDocumentIngestionSession(() =>
+          currentTransaction().knowledgeDocumentPassage.findUnique({ where: { passageId: hidden } }),
+        );
+        expect(seen).toBeNull();
+      }
+    });
+
+    it("importer role publishes under the ingestion flag, and the withdrawn row leaves tenant reads", async () => {
+      await inImporterIngestionSession((tx) =>
+        tx.knowledgeDocumentPassage.create({
           data: {
             passageId: passageFlagInsert,
             documentId,
@@ -5152,8 +5220,8 @@ describe("live organization row-level security", () => {
       );
       expect(seenAfterInsert?.sourceLocator).toBe("1926.451(g)(2)");
 
-      await inDocumentIngestionSession(() =>
-        currentTransaction().knowledgeDocumentPassage.update({
+      await inImporterIngestionSession((tx) =>
+        tx.knowledgeDocumentPassage.update({
           where: { passageId: passageFlagInsert },
           data: { publicationState: "withdrawn" },
         }),
