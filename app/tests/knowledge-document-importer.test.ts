@@ -324,6 +324,116 @@ describe("planDocumentPublish (pure)", () => {
     }
   });
 
+  test("an older revision cannot become current after the newer revision is withdrawn", () => {
+    // Publish R0 and R1, withdraw R1, then publish an older-dated
+    // R2: with no current row left the planner used to take the
+    // insert branch without comparing dates, so a 2019 revision
+    // could become current while a 2024 revision stays retained.
+    // The incoming revision is now ordered against the newest dated
+    // revision still in the database, whatever its state.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2019-01-01";
+    manifest.documents[0].effectiveFrom = "2019-01-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "superseded",
+        orderDate: "2020-01-01",
+      },
+      {
+        documentId: DOC_ID,
+        revisionId: "77777777-7777-4777-8777-777777777777",
+        manifestSha256: "b".repeat(64),
+        publicationState: "withdrawn",
+        orderDate: "2024-01-01",
+      },
+    ];
+    expect(() => planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"))).toThrow(
+      DocumentImportError
+    );
+    try {
+      planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    } catch (error) {
+      expect((error as DocumentImportError).reason).toBe("revision-order");
+    }
+  });
+
+  test("a newer revision inserts after the current revision is withdrawn", () => {
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2025-01-01";
+    manifest.documents[0].effectiveFrom = "2025-01-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "superseded",
+        orderDate: "2020-01-01",
+      },
+      {
+        documentId: DOC_ID,
+        revisionId: "77777777-7777-4777-8777-777777777777",
+        manifestSha256: "b".repeat(64),
+        publicationState: "withdrawn",
+        orderDate: "2024-01-01",
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "insert" }]);
+  });
+
+  test("a future-effective replacement does not supersede until it takes effect", () => {
+    // Published Dec 1 2026 but effective Jan 1 2027: immediate
+    // supersession would leave default search with neither edition
+    // (the old one superseded, the new one future-effective) until
+    // Jan 1. The replacement is rejected until its effective date.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2027-01-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+    ];
+    expect(() => planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"))).toThrow(
+      DocumentImportError
+    );
+    try {
+      planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    } catch (error) {
+      expect((error as DocumentImportError).reason).toBe("revision-order");
+    }
+  });
+
+  test("a replacement supersedes on its effective date", () => {
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2027-01-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing, new Date("2027-01-01T12:00:00Z"));
+    expect(plan.actions).toEqual([
+      { documentId: DOC_ID, action: "supersede", supersedesRevisionId: REV_ID },
+    ]);
+  });
+
   test("two current revisions in the database fail revision-conflict", () => {
     const manifest = validManifest();
     manifest.documents[0].revisionId = REV_ID_2;
@@ -565,6 +675,31 @@ describe("publishDocumentManifest (recording fake)", () => {
     expect(result.insertedDocuments).toBe(1);
     expect(fake.updates).toBe(1);
     expect(fake.inserts).toBe(2);
+  });
+
+  test("a future-effective replacement is rejected before any write", async () => {
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2027-01-01";
+    const fake = fakeClient([
+      {
+        document_id: DOC_ID,
+        revision_id: REV_ID,
+        manifest_sha256: "a".repeat(64),
+        publication_state: "current",
+        published_on: "2020-01-01",
+        effective_from: "2020-01-01",
+      },
+    ]);
+    await expect(
+      publishDocumentManifest(fake.client, manifest, {
+        batchId: "batch-future",
+        now: new Date("2026-12-06T12:00:00Z"),
+      })
+    ).rejects.toThrow(DocumentImportError);
+    expect(fake.inserts).toBe(0);
+    expect(fake.updates).toBe(0);
   });
 
   test("newer revision supersedes a multi-passage current revision (one row per passage)", async () => {

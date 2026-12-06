@@ -354,11 +354,20 @@ export class DocumentImportError extends Error {
  * insert, no-op (duplicate), supersede, or fail. Throws
  * DocumentImportError on a revision-id conflict (same revision id,
  * different manifest digest — a revision is immutable) or a revision
- * older than the current one.
+ * older than the current one. The order check compares against the
+ * newest dated revision still in the database, whatever its state:
+ * after the current revision is withdrawn, an older-dated import
+ * must not silently become current. A replacement whose effective
+ * date is still in the future is rejected until it takes effect —
+ * immediate supersession would leave default search with neither
+ * edition (the old one superseded, the new one future-effective).
+ * `now` is the clock the future-effective check reads; it defaults
+ * to today so existing callers keep working.
  */
 export function planDocumentPublish(
   manifest: DocumentManifest,
   existing: readonly ExistingDocumentRevision[],
+  now: Date = new Date(),
 ): DocumentPublishPlan {
   // One observation per document + revision: the DB query returns one
   // row per passage, so a published multi-passage revision arrives
@@ -407,12 +416,42 @@ export function planDocumentPublish(
       );
     }
     const newOrderDate = doc.publishedOn ?? doc.effectiveFrom ?? null;
+    // Order against the newest dated revision retained for this
+    // document, in any state — not only the current one. After the
+    // current revision is withdrawn there is no current row, but a
+    // newer-dated revision is still in the database; an older-dated
+    // import must not become current over it. A deliberate rollback
+    // needs its own explicit mechanism, not a silent side effect of
+    // withdrawal.
+    const newestOrderDate = rows.reduce<string | null>(
+      (newest, row) => (row.orderDate && (!newest || row.orderDate > newest) ? row.orderDate : newest),
+      null,
+    );
+    if (newOrderDate && newestOrderDate && newOrderDate < newestOrderDate) {
+      throw new DocumentImportError(
+        "revision-order",
+        `revision ${doc.revisionId} of document ${doc.documentId} is dated ${newOrderDate}, older than the newest retained revision dated ${newestOrderDate}`,
+      );
+    }
     if (current.length === 1) {
       const old = current[0];
       if (old.orderDate && newOrderDate && newOrderDate < old.orderDate) {
         throw new DocumentImportError(
           "revision-order",
           `revision ${doc.revisionId} of document ${doc.documentId} is dated ${newOrderDate}, older than the current revision dated ${old.orderDate}`,
+        );
+      }
+      // Supersession follows the authority's effective date, not the
+      // publication date: a replacement effective in the future does
+      // not supersede until it takes effect. Publish it on or after
+      // its effective date instead. A fresh insert (no current
+      // revision) is unaffected — it is current but invisible to
+      // search until its interval opens.
+      const today = now.toISOString().slice(0, 10);
+      if (doc.effectiveFrom && doc.effectiveFrom > today) {
+        throw new DocumentImportError(
+          "revision-order",
+          `revision ${doc.revisionId} of document ${doc.documentId} is effective ${doc.effectiveFrom}, in the future; publish it on or after its effective date so the applicable revision stays available until then`,
         );
       }
       if (!old.orderDate && !newOrderDate) {
@@ -523,7 +562,7 @@ export function documentPublishTimeoutMs(totalPassages: number): number {
 export async function publishDocumentManifest(
   client: DocumentImportClient,
   input: unknown,
-  options?: { batchId?: string },
+  options?: { batchId?: string; now?: Date },
 ): Promise<PublishDocumentManifestResult> {
   const validation = validateDocumentManifest(input);
   if (!validation.ok) {
@@ -564,7 +603,7 @@ export async function publishDocumentManifest(
         });
       }
     }
-    const plan = planDocumentPublish(manifest, existing);
+    const plan = planDocumentPublish(manifest, existing, options?.now);
 
     for (const supersession of plan.supersessions) {
       await tx.$queryRaw(
