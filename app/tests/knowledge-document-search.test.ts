@@ -122,6 +122,13 @@ describe("AIE-011 document search (pure)", () => {
     expect(result?.freshness.label).toBe("Unverified — source date or applicability unavailable");
   });
 
+  it("labels a passage with a future check unverified, never Current", () => {
+    const row = { ...OSHA_SCAFFOLD_PASSAGE, sourceCheckedAt: "2026-12-10T00:00:00Z" };
+    const freshness = freshnessForPassage(row, NOW);
+    expect(freshness.status).toBe("unverified");
+    expect(freshness.label).toBe("Unverified — source check date is in the future");
+  });
+
   it("keeps the verification time when computing freshness, not just the date", () => {
     // A regulation checked Nov 4 at 18:00 UTC has a 30-day window
     // ending Dec 4 at 18:00 — not at midnight, six hours early.
@@ -302,6 +309,18 @@ describe("AIE-011 document search (live candidate SQL)", () => {
     expect(fake.queries).toHaveLength(1);
     expect(fake.queries[0]).toContain("array_to_string(product_keys");
     expect(fake.queries[0]).toContain("array_to_string(trade_tags");
+  });
+
+  it("matches a section number that appears only in the source locator", async () => {
+    // "210.52(A)(1)" appears in no title, body, product key, or
+    // trade tag of this row — only in its source locator. The live
+    // candidate SQL must still return the row, as the pure scorer
+    // admits it through its combined haystack.
+    const fake = fakePrisma([{ ...oshaDbRow, source_locator: "210.52(A)(1)" }]);
+    const page = await searchDocuments({ query: "210.52(A)(1)" }, NOW, fake.client);
+    expect(fake.queries).toHaveLength(1);
+    expect(fake.queries[0]).toContain("coalesce(source_locator");
+    expect(ids(page)).toContain(OSHA_SCAFFOLD_PASSAGE_ID);
   });
 
   it("matches a query whose terms span text and metadata in one vector", async () => {

@@ -182,6 +182,19 @@ describe("validateDocumentManifest (offline dry run)", () => {
     expect(result.reason).toBe("invalid-dates");
   });
 
+  test("a future sourceCheckedAt quarantines as invalid-dates", () => {
+    // A check dated after now cannot have happened yet: the
+    // manifest is quarantined, not published — the claim builder
+    // and search would otherwise treat the passage as documented
+    // on a check that never occurred.
+    const manifest = validManifest();
+    manifest.documents[0].sourceCheckedAt = "2026-12-10T10:00:00.000Z";
+    const result = validateDocumentManifest(manifest, new Date("2026-12-06T12:00:00Z"));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("invalid-dates");
+  });
+
   test("a non-calendar date quarantines as invalid-dates", () => {
     const manifest = validManifest();
     manifest.documents[0].publishedOn = "2026-02-30";
@@ -384,6 +397,165 @@ describe("planDocumentPublish (pure)", () => {
     ];
     const plan = planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
     expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "insert" }]);
+  });
+
+  test("a replacement whose effective interval already ended fails revision-order", () => {
+    // On Dec 6 2026 a replacement effective Nov 1–30 passes the
+    // order check but would supersede the applicable revision for
+    // a dead interval: default search would then exclude both.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-11-01";
+    manifest.documents[0].effectiveFrom = "2026-11-01";
+    manifest.documents[0].effectiveTo = "2026-11-30";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+    ];
+    expect(() => planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"))).toThrow(
+      DocumentImportError
+    );
+    try {
+      planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    } catch (error) {
+      expect((error as DocumentImportError).reason).toBe("revision-order");
+    }
+  });
+
+  test("a replacement effective through today supersedes (end date is inclusive)", () => {
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2026-12-01";
+    manifest.documents[0].effectiveTo = "2026-12-06";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    expect(plan.actions).toEqual([
+      { documentId: DOC_ID, action: "supersede", supersedesRevisionId: REV_ID },
+    ]);
+  });
+
+  test("a same-scope replacement overlapping the current interval fails revision-order", () => {
+    // Current revision effective through Dec 31 2028; a
+    // replacement effective Dec 1 2026 overlaps it for the same
+    // jurisdiction + applicability scope, so historical search
+    // would admit both for Dec 6 2026.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2026-12-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2020-01-01",
+        effectiveTo: "2028-12-31",
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    expect(() => planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"))).toThrow(
+      DocumentImportError
+    );
+    try {
+      planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    } catch (error) {
+      expect((error as DocumentImportError).reason).toBe("revision-order");
+    }
+  });
+
+  test("a same-scope replacement starting after the current interval ends supersedes", () => {
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2029-01-01";
+    manifest.documents[0].effectiveFrom = "2029-01-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2020-01-01",
+        effectiveTo: "2028-12-31",
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing, new Date("2029-01-01T12:00:00Z"));
+    expect(plan.actions).toEqual([
+      { documentId: DOC_ID, action: "supersede", supersedesRevisionId: REV_ID },
+    ]);
+  });
+
+  test("an overlapping replacement for a different scope supersedes", () => {
+    // A different jurisdiction is a distinct concurrent scope
+    // (design §2), so its interval may overlap the current one.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2026-12-01";
+    manifest.documents[0].jurisdictionKey = "US-IN";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2020-01-01",
+        effectiveTo: "2028-12-31",
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    expect(plan.actions).toEqual([
+      { documentId: DOC_ID, action: "supersede", supersedesRevisionId: REV_ID },
+    ]);
+  });
+
+  test("an overlapping replacement supersedes an open-ended current revision", () => {
+    // An open-ended current revision has no known end to overlap
+    // against: supersession is the normal path, and the
+    // replacement takes over from its effective date.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2026-12-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2020-01-01",
+        effectiveTo: null,
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    expect(plan.actions).toEqual([
+      { documentId: DOC_ID, action: "supersede", supersedesRevisionId: REV_ID },
+    ]);
   });
 
   test("a future-effective replacement does not supersede until it takes effect", () => {
