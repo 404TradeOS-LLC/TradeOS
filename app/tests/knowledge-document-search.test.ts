@@ -122,6 +122,15 @@ describe("AIE-011 document search (pure)", () => {
     expect(result?.freshness.label).toBe("Unverified — source date or applicability unavailable");
   });
 
+  it("keeps the verification time when computing freshness, not just the date", () => {
+    // A regulation checked Nov 4 at 18:00 UTC has a 30-day window
+    // ending Dec 4 at 18:00 — not at midnight, six hours early.
+    const row = { ...OSHA_SCAFFOLD_PASSAGE, sourceCheckedAt: "2026-11-04T18:00:00Z" };
+    expect(freshnessForPassage(row, new Date("2026-12-04T12:00:00Z")).status).toBe("current");
+    expect(freshnessForPassage(row, new Date("2026-12-04T18:00:01Z")).status).toBe("stale");
+    expect(documentRecheckExpiresAt(row)).toBe("2026-12-04T18:00:00.000Z");
+  });
+
   it("keeps the 180-day window for guides: a guide checked 60 days ago is current", () => {
     const guide = DOCUMENT_FIXTURE_CORPUS.find(
       (row) => row.passageId === "10000000-0000-4000-8000-000000000011"
@@ -293,6 +302,21 @@ describe("AIE-011 document search (live candidate SQL)", () => {
     expect(fake.queries).toHaveLength(1);
     expect(fake.queries[0]).toContain("array_to_string(product_keys");
     expect(fake.queries[0]).toContain("array_to_string(trade_tags");
+  });
+
+  it("matches a query whose terms span text and metadata in one vector", async () => {
+    // "fiberglass batt climate zone" splits across the field groups
+    // (product keys vs title/body): the old OR of a text-only arm
+    // and a metadata-only arm rejected it, because neither arm held
+    // the complete query. One combined vector admits it.
+    const fake = fakePrisma();
+    await searchDocuments({ query: "fiberglass batt climate zone" }, NOW, fake.client);
+    expect(fake.queries).toHaveLength(1);
+    const sql = fake.queries[0] ?? "";
+    expect(sql.match(/@@/g)).toHaveLength(1);
+    expect(sql).toContain("array_to_string(product_keys");
+    expect(sql).toContain("array_to_string(trade_tags");
+    expect(sql).toContain("coalesce(body_text, '')");
   });
 
   it("applies the current-only filter before LIMIT by default, and lifts it on explicit research intent", async () => {
