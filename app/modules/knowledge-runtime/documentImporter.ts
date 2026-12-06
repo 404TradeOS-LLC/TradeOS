@@ -30,7 +30,11 @@
  *   documentSha256 = sha256 hex of the passage hashes joined by
  *                    "\n" in passageOrdinal order.
  *   manifest digest = sha256 hex of the canonical JSON of the
- *                    manifest (keys sorted recursively).
+ *                    manifest (keys sorted recursively), as parsed —
+ *                    schema defaults and jurisdiction-key
+ *                    normalization apply before the digest, so the
+ *                    digest identifies the stored manifest, not the
+ *                    author's raw spelling of it.
  *
  * Strictness decisions (recorded here, flagged in the PR body):
  *   - `sourceCheckedAt` is REQUIRED on every document. An approved
@@ -120,6 +124,23 @@ export const DOCUMENT_AUTHORITY_KINDS: readonly DocumentAuthorityKind[] = [
  */
 const uuidLower = z.string().uuid().transform((value) => value.toLowerCase());
 
+/**
+ * Canonical jurisdiction key (CodeRabbit round 5 on PR #1280): Athena
+ * scopes by the keys `jurisdictionKeysForLocation` builds — `US`,
+ * `US-IN`, `US-IN-VIGO`. A manifest author may write the federal
+ * alias `us-federal`; normalize it to `US` at parse time, and
+ * uppercase any other key as written, so import and Athena search
+ * agree on one key format. Without this, a scoped Indiana question
+ * could never retrieve an imported federal passage even when the
+ * text matches — the search compares against `US`, the stored key
+ * was `us-federal`.
+ */
+export function normalizeJurisdictionKey(value: string): string {
+  const key = value.trim().toUpperCase();
+  if (key === "US-FEDERAL") return "US";
+  return key;
+}
+
 const documentPassageEntrySchema = z
   .object({
     passageId: uuidLower,
@@ -140,7 +161,7 @@ const documentManifestEntrySchema = z
     language: z.string().regex(LANGUAGE_TAG).default("en"),
     tradeTags: z.array(z.string().min(1).max(50)).max(20).default([]),
     productKeys: z.array(z.string().min(1).max(100)).max(50).default([]),
-    jurisdictionKey: z.string().min(1).max(100),
+    jurisdictionKey: z.string().min(1).max(100).transform(normalizeJurisdictionKey),
     applicabilityTags: z.array(z.string().min(1).max(100)).max(20).default([]),
     edition: z.string().min(1).max(100).nullable().default(null),
     publishedOn: z.string().regex(ISO_DATE).nullable().default(null),
@@ -505,8 +526,13 @@ function sameScope(
   incoming: { jurisdictionKey: string; applicabilityTags: readonly string[] },
 ): boolean {
   if (old.jurisdictionKey === undefined || old.applicabilityTags === undefined) return true;
+  // Compare canonical keys: rows imported before the round-5
+  // normalization may still carry the `us-federal` alias, while the
+  // incoming manifest is already normalized to `US` — comparing raw
+  // spellings would treat one scope as two and skip supersession.
   return (
-    old.jurisdictionKey.toLowerCase() === incoming.jurisdictionKey.toLowerCase() &&
+    normalizeJurisdictionKey(old.jurisdictionKey) ===
+      normalizeJurisdictionKey(incoming.jurisdictionKey) &&
     sameTagSet(old.applicabilityTags, incoming.applicabilityTags)
   );
 }
@@ -570,7 +596,13 @@ export function planDocumentPublish(
   const supersessions: DocumentPublishPlan["supersessions"] = [];
   let duplicateCount = 0;
   let insertCount = 0;
-  const digest = manifestDigest(manifest);
+  // Digest the parsed manifest, not the caller's object: schema
+  // defaults and jurisdiction-key normalization apply at parse, so
+  // a raw manifest spelling `us-federal` and the stored `US` row
+  // must digest identically, or a re-publish would falsely report
+  // a revision conflict instead of a duplicate. Parsing here is
+  // idempotent — publish already hands in a parsed manifest.
+  const digest = manifestDigest(documentManifestSchema.parse(manifest));
 
   for (const doc of manifest.documents) {
     const rows = byDocument.get(doc.documentId) ?? [];
@@ -662,7 +694,8 @@ export function planDocumentPublish(
         old.effectiveTo &&
         old.jurisdictionKey !== undefined &&
         old.applicabilityTags !== undefined &&
-        old.jurisdictionKey.toLowerCase() === doc.jurisdictionKey.toLowerCase() &&
+        normalizeJurisdictionKey(old.jurisdictionKey) ===
+          normalizeJurisdictionKey(doc.jurisdictionKey) &&
         sameTagSet(old.applicabilityTags, doc.applicabilityTags) &&
         intervalsOverlap(
           doc.effectiveFrom,

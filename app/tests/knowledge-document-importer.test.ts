@@ -87,7 +87,7 @@ describe("validateDocumentManifest (offline dry run)", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.digest).toMatch(/^[0-9a-f]{64}$/);
-    expect(result.digest).toBe(manifestDigest(manifest));
+    expect(result.digest).toBe(manifestDigest(documentManifestSchema.parse(manifest)));
     expect(result.documentCount).toBe(1);
     expect(result.passageCount).toBe(2);
   });
@@ -292,6 +292,15 @@ describe("validateDocumentManifest (offline dry run)", () => {
     expect(result.details.join(" ")).toContain("effectiveTo2");
   });
 
+  test("parsing normalizes the us-federal alias to the canonical US key", () => {
+    // CodeRabbit round 5 on PR #1280: the fixture manifest writes
+    // `us-federal`; Athena scopes by `US`. The parsed (and stored)
+    // key must be the canonical one, or a scoped Indiana question
+    // could never retrieve the imported federal passage.
+    const parsed = documentManifestSchema.parse(validManifest());
+    expect(parsed.documents[0].jurisdictionKey).toBe("US");
+  });
+
   test("a non-calendar date quarantines as invalid-dates", () => {
     const manifest = validManifest();
     manifest.documents[0].publishedOn = "2026-02-30";
@@ -358,7 +367,7 @@ describe("planDocumentPublish (pure)", () => {
       {
         documentId: DOC_ID,
         revisionId: REV_ID,
-        manifestSha256: manifestDigest(manifest),
+        manifestSha256: manifestDigest(documentManifestSchema.parse(manifest)),
         publicationState: "current",
         orderDate: "2020-01-01",
       },
@@ -917,7 +926,7 @@ describe("planDocumentPublish (pure)", () => {
 
   test("duplicate publish with multi-passage rows is a duplicate no-op", () => {
     const manifest = validManifest();
-    const digest = manifestDigest(manifest);
+    const digest = manifestDigest(documentManifestSchema.parse(manifest));
     const existing: ExistingDocumentRevision[] = [
       {
         documentId: DOC_ID,
@@ -1024,7 +1033,7 @@ describe("publishDocumentManifest (recording fake)", () => {
     const fake = fakeClient();
     const manifest = validManifest();
     const result = await publishDocumentManifest(fake.client, manifest, { batchId: "batch-1" });
-    expect(result.digest).toBe(manifestDigest(manifest));
+    expect(result.digest).toBe(manifestDigest(documentManifestSchema.parse(manifest)));
     expect(result.batchId).toBe("batch-1");
     expect(result.insertedDocuments).toBe(1);
     expect(result.insertedPassages).toBe(2);
@@ -1046,7 +1055,7 @@ describe("publishDocumentManifest (recording fake)", () => {
       {
         document_id: DOC_ID,
         revision_id: REV_ID,
-        manifest_sha256: manifestDigest(manifest),
+        manifest_sha256: manifestDigest(documentManifestSchema.parse(manifest)),
         publication_state: "current",
         published_on: "2020-01-01",
         effective_from: "2020-01-01",

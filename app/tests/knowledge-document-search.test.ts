@@ -15,6 +15,7 @@ import {
   searchDocuments,
   snippetForPassage,
 } from "../modules/knowledge-runtime/documentSearch";
+import { normalizeJurisdictionKey } from "../modules/knowledge-runtime/documentImporter";
 import {
   DOCUMENT_FIXTURE_CORPUS,
   OSHA_SCAFFOLD_PASSAGE,
@@ -258,6 +259,22 @@ describe("AIE-011 document search (pure)", () => {
       "US-IN",
       "US-IN-ST-JOSEPH",
     ]);
+  });
+
+  it("admits an imported federal passage through scoped retrieval", () => {
+    // CodeRabbit round 5 on PR #1280: the importer normalizes the
+    // manifest alias `us-federal` to the canonical `US` key, so a
+    // scoped Vigo County question retrieves the imported federal
+    // passage. A row stored under the raw alias would never match
+    // the `US` key Athena searches for.
+    const row = { ...OSHA_SCAFFOLD_PASSAGE, jurisdictionKey: normalizeJurisdictionKey("us-federal") };
+    expect(row.jurisdictionKey).toBe("US");
+    const page = searchDocumentPassages(
+      [row],
+      { query: "scaffold fall protection", jurisdictions: jurisdictionKeysForLocation("IN", "Vigo") },
+      NOW
+    );
+    expect(ids(page)).toEqual([OSHA_SCAFFOLD_PASSAGE_ID]);
   });
 
   it("filters by trade and authority kind", () => {
