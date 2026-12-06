@@ -1,0 +1,800 @@
+import { Pool, type PoolClient } from "pg";
+import { prisma } from "../../db/client";
+
+/**
+ * Server-only ABC catalog read service (issue #735, design
+ * docs/architecture/ABC_CATALOG_LAYERBASE_DESIGN.md §2–§4).
+ *
+ * Owns the Layerbase connection and all stored-catalog Costbook reads:
+ * search, detail, hierarchy and exact item-number lookup. Controllers use
+ * this service; browsers never connect to Layerbase. The stored catalog
+ * holds org-less reference data only — NO PRICES. Prices come from the
+ * requesting org's own Supabase `SupplierPriceObservation` rows, joined in
+ * application memory (see enrichStoredCatalogItems). Historical
+ * observations are not live quotes.
+ *
+ * Staging-only: the service is disabled unless the explicit staging switch
+ * is on (see isStoredCatalogReadEnabled) and a valid reader URL is placed
+ * in the staging backend environment (`ABC_CATALOG_READ_DATABASE_URL`).
+ * Production is unchanged; the sandbox API browse in abcCatalog.ts stays
+ * as-is and is a separate read path.
+ *
+ * Connections: one module-scoped, lazy `pg` pool per warm API instance,
+ * capped at 1 connection. Certificate- and hostname-verified TLS
+ * (sslmode=verify-full, rejectUnauthorized). No keepalive queries. No
+ * transaction is ever held open across the two databases: the Layerbase
+ * read completes (and its client is released) before the Supabase
+ * enrichment query runs.
+ *
+ * Sleep/wake: every catalog request has an 8 s total budget (up to 6 s to
+ * connect, the remainder as a per-statement timeout). On timeout or outage
+ * the service throws AbcStoredCatalogUnavailableError (retryable) — never
+ * a successful empty page. If the catalog answers but the Supabase
+ * enrichment fails, reference results are returned labelled
+ * pricing-unavailable.
+ */
+
+export const STORED_CATALOG_REQUEST_BUDGET_MS = 8_000;
+export const STORED_CATALOG_CONNECT_BUDGET_MS = 6_000;
+export const STORED_CATALOG_POOL_MAX_CONNECTIONS = 1;
+export const STORED_CATALOG_POOL_IDLE_TIMEOUT_MS = 10_000;
+const MIN_QUERY_BUDGET_MS = 250;
+const SEARCH_SIMILARITY_THRESHOLD = 0.3;
+const MAX_ENRICHMENT_OBSERVATIONS = 1_000;
+
+const STORED_CATALOG_HIERARCHY_LEVELS = [
+  "productGroup",
+  "category",
+  "productType",
+  "materialComposition",
+  "warranty",
+  "brandLine",
+] as const;
+
+export class AbcStoredCatalogUnavailableError extends Error {
+  readonly retryable = true;
+  readonly code = "abc_stored_catalog_unavailable";
+  constructor(reason: string) {
+    super("ABC stored catalog is unavailable: " + reason);
+    this.name = "AbcStoredCatalogUnavailableError";
+  }
+}
+
+export class AbcStoredCatalogDisabledError extends Error {
+  readonly code = "abc_stored_catalog_disabled";
+  constructor() {
+    super("ABC stored catalog reads are not enabled");
+    this.name = "AbcStoredCatalogDisabledError";
+  }
+}
+
+export class AbcStoredCatalogNotFoundError extends Error {
+  readonly code = "abc_stored_catalog_item_not_found";
+  constructor(itemNumber: string) {
+    super("ABC stored catalog item not found: " + itemNumber);
+    this.name = "AbcStoredCatalogNotFoundError";
+  }
+}
+
+export class AbcCustomerEligibilityError extends Error {
+  readonly code = "abc_customer_eligibility_required";
+  constructor() {
+    super("This workspace is not an ABC customer workspace");
+    this.name = "AbcCustomerEligibilityError";
+  }
+}
+
+export interface StoredCatalogEnrichedPrice {
+  price: number;
+  currency: string;
+  purchaseUnit: string | null;
+  observedAt: string;
+  source: string | null;
+  sourceConfidence: string | null;
+}
+
+export type StoredCatalogPriceStatus = "priced" | "unpriced" | "pricing-unavailable";
+
+export interface StoredCatalogItem {
+  itemNumber: string;
+  name: string;
+  familyId: string | null;
+  familyName: string | null;
+  manufacturer: string | null;
+  isDimensional: boolean;
+  uoms: unknown[];
+  dimensions: unknown | null;
+  color: unknown | null;
+  finish: unknown | null;
+  variations: unknown[];
+  prop65Warnings: unknown[];
+  hierarchyLabels: string[];
+  source: "ABC Supply";
+  environment: "sandbox";
+  store: "stored-catalog";
+  persisted: true;
+  priceStatus: StoredCatalogPriceStatus;
+  pricing: StoredCatalogEnrichedPrice | null;
+}
+
+export interface StoredCatalogDetail extends StoredCatalogItem {
+  marketingDescription: string | null;
+  hierarchyPath: Array<{ level: string; code: string; label: string }>;
+}
+
+export interface StoredCatalogPage {
+  items: StoredCatalogItem[];
+  pagination: { itemsPerPage: number; pageNumber: number; totalPages: number; totalItems: number };
+  source: "ABC Supply";
+  environment: "sandbox";
+  store: "stored-catalog";
+  persisted: true;
+  /** "tenant-observation": prices are the requesting org's own historical observations, not live quotes. */
+  pricing: "tenant-observation";
+  pricingStatus: "ok" | "pricing-unavailable";
+}
+
+export interface StoredHierarchyPage {
+  paths: Array<Array<{ level: string; code: string; label: string }>>;
+  pagination: { itemsPerPage: number; pageNumber: number; totalPages: number; totalItems: number };
+  source: "ABC Supply";
+  environment: "sandbox";
+  store: "stored-catalog";
+  persisted: true;
+}
+
+export interface StoredCatalogQuery {
+  pageNumber: number;
+  itemsPerPage: number;
+  q?: string;
+  searchBy?: "itemDescription" | "itemNumber";
+  familyId?: string;
+}
+
+/**
+ * Staging-only switch. The stored-catalog read path requires the explicit
+ * flag AND a non-production deployment. Mirrors the VERCEL_ENV guard in
+ * app/domain/stagingAuth.ts: Vercel sets NODE_ENV=production on Preview
+ * deployments too, so VERCEL_ENV is the discriminator. The reader URL
+ * itself is only ever placed in the staging backend environment, so a
+ * missing URL fails closed independently of this switch.
+ */
+export function isStoredCatalogReadEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.ABC_CATALOG_STORED_READ_ENABLED !== "true") return false;
+  const vercelEnv = env.VERCEL_ENV?.trim().toLowerCase();
+  if (vercelEnv === "production") return false;
+  const appEnv = env.APP_ENVIRONMENT?.trim().toLowerCase();
+  if (appEnv === "production" || appEnv === "prod") return false;
+  return true;
+}
+
+export type ReaderUrlValidation =
+  | { ok: true; url: string }
+  | { ok: false; reason: string };
+
+/**
+ * Validates a Layerbase catalog connection string WITHOUT echoing it. The
+ * connection must be a certificate- and hostname-verified TLS endpoint:
+ * postgres scheme, sslmode=verify-full, a Layerbase host, never a
+ * Supabase host, and never the application's own DATABASE_URL. A failure
+ * here is a configuration error, not a secret.
+ *
+ * The reader uses the direct endpoint only (design §2): the pooler needs
+ * its own validation of roles, transaction semantics and role
+ * synchronization before the reader may switch to it. The writer uses the
+ * pooler (validateWriterUrl).
+ */
+function validateCatalogUrl(
+  rawUrl: string | undefined,
+  appDatabaseUrl: string | undefined,
+  allowPooler: boolean,
+): ReaderUrlValidation {
+  if (!rawUrl || !rawUrl.trim()) return { ok: false, reason: "catalog url is not set" };
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return { ok: false, reason: "catalog url is not a valid URL" };
+  }
+  if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+    return { ok: false, reason: "catalog url must use the postgres scheme" };
+  }
+  if (!parsed.hostname.toLowerCase().endsWith(".layerbase.dev")) {
+    return { ok: false, reason: "catalog url must point at the Layerbase catalog host" };
+  }
+  if (parsed.hostname.toLowerCase().includes("supabase")) {
+    return { ok: false, reason: "catalog url must not point at Supabase" };
+  }
+  if (!allowPooler && parsed.hostname.toLowerCase().includes("-pooler.")) {
+    return { ok: false, reason: "reader url must use the direct endpoint, not the pooler" };
+  }
+  if (parsed.searchParams.get("sslmode") !== "verify-full") {
+    return { ok: false, reason: "catalog url must include sslmode=verify-full" };
+  }
+  if (appDatabaseUrl) {
+    try {
+      const appUrl = new URL(appDatabaseUrl);
+      if (appUrl.hostname.toLowerCase() === parsed.hostname.toLowerCase()) {
+        return { ok: false, reason: "catalog url must not be the application database" };
+      }
+    } catch {
+      // An unparseable app URL cannot prove a collision; the host checks
+      // above already rule out Supabase hosts.
+    }
+  }
+  return { ok: true, url: rawUrl.trim() };
+}
+
+export function validateReaderUrl(
+  rawUrl: string | undefined,
+  appDatabaseUrl?: string,
+): ReaderUrlValidation {
+  return validateCatalogUrl(rawUrl, appDatabaseUrl, false);
+}
+
+export function validateWriterUrl(
+  rawUrl: string | undefined,
+  appDatabaseUrl?: string,
+): ReaderUrlValidation {
+  return validateCatalogUrl(rawUrl, appDatabaseUrl, true);
+}
+
+function asStringArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function asNullableString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function asBoolean(value: unknown): boolean {
+  return value === true;
+}
+
+/** Escape LIKE wildcards in a user query so ILIKE patterns cannot widen the match. */
+export function escapeLikePattern(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+}
+
+interface StoredItemRow {
+  item_number: string;
+  description: string | null;
+  marketing_description: string | null;
+  manufacturer: string | null;
+  family_id: string | null;
+  family_name: string | null;
+  status: string;
+  is_dimensional: boolean;
+  uoms: unknown;
+  dimensions: unknown;
+  color: unknown;
+  finish: unknown;
+  variations: unknown;
+  prop65_warnings: unknown;
+  hierarchy_path: unknown;
+}
+
+function hierarchyLabelsFromPath(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const labels: string[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const label = (entry as Record<string, unknown>).label;
+    if (typeof label === "string" && label.trim()) labels.push(label.trim());
+  }
+  return labels;
+}
+
+function hierarchyPathFromLevels(value: unknown): Array<{ level: string; code: string; label: string }> {
+  if (!Array.isArray(value)) return [];
+  const path: Array<{ level: string; code: string; label: string }> = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const row = entry as Record<string, unknown>;
+    if (typeof row.level !== "string" || typeof row.code !== "string" || typeof row.label !== "string") continue;
+    // Stored paths preserve empty level nodes (Phase 0 finding); the
+    // mapped path omits them, matching the provider hierarchy reader.
+    if (!row.code.trim() || !row.label.trim()) continue;
+    path.push({ level: row.level, code: row.code, label: row.label });
+  }
+  return path;
+}
+
+function mapStoredItemRow(row: StoredItemRow): StoredCatalogItem {
+  return {
+    itemNumber: row.item_number,
+    name: row.description ?? "",
+    familyId: asNullableString(row.family_id),
+    familyName: asNullableString(row.family_name),
+    manufacturer: asNullableString(row.manufacturer),
+    isDimensional: asBoolean(row.is_dimensional),
+    uoms: asStringArray(row.uoms),
+    dimensions: row.dimensions ?? null,
+    color: row.color ?? null,
+    finish: row.finish ?? null,
+    variations: asStringArray(row.variations),
+    prop65Warnings: asStringArray(row.prop65_warnings),
+    hierarchyLabels: hierarchyLabelsFromPath(row.hierarchy_path),
+    source: "ABC Supply",
+    environment: "sandbox",
+    store: "stored-catalog",
+    persisted: true,
+    priceStatus: "unpriced",
+    pricing: null,
+  };
+}
+
+function mapStoredDetailRow(row: StoredItemRow): StoredCatalogDetail {
+  return {
+    ...mapStoredItemRow(row),
+    marketingDescription: asNullableString(row.marketing_description),
+    hierarchyPath: hierarchyPathFromLevels(row.hierarchy_path),
+  };
+}
+
+interface HierarchyRow {
+  level1_code: string | null;
+  level1_label: string | null;
+  level2_code: string | null;
+  level2_label: string | null;
+  level3_code: string | null;
+  level3_label: string | null;
+  level4_code: string | null;
+  level4_label: string | null;
+  level5_code: string | null;
+  level5_label: string | null;
+  level6_code: string | null;
+  level6_label: string | null;
+}
+
+function mapHierarchyRow(row: HierarchyRow): Array<{ level: string; code: string; label: string }> {
+  const codes = [row.level1_code, row.level2_code, row.level3_code, row.level4_code, row.level5_code, row.level6_code];
+  const labels = [row.level1_label, row.level2_label, row.level3_label, row.level4_label, row.level5_label, row.level6_label];
+  const path: Array<{ level: string; code: string; label: string }> = [];
+  for (let index = 0; index < STORED_CATALOG_HIERARCHY_LEVELS.length; index += 1) {
+    const code = codes[index];
+    const label = labels[index];
+    if (typeof code !== "string" || !code.trim() || typeof label !== "string" || !label.trim()) continue;
+    path.push({ level: STORED_CATALOG_HIERARCHY_LEVELS[index], code, label: label.trim() });
+  }
+  return path;
+}
+
+/** Narrow store interface the enrichment join needs from Supabase. The real adapter is PrismaStoredCatalogPricingStore. */
+export interface StoredCatalogPricingStore {
+  findAbcSupplierIds(orgId: string): Promise<string[]>;
+  findProductsBySku(
+    orgId: string,
+    supplierIds: string[],
+    skus: string[],
+  ): Promise<Array<{ id: string; sku: string | null; purchaseUnit: string | null }>>;
+  findLatestObservations(
+    orgId: string,
+    productIds: string[],
+  ): Promise<Array<{
+    supplierProductId: string;
+    priceStatus: string;
+    regularPrice: number | null;
+    salePrice: number | null;
+    rebatePrice: number | null;
+    effectivePrice: number | null;
+    normalizedUnitPrice: number | null;
+    purchaseUnit: string | null;
+    observedAt: Date;
+    sourceUrl: string | null;
+    sourceFile: string | null;
+    currency: string;
+    sourceConfidence: string | null;
+  }>>;
+}
+
+function decimalToNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  // Prisma Decimal.
+  if (typeof value === "object" && "toNumber" in (value as Record<string, unknown>)) {
+    const numeric = (value as { toNumber(): number }).toNumber();
+    return Number.isFinite(numeric) ? numeric : null;
+  }
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+/** Prisma-backed pricing store. All queries are org-scoped and run through the request RLS session via the `prisma` proxy. */
+export class PrismaStoredCatalogPricingStore implements StoredCatalogPricingStore {
+  async findAbcSupplierIds(orgId: string): Promise<string[]> {
+    const rows = await prisma.supplier.findMany({
+      where: { orgId, apiIntegrationKey: "ABC_SUPPLY" },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  async findProductsBySku(orgId: string, supplierIds: string[], skus: string[]) {
+    const rows = await prisma.supplierProduct.findMany({
+      where: { orgId, supplierId: { in: supplierIds }, sku: { in: skus } },
+      select: { id: true, sku: true, purchaseUnit: true },
+    });
+    return rows.map((row) => ({ id: row.id, sku: row.sku, purchaseUnit: row.purchaseUnit }));
+  }
+
+  async findLatestObservations(orgId: string, productIds: string[]) {
+    const rows = await prisma.supplierPriceObservation.findMany({
+      where: { orgId, supplierProductId: { in: productIds } },
+      orderBy: [{ supplierProductId: "asc" }, { observedAt: "desc" }, { createdAt: "desc" }],
+      take: MAX_ENRICHMENT_OBSERVATIONS,
+      select: {
+        supplierProductId: true,
+        priceStatus: true,
+        regularPrice: true,
+        salePrice: true,
+        rebatePrice: true,
+        effectivePrice: true,
+        normalizedUnitPrice: true,
+        purchaseUnit: true,
+        observedAt: true,
+        sourceUrl: true,
+        sourceFile: true,
+        currency: true,
+        sourceConfidence: true,
+      },
+    });
+    return rows.map((row) => ({
+      supplierProductId: row.supplierProductId,
+      priceStatus: row.priceStatus,
+      regularPrice: decimalToNumber(row.regularPrice),
+      salePrice: decimalToNumber(row.salePrice),
+      rebatePrice: decimalToNumber(row.rebatePrice),
+      effectivePrice: decimalToNumber(row.effectivePrice),
+      normalizedUnitPrice: decimalToNumber(row.normalizedUnitPrice),
+      purchaseUnit: row.purchaseUnit,
+      observedAt: row.observedAt,
+      sourceUrl: row.sourceUrl,
+      sourceFile: row.sourceFile,
+      currency: row.currency,
+      sourceConfidence: row.sourceConfidence,
+    }));
+  }
+}
+
+export interface AbcStoredCatalogServiceDeps {
+  env?: NodeJS.ProcessEnv;
+  /** Injected pool for tests; otherwise created lazily from the reader URL. */
+  pool?: Pool | null;
+  pricingStore?: StoredCatalogPricingStore;
+  now?: () => number;
+}
+
+type PoolLike = Pick<Pool, "connect" | "on" | "end">;
+
+const ITEM_COLUMNS =
+  "item_number, description, marketing_description, manufacturer, family_id, family_name, status, " +
+  "is_dimensional, uoms, dimensions, color, finish, variations, prop65_warnings, hierarchy_path";
+
+export class AbcStoredCatalogService {
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly pricingStore: StoredCatalogPricingStore;
+  private readonly now: () => number;
+  private pool: PoolLike | null;
+  private poolFailed: Error | null = null;
+
+  constructor(deps: AbcStoredCatalogServiceDeps = {}) {
+    this.env = deps.env ?? process.env;
+    this.pricingStore = deps.pricingStore ?? new PrismaStoredCatalogPricingStore();
+    this.now = deps.now ?? Date.now;
+    this.pool = deps.pool ?? null;
+  }
+
+  isEnabled(): boolean {
+    return isStoredCatalogReadEnabled(this.env);
+  }
+
+  private getReaderUrl(): ReaderUrlValidation {
+    return validateReaderUrl(this.env.ABC_CATALOG_READ_DATABASE_URL, this.env.DATABASE_URL);
+  }
+
+  private getPool(): PoolLike {
+    if (this.pool) return this.pool;
+    if (this.poolFailed) throw this.poolFailed;
+    const validation = this.getReaderUrl();
+    if (!validation.ok) {
+      this.poolFailed = new AbcStoredCatalogUnavailableError(validation.reason);
+      throw this.poolFailed;
+    }
+    const pool = new Pool({
+      connectionString: validation.url,
+      max: STORED_CATALOG_POOL_MAX_CONNECTIONS,
+      connectionTimeoutMillis: STORED_CATALOG_CONNECT_BUDGET_MS,
+      idleTimeoutMillis: STORED_CATALOG_POOL_IDLE_TIMEOUT_MS,
+      // Hard backstop per statement; the per-request SET LOCAL
+      // statement_timeout below is the precise budget.
+      query_timeout: STORED_CATALOG_REQUEST_BUDGET_MS,
+      allowExitOnIdle: true,
+      keepAlive: false,
+      ssl: { rejectUnauthorized: true },
+    });
+    // An idle client error must not crash the process; the failure
+    // surfaces as unavailable on the next use.
+    pool.on("error", () => undefined);
+    this.pool = pool;
+    return pool;
+  }
+
+  /**
+   * Mutual-ABC-customer eligibility gate. The requesting org must own at
+   * least one Supplier with apiIntegrationKey ABC_SUPPLY — i.e. the org
+   * does business with ABC. Runs before any Layerbase query; ineligible
+   * requests are denied at the API boundary, never served unpriced.
+   */
+  private async assertAbcCustomerEligible(orgId: string): Promise<string[]> {
+    const supplierIds = await this.pricingStore.findAbcSupplierIds(orgId);
+    if (supplierIds.length === 0) throw new AbcCustomerEligibilityError();
+    return supplierIds;
+  }
+
+  private toUnavailable(error: unknown): AbcStoredCatalogUnavailableError {
+    if (error instanceof AbcStoredCatalogUnavailableError) return error;
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === "57014") return new AbcStoredCatalogUnavailableError("query timed out");
+    if (typeof code === "string" && /^(ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|ECONNRESET)$/.test(code)) {
+      return new AbcStoredCatalogUnavailableError("connection failed");
+    }
+    const message = error instanceof Error ? error.message : "";
+    if (/timeout acquiring a client/i.test(message)) {
+      return new AbcStoredCatalogUnavailableError("connection timed out");
+    }
+    if (/connection terminated|connection ended/i.test(message)) {
+      return new AbcStoredCatalogUnavailableError("connection failed");
+    }
+    return new AbcStoredCatalogUnavailableError("request failed");
+  }
+
+  /**
+   * Runs one bounded catalog read inside a single short transaction with
+   * a per-statement timeout set to the remaining request budget. The
+   * client is released before any Supabase query runs: no transaction is
+   * ever held open across the two databases.
+   */
+  private async withCatalogConnection<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
+    const deadline = this.now() + STORED_CATALOG_REQUEST_BUDGET_MS;
+    let client: PoolClient;
+    try {
+      client = await this.getPool().connect();
+    } catch (error) {
+      throw this.toUnavailable(error);
+    }
+    try {
+      const remaining = deadline - this.now();
+      if (!Number.isSafeInteger(remaining) || remaining < MIN_QUERY_BUDGET_MS) {
+        throw new AbcStoredCatalogUnavailableError("budget exhausted before query");
+      }
+      try {
+        await client.query("BEGIN");
+        await client.query(`SET LOCAL statement_timeout = '${remaining}ms'`);
+        const result = await run(client);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw this.toUnavailable(error);
+      }
+    } finally {
+      client.release();
+    }
+  }
+
+  private buildSearchWhere(query: StoredCatalogQuery): { text: string; values: unknown[] } {
+    const values: unknown[] = [];
+    const conditions: string[] = ["is_displayable", "lower(status) = 'active'"];
+    if (query.q) {
+      if (query.searchBy === "itemNumber") {
+        values.push("%" + escapeLikePattern(query.q) + "%");
+        conditions.push(`item_number ILIKE $${values.length}`);
+      } else {
+        values.push(query.q);
+        const placeholder = `$${values.length}`;
+        conditions.push(
+          `(similarity(coalesce(description, '') || ' ' || coalesce(manufacturer, '') || ' ' || coalesce(family_name, ''), ${placeholder}) > ${SEARCH_SIMILARITY_THRESHOLD} OR item_number = ${placeholder})`,
+        );
+      }
+    }
+    if (query.familyId) {
+      values.push(query.familyId);
+      conditions.push(`family_id = $${values.length}`);
+    }
+    return { text: conditions.join(" AND "), values };
+  }
+
+  private searchOrderBy(query: StoredCatalogQuery): string {
+    if (query.q && query.searchBy !== "itemNumber") {
+      // Exact item-number matches rank first, then trigram rank, then a
+      // stable item-number tiebreak so paging is deterministic.
+      return `ORDER BY (item_number = $1) DESC, similarity(coalesce(description, '') || ' ' || coalesce(manufacturer, '') || ' ' || coalesce(family_name, ''), $1) DESC, item_number ASC`;
+    }
+    return "ORDER BY item_number ASC";
+  }
+
+  async search(orgId: string, query: StoredCatalogQuery): Promise<StoredCatalogPage> {
+    if (!this.isEnabled()) throw new AbcStoredCatalogDisabledError();
+    const supplierIds = await this.assertAbcCustomerEligible(orgId);
+    const where = this.buildSearchWhere(query);
+    const limit = query.itemsPerPage;
+    const offset = (query.pageNumber - 1) * limit;
+    const page = await this.withCatalogConnection(async (client) => {
+      const totalResult = await client.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM public.abc_catalog_items WHERE ${where.text}`,
+        where.values,
+      );
+      const totalItems = Number(totalResult.rows[0]?.count ?? 0);
+      const values = [...where.values, limit, offset];
+      const rowsResult = await client.query<StoredItemRow>(
+        `SELECT ${ITEM_COLUMNS} FROM public.abc_catalog_items WHERE ${where.text} ${this.searchOrderBy(query)} LIMIT $${values.length - 1} OFFSET $${values.length}`,
+        values,
+      );
+      return { totalItems, rows: rowsResult.rows };
+    });
+    const items = page.rows.map(mapStoredItemRow);
+    const enriched = await this.enrichItems(orgId, supplierIds, items);
+    return {
+      items: enriched.items,
+      pagination: {
+        itemsPerPage: limit,
+        pageNumber: query.pageNumber,
+        totalPages: page.totalItems === 0 ? 0 : Math.ceil(page.totalItems / limit),
+        totalItems: page.totalItems,
+      },
+      source: "ABC Supply",
+      environment: "sandbox",
+      store: "stored-catalog",
+      persisted: true,
+      pricing: "tenant-observation",
+      pricingStatus: enriched.pricingStatus,
+    };
+  }
+
+  async getItem(orgId: string, itemNumber: string): Promise<StoredCatalogDetail> {
+    if (!this.isEnabled()) throw new AbcStoredCatalogDisabledError();
+    const supplierIds = await this.assertAbcCustomerEligible(orgId);
+    const row = await this.withCatalogConnection(async (client) => {
+      const result = await client.query<StoredItemRow>(
+        `SELECT ${ITEM_COLUMNS} FROM public.abc_catalog_items WHERE item_number = $1 AND is_displayable AND lower(status) = 'active'`,
+        [itemNumber],
+      );
+      return result.rows[0] ?? null;
+    });
+    if (!row) throw new AbcStoredCatalogNotFoundError(itemNumber);
+    const detail = mapStoredDetailRow(row);
+    const enriched = await this.enrichItems(orgId, supplierIds, [detail]);
+    return enriched.items[0] as StoredCatalogDetail;
+  }
+
+  async listHierarchy(orgId: string, pageNumber: number, itemsPerPage: number): Promise<StoredHierarchyPage> {
+    if (!this.isEnabled()) throw new AbcStoredCatalogDisabledError();
+    await this.assertAbcCustomerEligible(orgId);
+    const offset = (pageNumber - 1) * itemsPerPage;
+    const page = await this.withCatalogConnection(async (client) => {
+      const totalResult = await client.query<{ count: string }>(
+        "SELECT COUNT(*)::text AS count FROM public.abc_catalog_hierarchy",
+      );
+      const totalItems = Number(totalResult.rows[0]?.count ?? 0);
+      const rowsResult = await client.query<HierarchyRow>(
+        "SELECT level1_code, level1_label, level2_code, level2_label, level3_code, level3_label, " +
+          "level4_code, level4_label, level5_code, level5_label, level6_code, level6_label " +
+          "FROM public.abc_catalog_hierarchy ORDER BY path_key ASC LIMIT $1 OFFSET $2",
+        [itemsPerPage, offset],
+      );
+      return { totalItems, rows: rowsResult.rows };
+    });
+    return {
+      paths: page.rows.map(mapHierarchyRow),
+      pagination: {
+        itemsPerPage,
+        pageNumber,
+        totalPages: page.totalItems === 0 ? 0 : Math.ceil(page.totalItems / itemsPerPage),
+        totalItems: page.totalItems,
+      },
+      source: "ABC Supply",
+      environment: "sandbox",
+      store: "stored-catalog",
+      persisted: true,
+    };
+  }
+
+  /**
+   * Application-level join (design §2). The Layerbase page is already
+   * read; now resolve the requesting org's verified ABC mappings in one
+   * batched Supabase query each for products and observations, and join
+   * back in memory on the exact, opaque `item_number` string.
+   *
+   * A `sku` counts as verified only when exactly one SupplierProduct
+   * under the org's ABC suppliers carries it. Zero matches is unmapped,
+   * more than one is ambiguous — both leave the item unpriced. Leading
+   * zeros are preserved: skus are compared as exact text, never
+   * numerically normalized, and never matched by name or internal key.
+   *
+   * Only the latest observation per product (observedAt desc) can price
+   * an item, and only when it is priced with a value. Source, date and
+   * unit are preserved on eligible observations. Observations from any
+   * other org can never reach this join: the store queries are org-scoped
+   * and the request RLS session enforces the same boundary.
+   *
+   * On any enrichment failure the caller still gets the reference items,
+   * labelled pricing-unavailable (design §4) — never a throw that would
+   * hide the catalog read.
+   */
+  async enrichItems(
+    orgId: string,
+    supplierIds: string[],
+    items: StoredCatalogItem[],
+  ): Promise<{ items: StoredCatalogItem[]; pricingStatus: "ok" | "pricing-unavailable" }> {
+    if (items.length === 0) return { items, pricingStatus: "ok" };
+    try {
+      const itemNumbers = items.map((item) => item.itemNumber);
+      const products = await this.pricingStore.findProductsBySku(orgId, supplierIds, itemNumbers);
+      const bySku = new Map<string, { id: string; purchaseUnit: string | null }>();
+      const ambiguous = new Set<string>();
+      for (const product of products) {
+        if (product.sku === null) continue;
+        if (bySku.has(product.sku)) {
+          ambiguous.add(product.sku);
+          bySku.delete(product.sku);
+          continue;
+        }
+        if (!ambiguous.has(product.sku)) bySku.set(product.sku, { id: product.id, purchaseUnit: product.purchaseUnit });
+      }
+      const productIds = [...bySku.values()].map((product) => product.id);
+      const observations = productIds.length > 0
+        ? await this.pricingStore.findLatestObservations(orgId, productIds)
+        : [];
+      const latestByProduct = new Map<string, (typeof observations)[number]>();
+      for (const observation of observations) {
+        if (!latestByProduct.has(observation.supplierProductId)) {
+          latestByProduct.set(observation.supplierProductId, observation);
+        }
+      }
+      const enriched = items.map((item) => {
+        const product = bySku.get(item.itemNumber);
+        if (!product) return item;
+        const observation = latestByProduct.get(product.id);
+        if (!observation || observation.priceStatus !== "priced") return item;
+        const price = observation.effectivePrice ?? observation.regularPrice ?? observation.salePrice ?? observation.normalizedUnitPrice;
+        if (price === null) return item;
+        return {
+          ...item,
+          priceStatus: "priced" as const,
+          pricing: {
+            price,
+            currency: observation.currency || "USD",
+            purchaseUnit: observation.purchaseUnit ?? product.purchaseUnit,
+            observedAt: observation.observedAt.toISOString(),
+            source: observation.sourceFile ?? observation.sourceUrl,
+            sourceConfidence: observation.sourceConfidence,
+          },
+        };
+      });
+      return { items: enriched, pricingStatus: "ok" };
+    } catch {
+      return {
+        items: items.map((item) => ({ ...item, priceStatus: "pricing-unavailable" as const, pricing: null })),
+        pricingStatus: "pricing-unavailable",
+      };
+    }
+  }
+
+  /** Test/operator hook: close the lazy pool. Safe to call when no pool exists. */
+  async close(): Promise<void> {
+    if (this.pool && "end" in this.pool) {
+      const pool = this.pool;
+      this.pool = null;
+      await (pool as Pool).end().catch(() => undefined);
+    }
+  }
+}
+
+let singleton: AbcStoredCatalogService | null = null;
+
+/** Module-scoped singleton for controllers. The pool inside stays lazy until the first read. */
+export function getStoredCatalogService(): AbcStoredCatalogService {
+  if (!singleton) singleton = new AbcStoredCatalogService();
+  return singleton;
+}

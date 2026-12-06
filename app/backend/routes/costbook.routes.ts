@@ -63,6 +63,12 @@ costbookRouter.get("/abc/catalog", abcCatalogLimiter, asyncHandler(ctrl.abcCatal
 costbookRouter.get("/abc/catalog/items/:itemNumber", abcCatalogLimiter, asyncHandler(ctrl.abcCatalogItem));
 costbookRouter.get("/abc/catalog/items/:itemNumber/availability", abcCatalogLimiter, asyncHandler(ctrl.abcCatalogAvailability));
 costbookRouter.get("/abc/hierarchy", abcCatalogLimiter, asyncHandler(ctrl.abcCatalogHierarchy));
+// Stored-catalog reads (issue #735): the Layerbase staging copy behind the
+// staging-only switch. Separate routes from the sandbox API browse above;
+// the 1-connection pool is the throttle, so no shared rate limiter here.
+costbookRouter.get("/abc/stored-catalog", asyncHandler(ctrl.abcStoredCatalog));
+costbookRouter.get("/abc/stored-catalog/items/:itemNumber", asyncHandler(ctrl.abcStoredCatalogItem));
+costbookRouter.get("/abc/stored-catalog/hierarchy", asyncHandler(ctrl.abcStoredCatalogHierarchy));
 costbookRouter.get("/supplier-evidence/summary", asyncHandler(ctrl.regionalSupplierEvidenceSummary));
 costbookRouter.get("/supplier-evidence", asyncHandler(ctrl.listRegionalSupplierEvidence));
 costbookRouter.post("/supplier-evidence/import", asyncHandler(ctrl.importRegionalSupplierEvidence));

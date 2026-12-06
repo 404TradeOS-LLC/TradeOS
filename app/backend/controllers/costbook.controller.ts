@@ -3,6 +3,13 @@ import { z } from "zod";
 import { CostbookService } from "../../modules/costbook";
 import { RegionalSupplierEvidenceService } from "../../modules/regional-supplier-evidence/service";
 import { getSandboxAbcCatalogClient, isCatalogEnabled } from "../../modules/supplier-integration/abcCatalog";
+import {
+  AbcCustomerEligibilityError,
+  AbcStoredCatalogDisabledError,
+  AbcStoredCatalogNotFoundError,
+  AbcStoredCatalogUnavailableError,
+  getStoredCatalogService,
+} from "../../modules/supplier-integration/abcStoredCatalog";
 import { requireAuthContext, requirePermissions } from "../requestContext";
 import { catalogBooleanQuery, catalogQuerySchema, parseCatalogQuery } from "../../modules/shared/catalog-query";
 
@@ -191,6 +198,27 @@ const regionalSupplierEvidenceListQuerySchema = z.object({
 }).strict();
 
 const materialsListQuerySchema = catalogQuerySchema.extend({ supplierId: z.guid().optional(), active: catalogBooleanQuery.optional() }).strict();
+
+/** Maps stored-catalog service errors to HTTP responses. Returns false for errors the central handler must see. */
+function sendStoredCatalogError(res: Response, error: unknown): boolean {
+  if (error instanceof AbcStoredCatalogDisabledError) {
+    res.status(503).json({ error: "abc_stored_catalog_disabled", message: "ABC stored catalog reads are not enabled" });
+    return true;
+  }
+  if (error instanceof AbcStoredCatalogUnavailableError) {
+    res.status(503).json({ error: "abc_stored_catalog_unavailable", message: "ABC stored catalog is unavailable", retryable: true });
+    return true;
+  }
+  if (error instanceof AbcCustomerEligibilityError) {
+    res.status(403).json({ error: "abc_customer_eligibility_required", message: "This workspace is not an ABC customer workspace" });
+    return true;
+  }
+  if (error instanceof AbcStoredCatalogNotFoundError) {
+    res.status(404).json({ error: "abc_stored_catalog_item_not_found", message: "ABC stored catalog item not found" });
+    return true;
+  }
+  return false;
+}
 const laborListQuerySchema = catalogQuerySchema.extend({ active: catalogBooleanQuery.optional(), trade: z.string().trim().max(120).optional() }).strict();
 const equipmentListQuerySchema = catalogQuerySchema.strict();
 const divisionsListQuerySchema = catalogQuerySchema.extend({ active: catalogBooleanQuery.optional() }).strict();
@@ -302,6 +330,56 @@ export const costbookController = {
       searchBy: query.searchBy,
       familyId: query.familyId,
     }));
+  },
+
+  /**
+   * Stored-catalog reads (issue #735, design
+   * docs/architecture/ABC_CATALOG_LAYERBASE_DESIGN.md §2). Same
+   * costbook.read gate as the sandbox browse, plus the mutual-ABC-customer
+   * eligibility gate inside the service. The staging-only switch and the
+   * reader URL live in the service: disabled or unconfigured deployments
+   * fail closed with a retryable 503, never an empty page.
+   */
+  async abcStoredCatalog(req: Request, res: Response) {
+    const auth = requirePermissions(req, ["costbook.read"]);
+    res.setHeader("Cache-Control", "no-store");
+    const query = abcCatalogQuerySchema.parse(req.query);
+    try {
+      res.json(await getStoredCatalogService().search(auth.orgId, {
+        pageNumber: query.page,
+        itemsPerPage: query.limit,
+        q: query.q,
+        searchBy: query.searchBy,
+        familyId: query.familyId,
+      }));
+    } catch (error) {
+      if (sendStoredCatalogError(res, error)) return;
+      throw error;
+    }
+  },
+
+  async abcStoredCatalogItem(req: Request, res: Response) {
+    const auth = requirePermissions(req, ["costbook.read"]);
+    res.setHeader("Cache-Control", "no-store");
+    const { itemNumber } = abcItemParamsSchema.parse(req.params);
+    try {
+      res.json(await getStoredCatalogService().getItem(auth.orgId, itemNumber));
+    } catch (error) {
+      if (sendStoredCatalogError(res, error)) return;
+      throw error;
+    }
+  },
+
+  async abcStoredCatalogHierarchy(req: Request, res: Response) {
+    const auth = requirePermissions(req, ["costbook.read"]);
+    res.setHeader("Cache-Control", "no-store");
+    const { page, limit } = abcHierarchyQuerySchema.parse(req.query);
+    try {
+      res.json(await getStoredCatalogService().listHierarchy(auth.orgId, page, limit));
+    } catch (error) {
+      if (sendStoredCatalogError(res, error)) return;
+      throw error;
+    }
   },
 
   async listRegionalSupplierEvidence(req: Request, res: Response) {
