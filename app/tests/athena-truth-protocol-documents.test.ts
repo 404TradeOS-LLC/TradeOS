@@ -492,6 +492,22 @@ describe("AIE-011 document-assertion scan", () => {
     expect(result.ledger.withheldDocuments).toEqual([{ value: "permit required" }]);
   });
 
+  it("keeps the verified quote when the unsupported sentence is Markdown-emphasized", () => {
+    // CodeRabbit round 5 on PR #1280: "**A roofing permit is
+    // required.**" appended on the same line after the verified OSHA
+    // quote is a second sentence, not part of the quote — the split
+    // must recognize the boundary before Markdown emphasis, so
+    // grounding keeps the quote and pruning removes only the
+    // unsupported sentence. Unsupported text appended inside the
+    // same sentence is still rejected (see the same-sentence test).
+    const draft = `${OSHA_SENTENCE} **A roofing permit is required.**`;
+    const result = verifyDraftClaims(draft, oshaClaims(), { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("each employee on a scaffold more than 10 feet above a lower level");
+    expect(result.text).not.toContain("roofing permit is required");
+    expect(result.ledger.withheldDocuments).toHaveLength(1);
+  });
+
   it("withholds a second sentence that names the same section but asserts a new requirement", () => {
     // The second sentence names the admitted OSHA section, but it
     // asserts a permit requirement the claim does not support — naming

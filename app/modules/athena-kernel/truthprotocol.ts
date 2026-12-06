@@ -397,7 +397,15 @@ const MONEY_PATTERN = /\$\s?[\d,]+(?:\.\d{1,2})?/g;
  * binding to a subject named earlier in the same sentence.
  */
 function splitSentences(rawLine: string): string[] {
-  return rawLine.split(/(?<=\.)\s+(?=[A-Z])/);
+  // A sentence boundary also falls before Markdown emphasis
+  // (CodeRabbit round 5 on PR #1280): "…lower level. **A roofing
+  // permit is required.**" is two sentences, not one — without the
+  // split, the combined text fails grounding and pruning removes
+  // the verified quote with the unsupported sentence. The same
+  // spans drive verification and pruning, so both agree on the
+  // boundary. A sentence starting with a digit or lowercase word
+  // still does not split, as before.
+  return rawLine.split(/(?<=\.)\s+(?=[A-Z*_])/);
 }
 
 /** A figure on the line that is a computed total, not a priced row. */
