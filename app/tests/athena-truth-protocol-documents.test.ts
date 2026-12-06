@@ -227,6 +227,41 @@ describe("AIE-011 document-assertion scan", () => {
     expect(customer.text).toBe(draft);
   });
 
+  it("keeps a verified multi-sentence quotation the sentence scan splits", () => {
+    // The admitted phrase spans two sentences; neither sentence alone
+    // contains the whole phrase, so the sentence scan must not
+    // withhold the covered quotation — while a further sentence
+    // asserting something new stays withheld.
+    const passage = {
+      ...OSHA_SCAFFOLD_PASSAGE,
+      passageId: "10000000-0000-4000-8000-000000000032",
+      revisionId: "10000000-0000-4000-8000-000000000232",
+      title: "Permit Guide — A permit is required. This code requires an inspection.",
+      bodyText: "A permit is required. This code requires an inspection.",
+      sourceLocator: "permit-guide-2",
+    };
+    const claims = buildClaims({
+      sections: { knowledgeEngine: knowledgeSection({ documents: [passage] }) },
+      orgId: ORG_ID,
+      now: NOW,
+    });
+    expect(claims).toHaveLength(1);
+    expect(claims[0]?.state).toBe("verified");
+    const draft = "Permit Guide — A permit is required. This code requires an inspection.";
+    const result = verifyDraftClaims(draft, claims, { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(draft);
+    const extended = verifyDraftClaims(
+      `${draft} A permit is required for roofing in Terre Haute.`,
+      claims,
+      { now: NOW }
+    );
+    expect(extended.verdict).toBe("downgraded");
+    expect(extended.text).toContain("A permit is required.");
+    expect(extended.text).toContain("This code requires an inspection.");
+    expect(extended.text).not.toContain("for roofing in Terre Haute");
+  });
+
   it("does not treat a measurement decimal as a citation", () => {
     const result = verifyDraftClaims("The beam must span 10.5 feet.", [], { now: NOW });
     expect(result.verdict).toBe("passed");
