@@ -97,8 +97,19 @@ export const DOCUMENT_AUTHORITY_KINDS: readonly DocumentAuthorityKind[] = [
   "other",
 ];
 
+/**
+ * UUIDs are case-insensitive, but the planner compares manifest ids
+ * with the lowercase ids Postgres returns, and the advisory lock
+ * hashes the raw id string — an uppercase manifest id would miss
+ * the existing revision (a second current revision) and take a
+ * different lock from the lowercase publish of the same document.
+ * Canonicalize every UUID to lowercase at parse time, so the
+ * planner, the uniqueness checks, and the lock see one identity.
+ */
+const uuidLower = z.string().uuid().transform((value) => value.toLowerCase());
+
 const documentPassageEntrySchema = z.object({
-  passageId: z.string().uuid(),
+  passageId: uuidLower,
   passageOrdinal: z.number().int().min(0),
   sourceLocator: z.string().min(1).max(200),
   bodyText: z.string().min(1).max(DOCUMENT_IMPORT_MAX_BODY_CHARS),
@@ -106,8 +117,8 @@ const documentPassageEntrySchema = z.object({
 });
 
 const documentManifestEntrySchema = z.object({
-  documentId: z.string().uuid(),
-  revisionId: z.string().uuid(),
+  documentId: uuidLower,
+  revisionId: uuidLower,
   title: z.string().min(1).max(500),
   canonicalUrl: z.string().url().max(1000),
   authorityKind: z.enum(DOCUMENT_AUTHORITY_KINDS),
@@ -632,22 +643,28 @@ export async function withdrawDocumentRevision(
   if (!z.string().uuid().safeParse(input.revisionId).success) {
     throw new DocumentImportError("schema", `revisionId ${input.revisionId} is not a UUID`);
   }
+  // Same canonicalization as the manifest schemas: the lock hashes
+  // the raw string and the predicates compare against lowercase
+  // stored ids, so an uppercase withdraw must not split the lock or
+  // miss the rows.
+  const documentId = input.documentId.toLowerCase();
+  const revisionId = input.revisionId.toLowerCase();
   return client.$transaction(async (tx) => {
     await setIngestionFlag(tx);
-    await takeDocumentLock(tx, input.documentId);
+    await takeDocumentLock(tx, documentId);
     const rows = (await tx.$queryRaw(
       Prisma.sql`
         update knowledge_document_passage
         set publication_state = 'withdrawn'
-        where document_id = ${input.documentId}::uuid
-          and revision_id = ${input.revisionId}::uuid
+        where document_id = ${documentId}::uuid
+          and revision_id = ${revisionId}::uuid
           and publication_state in ('current', 'superseded')
         returning passage_id
       `,
     )) as { passage_id: string }[];
     return {
-      documentId: input.documentId,
-      revisionId: input.revisionId,
+      documentId,
+      revisionId,
       withdrawnPassages: rows.length,
     };
   });
