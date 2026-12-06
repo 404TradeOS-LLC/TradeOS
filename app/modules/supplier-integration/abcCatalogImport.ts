@@ -1011,13 +1011,18 @@ async function seedHierarchy(
       paths.push({ pathKey: hierarchyPathKey(levels), levels });
       report.hierarchyPathsSeen += 1;
     }
+    // One transaction per seed page, with the same explicit budget as the
+    // item pages: Prisma defaults interactive transactions to a 5 s
+    // timeout, and a slow seed page against the remote database exceeds
+    // it (live run 47599876745 failed on page 7 with "Transaction not
+    // found" while pages 1-6 committed).
     await db.$transaction(async (tx) => {
       await setIngestionFlag(tx);
       const counts = await upsertHierarchyPaths(tx, paths, deps.now());
       report.hierarchyAdded += counts.added;
       report.hierarchyUpdated += counts.updated;
       report.hierarchySkipped += counts.skipped;
-    });
+    }, { timeout: 120_000, maxWait: 10_000 });
     deps.log(`[abc-catalog-import] hierarchy page ${pageNumber}/${providerTotalPages ?? "?"} committed: ${report.hierarchyPathsSeen} paths seen`);
     pageNumber += 1;
   }
