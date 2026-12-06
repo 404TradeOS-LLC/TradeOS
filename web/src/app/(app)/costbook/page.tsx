@@ -256,6 +256,10 @@ export default async function CostbookPage({ searchParams }: { searchParams: Pro
                     <BookOpenText className="size-4" aria-hidden="true" />
                     Codes &amp; Permits
                   </Link>
+                  <Link href="/costbook/references" className={buttonVariants({ variant: "outline" })}>
+                    <BookOpenText className="size-4" aria-hidden="true" />
+                    References
+                  </Link>
                   <Link href="/costbook/research-review" className={buttonVariants({ variant: "outline" })}>
                     <FlaskConical className="size-4" aria-hidden="true" />
                     Open Research Review

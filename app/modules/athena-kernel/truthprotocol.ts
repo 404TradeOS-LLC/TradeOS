@@ -116,6 +116,28 @@
 //     together with its subject's rendered name (§5.2): a phrase with no
 //     subject, or with a different admitted subject, is invented.
 //     Phrases match longest first with consumed spans.
+//   - Document assertions (AIE-011 §5): a signal-based scan, separate
+//     from the named-fact scan above. It fires on a sentence that cites
+//     a code section (e.g. `210.52`, `1926.451(g)(1)`) or that pairs
+//     rule language (requires/must/shall/prohibited/minimum/maximum)
+//     with a document-source mention (code/standard/permit/guide/
+//     ordinance/citation/regulation/NEC/OSHA) — even when zero fact
+//     claims are admitted. A triggered sentence must bind to an
+//     admitted document `fact` claim with the same source subject +
+//     same phrase (exact-match-first); otherwise it is an invented
+//     document assertion. Its outcome differs from invented amounts:
+//     the sentence is WITHHELD from the rendered text (never added to
+//     the `invented` array that forces whole-draft refusal), listed as
+//     unverified in the refusal text with a labeled reference pointer
+//     ("see References" — the pure verifier has no canonical URL for
+//     an assertion with no admitted source, so it never invents one),
+//     verdict "downgraded" in contractor-chat; in customer-estimate
+//     the assertion never appears without review (the draft refuses).
+//     A sentence already grounded by any admitted fact claim — the
+//     named-fact scan matched its subject + phrase, or it names the
+//     subject / repeats the phrase of a line-bound fact claim — is
+//     never withheld, and a line the named-fact scan already marked
+//     invented is left to that refusal.
 //   - Dates and named facts were NOT scanned in Slice 3 — that gap was
 //     pinned by a test, and this AIE-005 follow-up replaces it with the
 //     coverage above. The gate must not be described as covering
@@ -177,6 +199,12 @@ export interface TruthProtocolLedgerEntry {
   }>;
   /** Parsed tokens only — never a draft sentence. */
   refused: Array<{ subject?: string; value: string; reason: string }>;
+  /**
+   * AIE-011: document assertions withheld from the rendered text.
+   * Parsed labels only (a citation, or "<source> <rule word>") —
+   * never a draft sentence. Present only when non-empty.
+   */
+  withheldDocuments?: Array<{ subject?: string; value: string }>;
   downgraded: Array<{ claimId: string; qualifier: string }>;
   refusalCode: TruthProtocolRefusalCode | null;
   checkedAt: string;
@@ -462,6 +490,25 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * Edge-aware phrase match, shared by the named-fact scan and the
+ * grounding check so the two can never disagree about whether a
+ * draft states a claim's phrase. The phrase must appear as a
+ * complete phrase, not inside a longer word — but its edges may be
+ * punctuation: `\b...\b` fails when a phrase ends in a full stop
+ * ("A permit is required." has no word boundary after the final
+ * period), so a stale claim's exact quote would miss the named-fact
+ * scan and slip past the claim-state decision through the grounding
+ * exemption. Lookarounds check the actual phrase edges instead.
+ */
+function phrasePattern(phrase: string): RegExp {
+  return new RegExp(`(?<!\\w)${escapeRegExp(phrase)}(?!\\w)`, "g");
+}
+
+function phraseOccurs(text: string, phrase: string): boolean {
+  return phrasePattern(phrase).test(text);
+}
+
 function measurementUnit(unit: string): string {
   const normalized = normalizeUnit(unit);
   return normalized === "sf" ? "sq ft" : normalized;
@@ -608,6 +655,9 @@ interface MatchedAssertion {
   effectiveState: EffectiveState;
   /** The line the assertion was found on (normalized), for qualifier checks. */
   line: string;
+  /** Index of that line in the draft, so the qualifier check can
+   *  read the retained (post-pruning) line instead of the original. */
+  lineIndex: number;
   /**
    * Character span within `line` this assertion occupies, for qualifier
    * checks: from its bound subject to the next subject mention on the
@@ -664,6 +714,8 @@ function evidenceKindLabel(kind: AthenaClaim["evidence"][number]["kind"]): strin
       return "reference data";
     case "reviewed-registry":
       return "reviewed reference";
+    case "document":
+      return "document passage";
     case "org-memory":
       return "saved preference";
     case "user-supplied":
@@ -699,13 +751,304 @@ function lineHasQualifier(
   return false;
 }
 
+// --- Document-assertion scan (AIE-011 §5) --------------------------------
+
+/**
+ * A withheld document assertion, recorded as parsed tokens only —
+ * never a draft sentence. `value` is the label the refusal text
+ * lists: a citation ("210.52", "NEC 210.52") or a "<source> <rule
+ * word>" pair ("permit required").
+ */
+interface WithheldDocumentAssertion {
+  subject?: string;
+  value: string;
+  lineIndex: number;
+  sentenceIndex: number;
+}
+
+/**
+ * Code-section citation: a letter-prefixed section (R311.7) or two
+ * or more digits on both sides of the dot (210.52, 1926.451), with
+ * optional sub-paragraphs ((g)(1)). A bare decimal needs two digits
+ * after the dot, so "10.5 feet" never matches; "$10.50" and
+ * "$ 10.50" are excluded by the money guard in
+ * `findDocumentCitation`, and a dotted date ("12.15.2026") by the
+ * year-component guard there.
+ */
+const DOCUMENT_CITATION_PATTERN =
+  /\b(?:[A-Za-z]\d{1,4}\.\d{1,4}|\d{2,4}\.\d{2,4})(?:\([a-z0-9]+\))*/gi;
+
+const DOCUMENT_RULE_WORD_PATTERN =
+  /\b(requires?|required|must|shall|prohibited|prohibits?|minimum|maximum)\b/i;
+
+const DOCUMENT_SOURCE_PATTERN =
+  /\b(code|standard|permit|guide|ordinance|citation|regulation|nec|osha)\b/i;
+
+/** Source words that may name a citation ("NEC 210.52"). */
+const DOCUMENT_CITATION_SOURCE_WORDS = new Set([
+  "nec",
+  "osha",
+  "code",
+  "section",
+  "standard",
+  "ordinance",
+  "regulation",
+  "guide",
+  "permit",
+]);
+
+const DOCUMENT_UNIT_AFTER_PATTERN =
+  /^\s*(feet|foot|inches|inch|yards|yard|meters|meter|metres|metre|centimeters|centimetres|centimeter|centimetre|millimeters|millimetres|millimeter|millimetre|sq\s*ft|sqft|sf|lb|lbs|gal|hr|day|days|ft|in|yd|cm|mm|lf|m)\b/i;
+
+/**
+ * The citation in a sentence, if any — with the source word naming
+ * it when one immediately precedes it ("NEC 210.52"). Guards: a
+ * match that is part of a money token ($10.50), part of a larger
+ * number (1,210.52), followed by a measurement unit (10.50 feet),
+ * or part of a dotted date (12.15.2026) is not a citation. An
+ * explicitly named citation keeps precedence over the unit guard
+ * (see `findAllDocumentCitations`).
+ */
+function findDocumentCitation(sentence: string): { citation: string; subject?: string } | null {
+  return findAllDocumentCitations(sentence)[0] ?? null;
+}
+
+/**
+ * Every citation in a sentence, under the same guards as
+ * `findDocumentCitation` — the citation-pointer exemption needs all
+ * of them, not just the first.
+ */
+function findAllDocumentCitations(sentence: string): Array<{ citation: string; subject?: string }> {
+  const found: Array<{ citation: string; subject?: string }> = [];
+  // Money spans first: a citation match inside a money token
+  // ("$ 10.50" — the space after "$" defeats the "$"-before check
+  // below) is a price, not a section.
+  MONEY_PATTERN.lastIndex = 0;
+  const moneySpans = [...sentence.matchAll(MONEY_PATTERN)].map((moneyMatch) => ({
+    start: moneyMatch.index ?? 0,
+    end: (moneyMatch.index ?? 0) + moneyMatch[0].length,
+  }));
+  DOCUMENT_CITATION_PATTERN.lastIndex = 0;
+  for (const match of sentence.matchAll(DOCUMENT_CITATION_PATTERN)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    if (moneySpans.some((span) => start >= span.start && start < span.end)) continue;
+    const before = sentence[start - 1];
+    // Money ($10.50), a larger number (1,210.52), and a time
+    // (09:00:00.000Z — the ".000" milliseconds are not a section).
+    if (before === "$" || before === "," || before === ":" || (before !== undefined && /\d/.test(before))) continue;
+    // An explicitly named citation ("NEC 210.52") takes precedence
+    // over the unit heuristic: the word after it is a preposition
+    // ("in kitchens"), not a measurement. An uncited match keeps
+    // the guard, so "10.50 in." is still a measurement, not a
+    // section.
+    const precedingWord = sentence
+      .slice(0, start)
+      .match(/([A-Za-z]+)\s*$/);
+    const sourceWord = precedingWord?.[1]?.toLowerCase();
+    const named =
+      sourceWord !== undefined && DOCUMENT_CITATION_SOURCE_WORDS.has(sourceWord);
+    if (!named && DOCUMENT_UNIT_AFTER_PATTERN.test(sentence.slice(end))) continue;
+    // A dotted run whose later component is a year is a date, not a
+    // section ("12.15.2026"): the year must not be the FIRST
+    // component — "1926.451" starts with 1926, and that is the OSHA
+    // part number, not a year.
+    let runStart = start;
+    while (runStart > 0 && /[\d.]/.test(sentence[runStart - 1] ?? "")) runStart -= 1;
+    let runEnd = end;
+    while (runEnd < sentence.length && /[\d.]/.test(sentence[runEnd] ?? "")) runEnd += 1;
+    const runComponents = sentence.slice(runStart, runEnd).split(".");
+    if (runComponents.slice(1).some((component) => /^(?:19|20)\d\d$/.test(component))) continue;
+    found.push({
+      citation: match[0],
+      ...(named ? { subject: sourceWord } : {}),
+    });
+  }
+  return found;
+}
+
+/** Whether a citation names an admitted fact subject: the named
+ *  "OSHA 1926.451(g)(1)" matches that subject, and a bare section
+ *  number matches a subject ending in it — but only when the
+ *  citation names no authority. When an authority is named, the
+ *  authority must match: "NEC 1926.451(g)(1)" must not match the
+ *  OSHA subject by section number alone (CodeRabbit round 3: the
+ *  bare-section fallback let a differently-named citation pass the
+ *  pointer check). */
+function citationSupportedByFactSubjects(
+  citation: { citation: string; subject?: string },
+  factSubjects: Map<string, string>,
+): boolean {
+  const named = citation.subject
+    ? normalizeText(`${citation.subject} ${citation.citation}`)
+    : null;
+  const bare = normalizeText(citation.citation);
+  for (const key of factSubjects.keys()) {
+    if (named !== null) {
+      if (key === named) return true;
+    } else if (key === bare || key.endsWith(` ${bare}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Attribution scaffolding around an exact quote: a leading
+ *  preposition or reporting verb, an article, or a conjunction.
+ *  Any other leftover word after the phrase and its subject are
+ *  stripped is an added condition the evidence does not establish. */
+const FACT_PHRASE_SCAFFOLDING = new Set([
+  "per", "in", "under", "according", "to", "see", "as", "from", "via",
+  "the", "a", "an", "says", "states", "notes", "reads", "and", "or",
+]);
+
+/**
+ * Whether a sentence asserts nothing beyond an admitted phrase:
+ * the sentence is the phrase plus its subject attribution and
+ * terminal punctuation, nothing more. The phrase, the subject
+ * name, and attribution scaffolding are stripped; any remaining
+ * word is an added condition ("for roofing in Terre Haute"), so
+ * the sentence is not grounded by the phrase alone — the phrase
+ * match must not verify a condition the evidence never states. A
+ * multi-sentence quotation is covered by the span branch in
+ * `sentenceGroundedByFactClaim`, not by this check.
+ */
+function sentenceCoveredByFactPhrase(sentence: string, phrase: string, subjectKey: string): boolean {
+  if (!phraseOccurs(sentence, phrase)) return false;
+  const withoutPhrase = sentence.replace(phrasePattern(phrase), " ");
+  const subjectPattern = new RegExp(`(?<!\\w)${escapeRegExp(subjectKey)}(?!\\w)`, "g");
+  const remainder = withoutPhrase
+    .replace(subjectPattern, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0);
+  return remainder.every((word) => FACT_PHRASE_SCAFFOLDING.has(word));
+}
+
+/** Whether a sentence names a money amount ("$500.00"). The
+ *  shared money pattern is global, so the scan restarts it. */
+function sentenceHasMoney(sentence: string): boolean {
+  MONEY_PATTERN.lastIndex = 0;
+  return MONEY_PATTERN.test(sentence);
+}
+
+/** Rule language + document-source mention in one sentence, if any. */
+function findDocumentRuleAssertion(sentence: string): { sourceMention: string; ruleWord: string } | null {
+  const rule = sentence.match(DOCUMENT_RULE_WORD_PATTERN);
+  const source = sentence.match(DOCUMENT_SOURCE_PATTERN);
+  if (!rule || !source) return null;
+  return { sourceMention: source[0].toLowerCase(), ruleWord: rule[0].toLowerCase() };
+}
+
+/**
+ * Whether a sentence is already grounded by an admitted fact claim
+ * (any evidence kind — the named-fact scan owns grounded facts, the
+ * document scan only fires on ungrounded ones). Grounded means the
+ * line binds to a claim (subject + phrase both on the line, with the
+ * phrase matched on its actual edges, the same matcher the
+ * named-fact scan uses) and the sentence either repeats the phrase
+ * (a restatement), is covered by the admitted phrase's matched span
+ * on the line (a multi-sentence quotation split by the sentence
+ * scan — each sentence is inside the span, or starts with the
+ * subject mention that precedes the span and ends inside it), or
+ * is a citation-pointer: it names the subject but asserts no rule
+ * of its own, and every citation it points to is supported by an
+ * admitted claim. A pointer that also names an unsupported section
+ * is not exempt — the unsupported citation is the assertion. A
+ * sentence that names the subject and pairs rule language with a
+ * document source asserts something new on the same line and is
+ * NOT grounded by the claim — the document scan withholds it
+ * unless it binds to an admitted claim of its own.
+ * A sentence that merely overlaps a matched span but extends past
+ * it asserts more than the admitted phrase and is NOT covered.
+ */
+function sentenceGroundedByFactClaim(
+  sentence: string,
+  line: string,
+  factPhrases: Array<{ phrase: string; subjectKey: string; claim: AthenaClaim }>,
+  factSubjects: Map<string, string>,
+  sentenceSpan: { start: number; end: number } | null = null,
+  matchedFactSpans: Array<{ start: number; end: number; subjectKey: string }> = []
+): boolean {
+  for (const entry of factPhrases) {
+    const subjectName = factSubjects.get(entry.subjectKey);
+    if (!subjectName) continue;
+    const subjectKey = normalizeText(subjectName);
+    if (!line.includes(subjectKey) || !phraseOccurs(line, entry.phrase)) continue;
+    // The sentence is grounded by the phrase only when it asserts
+    // nothing beyond it: a phrase that merely occurs in the
+    // sentence must not verify an added condition ("for roofing in
+    // Terre Haute") the evidence never states.
+    if (sentenceCoveredByFactPhrase(sentence, entry.phrase, subjectKey)) return true;
+    if (sentenceSpan !== null) {
+      for (const span of matchedFactSpans) {
+        if (span.subjectKey !== entry.subjectKey) continue;
+        if (sentenceSpan.start >= span.start && sentenceSpan.end <= span.end) return true;
+        // The sentence starts with the subject mention that the
+        // claim renders before its phrase ("Permit Guide — ...")
+        // and ends inside the admitted span: the sentence is the
+        // first sentence of the covered quotation, not a new
+        // assertion.
+        if (
+          sentenceSpan.start < span.start &&
+          sentenceSpan.end > span.start &&
+          sentenceSpan.end <= span.end
+        ) {
+          const prefix = line
+            .slice(sentenceSpan.start, span.start)
+            .trim()
+            .replace(/\s*—\s*$/, "");
+          if (prefix === span.subjectKey) return true;
+        }
+      }
+    }
+    // A citation-pointer names the subject and asserts no rule of
+    // its own — but only when every citation it points to is
+    // supported. "See OSHA 1926.451(g)(1) and NEC 210.52." names
+    // the admitted OSHA section and an unsupported NEC section:
+    // exempting the whole pointer would let the NEC citation
+    // through unverified.
+    if (sentence.includes(subjectKey) && !findDocumentRuleAssertion(sentence)) {
+      const citations = findAllDocumentCitations(sentence);
+      if (citations.every((citation) => citationSupportedByFactSubjects(citation, factSubjects))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Rebuilds the draft with withheld sentences removed. */
+function pruneWithheldSentences(
+  draftLines: string[],
+  withheld: WithheldDocumentAssertion[]
+): string {
+  const byLine = new Map<number, Set<number>>();
+  for (const item of withheld) {
+    const set = byLine.get(item.lineIndex) ?? new Set<number>();
+    set.add(item.sentenceIndex);
+    byLine.set(item.lineIndex, set);
+  }
+  return draftLines
+    .map((line, lineIndex) => {
+      const remove = byLine.get(lineIndex);
+      if (!remove || remove.size === 0) return line;
+      return splitSentences(line)
+        .filter((_, sentenceIndex) => !remove.has(sentenceIndex))
+        .join(" ");
+    })
+    .join("\n");
+}
+
 // --- Refusal text ("say what is missing", §5.2 step 3) --------------------
 
 function buildRefusalText(
   invented: InventedAssertion[],
   conflictingGroups: Array<{ subjectName: string; claims: AthenaClaim[] }>,
   customerBlocked: MatchedAssertion[],
-  destination: TruthProtocolDestination
+  destination: TruthProtocolDestination,
+  withheldDocuments: WithheldDocumentAssertion[] = []
 ): string {
   const lines: string[] = [
     "I couldn't verify that draft against your Costbook or reference data, so I'm leaving the unsupported values out.",
@@ -743,6 +1086,17 @@ function buildRefusalText(
   }
   if (invented.length > 0) {
     lines.push("", "If you can confirm the price, share it and I'll use it.");
+  }
+  // AIE-011: withheld document assertions are listed as unverified
+  // with a labeled reference pointer — never a URL (the pure verifier
+  // has no canonical URL for an assertion with no admitted source).
+  // The renderer may deep-link "References" to the References view.
+  if (withheldDocuments.length > 0) {
+    lines.push("", "What I couldn't verify as a document rule (withheld as unverified):");
+    for (const item of withheldDocuments) {
+      const subject = item.subject ? `${item.subject} — ` : "";
+      lines.push(`- ${subject}${item.value} (unverified — no admitted document source; see References)`);
+    }
   }
   return lines.join("\n");
 }
@@ -831,9 +1185,14 @@ export function verifyDraftClaims(
   const invented: InventedAssertion[] = [];
   const totals: TotalAssertion[] = [];
   const downgraded: Array<{ claimId: string; qualifier: string }> = [];
+  // AIE-011: document assertions withheld from the rendered text.
+  // Kept separate from `invented` on purpose: they downgrade the
+  // draft in contractor-chat instead of refusing it outright.
+  const withheldDocuments: WithheldDocumentAssertion[] = [];
 
   const draftLines = draftText.split("\n");
-  for (const rawLine of draftLines) {
+  for (let lineIndex = 0; lineIndex < draftLines.length; lineIndex++) {
+    const rawLine = draftLines[lineIndex];
     const line = normalizeText(rawLine);
 
     // Amounts: scanned per sentence, not per line — a price binds only
@@ -920,6 +1279,7 @@ export function verifyDraftClaims(
           claim,
           effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
           line: sentence,
+          lineIndex,
           span: {
             start: Math.min(bound.index, tokenIndex),
             end: nextSubject ? nextSubject.index : sentence.length,
@@ -954,6 +1314,7 @@ export function verifyDraftClaims(
             claim,
             effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
             line: sentence,
+            lineIndex,
             span: { start: 0, end: sentence.length },
           });
           continue;
@@ -994,6 +1355,7 @@ export function verifyDraftClaims(
           claim,
           effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
           line: sentence,
+          lineIndex,
           span: {
             start: Math.min(bound.index, token.index),
             end: nextSubject ? nextSubject.index : sentence.length,
@@ -1045,6 +1407,7 @@ export function verifyDraftClaims(
           claim,
           effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
           line,
+          lineIndex,
           span: { start: 0, end: line.length },
         });
       }
@@ -1078,6 +1441,7 @@ export function verifyDraftClaims(
             claim,
             effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
             line,
+            lineIndex,
             span: { start: 0, end: line.length },
           });
           break;
@@ -1094,25 +1458,52 @@ export function verifyDraftClaims(
     // recognized longer phrase is never rescanned as a shorter one.
     // Every occurrence is checked — the same phrase about a second
     // subject on the same line is a second assertion, not a repeat.
+    // Matched spans are kept for the document scan below: a sentence
+    // covered by an admitted phrase's span is grounded even when the
+    // sentence scan split the quotation across sentences.
+    const matchedFactSpans: Array<{ start: number; end: number; subjectKey: string }> = [];
     if (factPhrases.length > 0) {
       const consumedSpans: Array<{ start: number; end: number }> = [];
       for (const { phrase, subjectKey, claim } of factPhrases) {
-        const pattern = new RegExp(`\\b${escapeRegExp(phrase)}\\b`, "g");
+        const pattern = phrasePattern(phrase);
         for (const factMatch of line.matchAll(pattern)) {
           const start = factMatch.index ?? 0;
           const end = start + factMatch[0].length;
-          if (consumedSpans.some((span) => start < span.end && end > span.start)) continue;
-          consumedSpans.push({ start, end });
+          // Only an occurrence fully contained in an earlier
+          // matched span repeats the same text and stays skipped.
+          // A partly overlapping occurrence extends past the span
+          // and still gets its own claim-state decision — a stale
+          // phrase that runs past a current one must be evaluated,
+          // not silently consumed by it.
+          if (consumedSpans.some((span) => start >= span.start && end <= span.end)) continue;
           const presentSubjects: string[] = [];
           for (const key of factSubjects.keys()) {
             if (line.indexOf(key) >= 0) presentSubjects.push(key);
           }
+          if (!presentSubjects.includes(subjectKey)) {
+            // Two admitted sources can state the same phrase under
+            // different titles ("County Guide" and "City Guide"
+            // both saying "A permit is required."). The source is
+            // resolved before the span is consumed: when another
+            // claim states this phrase under a subject named on
+            // the line, this claim leaves the occurrence alone so
+            // the matching claim can verify the quote. Only when
+            // no admitted source matches does the phrase refuse.
+            const boundElsewhere = factPhrases.some(
+              (candidate) =>
+                candidate.phrase === phrase && presentSubjects.includes(candidate.subjectKey),
+            );
+            if (boundElsewhere) continue;
+          }
+          consumedSpans.push({ start, end });
           if (presentSubjects.includes(subjectKey)) {
+            matchedFactSpans.push({ start, end, subjectKey });
             matched.push({
               kind: "fact",
               claim,
               effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
               line,
+              lineIndex,
               span: { start: 0, end: line.length },
             });
           } else {
@@ -1123,6 +1514,95 @@ export function verifyDraftClaims(
             });
           }
         }
+      }
+    }
+
+    // Document assertions (AIE-011 §5): signal-based, and the only
+    // scan that fires with zero admitted fact claims. A triggered
+    // sentence must bind to an admitted document fact claim — same
+    // source subject + same phrase, exact-match-first — or it is
+    // withheld, never invented: it never enters the `invented` array
+    // that forces whole-draft refusal. A sentence already grounded by
+    // any admitted fact claim, or on a line the named-fact scan just
+    // marked invented, is left alone.
+    {
+      // The named-fact scan above already ran for this line: a fact
+      // invention on this line means the draft refuses anyway, so the
+      // document scan leaves the line to that refusal.
+      const factInventedOnLine = invented.some(
+        (item) => item.kind === "fact" && line.includes(normalizeText(item.value))
+      );
+      if (!factInventedOnLine) {
+        const sentences = splitSentences(rawLine);
+        // Each sentence's span on the normalized line, in order, so
+        // grounding can tell whether a sentence is covered by an
+        // admitted phrase's matched span (a multi-sentence
+        // quotation) rather than merely overlapping it.
+        let searchFrom = 0;
+        const sentenceSpans = sentences.map((rawSentence) => {
+          const normalized = normalizeText(rawSentence);
+          if (!normalized) return null;
+          const start = line.indexOf(normalized, searchFrom);
+          if (start < 0) return null;
+          const span = { start, end: start + normalized.length };
+          searchFrom = span.end;
+          return span;
+        });
+        sentences.forEach((rawSentence, sentenceIndex) => {
+          const sentence = normalizeText(rawSentence);
+          if (!sentence) return;
+          if (
+            sentenceGroundedByFactClaim(
+              sentence,
+              line,
+              factPhrases,
+              factSubjects,
+              sentenceSpans[sentenceIndex] ?? null,
+              matchedFactSpans
+            )
+          )
+            return;
+          const citation = findDocumentCitation(sentence);
+          // A structured allowance label ("Allowance: Permit fee
+          // (maximum budget) — $500.00") is a reviewed amount line,
+          // not a document assertion: its amount check is the
+          // amount scan's job, and "permit" / "maximum" in the
+          // label must not trip the document scan. The exemption
+          // needs the structured amount, not just the prefix: a
+          // bare "Allowance:" line with no amount ("Allowance: The
+          // building code requires a roofing permit.") is an
+          // unsupported requirement, not a reviewed label, so it
+          // still goes through the document scan.
+          const isAllowanceLabel =
+            sentence.startsWith("allowance:") && sentenceHasMoney(sentence);
+          const rule = citation || isAllowanceLabel ? null : findDocumentRuleAssertion(sentence);
+          if (!citation && !rule) return;
+          if (citation) {
+            // A citation-pointer naming an admitted section and an
+            // unsupported one withholds on the unsupported citation:
+            // the admitted section is not the problem. A sentence
+            // that asserts a rule under a citation withholds on its
+            // own citation, as before.
+            const target =
+              findDocumentRuleAssertion(sentence) === null
+                ? findAllDocumentCitations(sentence).find(
+                    (candidate) => !citationSupportedByFactSubjects(candidate, factSubjects),
+                  ) ?? citation
+                : citation;
+            withheldDocuments.push({
+              ...(target.subject !== undefined ? { subject: target.subject } : {}),
+              value: target.citation,
+              lineIndex,
+              sentenceIndex,
+            });
+          } else if (rule) {
+            withheldDocuments.push({
+              value: `${rule.sourceMention} ${rule.ruleWord}`,
+              lineIndex,
+              sentenceIndex,
+            });
+          }
+        });
       }
     }
   }
@@ -1180,7 +1660,12 @@ export function verifyDraftClaims(
     conflictingMatched.length > 0 ||
     unknownMatched.length > 0 ||
     customerBlocked.length > 0 ||
-    totalRefused;
+    totalRefused ||
+    // AIE-011: in customer-estimate a withheld document assertion
+    // refuses the draft — the assertion never appears without review.
+    // In contractor-chat it downgrades instead (handled below), so
+    // it never enters `hasRefusal` there.
+    (destination === "customer-estimate" && withheldDocuments.length > 0);
   const refusalCode: TruthProtocolRefusalCode | null = hasRefusal
     ? conflictingMatched.length > 0
       ? "truth_protocol_conflict_refusal"
@@ -1229,6 +1714,14 @@ export function verifyDraftClaims(
       })),
     ],
     downgraded: [],
+    ...(withheldDocuments.length > 0
+      ? {
+          withheldDocuments: withheldDocuments.map((item) => ({
+            ...(item.subject !== undefined ? { subject: item.subject } : {}),
+            value: item.value,
+          })),
+        }
+      : {}),
     refusalCode,
     checkedAt: now.toISOString(),
   };
@@ -1262,7 +1755,7 @@ export function verifyDraftClaims(
     }
     return {
       verdict: "refused",
-      text: buildRefusalText(invented, conflictingGroups, customerBlocked, destination),
+      text: buildRefusalText(invented, conflictingGroups, customerBlocked, destination, withheldDocuments),
       warnings: [
         {
           code: refusalCode as string,
@@ -1282,13 +1775,36 @@ export function verifyDraftClaims(
   // already carrying its qualifier on the same line passes untouched; a
   // user-supplied claim repeated plainly passes — the contractor's own
   // words need no qualifier.
+  // The retained text is computed first: a qualifier that lives in
+  // a sentence pruning removes ("This rule is stale, and a roofing
+  // permit is required.") must not suppress the downgrade note —
+  // the rendered text would otherwise carry the rule with no stale
+  // label at all. Whole-line assertions (facts, measurements,
+  // statuses) are checked against their retained line; sentence-
+  // bound ones (amounts, dates) against their own sentence, which
+  // counts only when that sentence survives in the retained text.
+  const retainedText =
+    withheldDocuments.length > 0 ? pruneWithheldSentences(draftLines, withheldDocuments) : draftText;
+  const retainedLines = retainedText.split("\n").map((line) => normalizeText(line));
   const downgradeNotes: string[] = [];
   const seenDowngrades = new Set<string>();
   for (const item of matched) {
     const action = decisionFor(item.effectiveState.state, destination);
     if (action !== "downgrade") continue;
     if (isUserSupplied(item.claim)) continue;
-    if (lineHasQualifier(item.line, item.effectiveState, item.span)) continue;
+    const lineBound =
+      item.kind === "fact" || item.kind === "measurement" || item.kind === "status";
+    let checkLine: string;
+    let checkSpan: { start: number; end: number };
+    if (lineBound) {
+      checkLine = retainedLines[item.lineIndex] ?? "";
+      checkSpan = { start: 0, end: checkLine.length };
+    } else {
+      const retainedLine = retainedLines[item.lineIndex] ?? "";
+      checkLine = retainedLine.includes(item.line) ? item.line : "";
+      checkSpan = item.span;
+    }
+    if (lineHasQualifier(checkLine, item.effectiveState, checkSpan)) continue;
     if (seenDowngrades.has(item.claim.id)) continue;
     seenDowngrades.add(item.claim.id);
     const qualifier = qualifierFor(item.claim, item.effectiveState);
@@ -1296,20 +1812,38 @@ export function verifyDraftClaims(
     downgradeNotes.push(`Note: ${qualifier}.`);
   }
 
-  if (downgraded.length > 0) {
+  if (downgraded.length > 0 || withheldDocuments.length > 0) {
     ledger.verdict = "downgraded";
     ledger.downgraded = downgraded;
-    const warnings: AthenaWarning[] = downgraded.map((entry) => {
-      const item = matched.find((candidate) => candidate.claim.id === entry.claimId);
-      const state = item?.effectiveState.state ?? "unverified";
-      return {
-        code: state === "stale" ? "truth_protocol_stale_claim" : "truth_protocol_unverified_claim",
-        message: entry.qualifier,
-      };
-    });
+    // AIE-011: withheld document assertions are listed as unverified
+    // with the labeled reference pointer, and their sentences are
+    // removed from the rendered text. The pointer names the
+    // References view — no URL is invented for an assertion with no
+    // admitted source.
+    const documentLabel = (item: WithheldDocumentAssertion): string =>
+      `${item.subject ? `${item.subject} — ` : ""}${item.value}`;
+    const documentNotes = withheldDocuments.map(
+      (item) => `Note: withheld as unverified — ${documentLabel(item)} (no admitted document source; see References).`
+    );
+    const warnings: AthenaWarning[] = [
+      ...downgraded.map((entry) => {
+        const item = matched.find((candidate) => candidate.claim.id === entry.claimId);
+        const state = item?.effectiveState.state ?? "unverified";
+        return {
+          code: state === "stale" ? "truth_protocol_stale_claim" : "truth_protocol_unverified_claim",
+          message: entry.qualifier,
+        };
+      }),
+      ...withheldDocuments.map((item) => ({
+        code: "truth_protocol_document_withheld",
+        message: `Withheld as unverified — ${documentLabel(item)} (no admitted document source; see References).`,
+      })),
+    ];
+    const text = retainedText;
+    const notes = [...downgradeNotes, ...documentNotes];
     return {
       verdict: "downgraded",
-      text: `${draftText}\n\n${downgradeNotes.join("\n")}`,
+      text: notes.length > 0 ? `${text}\n\n${notes.join("\n")}` : text,
       warnings,
       ledger,
       refusalCode: null,
