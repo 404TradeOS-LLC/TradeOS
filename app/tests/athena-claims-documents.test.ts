@@ -107,6 +107,31 @@ describe("AIE-011 document fact claims", () => {
     expect(claims[0]?.reason).toBe("evidence expired 2026-10-31");
   });
 
+  it("marks a passage with an unparseable check timestamp unverified, never documented", () => {
+    // A truthy but unparseable sourceCheckedAt ("not-a-date")
+    // used to pass the string guard and verify with no expiry.
+    const bad = docRow({ sourceCheckedAt: "not-a-date" });
+    const claims = build([bad]);
+    expect(claims).toHaveLength(1);
+    expect(claims[0]?.state).toBe("unverified");
+    expect(claims[0]?.reason).toBe("no recorded source/date");
+    expect(claims[0]?.evidence[0]?.provenanceStatus).toBe("unverified-legacy");
+    expect(claims[0]?.evidence[0]?.expiresAt).toBeUndefined();
+  });
+
+  it("marks a passage with a future check timestamp unverified, never documented", () => {
+    // A check dated after now cannot have happened yet: the
+    // passage stays unverified instead of verifying with a future
+    // expiry.
+    const future = docRow({ sourceCheckedAt: "2026-12-10T00:00:00Z" });
+    const claims = build([future]);
+    expect(claims).toHaveLength(1);
+    expect(claims[0]?.state).toBe("unverified");
+    expect(claims[0]?.reason).toBe("no recorded source/date");
+    expect(claims[0]?.evidence[0]?.provenanceStatus).toBe("unverified-legacy");
+    expect(claims[0]?.evidence[0]?.expiresAt).toBeUndefined();
+  });
+
   it("marks a passage with no recorded check unverified, never current", () => {
     const guide = DOCUMENT_FIXTURE_CORPUS.find(
       (row) => row.passageId === "10000000-0000-4000-8000-000000000005"

@@ -193,8 +193,10 @@ function parseTimestamp(value: string | null | undefined): number | null {
  * Freshness for one passage at `now` (design §4). A superseded
  * passage is superseded regardless of its check clock; a current
  * passage with no recorded check is unverified, never current; a
- * current passage past its recheck window is stale. A failed check
- * does not advance the clock — only `source_checked_at` moves it.
+ * current passage past its recheck window is stale. A check dated
+ * after `now` is unverified too — it cannot have happened yet. A
+ * failed check does not advance the clock — only `source_checked_at`
+ * moves it.
  */
 export function freshnessForPassage(row: DocumentPassageRow, now: Date): DocumentFreshness {
   if (row.publicationState === "superseded") {
@@ -211,6 +213,17 @@ export function freshnessForPassage(row: DocumentPassageRow, now: Date): Documen
       status: "unverified",
       label: "Unverified — source date or applicability unavailable",
       lastVerified: null,
+      supersededByRevisionId: null,
+    };
+  }
+  // A check dated after now cannot have happened yet: the passage
+  // is unverified, never "Current" on a future check — same rule
+  // the importer enforces and the claim builder applies.
+  if (checkedAt > now.getTime()) {
+    return {
+      status: "unverified",
+      label: "Unverified — source check date is in the future",
+      lastVerified: isoDatePart(row.sourceCheckedAt),
       supersededByRevisionId: null,
     };
   }
@@ -616,9 +629,11 @@ async function fetchDocumentCandidates(
   // climate zone" — product key + title), while the pure scorer's
   // combined haystack admits it. The combined vector reproduces
   // `search_vector` (title + body) plus the product-key / trade-tag
-  // metadata, under the same english stemming. It is computed per
-  // row, like the old metadata arm — the GIN index on
-  // `search_vector` does not cover it.
+  // metadata and the source locator, under the same english
+  // stemming. It is computed per row, like the old metadata arm —
+  // the GIN index on `search_vector` does not cover it. A section
+  // number that appears only in the locator ("210.52(A)(1)") must
+  // still reach the candidate set, as the pure scorer admits it.
   //
   // Admission filters go in the WHERE before LIMIT, or excluded rows
   // crowd out eligible ones: 200 superseded matches above a current
@@ -626,7 +641,7 @@ async function fetchDocumentCandidates(
   // The pure `admitAndRankDocumentPassages` re-checks every filter
   // in-process as defense in depth; this WHERE only decides which
   // rows reach it.
-  const searchableVector = Prisma.sql`to_tsvector('english', coalesce(title, '') || ' ' || coalesce(body_text, '') || ' ' || coalesce(array_to_string(product_keys, ' '), '') || ' ' || coalesce(array_to_string(trade_tags, ' '), ''))`;
+  const searchableVector = Prisma.sql`to_tsvector('english', coalesce(title, '') || ' ' || coalesce(body_text, '') || ' ' || coalesce(source_locator, '') || ' ' || coalesce(array_to_string(product_keys, ' '), '') || ' ' || coalesce(array_to_string(trade_tags, ' '), ''))`;
   const conditions: Prisma.Sql[] = [
     Prisma.sql`(${searchableVector} @@ ${tsquery})`,
     Prisma.sql`review_state = 'approved'`,

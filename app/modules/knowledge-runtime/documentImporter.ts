@@ -210,7 +210,10 @@ function isValidCalendarDate(value: string): boolean {
  * bounded quarantine reason on the first failing check (details list
  * every failure found in that check); writes nothing.
  */
-export function validateDocumentManifest(input: unknown): DocumentManifestValidation {
+export function validateDocumentManifest(
+  input: unknown,
+  now: Date = new Date(),
+): DocumentManifestValidation {
   const parsed = documentManifestSchema.safeParse(input);
   if (!parsed.success) {
     const details = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
@@ -290,6 +293,15 @@ export function validateDocumentManifest(input: unknown): DocumentManifestValida
         `document ${doc.documentId} effectiveTo ${doc.effectiveTo} precedes effectiveFrom ${doc.effectiveFrom}`,
       );
     }
+    // A check timestamp in the future cannot have happened yet: a
+    // manifest asserting one is quarantined, not published — the
+    // claim builder and search would otherwise treat the passage
+    // as documented/current on a check that never occurred.
+    if (Date.parse(doc.sourceCheckedAt) > now.getTime()) {
+      details.push(
+        `document ${doc.documentId} sourceCheckedAt ${doc.sourceCheckedAt} is in the future`,
+      );
+    }
   }
   if (totalBodyChars > DOCUMENT_IMPORT_MAX_TOTAL_BODY_CHARS) {
     details.push(
@@ -302,7 +314,7 @@ export function validateDocumentManifest(input: unknown): DocumentManifestValida
     if (/hash mismatch/.test(joined)) reason = "hash-mismatch";
     else if (/appears more than once/.test(joined)) reason = "duplicate-id";
     else if (/two passages at ordinal/.test(joined)) reason = "duplicate-ordinal";
-    else if (/neither publishedOn|non-calendar date|precedes effectiveFrom/.test(joined))
+    else if (/neither publishedOn|non-calendar date|precedes effectiveFrom|is in the future/.test(joined))
       reason = "invalid-dates";
     else if (/exceeds/.test(joined)) reason = "size-limit";
     return { ok: false, reason, details };
@@ -324,6 +336,16 @@ export interface ExistingDocumentRevision {
   publicationState: string;
   /** Earliest date the revision can be ordered by (publishedOn ?? effectiveFrom). */
   orderDate: string | null;
+  /**
+   * Effective interval and scope of the retained revision, for the
+   * design §2 overlap check. Optional: rows built before the check
+   * (or a caller that cannot supply them) skip the check rather
+   * than failing the publish — the live path always populates them.
+   */
+  effectiveFrom?: string | null;
+  effectiveTo?: string | null;
+  jurisdictionKey?: string;
+  applicabilityTags?: readonly string[];
 }
 
 export type DocumentPublishAction =
@@ -348,6 +370,25 @@ export class DocumentImportError extends Error {
   }
 }
 
+/** Inclusive ISO-date interval overlap; a null bound is open-ended. */
+function intervalsOverlap(
+  aFrom: string | null,
+  aTo: string | null,
+  bFrom: string | null,
+  bTo: string | null,
+): boolean {
+  if (aFrom !== null && bTo !== null && aFrom > bTo) return false;
+  if (bFrom !== null && aTo !== null && bFrom > aTo) return false;
+  return true;
+}
+
+/** Applicability-scope equality: same tags as a set, case-insensitive. */
+function sameTagSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const lower = new Set(a.map((tag) => tag.toLowerCase()));
+  return b.every((tag) => lower.has(tag.toLowerCase()));
+}
+
 /**
  * Pure publish plan: given a validated manifest and the revisions the DB
  * already holds for its documents, decide per document whether to
@@ -361,8 +402,17 @@ export class DocumentImportError extends Error {
  * date is still in the future is rejected until it takes effect —
  * immediate supersession would leave default search with neither
  * edition (the old one superseded, the new one future-effective).
- * `now` is the clock the future-effective check reads; it defaults
- * to today so existing callers keep working.
+ * A replacement that has already expired is rejected the same way:
+ * superseding the applicable revision for a dead interval leaves
+ * default search with neither edition. A same-scope replacement
+ * whose effective interval overlaps the current revision's known
+ * interval is rejected (design §2): historical search would admit
+ * both for a date in the overlap. An open-ended current revision
+ * is the normal supersession path — the replacement takes over
+ * from its effective date — and a different jurisdiction or
+ * applicability set is a distinct scope whose interval may run
+ * concurrently. `now` is the clock the future-effective check reads;
+ * it defaults to today so existing callers keep working.
  */
 export function planDocumentPublish(
   manifest: DocumentManifest,
@@ -454,6 +504,44 @@ export function planDocumentPublish(
           `revision ${doc.revisionId} of document ${doc.documentId} is effective ${doc.effectiveFrom}, in the future; publish it on or after its effective date so the applicable revision stays available until then`,
         );
       }
+      // A replacement that has already expired must not supersede
+      // the applicable revision: default search would then exclude
+      // both (the old one superseded, the new one outside its
+      // interval). The end date is inclusive — a replacement
+      // effective through today still publishes.
+      if (doc.effectiveTo && doc.effectiveTo < today) {
+        throw new DocumentImportError(
+          "revision-order",
+          `revision ${doc.revisionId} of document ${doc.documentId} expired ${doc.effectiveTo}, before today; it cannot supersede the applicable revision`,
+        );
+      }
+      // Effective-interval overlap (design §2): a same-scope
+      // replacement must not overlap the current revision's
+      // effective interval, or historical search admits both for
+      // a date in the overlap. The check applies when the
+      // retained interval has a known end and both scopes are
+      // known; an open-ended current revision has no known end
+      // to overlap against — the replacement takes over from its
+      // effective date. Scope is jurisdiction + applicability
+      // tags: a different scope is a distinct concurrent scope.
+      if (
+        old.effectiveTo &&
+        old.jurisdictionKey !== undefined &&
+        old.applicabilityTags !== undefined &&
+        old.jurisdictionKey.toLowerCase() === doc.jurisdictionKey.toLowerCase() &&
+        sameTagSet(old.applicabilityTags, doc.applicabilityTags) &&
+        intervalsOverlap(
+          doc.effectiveFrom,
+          doc.effectiveTo,
+          old.effectiveFrom ?? null,
+          old.effectiveTo,
+        )
+      ) {
+        throw new DocumentImportError(
+          "revision-order",
+          `revision ${doc.revisionId} of document ${doc.documentId} effective ${doc.effectiveFrom ?? "unknown"}–${doc.effectiveTo ?? "open"} overlaps the current revision ${old.revisionId} effective ${old.effectiveFrom ?? "unknown"}–${old.effectiveTo} for the same scope; publish a replacement that starts after the current interval ends, or narrow its scope`,
+        );
+      }
       if (!old.orderDate && !newOrderDate) {
         throw new DocumentImportError(
           "revision-order",
@@ -529,6 +617,9 @@ interface ExistingRevisionRow {
   publication_state: string;
   published_on: Date | string | null;
   effective_from: Date | string | null;
+  effective_to: Date | string | null;
+  jurisdiction_key: string | null;
+  applicability_tags: string[] | null;
 }
 
 function toIsoDate(value: Date | string | null): string | null {
@@ -564,7 +655,7 @@ export async function publishDocumentManifest(
   input: unknown,
   options?: { batchId?: string; now?: Date },
 ): Promise<PublishDocumentManifestResult> {
-  const validation = validateDocumentManifest(input);
+  const validation = validateDocumentManifest(input, options?.now);
   if (!validation.ok) {
     throw new DocumentImportError(
       validation.reason,
@@ -586,7 +677,7 @@ export async function publishDocumentManifest(
     for (const doc of manifest.documents) {
       const rows = (await tx.$queryRaw(
         Prisma.sql`
-          select document_id, revision_id, manifest_sha256, publication_state, published_on, effective_from
+          select document_id, revision_id, manifest_sha256, publication_state, published_on, effective_from, effective_to, jurisdiction_key, applicability_tags
           from knowledge_document_passage
           where document_id = ${doc.documentId}::uuid
         `,
@@ -600,6 +691,10 @@ export async function publishDocumentManifest(
           manifestSha256: row.manifest_sha256,
           publicationState: row.publication_state,
           orderDate: publishedOn ?? effectiveFrom,
+          effectiveFrom,
+          effectiveTo: row.effective_to == null ? null : toIsoDate(row.effective_to),
+          jurisdictionKey: row.jurisdiction_key ?? undefined,
+          applicabilityTags: row.applicability_tags ?? undefined,
         });
       }
     }

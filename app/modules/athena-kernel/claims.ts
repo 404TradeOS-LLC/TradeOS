@@ -600,8 +600,18 @@ function readDocumentRow(entry: unknown, now: Date): DocumentRow | null {
   if (effectiveTo && today > effectiveTo) return null;
   const phrase = bodyText.replace(/\s+/g, " ").trim();
   if (phrase.length === 0 || phrase.length > DOCUMENT_FACT_MAX_BODY_LENGTH) return null;
-  const sourceCheckedAt = entry.sourceCheckedAt;
-  if (sourceCheckedAt !== null && typeof sourceCheckedAt !== "string") return null;
+  // The check timestamp is the provenance: a value that does not
+  // parse as a date is no check at all, and a check dated after
+  // `now` cannot have happened yet — both stay unverified-legacy,
+  // never documented. A documented claim without a valid check
+  // would otherwise verify with no expiry.
+  const rawCheckedAt = entry.sourceCheckedAt;
+  if (rawCheckedAt !== null && typeof rawCheckedAt !== "string") return null;
+  let sourceCheckedAt: string | null = null;
+  if (typeof rawCheckedAt === "string") {
+    const parsed = Date.parse(rawCheckedAt);
+    if (!Number.isNaN(parsed) && parsed <= now.getTime()) sourceCheckedAt = rawCheckedAt;
+  }
   const publishedOn = asText(entry.publishedOn) ?? null;
   return {
     passageId,
