@@ -883,7 +883,12 @@ function findAllDocumentCitations(sentence: string): Array<{ citation: string; s
 
 /** Whether a citation names an admitted fact subject: the named
  *  "OSHA 1926.451(g)(1)" matches that subject, and a bare section
- *  number matches a subject ending in it. */
+ *  number matches a subject ending in it — but only when the
+ *  citation names no authority. When an authority is named, the
+ *  authority must match: "NEC 1926.451(g)(1)" must not match the
+ *  OSHA subject by section number alone (CodeRabbit round 3: the
+ *  bare-section fallback let a differently-named citation pass the
+ *  pointer check). */
 function citationSupportedByFactSubjects(
   citation: { citation: string; subject?: string },
   factSubjects: Map<string, string>,
@@ -893,8 +898,11 @@ function citationSupportedByFactSubjects(
     : null;
   const bare = normalizeText(citation.citation);
   for (const key of factSubjects.keys()) {
-    if (named !== null && key === named) return true;
-    if (key === bare || key.endsWith(` ${bare}`)) return true;
+    if (named !== null) {
+      if (key === named) return true;
+    } else if (key === bare || key.endsWith(` ${bare}`)) {
+      return true;
+    }
   }
   return false;
 }
@@ -930,6 +938,13 @@ function sentenceCoveredByFactPhrase(sentence: string, phrase: string, subjectKe
     .split(/\s+/)
     .filter((word) => word.length > 0);
   return remainder.every((word) => FACT_PHRASE_SCAFFOLDING.has(word));
+}
+
+/** Whether a sentence names a money amount ("$500.00"). The
+ *  shared money pattern is global, so the scan restarts it. */
+function sentenceHasMoney(sentence: string): boolean {
+  MONEY_PATTERN.lastIndex = 0;
+  return MONEY_PATTERN.test(sentence);
 }
 
 /** Rule language + document-source mention in one sentence, if any. */
@@ -1566,8 +1581,14 @@ export function verifyDraftClaims(
           // (maximum budget) — $500.00") is a reviewed amount line,
           // not a document assertion: its amount check is the
           // amount scan's job, and "permit" / "maximum" in the
-          // label must not trip the document scan.
-          const isAllowanceLabel = sentence.startsWith("allowance:");
+          // label must not trip the document scan. The exemption
+          // needs the structured amount, not just the prefix: a
+          // bare "Allowance:" line with no amount ("Allowance: The
+          // building code requires a roofing permit.") is an
+          // unsupported requirement, not a reviewed label, so it
+          // still goes through the document scan.
+          const isAllowanceLabel =
+            sentence.startsWith("allowance:") && sentenceHasMoney(sentence);
           const rule = citation || isAllowanceLabel ? null : findDocumentRuleAssertion(sentence);
           if (!citation && !rule) return;
           if (citation) {

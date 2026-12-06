@@ -108,6 +108,54 @@ describe("AIE-011 document search (pure)", () => {
     expect(superseded?.freshness.supersededByRevisionId).toBe("10000000-0000-4000-8000-000000000202");
   });
 
+  it("keeps both scopes in default search when a second scope publishes under the same document", () => {
+    // A state-scope revision under the federal document id is a
+    // concurrent current revision: default search still returns
+    // the federal edition alongside it.
+    const state = {
+      ...OSHA_SCAFFOLD_PASSAGE,
+      passageId: "10000000-0000-4000-8000-000000000021",
+      revisionId: "10000000-0000-4000-8000-000000000221",
+      jurisdictionKey: "US-IN",
+    };
+    const page = searchDocumentPassages([OSHA_SCAFFOLD_PASSAGE, state], { query: "scaffold fall protection" }, NOW);
+    expect(ids(page)).toContain(OSHA_SCAFFOLD_PASSAGE_ID);
+    expect(ids(page)).toContain("10000000-0000-4000-8000-000000000021");
+  });
+
+  it("admits a superseded edition only before its replacement takes effect", () => {
+    // The supersession cutoff bounds the predecessor at the day
+    // before the replacement's effective date: historical search
+    // after that date returns only the replacement, before it only
+    // the predecessor — never both for one date.
+    const predecessor = {
+      ...OSHA_SCAFFOLD_PASSAGE,
+      publicationState: "superseded" as const,
+      effectiveFrom: "2026-01-01",
+      effectiveTo: "2026-11-30",
+      supersededByRevisionId: "10000000-0000-4000-8000-000000000232",
+    };
+    const replacement = {
+      ...OSHA_SCAFFOLD_PASSAGE,
+      passageId: "10000000-0000-4000-8000-000000000022",
+      revisionId: "10000000-0000-4000-8000-000000000232",
+      effectiveFrom: "2026-12-01",
+      effectiveTo: null,
+    };
+    const after = searchDocumentPassages(
+      [predecessor, replacement],
+      { query: "scaffold fall protection", includeHistorical: true, asOf: "2026-12-15" },
+      NOW,
+    );
+    expect(ids(after)).toEqual(["10000000-0000-4000-8000-000000000022"]);
+    const before = searchDocumentPassages(
+      [predecessor, replacement],
+      { query: "scaffold fall protection", includeHistorical: true, asOf: "2026-11-15" },
+      NOW,
+    );
+    expect(ids(before)).toEqual([OSHA_SCAFFOLD_PASSAGE_ID]);
+  });
+
   it("labels a regulation past its 30-day recheck window stale, with the last verified date", () => {
     const page = searchDocumentPassages(DOCUMENT_FIXTURE_CORPUS, { query: "stairways 36 inches" }, NOW);
     const result = page.results.find((entry) => entry.passageId === "10000000-0000-4000-8000-000000000004");

@@ -204,17 +204,41 @@ describe("AIE-011 document-assertion scan", () => {
     expect(customer.text).toBe(draft);
   });
 
+  it("withholds a bare Allowance prefix with no amount", () => {
+    // "Allowance: The building code requires a roofing permit."
+    // has no amount and no admitted document claim: the prefix
+    // alone must not disable the rule scan, so the unsupported
+    // requirement is withheld instead of passing unchanged.
+    const draft = "Allowance: The building code requires a roofing permit.";
+    const result = verifyDraftClaims(draft, [], { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).not.toContain("building code requires a roofing permit");
+    expect(result.ledger.withheldDocuments).toEqual([{ value: "code requires" }]);
+  });
+
   it("withholds a sentence that adds conditions to an admitted phrase", () => {
-    // The admitted Permit Guide phrase is "A permit is required";
-    // the draft adds "for roofing in Terre Haute", which the
-    // evidence does not establish — the phrase match alone must
-    // not verify it.
+    // The admitted Permit Guide phrase is "A permit is required."
+    // (terminal period included). The draft states the phrase
+    // verbatim and adds "for roofing in Terre Haute" — the phrase
+    // match alone must not verify the added condition, so the
+    // coverage check withholds the sentence. The condition leads
+    // the sentence on purpose: a draft that runs it straight after
+    // "required" never contains the phrase at all, and the sentence
+    // is withheld by the document scan's phrase-miss instead — the
+    // coverage check never decides, and the test would pass with
+    // the coverage check removed.
     const claims = permitGuideClaims();
-    const draft = "Permit Guide — A permit is required for roofing in Terre Haute.";
+    const draft = "For roofing in Terre Haute, Permit Guide — a permit is required.";
     const result = verifyDraftClaims(draft, claims, { now: NOW });
     expect(result.verdict).toBe("downgraded");
     expect(result.text).not.toContain("for roofing in Terre Haute");
     expect(result.ledger.withheldDocuments).toEqual([{ value: "permit required" }]);
+    // The claim matched — the phrase did occur — so the
+    // withholding is the coverage check's decision on the added
+    // condition, not a phrase-miss.
+    expect(result.ledger.asserted.map((entry) => entry.value)).toContain(
+      "Permit Guide — A permit is required.",
+    );
   });
 
   it("withholds a citation-pointer that also names an unsupported section", () => {
@@ -228,6 +252,29 @@ describe("AIE-011 document-assertion scan", () => {
     expect(result.text).toContain("each employee on a scaffold more than 10 feet above a lower level");
     expect(result.text).not.toContain("NEC 210.52");
     expect(result.ledger.withheldDocuments).toContainEqual({ subject: "nec", value: "210.52" });
+  });
+
+  it("withholds a citation-pointer that names an admitted section under a different authority", () => {
+    // "See OSHA 1926.451(g)(1) and NEC 1926.451(g)(1)." — the NEC
+    // citation fails the named comparison but matches the OSHA
+    // subject by section number alone. A named authority must
+    // match, so only the NEC citation is withheld; the OSHA-only
+    // pointer stays valid.
+    const draft = `${OSHA_SENTENCE} See OSHA 1926.451(g)(1) and NEC 1926.451(g)(1).`;
+    const result = verifyDraftClaims(draft, oshaClaims(), { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("each employee on a scaffold more than 10 feet above a lower level");
+    expect(result.text).not.toContain("NEC 1926.451(g)(1)");
+    expect(result.ledger.withheldDocuments).toContainEqual({
+      subject: "nec",
+      value: "1926.451(g)(1)",
+    });
+    const oshaOnly = verifyDraftClaims(`${OSHA_SENTENCE} See OSHA 1926.451(g)(1).`, oshaClaims(), {
+      now: NOW,
+    });
+    expect(oshaOnly.verdict).toBe("passed");
+    expect(oshaOnly.text).toBe(`${OSHA_SENTENCE} See OSHA 1926.451(g)(1).`);
+    expect(oshaOnly.ledger.withheldDocuments).toBeUndefined();
   });
 
   it("evaluates a stale phrase that partly overlaps a current one", () => {
@@ -397,8 +444,18 @@ describe("AIE-011 document-assertion scan", () => {
     const result = verifyDraftClaims(draft, claims, { now: NOW });
     expect(result.verdict).toBe("passed");
     expect(result.text).toBe(draft);
+    // The appended sentence repeats the admitted two-sentence
+    // phrase verbatim and adds "for roofing in Terre Haute" — the
+    // coverage check withholds it, not the document scan's
+    // phrase-miss. The lowercase continuations ("this", "for")
+    // keep the quotation in one sentence: the sentence scan only
+    // splits before a capital, so the phrase actually occurs in
+    // the sentence and the added condition is what the coverage
+    // check rejects. A capital after either period would split
+    // the quotation and the appended sentences would fail phrase
+    // matching at the period, as before.
     const extended = verifyDraftClaims(
-      `${draft} A permit is required for roofing in Terre Haute.`,
+      `${draft} A permit is required. this code requires an inspection. for roofing in Terre Haute.`,
       claims,
       { now: NOW }
     );
@@ -406,6 +463,12 @@ describe("AIE-011 document-assertion scan", () => {
     expect(extended.text).toContain("A permit is required.");
     expect(extended.text).toContain("This code requires an inspection.");
     expect(extended.text).not.toContain("for roofing in Terre Haute");
+    // The claim matched — the phrase did occur in the appended
+    // sentence — so the withholding is the coverage check's
+    // decision on the added condition, not a phrase-miss.
+    expect(extended.ledger.asserted.map((entry) => entry.value)).toContain(
+      "Permit Guide — A permit is required. This code requires an inspection.",
+    );
   });
 
   it("does not treat a measurement decimal as a citation", () => {
