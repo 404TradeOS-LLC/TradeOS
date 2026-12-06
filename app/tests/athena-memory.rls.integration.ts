@@ -1,4 +1,6 @@
 import { PrismaClient } from "@prisma/client";
+import type { Request, Response } from "express";
+import { athenaMemoryController } from "../backend/controllers/athenaMemory.controller";
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
@@ -109,6 +111,27 @@ describe("live row-level security for the A7 athena_memories table", () => {
 
     const crossOrgReverse = await inSession(ownerA, orgA, "owner", () => prisma.athenaMemory.findMany({ where: { id: userMemoryOwnerB } }));
     expect(crossOrgReverse).toHaveLength(0);
+  });
+
+  it("returns only the authenticated member's user-scope memory through the personal endpoint", async () => {
+    async function readPersonal(userId: string, orgId: string, role: SupportedRole) {
+      const response = { set: jest.fn(), json: jest.fn() };
+      await inSession(userId, orgId, role, () => athenaMemoryController.listPersonal({
+        auth: { userId, orgId, role },
+        orgId,
+        query: { userId: technicianA1, orgId: orgA, scope: "organization" },
+      } as unknown as Request, response as unknown as Response));
+      return response.json.mock.calls[0]?.[0];
+    }
+
+    expect(await readPersonal(technicianA1, orgA, "technician")).toEqual({
+      memories: [expect.objectContaining({ id: userMemoryTechA1, value: "concise" })], hasMore: false,
+    });
+    expect(await readPersonal(ownerA, orgA, "owner")).toEqual({ memories: [], hasMore: false });
+    expect(await readPersonal(technicianA2, orgA, "technician")).toEqual({ memories: [], hasMore: false });
+    expect(await readPersonal(ownerB, orgB, "owner")).toEqual({
+      memories: [expect.objectContaining({ id: userMemoryOwnerB })], hasMore: false,
+    });
   });
 
   it("lets any org member read organization-scope memory", async () => {

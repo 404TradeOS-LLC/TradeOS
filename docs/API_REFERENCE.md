@@ -24,6 +24,10 @@ Workspace Settings and CRM company profile saves serialize updates to the shared
 
 `GET /api/v1/athena/observability/source-reviews` returns each governed source’s review status, available data date, last review date and revalidation date. The existing observability feature gate and owner/admin roles apply. Review freshness uses the registry’s UTC revalidation rule. This read reports no provider connectivity.
 
+## Athena personal memory
+
+The authenticated `GET /api/v1/athena/memory/personal` route returns up to 50 active, unexpired personal memories and `hasMore`. The request uses the acting member and selected workspace from the session. Each item includes its value, kind, source kind, last update, and optional expiration. Credential-shaped legacy fields are redacted. Responses use `Cache-Control: private, no-store`.
+
 ## Athena deployment configuration
 
 Authenticated clients can discover model-draft configuration through `GET /api/v1/athena/capabilities`. The endpoint exposes the version and draft capability from the internal deployment resolver.
