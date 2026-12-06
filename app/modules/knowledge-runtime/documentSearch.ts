@@ -123,6 +123,20 @@ export interface DocumentSearchInput {
   trade?: string;
   authorityKind?: DocumentAuthorityKind;
   jurisdiction?: string;
+  /**
+   * AIE-011 (CodeRabbit round on PR #1280): the jurisdictions that
+   * apply to the question — a passage is admitted only when its
+   * jurisdictionKey is in this set. The provider builds it from the
+   * question's parsed location (`jurisdictionKeysForLocation`):
+   * federal ("US") always applies, the state key applies statewide,
+   * a county answer adds its county key. A set is required, not a
+   * single key, because a question in Terre Haute is governed by
+   * federal + state + municipal authority at once. When this is
+   * absent, the singular `jurisdiction` exact filter applies
+   * (explicit research, e.g. the API's `jurisdiction` param); an
+   * empty array means no filter, same as absent.
+   */
+  jurisdictions?: string[];
   edition?: string;
   product?: string;
   /** ISO date the authority must cover. Defaults to today. */
@@ -132,6 +146,44 @@ export interface DocumentSearchInput {
   limit?: number;
   /** Opaque cursor from a previous page. */
   cursor?: string;
+  /**
+   * AIE-011 (CodeRabbit round on PR #1280): per-query statement
+   * timeout in milliseconds, applied to the live candidate query
+   * only. The Athena provider passes its own deadline minus
+   * headroom, so a slow lookup is cancelled by the database instead
+   * of holding the interactive transaction that wraps context
+   * assembly past the turn's deadline. Absent on the API path,
+   * which has no provider deadline and keeps its current behavior.
+   */
+  statementTimeoutMs?: number;
+}
+
+/**
+ * Applicable jurisdiction keys for a question asked from a parsed
+ * location (design §2: jurisdiction is normalized; §4: material
+ * jurisdiction ambiguity is a coverage gap, not a guess). Federal
+ * ("US") always applies; the state key applies statewide; a county
+ * answer adds its county key. City keys (e.g. "US-IN-TERRE-HAUTE")
+ * cannot be derived from a state/county answer, so city-level
+ * passages stay out of a county-scoped question until the question
+ * names the city — fail-closed, documented as a coverage gap, not
+ * silently admitted on a prefix match (a Terre Haute ordinance
+ * does not apply in Indianapolis). County names normalize the same
+ * way the corpus keys are spelled: uppercase, non-alphanumerics to
+ * hyphens ("Vigo" -> "US-IN-VIGO").
+ */
+export function jurisdictionKeysForLocation(stateCode: string, county?: string): string[] {
+  const state = stateCode.trim().toUpperCase();
+  const keys = ["US", `US-${state}`];
+  if (county) {
+    const local = county
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    if (local) keys.push(`US-${state}-${local}`);
+  }
+  return keys;
 }
 
 export interface DocumentSearchResult {
@@ -382,7 +434,14 @@ function rowMatchesFilters(row: DocumentPassageRow, input: DocumentSearchInput):
     return false;
   }
   if (input.authorityKind !== undefined && row.authorityKind !== input.authorityKind) return false;
-  if (input.jurisdiction !== undefined && row.jurisdictionKey.toLowerCase() !== input.jurisdiction.toLowerCase()) return false;
+  if (input.jurisdictions !== undefined && input.jurisdictions.length > 0) {
+    // Applicable-jurisdiction set (provider path): the row's
+    // jurisdiction must be one of the keys that govern the
+    // question's location. A federal row ("US") applies everywhere;
+    // a municipal row applies only to its own municipality.
+    const keys = new Set(input.jurisdictions.map((key) => key.toLowerCase()));
+    if (!keys.has(row.jurisdictionKey.toLowerCase())) return false;
+  } else if (input.jurisdiction !== undefined && row.jurisdictionKey.toLowerCase() !== input.jurisdiction.toLowerCase()) return false;
   if (input.edition !== undefined && (row.edition ?? "").toLowerCase() !== input.edition.toLowerCase()) return false;
   if (input.product !== undefined && !row.productKeys.map((key) => key.toLowerCase()).includes(input.product.toLowerCase())) {
     return false;
@@ -660,7 +719,12 @@ async function fetchDocumentCandidates(
   if (input.authorityKind !== undefined) {
     conditions.push(Prisma.sql`authority_kind = ${input.authorityKind}`);
   }
-  if (input.jurisdiction !== undefined) {
+  if (input.jurisdictions !== undefined && input.jurisdictions.length > 0) {
+    const keys = input.jurisdictions.map((key) => key.toLowerCase());
+    conditions.push(
+      Prisma.sql`lower(jurisdiction_key) = ANY(ARRAY[${Prisma.join(keys.map((key) => Prisma.sql`${key}`))}]::text[])`
+    );
+  } else if (input.jurisdiction !== undefined) {
     conditions.push(Prisma.sql`lower(jurisdiction_key) = lower(${input.jurisdiction})`);
   }
   if (input.edition !== undefined) {
@@ -671,7 +735,13 @@ async function fetchDocumentCandidates(
       Prisma.sql`EXISTS (SELECT 1 FROM unnest(product_keys) AS k WHERE lower(k) = lower(${input.product}))`
     );
   }
-  const rows = await client.$queryRaw<DocumentPassageDbRow[]>(Prisma.sql`
+  const statementTimeoutMs =
+    input.statementTimeoutMs !== undefined &&
+    Number.isFinite(input.statementTimeoutMs) &&
+    input.statementTimeoutMs > 0
+      ? Math.floor(input.statementTimeoutMs)
+      : undefined;
+  const query = Prisma.sql`
     SELECT passage_id, document_id, revision_id, passage_ordinal,
       collection_key, publisher_source_key, publisher, canonical_url,
       title, authority_kind, language, trade_tags, product_keys,
@@ -686,8 +756,55 @@ async function fetchDocumentCandidates(
     ORDER BY ts_rank(${searchableVector}, ${tsquery}) DESC,
       passage_id ASC
     LIMIT ${LIVE_CANDIDATE_LIMIT}
-  `);
+  `;
+  const rows = await runCandidateQuery(client, query, statementTimeoutMs);
   return rows.map(fromDbRow);
+}
+
+/**
+ * Runs the candidate query, bounding it with a statement timeout
+ * when the caller supplies one (AIE-011, CodeRabbit round on PR
+ * #1280). The provider's wait is abandoned at its own deadline, but
+ * without a database-side bound the query keeps running on the
+ * interactive transaction that wraps context assembly — Prisma sends
+ * all queries in that transaction over one connection, one at a
+ * time, so the commit that follows the callback waits for the
+ * lookup and the turn stays blocked past its deadline.
+ *
+ * A bare `SET LOCAL statement_timeout` is not enough: when the
+ * query is cancelled, Postgres aborts the enclosing transaction,
+ * and the kernel's commit would then fail too. The savepoint
+ * confines the abort: on error the lookup rolls back to the
+ * savepoint (which also undoes the `SET LOCAL`), the caller sees
+ * the rejection and degrades to "documents omitted", and the
+ * enclosing transaction continues. On success the timeout is reset
+ * to 0 (disabled) before the savepoint is released, so no later
+ * query in the transaction inherits the bound. Without a timeout
+ * the query runs exactly as before — no savepoint, no behavior
+ * change for the API path.
+ */
+async function runCandidateQuery(
+  client: typeof prisma,
+  query: Prisma.Sql,
+  statementTimeoutMs: number | undefined,
+): Promise<DocumentPassageDbRow[]> {
+  if (statementTimeoutMs === undefined) {
+    return client.$queryRaw<DocumentPassageDbRow[]>(query);
+  }
+  await client.$executeRaw(Prisma.sql`SAVEPOINT aie011_doc_search`);
+  try {
+    await client.$queryRaw(
+      Prisma.sql`SELECT set_config('statement_timeout', ${`${statementTimeoutMs}ms`}, true)`,
+    );
+    const rows = await client.$queryRaw<DocumentPassageDbRow[]>(query);
+    await client.$queryRaw(Prisma.sql`SELECT set_config('statement_timeout', '0', true)`);
+    await client.$executeRaw(Prisma.sql`RELEASE SAVEPOINT aie011_doc_search`);
+    return rows;
+  } catch (error) {
+    await client.$executeRaw(Prisma.sql`ROLLBACK TO SAVEPOINT aie011_doc_search`).catch(() => undefined);
+    await client.$executeRaw(Prisma.sql`RELEASE SAVEPOINT aie011_doc_search`).catch(() => undefined);
+    throw error;
+  }
 }
 
 /**

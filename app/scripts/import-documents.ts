@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { readFileSync } from "node:fs";
-import { basePrisma } from "../db/client";
+import { getDocumentImporterClient } from "../db/client";
 import {
   DocumentImportError,
   publishDocumentManifest,
@@ -24,6 +24,16 @@ import {
  * - `--dry-run` runs the offline validation only and writes nothing.
  * - `--withdraw` marks one revision withdrawn (never deletes; never
  *   resurrects a superseded revision).
+ *
+ * Writes (publish and withdraw) run on a dedicated importer database
+ * role via `KNOWLEDGE_IMPORTER_DATABASE_URL` (AIE-011 §2, CodeRabbit
+ * round on PR #1280) — never on the request runtime role, which has
+ * no effective mutation grants on `knowledge_document_passage` once
+ * provisioned. The variable is read only when a write is actually
+ * attempted, so `--dry-run` validation works without it; a write
+ * without it fails loudly instead of silently falling back to the
+ * runtime role. Provision the importer role first — see
+ * `app/scripts/sql/provision-app-role.sql` for the operator step.
  *
  * Stdout carries exactly one JSON report line (counts and digests
  * only — no passage content). Progress lines go to stderr.
@@ -91,9 +101,14 @@ async function main(): Promise<number> {
     return 1;
   }
 
+  // Writes run on the dedicated importer role (see the header
+  // comment); the client is resolved lazily so --dry-run validation
+  // never needs the variable and never opens a connection.
+  let importerPrisma: ReturnType<typeof getDocumentImporterClient> | undefined;
   try {
     if (args.withdraw) {
-      const result = await withdrawDocumentRevision(basePrisma, args.withdraw);
+      importerPrisma = getDocumentImporterClient();
+      const result = await withdrawDocumentRevision(importerPrisma, args.withdraw);
       console.log(JSON.stringify({ mode: "withdraw", ...result }));
       return 0;
     }
@@ -126,7 +141,8 @@ async function main(): Promise<number> {
       console.log(JSON.stringify({ mode: "import", status: "dry-run-valid", ...validation }));
       return 0;
     }
-    const result = await publishDocumentManifest(basePrisma, input, { batchId: args.batchId });
+    importerPrisma = getDocumentImporterClient();
+    const result = await publishDocumentManifest(importerPrisma, input, { batchId: args.batchId });
     console.log(JSON.stringify({ mode: "import", status: "published", ...result }));
     return 0;
   } catch (error) {
@@ -138,7 +154,7 @@ async function main(): Promise<number> {
     console.error(`import-documents: ${(error as Error).message}`);
     return 1;
   } finally {
-    await basePrisma.$disconnect().catch(() => undefined);
+    await importerPrisma?.$disconnect().catch(() => undefined);
   }
 }
 

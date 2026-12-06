@@ -9,6 +9,7 @@ import {
   DOCUMENT_FACT_MAX_BODY_LENGTH,
   documentRecheckExpiresAt,
   freshnessForPassage,
+  jurisdictionKeysForLocation,
   scoreDocumentPassageWithQuery,
   searchDocumentPassages,
   searchDocuments,
@@ -221,6 +222,44 @@ describe("AIE-011 document search (pure)", () => {
     expect(other.results).toHaveLength(0);
   });
 
+  // Applicable-jurisdiction set (AIE-011, CodeRabbit round on PR
+  // #1280): a question in Vigo County, IN is governed by federal +
+  // state + county authority, so the set admits US and US-IN rows,
+  // but not another municipality's row — and not a city-level row
+  // the county answer cannot derive (fail-closed coverage gap).
+  it("admits only the jurisdictions that govern the question's location", () => {
+    const terreHaute = DOCUMENT_FIXTURE_CORPUS.find(
+      (row) => row.passageId === "10000000-0000-4000-8000-000000000010"
+    );
+    expect(terreHaute).toBeDefined();
+    if (!terreHaute) return;
+    const rows = [
+      terreHaute,
+      { ...terreHaute, passageId: "10000000-0000-4000-8000-000000000031", jurisdictionKey: "US" },
+      { ...terreHaute, passageId: "10000000-0000-4000-8000-000000000032", jurisdictionKey: "US-IN" },
+      { ...terreHaute, passageId: "10000000-0000-4000-8000-000000000033", jurisdictionKey: "US-TX" },
+    ];
+    const page = searchDocumentPassages(
+      rows,
+      { query: "fence height", jurisdictions: ["US", "US-IN", "US-IN-VIGO"] },
+      NOW
+    );
+    expect(ids(page).sort()).toEqual([
+      "10000000-0000-4000-8000-000000000031",
+      "10000000-0000-4000-8000-000000000032",
+    ]);
+  });
+
+  it("derives federal, state, and county jurisdiction keys from a parsed location", () => {
+    expect(jurisdictionKeysForLocation("IN")).toEqual(["US", "US-IN"]);
+    expect(jurisdictionKeysForLocation("in", "Vigo")).toEqual(["US", "US-IN", "US-IN-VIGO"]);
+    expect(jurisdictionKeysForLocation("IN", "St. Joseph")).toEqual([
+      "US",
+      "US-IN",
+      "US-IN-ST-JOSEPH",
+    ]);
+  });
+
   it("filters by trade and authority kind", () => {
     const electrical = searchDocumentPassages(
       DOCUMENT_FIXTURE_CORPUS,
@@ -423,5 +462,83 @@ describe("AIE-011 document search (live candidate SQL)", () => {
     const fake = fakePrisma([oshaDbRow]);
     const page = await searchDocuments({ query: "scaffold fall protection" }, NOW, fake.client);
     expect(ids(page)).toContain(OSHA_SCAFFOLD_PASSAGE_ID);
+  });
+
+  it("applies a jurisdiction set as an ANY match, and keeps the singular exact filter", async () => {
+    const set = fakePrisma();
+    await searchDocuments(
+      { query: "fence height", jurisdictions: ["US", "US-IN", "US-IN-VIGO"] },
+      NOW,
+      set.client
+    );
+    expect(set.queries[0]).toContain("= ANY(");
+    expect(set.queries[0]).toContain("lower(jurisdiction_key)");
+    const singular = fakePrisma();
+    await searchDocuments({ query: "fence height", jurisdiction: "US-IN" }, NOW, singular.client);
+    expect(singular.queries[0]).not.toContain("= ANY(");
+    expect(singular.queries[0]).toContain("lower(jurisdiction_key) = lower(");
+  });
+
+  // Statement timeout (AIE-011, CodeRabbit round on PR #1280): with
+  // a timeout the candidate query runs inside a savepoint with a
+  // SET LOCAL statement_timeout, the timeout is reset on success,
+  // and a failing query rolls back to the savepoint so the enclosing
+  // transaction survives.
+  it("bounds the candidate query with a savepoint statement timeout, then resets it", async () => {
+    // Prisma binds values as parameters, so the fake records them
+    // alongside the SQL text to pin the timeout value itself.
+    const statements: string[] = [];
+    const record = (query: { sql: string; values?: unknown[] }): void => {
+      statements.push(`${query.sql} :: ${JSON.stringify(query.values ?? [])}`);
+    };
+    const client = {
+      async $queryRaw(query: { sql: string; values?: unknown[] }): Promise<unknown> {
+        record(query);
+        return [];
+      },
+      async $executeRaw(query: { sql: string; values?: unknown[] }): Promise<unknown> {
+        record(query);
+        return 0;
+      },
+    } as unknown as typeof prisma;
+    await searchDocuments({ query: "scaffold", statementTimeoutMs: 1400 }, NOW, client);
+    const joined = statements.join("\n");
+    expect(joined).toContain("SAVEPOINT aie011_doc_search");
+    expect(joined).toContain("statement_timeout");
+    expect(joined).toContain("1400ms");
+    expect(joined).toContain("FROM public.knowledge_document_passage");
+    expect(joined).toContain("statement_timeout', '0'");
+    expect(joined).toContain("RELEASE SAVEPOINT aie011_doc_search");
+  });
+
+  it("rolls back to the savepoint when the bounded query fails, and propagates the error", async () => {
+    const statements: string[] = [];
+    const client = {
+      async $queryRaw(query: { sql: string }): Promise<unknown> {
+        statements.push(query.sql);
+        if (query.sql.includes("FROM public.knowledge_document_passage")) {
+          throw new Error("canceling statement due to statement timeout");
+        }
+        return [];
+      },
+      async $executeRaw(query: { sql: string }): Promise<unknown> {
+        statements.push(query.sql);
+        return 0;
+      },
+    } as unknown as typeof prisma;
+    await expect(
+      searchDocuments({ query: "scaffold", statementTimeoutMs: 1400 }, NOW, client)
+    ).rejects.toThrow(/statement timeout/);
+    const joined = statements.join("\n");
+    expect(joined).toContain("ROLLBACK TO SAVEPOINT aie011_doc_search");
+    expect(joined).toContain("RELEASE SAVEPOINT aie011_doc_search");
+  });
+
+  it("runs the candidate query unguarded without a statement timeout", async () => {
+    const fake = fakePrisma();
+    await searchDocuments({ query: "scaffold" }, NOW, fake.client);
+    expect(fake.queries).toHaveLength(1);
+    expect(fake.queries[0]).not.toContain("SAVEPOINT");
+    expect(fake.queries[0]).not.toContain("statement_timeout");
   });
 });

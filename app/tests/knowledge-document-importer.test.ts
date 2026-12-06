@@ -50,6 +50,7 @@ function validManifest(): DocumentManifest {
     manifestVersion: 1,
     collectionKey: "osha-1926",
     publisherSourceKey: "osha",
+    publisherSourceOrigin: "https://www.osha.gov",
     publisher: "Occupational Safety and Health Administration",
     approvedBy: "Forge (reviewer sign-off recorded in the manifest)",
     approvedAt: "2026-12-04T10:00:00.000Z",
@@ -91,6 +92,70 @@ describe("validateDocumentManifest (offline dry run)", () => {
     expect(result.passageCount).toBe(2);
   });
 
+  // Trusted publisher (AIE-011, CodeRabbit round on PR #1280): the
+  // manifest declares one trusted origin and every canonical URL must
+  // be served from exactly that host.
+  test("quarantines a canonical URL on an unrelated host as untrusted-publisher", () => {
+    const manifest = validManifest();
+    manifest.documents[0].canonicalUrl =
+      "https://example.invalid/laws-regs/regulations/standardnumber/1926/1926.451";
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("untrusted-publisher");
+    expect(result.details.join(" ")).toContain("example.invalid");
+    expect(result.details.join(" ")).toContain("www.osha.gov");
+  });
+
+  test("quarantines a subdomain of the trusted publisher host", () => {
+    // A subdomain is a different host: approved alternate origins
+    // are separate manifests, not exceptions.
+    const manifest = validManifest();
+    manifest.documents[0].canonicalUrl =
+      "https://guides.osha.gov/laws-regs/regulations/standardnumber/1926/1926.451";
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("untrusted-publisher");
+  });
+
+  test("quarantines a canonical URL with embedded credentials even when the host matches", () => {
+    const manifest = validManifest();
+    manifest.documents[0].canonicalUrl =
+      "https://attacker@www.osha.gov/laws-regs/regulations/standardnumber/1926/1926.451";
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("untrusted-publisher");
+  });
+
+  test("quarantines a non-http(s) canonical URL", () => {
+    const manifest = validManifest();
+    manifest.documents[0].canonicalUrl =
+      "ftp://www.osha.gov/laws-regs/regulations/standardnumber/1926/1926.451";
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("untrusted-publisher");
+  });
+
+  test("accepts a canonical URL on the trusted host with a different path and port", () => {
+    // Host equality ignores port and path: the same publisher's
+    // other pages are still its pages.
+    const manifest = validManifest();
+    manifest.documents[0].canonicalUrl = "https://www.osha.gov:8443/other/page";
+    expect(validateDocumentManifest(manifest).ok).toBe(true);
+  });
+
+  test("missing publisherSourceOrigin fails schema validation", () => {
+    const manifest = validManifest() as unknown as Record<string, unknown>;
+    delete manifest.publisherSourceOrigin;
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("schema");
+  });
+
   test("digest is stable under key order (canonical JSON)", () => {
     const a = validManifest();
     const b = validManifest();
@@ -101,6 +166,7 @@ describe("validateDocumentManifest (offline dry run)", () => {
       manifestVersion: b.manifestVersion,
       collectionKey: b.collectionKey,
       publisherSourceKey: b.publisherSourceKey,
+      publisherSourceOrigin: b.publisherSourceOrigin,
       publisher: b.publisher,
       approvedBy: b.approvedBy,
       approvedAt: b.approvedAt,

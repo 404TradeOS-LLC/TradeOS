@@ -102,4 +102,30 @@ describe("knowledgeEngine provider document lookup (AIE-011)", () => {
     expect(result.data.documents).toHaveLength(2);
     expect(Buffer.byteLength(JSON.stringify(result.data), "utf8")).toBeLessThanOrEqual(32_768);
   });
+
+  // Jurisdiction scoping + statement timeout (AIE-011, CodeRabbit
+  // round on PR #1280): the provider parses the question's location
+  // and searches only the jurisdictions that govern it, and the
+  // lookup carries a database-side deadline 100 ms inside its own.
+  it("scopes the document search to the question's location", async () => {
+    mockedSearch.mockResolvedValue([OSHA_SCAFFOLD_PASSAGE]);
+    const provider = createKnowledgeEngineProvider();
+    const result = await provider.provide(request("What permits do I need in Vigo County, IN?"));
+    expect(result.data.documents).toHaveLength(1);
+    expect(mockedSearch).toHaveBeenCalledWith({
+      query: "What permits do I need in Vigo County, IN?",
+      limit: 5,
+      jurisdictions: ["US", "US-IN", "US-IN-VIGO"],
+      statementTimeoutMs: 1400,
+    });
+  });
+
+  it("passes no jurisdiction filter for a question with no parseable location", async () => {
+    mockedSearch.mockResolvedValue([OSHA_SCAFFOLD_PASSAGE]);
+    const provider = createKnowledgeEngineProvider();
+    await provider.provide(request("scaffold fall protection"));
+    const input = mockedSearch.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(input).not.toHaveProperty("jurisdictions");
+    expect(input.statementTimeoutMs).toBe(1400);
+  });
 });

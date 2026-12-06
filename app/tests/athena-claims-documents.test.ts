@@ -50,6 +50,15 @@ function build(documents: unknown[]): AthenaClaim[] {
   return buildClaims({ sections: { knowledgeEngine: knowledgeSection({ documents }) }, orgId: ORG_ID, now: NOW });
 }
 
+function buildScoped(documents: unknown[], jurisdictions: string[]): AthenaClaim[] {
+  return buildClaims({
+    sections: { knowledgeEngine: knowledgeSection({ documents }) },
+    orgId: ORG_ID,
+    jurisdictions,
+    now: NOW,
+  });
+}
+
 function docRow(overrides: Partial<DocumentPassageRow>): DocumentPassageRow {
   return { ...OSHA_SCAFFOLD_PASSAGE, ...overrides };
 }
@@ -88,6 +97,35 @@ describe("AIE-011 document fact claims", () => {
     expect(claims).toHaveLength(1);
     expect(claims[0]?.state).toBe("verified");
     expect(claims[0]?.evidence[0]?.expiresAt).toBe("2026-12-05T00:00:00.000Z");
+  });
+
+  // Jurisdiction re-check (AIE-011, CodeRabbit round on PR #1280):
+  // when the kernel knows the applicable jurisdictions, a passage
+  // from another jurisdiction yields no fact claim — defense in
+  // depth behind the provider's search filter.
+  it("yields no claim for a passage outside the question's jurisdictions", () => {
+    const texas = docRow({
+      passageId: "10000000-0000-4000-8000-000000000041",
+      jurisdictionKey: "US-TX",
+    });
+    const claims = buildScoped([OSHA_SCAFFOLD_PASSAGE, texas], ["US", "US-IN", "US-IN-VIGO"]);
+    expect(claims).toHaveLength(1);
+    expect(claims[0]?.evidence[0]?.sourceId).toBe(OSHA_SCAFFOLD_PASSAGE.passageId);
+  });
+
+  it("yields no claim for a passage with no recorded jurisdiction when scoped", () => {
+    const unscoped = { ...OSHA_SCAFFOLD_PASSAGE };
+    delete (unscoped as Partial<DocumentPassageRow>).jurisdictionKey;
+    const claims = buildScoped([unscoped], ["US", "US-IN", "US-IN-VIGO"]);
+    expect(claims).toHaveLength(0);
+  });
+
+  it("keeps unscoped builds unchanged: no jurisdictions means no jurisdiction check", () => {
+    const texas = docRow({
+      passageId: "10000000-0000-4000-8000-000000000041",
+      jurisdictionKey: "US-TX",
+    });
+    expect(build([OSHA_SCAFFOLD_PASSAGE, texas])).toHaveLength(2);
   });
 
   it("keeps the earlier recheck deadline when the effective interval outlasts it", () => {

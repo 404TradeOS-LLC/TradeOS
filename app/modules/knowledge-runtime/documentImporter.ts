@@ -49,6 +49,14 @@
  *     bounded reason code and writes nothing; the script leaves the
  *     manifest file unimported in restricted staging. Decision
  *     records and quarantined files stay outside the table.
+ *   - Trusted publisher (CodeRabbit round on PR #1280): the manifest
+ *     declares one trusted origin (`publisherSourceOrigin`) and the
+ *     dry run requires every document's canonical URL to be served
+ *     from exactly that host — exact hostname equality,
+ *     case-insensitive, port ignored, http/https only, no embedded
+ *     credentials. A subdomain is a different host; approved
+ *     alternate origins are separate manifests, not exceptions.
+ *     Mismatch quarantines as `untrusted-publisher`.
  *
  * What this module does NOT do (follow-ups, design §8):
  *   - Archive-format adapters (DOE zip, Indiana/OSHA zip). The
@@ -85,6 +93,7 @@ export const DOCUMENT_QUARANTINE_REASONS = [
   "invalid-dates",
   "invalid-authority",
   "invalid-jurisdiction",
+  "untrusted-publisher",
   "size-limit",
   "missing-check-date",
   "empty-manifest",
@@ -146,6 +155,17 @@ export const documentManifestSchema = z.object({
   manifestVersion: z.literal(1),
   collectionKey: z.string().min(1).max(100),
   publisherSourceKey: z.string().min(1).max(100),
+  /**
+   * AIE-011 (CodeRabbit round on PR #1280): the trusted origin for
+   * this manifest's publisher source. The dry run requires every
+   * document's canonical URL to be served from exactly this host —
+   * a manifest entry naming an unrelated host is quarantined, never
+   * published, and its URL never reaches users as the document's
+   * source. One origin per manifest: approved alternate origins are
+   * separate manifests under their own publisher source, not
+   * exceptions listed here.
+   */
+  publisherSourceOrigin: z.string().url().max(500),
   publisher: z.string().min(1).max(200),
   approvedBy: z.string().min(1).max(200),
   approvedAt: z.string().datetime(),
@@ -208,6 +228,29 @@ function isValidCalendarDate(value: string): boolean {
 }
 
 /**
+ * Hostname of a URL the dry run can trust, or null when the value is
+ * not a usable http(s) URL. Rule choice, recorded (the design names
+ * no exact rule — design §3 requires the check but defines no
+ * registry): exact hostname equality against the manifest's
+ * `publisherSourceOrigin`, case-insensitive, port ignored; http or
+ * https only; no embedded credentials (a `user@host` URL never
+ * counts, even when the host matches). A subdomain is a different
+ * host: `www.osha.gov` does not cover `osha.gov`, and approved
+ * alternate origins are separate manifests, not exceptions.
+ */
+function trustedPublisherHostname(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (url.username !== "" || url.password !== "") return null;
+  return url.hostname.toLowerCase();
+}
+
+/**
  * Fully offline dry run. Validates schema, hashes, uniqueness,
  * authority/jurisdiction, dates, locators, and size limits. Returns a
  * bounded quarantine reason on the first failing check (details list
@@ -233,6 +276,37 @@ export function validateDocumentManifest(
     return { ok: false, reason, details };
   }
   const manifest = parsed.data;
+
+  // Trusted publisher (design §3; CodeRabbit round on PR #1280):
+  // every document's canonical URL must be served from the
+  // manifest's declared publisher origin. A mismatched host is
+  // quarantined with its own reason — the manifest is rejected and
+  // contributes zero searchable rows, so an unrelated host can never
+  // reach users as the document's source. Reviewer approval of the
+  // manifest digest does not replace this check.
+  const trustedHost = trustedPublisherHostname(manifest.publisherSourceOrigin);
+  const publisherDetails: string[] = [];
+  if (trustedHost === null) {
+    publisherDetails.push(
+      `publisherSourceOrigin ${manifest.publisherSourceOrigin} is not a usable http(s) origin`,
+    );
+  } else {
+    for (const doc of manifest.documents) {
+      const host = trustedPublisherHostname(doc.canonicalUrl);
+      if (host === null) {
+        publisherDetails.push(
+          `document ${doc.documentId} canonicalUrl ${doc.canonicalUrl} is not a usable http(s) URL`,
+        );
+      } else if (host !== trustedHost) {
+        publisherDetails.push(
+          `document ${doc.documentId} canonicalUrl host ${host} does not match trusted publisher host ${trustedHost}`,
+        );
+      }
+    }
+  }
+  if (publisherDetails.length > 0) {
+    return { ok: false, reason: "untrusted-publisher", details: publisherDetails };
+  }
 
   // Uniqueness across the manifest.
   const details: string[] = [];

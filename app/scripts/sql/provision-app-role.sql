@@ -112,3 +112,65 @@ select format(
 )
 where to_regprocedure('tradeos_private.consume_abc_oauth_state(text,text)') is not null
 \gexec
+
+-- AIE-011 §2 (CodeRabbit round on PR #1280): separate database roles
+-- for the document runtime and the document importer. The runtime
+-- role must have no effective mutation grants on
+-- `knowledge_document_passage` — the RLS ingestion-flag policies
+-- alone do not establish that, because the runtime role can set the
+-- flag itself. The grant is the effective boundary: a role without
+-- a DML grant cannot write even with the flag set, while the flag
+-- policies stay as defense in depth.
+--
+-- This block runs ONLY when the script is invoked with the importer
+-- role variables. A plain re-run without them skips it entirely, so
+-- re-provisioning the runtime role alone never breaks the importer
+-- before its role exists. Operator step — one invocation, no gap
+-- (the importer role is created and granted in the same run that
+-- revokes DML from the runtime role), then set
+-- KNOWLEDGE_IMPORTER_DATABASE_URL for the operator running
+-- scripts/import-documents.ts:
+--   psql "$DATABASE_ADMIN_URL" -v ON_ERROR_STOP=1 \
+--     -v role_name="tradeos_app" -v role_password="..." \
+--     -v importer_role_name="tradeos_importer" \
+--     -v importer_role_password="..." \
+--     -f app/scripts/sql/provision-app-role.sql
+-- Both importer variables must be passed together; the script fails
+-- loudly if the password is missing rather than creating a role
+-- with no usable password. Passwords come from the secret manager /
+-- CI variable store, never from this file.
+--
+-- The importer role gets SELECT/INSERT/UPDATE (no DELETE) on the
+-- passage table only — withdrawals update `publication_state`, they
+-- never delete — and no grants on any other table. The runtime role
+-- keeps SELECT on the passage table (its reads go through the
+-- approved/published RLS policy) and loses INSERT/UPDATE/DELETE on
+-- it. Neither role is a member of the other, and the importer role
+-- has no BYPASSRLS attribute, so the ingestion-flag policies still
+-- gate its writes.
+--
+-- Limitation, recorded: the `ALTER DEFAULT PRIVILEGES` grant above
+-- covers future tables, and default privileges cannot be scoped to
+-- one table — if `knowledge_document_passage` is ever dropped and
+-- recreated, the broad grant would re-apply to it. Re-run this
+-- script with the importer variables after any such migration to
+-- re-apply the revoke (this block runs on every such invocation).
+\if :{?importer_role_name}
+select format('alter role %I with login password %L', :'importer_role_name', :'importer_role_password')
+where exists (select 1 from pg_roles where rolname = :'importer_role_name')
+union all
+select format('create role %I login password %L nosuperuser nocreatedb nocreaterole noinherit', :'importer_role_name', :'importer_role_password')
+where not exists (select 1 from pg_roles where rolname = :'importer_role_name')
+\gexec
+
+select format('grant usage on schema public to %I', :'importer_role_name')
+\gexec
+
+select format('grant select, insert, update on table public.knowledge_document_passage to %I', :'importer_role_name')
+where exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'knowledge_document_passage')
+\gexec
+
+select format('revoke insert, update, delete on table public.knowledge_document_passage from %I', :'role_name')
+where exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'knowledge_document_passage')
+\gexec
+\endif

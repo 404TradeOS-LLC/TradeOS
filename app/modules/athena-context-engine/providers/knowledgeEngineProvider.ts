@@ -1,8 +1,10 @@
 import { getPriceCheckSubject } from "../../athena-router/priceCheck";
 import { createHash } from "node:crypto";
+import { parseCodeReferenceQuery } from "../../athena-router/codeReferences";
 import { KnowledgeRuntimeService } from "../../knowledge-runtime/service";
 import { KnowledgeSearchResult, KnowledgeStats, KnowledgeTrade } from "../../knowledge-runtime/types";
 import {
+  jurisdictionKeysForLocation,
   searchDocumentRows,
   type DocumentPassageRow,
 } from "../../knowledge-runtime/documentSearch";
@@ -52,20 +54,41 @@ const DOCUMENT_RESULT_LIMIT = 5;
  * and query-matched results with it — so the document query gets a
  * shorter deadline of its own (500 ms of headroom) and its expiry
  * resolves to "documents omitted", never to a failed provider. The
- * query has no abort signal, so a timed-out lookup keeps running in
- * the database; only the wait is abandoned.
+ * database also ends the lookup itself 100 ms before that deadline
+ * (`statementTimeoutMs`, AIE-011 CodeRabbit round on PR #1280): the
+ * provider's wait was abandoned while the query kept running on the
+ * interactive transaction wrapping context assembly, holding the
+ * kernel's commit past the turn's deadline. The statement timeout
+ * cancels the query server-side (confined to a savepoint, so the
+ * enclosing transaction survives); the timer below stays as the
+ * backstop for a lookup slow to start.
  */
 const PROVIDER_TIMEOUT_MS = 2_000;
 const DOCUMENT_SEARCH_TIMEOUT_MS = PROVIDER_TIMEOUT_MS - 500;
+const DOCUMENT_SEARCH_STATEMENT_TIMEOUT_MS = DOCUMENT_SEARCH_TIMEOUT_MS - 100;
 
 /** The provider's section byte budget (the assembler omits the whole
  *  section when `JSON.stringify(data)` exceeds this). */
 const PROVIDER_MAX_BYTES = 32_768;
 
-function searchDocumentsWithinDeadline(query: string): Promise<DocumentPassageRow[] | undefined> {
+function searchDocumentsWithinDeadline(
+  query: string,
+  jurisdictions?: string[],
+): Promise<DocumentPassageRow[] | undefined> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(undefined), DOCUMENT_SEARCH_TIMEOUT_MS);
-    searchDocumentRows({ query, limit: DOCUMENT_RESULT_LIMIT }).then(
+    searchDocumentRows({
+      query,
+      limit: DOCUMENT_RESULT_LIMIT,
+      // AIE-011 jurisdiction (CodeRabbit round on PR #1280): only
+      // passages whose jurisdiction governs the question's location
+      // are admitted — a passage from another municipality can no
+      // longer rank in and verify as the rule for the wrong place.
+      // Without a parsed location there is nothing to scope by, so
+      // no filter is passed (current behavior).
+      ...(jurisdictions ? { jurisdictions } : {}),
+      statementTimeoutMs: DOCUMENT_SEARCH_STATEMENT_TIMEOUT_MS,
+    }).then(
       (rows) => {
         clearTimeout(timer);
         resolve(rows);
@@ -145,7 +168,17 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
       // rows are still considered.
       let documents: DocumentPassageRow[] | undefined;
       if (query) {
-        const rows = await searchDocumentsWithinDeadline(query);
+        // The question's location scopes the document search: a
+        // parsed state/county yields the federal + state + county
+        // jurisdiction keys, and only passages under those keys are
+        // admitted. A question with no parseable location is
+        // unscoped (the kernel asks for the state on code questions,
+        // so those get scoped once the user answers).
+        const location = parseCodeReferenceQuery(query);
+        const jurisdictions = location
+          ? jurisdictionKeysForLocation(location.state, location.county)
+          : undefined;
+        const rows = await searchDocumentsWithinDeadline(query, jurisdictions);
         if (rows && rows.length > 0) {
           const baseData = { stats, trades, ...(results ? { results } : {}) };
           const kept: DocumentPassageRow[] = [];

@@ -67,6 +67,17 @@ export interface BuildClaimsInput {
   /** Facts the contractor stated in their own request message, as
    *  extracted by `extractUserSuppliedFacts`. */
   userFacts?: UserSuppliedFact[];
+  /**
+   * AIE-011 jurisdiction (CodeRabbit round on PR #1280): the
+   * jurisdictions that govern the question's location, when the
+   * caller knows them (the kernel passes them from the parsed code
+   * reference). A document passage whose jurisdiction is not in
+   * this set yields no fact claim — defense in depth behind the
+   * provider's search filter, so a section assembled from any other
+   * path cannot smuggle another municipality's rule into a claim.
+   * Absent means unscoped (current behavior).
+   */
+  jurisdictions?: string[];
   now?: Date;
 }
 
@@ -543,6 +554,12 @@ interface DocumentRow {
   passageSha256: string;
   title: string | undefined;
   publisher: string | undefined;
+  /** AIE-011 jurisdiction (CodeRabbit round on PR #1280): recorded so
+   *  the claim builder can check applicability against the
+   *  question's location. Null when the admitted entry carries none
+   *  — a row with no recorded jurisdiction cannot prove it applies,
+   *  so a jurisdiction-scoped build skips it. */
+  jurisdictionKey: string | null;
   sourceLocator: string;
   phrase: string;
   authorityKind: DocumentAuthorityKind;
@@ -620,6 +637,7 @@ function readDocumentRow(entry: unknown, now: Date): DocumentRow | null {
     passageSha256,
     title: asText(entry.title),
     publisher: asText(entry.publisher),
+    jurisdictionKey: asText(entry.jurisdictionKey) ?? null,
     sourceLocator,
     phrase,
     authorityKind: authorityKind as DocumentAuthorityKind,
@@ -1022,7 +1040,8 @@ function buildClaimsFromSection(
   section: AthenaProviderSection,
   orgId: string,
   now: Date,
-  out: AthenaClaim[]
+  out: AthenaClaim[],
+  jurisdictions?: string[],
 ): void {
   if (key === "dispatch") {
     const data = isRecord(section.data) ? section.data : undefined;
@@ -1117,6 +1136,19 @@ function buildClaimsFromSection(
     for (const entry of asArray(data.documents)) {
       const row = readDocumentRow(entry, now);
       if (!row) continue;
+      // AIE-011 jurisdiction (CodeRabbit round on PR #1280): when
+      // the caller knows the applicable jurisdictions, a passage
+      // from another jurisdiction yields no claim here, even if the
+      // section carrying it was assembled outside the provider's
+      // search filter. A row with no recorded jurisdiction cannot
+      // prove it applies, so it is skipped too.
+      if (
+        jurisdictions !== undefined &&
+        (row.jurisdictionKey === null ||
+          !jurisdictions.some((key) => key.toLowerCase() === row.jurisdictionKey?.toLowerCase()))
+      ) {
+        continue;
+      }
       const subject = documentSubjectForPassage(row);
       if (!subject) continue;
       const subjectId = hash(
@@ -1241,7 +1273,7 @@ export function buildClaims(input: BuildClaimsInput): AthenaClaim[] {
     // denied, degraded, and omitted sections contribute zero claims.
     if (section.status !== "available") continue;
     if (section.orgId !== input.orgId) continue;
-    buildClaimsFromSection(key, section, input.orgId, now, claims);
+    buildClaimsFromSection(key, section, input.orgId, now, claims, input.jurisdictions);
   }
 
   // Competing evidence rides on the costbook section; it is evaluated
