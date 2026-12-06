@@ -539,6 +539,7 @@ function readCostbookRow(entry: unknown, orgId: string): { row: PricedRow; tenan
 interface DocumentRow {
   passageId: string;
   revisionId: string;
+  passageOrdinal: number;
   passageSha256: string;
   title: string | undefined;
   publisher: string | undefined;
@@ -580,11 +581,13 @@ function readDocumentRow(entry: unknown, now: Date): DocumentRow | null {
   if (entry.reviewState !== "approved" || entry.publicationState !== "current") return null;
   const passageId = asText(entry.passageId);
   const revisionId = asText(entry.revisionId);
+  const passageOrdinal = asNumber(entry.passageOrdinal);
   const passageSha256 = asText(entry.passageSha256);
   const bodyText = asText(entry.bodyText);
   const sourceLocator = asText(entry.sourceLocator);
   const authorityKind = asText(entry.authorityKind);
   if (!passageId || !revisionId || !passageSha256 || !bodyText || !sourceLocator || !authorityKind) return null;
+  if (passageOrdinal === undefined || !Number.isInteger(passageOrdinal) || passageOrdinal < 0) return null;
   if (!PASSAGE_SHA256_PATTERN.test(passageSha256)) return null;
   if (!DOCUMENT_AUTHORITY_KINDS.has(authorityKind)) return null;
   // Effective interval (§4): a pending/future edition cannot
@@ -603,6 +606,7 @@ function readDocumentRow(entry: unknown, now: Date): DocumentRow | null {
   return {
     passageId,
     revisionId,
+    passageOrdinal,
     passageSha256,
     title: asText(entry.title),
     publisher: asText(entry.publisher),
@@ -1090,16 +1094,24 @@ function buildClaimsFromSection(
     // passage with no recorded check is unverified-legacy, never
     // documented. `deriveClaimState` needs no document-specific rule:
     // documented + unexpired evidence verifies; expiry goes stale.
-    // The subject id binds subject identity + locator, so two
-    // passages of one section (different locators) never falsely
-    // conflict, while two authorities disagreeing on the same
-    // section + locator do.
+    // The subject id binds subject identity + locator + passage
+    // ordinal, so two passages of one section (different locators,
+    // or the same locator at different ordinals — distinct
+    // sub-rules under one section) never falsely conflict, while
+    // two authorities disagreeing on the same section + locator at
+    // the same ordinal do. The ordinal is the within-revision
+    // passage discriminator (unique per document + revision); the
+    // passage id itself must stay out of the key, or no two claims
+    // could ever share a subject and genuine-conflict detection
+    // would be dead code.
     for (const entry of asArray(data.documents)) {
       const row = readDocumentRow(entry, now);
       if (!row) continue;
       const subject = documentSubjectForPassage(row);
       if (!subject) continue;
-      const subjectId = hash(`document|${normalizeName(subject)}|${normalizeName(row.sourceLocator)}`);
+      const subjectId = hash(
+        `document|${normalizeName(subject)}|${normalizeName(row.sourceLocator)}|${row.passageOrdinal}`
+      );
       const value = `${subject} — ${row.phrase}`;
       const expiresAt = documentClaimExpiresAt(row);
       const asOfDate = row.publishedOn ?? row.effectiveFrom ?? undefined;

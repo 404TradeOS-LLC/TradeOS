@@ -185,6 +185,31 @@ describe("AIE-011 document fact claims", () => {
     }
   });
 
+  it("does not falsely conflict two passages of one revision sharing a locator with different ordinals", () => {
+    // Same revision, same title, same source locator — but distinct
+    // passages (different ordinals, e.g. guardrail vs safety-net
+    // sub-rules under one section): they are separate rules, not
+    // competing evidence about one rule.
+    const first = docRow({
+      passageId: "10000000-0000-4000-8000-000000000025",
+      passageSha256: "e".repeat(64),
+      passageOrdinal: 0,
+      bodyText: "guardrails shall be installed along all open sides",
+    });
+    const second = docRow({
+      passageId: "10000000-0000-4000-8000-000000000026",
+      passageSha256: "f".repeat(64),
+      passageOrdinal: 1,
+      bodyText: "safety nets shall be installed below the scaffold",
+    });
+    const claims = build([first, second]);
+    expect(claims).toHaveLength(2);
+    expect(claims[0]?.subjectId).not.toBe(claims[1]?.subjectId);
+    for (const claim of claims) {
+      expect(claim.state).toBe("verified");
+    }
+  });
+
   it("yields no claim when the section is unavailable or foreign", () => {
     const unavailable = buildClaims({
       sections: {
