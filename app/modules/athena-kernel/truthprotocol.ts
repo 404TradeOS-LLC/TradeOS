@@ -669,6 +669,9 @@ interface MatchedAssertion {
   effectiveState: EffectiveState;
   /** The line the assertion was found on (normalized), for qualifier checks. */
   line: string;
+  /** Index of that line in the draft, so the qualifier check can
+   *  read the retained (post-pruning) line instead of the original. */
+  lineIndex: number;
   /**
    * Character span within `line` this assertion occupies, for qualifier
    * checks: from its bound subject to the next subject mention on the
@@ -816,9 +819,21 @@ const DOCUMENT_UNIT_AFTER_PATTERN =
  * it when one immediately precedes it ("NEC 210.52"). Guards: a
  * match that is part of a money token ($10.50), part of a larger
  * number (1,210.52), followed by a measurement unit (10.50 feet),
- * or part of a dotted date (12.15.2026) is not a citation.
+ * or part of a dotted date (12.15.2026) is not a citation. An
+ * explicitly named citation keeps precedence over the unit guard
+ * (see `findAllDocumentCitations`).
  */
 function findDocumentCitation(sentence: string): { citation: string; subject?: string } | null {
+  return findAllDocumentCitations(sentence)[0] ?? null;
+}
+
+/**
+ * Every citation in a sentence, under the same guards as
+ * `findDocumentCitation` — the citation-pointer exemption needs all
+ * of them, not just the first.
+ */
+function findAllDocumentCitations(sentence: string): Array<{ citation: string; subject?: string }> {
+  const found: Array<{ citation: string; subject?: string }> = [];
   // Money spans first: a citation match inside a money token
   // ("$ 10.50" — the space after "$" defeats the "$"-before check
   // below) is a price, not a section.
@@ -836,7 +851,18 @@ function findDocumentCitation(sentence: string): { citation: string; subject?: s
     // Money ($10.50), a larger number (1,210.52), and a time
     // (09:00:00.000Z — the ".000" milliseconds are not a section).
     if (before === "$" || before === "," || before === ":" || (before !== undefined && /\d/.test(before))) continue;
-    if (DOCUMENT_UNIT_AFTER_PATTERN.test(sentence.slice(end))) continue;
+    // An explicitly named citation ("NEC 210.52") takes precedence
+    // over the unit heuristic: the word after it is a preposition
+    // ("in kitchens"), not a measurement. An uncited match keeps
+    // the guard, so "10.50 in." is still a measurement, not a
+    // section.
+    const precedingWord = sentence
+      .slice(0, start)
+      .match(/([A-Za-z]+)\s*$/);
+    const sourceWord = precedingWord?.[1]?.toLowerCase();
+    const named =
+      sourceWord !== undefined && DOCUMENT_CITATION_SOURCE_WORDS.has(sourceWord);
+    if (!named && DOCUMENT_UNIT_AFTER_PATTERN.test(sentence.slice(end))) continue;
     // A dotted run whose later component is a year is a date, not a
     // section ("12.15.2026"): the year must not be the FIRST
     // component — "1926.451" starts with 1926, and that is the OSHA
@@ -847,18 +873,63 @@ function findDocumentCitation(sentence: string): { citation: string; subject?: s
     while (runEnd < sentence.length && /[\d.]/.test(sentence[runEnd] ?? "")) runEnd += 1;
     const runComponents = sentence.slice(runStart, runEnd).split(".");
     if (runComponents.slice(1).some((component) => /^(?:19|20)\d\d$/.test(component))) continue;
-    const precedingWord = sentence
-      .slice(0, start)
-      .match(/([A-Za-z]+)\s*$/);
-    const sourceWord = precedingWord?.[1]?.toLowerCase();
-    return {
+    found.push({
       citation: match[0],
-      ...(sourceWord !== undefined && DOCUMENT_CITATION_SOURCE_WORDS.has(sourceWord)
-        ? { subject: sourceWord }
-        : {}),
-    };
+      ...(named ? { subject: sourceWord } : {}),
+    });
   }
-  return null;
+  return found;
+}
+
+/** Whether a citation names an admitted fact subject: the named
+ *  "OSHA 1926.451(g)(1)" matches that subject, and a bare section
+ *  number matches a subject ending in it. */
+function citationSupportedByFactSubjects(
+  citation: { citation: string; subject?: string },
+  factSubjects: Map<string, string>,
+): boolean {
+  const named = citation.subject
+    ? normalizeText(`${citation.subject} ${citation.citation}`)
+    : null;
+  const bare = normalizeText(citation.citation);
+  for (const key of factSubjects.keys()) {
+    if (named !== null && key === named) return true;
+    if (key === bare || key.endsWith(` ${bare}`)) return true;
+  }
+  return false;
+}
+
+/** Attribution scaffolding around an exact quote: a leading
+ *  preposition or reporting verb, an article, or a conjunction.
+ *  Any other leftover word after the phrase and its subject are
+ *  stripped is an added condition the evidence does not establish. */
+const FACT_PHRASE_SCAFFOLDING = new Set([
+  "per", "in", "under", "according", "to", "see", "as", "from", "via",
+  "the", "a", "an", "says", "states", "notes", "reads", "and", "or",
+]);
+
+/**
+ * Whether a sentence asserts nothing beyond an admitted phrase:
+ * the sentence is the phrase plus its subject attribution and
+ * terminal punctuation, nothing more. The phrase, the subject
+ * name, and attribution scaffolding are stripped; any remaining
+ * word is an added condition ("for roofing in Terre Haute"), so
+ * the sentence is not grounded by the phrase alone — the phrase
+ * match must not verify a condition the evidence never states. A
+ * multi-sentence quotation is covered by the span branch in
+ * `sentenceGroundedByFactClaim`, not by this check.
+ */
+function sentenceCoveredByFactPhrase(sentence: string, phrase: string, subjectKey: string): boolean {
+  if (!phraseOccurs(sentence, phrase)) return false;
+  const withoutPhrase = sentence.replace(phrasePattern(phrase), " ");
+  const subjectPattern = new RegExp(`(?<!\\w)${escapeRegExp(subjectKey)}(?!\\w)`, "g");
+  const remainder = withoutPhrase
+    .replace(subjectPattern, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0);
+  return remainder.every((word) => FACT_PHRASE_SCAFFOLDING.has(word));
 }
 
 /** Rule language + document-source mention in one sentence, if any. */
@@ -881,10 +952,13 @@ function findDocumentRuleAssertion(sentence: string): { sourceMention: string; r
  * scan — each sentence is inside the span, or starts with the
  * subject mention that precedes the span and ends inside it), or
  * is a citation-pointer: it names the subject but asserts no rule
- * of its own. A sentence that names the subject and pairs rule
- * language with a document source asserts something new on the same
- * line and is NOT grounded by the claim — the document scan
- * withholds it unless it binds to an admitted claim of its own.
+ * of its own, and every citation it points to is supported by an
+ * admitted claim. A pointer that also names an unsupported section
+ * is not exempt — the unsupported citation is the assertion. A
+ * sentence that names the subject and pairs rule language with a
+ * document source asserts something new on the same line and is
+ * NOT grounded by the claim — the document scan withholds it
+ * unless it binds to an admitted claim of its own.
  * A sentence that merely overlaps a matched span but extends past
  * it asserts more than the admitted phrase and is NOT covered.
  */
@@ -901,7 +975,11 @@ function sentenceGroundedByFactClaim(
     if (!subjectName) continue;
     const subjectKey = normalizeText(subjectName);
     if (!line.includes(subjectKey) || !phraseOccurs(line, entry.phrase)) continue;
-    if (phraseOccurs(sentence, entry.phrase)) return true;
+    // The sentence is grounded by the phrase only when it asserts
+    // nothing beyond it: a phrase that merely occurs in the
+    // sentence must not verify an added condition ("for roofing in
+    // Terre Haute") the evidence never states.
+    if (sentenceCoveredByFactPhrase(sentence, entry.phrase, subjectKey)) return true;
     if (sentenceSpan !== null) {
       for (const span of matchedFactSpans) {
         if (span.subjectKey !== entry.subjectKey) continue;
@@ -924,7 +1002,18 @@ function sentenceGroundedByFactClaim(
         }
       }
     }
-    if (sentence.includes(subjectKey) && !findDocumentRuleAssertion(sentence)) return true;
+    // A citation-pointer names the subject and asserts no rule of
+    // its own — but only when every citation it points to is
+    // supported. "See OSHA 1926.451(g)(1) and NEC 210.52." names
+    // the admitted OSHA section and an unsupported NEC section:
+    // exempting the whole pointer would let the NEC citation
+    // through unverified.
+    if (sentence.includes(subjectKey) && !findDocumentRuleAssertion(sentence)) {
+      const citations = findAllDocumentCitations(sentence);
+      if (citations.every((citation) => citationSupportedByFactSubjects(citation, factSubjects))) {
+        return true;
+      }
+    }
   }
   return false;
 }
@@ -1189,6 +1278,7 @@ export function verifyDraftClaims(
           claim,
           effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
           line: sentence,
+          lineIndex,
           span: {
             start: Math.min(bound.index, tokenIndex),
             end: nextSubject ? nextSubject.index : sentence.length,
@@ -1223,6 +1313,7 @@ export function verifyDraftClaims(
             claim,
             effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
             line: sentence,
+            lineIndex,
             span: { start: 0, end: sentence.length },
           });
           continue;
@@ -1263,6 +1354,7 @@ export function verifyDraftClaims(
           claim,
           effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
           line: sentence,
+          lineIndex,
           span: {
             start: Math.min(bound.index, token.index),
             end: nextSubject ? nextSubject.index : sentence.length,
@@ -1314,6 +1406,7 @@ export function verifyDraftClaims(
           claim,
           effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
           line,
+          lineIndex,
           span: { start: 0, end: line.length },
         });
       }
@@ -1347,6 +1440,7 @@ export function verifyDraftClaims(
             claim,
             effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
             line,
+            lineIndex,
             span: { start: 0, end: line.length },
           });
           break;
@@ -1374,12 +1468,33 @@ export function verifyDraftClaims(
         for (const factMatch of line.matchAll(pattern)) {
           const start = factMatch.index ?? 0;
           const end = start + factMatch[0].length;
-          if (consumedSpans.some((span) => start < span.end && end > span.start)) continue;
-          consumedSpans.push({ start, end });
+          // Only an occurrence fully contained in an earlier
+          // matched span repeats the same text and stays skipped.
+          // A partly overlapping occurrence extends past the span
+          // and still gets its own claim-state decision — a stale
+          // phrase that runs past a current one must be evaluated,
+          // not silently consumed by it.
+          if (consumedSpans.some((span) => start >= span.start && end <= span.end)) continue;
           const presentSubjects: string[] = [];
           for (const key of factSubjects.keys()) {
             if (line.indexOf(key) >= 0) presentSubjects.push(key);
           }
+          if (!presentSubjects.includes(subjectKey)) {
+            // Two admitted sources can state the same phrase under
+            // different titles ("County Guide" and "City Guide"
+            // both saying "A permit is required."). The source is
+            // resolved before the span is consumed: when another
+            // claim states this phrase under a subject named on
+            // the line, this claim leaves the occurrence alone so
+            // the matching claim can verify the quote. Only when
+            // no admitted source matches does the phrase refuse.
+            const boundElsewhere = factPhrases.some(
+              (candidate) =>
+                candidate.phrase === phrase && presentSubjects.includes(candidate.subjectKey),
+            );
+            if (boundElsewhere) continue;
+          }
+          consumedSpans.push({ start, end });
           if (presentSubjects.includes(subjectKey)) {
             matchedFactSpans.push({ start, end, subjectKey });
             matched.push({
@@ -1387,6 +1502,7 @@ export function verifyDraftClaims(
               claim,
               effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
               line,
+              lineIndex,
               span: { start: 0, end: line.length },
             });
           } else {
@@ -1446,12 +1562,29 @@ export function verifyDraftClaims(
           )
             return;
           const citation = findDocumentCitation(sentence);
-          const rule = citation ? null : findDocumentRuleAssertion(sentence);
+          // A structured allowance label ("Allowance: Permit fee
+          // (maximum budget) — $500.00") is a reviewed amount line,
+          // not a document assertion: its amount check is the
+          // amount scan's job, and "permit" / "maximum" in the
+          // label must not trip the document scan.
+          const isAllowanceLabel = sentence.startsWith("allowance:");
+          const rule = citation || isAllowanceLabel ? null : findDocumentRuleAssertion(sentence);
           if (!citation && !rule) return;
           if (citation) {
+            // A citation-pointer naming an admitted section and an
+            // unsupported one withholds on the unsupported citation:
+            // the admitted section is not the problem. A sentence
+            // that asserts a rule under a citation withholds on its
+            // own citation, as before.
+            const target =
+              findDocumentRuleAssertion(sentence) === null
+                ? findAllDocumentCitations(sentence).find(
+                    (candidate) => !citationSupportedByFactSubjects(candidate, factSubjects),
+                  ) ?? citation
+                : citation;
             withheldDocuments.push({
-              ...(citation.subject !== undefined ? { subject: citation.subject } : {}),
-              value: citation.citation,
+              ...(target.subject !== undefined ? { subject: target.subject } : {}),
+              value: target.citation,
               lineIndex,
               sentenceIndex,
             });
@@ -1635,13 +1768,36 @@ export function verifyDraftClaims(
   // already carrying its qualifier on the same line passes untouched; a
   // user-supplied claim repeated plainly passes — the contractor's own
   // words need no qualifier.
+  // The retained text is computed first: a qualifier that lives in
+  // a sentence pruning removes ("This rule is stale, and a roofing
+  // permit is required.") must not suppress the downgrade note —
+  // the rendered text would otherwise carry the rule with no stale
+  // label at all. Whole-line assertions (facts, measurements,
+  // statuses) are checked against their retained line; sentence-
+  // bound ones (amounts, dates) against their own sentence, which
+  // counts only when that sentence survives in the retained text.
+  const retainedText =
+    withheldDocuments.length > 0 ? pruneWithheldSentences(draftLines, withheldDocuments) : draftText;
+  const retainedLines = retainedText.split("\n").map((line) => normalizeText(line));
   const downgradeNotes: string[] = [];
   const seenDowngrades = new Set<string>();
   for (const item of matched) {
     const action = decisionFor(item.effectiveState.state, destination);
     if (action !== "downgrade") continue;
     if (isUserSupplied(item.claim)) continue;
-    if (lineHasQualifier(item.line, item.effectiveState, item.span)) continue;
+    const lineBound =
+      item.kind === "fact" || item.kind === "measurement" || item.kind === "status";
+    let checkLine: string;
+    let checkSpan: { start: number; end: number };
+    if (lineBound) {
+      checkLine = retainedLines[item.lineIndex] ?? "";
+      checkSpan = { start: 0, end: checkLine.length };
+    } else {
+      const retainedLine = retainedLines[item.lineIndex] ?? "";
+      checkLine = retainedLine.includes(item.line) ? item.line : "";
+      checkSpan = item.span;
+    }
+    if (lineHasQualifier(checkLine, item.effectiveState, checkSpan)) continue;
     if (seenDowngrades.has(item.claim.id)) continue;
     seenDowngrades.add(item.claim.id);
     const qualifier = qualifierFor(item.claim, item.effectiveState);
@@ -1676,8 +1832,7 @@ export function verifyDraftClaims(
         message: `Withheld as unverified — ${documentLabel(item)} (no admitted document source; see References).`,
       })),
     ];
-    const text =
-      withheldDocuments.length > 0 ? pruneWithheldSentences(draftLines, withheldDocuments) : draftText;
+    const text = retainedText;
     const notes = [...downgradeNotes, ...documentNotes];
     return {
       verdict: "downgraded",

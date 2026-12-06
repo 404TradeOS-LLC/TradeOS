@@ -162,6 +162,152 @@ describe("AIE-011 document-assertion scan", () => {
     expect(result.ledger.withheldDocuments).toEqual([{ subject: "nec", value: "210.52" }]);
   });
 
+  it("withholds a named citation followed by the preposition 'in'", () => {
+    // "NEC 210.52 in kitchens" — the "in" after the named
+    // citation is a preposition, not an inch unit, so the citation
+    // is recognized and withheld as unsupported.
+    const draft = "NEC 210.52 in kitchens applies to islands.";
+    const result = verifyDraftClaims(draft, oshaClaims(), { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).not.toContain("NEC 210.52");
+    expect(result.ledger.withheldDocuments).toEqual([{ subject: "nec", value: "210.52" }]);
+  });
+
+  it("still does not treat an uncited inch measurement as a citation", () => {
+    const draft = "The clearance is 10.50 in.";
+    const result = verifyDraftClaims(draft, oshaClaims(), { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(draft);
+  });
+
+  it("does not treat a structured allowance label as a document rule", () => {
+    // "Allowance: Permit fee (maximum budget) — $500.00" pairs
+    // "permit" with "maximum", but it is a reviewed amount line,
+    // not a document assertion — the amount check admits it and
+    // the document scan leaves it alone, in both destinations.
+    const permitFee = amountClaim({
+      id: "claim-permit-fee",
+      subjectId: "subject-permit-fee",
+      field: "unitCost",
+      value: "Permit fee — $500.00",
+    });
+    const draft = "Allowance: Permit fee (maximum budget) — $500.00";
+    const result = verifyDraftClaims(draft, [permitFee], { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(draft);
+    expect(result.ledger.withheldDocuments).toBeUndefined();
+    const customer = verifyDraftClaims(draft, [permitFee], {
+      destination: "customer-estimate",
+      now: NOW,
+    });
+    expect(customer.verdict).toBe("passed");
+    expect(customer.text).toBe(draft);
+  });
+
+  it("withholds a sentence that adds conditions to an admitted phrase", () => {
+    // The admitted Permit Guide phrase is "A permit is required";
+    // the draft adds "for roofing in Terre Haute", which the
+    // evidence does not establish — the phrase match alone must
+    // not verify it.
+    const claims = permitGuideClaims();
+    const draft = "Permit Guide — A permit is required for roofing in Terre Haute.";
+    const result = verifyDraftClaims(draft, claims, { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).not.toContain("for roofing in Terre Haute");
+    expect(result.ledger.withheldDocuments).toEqual([{ value: "permit required" }]);
+  });
+
+  it("withholds a citation-pointer that also names an unsupported section", () => {
+    // "See OSHA 1926.451(g)(1) and NEC 210.52." names the
+    // admitted OSHA section and an unsupported NEC section: the
+    // pointer is not exempt, and the withheld label names the
+    // unsupported citation, not the admitted one.
+    const draft = `${OSHA_SENTENCE} See OSHA 1926.451(g)(1) and NEC 210.52.`;
+    const result = verifyDraftClaims(draft, oshaClaims(), { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("each employee on a scaffold more than 10 feet above a lower level");
+    expect(result.text).not.toContain("NEC 210.52");
+    expect(result.ledger.withheldDocuments).toContainEqual({ subject: "nec", value: "210.52" });
+  });
+
+  it("evaluates a stale phrase that partly overlaps a current one", () => {
+    // Admitted for one subject: "fee is waived per visit"
+    // (current) and "Permit fee is waived" (stale). The line states
+    // the current phrase; the stale phrase partly overlaps it and
+    // must still get its own state decision instead of being
+    // consumed by the current span.
+    const current = registryFactClaim({
+      id: "claim-fee-current",
+      subjectId: "subject-acme",
+      value: "Acme — fee is waived per visit",
+      state: "verified",
+    });
+    const stale = registryFactClaim({
+      id: "claim-fee-stale",
+      subjectId: "subject-acme",
+      value: "Acme — Permit fee is waived",
+      state: "stale",
+      reason: "evidence expired 2026-12-01",
+      evidence: [
+        {
+          kind: "reviewed-registry",
+          providerId: "tradeos.athena.context.code-references",
+          providerVersion: "1.0.0",
+          sourceId: "code-ref-acme-fee-stale",
+          fetchedAt: NOW_ISO,
+          provenanceStatus: "documented",
+          orgId: null,
+          expiresAt: "2026-12-01T00:00:00.000Z",
+        },
+      ],
+    });
+    const result = verifyDraftClaims("Acme: Permit fee is waived per visit.", [current, stale], {
+      now: NOW,
+    });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("Acme: Permit fee is waived per visit.");
+    expect(result.text).toContain("Acme — Permit fee is waived is stale");
+  });
+
+  it("binds a duplicate phrase to the named source instead of the first claim", () => {
+    // Two approved documents state "A permit is required." under
+    // different titles. The draft quotes the City Guide's passage:
+    // the County claim must not consume the span and mark it
+    // invented before the City claim is tried.
+    const county = registryFactClaim({
+      id: "claim-permit-county",
+      subjectId: "subject-county-guide",
+      value: "County Guide — A permit is required.",
+      state: "verified",
+    });
+    const city = registryFactClaim({
+      id: "claim-permit-city",
+      subjectId: "subject-city-guide",
+      value: "City Guide — A permit is required.",
+      state: "verified",
+    });
+    const draft = "City Guide — A permit is required.";
+    const result = verifyDraftClaims(draft, [county, city], { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(draft);
+  });
+
+  it("keeps the stale qualifier when pruning removes the sentence that carried it", () => {
+    // The OSHA claim is stale at response time. A following
+    // sentence ("This rule is stale, and a roofing permit is
+    // required.") supplies the qualifier on the line — but that
+    // sentence is itself a withheld document assertion, so pruning
+    // removes it. The retained text must still label the OSHA rule
+    // stale.
+    const claims = oshaClaims();
+    const draft = `${OSHA_SENTENCE} This rule is stale, and a roofing permit is required.`;
+    const result = verifyDraftClaims(draft, claims, { now: new Date("2027-01-15T12:00:00Z") });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("each employee on a scaffold more than 10 feet above a lower level");
+    expect(result.text).not.toContain("a roofing permit is required");
+    expect(result.text).toContain("is stale");
+  });
+
   it("fires with zero admitted fact claims", () => {
     const result = verifyDraftClaims("Per 1926.451, fall protection is required.", [], { now: NOW });
     expect(result.verdict).toBe("downgraded");
