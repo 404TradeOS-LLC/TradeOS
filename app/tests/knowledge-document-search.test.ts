@@ -7,6 +7,7 @@
 import { prisma } from "../db/client";
 import {
   DOCUMENT_FACT_MAX_BODY_LENGTH,
+  documentRecheckExpiresAt,
   freshnessForPassage,
   scoreDocumentPassageWithQuery,
   searchDocumentPassages,
@@ -61,6 +62,15 @@ describe("AIE-011 document search (pure)", () => {
     expect(ids(byProduct)).toContain("10000000-0000-4000-8000-000000000011");
     const byTrade = searchDocumentPassages(DOCUMENT_FIXTURE_CORPUS, { query: "scaffolding fall protection" }, NOW);
     expect(ids(byTrade)).toContain(OSHA_SCAFFOLD_PASSAGE_ID);
+  });
+
+  it("finds a passage by a query spanning product keys and title text", () => {
+    // "fiberglass batt" lives only in the product keys, "climate
+    // zone" only in the title/body: the pure scorer's combined
+    // haystack admits the cross-group query, and the live SQL must
+    // too (see the live-path test below).
+    const page = searchDocumentPassages(DOCUMENT_FIXTURE_CORPUS, { query: "fiberglass batt climate zone" }, NOW);
+    expect(ids(page)).toContain("10000000-0000-4000-8000-000000000011");
   });
 
   it("finds the table passage and keeps its headers, units, and footnote in the snippet", () => {

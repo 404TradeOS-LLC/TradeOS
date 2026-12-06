@@ -178,6 +178,18 @@ function parseDate(value: string | null | undefined): number | null {
 }
 
 /**
+ * Full-timestamp parse, for the verification clock only: a
+ * `sourceCheckedAt` of Nov 4 18:00 UTC expires Dec 4 at 18:00, not
+ * at midnight. Date-only `parseDate` stays for effective intervals
+ * and date labels, which are day-granular by design.
+ */
+function parseTimestamp(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/**
  * Freshness for one passage at `now` (design §4). A superseded
  * passage is superseded regardless of its check clock; a current
  * passage with no recorded check is unverified, never current; a
@@ -193,7 +205,7 @@ export function freshnessForPassage(row: DocumentPassageRow, now: Date): Documen
       supersededByRevisionId: row.supersededByRevisionId,
     };
   }
-  const checkedAt = parseDate(row.sourceCheckedAt);
+  const checkedAt = parseTimestamp(row.sourceCheckedAt);
   if (checkedAt === null) {
     return {
       status: "unverified",
@@ -230,7 +242,7 @@ export function freshnessForPassage(row: DocumentPassageRow, now: Date): Documen
 export function documentRecheckExpiresAt(
   row: Pick<DocumentPassageRow, "sourceCheckedAt" | "authorityKind">
 ): string | null {
-  const checkedAt = parseDate(row.sourceCheckedAt);
+  const checkedAt = parseTimestamp(row.sourceCheckedAt);
   if (checkedAt === null) return null;
   return new Date(checkedAt + DOCUMENT_RECHECK_DAYS[row.authorityKind] * MS_PER_DAY).toISOString();
 }
