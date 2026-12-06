@@ -4,6 +4,7 @@ import { parseCodeReferenceQuery } from "../../athena-router/codeReferences";
 import { KnowledgeRuntimeService } from "../../knowledge-runtime/service";
 import { KnowledgeSearchResult, KnowledgeStats, KnowledgeTrade } from "../../knowledge-runtime/types";
 import {
+  DOCUMENT_FACT_MAX_BODY_LENGTH,
   jurisdictionKeysForLocation,
   searchDocumentRows,
   type DocumentPassageRow,
@@ -48,6 +49,19 @@ const knowledgeRuntimeService = new KnowledgeRuntimeService();
 const DOCUMENT_RESULT_LIMIT = 5;
 
 /**
+ * AIE-011 (CodeRabbit round 5 on PR #1280): candidates fetched
+ * before the quotability filter. The claim builder yields no fact
+ * claim for a passage whose normalized body is empty or longer
+ * than DOCUMENT_FACT_MAX_BODY_LENGTH, so fetching only five rows
+ * lets five long passages consume every slot and starve a sixth,
+ * quotable one that never reaches the claim builder. Fetch up to
+ * 25 (the search service's candidate cap), keep the first five
+ * quotable rows, and leave long passages searchable in Costbook
+ * References — only this provider's Athena cap is affected.
+ */
+const DOCUMENT_CANDIDATE_LIMIT = 25;
+
+/**
  * AIE-011: the provider's own timeout, and the document lookup's
  * deadline inside it. The assembler races `provide()` against
  * `timeoutMs` and drops the whole section on expiry — stats, trades,
@@ -79,7 +93,7 @@ function searchDocumentsWithinDeadline(
     const timer = setTimeout(() => resolve(undefined), DOCUMENT_SEARCH_TIMEOUT_MS);
     searchDocumentRows({
       query,
-      limit: DOCUMENT_RESULT_LIMIT,
+      limit: DOCUMENT_CANDIDATE_LIMIT,
       // AIE-011 jurisdiction (CodeRabbit round on PR #1280): only
       // passages whose jurisdiction governs the question's location
       // are admitted — a passage from another municipality can no
@@ -180,9 +194,21 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
           : undefined;
         const rows = await searchDocumentsWithinDeadline(query, jurisdictions);
         if (rows && rows.length > 0) {
+          // Quotability first, cap second (CodeRabbit round 5): a
+          // passage the claim builder cannot quote (empty, or
+          // longer than the fact-claim bound) must not consume one
+          // of the five Athena slots — keep the first five
+          // quotable rows in relevance order, then apply the byte
+          // budget to those.
+          const quotable = rows
+            .filter((row) => {
+              const phrase = row.bodyText.replace(/\s+/g, " ").trim();
+              return phrase.length > 0 && phrase.length <= DOCUMENT_FACT_MAX_BODY_LENGTH;
+            })
+            .slice(0, DOCUMENT_RESULT_LIMIT);
           const baseData = { stats, trades, ...(results ? { results } : {}) };
           const kept: DocumentPassageRow[] = [];
-          for (const row of rows) {
+          for (const row of quotable) {
             const withRow = Buffer.byteLength(
               JSON.stringify({ ...baseData, documents: [...kept, row] }),
               "utf8"

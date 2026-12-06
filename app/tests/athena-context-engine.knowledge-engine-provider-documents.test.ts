@@ -62,7 +62,11 @@ describe("knowledgeEngine provider document lookup (AIE-011)", () => {
     expect(result.data.documents).toBeUndefined();
   });
 
-  it("drops document rows that would push the section over maxBytes, keeping stats/trades/results", async () => {
+  it("drops document rows the claim builder cannot quote, keeping stats/trades/results", async () => {
+    // CodeRabbit round 5: rows longer than the fact-claim bound
+    // (500 chars) yield no claim, so they must not consume an
+    // Athena slot — or the section byte budget. The section stays
+    // within budget with stats/trades/results intact.
     const big = (id: string): DocumentPassageRow => ({
       ...OSHA_SCAFFOLD_PASSAGE,
       passageId: id,
@@ -80,16 +84,40 @@ describe("knowledgeEngine provider document lookup (AIE-011)", () => {
     expect(result.data.trades.length).toBeGreaterThan(0);
     expect(result.data.results).toBeDefined();
     expect(Buffer.byteLength(JSON.stringify(result.data), "utf8")).toBeLessThanOrEqual(32_768);
-    // Rows are kept in relevance order while they fit; the rest are
-    // dropped whole, never truncated — so at least one row fits, at
-    // least one is dropped, the kept rows are a prefix of the input,
-    // and each kept row's body is intact.
-    expect(result.data.documents).toBeDefined();
-    const kept = result.data.documents ?? [];
-    expect(kept.length).toBeGreaterThanOrEqual(1);
-    expect(kept.length).toBeLessThan(rows.length);
-    expect(kept[0]?.passageId).toBe(rows[0].passageId);
-    expect(kept[0]?.bodyText).toBe(rows[0].bodyText);
+    expect(result.data.documents).toBeUndefined();
+  });
+
+  it("applies the five-result cap after the quotability check, so a sixth quotable passage is not starved", async () => {
+    // CodeRabbit round 5: five higher-ranked 501-char passages
+    // must not consume all five slots — the sixth, quotable passage
+    // reaches the claim builder.
+    const long = (id: string): DocumentPassageRow => ({
+      ...OSHA_SCAFFOLD_PASSAGE,
+      passageId: id,
+      bodyText: "x".repeat(501),
+    });
+    const quotable: DocumentPassageRow = {
+      ...OSHA_SCAFFOLD_PASSAGE,
+      passageId: "10000000-0000-4000-8000-000000000046",
+      bodyText: "each employee on a scaffold shall be protected from falling",
+    };
+    mockedSearch.mockResolvedValue([
+      long("10000000-0000-4000-8000-000000000041"),
+      long("10000000-0000-4000-8000-000000000042"),
+      long("10000000-0000-4000-8000-000000000043"),
+      long("10000000-0000-4000-8000-000000000044"),
+      long("10000000-0000-4000-8000-000000000045"),
+      quotable,
+    ]);
+    const provider = createKnowledgeEngineProvider();
+    const result = await provider.provide(request("scaffold"));
+    expect(result.data.documents).toHaveLength(1);
+    expect(result.data.documents?.[0]?.passageId).toBe(quotable.passageId);
+    // The fetch asks for candidates beyond the five-result cap, so
+    // the quotable sixth row is available to keep.
+    expect(mockedSearch).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 25 })
+    );
   });
 
   it("keeps small document rows within budget", async () => {
@@ -114,7 +142,7 @@ describe("knowledgeEngine provider document lookup (AIE-011)", () => {
     expect(result.data.documents).toHaveLength(1);
     expect(mockedSearch).toHaveBeenCalledWith({
       query: "What permits do I need in Vigo County, IN?",
-      limit: 5,
+      limit: 25,
       jurisdictions: ["US", "US-IN", "US-IN-VIGO"],
       statementTimeoutMs: 1400,
     });
