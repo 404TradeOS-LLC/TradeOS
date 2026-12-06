@@ -8,6 +8,7 @@ import {
   passageHashForEntry,
   planDocumentPublish,
   publishDocumentManifest,
+  supersessionCutoffDate,
   validateDocumentManifest,
   withdrawDocumentRevision,
   type DocumentImportClient,
@@ -504,9 +505,12 @@ describe("planDocumentPublish (pure)", () => {
     ]);
   });
 
-  test("an overlapping replacement for a different scope supersedes", () => {
+  test("an overlapping replacement for a different scope inserts without superseding", () => {
     // A different jurisdiction is a distinct concurrent scope
-    // (design §2), so its interval may overlap the current one.
+    // (design §2), so its interval may overlap the current one —
+    // and the import must not change the other scope's current
+    // revision: it inserts as a concurrent current revision under
+    // the same documentId instead of superseding it.
     const manifest = validManifest();
     manifest.documents[0].revisionId = REV_ID_2;
     manifest.documents[0].publishedOn = "2026-12-01";
@@ -526,9 +530,127 @@ describe("planDocumentPublish (pure)", () => {
       },
     ];
     const plan = planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
-    expect(plan.actions).toEqual([
-      { documentId: DOC_ID, action: "supersede", supersedesRevisionId: REV_ID },
-    ]);
+    expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "insert" }]);
+    expect(plan.supersessions).toEqual([]);
+    expect(plan.insertCount).toBe(1);
+  });
+
+  test("a state-scope revision under a federal document id leaves the federal revision current", () => {
+    // The finding's case: a state-scope revision shares the
+    // federal documentId, so the planner must not record a
+    // supersession of the federal revision — default search keeps
+    // returning it alongside the new state revision.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2026-12-01";
+    manifest.documents[0].jurisdictionKey = "US-IN";
+    manifest.documents[0].applicabilityTags = ["construction"];
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2020-01-01",
+        effectiveTo: null,
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "insert" }]);
+    expect(plan.supersessions).toEqual([]);
+  });
+
+  test("an older-dated revision of a different scope inserts (ordering is within a scope)", () => {
+    // A 2019 state-scope edition is new to its own scope; the
+    // federal 2020 revision is a concurrent timeline, not this
+    // scope's history, so it never orders against the incoming one.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2019-06-01";
+    manifest.documents[0].effectiveFrom = "2019-06-01";
+    manifest.documents[0].jurisdictionKey = "US-IN";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2020-01-01",
+        effectiveTo: "2028-12-31",
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "insert" }]);
+    expect(plan.supersessions).toEqual([]);
+  });
+
+  test("duplicate tags do not make a different scope", () => {
+    // ["construction"] and ["Construction", "construction"] are
+    // the same scope — a duplicate tag is not a second tag — so a
+    // same-scope replacement overlapping the current interval fails
+    // revision-order instead of superseding.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2026-12-01";
+    manifest.documents[0].applicabilityTags = ["Construction", "construction"];
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2020-01-01",
+        effectiveTo: "2028-12-31",
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    expect(() => planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"))).toThrow(
+      DocumentImportError
+    );
+    try {
+      planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    } catch (error) {
+      expect((error as DocumentImportError).reason).toBe("revision-order");
+    }
+  });
+
+  test("equal-length tag lists can still be different scopes", () => {
+    // ["construction", "maintenance"] and ["Construction",
+    // "construction"] have equal lengths, but the sets differ — a
+    // length check plus a one-way membership check would call them
+    // the same scope and wrongly block the second. The different
+    // scope inserts without superseding.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2026-12-01";
+    manifest.documents[0].applicabilityTags = ["Construction", "construction"];
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2020-01-01",
+        effectiveTo: "2028-12-31",
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction", "maintenance"],
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "insert" }]);
+    expect(plan.supersessions).toEqual([]);
   });
 
   test("an overlapping replacement supersedes an open-ended current revision", () => {
@@ -724,15 +846,20 @@ describe("planDocumentPublish (pure)", () => {
 });
 
 /** Recording fake client: answers the publish path's raw SQL against in-memory rows. */
-function fakeClient(existingRows: Record<string, unknown>[] = []): {
+function fakeClient(
+  existingRows: Record<string, unknown>[] = [],
+  options: { expiredAtCommit?: string[] } = {},
+): {
   client: DocumentImportClient;
   calls: string[];
+  queryValues: unknown[][];
   executeCalls: string[];
   transactionOptions: unknown;
   inserts: number;
   updates: number;
 } {
   const calls: string[] = [];
+  const queryValues: unknown[][] = [];
   const executeCalls: string[] = [];
   let inserts = 0;
   let updates = 0;
@@ -740,6 +867,11 @@ function fakeClient(existingRows: Record<string, unknown>[] = []): {
   const handleSql = (sql: string): unknown => {
     if (sql.includes("set_config")) return [];
     if (sql.includes("pg_advisory_xact_lock")) return [];
+    if (sql.includes("clock_timestamp")) {
+      // The commit-time expiry re-check: the database clock has
+      // passed the listed replacements' effective dates by commit.
+      return (options.expiredAtCommit ?? []).map((id) => ({ document_id: id }));
+    }
     if (sql.includes("insert into knowledge_document_passage")) {
       inserts += 1;
       return [];
@@ -753,13 +885,17 @@ function fakeClient(existingRows: Record<string, unknown>[] = []): {
   };
   const client: DocumentImportClient = {
     async $transaction<T>(
-      fn: (tx: { $queryRaw: (q: { sql: string }) => Promise<unknown>; $executeRaw: (q: { sql: string }) => Promise<unknown> }) => Promise<T>,
+      fn: (tx: {
+        $queryRaw: (q: { sql: string; values?: unknown[] }) => Promise<unknown>;
+        $executeRaw: (q: { sql: string }) => Promise<unknown>;
+      }) => Promise<T>,
       options?: { timeout?: number },
     ): Promise<T> {
       transactionOptions = options;
       const tx = {
-        async $queryRaw(query: { sql: string }): Promise<unknown> {
+        async $queryRaw(query: { sql: string; values?: unknown[] }): Promise<unknown> {
           calls.push(query.sql);
+          queryValues.push(query.values ?? []);
           return handleSql(query.sql);
         },
         async $executeRaw(query: { sql: string }): Promise<unknown> {
@@ -773,6 +909,7 @@ function fakeClient(existingRows: Record<string, unknown>[] = []): {
   return {
     client,
     calls,
+    queryValues,
     executeCalls,
     get transactionOptions() {
       return transactionOptions;
@@ -907,6 +1044,138 @@ describe("publishDocumentManifest (recording fake)", () => {
     expect(fake.inserts).toBe(2);
   });
 
+  test("a different-scope revision under the same document id runs no supersession update", async () => {
+    // The federal current revision stays in default search: the
+    // publish inserts the state-scope revision and never touches
+    // the federal row's publication state.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2026-12-01";
+    manifest.documents[0].jurisdictionKey = "US-IN";
+    const fake = fakeClient([
+      {
+        document_id: DOC_ID,
+        revision_id: REV_ID,
+        manifest_sha256: "a".repeat(64),
+        publication_state: "current",
+        published_on: "2020-01-01",
+        effective_from: "2020-01-01",
+        effective_to: "2028-12-31",
+        jurisdiction_key: "us-federal",
+        applicability_tags: ["construction"],
+      },
+    ]);
+    const result = await publishDocumentManifest(fake.client, manifest, {
+      batchId: "batch-scope",
+      now: new Date("2026-12-06T12:00:00Z"),
+    });
+    expect(result.supersededDocuments).toBe(0);
+    expect(result.insertedDocuments).toBe(1);
+    expect(result.insertedPassages).toBe(2);
+    expect(fake.updates).toBe(0);
+    expect(fake.inserts).toBe(2);
+  });
+
+  test("a replacement that expires while the publish runs is rejected at commit", async () => {
+    // Planned on its last effective day (Dec 6), the replacement
+    // passes the planning-time check — then the database clock
+    // passes its effective date before commit, so the re-check
+    // throws inside the transaction callback and Prisma rolls the
+    // supersession and the inserts back as one unit.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2026-12-01";
+    manifest.documents[0].effectiveTo = "2026-12-06";
+    const fake = fakeClient(
+      [
+        {
+          document_id: DOC_ID,
+          revision_id: REV_ID,
+          manifest_sha256: "a".repeat(64),
+          publication_state: "current",
+          published_on: "2020-01-01",
+          effective_from: "2020-01-01",
+        },
+      ],
+      { expiredAtCommit: [DOC_ID] },
+    );
+    await expect(
+      publishDocumentManifest(fake.client, manifest, {
+        batchId: "batch-expiry",
+        now: new Date("2026-12-06T12:00:00Z"),
+      }),
+    ).rejects.toThrow(DocumentImportError);
+    try {
+      await publishDocumentManifest(fake.client, manifest, {
+        batchId: "batch-expiry-retry",
+        now: new Date("2026-12-06T12:00:00Z"),
+      });
+    } catch (error) {
+      expect((error as DocumentImportError).reason).toBe("revision-order");
+      expect((error as Error).message).toContain("expired before the publish committed");
+    }
+  });
+
+  test("a replacement effective through today commits when the re-check finds nothing expired", async () => {
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2026-12-01";
+    manifest.documents[0].effectiveTo = "2026-12-06";
+    const fake = fakeClient([
+      {
+        document_id: DOC_ID,
+        revision_id: REV_ID,
+        manifest_sha256: "a".repeat(64),
+        publication_state: "current",
+        published_on: "2020-01-01",
+        effective_from: "2020-01-01",
+      },
+    ]);
+    const result = await publishDocumentManifest(fake.client, manifest, {
+      batchId: "batch-expiry-ok",
+      now: new Date("2026-12-06T12:00:00Z"),
+    });
+    expect(result.supersededDocuments).toBe(1);
+    expect(result.insertedDocuments).toBe(1);
+    // The re-check ran as the last statement, against the database
+    // clock — not the planning clock.
+    expect(fake.calls.some((c) => c.includes("clock_timestamp()"))).toBe(true);
+  });
+
+  test("superseding an open-ended revision bounds it at the replacement's effective date", async () => {
+    // The supersession update cuts the old row's open end off at
+    // the day before the replacement takes effect, so historical
+    // search after that date admits only the replacement.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-12-01";
+    manifest.documents[0].effectiveFrom = "2026-12-01";
+    const fake = fakeClient([
+      {
+        document_id: DOC_ID,
+        revision_id: REV_ID,
+        manifest_sha256: "a".repeat(64),
+        publication_state: "current",
+        published_on: "2020-01-01",
+        effective_from: "2020-01-01",
+        effective_to: null,
+        jurisdiction_key: "us-federal",
+        applicability_tags: ["construction"],
+      },
+    ]);
+    const result = await publishDocumentManifest(fake.client, manifest, { batchId: "batch-cutoff" });
+    expect(result.supersededDocuments).toBe(1);
+    expect(result.insertedDocuments).toBe(1);
+    expect(fake.updates).toBe(1);
+    expect(
+      fake.calls.some((c) => c.includes("effective_to = case when effective_to is null")),
+    ).toBe(true);
+    expect(fake.queryValues.flat()).toContain("2026-11-30");
+  });
+
   test("publish passes a transaction timeout that covers the manifest", async () => {
     const fake = fakeClient();
     const manifest = validManifest();
@@ -922,6 +1191,22 @@ describe("publishDocumentManifest (recording fake)", () => {
     const fake = fakeClient();
     await expect(publishDocumentManifest(fake.client, manifest)).rejects.toThrow(DocumentImportError);
     expect(fake.calls).toEqual([]);
+  });
+});
+
+describe("supersessionCutoffDate", () => {
+  test("is the day before the replacement takes effect", () => {
+    expect(supersessionCutoffDate("2026-12-01", "2026-12-01")).toBe("2026-11-30");
+    expect(supersessionCutoffDate("2027-01-01", null)).toBe("2026-12-31");
+    expect(supersessionCutoffDate("2026-03-01", null)).toBe("2026-02-28");
+  });
+
+  test("falls back to the publication date when the effective date is open", () => {
+    expect(supersessionCutoffDate(null, "2026-12-01")).toBe("2026-11-30");
+  });
+
+  test("is null when the replacement has no known start", () => {
+    expect(supersessionCutoffDate(null, null)).toBeNull();
   });
 });
 

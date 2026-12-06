@@ -41,7 +41,10 @@
  *     one.
  *   - A manifest holds at most ONE revision per documentId. A second
  *     revision of the same document belongs in its own manifest, so
- *     supersession is always one revision replacing the current one.
+ *     supersession is always one revision replacing the current
+ *     revision of the same scope. A revision for a different scope
+ *     under the same documentId is a concurrent insert: it never
+ *     changes the other scope's current revision's publication state.
  *   - Quarantine lives with the caller: the module returns the
  *     bounded reason code and writes nothing; the script leaves the
  *     manifest file unimported in restricted staging. Decision
@@ -382,11 +385,38 @@ function intervalsOverlap(
   return true;
 }
 
-/** Applicability-scope equality: same tags as a set, case-insensitive. */
+/** Applicability-scope equality: same tags as a set, case-insensitive.
+ *  Both directions are compared as sets: ["construction"] and
+ *  ["Construction", "construction"] are the same scope (a duplicate
+ *  tag is not a second tag), while ["construction", "maintenance"]
+ *  and ["Construction", "construction"] are different scopes even
+ *  though the arrays have equal length (a length check plus a
+ *  one-way membership check gets both cases wrong). */
 function sameTagSet(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  const lower = new Set(a.map((tag) => tag.toLowerCase()));
-  return b.every((tag) => lower.has(tag.toLowerCase()));
+  const lowerA = new Set(a.map((tag) => tag.toLowerCase()));
+  const lowerB = new Set(b.map((tag) => tag.toLowerCase()));
+  if (lowerA.size !== lowerB.size) return false;
+  return [...lowerA].every((tag) => lowerB.has(tag));
+}
+
+/**
+ * Whether a retained revision belongs to the incoming revision's
+ * scope (jurisdiction + applicability tags). A different scope is a
+ * distinct concurrent scope: the import must never change that
+ * revision's publication state. Unknown scope on the retained side
+ * (rows built before the check, or a caller that cannot supply it)
+ * is treated as the same scope, so the pre-check behavior stands
+ * where the scope cannot be compared.
+ */
+function sameScope(
+  old: Pick<ExistingDocumentRevision, "jurisdictionKey" | "applicabilityTags">,
+  incoming: { jurisdictionKey: string; applicabilityTags: readonly string[] },
+): boolean {
+  if (old.jurisdictionKey === undefined || old.applicabilityTags === undefined) return true;
+  return (
+    old.jurisdictionKey.toLowerCase() === incoming.jurisdictionKey.toLowerCase() &&
+    sameTagSet(old.applicabilityTags, incoming.applicabilityTags)
+  );
 }
 
 /**
@@ -411,8 +441,14 @@ function sameTagSet(a: readonly string[], b: readonly string[]): boolean {
  * is the normal supersession path — the replacement takes over
  * from its effective date — and a different jurisdiction or
  * applicability set is a distinct scope whose interval may run
- * concurrently. `now` is the clock the future-effective check reads;
- * it defaults to today so existing callers keep working.
+ * concurrently: a revision for another scope never supersedes the
+ * current revision of this scope, and never changes its
+ * publication state — it inserts as a concurrent current revision
+ * under the same documentId. Revision ordering is within a scope
+ * too: an older-dated revision of another scope is not ordered
+ * against this scope's retained revisions. `now` is the clock the
+ * future-effective check reads; it defaults to today so existing
+ * callers keep working.
  */
 export function planDocumentPublish(
   manifest: DocumentManifest,
@@ -458,25 +494,31 @@ export function planDocumentPublish(
       duplicateCount += 1;
       continue;
     }
-    const current = rows.filter((r) => r.publicationState === "current");
+    const current = rows.filter(
+      (r) => r.publicationState === "current" && sameScope(r, doc),
+    );
     if (current.length > 1) {
       throw new DocumentImportError(
         "revision-conflict",
-        `document ${doc.documentId} has ${current.length} current revisions in the database; refusing to publish until that is repaired`,
+        `document ${doc.documentId} has ${current.length} current revisions for the same scope in the database; refusing to publish until that is repaired`,
       );
     }
     const newOrderDate = doc.publishedOn ?? doc.effectiveFrom ?? null;
     // Order against the newest dated revision retained for this
-    // document, in any state — not only the current one. After the
-    // current revision is withdrawn there is no current row, but a
-    // newer-dated revision is still in the database; an older-dated
-    // import must not become current over it. A deliberate rollback
-    // needs its own explicit mechanism, not a silent side effect of
-    // withdrawal.
-    const newestOrderDate = rows.reduce<string | null>(
-      (newest, row) => (row.orderDate && (!newest || row.orderDate > newest) ? row.orderDate : newest),
-      null,
-    );
+    // document in the same scope, in any state — not only the
+    // current one. After the current revision is withdrawn there is
+    // no current row, but a newer-dated revision is still in the
+    // database; an older-dated import must not silently become
+    // current over it. A deliberate rollback needs its own explicit
+    // mechanism, not a silent side effect of withdrawal. Another
+    // scope's revisions are a concurrent timeline, not this scope's
+    // history, so they never order against the incoming revision.
+    const newestOrderDate = rows
+      .filter((row) => sameScope(row, doc))
+      .reduce<string | null>(
+        (newest, row) => (row.orderDate && (!newest || row.orderDate > newest) ? row.orderDate : newest),
+        null,
+      );
     if (newOrderDate && newestOrderDate && newOrderDate < newestOrderDate) {
       throw new DocumentImportError(
         "revision-order",
@@ -629,6 +671,86 @@ function toIsoDate(value: Date | string | null): string | null {
 }
 
 /**
+ * Historical cutoff for a superseded open-ended revision (CodeRabbit
+ * round 3): the day before the replacement takes effect. The
+ * replacement's effective date is inclusive, so the predecessor
+ * covers through the day before it — a historical search after that
+ * date must not admit the predecessor, while a search before it
+ * still does. The replacement's effective start is its
+ * `effectiveFrom`, falling back to `publishedOn` when the manifest
+ * leaves the effective date open; supersession follows the
+ * authority's effective date, not the publication date, and the
+ * fallback only dates the takeover when no effective date exists.
+ * Null when the replacement has no known start — then no cutoff can
+ * be computed and the row keeps its open end.
+ */
+export function supersessionCutoffDate(
+  effectiveFrom: string | null,
+  publishedOn: string | null,
+): string | null {
+  const start = effectiveFrom ?? publishedOn;
+  if (start === null) return null;
+  const date = new Date(`${start}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return null;
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * Expiry re-check at commit time (CodeRabbit round 3): the plan
+ * checked each superseding replacement's `effectiveTo` against the
+ * clock read when the publish was planned, but a large manifest can
+ * take minutes to insert — a replacement planned on its last
+ * effective day can cross UTC midnight before the transaction
+ * commits, and the commit would then persist both the supersession
+ * and the inserts for a dead interval. This runs as the last
+ * statement in the transaction, against the database server's wall
+ * clock (`clock_timestamp()`, not `now()` — `now()` is frozen at
+ * transaction start and would re-read the planning clock), so a
+ * commit after expiry throws and the whole publish rolls back. A
+ * replacement effective through today still commits: the end date
+ * is inclusive. Residual gap, stated honestly: the check runs as the
+ * final statement, not inside COMMIT itself — a midnight crossing
+ * in the sub-millisecond window between this statement and COMMIT
+ * cannot be excluded, because Postgres has no commit-time check for
+ * it; closing that window would need a deferred constraint trigger
+ * (a migration, out of scope for this repair). No awaits and no
+ * further statements sit between this check and the return, so the
+ * window is the statement-to-commit interval only.
+ */
+async function assertSupersedingReplacementsUnexpired(
+  tx: DocumentImportTransaction,
+  manifest: DocumentManifest,
+  plan: DocumentPublishPlan,
+): Promise<void> {
+  const superseding = manifest.documents.flatMap((doc) =>
+    doc.effectiveTo !== null &&
+    plan.supersessions.some((supersession) => supersession.documentId === doc.documentId)
+      ? [{ documentId: doc.documentId, effectiveTo: doc.effectiveTo }]
+      : [],
+  );
+  if (superseding.length === 0) return;
+  const expired = (await tx.$queryRaw(
+    Prisma.sql`
+      select v.document_id as document_id
+      from (values ${Prisma.join(
+        superseding.map(
+          (doc) => Prisma.sql`(${doc.documentId}::uuid, ${doc.effectiveTo}::date)`,
+        ),
+        ", ",
+      )}) as v(document_id, effective_to)
+      where clock_timestamp()::date > v.effective_to
+    `,
+  )) as Array<{ document_id: string }>;
+  if (expired.length > 0) {
+    throw new DocumentImportError(
+      "revision-order",
+      `revision of document ${expired[0]?.document_id} expired before the publish committed; the publish was rolled back so the applicable revision stays available`,
+    );
+  }
+}
+
+/**
  * Interactive-transaction deadline for a manifest publish. Prisma's
  * default is 5 s and a maximum-size manifest (100 documents x 500
  * passages = 50,000 awaited inserts in one transaction) cannot fit
@@ -701,10 +823,28 @@ export async function publishDocumentManifest(
     const plan = planDocumentPublish(manifest, existing, options?.now);
 
     for (const supersession of plan.supersessions) {
+      const replacement = manifest.documents.find(
+        (doc) => doc.documentId === supersession.documentId,
+      );
+      // Historical cutoff (CodeRabbit round 3): when the replacement
+      // supersedes an open-ended revision, bound the old row at the
+      // day before the replacement takes effect, so a historical
+      // search after that date admits only the replacement while a
+      // search before it still admits the predecessor. A bounded old
+      // row keeps its own end date (the overlap check already
+      // rejected a same-scope replacement overlapping it).
+      const cutoff = supersessionCutoffDate(
+        replacement?.effectiveFrom ?? null,
+        replacement?.publishedOn ?? null,
+      );
+      const setCutoff =
+        cutoff === null
+          ? Prisma.empty
+          : Prisma.sql`, effective_to = case when effective_to is null then ${cutoff}::date else effective_to end`;
       await tx.$queryRaw(
         Prisma.sql`
           update knowledge_document_passage
-          set publication_state = 'superseded', superseded_by_revision_id = ${supersession.newRevisionId}::uuid
+          set publication_state = 'superseded', superseded_by_revision_id = ${supersession.newRevisionId}::uuid${setCutoff}
           where document_id = ${supersession.documentId}::uuid
             and revision_id = ${supersession.supersedesRevisionId}::uuid
             and publication_state = 'current'
@@ -743,6 +883,12 @@ export async function publishDocumentManifest(
         insertedPassages += 1;
       }
     }
+
+    // Last statement before commit: re-check that no superseding
+    // replacement expired while the inserts ran (see
+    // `assertSupersedingReplacementsUnexpired` — a throw here rolls
+    // the whole publish back).
+    await assertSupersedingReplacementsUnexpired(tx, manifest, plan);
 
     return {
       digest,
