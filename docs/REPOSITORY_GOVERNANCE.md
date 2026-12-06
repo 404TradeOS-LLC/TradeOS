@@ -1106,3 +1106,7 @@ The main-only, protected staging [actual public database restore rehearsal](oper
 ## Crew GPS candidate migration boundary
 
 The [crew GPS staging runner](operations/staging-crew-gps.md) operates from trusted main inside the existing staging Environment and migration concurrency group. It pins the migration checksum and checks the live PR head at dispatch. Apply requires protected approval for that exact SHA. It does not run the candidate's code with migration credentials or modify production.
+
+## ABC import capacity evidence
+
+Operators must use a verified destination quota for ABC catalog imports. Lowering the free-space reserve does not authorize writes to staging or production, and a capacity pause does not satisfy the full-import gate. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs).
