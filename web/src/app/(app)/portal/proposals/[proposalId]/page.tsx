@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { ActivityTimeline } from "@/components/shared/activity-timeline";
 import { CustomerPortalProposalActions } from "@/components/proposals/customer-portal-proposal-actions";
+import { ProposalInvestment } from "@/components/proposals/proposal-investment";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getProject, getProposal } from "@/lib/api";
-import { buildProposalTimeline, formatCurrency, getProposalDisplayStatus } from "@/lib/document-workflow";
+import { buildProposalTimeline, getProposalDisplayStatus } from "@/lib/document-workflow";
 import { getSessionToken } from "@/lib/session";
 
 export default async function CustomerPortalProposalPage({ params }: { params: Promise<{ proposalId: string }> }) {
@@ -53,7 +54,7 @@ export default async function CustomerPortalProposalPage({ params }: { params: P
             </div>
             <div className="rounded-xl border border-border/60 bg-muted/20 p-4">
               <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Investment</div>
-              <div className="mt-2 font-medium">{formatCurrency(proposal.finalPrice ?? proposal.priceHigh ?? proposal.priceLow)}</div>
+              <div className="mt-2"><ProposalInvestment proposal={proposal} /></div>
             </div>
           </CardContent>
         </Card>
