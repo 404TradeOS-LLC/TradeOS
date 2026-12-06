@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { isAthenaObservabilityEnabled } from "../../modules/athena-kernel/flags";
-import { getCostSummary, getDailySpendVisibility, getEventHealth, getModelMetrics, getOverviewMetrics, getToolMetrics } from "../../modules/athena-observability/metricsService";
+import { getCostSummary, getDailySpendVisibility, getEventHealth, getModelMetrics, getMonthlySpendVisibility, getOverviewMetrics, getToolMetrics } from "../../modules/athena-observability/metricsService";
 import { getTrace, getTraceByRequest, searchTraces } from "../../modules/athena-observability/traceService";
 import { getSourceReviews } from "../../modules/athena-observability/sourceReviews";
 import { listAthenaAlerts } from "../../modules/athena-observability/alerts";
@@ -119,6 +119,11 @@ export const athenaObservabilityController = {
   async dailySpend(req: Request, res: Response): Promise<void> {
     const { orgId } = requireObservabilityAccess(req);
     res.json(await getDailySpendVisibility(orgId));
+  },
+
+  async monthlySpend(req: Request, res: Response): Promise<void> {
+    const { orgId } = requireObservabilityAccess(req);
+    res.json(await getMonthlySpendVisibility(orgId));
   },
 
   async overview(req: Request, res: Response): Promise<void> {

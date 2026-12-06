@@ -278,3 +278,11 @@ test("Athena Models shows the current UTC spend guard separately from history", 
   assert.match(page, /Daily spend status unavailable/);
   assert.match(page, /In-flight requests may add spend/);
 });
+
+test("Athena Models loads monthly estimates independently from historical metrics", async () => {
+  const page = await readSource("../../app/(app)/athena/models/page.tsx");
+  assert.match(page, /<Suspense[\s\S]*?<MonthlySpendPanel token=\{token\}/);
+  assert.match(page, /getAthenaMonthlySpend\(token\)\.catch\(\(\) => null\)/);
+  assert.match(page, /Estimated spend this month/);
+  assert.match(page, /Monthly spending limit is unconfigured/);
+});
