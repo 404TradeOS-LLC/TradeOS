@@ -876,18 +876,25 @@ function findDocumentRuleAssertion(sentence: string): { sourceMention: string; r
  * line binds to a claim (subject + phrase both on the line, with the
  * phrase matched on its actual edges, the same matcher the
  * named-fact scan uses) and the sentence either repeats the phrase
- * (a restatement) or is a citation-pointer: it names the subject
- * but asserts no rule of its own. A sentence that names the subject
- * and pairs rule language with a document source asserts something
- * new on the same line and is NOT grounded by the claim — the
- * document scan withholds it unless it binds to an admitted claim
- * of its own.
+ * (a restatement), is covered by the admitted phrase's matched span
+ * on the line (a multi-sentence quotation split by the sentence
+ * scan — each sentence is inside the span, or starts with the
+ * subject mention that precedes the span and ends inside it), or
+ * is a citation-pointer: it names the subject but asserts no rule
+ * of its own. A sentence that names the subject and pairs rule
+ * language with a document source asserts something new on the same
+ * line and is NOT grounded by the claim — the document scan
+ * withholds it unless it binds to an admitted claim of its own.
+ * A sentence that merely overlaps a matched span but extends past
+ * it asserts more than the admitted phrase and is NOT covered.
  */
 function sentenceGroundedByFactClaim(
   sentence: string,
   line: string,
   factPhrases: Array<{ phrase: string; subjectKey: string; claim: AthenaClaim }>,
-  factSubjects: Map<string, string>
+  factSubjects: Map<string, string>,
+  sentenceSpan: { start: number; end: number } | null = null,
+  matchedFactSpans: Array<{ start: number; end: number; subjectKey: string }> = []
 ): boolean {
   for (const entry of factPhrases) {
     const subjectName = factSubjects.get(entry.subjectKey);
@@ -895,6 +902,28 @@ function sentenceGroundedByFactClaim(
     const subjectKey = normalizeText(subjectName);
     if (!line.includes(subjectKey) || !phraseOccurs(line, entry.phrase)) continue;
     if (phraseOccurs(sentence, entry.phrase)) return true;
+    if (sentenceSpan !== null) {
+      for (const span of matchedFactSpans) {
+        if (span.subjectKey !== entry.subjectKey) continue;
+        if (sentenceSpan.start >= span.start && sentenceSpan.end <= span.end) return true;
+        // The sentence starts with the subject mention that the
+        // claim renders before its phrase ("Permit Guide — ...")
+        // and ends inside the admitted span: the sentence is the
+        // first sentence of the covered quotation, not a new
+        // assertion.
+        if (
+          sentenceSpan.start < span.start &&
+          sentenceSpan.end > span.start &&
+          sentenceSpan.end <= span.end
+        ) {
+          const prefix = line
+            .slice(sentenceSpan.start, span.start)
+            .trim()
+            .replace(/\s*—\s*$/, "");
+          if (prefix === span.subjectKey) return true;
+        }
+      }
+    }
     if (sentence.includes(subjectKey) && !findDocumentRuleAssertion(sentence)) return true;
   }
   return false;
@@ -1334,6 +1363,10 @@ export function verifyDraftClaims(
     // recognized longer phrase is never rescanned as a shorter one.
     // Every occurrence is checked — the same phrase about a second
     // subject on the same line is a second assertion, not a repeat.
+    // Matched spans are kept for the document scan below: a sentence
+    // covered by an admitted phrase's span is grounded even when the
+    // sentence scan split the quotation across sentences.
+    const matchedFactSpans: Array<{ start: number; end: number; subjectKey: string }> = [];
     if (factPhrases.length > 0) {
       const consumedSpans: Array<{ start: number; end: number }> = [];
       for (const { phrase, subjectKey, claim } of factPhrases) {
@@ -1348,6 +1381,7 @@ export function verifyDraftClaims(
             if (line.indexOf(key) >= 0) presentSubjects.push(key);
           }
           if (presentSubjects.includes(subjectKey)) {
+            matchedFactSpans.push({ start, end, subjectKey });
             matched.push({
               kind: "fact",
               claim,
@@ -1383,10 +1417,34 @@ export function verifyDraftClaims(
       );
       if (!factInventedOnLine) {
         const sentences = splitSentences(rawLine);
+        // Each sentence's span on the normalized line, in order, so
+        // grounding can tell whether a sentence is covered by an
+        // admitted phrase's matched span (a multi-sentence
+        // quotation) rather than merely overlapping it.
+        let searchFrom = 0;
+        const sentenceSpans = sentences.map((rawSentence) => {
+          const normalized = normalizeText(rawSentence);
+          if (!normalized) return null;
+          const start = line.indexOf(normalized, searchFrom);
+          if (start < 0) return null;
+          const span = { start, end: start + normalized.length };
+          searchFrom = span.end;
+          return span;
+        });
         sentences.forEach((rawSentence, sentenceIndex) => {
           const sentence = normalizeText(rawSentence);
           if (!sentence) return;
-          if (sentenceGroundedByFactClaim(sentence, line, factPhrases, factSubjects)) return;
+          if (
+            sentenceGroundedByFactClaim(
+              sentence,
+              line,
+              factPhrases,
+              factSubjects,
+              sentenceSpans[sentenceIndex] ?? null,
+              matchedFactSpans
+            )
+          )
+            return;
           const citation = findDocumentCitation(sentence);
           const rule = citation ? null : findDocumentRuleAssertion(sentence);
           if (!citation && !rule) return;
