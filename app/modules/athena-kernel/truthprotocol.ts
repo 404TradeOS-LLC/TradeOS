@@ -781,9 +781,10 @@ interface WithheldDocumentAssertion {
  * Code-section citation: a letter-prefixed section (R311.7) or two
  * or more digits on both sides of the dot (210.52, 1926.451), with
  * optional sub-paragraphs ((g)(1)). A bare decimal needs two digits
- * after the dot, so "10.5 feet" never matches; "$10.50" is excluded
- * by the money guard in `findDocumentCitation`, and a dotted date
- * ("12.15.2026") by the year-component guard there.
+ * after the dot, so "10.5 feet" never matches; "$10.50" and
+ * "$ 10.50" are excluded by the money guard in
+ * `findDocumentCitation`, and a dotted date ("12.15.2026") by the
+ * year-component guard there.
  */
 const DOCUMENT_CITATION_PATTERN =
   /\b(?:[A-Za-z]\d{1,4}\.\d{1,4}|\d{2,4}\.\d{2,4})(?:\([a-z0-9]+\))*/gi;
@@ -818,10 +819,19 @@ const DOCUMENT_UNIT_AFTER_PATTERN =
  * or part of a dotted date (12.15.2026) is not a citation.
  */
 function findDocumentCitation(sentence: string): { citation: string; subject?: string } | null {
+  // Money spans first: a citation match inside a money token
+  // ("$ 10.50" — the space after "$" defeats the "$"-before check
+  // below) is a price, not a section.
+  MONEY_PATTERN.lastIndex = 0;
+  const moneySpans = [...sentence.matchAll(MONEY_PATTERN)].map((moneyMatch) => ({
+    start: moneyMatch.index ?? 0,
+    end: (moneyMatch.index ?? 0) + moneyMatch[0].length,
+  }));
   DOCUMENT_CITATION_PATTERN.lastIndex = 0;
   for (const match of sentence.matchAll(DOCUMENT_CITATION_PATTERN)) {
     const start = match.index ?? 0;
     const end = start + match[0].length;
+    if (moneySpans.some((span) => start >= span.start && start < span.end)) continue;
     const before = sentence[start - 1];
     // Money ($10.50), a larger number (1,210.52), and a time
     // (09:00:00.000Z — the ".000" milliseconds are not a section).
