@@ -742,6 +742,37 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     expect(fake.tx.abcCatalogHierarchy.findMany).toHaveBeenCalled();
   });
 
+  it("budgets the hierarchy-seed page transaction like the item-page transaction", async () => {
+    const fake = createFakeDb();
+    // The item carries no hierarchy, so the only hierarchy upserts in the
+    // run come from the seed page. That page transaction must carry the
+    // same 120 s budget as the item-page transaction: Prisma defaults an
+    // interactive transaction to 5 s, and a slow seed page against the
+    // remote database exceeds it — live run 47599876745 failed exactly
+    // there ("Transaction not found", hierarchy seed page 7, 350 paths
+    // seen) while the dry run, which never writes, passed.
+    const pages = [
+      { items: [rawItem("ABC-H01", { hierarchy: null })], totalItems: 1, totalPages: 1 },
+    ];
+    const txMock = (fake.db as Record<string, any>).$transaction as jest.Mock;
+    const hierarchyUpsert = fake.tx.abcCatalogHierarchy.upsert as jest.Mock;
+    const seedTransactions: Array<{ timeout?: number; maxWait?: number }> = [];
+    txMock.mockImplementation(async (fn: any, options: any) => {
+      const before = hierarchyUpsert.mock.calls.length;
+      const out = await fn(fake.tx);
+      if (hierarchyUpsert.mock.calls.length > before) {
+        seedTransactions.push({ timeout: options?.timeout, maxWait: options?.maxWait });
+      }
+      return out;
+    });
+    const report = await runImport(fake, fakeCatalog(pages));
+    expect(report.status).toBe("succeeded");
+    expect(report.hierarchyPathsSeen).toBe(1);
+    expect(seedTransactions).toHaveLength(1);
+    expect(seedTransactions[0].timeout).toBe(120_000);
+    expect(seedTransactions[0].maxWait).toBe(10_000);
+  });
+
   it("fails closed on an empty first page and retains stored data", async () => {
     const fake = createFakeDb();
     await runImport(fake, fakeCatalog([
