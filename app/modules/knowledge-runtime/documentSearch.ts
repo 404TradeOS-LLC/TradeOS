@@ -608,10 +608,17 @@ async function fetchDocumentCandidates(
   const asOf = input.asOf ?? now.toISOString().slice(0, 10);
   const tsquery = Prisma.sql`websearch_to_tsquery('english', ${input.query})`;
   // Candidate selection must match the pure scorer's term rules, or
-  // the two paths return different results for the same query:
-  // `search_vector` indexes title and body text only, so a passage
-  // whose only match is a product key or a trade tag needs the
-  // metadata arm (same english stemming as the vector arm).
+  // the two paths return different results for the same query. One
+  // searchable vector is built from both field groups before the
+  // tsquery is applied: `search_vector` indexes title and body text
+  // only, so an OR of a text arm and a metadata arm rejected any
+  // query whose terms split across the groups ("fiberglass batt
+  // climate zone" — product key + title), while the pure scorer's
+  // combined haystack admits it. The combined vector reproduces
+  // `search_vector` (title + body) plus the product-key / trade-tag
+  // metadata, under the same english stemming. It is computed per
+  // row, like the old metadata arm — the GIN index on
+  // `search_vector` does not cover it.
   //
   // Admission filters go in the WHERE before LIMIT, or excluded rows
   // crowd out eligible ones: 200 superseded matches above a current
@@ -619,8 +626,9 @@ async function fetchDocumentCandidates(
   // The pure `admitAndRankDocumentPassages` re-checks every filter
   // in-process as defense in depth; this WHERE only decides which
   // rows reach it.
+  const searchableVector = Prisma.sql`to_tsvector('english', coalesce(title, '') || ' ' || coalesce(body_text, '') || ' ' || coalesce(array_to_string(product_keys, ' '), '') || ' ' || coalesce(array_to_string(trade_tags, ' '), ''))`;
   const conditions: Prisma.Sql[] = [
-    Prisma.sql`(search_vector @@ ${tsquery} OR to_tsvector('english', coalesce(array_to_string(product_keys, ' '), '') || ' ' || coalesce(array_to_string(trade_tags, ' '), '')) @@ ${tsquery})`,
+    Prisma.sql`(${searchableVector} @@ ${tsquery})`,
     Prisma.sql`review_state = 'approved'`,
     Prisma.sql`publication_state IN ('current', 'superseded')`,
     Prisma.sql`(effective_from IS NULL OR effective_from <= ${asOf}::date)`,
@@ -660,7 +668,7 @@ async function fetchDocumentCandidates(
       ingested_at
     FROM public.knowledge_document_passage
     WHERE ${Prisma.join(conditions, " AND ")}
-    ORDER BY ts_rank(search_vector, ${tsquery}) DESC,
+    ORDER BY ts_rank(${searchableVector}, ${tsquery}) DESC,
       passage_id ASC
     LIMIT ${LIVE_CANDIDATE_LIMIT}
   `);
