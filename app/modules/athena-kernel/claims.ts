@@ -45,6 +45,7 @@ import {
 import {
   DOCUMENT_FACT_MAX_BODY_LENGTH,
   DOCUMENT_RECHECK_DAYS,
+  documentHasKnownEffectiveStart,
   documentRecheckExpiresAt,
   type DocumentAuthorityKind,
 } from "../knowledge-runtime/documentSearch";
@@ -615,6 +616,19 @@ function readDocumentRow(entry: unknown, now: Date): DocumentRow | null {
   const effectiveTo = asText(entry.effectiveTo);
   if (effectiveFrom && today < effectiveFrom) return null;
   if (effectiveTo && today > effectiveTo) return null;
+  // §4: a code-like authority (regulation, amendment, ordinance)
+  // with no recorded effective start has unknown applicability —
+  // research-only, so it yields no fact claim even when publishedOn
+  // and a source check are recorded. A known start with an open end
+  // is a verifiable open-ended interval and stays eligible.
+  if (
+    !documentHasKnownEffectiveStart({
+      authorityKind: authorityKind as DocumentAuthorityKind,
+      effectiveFrom: effectiveFrom ?? null,
+    })
+  ) {
+    return null;
+  }
   const phrase = bodyText.replace(/\s+/g, " ").trim();
   if (phrase.length === 0 || phrase.length > DOCUMENT_FACT_MAX_BODY_LENGTH) return null;
   // The check timestamp is the provenance: a value that does not

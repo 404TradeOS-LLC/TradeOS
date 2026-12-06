@@ -106,6 +106,31 @@ export const DOCUMENT_RECHECK_DAYS: Record<DocumentAuthorityKind, number> = {
   other: 180,
 };
 
+/**
+ * Effective-start rule (§4): for code-like authorities — regulation,
+ * amendment, ordinance — the effective start is a material date. A
+ * missing start means the passage's applicability is unknown, so it
+ * is research-only and can never verify as a current requirement,
+ * even with a recorded publisher date and source check. A known start
+ * with an open end is a verifiable open-ended interval and stays
+ * eligible. Guides and `other` take their material date from the
+ * publisher revision instead, so a missing effective start does not
+ * disqualify them.
+ */
+export const DOCUMENT_MATERIAL_EFFECTIVE_START_KINDS: ReadonlySet<DocumentAuthorityKind> = new Set([
+  "regulation",
+  "amendment",
+  "ordinance",
+]);
+
+export function documentHasKnownEffectiveStart(row: {
+  authorityKind: DocumentAuthorityKind;
+  effectiveFrom: string | null;
+}): boolean {
+  if (!DOCUMENT_MATERIAL_EFFECTIVE_START_KINDS.has(row.authorityKind)) return true;
+  return row.effectiveFrom !== null;
+}
+
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const MAX_LIMIT = 25;
 const DEFAULT_LIMIT = 10;
@@ -265,6 +290,18 @@ export function freshnessForPassage(row: DocumentPassageRow, now: Date): Documen
       status: "unverified",
       label: "Unverified — source date or applicability unavailable",
       lastVerified: null,
+      supersededByRevisionId: null,
+    };
+  }
+  // §4: a code-like authority with no recorded effective start has
+  // unknown applicability — research-only, never "Current", even
+  // with a recorded check. A known start with an open end is a
+  // verifiable open-ended interval and stays eligible.
+  if (!documentHasKnownEffectiveStart(row)) {
+    return {
+      status: "unverified",
+      label: "Unverified — source date or applicability unavailable",
+      lastVerified: isoDatePart(row.sourceCheckedAt),
       supersededByRevisionId: null,
     };
   }

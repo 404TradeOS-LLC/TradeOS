@@ -172,6 +172,29 @@ describe("AIE-011 document search (pure)", () => {
     expect(result?.freshness.label).toBe("Unverified — source date or applicability unavailable");
   });
 
+  it("labels a regulation with a recorded check but no effective start unverified, never Current", () => {
+    // Design §4: a missing material effective start means unknown
+    // applicability — research-only, even with a publisher date and
+    // a fresh source check. A known start with an open end stays
+    // verifiable (next test).
+    const row = { ...OSHA_SCAFFOLD_PASSAGE, publishedOn: "2026-01-01", effectiveFrom: null };
+    const freshness = freshnessForPassage(row, NOW);
+    expect(freshness.status).toBe("unverified");
+    expect(freshness.label).toBe("Unverified — source date or applicability unavailable");
+  });
+
+  it("keeps a regulation with a known start and an open end current", () => {
+    const row = { ...OSHA_SCAFFOLD_PASSAGE, effectiveFrom: "2026-01-01", effectiveTo: null };
+    expect(freshnessForPassage(row, NOW).status).toBe("current");
+  });
+
+  it("keeps a regulation with no effective start searchable for research, labelled unverified", () => {
+    const row = { ...OSHA_SCAFFOLD_PASSAGE, publishedOn: "2026-01-01", effectiveFrom: null };
+    const page = searchDocumentPassages([row], { query: "scaffold fall protection" }, NOW);
+    expect(ids(page)).toContain(OSHA_SCAFFOLD_PASSAGE_ID);
+    expect(page.results[0]?.freshness.status).toBe("unverified");
+  });
+
   it("labels a passage with a future check unverified, never Current", () => {
     const row = { ...OSHA_SCAFFOLD_PASSAGE, sourceCheckedAt: "2026-12-10T00:00:00Z" };
     const freshness = freshnessForPassage(row, NOW);

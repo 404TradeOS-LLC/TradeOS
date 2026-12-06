@@ -88,6 +88,21 @@ describe("AIE-011 document fact claims", () => {
     expect(() => assertValidAthenaClaim(claim)).not.toThrow();
   });
 
+  it("yields no claim for a regulation with a publisher date but no effective start", () => {
+    // Design §4: a missing material effective start is research-only
+    // — the passage stays searchable, but it cannot substantiate a
+    // verified requirement, even with a recorded source check.
+    const row = docRow({ publishedOn: "2026-01-01", effectiveFrom: null });
+    expect(build([row])).toHaveLength(0);
+  });
+
+  it("keeps verification for a regulation with a known start and an open end", () => {
+    const row = docRow({ effectiveFrom: "2026-01-01", effectiveTo: null });
+    const claims = build([row]);
+    expect(claims).toHaveLength(1);
+    expect(claims[0]?.state).toBe("verified");
+  });
+
   it("caps a document claim's expiry at the day after its effective interval ends", () => {
     // Checked 2026-12-01 + 30 days for a regulation would run to
     // 2026-12-31, but the rule stops applying after Dec 4 — so the
