@@ -211,6 +211,22 @@ describe("AIE-011 document-assertion scan", () => {
     expect(result.text).toBe("Copper Pipe is $10.50 per ft.");
   });
 
+  it("does not treat a spaced money token as a citation", () => {
+    // "$ 10.50" is the same money token with a space after the sign:
+    // the citation guard must exclude the whole token span, not just
+    // a "$" immediately before the digits.
+    const draft = "Copper Pipe is $ 10.50 per ft.";
+    const result = verifyDraftClaims(draft, [amountClaim()], { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(draft);
+    const customer = verifyDraftClaims(draft, [amountClaim()], {
+      destination: "customer-estimate",
+      now: NOW,
+    });
+    expect(customer.verdict).toBe("passed");
+    expect(customer.text).toBe(draft);
+  });
+
   it("does not treat a measurement decimal as a citation", () => {
     const result = verifyDraftClaims("The beam must span 10.5 feet.", [], { now: NOW });
     expect(result.verdict).toBe("passed");
