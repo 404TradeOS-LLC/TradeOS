@@ -296,9 +296,13 @@ export function snippetForPassage(bodyText: string, terms: string[], maxLength: 
   }
   if (anchor < 0) return `${normalized.slice(0, maxLength - 1)}…`;
   const start = Math.max(0, anchor - Math.floor(maxLength / 3));
-  const end = Math.min(normalized.length, start + maxLength);
   const prefix = start > 0 ? "…" : "";
-  const suffix = end < normalized.length ? "…" : "";
+  // The ellipses live inside the limit: the window shrinks by one
+  // per ellipsis, so a snippet trimmed on both sides is at most
+  // maxLength characters including the ellipses — never 302.
+  const provisionalEnd = Math.min(normalized.length, start + maxLength - prefix.length);
+  const suffix = provisionalEnd < normalized.length ? "…" : "";
+  const end = Math.min(normalized.length, start + maxLength - prefix.length - suffix.length);
   return `${prefix}${normalized.slice(start, end)}${suffix}`;
 }
 

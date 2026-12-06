@@ -218,8 +218,12 @@ describe("AIE-011 document search (pure)", () => {
     expect(snippet.length).toBeLessThanOrEqual(300);
     expect(snippet).toContain("scaffold");
     const long = snippetForPassage("word ".repeat(200) + "needle " + "word ".repeat(200), ["needle"]);
-    expect(long.length).toBeLessThanOrEqual(302);
+    // Ellipses included: a snippet trimmed on both sides is at most
+    // the 300-char public limit, not 300 plus two ellipses.
+    expect(long.length).toBeLessThanOrEqual(300);
     expect(long).toContain("needle");
+    expect(long.startsWith("…")).toBe(true);
+    expect(long.endsWith("…")).toBe(true);
   });
 
   it("the worked-case passage body is quotable within the fact-claim bound", () => {
