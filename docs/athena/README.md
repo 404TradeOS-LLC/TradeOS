@@ -429,8 +429,8 @@ Metric definitions (`app/modules/athena-eval/scorer.ts`, `runner.ts`):
   `document-truth-protocol` estimate case (DOC-TP-001): the admitted
   OSHA rule renders, the unsupported permit sentence is withheld.
   Known gap, measured not hidden: paraphrases whose terms do not
-  appear verbatim fail under AND term matching (e.g. "scaffolds" for
-  "scaffold") — the AIE-010 decision (synonym/alias map first), not a
+  appear verbatim fail under AND term matching (e.g. "workers" for
+  "employee") — the AIE-010 decision (synonym/alias map first), not a
   case this eval pretends to cover.
 
 Uncertainty intervals and sample sizes (AIE-032): every aggregate rate in

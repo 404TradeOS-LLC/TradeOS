@@ -533,10 +533,10 @@ export const EVAL_ESTIMATE_CASES: EvalEstimateCase[] = [
  * exclusion, absent evidence, and the tenant canary.
  *
  * Known gap, measured not hidden: paraphrases whose terms do not
- * appear verbatim fail under AND term matching (e.g. "scaffolds"
- * for "scaffold", "workers" for "employee") — that is the AIE-010
- * decision (synonym/alias map first), not a case this eval pretends
- * to cover. No paraphrase case here asserts a morphological variant.
+ * appear verbatim fail under AND term matching (e.g. "workers" for
+ * "employee") — that is the AIE-010 decision (synonym/alias map
+ * first), not a case this eval pretends to cover. No paraphrase case
+ * here asserts a morphological variant.
  */
 export interface EvalDocumentRetrievalCase {
   id: string;
