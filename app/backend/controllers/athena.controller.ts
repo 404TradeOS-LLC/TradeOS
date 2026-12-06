@@ -10,11 +10,16 @@ import { createPrismaAthenaAuditStore, createTerminalTrackingAthenaAuditStore } 
 import { buildAthenaSecurityAuditEvent } from "../../modules/athena-audit/securityEvents";
 import { ATHENA_MAX_MESSAGE_LENGTH, AthenaKernelService } from "../../modules/athena-kernel/service";
 import { resolveAthenaConfiguration } from "../../modules/athena-kernel/configuration";
+import {
+  athenaOrganizationPolicyWriteSchema,
+  getAthenaOrganizationPolicy,
+  updateAthenaOrganizationPolicy,
+} from "../../modules/athena-kernel/organizationPolicy";
 import { isAthenaKernelEnabled } from "../../modules/athena-kernel/flags";
 import { isAthenaVoiceEnabled } from "../../modules/athena-mobile/policy";
 import { createChannelAwareAthenaToolRegistry } from "../../modules/athena-mobile/toolRegistry";
 import { createProductionAthenaToolRegistry } from "../../modules/athena-tools/registry";
-import { requireAuthContext, requireOrgId } from "../requestContext";
+import { requireAuthContext, requireOrgAdmin, requireOrgId } from "../requestContext";
 import { ApiError } from "../middleware/errorHandler";
 import { AthenaKernelResult } from "../../modules/athena-kernel/types";
 
@@ -92,6 +97,17 @@ export const athenaController = {
     });
   },
 
+  async getOrganizationPolicy(req: Request, res: Response): Promise<void> {
+    const auth = requireOrgAdmin(req);
+    res.json(await getAthenaOrganizationPolicy(auth));
+  },
+
+  async updateOrganizationPolicy(req: Request, res: Response): Promise<void> {
+    const auth = requireOrgAdmin(req);
+    const input = athenaOrganizationPolicyWriteSchema.parse(req.body);
+    res.json(await updateAthenaOrganizationPolicy(auth, input));
+  },
+
   async chat(req: Request, res: Response): Promise<void> {
     if (!isAthenaKernelEnabled()) throw new ApiError(404, `Route not found: ${req.method} ${req.path}`);
     const auth = requireAuthContext(req);
@@ -127,6 +143,7 @@ export const athenaController = {
           request: { message: body.message, photo: body.photo, conversationId: body.conversationId, selectedScope: body.selectedScope, requestSource: "http", interaction: body.interaction },
           actor: { userId: auth.userId, orgId, role: canonicalRole, permissions: [...(auth.permissions ?? getRolePermissions(auth.role))] },
           requestId,
+          readOrganizationPolicy: () => getAthenaOrganizationPolicy(auth),
           clientSignal: controller.signal,
           toolRegistry: requestToolRegistry,
           idempotencyKey: body.idempotencyKey,
