@@ -262,6 +262,36 @@ describe("validateDocumentManifest (offline dry run)", () => {
     expect(result.reason).toBe("invalid-dates");
   });
 
+  test("a future approvedAt quarantines as invalid-dates", () => {
+    // CodeRabbit round 5 on PR #1280: an approval dated after the
+    // validation clock cannot have happened yet — publish would
+    // otherwise mark the rows `approved` immediately on an approval
+    // that is still in the future.
+    const manifest = validManifest();
+    manifest.approvedAt = "2026-12-10T10:00:00.000Z";
+    const result = validateDocumentManifest(manifest, new Date("2026-12-06T12:00:00Z"));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("invalid-dates");
+    expect(result.details.join(" ")).toContain("approvedAt");
+  });
+
+  test("an unknown manifest field quarantines as schema before hashing", () => {
+    // CodeRabbit round 5 on PR #1280: a typo such as `effectiveTo2`
+    // must not be silently dropped while `effectiveTo` defaults to
+    // null — the dry run would otherwise report success with the
+    // same digest as an intentionally open-ended manifest, and
+    // publish would store an open-ended interval.
+    const manifest = validManifest() as unknown as Record<string, unknown>;
+    const docs = manifest.documents as Record<string, unknown>[];
+    docs[0].effectiveTo2 = "2026-12-31";
+    const result = validateDocumentManifest(manifest);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("schema");
+    expect(result.details.join(" ")).toContain("effectiveTo2");
+  });
+
   test("a non-calendar date quarantines as invalid-dates", () => {
     const manifest = validManifest();
     manifest.documents[0].publishedOn = "2026-02-30";

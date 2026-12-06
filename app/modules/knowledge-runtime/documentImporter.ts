@@ -120,41 +120,46 @@ export const DOCUMENT_AUTHORITY_KINDS: readonly DocumentAuthorityKind[] = [
  */
 const uuidLower = z.string().uuid().transform((value) => value.toLowerCase());
 
-const documentPassageEntrySchema = z.object({
-  passageId: uuidLower,
-  passageOrdinal: z.number().int().min(0),
-  sourceLocator: z.string().min(1).max(200),
-  bodyText: z.string().min(1).max(DOCUMENT_IMPORT_MAX_BODY_CHARS),
-  passageSha256: z.string().regex(SHA256_HEX),
-});
+const documentPassageEntrySchema = z
+  .object({
+    passageId: uuidLower,
+    passageOrdinal: z.number().int().min(0),
+    sourceLocator: z.string().min(1).max(200),
+    bodyText: z.string().min(1).max(DOCUMENT_IMPORT_MAX_BODY_CHARS),
+    passageSha256: z.string().regex(SHA256_HEX),
+  })
+  .strict();
 
-const documentManifestEntrySchema = z.object({
-  documentId: uuidLower,
-  revisionId: uuidLower,
-  title: z.string().min(1).max(500),
-  canonicalUrl: z.string().url().max(1000),
-  authorityKind: z.enum(DOCUMENT_AUTHORITY_KINDS),
-  language: z.string().regex(LANGUAGE_TAG).default("en"),
-  tradeTags: z.array(z.string().min(1).max(50)).max(20).default([]),
-  productKeys: z.array(z.string().min(1).max(100)).max(50).default([]),
-  jurisdictionKey: z.string().min(1).max(100),
-  applicabilityTags: z.array(z.string().min(1).max(100)).max(20).default([]),
-  edition: z.string().min(1).max(100).nullable().default(null),
-  publishedOn: z.string().regex(ISO_DATE).nullable().default(null),
-  effectiveFrom: z.string().regex(ISO_DATE).nullable().default(null),
-  effectiveTo: z.string().regex(ISO_DATE).nullable().default(null),
-  documentSha256: z.string().regex(SHA256_HEX),
-  sourceCheckedAt: z.string().datetime(),
-  passages: z
-    .array(documentPassageEntrySchema)
-    .min(1)
-    .max(DOCUMENT_IMPORT_MAX_PASSAGES_PER_DOCUMENT),
-});
+const documentManifestEntrySchema = z
+  .object({
+    documentId: uuidLower,
+    revisionId: uuidLower,
+    title: z.string().min(1).max(500),
+    canonicalUrl: z.string().url().max(1000),
+    authorityKind: z.enum(DOCUMENT_AUTHORITY_KINDS),
+    language: z.string().regex(LANGUAGE_TAG).default("en"),
+    tradeTags: z.array(z.string().min(1).max(50)).max(20).default([]),
+    productKeys: z.array(z.string().min(1).max(100)).max(50).default([]),
+    jurisdictionKey: z.string().min(1).max(100),
+    applicabilityTags: z.array(z.string().min(1).max(100)).max(20).default([]),
+    edition: z.string().min(1).max(100).nullable().default(null),
+    publishedOn: z.string().regex(ISO_DATE).nullable().default(null),
+    effectiveFrom: z.string().regex(ISO_DATE).nullable().default(null),
+    effectiveTo: z.string().regex(ISO_DATE).nullable().default(null),
+    documentSha256: z.string().regex(SHA256_HEX),
+    sourceCheckedAt: z.string().datetime(),
+    passages: z
+      .array(documentPassageEntrySchema)
+      .min(1)
+      .max(DOCUMENT_IMPORT_MAX_PASSAGES_PER_DOCUMENT),
+  })
+  .strict();
 
-export const documentManifestSchema = z.object({
-  manifestVersion: z.literal(1),
-  collectionKey: z.string().min(1).max(100),
-  publisherSourceKey: z.string().min(1).max(100),
+export const documentManifestSchema = z
+  .object({
+    manifestVersion: z.literal(1),
+    collectionKey: z.string().min(1).max(100),
+    publisherSourceKey: z.string().min(1).max(100),
   /**
    * AIE-011 (CodeRabbit round on PR #1280): the trusted origin for
    * this manifest's publisher source. The dry run requires every
@@ -171,7 +176,11 @@ export const documentManifestSchema = z.object({
   approvedAt: z.string().datetime(),
   approvalRef: z.string().min(1).max(200),
   exclusions: z
-    .array(z.object({ reason: z.string().min(1).max(200), detail: z.string().min(1).max(1000) }))
+    .array(
+      z
+        .object({ reason: z.string().min(1).max(200), detail: z.string().min(1).max(1000) })
+        .strict(),
+    )
     .default([]),
   documents: z.array(documentManifestEntrySchema).min(1).max(DOCUMENT_IMPORT_MAX_DOCUMENTS),
 });
@@ -379,6 +388,15 @@ export function validateDocumentManifest(
         `document ${doc.documentId} sourceCheckedAt ${doc.sourceCheckedAt} is in the future`,
       );
     }
+  }
+  // An approval timestamp in the future cannot have happened yet
+  // either (CodeRabbit round 5 on PR #1280): a manifest with a
+  // December 5 source check and a December 10 `approvedAt` would
+  // otherwise publish rows marked `approved` immediately. Compare
+  // `approvedAt` with the validation clock, same as
+  // `sourceCheckedAt`. This does not verify the reviewer's identity.
+  if (Date.parse(manifest.approvedAt) > now.getTime()) {
+    details.push(`approvedAt ${manifest.approvedAt} is in the future`);
   }
   if (totalBodyChars > DOCUMENT_IMPORT_MAX_TOTAL_BODY_CHARS) {
     details.push(
