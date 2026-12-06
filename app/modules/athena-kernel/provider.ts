@@ -110,6 +110,7 @@ interface GeminiGenerateContentResponse {
     promptTokenCount?: number;
     candidatesTokenCount?: number;
     thoughtsTokenCount?: number;
+    totalTokenCount?: number;
   };
   modelVersion?: string;
 }
@@ -643,10 +644,20 @@ export class GoogleGeminiAthenaProvider implements AthenaProviderAdapter {
     // it. The success path below reuses the same numbers.
     const usage = payload.usageMetadata;
     const inputTokens = typeof usage?.promptTokenCount === "number" ? usage.promptTokenCount : undefined;
-    const outputTokens =
+    let outputTokens =
       typeof usage?.candidatesTokenCount === "number" || typeof usage?.thoughtsTokenCount === "number"
         ? (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0)
         : undefined;
+    // Athena does not send Gemini tools, so a valid aggregate without an
+    // output breakdown contains only the prompt and model output.
+    const totalTokens = usage?.totalTokenCount;
+    if (
+      outputTokens === undefined &&
+      inputTokens !== undefined && Number.isSafeInteger(inputTokens) && inputTokens >= 0 &&
+      typeof totalTokens === "number" && Number.isSafeInteger(totalTokens) && totalTokens >= inputTokens
+    ) {
+      outputTokens = totalTokens - inputTokens;
+    }
     const estimatedUsd =
       inputTokens !== undefined && outputTokens !== undefined
         ? (inputTokens * GEMINI_USD_PER_MILLION_INPUT_TOKENS) / 1_000_000 +
