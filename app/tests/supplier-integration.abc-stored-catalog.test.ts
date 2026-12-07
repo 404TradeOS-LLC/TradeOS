@@ -361,7 +361,10 @@ describe("stored catalog reads (fake pool)", () => {
     const { pool, client } = fakePool(() => ({ rows: [] }));
     const service = serviceWith(pool, fakeStore(), ENABLED_ENV, now);
     await expect(service.search("org-1", { pageNumber: 1, itemsPerPage: 25 })).rejects.toBeInstanceOf(AbcStoredCatalogUnavailableError);
-    expect(client.query).not.toHaveBeenCalledWith("BEGIN");
+    // The service sends `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`,
+    // not `BEGIN` — asserting on "BEGIN" alone would pass even if a
+    // transaction had been opened. An exhausted request must send no SQL.
+    expect(client.query).not.toHaveBeenCalled();
     expect(client.release).toHaveBeenCalled();
   });
 
@@ -600,14 +603,14 @@ describe("application-level price join", () => {
   it("prices every product's latest observation even when one product has many rows", async () => {
     const { pool } = fakePool(countHandler(0));
     const secondItem = { ...items()[0], itemNumber: "100012", name: "Test Shingle 100012" };
-    const stale = (id: string, day: string) => ({
+    const observation = (id: string, day: string, price: number) => ({
       supplierProductId: id,
       priceStatus: "priced",
-      regularPrice: 10,
+      regularPrice: price,
       salePrice: null,
       rebatePrice: null,
-      effectivePrice: 10,
-      normalizedUnitPrice: 10,
+      effectivePrice: price,
+      normalizedUnitPrice: price,
       normalizedUnit: "BD",
       purchaseUnit: "BD",
       observedAt: new Date(day),
@@ -621,18 +624,24 @@ describe("application-level price join", () => {
         { id: "product-1", sku: "0654210", purchaseUnit: "BD" },
         { id: "product-2", sku: "100012", purchaseUnit: "BD" },
       ]),
+      // The real store returns one latest row per product, latest first;
+      // the fake returns product-1's history latest-first with distinct
+      // prices, so the join must take the newest row, not a stale one.
       findLatestObservations: jest.fn(async () => [
-        stale("product-1", "2026-11-01T00:00:00.000Z"),
-        stale("product-1", "2026-11-02T00:00:00.000Z"),
-        stale("product-1", "2026-11-03T00:00:00.000Z"),
-        { ...stale("product-2", "2026-12-05T00:00:00.000Z"), effectivePrice: 55.5, regularPrice: 55.5, normalizedUnitPrice: 55.5 },
+        observation("product-1", "2026-11-03T00:00:00.000Z", 12),
+        observation("product-1", "2026-11-02T00:00:00.000Z", 11),
+        observation("product-1", "2026-11-01T00:00:00.000Z", 10),
+        observation("product-2", "2026-12-05T00:00:00.000Z", 55.5),
       ]),
     });
     const service = serviceWith(pool, store);
     const enriched = await service.enrichItems("org-1", ["supplier-1"], [items()[0], secondItem]);
     expect(enriched.items[0].priceStatus).toBe("priced");
+    expect(enriched.items[0].pricing?.price).toBe(12);
+    expect(enriched.items[0].pricing?.observedAt).toBe("2026-11-03T00:00:00.000Z");
     expect(enriched.items[1].priceStatus).toBe("priced");
     expect(enriched.items[1].pricing?.price).toBe(55.5);
+    expect(enriched.items[1].pricing?.observedAt).toBe("2026-12-05T00:00:00.000Z");
   });
 
   it("isolates prices between orgs for the same item at the enrichment seam", async () => {
