@@ -17,7 +17,7 @@ import { buildHealthPayload, checkReadiness } from "./health";
 import { adminUiRouter } from "./routes/adminUi.routes";
 import { davisBaconSyncCronRouter } from "./routes/davisBaconSyncCron.routes";
 import { athenaObservabilityAlertsCronRouter } from "./routes/athenaObservabilityAlertsCron.routes";
-import { costbookCodesIngestionRouter, costbookRouter } from "./routes/costbook.routes";
+import { costbookCodesIngestionRouter, costbookRouter, costbookStoredCatalogRouter } from "./routes/costbook.routes";
 import { costDatabaseRouter } from "./routes/costDatabase.routes";
 import { laborDatabaseRouter } from "./routes/laborDatabase.routes";
 import { materialDatabaseRouter } from "./routes/materialDatabase.routes";
@@ -127,6 +127,13 @@ export function createServer() {
   // opens its own short RLS session from it. All other Athena routes stay
   // behind databaseSession.
   app.use("/api/v1/athena", athenaChatRouter);
+  // Stored-catalog reads (issue #735): the Layerbase wait must not hold
+  // the request-scoped RLS transaction (and its pool connection) across a
+  // cold wake. Mounted after requireAuth but before databaseSession, like
+  // the Athena chat route above; the controller establishes the validated
+  // session actor and the pricing store opens its own short RLS sessions
+  // for eligibility and enrichment.
+  app.use("/api/v1/costbook", costbookStoredCatalogRouter);
   app.use("/api/v1", databaseSession);
   app.use("/api/v1/account", accountRouter);
   app.use("/api/v1/billing", billingRouter);

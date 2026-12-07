@@ -31,6 +31,22 @@ export const costbookRouter = Router();
 export const costbookCodesIngestionRouter = Router();
 costbookCodesIngestionRouter.post("/codes/sources/ingest", asyncHandler(codesIngestionCtrl.ingest));
 
+/**
+ * Stored-catalog reads (issue #735), mounted in server.ts after requireAuth
+ * but BEFORE databaseSession (same pattern as costbookCodesIngestionRouter
+ * and athenaChatRouter): the Layerbase wait must complete without holding
+ * a pooled Supabase connection. The handlers are still JWT-authenticated
+ * and permission-gated (costbook.read); the controller establishes the
+ * validated session actor and the pricing store opens its own short
+ * org-scoped RLS sessions for eligibility (before the Layerbase read)
+ * and enrichment (after it). The 1-connection Layerbase pool is the
+ * throttle, so no shared rate limiter here.
+ */
+export const costbookStoredCatalogRouter = Router();
+costbookStoredCatalogRouter.get("/abc/stored-catalog", asyncHandler(ctrl.abcStoredCatalog));
+costbookStoredCatalogRouter.get("/abc/stored-catalog/items/:itemNumber", asyncHandler(ctrl.abcStoredCatalogItem));
+costbookStoredCatalogRouter.get("/abc/stored-catalog/hierarchy", asyncHandler(ctrl.abcStoredCatalogHierarchy));
+
 costbookRouter.get("/workspace", asyncHandler(ctrl.workspace));
 // Advisory official references only: no pricing, permit approval or parcel determination.
 costbookRouter.get("/codes", asyncHandler(costbookCodesController.list));
@@ -64,11 +80,11 @@ costbookRouter.get("/abc/catalog/items/:itemNumber", abcCatalogLimiter, asyncHan
 costbookRouter.get("/abc/catalog/items/:itemNumber/availability", abcCatalogLimiter, asyncHandler(ctrl.abcCatalogAvailability));
 costbookRouter.get("/abc/hierarchy", abcCatalogLimiter, asyncHandler(ctrl.abcCatalogHierarchy));
 // Stored-catalog reads (issue #735): the Layerbase staging copy behind the
-// staging-only switch. Separate routes from the sandbox API browse above;
-// the 1-connection pool is the throttle, so no shared rate limiter here.
-costbookRouter.get("/abc/stored-catalog", asyncHandler(ctrl.abcStoredCatalog));
-costbookRouter.get("/abc/stored-catalog/items/:itemNumber", asyncHandler(ctrl.abcStoredCatalogItem));
-costbookRouter.get("/abc/stored-catalog/hierarchy", asyncHandler(ctrl.abcStoredCatalogHierarchy));
+// staging-only switch. These routes live in costbookStoredCatalogRouter
+// (mounted in server.ts BEFORE databaseSession) instead of costbookRouter:
+// the Layerbase wait must not hold the request-scoped Supabase transaction
+// (and its pool connection). The 1-connection pool is the throttle, so no
+// shared rate limiter here. Do not move them back here.
 costbookRouter.get("/supplier-evidence/summary", asyncHandler(ctrl.regionalSupplierEvidenceSummary));
 costbookRouter.get("/supplier-evidence", asyncHandler(ctrl.listRegionalSupplierEvidence));
 costbookRouter.post("/supplier-evidence/import", asyncHandler(ctrl.importRegionalSupplierEvidence));

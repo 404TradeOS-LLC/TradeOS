@@ -11,6 +11,7 @@ import {
   getStoredCatalogService,
 } from "../../modules/supplier-integration/abcStoredCatalog";
 import { requireAuthContext, requirePermissions } from "../requestContext";
+import { runWithSessionActor } from "../../db/requestSession";
 import { catalogBooleanQuery, catalogQuerySchema, parseCatalogQuery } from "../../modules/shared/catalog-query";
 
 const service = new CostbookService();
@@ -18,6 +19,12 @@ const regionalSupplierEvidenceService = new RegionalSupplierEvidenceService();
 
 const idParamSchema = z.object({ id: z.guid() });
 const abcItemParamsSchema = z.object({ itemNumber: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/) });
+
+// Stored-catalog detail takes the opaque item number exactly as stored
+// search returns it and the catalog importer accepts it (nonblank, e.g.
+// `AB.123`): dots and other non-separator characters are valid here.
+// The sandbox schema above stays unchanged.
+export const abcStoredItemParamsSchema = z.object({ itemNumber: z.string().trim().min(1).max(80) });
 const abcCatalogQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -339,19 +346,26 @@ export const costbookController = {
    * eligibility gate inside the service. The staging-only switch and the
    * reader URL live in the service: disabled or unconfigured deployments
    * fail closed with a retryable 503, never an empty page.
+   *
+   * These routes run before databaseSession (see costbookStoredCatalogRouter):
+   * the Layerbase wait must not hold the request-scoped Supabase
+   * transaction. Establish the validated session actor — from requireAuth,
+   * never from the request body — for this request's async context; the
+   * pricing store opens its own short RLS sessions for eligibility
+   * (before the Layerbase read) and enrichment (after it).
    */
   async abcStoredCatalog(req: Request, res: Response) {
     const auth = requirePermissions(req, ["costbook.read"]);
     res.setHeader("Cache-Control", "no-store");
     const query = abcCatalogQuerySchema.parse(req.query);
     try {
-      res.json(await getStoredCatalogService().search(auth.orgId, {
+      res.json(await runWithSessionActor(auth, () => getStoredCatalogService().search(auth.orgId, {
         pageNumber: query.page,
         itemsPerPage: query.limit,
         q: query.q,
         searchBy: query.searchBy,
         familyId: query.familyId,
-      }));
+      })));
     } catch (error) {
       if (sendStoredCatalogError(res, error)) return;
       throw error;
@@ -361,9 +375,9 @@ export const costbookController = {
   async abcStoredCatalogItem(req: Request, res: Response) {
     const auth = requirePermissions(req, ["costbook.read"]);
     res.setHeader("Cache-Control", "no-store");
-    const { itemNumber } = abcItemParamsSchema.parse(req.params);
+    const { itemNumber } = abcStoredItemParamsSchema.parse(req.params);
     try {
-      res.json(await getStoredCatalogService().getItem(auth.orgId, itemNumber));
+      res.json(await runWithSessionActor(auth, () => getStoredCatalogService().getItem(auth.orgId, itemNumber)));
     } catch (error) {
       if (sendStoredCatalogError(res, error)) return;
       throw error;
@@ -375,7 +389,7 @@ export const costbookController = {
     res.setHeader("Cache-Control", "no-store");
     const { page, limit } = abcHierarchyQuerySchema.parse(req.query);
     try {
-      res.json(await getStoredCatalogService().listHierarchy(auth.orgId, page, limit));
+      res.json(await runWithSessionActor(auth, () => getStoredCatalogService().listHierarchy(auth.orgId, page, limit)));
     } catch (error) {
       if (sendStoredCatalogError(res, error)) return;
       throw error;
