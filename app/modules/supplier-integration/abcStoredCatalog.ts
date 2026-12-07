@@ -662,6 +662,13 @@ export class AbcStoredCatalogService {
         const scopedClient = { query: budgetedQuery } as unknown as PoolClient;
         const result = await run(scopedClient);
         await client.query("COMMIT");
+        // COMMIT runs under the last SET LOCAL timeout, so it can stall
+        // past the deadline after the page was read. The transaction is
+        // read-only, so failing here discards only the result already
+        // read — and keeps every successful return inside the budget.
+        if (this.now() >= deadline) {
+          throw new AbcStoredCatalogUnavailableError("catalog request budget exhausted");
+        }
         return result;
       } catch (error) {
         let rollbackConfirmed = false;

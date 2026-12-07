@@ -357,6 +357,24 @@ describe("stored catalog reads (fake pool)", () => {
     expect(client.query).not.toHaveBeenCalledWith("BEGIN");
     expect(client.release).toHaveBeenCalled();
   });
+
+  it("fails closed when COMMIT stalls past the deadline", async () => {
+    // now() calls: deadline, pre-query check, COUNT budget, page budget,
+    // post-COMMIT check. The first four stay inside the 8 s budget; the
+    // post-COMMIT call is past it, so the already-read page is discarded.
+    const stamps = [1_000_000, 1_001_000, 1_002_000, 1_003_000, 1_009_000];
+    let calls = 0;
+    const now = () => stamps[calls++] ?? 1_009_000;
+    const { pool, client } = fakePool((text) => {
+      if (text.startsWith("SELECT COUNT")) return { rows: [{ count: "1" }] };
+      if (text.includes("FROM public.abc_catalog_items")) return { rows: [itemRow("0654210")] };
+      return { rows: [] };
+    });
+    const service = serviceWith(pool, fakeStore(), ENABLED_ENV, now);
+    await expect(service.search("org-1", { pageNumber: 1, itemsPerPage: 25 })).rejects.toBeInstanceOf(AbcStoredCatalogUnavailableError);
+    expect(client.query).toHaveBeenCalledWith("COMMIT");
+    expect(client.release).toHaveBeenCalled();
+  });
 });
 
 describe("application-level price join", () => {
