@@ -215,10 +215,15 @@ describe("stored catalog reads (fake pool)", () => {
     await service.search("org-1", { pageNumber: 2, itemsPerPage: 10, q: "shingle" });
 
     const select = calls.find((call) => call.text.includes("FROM public.abc_catalog_items") && !call.text.startsWith("SELECT COUNT"));
-    expect(select?.text).toContain("similarity(");
+    // The `%` operator is the arm the trigram GIN index serves; the
+    // similarity() filter keeps the strict cutoff. The threshold is set
+    // in the same transaction before the count runs.
+    expect(select?.text).toContain(" % $1 AND similarity(");
     expect(select?.text).toContain("item_number = $1");
     expect(select?.text).toContain("ORDER BY (item_number = $1) DESC");
     expect(select?.values).toEqual(["shingle", 10, 10]);
+    const threshold = calls.find((call) => call.text.includes("pg_trgm.similarity_threshold"));
+    expect(threshold?.text).toContain("SET LOCAL pg_trgm.similarity_threshold = '0.3'");
   });
 
   it("searches by item number with an escaped ILIKE pattern", async () => {
@@ -340,11 +345,13 @@ describe("stored catalog reads (fake pool)", () => {
     // One 8 s deadline from the first now() call (1_000_000 + 8_000);
     // each statement's SET LOCAL carries the remaining budget, so the
     // count and page timeouts strictly decrease instead of each getting
-    // a fresh 8 s (or 6 s) allowance.
-    const setLocals = calls.filter((call) => call.text.startsWith("SET LOCAL"));
-    expect(setLocals).toHaveLength(2);
+    // a fresh 8 s (or 6 s) allowance. The similarity-threshold SET LOCAL
+    // is the first budgeted statement (6 s), then count (5 s), then page
+    // (4 s).
+    const setLocals = calls.filter((call) => call.text.startsWith("SET LOCAL statement_timeout"));
+    expect(setLocals).toHaveLength(3);
     const timeouts = setLocals.map((call) => Number(/(\d+)ms/.exec(call.text)?.[1] ?? NaN));
-    expect(timeouts).toEqual([6000, 5000]);
+    expect(timeouts).toEqual([6000, 5000, 4000]);
     expect(calls[calls.length - 1].text).toBe("COMMIT");
   });
 
@@ -359,10 +366,11 @@ describe("stored catalog reads (fake pool)", () => {
   });
 
   it("fails closed when COMMIT stalls past the deadline", async () => {
-    // now() calls: deadline, pre-query check, COUNT budget, page budget,
-    // post-COMMIT check. The first four stay inside the 8 s budget; the
-    // post-COMMIT call is past it, so the already-read page is discarded.
-    const stamps = [1_000_000, 1_001_000, 1_002_000, 1_003_000, 1_009_000];
+    // now() calls: deadline, pre-query check, threshold budget, COUNT
+    // budget, page budget, post-COMMIT check. The first five stay inside
+    // the 8 s budget; the post-COMMIT call is past it, so the
+    // already-read page is discarded.
+    const stamps = [1_000_000, 1_001_000, 1_002_000, 1_003_000, 1_004_000, 1_009_000];
     let calls = 0;
     const now = () => stamps[calls++] ?? 1_009_000;
     const { pool, client } = fakePool((text) => {

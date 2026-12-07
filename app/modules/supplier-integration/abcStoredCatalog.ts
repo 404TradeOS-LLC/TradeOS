@@ -45,6 +45,11 @@ export const STORED_CATALOG_POOL_MAX_CONNECTIONS = 1;
 export const STORED_CATALOG_POOL_IDLE_TIMEOUT_MS = 10_000;
 const MIN_QUERY_BUDGET_MS = 250;
 const SEARCH_SIMILARITY_THRESHOLD = 0.3;
+// The trigram GIN index (bootstrap abc_catalog_items_search_trgm_idx)
+// covers exactly this expression; the search filter and the rank order
+// must use it verbatim or the planner cannot use the index.
+const SEARCH_HAYSTACK =
+  "coalesce(description, '') || ' ' || coalesce(manufacturer, '') || ' ' || coalesce(family_name, '')";
 
 const STORED_CATALOG_HIERARCHY_LEVELS = [
   "productGroup",
@@ -698,8 +703,14 @@ export class AbcStoredCatalogService {
       } else {
         values.push(query.q);
         const placeholder = `$${values.length}`;
+        // The `%` operator is the arm the trigram GIN index serves
+        // (bootstrap abc_catalog_items_search_trgm_idx covers this exact
+        // expression); a bare similarity() comparison cannot use it and
+        // forces a sequential scan. The similarity() filter stays so the
+        // strict cutoff is preserved: `%` at the session threshold is
+        // `>=`, the filter keeps `>`.
         conditions.push(
-          `(similarity(coalesce(description, '') || ' ' || coalesce(manufacturer, '') || ' ' || coalesce(family_name, ''), ${placeholder}) > ${SEARCH_SIMILARITY_THRESHOLD} OR item_number = ${placeholder})`,
+          `(${SEARCH_HAYSTACK} % ${placeholder} AND similarity(${SEARCH_HAYSTACK}, ${placeholder}) > ${SEARCH_SIMILARITY_THRESHOLD} OR item_number = ${placeholder})`,
         );
       }
     }
@@ -714,7 +725,7 @@ export class AbcStoredCatalogService {
     if (query.q && query.searchBy !== "itemNumber") {
       // Exact item-number matches rank first, then trigram rank, then a
       // stable item-number tiebreak so paging is deterministic.
-      return `ORDER BY (item_number = $1) DESC, similarity(coalesce(description, '') || ' ' || coalesce(manufacturer, '') || ' ' || coalesce(family_name, ''), $1) DESC, item_number ASC`;
+      return `ORDER BY (item_number = $1) DESC, similarity(${SEARCH_HAYSTACK}, $1) DESC, item_number ASC`;
     }
     return "ORDER BY item_number ASC";
   }
@@ -726,6 +737,10 @@ export class AbcStoredCatalogService {
     const limit = query.itemsPerPage;
     const offset = (query.pageNumber - 1) * limit;
     const page = await this.withCatalogConnection(async (client) => {
+      // The `%` operator reads pg_trgm.similarity_threshold from the
+      // session; pin it to the documented cutoff inside this
+      // transaction so the description arm is index-eligible.
+      await client.query(`SET LOCAL pg_trgm.similarity_threshold = '${SEARCH_SIMILARITY_THRESHOLD}'`);
       const totalResult = await client.query<{ count: string }>(
         `SELECT COUNT(*)::text AS count FROM public.abc_catalog_items WHERE ${where.text}`,
         where.values,
