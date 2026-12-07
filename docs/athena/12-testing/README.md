@@ -329,6 +329,38 @@ is the next step after the live C1 comparison. The
 deterministic gate stays the gate: a model judge, if ever added, is
 supplemental scoring only (AIE-032), never the decision.
 
+### Founder decision — found gaps stay found gaps (Dec 7, 2026)
+
+Founder decision (Billy, Dec 7, 2026): the eight found gaps recorded
+above stay found gaps. They are NOT admitted as eval cases, and the
+routing floor stays 1.0 (`EVAL_ROUTING_ACCURACY_FLOOR` in
+`app/modules/athena-eval/runner.ts`; all four eval floors are 1.0
+since #1290, merged Dec 4, 2026).
+
+| # | Message | Today | Should be |
+| --- | --- | --- | --- |
+| 1 | "Show me the schedule for Friday" | mutate/high | Read-only schedule view |
+| 2 | "Who is working tomorrow?" | Draft fallback | Answer from the schedule |
+| 3 | "How many jobs do we have this week?" | Draft fallback | Answer from the schedule |
+| 4 | "How much for a mud job?" | Draft fallback | Price ask (contractor slang; also AIE-010 synonym-gap evidence) |
+| 5 | "What's drywall running these days?" | Draft fallback | Price ask |
+| 6 | "Price check on 2x4s" | Draft fallback | Price ask |
+| 7 | "Submit a permit in IN." | Draft fallback | Start a permit filing |
+| 8 | "Take the patio line off the estimate" | knowledge_lookup/low | Remove a line (a change) |
+
+The math: admitting all eight as failing cases would move routing
+intent accuracy to 40/48 = 0.833 (95% CI [0.70, 0.91]), below the
+1.0 floor — the eval would go red. Admitting even one would give
+40/41 = 0.9756, still below 1.0. Current routing is 40/40
+(`npm run athena:eval` 24/24, Dec 6, 2026).
+
+Plan: fix the router first — the schedule-read work (messages 1–3)
+and the price-slang work (messages 4–6), plus the permit-filing (7)
+and estimate-line-removal (8) routing — then admit each gap as a
+case once it passes. Admitting a gap as a case before its routing
+fix exists would put the eval red with no fix in hand, so no gap
+moves from this list to `EVAL_ROUTING_CASES` until then.
+
 ### Live-scoring design (next step, not run)
 
 When C1 is scored live, the run stays inside the existing Gemini $1/day
