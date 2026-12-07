@@ -384,6 +384,52 @@ describe("AIE-011 document-assertion scan", () => {
     expect(result.text).toContain("is stale");
   });
 
+  it("does not let a qualifier on the first of two stale quotes on one line suppress the second's note", () => {
+    // Two stale document quotations share one retained line; only
+    // the first carries a "stale" qualifier in the draft. The
+    // qualifier check must read each quotation's own occurrence and
+    // attribution, not the whole line — otherwise the second quote
+    // renders with no stale label at all (CodeRabbit round 5, #1280
+    // thread 6). The qualifier is its own sentence: a bare "stale"
+    // word inside a quote sentence would be an added condition the
+    // document scan withholds, not a qualifier the line already
+    // carries.
+    const staleEvidence = (sourceId: string): AthenaClaim["evidence"] => [
+      {
+        kind: "reviewed-registry",
+        providerId: "tradeos.athena.context.code-references",
+        providerVersion: "1.0.0",
+        sourceId,
+        fetchedAt: NOW_ISO,
+        provenanceStatus: "documented",
+        orgId: null,
+        expiresAt: "2026-12-01T00:00:00.000Z",
+      },
+    ];
+    const vigo = registryFactClaim({
+      id: "claim-permit-vigo-stale",
+      subjectId: "subject-vigo-county",
+      value: "Vigo County, IN — a permit is required for roofing",
+      state: "stale",
+      reason: "evidence expired 2026-12-01",
+      evidence: staleEvidence("code-ref-vigo-roofing-stale"),
+    });
+    const city = registryFactClaim({
+      id: "claim-scaffold-city-stale",
+      subjectId: "subject-city-guide",
+      value: "City Guide — a scaffold must be inspected",
+      state: "stale",
+      reason: "evidence expired 2026-12-01",
+      evidence: staleEvidence("code-ref-city-scaffold-stale"),
+    });
+    const draft =
+      "Vigo County, IN — a permit is required for roofing. This rule is stale. City Guide — a scaffold must be inspected.";
+    const result = verifyDraftClaims(draft, [vigo, city], { now: NOW });
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("Note: City Guide — a scaffold must be inspected is stale");
+    expect(result.text).not.toContain("Note: Vigo County, IN — a permit is required for roofing is stale");
+  });
+
   it("fires with zero admitted fact claims", () => {
     const result = verifyDraftClaims("Per 1926.451, fall protection is required.", [], { now: NOW });
     expect(result.verdict).toBe("downgraded");

@@ -776,6 +776,74 @@ function lineHasQualifier(
   return false;
 }
 
+/** The normalized subject name attributing a claim, when the claim
+ *  value names one ("<Subject> — <value>"): facts, amounts, and
+ *  subject-bound dates. Measurements and statuses carry no subject
+ *  in their value. */
+function attributionForClaim(claim: AthenaClaim): string {
+  if (claim.kind === "fact") {
+    return normalizeText(parseFactClaimValue(claim.value)?.subjectName ?? "");
+  }
+  if (claim.kind === "amount") {
+    return normalizeText(parseAmountClaimValue(claim.value)?.subjectName ?? "");
+  }
+  if (claim.kind === "date") {
+    return normalizeText(parseDateClaimValue(claim.value)?.subjectName ?? "");
+  }
+  return "";
+}
+
+/**
+ * The region of a retained line a qualifier check may read for one
+ * matched assertion: the assertion's own occurrence plus its
+ * attribution (the subject naming it), up to the next subject
+ * mention on the line — the same subject-delimited span amounts
+ * already use. A qualifier attached to a different quotation on
+ * the same line must not suppress this assertion's note (CodeRabbit
+ * round 5, #1280 thread 6: two stale quotes on one line, only the
+ * first qualified). Falls back to the whole line when the
+ * occurrence cannot be located on the retained line (its sentence
+ * may have been pruned) — the previous behavior.
+ */
+function qualifierSpanFor(
+  retainedLine: string,
+  item: MatchedAssertion,
+  peers: MatchedAssertion[]
+): { start: number; end: number } {
+  const wholeLine = { start: 0, end: retainedLine.length };
+  let occurrence = "";
+  let attribution = "";
+  if (item.kind === "fact") {
+    const parsed = parseFactClaimValue(item.claim.value);
+    if (!parsed) return wholeLine;
+    occurrence = normalizeText(parsed.phrase);
+    attribution = normalizeText(parsed.subjectName);
+  } else if (item.kind === "measurement" || item.kind === "status") {
+    occurrence = normalizeText(item.claim.value);
+  } else {
+    return wholeLine;
+  }
+  const occurrenceIndex = retainedLine.indexOf(occurrence);
+  if (occurrenceIndex < 0) return wholeLine;
+  const occurrenceEnd = occurrenceIndex + occurrence.length;
+  let start = occurrenceIndex;
+  if (attribution !== "") {
+    const attributionIndex = retainedLine.indexOf(attribution);
+    if (attributionIndex >= 0 && attributionIndex <= occurrenceIndex) {
+      start = attributionIndex;
+    }
+  }
+  let end = retainedLine.length;
+  for (const peer of peers) {
+    if (peer === item || peer.lineIndex !== item.lineIndex) continue;
+    const peerAttribution = attributionForClaim(peer.claim);
+    if (peerAttribution === "") continue;
+    const peerIndex = retainedLine.indexOf(peerAttribution);
+    if (peerIndex > occurrenceEnd && peerIndex < end) end = peerIndex;
+  }
+  return { start, end };
+}
+
 // --- Document-assertion scan (AIE-011 §5) --------------------------------
 
 /**
@@ -1843,7 +1911,7 @@ export function verifyDraftClaims(
     let checkSpan: { start: number; end: number };
     if (lineBound) {
       checkLine = retainedLines[item.lineIndex] ?? "";
-      checkSpan = { start: 0, end: checkLine.length };
+      checkSpan = qualifierSpanFor(checkLine, item, matched);
     } else {
       const retainedLine = retainedLines[item.lineIndex] ?? "";
       checkLine = retainedLine.includes(item.line) ? item.line : "";
