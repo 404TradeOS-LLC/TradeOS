@@ -18,9 +18,11 @@ import { validateReaderUrl, validateWriterUrl } from "../modules/supplier-integr
  * runs: npx jest --config jest.integration.config.js --runInBand tests/abc-stored-catalog-rls.integration.ts
  * Never commit the URLs; the test asserts on counts and booleans only.
  *
- * The one synthetic write uses item_number `TEST-RLS-<uuid>` and is
- * soft-deactivated (is_displayable = false) at the end of its test.
- * Catalog rows are never hard-deleted by design (no DELETE grant exists).
+ * The synthetic writes use item_numbers `TEST-RLS-<uuid>` (writer test)
+ * and `TEST-RLS-SHARED-<uuid>` (shared-read test). Both are inserted
+ * non-displayable and soft-deactivated (is_displayable = false) at the
+ * end of their test. Catalog rows are never hard-deleted by design (no
+ * DELETE grant exists).
  * TRUNCATE is never executed against the catalog; the suite checks the
  * effective TRUNCATE privilege instead (see expectNoTruncatePrivilege).
  */
@@ -157,26 +159,70 @@ live("ABC stored catalog live RLS (Layerbase staging)", () => {
     }
   });
 
+  /** Soft-deactivate a synthetic item under the ingestion flag. Best
+   * effort by design: a failed cleanup must not mask the test's own
+   * failure, and fixtures are inserted non-displayable, so a cleanup
+   * connection failure cannot leave one visible. */
+  async function softDeactivate(itemNumber: string): Promise<void> {
+    const cleanup = await writer.connect();
+    try {
+      await cleanup.query("BEGIN");
+      try {
+        await cleanup.query("SET LOCAL app.abc_catalog_ingestion = 'true'");
+        await cleanup.query("UPDATE public.abc_catalog_items SET is_displayable = false WHERE item_number = $1", [itemNumber]);
+        await cleanup.query("COMMIT");
+      } catch {
+        await cleanup.query("ROLLBACK").catch(() => undefined);
+      }
+    } finally {
+      cleanup.release();
+    }
+  }
+
   it("lets two reader sessions read the same shared catalog", async () => {
+    // A dedicated synthetic item proves the shared read without
+    // depending on catalog state: the catalog may be empty before
+    // import (a count > 0 assertion would fail), and ingestion may
+    // commit between the two reads (count / first-item equality would
+    // fail). The item is non-displayable so it never surfaces through
+    // stored search or detail.
+    const sharedItem = "TEST-RLS-SHARED-" + randomUUID();
     const secondReader = poolFor(READ_URL as string);
     try {
-      const first = await reader.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM public.abc_catalog_items");
-      const second = await secondReader.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM public.abc_catalog_items");
-      expect(Number(first.rows[0]?.count ?? 0)).toBeGreaterThan(0);
-      expect(second.rows[0]?.count).toBe(first.rows[0]?.count);
-      const firstItem = await reader.query<{ item_number: string }>(
-        "SELECT item_number FROM public.abc_catalog_items ORDER BY item_number ASC LIMIT 1",
+      const setup = await writer.connect();
+      try {
+        await setup.query("BEGIN");
+        try {
+          await setup.query("SET LOCAL app.abc_catalog_ingestion = 'true'");
+          await setup.query(
+            "INSERT INTO public.abc_catalog_items (item_number, description, content_hash, is_displayable) VALUES ($1, $2, $3, false)",
+            [sharedItem, "RLS shared-read row", "e".repeat(64)],
+          );
+          await setup.query("COMMIT");
+        } catch (error) {
+          await setup.query("ROLLBACK").catch(() => undefined);
+          throw error;
+        }
+      } finally {
+        setup.release();
+      }
+      const first = await reader.query<{ item_number: string }>(
+        "SELECT item_number FROM public.abc_catalog_items WHERE item_number = $1",
+        [sharedItem],
       );
-      const secondItem = await secondReader.query<{ item_number: string }>(
-        "SELECT item_number FROM public.abc_catalog_items ORDER BY item_number ASC LIMIT 1",
+      const second = await secondReader.query<{ item_number: string }>(
+        "SELECT item_number FROM public.abc_catalog_items WHERE item_number = $1",
+        [sharedItem],
       );
-      expect(secondItem.rows[0]?.item_number).toBe(firstItem.rows[0]?.item_number);
+      expect(first.rows[0]?.item_number).toBe(sharedItem);
+      expect(second.rows[0]?.item_number).toBe(sharedItem);
       for (const table of ["abc_catalog_hierarchy", "abc_catalog_sync_runs", "abc_catalog_sync_state"]) {
         const result = await reader.query("SELECT 1 FROM public." + table + " LIMIT 1");
         expect(result.rows.length).toBeLessThanOrEqual(1);
       }
     } finally {
       await secondReader.end().catch(() => undefined);
+      await softDeactivate(sharedItem);
     }
   });
 
@@ -207,19 +253,24 @@ live("ABC stored catalog live RLS (Layerbase staging)", () => {
     await expectQueryFails(reader, "DELETE FROM public.abc_catalog_items WHERE item_number = $1", [syntheticItem]);
     // Never execute TRUNCATE against the staging catalog: if the reader
     // held the privilege it would clear real rows before the failure was
-    // reported. Check the effective privilege instead.
-    await expectNoTruncatePrivilege(reader, "tradeos_abc_catalog_reader", "abc_catalog_items");
+    // reported. Check the effective privilege instead, on every table.
+    for (const table of CATALOG_TABLES) {
+      await expectNoTruncatePrivilege(reader, "tradeos_abc_catalog_reader", table);
+    }
     await expectQueryFails(reader, "SET ROLE tradeos_abc_catalog_writer");
   });
 
   it("lets the writer insert and update synthetic data only with the transaction-local flag, then soft-deactivates it", async () => {
     const client = await writer.connect();
+    let committed = false;
     try {
       await client.query("BEGIN");
       try {
         await client.query("SET LOCAL app.abc_catalog_ingestion = 'true'");
+        // Inserted non-displayable so a cleanup failure cannot leave
+        // the fixture visible through stored search or detail.
         await client.query(
-          "INSERT INTO public.abc_catalog_items (item_number, description, content_hash) VALUES ($1, $2, $3)",
+          "INSERT INTO public.abc_catalog_items (item_number, description, content_hash, is_displayable) VALUES ($1, $2, $3, false)",
           [syntheticItem, "RLS synthetic row", "b".repeat(64)],
         );
         await client.query(
@@ -227,6 +278,7 @@ live("ABC stored catalog live RLS (Layerbase staging)", () => {
           ["RLS synthetic row updated", syntheticItem],
         );
         await client.query("COMMIT");
+        committed = true;
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);
         throw error;
@@ -242,22 +294,9 @@ live("ABC stored catalog live RLS (Layerbase staging)", () => {
       expect(inserted.rows[0]?.description).toBe("RLS synthetic row updated");
     } finally {
       client.release();
-    }
-
-    // Cleanup is a soft-deactivate under the flag; the row stays (no DELETE exists by design).
-    const cleanup = await writer.connect();
-    try {
-      await cleanup.query("BEGIN");
-      try {
-        await cleanup.query("SET LOCAL app.abc_catalog_ingestion = 'true'");
-        await cleanup.query("UPDATE public.abc_catalog_items SET is_displayable = false WHERE item_number = $1", [syntheticItem]);
-        await cleanup.query("COMMIT");
-      } catch (error) {
-        await cleanup.query("ROLLBACK").catch(() => undefined);
-        throw error;
-      }
-    } finally {
-      cleanup.release();
+      // Deactivation runs even when the verification above fails, so a
+      // failed assertion cannot leave the fixture behind.
+      if (committed) await softDeactivate(syntheticItem);
     }
     const deactivated = await writer.query<{ is_displayable: boolean }>(
       "SELECT is_displayable FROM public.abc_catalog_items WHERE item_number = $1",
@@ -294,7 +333,9 @@ live("ABC stored catalog live RLS (Layerbase staging)", () => {
 
     const deleteError = await expectQueryFails(writer, "DELETE FROM public.abc_catalog_items WHERE item_number = $1", [syntheticItem]);
     expect(deleteError).toMatch(/permission denied|insufficient_privilege|42501/i);
-    await expectNoTruncatePrivilege(writer, "tradeos_abc_catalog_writer", "abc_catalog_items");
+    for (const table of CATALOG_TABLES) {
+      await expectNoTruncatePrivilege(writer, "tradeos_abc_catalog_writer", table);
+    }
     await expectQueryFails(writer, "SET ROLE tradeos_abc_catalog_reader");
   });
 });
