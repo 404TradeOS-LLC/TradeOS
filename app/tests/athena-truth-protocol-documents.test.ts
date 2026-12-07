@@ -103,6 +103,35 @@ function permitGuideClaims(): AthenaClaim[] {
 
 const PERMIT_GUIDE_SENTENCE = "Permit Guide — A permit is required.";
 
+/** A user-supplied measurement claim, as the kernel builds one from the
+ *  contractor's message ("20 feet"). Unverified, like the main
+ *  truth-protocol tests build it — a user-supplied claim repeated
+ *  plainly passes without a qualifier. */
+function measurementClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
+  return {
+    id: "claim-measurement-20ft",
+    kind: "measurement",
+    subjectId: "subject-measurement-20ft",
+    field: "measurement",
+    value: "20 ft",
+    evidence: [
+      {
+        kind: "user-supplied",
+        providerId: "tradeos.athena.kernel.request",
+        providerVersion: "1.0.0",
+        sourceId: "request:req-user-fact-1",
+        fetchedAt: NOW_ISO,
+        provenanceStatus: "unverified-legacy",
+        orgId: ORG_ID,
+      },
+    ],
+    state: "unverified",
+    reason: "stated by the contractor, not independently verified",
+    derivedAt: NOW_ISO,
+    ...overrides,
+  };
+}
+
 /** A reviewed-registry fact claim, as the existing truth-protocol tests build one. */
 function registryFactClaim(overrides: Partial<AthenaClaim> = {}): AthenaClaim {
   return {
@@ -545,6 +574,41 @@ describe("AIE-011 document-assertion scan", () => {
     expect(result.verdict).toBe("downgraded");
     expect(result.text).toContain("A permit is required.");
     expect(result.text).toContain("is stale");
+  });
+
+  // CodeRabbit round 5, #1280 thread 4: a measurement inside an exact
+  // admitted-document quotation must not refuse the draft. The
+  // measurement scan runs before the document fact matches, so without
+  // the quotation-span exemption the quoted "10 feet" is recorded as
+  // invented and the whole draft refuses — even though the contractor's
+  // own "20 feet" has a claim and the quote is verbatim from the
+  // admitted OSHA rule.
+  it("does not refuse a measurement inside an exact admitted-document quotation", () => {
+    const claims = [...oshaClaims(), measurementClaim()];
+    const draft = `The scaffold is 20 feet tall.\n${OSHA_SENTENCE}`;
+    const result = verifyDraftClaims(draft, claims, { now: NOW });
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(draft);
+    expect(result.ledger.refused).toEqual([]);
+  });
+
+  it("still refuses an independent invented measurement outside the quotation", () => {
+    const claims = [...oshaClaims(), measurementClaim()];
+    const draft = `The scaffold is 15 feet tall.\n${OSHA_SENTENCE}`;
+    const result = verifyDraftClaims(draft, claims, { now: NOW });
+    expect(result.verdict).toBe("refused");
+    expect(result.ledger.refused).toContainEqual({ value: "15 feet", reason: "no matching claim" });
+    expect(result.ledger.refused).not.toContainEqual(
+      expect.objectContaining({ value: "10 feet" })
+    );
+  });
+
+  it("still refuses the same quotation when it names no admitted source", () => {
+    const claims = [...oshaClaims(), measurementClaim()];
+    const draft =
+      "The scaffold is 20 feet tall.\nEach employee on a scaffold more than 10 feet above a lower level shall be protected from falling to that lower level.";
+    const result = verifyDraftClaims(draft, claims, { now: NOW });
+    expect(result.verdict).toBe("refused");
   });
 
   it("refuses a customer-estimate draft quoting a stale claim whose phrase ends in punctuation", () => {

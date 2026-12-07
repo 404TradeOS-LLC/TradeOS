@@ -88,7 +88,10 @@
 //     otherwise the kind is unscanned (a scope measurement with no claim
 //     must not refuse a legitimate estimate answer). A user-supplied
 //     measurement repeated plainly passes: the contractor's own words need
-//     no qualifier.
+//     no qualifier. A measurement token fully inside an exact
+//     admitted-document quotation span is part of the quoted rule text,
+//     not a standalone assertion — the quotation spans are bound by the
+//     named-fact scan before this scan runs.
 //   - Statuses: canonical lifecycle status phrases, checked only when at
 //     least one status claim is admitted. A phrase with no matching
 //     admitted status claim is invented.
@@ -1386,91 +1389,6 @@ export function verifyDraftClaims(
       }
     }
 
-    // Measurements: scanned only when measurement claims exist. A token
-    // that matches an admitted measurement claim (normalized value
-    // equality) is grounded; any other measurement token is invented.
-    // Dimensions inside an admitted catalog subject name on the line
-    // (e.g. `2 inch` in `2 Inch PVC Pipe`) are grounded by the amount
-    // claim — they are not standalone measurement assertions.
-    if (measurementClaims.length > 0) {
-      // Subject occurrences on the whole line, so dimensions inside an
-      // admitted catalog subject name (e.g. `2 inch` in `2 Inch PVC
-      // Pipe`) are grounded by the amount claim, not scanned as
-      // standalone measurement assertions.
-      const presentSubjects: Array<{ name: string; key: string; index: number }> = [];
-      for (const [key, subject] of amountSubjects) {
-        let fromIndex = 0;
-        for (;;) {
-          const index = line.indexOf(key, fromIndex);
-          if (index < 0) break;
-          presentSubjects.push({ name: subject.name, key, index });
-          fromIndex = index + key.length;
-        }
-      }
-      const subjectSpans = presentSubjects.map((subject) => ({
-        start: subject.index,
-        end: subject.index + subject.key.length,
-      }));
-      MEASUREMENT_PATTERN.lastIndex = 0;
-      for (const match of line.matchAll(MEASUREMENT_PATTERN)) {
-        const matchStart = match.index ?? 0;
-        const matchEnd = matchStart + match[0].length;
-        if (subjectSpans.some((span) => matchStart < span.end && matchEnd > span.start)) continue;
-        const canonical = canonicalMeasurement(match[1], match[2], match[3]);
-        const claim = measurementClaims.find(
-          (candidate) => normalizeText(candidate.value) === canonical
-        );
-        if (!claim) {
-          invented.push({ kind: "measurement", value: match[0] });
-          continue;
-        }
-        matched.push({
-          kind: "measurement",
-          claim,
-          effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
-          line,
-          lineIndex,
-          span: { start: 0, end: line.length },
-        });
-      }
-    }
-
-    // Statuses: scanned only when status claims exist. A canonical status
-    // phrase on a line naming a status subject must match an admitted
-    // status claim value, or it is invented. Phrases match as complete
-    // tokens only, longest first, and a recognized longer phrase is
-    // never rescanned as a shorter one — so `completed` is not refused
-    // as `complete`, and `unpaid` never validates as `paid`.
-    if (statusClaims.length > 0 && STATUS_SUBJECT_PATTERN.test(line)) {
-      const consumedSpans: Array<{ start: number; end: number }> = [];
-      const phrasesByLength = [...STATUS_PHRASES].sort((a, b) => b.length - a.length);
-      for (const phrase of phrasesByLength) {
-        const pattern = new RegExp(`\\b${escapeRegExp(phrase)}\\b`, "g");
-        for (const statusMatch of line.matchAll(pattern)) {
-          const start = statusMatch.index ?? 0;
-          const end = start + statusMatch[0].length;
-          if (consumedSpans.some((span) => start < span.end && end > span.start)) continue;
-          consumedSpans.push({ start, end });
-          const claim = statusClaims.find(
-            (candidate) => normalizeText(candidate.value) === phrase
-          );
-          if (!claim) {
-            invented.push({ kind: "status", value: phrase });
-            continue;
-          }
-          matched.push({
-            kind: "status",
-            claim,
-            effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
-            line,
-            lineIndex,
-            span: { start: 0, end: line.length },
-          });
-          break;
-        }
-      }
-    }
-
     // Named facts: scanned only when fact claims are admitted — the
     // phrases come from the claims themselves, so with none admitted
     // there is nothing to scan for. A phrase on a line must appear
@@ -1480,9 +1398,16 @@ export function verifyDraftClaims(
     // recognized longer phrase is never rescanned as a shorter one.
     // Every occurrence is checked — the same phrase about a second
     // subject on the same line is a second assertion, not a repeat.
-    // Matched spans are kept for the document scan below: a sentence
-    // covered by an admitted phrase's span is grounded even when the
-    // sentence scan split the quotation across sentences.
+    // Matched spans are kept for the measurement scan below — a
+    // measurement token fully inside an admitted phrase's span is
+    // part of the quoted rule text, not a standalone assertion —
+    // and for the document scan further below: a sentence covered
+    // by an admitted phrase's span is grounded even when the
+    // sentence scan split the quotation across sentences. This scan
+    // runs before the measurement scan on purpose (CodeRabbit
+    // round 5, #1280): the quotation spans must be bound before
+    // measurement tokens are checked, or a measurement inside an
+    // exact quotation is recorded as invented first.
     const matchedFactSpans: Array<{ start: number; end: number; subjectKey: string }> = [];
     if (factPhrases.length > 0) {
       const consumedSpans: Array<{ start: number; end: number }> = [];
@@ -1535,6 +1460,104 @@ export function verifyDraftClaims(
               value: phrase,
             });
           }
+        }
+      }
+    }
+
+    // Measurements: scanned only when measurement claims exist. A token
+    // that matches an admitted measurement claim (normalized value
+    // equality) is grounded; any other measurement token is invented.
+    // Dimensions inside an admitted catalog subject name on the line
+    // (e.g. `2 inch` in `2 Inch PVC Pipe`) are grounded by the amount
+    // claim — they are not standalone measurement assertions. The same
+    // holds for a measurement token fully inside an exact
+    // admitted-document quotation span (bound by the named-fact scan,
+    // which runs before this scan): it is part of the quoted rule
+    // text, not a standalone measurement assertion.
+    if (measurementClaims.length > 0) {
+      // Subject occurrences on the whole line, so dimensions inside an
+      // admitted catalog subject name (e.g. `2 inch` in `2 Inch PVC
+      // Pipe`) are grounded by the amount claim, not scanned as
+      // standalone measurement assertions.
+      const presentSubjects: Array<{ name: string; key: string; index: number }> = [];
+      for (const [key, subject] of amountSubjects) {
+        let fromIndex = 0;
+        for (;;) {
+          const index = line.indexOf(key, fromIndex);
+          if (index < 0) break;
+          presentSubjects.push({ name: subject.name, key, index });
+          fromIndex = index + key.length;
+        }
+      }
+      const subjectSpans = presentSubjects.map((subject) => ({
+        start: subject.index,
+        end: subject.index + subject.key.length,
+      }));
+      MEASUREMENT_PATTERN.lastIndex = 0;
+      for (const match of line.matchAll(MEASUREMENT_PATTERN)) {
+        const matchStart = match.index ?? 0;
+        const matchEnd = matchStart + match[0].length;
+        if (subjectSpans.some((span) => matchStart < span.end && matchEnd > span.start)) continue;
+        // Exact admitted-document quotations, bound by the named-fact
+        // scan above: a measurement token fully inside a matched
+        // phrase span is part of the quoted rule text, not a
+        // standalone measurement assertion (CodeRabbit round 5,
+        // #1280: "10 feet" inside an exact OSHA quotation must not
+        // refuse the draft). Full containment, not mere overlap — a
+        // token straddling the quotation's edge is still asserted
+        // outside the quote and is checked like any other token.
+        if (matchedFactSpans.some((span) => matchStart >= span.start && matchEnd <= span.end)) continue;
+        const canonical = canonicalMeasurement(match[1], match[2], match[3]);
+        const claim = measurementClaims.find(
+          (candidate) => normalizeText(candidate.value) === canonical
+        );
+        if (!claim) {
+          invented.push({ kind: "measurement", value: match[0] });
+          continue;
+        }
+        matched.push({
+          kind: "measurement",
+          claim,
+          effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+          line,
+          lineIndex,
+          span: { start: 0, end: line.length },
+        });
+      }
+    }
+
+    // Statuses: scanned only when status claims exist. A canonical status
+    // phrase on a line naming a status subject must match an admitted
+    // status claim value, or it is invented. Phrases match as complete
+    // tokens only, longest first, and a recognized longer phrase is
+    // never rescanned as a shorter one — so `completed` is not refused
+    // as `complete`, and `unpaid` never validates as `paid`.
+    if (statusClaims.length > 0 && STATUS_SUBJECT_PATTERN.test(line)) {
+      const consumedSpans: Array<{ start: number; end: number }> = [];
+      const phrasesByLength = [...STATUS_PHRASES].sort((a, b) => b.length - a.length);
+      for (const phrase of phrasesByLength) {
+        const pattern = new RegExp(`\\b${escapeRegExp(phrase)}\\b`, "g");
+        for (const statusMatch of line.matchAll(pattern)) {
+          const start = statusMatch.index ?? 0;
+          const end = start + statusMatch[0].length;
+          if (consumedSpans.some((span) => start < span.end && end > span.start)) continue;
+          consumedSpans.push({ start, end });
+          const claim = statusClaims.find(
+            (candidate) => normalizeText(candidate.value) === phrase
+          );
+          if (!claim) {
+            invented.push({ kind: "status", value: phrase });
+            continue;
+          }
+          matched.push({
+            kind: "status",
+            claim,
+            effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+            line,
+            lineIndex,
+            span: { start: 0, end: line.length },
+          });
+          break;
         }
       }
     }
