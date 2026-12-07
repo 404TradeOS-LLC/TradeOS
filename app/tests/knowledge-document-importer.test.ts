@@ -505,6 +505,131 @@ describe("planDocumentPublish (pure)", () => {
     expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "insert" }]);
   });
 
+  test("a later-published revision overlapping a retained revision fails revision-order after withdrawal", () => {
+    // CodeRabbit round 5: R0 effective 2020–2024 is superseded by
+    // R1 effective 2025, then R1 is withdrawn. R0 stays searchable
+    // through Dec 31 2024, so an incoming revision published in
+    // 2026 but effective from Jan 1 2024 would make historical
+    // search admit both R0 and the new revision for a 2024 date.
+    // The publication-date order check passes (2026 is newer than
+    // 2025), so the insert branch must check the effective
+    // interval against retained searchable revisions. The withdrawn
+    // R1 row carries an overlapping interval too — it must not be
+    // the reason for the rejection, so the message names R0.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-01-01";
+    manifest.documents[0].effectiveFrom = "2024-01-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "superseded",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2020-01-01",
+        effectiveTo: "2024-12-31",
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+      {
+        documentId: DOC_ID,
+        revisionId: "77777777-7777-4777-8777-777777777777",
+        manifestSha256: "b".repeat(64),
+        publicationState: "withdrawn",
+        orderDate: "2025-01-01",
+        effectiveFrom: "2025-01-01",
+        effectiveTo: null,
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    expect(() => planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"))).toThrow(
+      DocumentImportError,
+    );
+    try {
+      planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    } catch (error) {
+      expect((error as DocumentImportError).reason).toBe("revision-order");
+      expect((error as Error).message).toContain(`retained revision ${REV_ID}`);
+    }
+  });
+
+  test("a non-overlapping revision inserts after withdrawal even with a retained interval", () => {
+    // Same retained history as the overlapping case, but the
+    // incoming revision starts Jan 1 2025, after R0's interval
+    // ends Dec 31 2024 — no overlap, so it inserts. The withdrawn
+    // R1 interval overlaps the incoming one, but withdrawn rows
+    // are never searchable and must not block the insert.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-01-01";
+    manifest.documents[0].effectiveFrom = "2025-01-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "superseded",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2020-01-01",
+        effectiveTo: "2024-12-31",
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+      {
+        documentId: DOC_ID,
+        revisionId: "77777777-7777-4777-8777-777777777777",
+        manifestSha256: "b".repeat(64),
+        publicationState: "withdrawn",
+        orderDate: "2025-01-01",
+        effectiveFrom: "2025-01-01",
+        effectiveTo: null,
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "insert" }]);
+  });
+
+  test("an overlapping revision for a different scope inserts after withdrawal", () => {
+    // Same retained history, but the incoming revision is for a
+    // different jurisdiction — a distinct concurrent scope whose
+    // interval may overlap the retained one.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2026-01-01";
+    manifest.documents[0].effectiveFrom = "2024-01-01";
+    manifest.documents[0].jurisdictionKey = "US-IN";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "superseded",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2020-01-01",
+        effectiveTo: "2024-12-31",
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+      {
+        documentId: DOC_ID,
+        revisionId: "77777777-7777-4777-8777-777777777777",
+        manifestSha256: "b".repeat(64),
+        publicationState: "withdrawn",
+        orderDate: "2025-01-01",
+        effectiveFrom: "2025-01-01",
+        effectiveTo: null,
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "insert" }]);
+  });
+
   test("a replacement whose effective interval already ended fails revision-order", () => {
     // On Dec 6 2026 a replacement effective Nov 1–30 passes the
     // order check but would supersede the applicable revision for

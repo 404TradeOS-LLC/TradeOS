@@ -722,6 +722,39 @@ export function planDocumentPublish(
       });
       actions.push({ documentId: doc.documentId, action: "supersede", supersedesRevisionId: old.revisionId });
     } else {
+      // Effective-interval overlap (design §2, CodeRabbit round 5):
+      // with no current revision the insert branch used to skip the
+      // overlap check entirely. After the current revision is
+      // withdrawn, a retained superseded revision is still
+      // searchable for its bounded effective interval — an incoming
+      // revision overlapping that interval would make historical
+      // search admit both for a date in the overlap. Check the
+      // incoming interval against retained, searchable revisions of
+      // the same scope even when no current revision exists.
+      // Withdrawn revisions are never searchable, a different scope
+      // is a distinct concurrent scope, and a retained interval
+      // with no known end cannot be overlapped against — same
+      // gating as the supersede-branch check above.
+      for (const retained of rows) {
+        if (
+          retained.publicationState !== "withdrawn" &&
+          sameScope(retained, doc) &&
+          retained.effectiveTo &&
+          retained.jurisdictionKey !== undefined &&
+          retained.applicabilityTags !== undefined &&
+          intervalsOverlap(
+            doc.effectiveFrom ?? null,
+            doc.effectiveTo ?? null,
+            retained.effectiveFrom ?? null,
+            retained.effectiveTo,
+          )
+        ) {
+          throw new DocumentImportError(
+            "revision-order",
+            `revision ${doc.revisionId} of document ${doc.documentId} effective ${doc.effectiveFrom ?? "unknown"}–${doc.effectiveTo ?? "open"} overlaps the retained revision ${retained.revisionId} effective ${retained.effectiveFrom ?? "unknown"}–${retained.effectiveTo} for the same scope; publish a replacement that starts after the retained interval ends, or narrow its scope`,
+          );
+        }
+      }
       actions.push({ documentId: doc.documentId, action: "insert" });
     }
     insertCount += 1;
