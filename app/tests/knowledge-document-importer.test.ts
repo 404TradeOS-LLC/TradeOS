@@ -910,6 +910,132 @@ describe("planDocumentPublish (pure)", () => {
     ]);
   });
 
+  test("a replacement starting on the predecessor's effective date fails revision-order", () => {
+    // A 2025 revision correcting a 2020 publication while keeping
+    // the same effective start (Jan 1, 2024): the supersession
+    // cutoff would be Dec 31, 2023 — before the predecessor's
+    // start — and the UPDATE would write an inverted interval the
+    // database CHECK rejects, rolling the whole batch back. The
+    // planner rejects the transition instead, at plan time.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2025-01-01";
+    manifest.documents[0].effectiveFrom = "2024-01-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2024-01-01",
+        effectiveTo: null,
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    expect(() => planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"))).toThrow(
+      DocumentImportError,
+    );
+    try {
+      planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    } catch (error) {
+      expect((error as DocumentImportError).reason).toBe("revision-order");
+      expect((error as Error).message).toContain("starts on or before");
+    }
+  });
+
+  test("a replacement starting before the predecessor's effective date fails revision-order", () => {
+    // Same inverted-interval failure: a replacement effective
+    // Jun 1, 2023 over an open-ended predecessor effective
+    // Jan 1, 2024 would cut the predecessor off at May 31, 2023.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2025-01-01";
+    manifest.documents[0].effectiveFrom = "2023-06-01";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2024-01-01",
+        effectiveTo: null,
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    expect(() => planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"))).toThrow(
+      DocumentImportError,
+    );
+    try {
+      planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    } catch (error) {
+      expect((error as DocumentImportError).reason).toBe("revision-order");
+    }
+  });
+
+  test("a replacement with no effective date published on the predecessor's date fails revision-order", () => {
+    // The replacement start falls back to publishedOn (the same
+    // definition `supersessionCutoffDate` uses): a correction
+    // published on the predecessor's effective date, with no
+    // effective date of its own, inverts the same way.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2024-01-01";
+    manifest.documents[0].effectiveFrom = null;
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2024-01-01",
+        effectiveTo: null,
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    expect(() => planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"))).toThrow(
+      DocumentImportError,
+    );
+    try {
+      planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    } catch (error) {
+      expect((error as DocumentImportError).reason).toBe("revision-order");
+    }
+  });
+
+  test("a replacement starting the day after the predecessor's effective date supersedes", () => {
+    // The ordinary cutoff still applies when the replacement
+    // starts later: the predecessor keeps exactly one effective
+    // day (Jan 1, 2024) and the cutoff is that day.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2025-01-01";
+    manifest.documents[0].effectiveFrom = "2024-01-02";
+    const existing: ExistingDocumentRevision[] = [
+      {
+        documentId: DOC_ID,
+        revisionId: REV_ID,
+        manifestSha256: "a".repeat(64),
+        publicationState: "current",
+        orderDate: "2020-01-01",
+        effectiveFrom: "2024-01-01",
+        effectiveTo: null,
+        jurisdictionKey: "us-federal",
+        applicabilityTags: ["construction"],
+      },
+    ];
+    const plan = planDocumentPublish(manifest, existing, new Date("2026-12-06T12:00:00Z"));
+    expect(plan.actions).toEqual([
+      { documentId: DOC_ID, action: "supersede", supersedesRevisionId: REV_ID },
+    ]);
+    expect(supersessionCutoffDate("2024-01-02", "2025-01-01")).toBe("2024-01-01");
+  });
+
   test("a future-effective replacement does not supersede until it takes effect", () => {
     // Published Dec 1 2026 but effective Jan 1 2027: immediate
     // supersession would leave default search with neither edition
@@ -1404,6 +1530,38 @@ describe("publishDocumentManifest (recording fake)", () => {
       fake.calls.some((c) => c.includes("effective_to = case when effective_to is null")),
     ).toBe(true);
     expect(fake.queryValues.flat()).toContain("2026-11-30");
+  });
+
+  test("a same-start replacement is rejected before any write", async () => {
+    // The inverted interval would only surface as a database
+    // CHECK failure inside the transaction, rolling the whole
+    // batch back — the planner rejects it first, so no UPDATE or
+    // insert reaches the database.
+    const manifest = validManifest();
+    manifest.documents[0].revisionId = REV_ID_2;
+    manifest.documents[0].publishedOn = "2025-01-01";
+    manifest.documents[0].effectiveFrom = "2024-01-01";
+    const fake = fakeClient([
+      {
+        document_id: DOC_ID,
+        revision_id: REV_ID,
+        manifest_sha256: "a".repeat(64),
+        publication_state: "current",
+        published_on: "2020-01-01",
+        effective_from: "2024-01-01",
+        effective_to: null,
+        jurisdiction_key: "us-federal",
+        applicability_tags: ["construction"],
+      },
+    ]);
+    await expect(
+      publishDocumentManifest(fake.client, manifest, {
+        batchId: "batch-same-start",
+        now: new Date("2026-12-06T12:00:00Z"),
+      }),
+    ).rejects.toThrow(DocumentImportError);
+    expect(fake.inserts).toBe(0);
+    expect(fake.updates).toBe(0);
   });
 
   test("publish passes a transaction timeout that covers the manifest", async () => {

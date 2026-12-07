@@ -555,7 +555,12 @@ function sameScope(
  * default search with neither edition. A same-scope replacement
  * whose effective interval overlaps the current revision's known
  * interval is rejected (design §2): historical search would admit
- * both for a date in the overlap. An open-ended current revision
+ * both for a date in the overlap. A replacement that starts on or
+ * before an open-ended current revision's effective start is
+ * rejected too: the supersession cutoff (the day before the
+ * replacement takes effect) would precede the predecessor's start,
+ * and the UPDATE would write an inverted interval the database
+ * CHECK rejects, rolling the whole batch back. An open-ended current revision
  * is the normal supersession path — the replacement takes over
  * from its effective date — and a different jurisdiction or
  * applicability set is a distinct scope whose interval may run
@@ -708,6 +713,40 @@ export function planDocumentPublish(
           "revision-order",
           `revision ${doc.revisionId} of document ${doc.documentId} effective ${doc.effectiveFrom ?? "unknown"}–${doc.effectiveTo ?? "open"} overlaps the current revision ${old.revisionId} effective ${old.effectiveFrom ?? "unknown"}–${old.effectiveTo} for the same scope; publish a replacement that starts after the current interval ends, or narrow its scope`,
         );
+      }
+      // Same-start replacement of an open-ended revision
+      // (CodeRabbit round on PR #1280): the supersession UPDATE
+      // bounds the predecessor at the day before the replacement
+      // takes effect, so when the replacement starts on or before
+      // the predecessor's effective start, that cutoff precedes
+      // the predecessor's start and the UPDATE would write an
+      // inverted interval (effective_to < effective_from), which
+      // the database CHECK rejects and rolls the whole batch back.
+      // A predecessor with no effective days remaining has no
+      // representable interval under that CHECK — an end equal to
+      // its start would overlap the replacement for that day in
+      // historical search (design §2) — so the transition is
+      // rejected here, at plan time, instead of at commit time. A
+      // bounded predecessor cannot invert: its own end is kept
+      // (and the overlap check above already rejects a same-scope
+      // replacement overlapping it). Publish the correction with
+      // a start after the predecessor's start, or withdraw the
+      // predecessor first and publish the correction as a fresh
+      // insert. The replacement start uses the same definition as
+      // `supersessionCutoffDate` (effectiveFrom, falling back to
+      // publishedOn).
+      if (
+        old.effectiveTo === null &&
+        old.effectiveFrom !== null &&
+        old.effectiveFrom !== undefined
+      ) {
+        const replacementStart = doc.effectiveFrom ?? doc.publishedOn ?? null;
+        if (replacementStart !== null && replacementStart <= old.effectiveFrom) {
+          throw new DocumentImportError(
+            "revision-order",
+            `revision ${doc.revisionId} of document ${doc.documentId} effective ${doc.effectiveFrom ?? "unknown"} starts on or before the current revision ${old.revisionId} effective ${old.effectiveFrom}; the predecessor would have no effective days remaining and the supersession cannot bound it without an inverted interval; publish a replacement that starts after ${old.effectiveFrom}, or withdraw revision ${old.revisionId} first and publish the correction as a fresh insert`,
+          );
+        }
       }
       if (!old.orderDate && !newOrderDate) {
         throw new DocumentImportError(
