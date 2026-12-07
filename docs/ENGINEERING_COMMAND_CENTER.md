@@ -670,4 +670,4 @@ The [crew GPS staging acceptance runbook](operations/staging-crew-gps.md) record
 
 ## ABC catalog capacity checkpoint
 
-Treat a database-capacity pause as an incomplete run. Restore verified headroom before resuming a saved item checkpoint against the same database; a new disposable workflow run cannot resume an old database. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs).
+Treat a database-capacity pause as an incomplete run. Restore verified headroom before resuming a saved item checkpoint against the same database; a new disposable workflow run cannot resume an old database. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md).

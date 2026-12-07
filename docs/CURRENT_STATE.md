@@ -2788,4 +2788,4 @@ Today, the job workspace, and the Athena page share the same composer. The dicta
 
 ## ABC catalog import capacity guard
 
-The importer defaults to a 256 MiB free-space reserve and stops between batches when the target has less room. This does not provision a destination or prove a persistent catalog import. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs).
+The importer defaults to a 256 MiB free-space reserve and stops between batches when the target has less room. This does not provision a destination or prove a persistent catalog import. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md).

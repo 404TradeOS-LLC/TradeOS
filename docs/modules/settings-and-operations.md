@@ -474,4 +474,4 @@ The existing member-upsert endpoint now resolves and creates application users u
 
 ## ABC catalog capacity and recovery
 
-Supply the destination quota through `ABC_CATALOG_DB_CAPACITY_BYTES`. The default free-space reserve is 256 MiB. If a run pauses, free space and resume using the same database and run ID. [Import runbook and evidence](../architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs).
+Supply the destination quota through `ABC_CATALOG_DB_CAPACITY_BYTES`. The default free-space reserve is 256 MiB. If a run pauses, free space and resume using the same database and run ID. [Import runbook and evidence](../architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](../operations/ABC_SUPPLY_CATALOG_IMPORT.md).

@@ -1109,4 +1109,4 @@ The [crew GPS staging runner](operations/staging-crew-gps.md) operates from trus
 
 ## ABC import capacity evidence
 
-Operators must use a verified destination quota for ABC catalog imports. Lowering the free-space reserve does not authorize writes to staging or production, and a capacity pause does not satisfy the full-import gate. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs).
+Operators must use a verified destination quota for ABC catalog imports. Lowering the free-space reserve does not authorize writes to staging or production, and a capacity pause does not satisfy the full-import gate. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md).
