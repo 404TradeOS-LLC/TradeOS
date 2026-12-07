@@ -569,7 +569,7 @@ describe("application-level price join", () => {
     });
   });
 
-  it("keeps the purchase unit when a normalized fallback carries no normalized unit", async () => {
+  it("returns the price without a unit label when a normalized fallback carries no normalized unit", async () => {
     const { pool } = fakePool(countHandler(0));
     const store = fakeStore({
       findProductsBySku: jest.fn(async () => [{ id: "product-1", sku: "0654210", purchaseUnit: "BOX" }]),
@@ -593,7 +593,8 @@ describe("application-level price join", () => {
     const service = serviceWith(pool, store);
     const enriched = await service.enrichItems("org-1", ["supplier-1"], items());
     expect(enriched.items[0].priceStatus).toBe("priced");
-    expect(enriched.items[0].pricing?.purchaseUnit).toBe("BOX");
+    expect(enriched.items[0].pricing?.price).toBe(3);
+    expect(enriched.items[0].pricing?.purchaseUnit).toBeNull();
   });
 
   it("prices every product's latest observation even when one product has many rows", async () => {

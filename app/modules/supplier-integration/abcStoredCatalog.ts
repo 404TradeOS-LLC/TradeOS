@@ -881,11 +881,15 @@ export class AbcStoredCatalogService {
         if (price === null) return item;
         // A normalized-unit fallback names the unit it describes: when no
         // explicit effective/regular/sale price exists, label the price
-        // with its normalized unit, never with a different purchase unit.
+        // with its normalized unit. A normalized price without a
+        // normalized unit carries no unit label — never borrow the
+        // purchase unit, which would claim the amount is per purchase
+        // unit (the costbook pricing path likewise requires the
+        // normalized pair before it uses a normalized price).
         const usesNormalizedFallback =
           observation.effectivePrice === null && observation.regularPrice === null && observation.salePrice === null;
         const purchaseUnit = usesNormalizedFallback
-          ? observation.normalizedUnit ?? observation.purchaseUnit ?? product.purchaseUnit
+          ? observation.normalizedUnit ?? null
           : observation.purchaseUnit ?? product.purchaseUnit;
         return {
           ...item,
