@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from "pg";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { basePrisma } from "../../db/client";
 import { getCurrentDatabaseSessionActor, getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 
@@ -458,32 +458,53 @@ export class PrismaStoredCatalogPricingStore implements StoredCatalogPricingStor
   }
 
   async findLatestObservations(orgId: string, productIds: string[]) {
-    // One latest row per product, selected in the database: a product
-    // with many observations must not crowd another product's latest row
-    // out of a shared row limit (take is per product, not per query).
+    if (productIds.length === 0) return [];
+    // One latest row per product, selected in the database with
+    // DISTINCT ON: Prisma `distinct` is emulated in memory when the
+    // generator does not enable nativeDistinct, so the findMany form
+    // transferred every matching observation row on each pricing read.
+    // The org filter is kept in SQL (defense in depth with the RLS
+    // session), and product IDs are bound as parameters.
     const rows = await withOrgSession((tx) =>
-      tx.supplierPriceObservation.findMany({
-        where: { orgId, supplierProductId: { in: productIds } },
-        distinct: ["supplierProductId"],
-        orderBy: [{ supplierProductId: "asc" }, { observedAt: "desc" }, { createdAt: "desc" }],
-        take: productIds.length,
-      select: {
-        supplierProductId: true,
-        priceStatus: true,
-        regularPrice: true,
-        salePrice: true,
-        rebatePrice: true,
-        effectivePrice: true,
-        normalizedUnitPrice: true,
-        normalizedUnit: true,
-        purchaseUnit: true,
-        observedAt: true,
-        sourceUrl: true,
-        sourceFile: true,
-        currency: true,
-        sourceConfidence: true,
-      },
-      }));
+      tx.$queryRaw<
+        Array<{
+          supplierProductId: string;
+          priceStatus: string;
+          regularPrice: number | null;
+          salePrice: number | null;
+          rebatePrice: number | null;
+          effectivePrice: number | null;
+          normalizedUnitPrice: number | null;
+          normalizedUnit: string | null;
+          purchaseUnit: string | null;
+          observedAt: Date;
+          sourceUrl: string | null;
+          sourceFile: string | null;
+          currency: string;
+          sourceConfidence: string | null;
+        }>
+      >(Prisma.sql`
+        SELECT DISTINCT ON (supplier_product_id)
+          supplier_product_id AS "supplierProductId",
+          price_status AS "priceStatus",
+          regular_price AS "regularPrice",
+          sale_price AS "salePrice",
+          rebate_price AS "rebatePrice",
+          effective_price AS "effectivePrice",
+          normalized_unit_price AS "normalizedUnitPrice",
+          normalized_unit AS "normalizedUnit",
+          purchase_unit AS "purchaseUnit",
+          observed_at AS "observedAt",
+          source_url AS "sourceUrl",
+          source_file AS "sourceFile",
+          currency AS "currency",
+          source_confidence AS "sourceConfidence"
+        FROM "SupplierPriceObservation"
+        WHERE org_id = ${orgId}
+          AND supplier_product_id IN (${Prisma.join(productIds)})
+        ORDER BY supplier_product_id, observed_at DESC, created_at DESC
+      `),
+    );
     return rows.map((row) => ({
       supplierProductId: row.supplierProductId,
       priceStatus: row.priceStatus,

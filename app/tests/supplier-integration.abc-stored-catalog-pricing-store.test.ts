@@ -31,6 +31,7 @@ const mockedClient = jest.requireMock("../db/client") as {
     supplier: { findMany: jest.Mock };
     supplierProduct: { findMany: jest.Mock };
     supplierPriceObservation: { findMany: jest.Mock };
+    $queryRaw: jest.Mock;
   };
 };
 
@@ -82,7 +83,7 @@ describe("PrismaStoredCatalogPricingStore", () => {
   });
 
   it("selects one latest observation per product in the database", async () => {
-    mockedClient.prisma.supplierPriceObservation.findMany.mockResolvedValue([
+    mockedClient.prisma.$queryRaw.mockResolvedValue([
       {
         supplierProductId: "product-1",
         priceStatus: "priced",
@@ -119,31 +120,25 @@ describe("PrismaStoredCatalogPricingStore", () => {
     const observations = await runWithSessionActor(ACTOR, () =>
       store.findLatestObservations("org-1", ["product-1", "product-2"]),
     );
-    // DISTINCT ON (supplier_product_id) with the latest-first ordering:
-    // a product with many observations cannot crowd another product's
-    // latest row out of the result, and take is per product.
-    expect(mockedClient.prisma.supplierPriceObservation.findMany).toHaveBeenCalledWith({
-      where: { orgId: "org-1", supplierProductId: { in: ["product-1", "product-2"] } },
-      distinct: ["supplierProductId"],
-      orderBy: [{ supplierProductId: "asc" }, { observedAt: "desc" }, { createdAt: "desc" }],
-      take: 2,
-      select: {
-        supplierProductId: true,
-        priceStatus: true,
-        regularPrice: true,
-        salePrice: true,
-        rebatePrice: true,
-        effectivePrice: true,
-        normalizedUnitPrice: true,
-        normalizedUnit: true,
-        purchaseUnit: true,
-        observedAt: true,
-        sourceUrl: true,
-        sourceFile: true,
-        currency: true,
-        sourceConfidence: true,
-      },
-    });
+    // DISTINCT ON (supplier_product_id) with the latest-first ordering,
+    // in SQL — not Prisma `distinct`, which the generator emulates in
+    // memory without nativeDistinct and would transfer every matching
+    // observation row. A product with many observations cannot crowd
+    // another product's latest row out of the result.
+    // The RLS session setup issues its own $queryRaw (set_config) on the
+    // same mocked transaction before the store query runs; find the
+    // DISTINCT ON call among them.
+    expect(mockedClient.prisma.supplierPriceObservation.findMany).not.toHaveBeenCalled();
+    const distinctOnCall = mockedClient.prisma.$queryRaw.mock.calls.find(
+      ([arg]) =>
+        typeof (arg as { sql?: unknown }).sql === "string" &&
+        (arg as { sql: string }).sql.includes("DISTINCT ON (supplier_product_id)"),
+    );
+    expect(distinctOnCall).toBeDefined();
+    const [sql] = distinctOnCall as [{ sql: string; values: unknown[] }];
+    expect(sql.sql).toContain("DISTINCT ON (supplier_product_id)");
+    expect(sql.sql).toContain("ORDER BY supplier_product_id, observed_at DESC, created_at DESC");
+    expect(sql.values).toEqual(expect.arrayContaining(["org-1", "product-1", "product-2"]));
     expect(observations).toHaveLength(2);
     expect(observations[0].supplierProductId).toBe("product-1");
     expect(observations[0].normalizedUnit).toBe("BD");
