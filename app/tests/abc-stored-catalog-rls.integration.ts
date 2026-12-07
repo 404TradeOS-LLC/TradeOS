@@ -21,6 +21,8 @@ import { validateReaderUrl, validateWriterUrl } from "../modules/supplier-integr
  * The one synthetic write uses item_number `TEST-RLS-<uuid>` and is
  * soft-deactivated (is_displayable = false) at the end of its test.
  * Catalog rows are never hard-deleted by design (no DELETE grant exists).
+ * TRUNCATE is never executed against the catalog; the suite checks the
+ * effective TRUNCATE privilege instead (see expectNoTruncatePrivilege).
  */
 
 const READ_URL = process.env.ABC_CATALOG_READ_DATABASE_URL;
@@ -43,13 +45,43 @@ function poolFor(url: string): Pool {
 
 type QueryTarget = Pick<Pool, "query"> | Pick<PoolClient, "query">;
 
-async function expectQueryFails(target: QueryTarget, sql: string, values?: unknown[]): Promise<string> {
+/**
+ * Asserts a query fails with one of the expected SQLSTATE codes. A
+ * connection failure or an unrelated error (no code, or a different code)
+ * fails the test instead of passing as a permission denial.
+ */
+async function expectQueryFails(
+  target: QueryTarget,
+  sql: string,
+  values?: unknown[],
+  expectedCodes: string[] = ["42501"],
+): Promise<string> {
   try {
     await target.query(sql, values);
   } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (typeof code !== "string" || !expectedCodes.includes(code)) {
+      throw new Error(
+        `expected query to fail with ${expectedCodes.join(" or ")}: ${sql} ` +
+          `(got ${typeof code === "string" ? code : "no code"}: ${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
     return error instanceof Error ? error.message : String(error);
   }
   throw new Error("expected query to fail: " + sql);
+}
+
+/**
+ * Asserts a role holds no TRUNCATE privilege on a table — without
+ * executing TRUNCATE against the catalog. Running the statement would
+ * clear real catalog rows if either role held the privilege.
+ */
+async function expectNoTruncatePrivilege(target: QueryTarget, role: string, table: string): Promise<void> {
+  const result = await target.query<{ has_privilege: boolean }>(
+    "SELECT has_table_privilege($1, $2, $3) AS has_privilege",
+    [role, "public." + table, "TRUNCATE"],
+  );
+  expect(result.rows[0]?.has_privilege).toBe(false);
 }
 
 live("ABC stored catalog live RLS (Layerbase staging)", () => {
@@ -99,17 +131,25 @@ live("ABC stored catalog live RLS (Layerbase staging)", () => {
   });
 
   it("grants the reader SELECT only and the writer SELECT/INSERT/UPDATE only — no DELETE anywhere", async () => {
-    const grants = await reader.query<{ grantee: string; table_name: string; privilege_type: string }>(
-      "SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants " +
-        "WHERE table_schema = 'public' AND table_name = ANY($1) " +
-        "AND grantee IN ('tradeos_abc_catalog_reader', 'tradeos_abc_catalog_writer')",
-      [CATALOG_TABLES],
-    );
+    // information_schema.role_table_grants only shows grants where the
+    // grantor or grantee is an enabled role in the querying session, so
+    // it cannot see the writer's grants from the reader session (and it
+    // would hide a writer DELETE grant too). has_table_privilege
+    // evaluates each role's privileges directly.
+    const privileges = ["SELECT", "INSERT", "UPDATE", "DELETE"] as const;
     const byRole = new Map<string, Set<string>>();
-    for (const row of grants.rows) {
-      const key = row.grantee + "/" + row.table_name;
-      if (!byRole.has(key)) byRole.set(key, new Set());
-      byRole.get(key)?.add(row.privilege_type);
+    for (const table of CATALOG_TABLES) {
+      for (const role of ["tradeos_abc_catalog_reader", "tradeos_abc_catalog_writer"] as const) {
+        const held = new Set<string>();
+        for (const privilege of privileges) {
+          const result = await reader.query<{ has_privilege: boolean }>(
+            "SELECT has_table_privilege($1, $2, $3) AS has_privilege",
+            [role, "public." + table, privilege],
+          );
+          if (result.rows[0]?.has_privilege) held.add(privilege);
+        }
+        byRole.set(role + "/" + table, held);
+      }
     }
     for (const table of CATALOG_TABLES) {
       expect([...(byRole.get("tradeos_abc_catalog_reader/" + table) ?? [])].sort()).toEqual(["SELECT"]);
@@ -165,7 +205,10 @@ live("ABC stored catalog live RLS (Layerbase staging)", () => {
     }
     await expectQueryFails(reader, "UPDATE public.abc_catalog_items SET is_displayable = false WHERE item_number = $1", [syntheticItem]);
     await expectQueryFails(reader, "DELETE FROM public.abc_catalog_items WHERE item_number = $1", [syntheticItem]);
-    await expectQueryFails(reader, "TRUNCATE public.abc_catalog_items");
+    // Never execute TRUNCATE against the staging catalog: if the reader
+    // held the privilege it would clear real rows before the failure was
+    // reported. Check the effective privilege instead.
+    await expectNoTruncatePrivilege(reader, "tradeos_abc_catalog_reader", "abc_catalog_items");
     await expectQueryFails(reader, "SET ROLE tradeos_abc_catalog_writer");
   });
 
@@ -188,7 +231,11 @@ live("ABC stored catalog live RLS (Layerbase staging)", () => {
         await client.query("ROLLBACK").catch(() => undefined);
         throw error;
       }
-      const inserted = await writer.query<{ description: string }>(
+      // poolFor sets max: 1 and this test still holds that client, so
+      // verify the committed write with the checked-out client — a
+      // pool query here would wait for the client this test releases
+      // only after the query settles.
+      const inserted = await client.query<{ description: string }>(
         "SELECT description FROM public.abc_catalog_items WHERE item_number = $1",
         [syntheticItem],
       );
@@ -219,7 +266,7 @@ live("ABC stored catalog live RLS (Layerbase staging)", () => {
     expect(deactivated.rows[0]?.is_displayable).toBe(false);
   });
 
-  it("denies the writer writes without the flag, after transaction reset, and denies DELETE/TRUNCATE", async () => {
+  it("denies the writer writes without the flag, after transaction reset, and denies DELETE (no TRUNCATE privilege)", async () => {
     const noFlagError = await expectQueryFails(
       writer,
       "INSERT INTO public.abc_catalog_items (item_number, content_hash) VALUES ($1, $2)",
@@ -247,7 +294,7 @@ live("ABC stored catalog live RLS (Layerbase staging)", () => {
 
     const deleteError = await expectQueryFails(writer, "DELETE FROM public.abc_catalog_items WHERE item_number = $1", [syntheticItem]);
     expect(deleteError).toMatch(/permission denied|insufficient_privilege|42501/i);
-    await expectQueryFails(writer, "TRUNCATE public.abc_catalog_items");
+    await expectNoTruncatePrivilege(writer, "tradeos_abc_catalog_writer", "abc_catalog_items");
     await expectQueryFails(writer, "SET ROLE tradeos_abc_catalog_reader");
   });
 });
