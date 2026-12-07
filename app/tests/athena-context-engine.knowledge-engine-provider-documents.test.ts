@@ -135,13 +135,35 @@ describe("knowledgeEngine provider document lookup (AIE-011)", () => {
   // round on PR #1280): the provider parses the question's location
   // and searches only the jurisdictions that govern it, and the
   // lookup carries a database-side deadline 100 ms inside its own.
+  // The location is excluded from the search terms (CodeRabbit round
+  // on PR #1280): sending it would reject the federal passages that
+  // govern the place. The jurisdiction filter keeps the scope.
   it("scopes the document search to the question's location", async () => {
     mockedSearch.mockResolvedValue([OSHA_SCAFFOLD_PASSAGE]);
     const provider = createKnowledgeEngineProvider();
     const result = await provider.provide(request("What permits do I need in Vigo County, IN?"));
     expect(result.data.documents).toHaveLength(1);
     expect(mockedSearch).toHaveBeenCalledWith({
-      query: "What permits do I need in Vigo County, IN?",
+      query: "What permits do I need",
+      limit: 25,
+      jurisdictions: ["US", "US-IN", "US-IN-VIGO"],
+      statementTimeoutMs: 1400,
+    });
+  });
+
+  it("excludes the parsed location from the document search terms, so a federal passage is not rejected for missing it", async () => {
+    // CodeRabbit round on PR #1280, thread 1 of 8: "How much does a
+    // scaffold cost in Vigo County, IN?" sent the whole question as
+    // the search query, so the federal scaffold passage was rejected
+    // by the scorer for not containing "vigo" and "county" — even
+    // though the jurisdiction filter had already admitted it. The
+    // retrieval terms drop the location; the filter keeps the scope.
+    mockedSearch.mockResolvedValue([OSHA_SCAFFOLD_PASSAGE]);
+    const provider = createKnowledgeEngineProvider();
+    const result = await provider.provide(request("How much does a scaffold cost in Vigo County, IN?"));
+    expect(result.data.documents).toHaveLength(1);
+    expect(mockedSearch).toHaveBeenCalledWith({
+      query: "How much does a scaffold cost",
       limit: 25,
       jurisdictions: ["US", "US-IN", "US-IN-VIGO"],
       statementTimeoutMs: 1400,

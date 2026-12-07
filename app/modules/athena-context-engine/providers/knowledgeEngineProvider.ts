@@ -1,6 +1,6 @@
 import { getPriceCheckSubject } from "../../athena-router/priceCheck";
 import { createHash } from "node:crypto";
-import { parseCodeReferenceQuery } from "../../athena-router/codeReferences";
+import { deriveDocumentSearchQuery, parseCodeReferenceQuery } from "../../athena-router/codeReferences";
 import { KnowledgeRuntimeService } from "../../knowledge-runtime/service";
 import { KnowledgeSearchResult, KnowledgeStats, KnowledgeTrade } from "../../knowledge-runtime/types";
 import {
@@ -192,7 +192,15 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
         const jurisdictions = location
           ? jurisdictionKeysForLocation(location.state, location.county)
           : undefined;
-        const rows = await searchDocumentsWithinDeadline(query, jurisdictions);
+        // AIE-011 (CodeRabbit round on PR #1280): the location scopes
+        // the search through the jurisdiction filter only — sending
+        // it as search terms rejects every passage that does not name
+        // the place, including the federal passages that govern it
+        // (a federal scaffold passage never mentions Vigo County).
+        // Derive the retrieval terms separately; the original message
+        // still reaches generation through the kernel, and the
+        // cost-item/assembly search above still uses the full query.
+        const rows = await searchDocumentsWithinDeadline(deriveDocumentSearchQuery(query), jurisdictions);
         if (rows && rows.length > 0) {
           // Quotability first, cap second (CodeRabbit round 5): a
           // passage the claim builder cannot quote (empty, or
