@@ -147,7 +147,7 @@ const regionalSupplierProductSchema = z.object({
   sourceFile: z.string().trim().max(500).nullable().optional(),
 }).strict();
 
-const regionalSupplierObservationSchema = z.object({
+export const regionalSupplierObservationSchema = z.object({
   observationKey: z.string().trim().min(1).max(240),
   supplierProductKey: z.string().trim().min(1).max(200),
   marketCode: z.string().trim().max(120).nullable().optional(),
@@ -172,11 +172,13 @@ const regionalSupplierObservationSchema = z.object({
   eligibilityReason: z.string().trim().max(1000).nullable().optional(),
   sourceConfidence: z.enum(["low", "medium", "high"]).nullable().optional(),
 }).strict().superRefine((observation, ctx) => {
+  // A rebate is a discount amount, never a purchase price: no pricing
+  // path prices from rebatePrice, so a rebate-only row cannot be
+  // "priced" — it would claim a price the read path can never show.
   if (
     observation.priceStatus === "priced" &&
     observation.regularPrice == null &&
     observation.salePrice == null &&
-    observation.rebatePrice == null &&
     observation.effectivePrice == null &&
     observation.normalizedUnitPrice == null
   ) {
