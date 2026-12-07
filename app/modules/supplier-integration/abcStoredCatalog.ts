@@ -1,5 +1,7 @@
 import { Pool, type PoolClient } from "pg";
-import { prisma } from "../../db/client";
+import type { Prisma } from "@prisma/client";
+import { basePrisma } from "../../db/client";
+import { getCurrentDatabaseSessionActor, getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 
 /**
  * Server-only ABC catalog read service (issue #735, design
@@ -26,8 +28,11 @@ import { prisma } from "../../db/client";
  * read completes (and its client is released) before the Supabase
  * enrichment query runs.
  *
- * Sleep/wake: every catalog request has an 8 s total budget (up to 6 s to
- * connect, the remainder as a per-statement timeout). On timeout or outage
+ * Sleep/wake: one 8 s deadline covers the whole Layerbase phase of a
+ * catalog request (up to 6 s to connect, the remainder shared by the
+ * count + page statements — never a fresh timeout per statement). The
+ * eligibility and price-enrichment Supabase work runs in separate short
+ * org-scoped sessions outside that deadline. On timeout or outage
  * the service throws AbcStoredCatalogUnavailableError (retryable) — never
  * a successful empty page. If the catalog answers but the Supabase
  * enrichment fails, reference results are returned labelled
@@ -40,7 +45,6 @@ export const STORED_CATALOG_POOL_MAX_CONNECTIONS = 1;
 export const STORED_CATALOG_POOL_IDLE_TIMEOUT_MS = 10_000;
 const MIN_QUERY_BUDGET_MS = 250;
 const SEARCH_SIMILARITY_THRESHOLD = 0.3;
-const MAX_ENRICHMENT_OBSERVATIONS = 1_000;
 
 const STORED_CATALOG_HIERARCHY_LEVELS = [
   "productGroup",
@@ -208,8 +212,13 @@ function validateCatalogUrl(
   if (!allowPooler && parsed.hostname.toLowerCase().includes("-pooler.")) {
     return { ok: false, reason: "reader url must use the direct endpoint, not the pooler" };
   }
-  if (parsed.searchParams.get("sslmode") !== "verify-full") {
-    return { ok: false, reason: "catalog url must include sslmode=verify-full" };
+  // A URL with duplicate sslmode values is ambiguous: this validator
+  // reads the first value, but pg-connection-string reads the last, so
+  // `sslmode=verify-full&sslmode=disable` would pass the check and then
+  // connect without TLS. Require exactly one sslmode, verify-full.
+  const sslmodes = parsed.searchParams.getAll("sslmode");
+  if (sslmodes.length !== 1 || sslmodes[0] !== "verify-full") {
+    return { ok: false, reason: "catalog url must include exactly one sslmode=verify-full" };
   }
   if (appDatabaseUrl) {
     try {
@@ -379,6 +388,7 @@ export interface StoredCatalogPricingStore {
     rebatePrice: number | null;
     effectivePrice: number | null;
     normalizedUnitPrice: number | null;
+    normalizedUnit: string | null;
     purchaseUnit: string | null;
     observedAt: Date;
     sourceUrl: string | null;
@@ -400,29 +410,57 @@ function decimalToNumber(value: unknown): number | null {
   return Number.isFinite(numeric) ? numeric : null;
 }
 
-/** Prisma-backed pricing store. All queries are org-scoped and run through the request RLS session via the `prisma` proxy. */
+/**
+ * Runs one Supabase store query in a short org-scoped RLS session. Inside
+ * the request-scoped database session it reuses that transaction;
+ * outside it — the stored-catalog routes run before databaseSession so no
+ * Supabase transaction is held across the Layerbase wait — it opens a
+ * short session from the validated actor the controller established.
+ * Fails closed with no actor and no request transaction: the store never
+ * runs Supabase queries outside an org-scoped session.
+ */
+async function withOrgSession<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  if (!getRequestDatabaseClient() && !getCurrentDatabaseSessionActor()) {
+    throw new Error("stored catalog pricing store requires a validated session actor");
+  }
+  return runInDatabaseTransaction(basePrisma, operation);
+}
+
+/** Prisma-backed pricing store. All queries are org-scoped and run in
+ * short RLS sessions (see withOrgSession): the request transaction when
+ * one is active, otherwise a short session from the validated actor the
+ * controller established — never held open across the Layerbase wait. */
 export class PrismaStoredCatalogPricingStore implements StoredCatalogPricingStore {
   async findAbcSupplierIds(orgId: string): Promise<string[]> {
-    const rows = await prisma.supplier.findMany({
-      where: { orgId, apiIntegrationKey: "ABC_SUPPLY" },
-      select: { id: true },
-    });
+    const rows = await withOrgSession((tx) =>
+      tx.supplier.findMany({
+        where: { orgId, apiIntegrationKey: "ABC_SUPPLY" },
+        select: { id: true },
+      }),
+    );
     return rows.map((row) => row.id);
   }
 
   async findProductsBySku(orgId: string, supplierIds: string[], skus: string[]) {
-    const rows = await prisma.supplierProduct.findMany({
-      where: { orgId, supplierId: { in: supplierIds }, sku: { in: skus } },
-      select: { id: true, sku: true, purchaseUnit: true },
-    });
+    const rows = await withOrgSession((tx) =>
+      tx.supplierProduct.findMany({
+        where: { orgId, supplierId: { in: supplierIds }, sku: { in: skus } },
+        select: { id: true, sku: true, purchaseUnit: true },
+      }),
+    );
     return rows.map((row) => ({ id: row.id, sku: row.sku, purchaseUnit: row.purchaseUnit }));
   }
 
   async findLatestObservations(orgId: string, productIds: string[]) {
-    const rows = await prisma.supplierPriceObservation.findMany({
-      where: { orgId, supplierProductId: { in: productIds } },
-      orderBy: [{ supplierProductId: "asc" }, { observedAt: "desc" }, { createdAt: "desc" }],
-      take: MAX_ENRICHMENT_OBSERVATIONS,
+    // One latest row per product, selected in the database: a product
+    // with many observations must not crowd another product's latest row
+    // out of a shared row limit (take is per product, not per query).
+    const rows = await withOrgSession((tx) =>
+      tx.supplierPriceObservation.findMany({
+        where: { orgId, supplierProductId: { in: productIds } },
+        distinct: ["supplierProductId"],
+        orderBy: [{ supplierProductId: "asc" }, { observedAt: "desc" }, { createdAt: "desc" }],
+        take: productIds.length,
       select: {
         supplierProductId: true,
         priceStatus: true,
@@ -431,6 +469,7 @@ export class PrismaStoredCatalogPricingStore implements StoredCatalogPricingStor
         rebatePrice: true,
         effectivePrice: true,
         normalizedUnitPrice: true,
+        normalizedUnit: true,
         purchaseUnit: true,
         observedAt: true,
         sourceUrl: true,
@@ -438,7 +477,7 @@ export class PrismaStoredCatalogPricingStore implements StoredCatalogPricingStor
         currency: true,
         sourceConfidence: true,
       },
-    });
+      }));
     return rows.map((row) => ({
       supplierProductId: row.supplierProductId,
       priceStatus: row.priceStatus,
@@ -447,6 +486,7 @@ export class PrismaStoredCatalogPricingStore implements StoredCatalogPricingStor
       rebatePrice: decimalToNumber(row.rebatePrice),
       effectivePrice: decimalToNumber(row.effectivePrice),
       normalizedUnitPrice: decimalToNumber(row.normalizedUnitPrice),
+      normalizedUnit: row.normalizedUnit,
       purchaseUnit: row.purchaseUnit,
       observedAt: row.observedAt,
       sourceUrl: row.sourceUrl,
@@ -550,10 +590,15 @@ export class AbcStoredCatalogService {
   }
 
   /**
-   * Runs one bounded catalog read inside a single short transaction with
-   * a per-statement timeout set to the remaining request budget. The
-   * client is released before any Supabase query runs: no transaction is
-   * ever held open across the two databases.
+   * Runs one bounded catalog read inside a single short transaction under
+   * one absolute deadline. COUNT + page SELECT share a REPEATABLE READ,
+   * READ ONLY snapshot, and the remaining budget is recomputed before
+   * every statement — the two statements never each receive a fresh
+   * timeout. The client is released before any Supabase query runs: no
+   * transaction is ever held open across the two databases. If the
+   * deadline expires and the rollback cannot be confirmed, the connection
+   * is discarded instead of returning a possibly mid-transaction client
+   * to the pool.
    */
   private async withCatalogConnection<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
     const deadline = this.now() + STORED_CATALOG_REQUEST_BUDGET_MS;
@@ -563,23 +608,49 @@ export class AbcStoredCatalogService {
     } catch (error) {
       throw this.toUnavailable(error);
     }
+    let released = false;
+    const release = (error?: Error): void => {
+      if (released) return;
+      released = true;
+      if (error) client.release(error);
+      else client.release();
+    };
     try {
       const remaining = deadline - this.now();
       if (!Number.isSafeInteger(remaining) || remaining < MIN_QUERY_BUDGET_MS) {
         throw new AbcStoredCatalogUnavailableError("budget exhausted before query");
       }
       try {
-        await client.query("BEGIN");
-        await client.query(`SET LOCAL statement_timeout = '${remaining}ms'`);
-        const result = await run(client);
+        // One snapshot for the whole read: COUNT + page SELECT see the
+        // same catalog state even if a commit lands between them.
+        await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        const budgetedQuery = async <R>(text: string, values?: unknown[]): Promise<{ rows: R[] }> => {
+          const remainingMs = deadline - this.now();
+          if (!Number.isSafeInteger(remainingMs) || remainingMs < MIN_QUERY_BUDGET_MS) {
+            throw new AbcStoredCatalogUnavailableError("catalog request budget exhausted");
+          }
+          await client.query(`SET LOCAL statement_timeout = '${remainingMs}ms'`);
+          return client.query(text, values) as unknown as Promise<{ rows: R[] }>;
+        };
+        const scopedClient = { query: budgetedQuery } as unknown as PoolClient;
+        const result = await run(scopedClient);
         await client.query("COMMIT");
         return result;
       } catch (error) {
-        await client.query("ROLLBACK").catch(() => undefined);
+        let rollbackConfirmed = false;
+        try {
+          await client.query("ROLLBACK");
+          rollbackConfirmed = true;
+        } catch {
+          // Rollback could not be confirmed; discarded below if expired.
+        }
+        if (!rollbackConfirmed && this.now() >= deadline) {
+          release(new AbcStoredCatalogUnavailableError("catalog request budget exhausted; rollback unconfirmed"));
+        }
         throw this.toUnavailable(error);
       }
     } finally {
-      client.release();
+      release();
     }
   }
 
@@ -759,13 +830,21 @@ export class AbcStoredCatalogService {
         if (!observation || observation.priceStatus !== "priced") return item;
         const price = observation.effectivePrice ?? observation.regularPrice ?? observation.salePrice ?? observation.normalizedUnitPrice;
         if (price === null) return item;
+        // A normalized-unit fallback names the unit it describes: when no
+        // explicit effective/regular/sale price exists, label the price
+        // with its normalized unit, never with a different purchase unit.
+        const usesNormalizedFallback =
+          observation.effectivePrice === null && observation.regularPrice === null && observation.salePrice === null;
+        const purchaseUnit = usesNormalizedFallback
+          ? observation.normalizedUnit ?? observation.purchaseUnit ?? product.purchaseUnit
+          : observation.purchaseUnit ?? product.purchaseUnit;
         return {
           ...item,
           priceStatus: "priced" as const,
           pricing: {
             price,
             currency: observation.currency || "USD",
-            purchaseUnit: observation.purchaseUnit ?? product.purchaseUnit,
+            purchaseUnit,
             observedAt: observation.observedAt.toISOString(),
             source: observation.sourceFile ?? observation.sourceUrl,
             sourceConfidence: observation.sourceConfidence,

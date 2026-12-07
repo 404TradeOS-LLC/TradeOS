@@ -131,6 +131,16 @@ describe("stored catalog staging switch + reader URL (#735)", () => {
     expect(validateReaderUrl("postgres://reader@tradeos-abc-catalog-staging.cedar.cloud.layerbase.dev:5432/tradeos_abc_catalog_staging?sslmode=require").ok).toBe(false);
   });
 
+  it("rejects a reader URL with duplicate or ambiguous sslmode values", () => {
+    const base = "postgres://tradeos_abc_catalog_reader@tradeos-abc-catalog-staging.cedar.cloud.layerbase.dev:5432/tradeos_abc_catalog_staging";
+    // The validator reads the first sslmode; pg-connection-string reads
+    // the last — a duplicate could pass the check and connect without TLS.
+    expect(validateReaderUrl(base + "?sslmode=verify-full&sslmode=disable").ok).toBe(false);
+    expect(validateReaderUrl(base + "?sslmode=verify-full&sslmode=verify-full").ok).toBe(false);
+    expect(validateReaderUrl(base + "?uselibpqcompat=true&sslmode=verify-full&sslmode=require").ok).toBe(false);
+    expect(validateReaderUrl(base + "?sslmode=verify-full&sslmode=prefer").ok).toBe(false);
+  });
+
   it("rejects a reader URL pointing at the application database host", () => {
     const appUrl = "postgres://postgres@db.abcdefghijklmnopqrst.supabase.co:5432/postgres?sslmode=verify-full";
     expect(validateReaderUrl("postgres://reader@db.abcdefghijklmnopqrst.supabase.co:5432/catalog?sslmode=verify-full", appUrl).ok).toBe(false);
@@ -172,7 +182,9 @@ describe("stored catalog reads (fake pool)", () => {
     expect(page.pricingStatus).toBe("ok");
 
     const texts = calls.map((call) => call.text);
-    expect(texts[0]).toBe("BEGIN");
+    // One snapshot for the whole read: COUNT + page SELECT share a
+    // REPEATABLE READ, READ ONLY transaction.
+    expect(texts[0]).toBe("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const setLocal = texts.find((text) => text.startsWith("SET LOCAL"));
     expect(setLocal).toBeDefined();
     const timeoutMs = Number(/(\d+)ms/.exec(setLocal ?? "")?.[1] ?? NaN);
@@ -304,6 +316,29 @@ describe("stored catalog reads (fake pool)", () => {
     expect(client.release).toHaveBeenCalled();
   });
 
+  it("recomputes the remaining budget before each statement under one deadline", async () => {
+    const rows = [itemRow("0654210"), itemRow("100012")];
+    let tick = 0;
+    const now = () => 1_000_000 + tick++ * 1_000;
+    const { pool, calls } = fakePool((text) => {
+      if (text.startsWith("SELECT COUNT")) return { rows: [{ count: "2" }] };
+      if (text.includes("FROM public.abc_catalog_items")) return { rows };
+      return { rows: [] };
+    });
+    const service = serviceWith(pool, fakeStore(), ENABLED_ENV, now);
+    await service.search("org-1", { pageNumber: 1, itemsPerPage: 25 });
+
+    // One 8 s deadline from the first now() call (1_000_000 + 8_000);
+    // each statement's SET LOCAL carries the remaining budget, so the
+    // count and page timeouts strictly decrease instead of each getting
+    // a fresh 8 s (or 6 s) allowance.
+    const setLocals = calls.filter((call) => call.text.startsWith("SET LOCAL"));
+    expect(setLocals).toHaveLength(2);
+    const timeouts = setLocals.map((call) => Number(/(\d+)ms/.exec(call.text)?.[1] ?? NaN));
+    expect(timeouts).toEqual([6000, 5000]);
+    expect(calls[calls.length - 1].text).toBe("COMMIT");
+  });
+
   it("fails closed when the request budget is already exhausted", async () => {
     let calls = 0;
     const now = () => (calls++ === 0 ? 1_000_000 : 1_009_000);
@@ -327,6 +362,7 @@ describe("application-level price join", () => {
         rebatePrice: null,
         effectivePrice: 44.85,
         normalizedUnitPrice: 44.85,
+        normalizedUnit: "BD",
         purchaseUnit: "BD",
         observedAt: new Date("2026-12-01T00:00:00.000Z"),
         sourceUrl: null,
@@ -423,6 +459,7 @@ describe("application-level price join", () => {
         rebatePrice: null,
         effectivePrice: null,
         normalizedUnitPrice: null,
+        normalizedUnit: null,
         purchaseUnit: "BD",
         observedAt: new Date("2026-12-05T00:00:00.000Z"),
         sourceUrl: null,
@@ -448,6 +485,7 @@ describe("application-level price join", () => {
         rebatePrice: null,
         effectivePrice: 1.23,
         normalizedUnitPrice: 1.23,
+        normalizedUnit: "EA",
         purchaseUnit: "EA",
         observedAt: new Date("2026-12-05T00:00:00.000Z"),
         sourceUrl: null,
@@ -460,6 +498,147 @@ describe("application-level price join", () => {
     const enriched = await service.enrichItems("org-1", ["supplier-1"], items());
     expect(enriched.items[0].priceStatus).toBe("unpriced");
     expect(store.findLatestObservations).toHaveBeenCalledWith("org-1", ["product-1"]);
+  });
+
+  it("labels a normalized-unit fallback with its normalized unit, not the purchase unit", async () => {
+    const { pool } = fakePool(countHandler(0));
+    const store = fakeStore({
+      findProductsBySku: jest.fn(async () => [{ id: "product-1", sku: "0654210", purchaseUnit: "BOX" }]),
+      findLatestObservations: jest.fn(async () => [{
+        supplierProductId: "product-1",
+        priceStatus: "priced",
+        regularPrice: null,
+        salePrice: null,
+        rebatePrice: null,
+        effectivePrice: null,
+        normalizedUnitPrice: 3,
+        normalizedUnit: "EA",
+        purchaseUnit: "BOX",
+        observedAt: new Date("2026-12-05T00:00:00.000Z"),
+        sourceUrl: null,
+        sourceFile: "abc-47802.csv",
+        currency: "USD",
+        sourceConfidence: "high",
+      }]),
+    });
+    const service = serviceWith(pool, store);
+    const enriched = await service.enrichItems("org-1", ["supplier-1"], items());
+    expect(enriched.items[0].priceStatus).toBe("priced");
+    expect(enriched.items[0].pricing).toEqual({
+      price: 3,
+      currency: "USD",
+      purchaseUnit: "EA",
+      observedAt: "2026-12-05T00:00:00.000Z",
+      source: "abc-47802.csv",
+      sourceConfidence: "high",
+    });
+  });
+
+  it("keeps the purchase unit when a normalized fallback carries no normalized unit", async () => {
+    const { pool } = fakePool(countHandler(0));
+    const store = fakeStore({
+      findProductsBySku: jest.fn(async () => [{ id: "product-1", sku: "0654210", purchaseUnit: "BOX" }]),
+      findLatestObservations: jest.fn(async () => [{
+        supplierProductId: "product-1",
+        priceStatus: "priced",
+        regularPrice: null,
+        salePrice: null,
+        rebatePrice: null,
+        effectivePrice: null,
+        normalizedUnitPrice: 3,
+        normalizedUnit: null,
+        purchaseUnit: "BOX",
+        observedAt: new Date("2026-12-05T00:00:00.000Z"),
+        sourceUrl: null,
+        sourceFile: "abc-47802.csv",
+        currency: "USD",
+        sourceConfidence: "high",
+      }]),
+    });
+    const service = serviceWith(pool, store);
+    const enriched = await service.enrichItems("org-1", ["supplier-1"], items());
+    expect(enriched.items[0].priceStatus).toBe("priced");
+    expect(enriched.items[0].pricing?.purchaseUnit).toBe("BOX");
+  });
+
+  it("prices every product's latest observation even when one product has many rows", async () => {
+    const { pool } = fakePool(countHandler(0));
+    const secondItem = { ...items()[0], itemNumber: "100012", name: "Test Shingle 100012" };
+    const stale = (id: string, day: string) => ({
+      supplierProductId: id,
+      priceStatus: "priced",
+      regularPrice: 10,
+      salePrice: null,
+      rebatePrice: null,
+      effectivePrice: 10,
+      normalizedUnitPrice: 10,
+      normalizedUnit: "BD",
+      purchaseUnit: "BD",
+      observedAt: new Date(day),
+      sourceUrl: null,
+      sourceFile: "abc-47802.csv",
+      currency: "USD",
+      sourceConfidence: "high",
+    });
+    const store = fakeStore({
+      findProductsBySku: jest.fn(async () => [
+        { id: "product-1", sku: "0654210", purchaseUnit: "BD" },
+        { id: "product-2", sku: "100012", purchaseUnit: "BD" },
+      ]),
+      findLatestObservations: jest.fn(async () => [
+        stale("product-1", "2026-11-01T00:00:00.000Z"),
+        stale("product-1", "2026-11-02T00:00:00.000Z"),
+        stale("product-1", "2026-11-03T00:00:00.000Z"),
+        { ...stale("product-2", "2026-12-05T00:00:00.000Z"), effectivePrice: 55.5, regularPrice: 55.5, normalizedUnitPrice: 55.5 },
+      ]),
+    });
+    const service = serviceWith(pool, store);
+    const enriched = await service.enrichItems("org-1", ["supplier-1"], [items()[0], secondItem]);
+    expect(enriched.items[0].priceStatus).toBe("priced");
+    expect(enriched.items[1].priceStatus).toBe("priced");
+    expect(enriched.items[1].pricing?.price).toBe(55.5);
+  });
+
+  it("isolates prices between orgs for the same item at the enrichment seam", async () => {
+    const { pool } = fakePool(countHandler(0));
+    const observationFor = (org: string, price: number) => ({
+      supplierProductId: "product-" + org,
+      priceStatus: "priced",
+      regularPrice: price,
+      salePrice: null,
+      rebatePrice: null,
+      effectivePrice: price,
+      normalizedUnitPrice: price,
+      normalizedUnit: "BD",
+      purchaseUnit: "BD",
+      observedAt: new Date("2026-12-05T00:00:00.000Z"),
+      sourceUrl: null,
+      sourceFile: org + ".csv",
+      currency: "USD",
+      sourceConfidence: "high",
+    });
+    // The fake store models the real Prisma store: org-scoped queries
+    // return rows only for the requesting org.
+    const storeFor = (org: string, price: number) => fakeStore({
+      findProductsBySku: jest.fn(async (orgId: string) =>
+        orgId === org ? [{ id: "product-" + org, sku: "0654210", purchaseUnit: "BD" }] : []),
+      findLatestObservations: jest.fn(async (orgId: string) =>
+        orgId === org ? [observationFor(org, price)] : []),
+    });
+    const service = serviceWith(pool, storeFor("org-1", 44.85));
+    const orgOne = await service.enrichItems("org-1", ["supplier-1"], items());
+    expect(orgOne.items[0].priceStatus).toBe("priced");
+    expect(orgOne.items[0].pricing?.price).toBe(44.85);
+    expect(orgOne.items[0].pricing?.source).toBe("org-1.csv");
+    // The same service, asked for another org, must not reuse org-1's
+    // mapping: the org-scoped store returns nothing for org-2.
+    const orgTwo = await service.enrichItems("org-2", ["supplier-2"], items());
+    expect(orgTwo.items[0].priceStatus).toBe("unpriced");
+    expect(orgTwo.items[0].pricing).toBeNull();
+    const serviceTwo = serviceWith(pool, storeFor("org-2", 99));
+    const orgTwoPriced = await serviceTwo.enrichItems("org-2", ["supplier-2"], items());
+    expect(orgTwoPriced.items[0].pricing?.price).toBe(99);
+    expect(orgTwoPriced.items[0].pricing?.source).toBe("org-2.csv");
   });
 
   it("returns reference items labelled pricing-unavailable when enrichment fails", async () => {
