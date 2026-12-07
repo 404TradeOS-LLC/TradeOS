@@ -117,8 +117,12 @@
 //     with no fact claim admitted the kind is unscanned (the Slice 3
 //     measurement/status precedent). A phrase on a line must appear
 //     together with its subject's rendered name (§5.2): a phrase with no
-//     subject, or with a different admitted subject, is invented.
-//     Phrases match longest first with consumed spans.
+//     subject, or with a different admitted subject, is invented. Each
+//     occurrence binds to the nearest admitted subject name on the line
+//     (nearest preceding, else nearest following — the amounts/dates
+//     rule), and that subject's claim decides the occurrence, so a
+//     stale occurrence refuses whatever the claim order. Phrases match
+//     longest first with consumed spans.
 //   - Document assertions (AIE-011 §5): a signal-based scan, separate
 //     from the named-fact scan above. It fires on a sentence that cites
 //     a code section (e.g. `210.52`, `1926.451(g)(1)`) or that pairs
@@ -1466,6 +1470,13 @@ export function verifyDraftClaims(
     // recognized longer phrase is never rescanned as a shorter one.
     // Every occurrence is checked — the same phrase about a second
     // subject on the same line is a second assertion, not a repeat.
+    // Each occurrence binds to the claim for the source it is
+    // attributed to: the nearest admitted subject name on the line
+    // (nearest preceding, else nearest following — the same rule
+    // amounts and dates already use), and that claim's state decides
+    // the occurrence. A stale occurrence refuses the customer
+    // estimate whatever the claim order — the first matching claim
+    // never binds an occurrence attributed to another source.
     // Matched spans are kept for the measurement scan below — a
     // measurement token fully inside an admitted phrase's span is
     // part of the quoted rule text, not a standalone assertion —
@@ -1478,57 +1489,79 @@ export function verifyDraftClaims(
     // exact quotation is recorded as invented first.
     const matchedFactSpans: Array<{ start: number; end: number; subjectKey: string }> = [];
     if (factPhrases.length > 0) {
-      const consumedSpans: Array<{ start: number; end: number }> = [];
-      for (const { phrase, subjectKey, claim } of factPhrases) {
+      // All admitted subject-name occurrences on the line, for the
+      // nearest-subject attribution below.
+      const lineSubjects: Array<{ name: string; key: string; index: number }> = [];
+      for (const [key, name] of factSubjects) {
+        let fromIndex = 0;
+        for (;;) {
+          const index = line.indexOf(key, fromIndex);
+          if (index < 0) break;
+          lineSubjects.push({ name, key, index });
+          fromIndex = index + key.length;
+        }
+      }
+      // One occurrence per distinct phrase per span: the same phrase
+      // admitted under two subjects is collected once, then
+      // attributed — it is not one occurrence per claim.
+      const distinctPhrases = [...new Set(factPhrases.map((entry) => entry.phrase))];
+      const occurrences: Array<{ start: number; end: number; phrase: string }> = [];
+      for (const phrase of distinctPhrases) {
         const pattern = phrasePattern(phrase);
         for (const factMatch of line.matchAll(pattern)) {
           const start = factMatch.index ?? 0;
-          const end = start + factMatch[0].length;
-          // Only an occurrence fully contained in an earlier
-          // matched span repeats the same text and stays skipped.
-          // A partly overlapping occurrence extends past the span
-          // and still gets its own claim-state decision — a stale
-          // phrase that runs past a current one must be evaluated,
-          // not silently consumed by it.
-          if (consumedSpans.some((span) => start >= span.start && end <= span.end)) continue;
-          const presentSubjects: string[] = [];
-          for (const key of factSubjects.keys()) {
-            if (line.indexOf(key) >= 0) presentSubjects.push(key);
-          }
-          if (!presentSubjects.includes(subjectKey)) {
-            // Two admitted sources can state the same phrase under
-            // different titles ("County Guide" and "City Guide"
-            // both saying "A permit is required."). The source is
-            // resolved before the span is consumed: when another
-            // claim states this phrase under a subject named on
-            // the line, this claim leaves the occurrence alone so
-            // the matching claim can verify the quote. Only when
-            // no admitted source matches does the phrase refuse.
-            const boundElsewhere = factPhrases.some(
-              (candidate) =>
-                candidate.phrase === phrase && presentSubjects.includes(candidate.subjectKey),
-            );
-            if (boundElsewhere) continue;
-          }
-          consumedSpans.push({ start, end });
-          if (presentSubjects.includes(subjectKey)) {
-            matchedFactSpans.push({ start, end, subjectKey });
-            matched.push({
-              kind: "fact",
-              claim,
-              effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
-              line,
-              lineIndex,
-              span: { start: 0, end: line.length },
-            });
-          } else {
-            invented.push({
-              kind: "fact",
-              ...(presentSubjects.length > 0 ? { subject: factSubjects.get(presentSubjects[0]) } : {}),
-              value: phrase,
-            });
-          }
+          occurrences.push({ start, end: start + factMatch[0].length, phrase });
         }
+      }
+      // In line order, longest first at the same start, so a shorter
+      // phrase never double-counts inside a longer one.
+      occurrences.sort((a, b) => a.start - b.start || b.end - a.end);
+      const consumedSpans: Array<{ start: number; end: number }> = [];
+      for (const { start, end, phrase } of occurrences) {
+        // Only an occurrence fully contained in an earlier
+        // matched span repeats the same text and stays skipped.
+        // A partly overlapping occurrence extends past the span
+        // and still gets its own claim-state decision — a stale
+        // phrase that runs past a current one must be evaluated,
+        // not silently consumed by it.
+        if (consumedSpans.some((span) => start >= span.start && end <= span.end)) continue;
+        consumedSpans.push({ start, end });
+        // Attribute the occurrence to the nearest admitted subject
+        // name on the line (nearest preceding, else nearest
+        // following). The first matching claim in scan order must
+        // never bind an occurrence attributed to another source:
+        // a stale County quotation passes when City is listed
+        // first and fresh, and vice versa.
+        const preceding = lineSubjects
+          .filter((subject) => subject.index <= start)
+          .sort((a, b) => b.index - a.index)[0];
+        const following = lineSubjects
+          .filter((subject) => subject.index > start)
+          .sort((a, b) => a.index - b.index)[0];
+        const bound = preceding ?? following;
+        if (!bound) {
+          invented.push({ kind: "fact", value: phrase });
+          continue;
+        }
+        const claim = factPhrases.find(
+          (candidate) => candidate.phrase === phrase && candidate.subjectKey === bound.key,
+        )?.claim;
+        if (!claim) {
+          // The occurrence is attributed to a subject with no
+          // admitted claim for this phrase — the phrase is
+          // asserted about a different admitted subject.
+          invented.push({ kind: "fact", subject: bound.name, value: phrase });
+          continue;
+        }
+        matchedFactSpans.push({ start, end, subjectKey: bound.key });
+        matched.push({
+          kind: "fact",
+          claim,
+          effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
+          line,
+          lineIndex,
+          span: { start: 0, end: line.length },
+        });
       }
     }
 

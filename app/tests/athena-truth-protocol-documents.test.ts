@@ -368,6 +368,61 @@ describe("AIE-011 document-assertion scan", () => {
     expect(result.text).toBe(draft);
   });
 
+  it("refuses a stale occurrence when the same phrase is quoted from a fresh source first (CodeRabbit round 5, #1280)", () => {
+    // Two approved documents state "A permit is required." — City Guide
+    // fresh, County Guide stale. One line quotes the phrase from both.
+    // Each occurrence binds to the source it is attributed to (nearest
+    // subject, the amounts/dates rule), so the stale County occurrence
+    // refuses the customer estimate whatever the claim order — the
+    // first matching claim never binds an occurrence attributed to
+    // another source. Before the fix the fresh City claim bound both
+    // occurrences and the draft passed.
+    const city = registryFactClaim({
+      id: "claim-permit-city",
+      subjectId: "subject-city-guide",
+      value: "City Guide — A permit is required.",
+      state: "verified",
+    });
+    const county = registryFactClaim({
+      id: "claim-permit-county",
+      subjectId: "subject-county-guide",
+      value: "County Guide — A permit is required.",
+      state: "stale",
+      reason: "evidence expired 2026-12-01",
+      evidence: [
+        {
+          kind: "reviewed-registry",
+          providerId: "tradeos.athena.context.code-references",
+          providerVersion: "1.0.0",
+          sourceId: "code-ref-county-permit-stale",
+          fetchedAt: NOW_ISO,
+          provenanceStatus: "documented",
+          orgId: null,
+          expiresAt: "2026-12-01T00:00:00.000Z",
+        },
+      ],
+    });
+    const draft = "City Guide — A permit is required. County Guide — A permit is required.";
+    // Contractor chat downgrades on the stale occurrence, in either
+    // claim order — and names it stale.
+    const downgradedFirst = verifyDraftClaims(draft, [city, county], { now: NOW });
+    expect(downgradedFirst.verdict).toBe("downgraded");
+    expect(downgradedFirst.text).toContain("is stale");
+    const downgradedSecond = verifyDraftClaims(draft, [county, city], { now: NOW });
+    expect(downgradedSecond.verdict).toBe("downgraded");
+    expect(downgradedSecond.text).toContain("is stale");
+    // A customer-facing draft refuses on the stale occurrence, in
+    // either claim order.
+    expect(
+      verifyDraftClaims(draft, [city, county], { now: NOW, destination: "customer-estimate" })
+        .verdict
+    ).toBe("refused");
+    expect(
+      verifyDraftClaims(draft, [county, city], { now: NOW, destination: "customer-estimate" })
+        .verdict
+    ).toBe("refused");
+  });
+
   it("keeps the stale qualifier when pruning removes the sentence that carried it", () => {
     // The OSHA claim is stale at response time. A following
     // sentence ("This rule is stale, and a roofing permit is
