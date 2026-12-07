@@ -23,8 +23,10 @@ const abcItemParamsSchema = z.object({ itemNumber: z.string().regex(/^[A-Za-z0-9
 // Stored-catalog detail takes the opaque item number exactly as stored
 // search returns it and the catalog importer accepts it (nonblank, e.g.
 // `AB.123`): dots and other non-separator characters are valid here.
-// The sandbox schema above stays unchanged.
-export const abcStoredItemParamsSchema = z.object({ itemNumber: z.string().trim().min(1).max(80) });
+// The stored bound is 81 characters — the sandbox API's 80-character
+// bound does not apply to stored item numbers. The sandbox schema above
+// stays unchanged.
+export const abcStoredItemParamsSchema = z.object({ itemNumber: z.string().trim().min(1).max(81) });
 const abcCatalogQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),

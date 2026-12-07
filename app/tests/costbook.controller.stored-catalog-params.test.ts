@@ -15,7 +15,7 @@ describe("abcStoredItemParamsSchema (#1331)", () => {
   it("rejects blank or over-long item numbers", () => {
     expect(() => abcStoredItemParamsSchema.parse({ itemNumber: "" })).toThrow();
     expect(() => abcStoredItemParamsSchema.parse({ itemNumber: "   " })).toThrow();
-    expect(() => abcStoredItemParamsSchema.parse({ itemNumber: "A".repeat(81) })).toThrow();
-    expect(abcStoredItemParamsSchema.parse({ itemNumber: "A".repeat(80) }).itemNumber).toHaveLength(80);
+    expect(() => abcStoredItemParamsSchema.parse({ itemNumber: "A".repeat(82) })).toThrow();
+    expect(abcStoredItemParamsSchema.parse({ itemNumber: "A".repeat(81) }).itemNumber).toHaveLength(81);
   });
 });
