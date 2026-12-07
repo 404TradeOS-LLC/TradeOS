@@ -11,7 +11,8 @@ import { getCurrentDatabaseSessionActor, getRequestDatabaseClient, runInDatabase
  * search, detail, hierarchy and exact item-number lookup. Controllers use
  * this service; browsers never connect to Layerbase. The stored catalog
  * holds org-less reference data only — NO PRICES. Prices come from the
- * requesting org's own Supabase `SupplierPriceObservation` rows, joined in
+ * requesting org's own Supabase `supplier_price_observations` rows
+ * (model `SupplierPriceObservation`, @@map to the physical table), joined in
  * application memory (see enrichStoredCatalogItems). Historical
  * observations are not live quotes.
  *
@@ -504,7 +505,7 @@ export class PrismaStoredCatalogPricingStore implements StoredCatalogPricingStor
           source_file AS "sourceFile",
           currency AS "currency",
           source_confidence AS "sourceConfidence"
-        FROM "SupplierPriceObservation"
+        FROM supplier_price_observations
         WHERE org_id = ${orgId}
           AND supplier_product_id IN (${Prisma.join(productIds)})
         ORDER BY supplier_product_id, observed_at DESC, created_at DESC

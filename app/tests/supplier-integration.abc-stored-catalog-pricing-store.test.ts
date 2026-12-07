@@ -138,6 +138,13 @@ describe("PrismaStoredCatalogPricingStore", () => {
     const [sql] = distinctOnCall as [{ sql: string; values: unknown[] }];
     expect(sql.sql).toContain("DISTINCT ON (supplier_product_id)");
     expect(sql.sql).toContain("ORDER BY supplier_product_id, observed_at DESC, created_at DESC");
+    // Raw SQL does not apply Prisma's @@map: the query must name the
+    // physical table supplier_price_observations, not the quoted model
+    // name "SupplierPriceObservation" (schema.prisma @@map), which does
+    // not exist in Postgres — the quoted name made every pricing read
+    // fail closed as pricing-unavailable (PR #1331, CodeRabbit re-review).
+    expect(sql.sql).toContain("FROM supplier_price_observations");
+    expect(sql.sql).not.toContain('"SupplierPriceObservation"');
     expect(sql.values).toEqual(expect.arrayContaining(["org-1", "product-1", "product-2"]));
     expect(observations).toHaveLength(2);
     expect(observations[0].supplierProductId).toBe("product-1");
