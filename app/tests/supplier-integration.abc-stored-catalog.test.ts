@@ -141,6 +141,15 @@ describe("stored catalog staging switch + reader URL (#735)", () => {
     expect(validateReaderUrl(base + "?sslmode=verify-full&sslmode=prefer").ok).toBe(false);
   });
 
+  it("rejects a reader URL with a host query override", () => {
+    const base = "postgres://tradeos_abc_catalog_reader@tradeos-abc-catalog-staging.cedar.cloud.layerbase.dev:5432/tradeos_abc_catalog_staging";
+    // pg-connection-string lets a `host` query value override the URL
+    // authority host, so this URL would pass the host checks and then
+    // connect to other.example.com.
+    expect(validateReaderUrl(base + "?sslmode=verify-full&host=other.example.com").ok).toBe(false);
+    expect(validateWriterUrl(base + "?sslmode=verify-full&host=other.example.com").ok).toBe(false);
+  });
+
   it("rejects a reader URL pointing at the application database host", () => {
     const appUrl = "postgres://postgres@db.abcdefghijklmnopqrst.supabase.co:5432/postgres?sslmode=verify-full";
     expect(validateReaderUrl("postgres://reader@db.abcdefghijklmnopqrst.supabase.co:5432/catalog?sslmode=verify-full", appUrl).ok).toBe(false);

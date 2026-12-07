@@ -220,6 +220,12 @@ function validateCatalogUrl(
   if (sslmodes.length !== 1 || sslmodes[0] !== "verify-full") {
     return { ok: false, reason: "catalog url must include exactly one sslmode=verify-full" };
   }
+  // pg-connection-string lets a `host` query value override the URL
+  // authority host, so a URL that passes the host checks above could
+  // still connect elsewhere. Reject the override before the URL is stored.
+  if (parsed.searchParams.has("host")) {
+    return { ok: false, reason: "catalog url must not override the host with a host option" };
+  }
   if (appDatabaseUrl) {
     try {
       const appUrl = new URL(appDatabaseUrl);
