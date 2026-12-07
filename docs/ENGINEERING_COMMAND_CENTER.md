@@ -348,7 +348,7 @@ The manual `Repair RC beta Vercel wiring` workflow is the guarded operational pa
 
 ## Required verification
 
-The October 2026 CI action-refresh lane updates `actions/setup-node` from 7.0.0 to 7.1.0 across the existing GitHub Actions workflows without changing workflow triggers, permissions, target Node workload versions, or the set of protected required checks. SHA-pinned uses advance to `949feb2413d6458794dcd2491c4babbbce0c15c1`; existing version-tagged uses advance to `v7.1.0`. The workflow-security policy and Actions lint checks remain expected supplemental evidence. Documentation ownership checks still require this Command Center, the docs entrypoint, and Repository Governance for workflow edits.
+The October 2026 CI action-refresh lane updates `actions/setup-node` from 7.0.0 to 7.1.0 across the existing GitHub Actions workflows without changing workflow triggers, permissions, target Node workload versions, or the set of protected required checks. SHA-pinned uses advance to `949feb2413d6458794dcd2491c4babbbce0c15c1`; existing version-tagged uses advance to `v7.1.0`. PR #1341 refreshes `actions/setup-node` from 7.1.0 to 7.2.0 across 34 workflow files on 2026-12-07; SHA-pinned uses advance to `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` and version-tagged uses advance to `v7.2.0`, with no change to workflow triggers, permissions, target Node workload versions, or the set of protected required checks. The workflow-security policy and Actions lint checks remain expected supplemental evidence. Documentation ownership checks still require this Command Center, the docs entrypoint, and Repository Governance for workflow edits.
 
 Expected required CI jobs include:
 
