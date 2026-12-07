@@ -1000,8 +1000,11 @@ export class AthenaKernelService {
 
       const monthly = input.monthlySpend;
       if (monthly.state !== "unconfigured") {
+        // Re-read the clock here: the daily lookup above awaits a DB read,
+        // so a UTC month boundary crossed during it must not apply the
+        // previous month's exhausted budget to the new month.
         const monthlyStatus = monthly.state === "configured" && monthly.capUsd > 0
-          ? await getMonthlySpendStatus({ orgId: input.orgId, capUsd: monthly.capUsd, now })
+          ? await getMonthlySpendStatus({ orgId: input.orgId, capUsd: monthly.capUsd, now: new Date() })
           : null;
         if (monthlyStatus === null || monthlyStatus.reached) {
           const message = monthly.state === "invalid"

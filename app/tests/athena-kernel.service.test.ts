@@ -1672,6 +1672,40 @@ describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
     }
   });
 
+  it("re-reads the clock for the monthly lookup when the daily lookup crosses a UTC month boundary", async () => {
+    jest.useFakeTimers({ now: new Date("2026-12-31T23:59:59.500Z") });
+    try {
+      // December already spent $2.00 against a $1 monthly cap, but only
+      // $0.50 of it falls on Dec 31, so the $1 daily cap is not reached.
+      seedSpendUsd([0.5], "succeeded", new Date("2026-12-31T12:00:00Z"));
+      seedSpendUsd([1.5], "succeeded", new Date("2026-12-01T00:00:00Z"));
+      // The daily lookup's DB round-trip crosses midnight UTC.
+      const spendQuery = athenaSpendQueryRaw.getMockImplementation();
+      if (!spendQuery) throw new Error("expected a spend query implementation");
+      athenaSpendQueryRaw.mockImplementationOnce(async (sql: { values: unknown[] }) => {
+        jest.setSystemTime(new Date("2027-01-01T00:00:00.500Z"));
+        return spendQuery(sql);
+      });
+      const provider = realProvider();
+      const generateDraft = jest.spyOn(provider, "generateDraft").mockResolvedValue({
+        text: "Draft", provider: "google", model: "gemini-3.5-flash-lite",
+      });
+      const result = await askDraft("req-month-boundary", {
+        ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true", ATHENA_MONTHLY_SPEND_CAP_USD: "1",
+      } as NodeJS.ProcessEnv, provider);
+
+      // The monthly lookup must use January's window (no spend yet), not
+      // December's exhausted budget.
+      expect(athenaSpendQueryRaw.mock.calls[1]?.[0].values).toEqual([
+        "org-1", new Date("2027-01-01T00:00:00Z"), new Date("2027-02-01T00:00:00Z"),
+      ]);
+      expect(generateDraft).toHaveBeenCalledTimes(1);
+      expect(result.message).toBe("Draft");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it.each(["0", "invalid"])("pauses real drafts for monthly configuration %s", async (monthlyCap) => {
     const provider = realProvider();
     const generateDraft = jest.spyOn(provider, "generateDraft").mockResolvedValue({
