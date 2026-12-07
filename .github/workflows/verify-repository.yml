@@ -199,6 +199,8 @@ jobs:
       - run: npm ci
       - name: Integration and migration rehearsal
         run: npm run test:integration
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
 
   app:
     name: App lint, unit tests, and build

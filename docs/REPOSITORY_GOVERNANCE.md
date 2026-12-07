@@ -129,7 +129,7 @@ The PR Commander workflow itself still has no undraft or migration-apply path â€
 
 ## Required app build memory
 
-The Verify repository workflow gives the app build step a 4 GiB Node heap limit. Workflow changes enter app verification scope so compiler and audit changes are exercised by the same required workflow.
+The Verify repository workflow gives the app build step and the integration-test step a 4 GiB Node heap limit. Workflow changes enter app verification scope so compiler and audit changes are exercised by the same required workflow.
 
 ## Invited PDF beta evidence boundary â€” 2026-11-06
 
