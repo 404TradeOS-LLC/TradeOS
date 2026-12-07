@@ -84,13 +84,12 @@ correct this section with the new numbers and the reason — do not silently
 overwrite them.
 
 A release target is the bar a release claim must clear; a regression floor
-is the line a later eval run must not cross. They are different on purpose:
-the floors (`EVAL_RETRIEVAL_F1_FLOOR` 1.0, `EVAL_ESTIMATE_ACCURACY_FLOOR`
-0.875, `EVAL_AGGREGATE_FLOOR` 0.9375 in `app/modules/athena-eval/runner.ts`)
-stop regressions below the measured baseline, while the targets below state
-what "ready to release" means. The eval enforces the floors; the targets
-are checked by reading the eval report on the release candidate. RT-1
-coincides with its floor; RT-2 and RT-3 sit above theirs.
+is the line a later eval run must not cross. The floors
+(`EVAL_RETRIEVAL_F1_FLOOR` 1.0, `EVAL_ESTIMATE_ACCURACY_FLOOR` 1.0,
+`EVAL_AGGREGATE_FLOOR` 1.0 in `app/modules/athena-eval/runner.ts`) were raised
+to 1.0 on Dec 4, 2026 (#1290), so each target now coincides with its floor.
+The eval enforces the floors; the targets are checked by reading the eval
+report on the release candidate.
 
 | # | Target | Baseline (Dec 2, 2026) | Status |
 | --- | --- | --- | --- |
