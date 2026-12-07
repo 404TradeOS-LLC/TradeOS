@@ -5,8 +5,12 @@
 // timeout and omits the whole section when its serialized data
 // exceeds maxBytes. A slow document lookup must therefore omit
 // documents only — never take down stats/trades/results — and
-// documents must be added only while the payload stays within
-// budget, so they can never evict existing context.
+// documents must be added only while the payload stays within the
+// provider's own budget. That keeps documents from evicting context
+// within this provider's payload; the assembler's aggregate budget
+// is separate, and the assembler retries without documents when the
+// aggregate budget would drop the section (CodeRabbit round 5,
+// PR #1280).
 import { createKnowledgeEngineProvider } from "../modules/athena-context-engine/providers/knowledgeEngineProvider";
 import { searchDocumentRows } from "../modules/knowledge-runtime/documentSearch";
 import { OSHA_SCAFFOLD_PASSAGE } from "../modules/knowledge-runtime/documentFixtures";
@@ -118,6 +122,16 @@ describe("knowledgeEngine provider document lookup (AIE-011)", () => {
     expect(mockedSearch).toHaveBeenCalledWith(
       expect.objectContaining({ limit: 25 })
     );
+  });
+
+  it("skips the document search entirely when excludeDocuments is set (assembler retry)", async () => {
+    const provider = createKnowledgeEngineProvider();
+    const result = await provider.provide({ ...request("scaffold"), excludeDocuments: true });
+    expect(mockedSearch).not.toHaveBeenCalled();
+    expect(result.data.stats).toBeDefined();
+    expect(result.data.trades.length).toBeGreaterThan(0);
+    expect(result.data.results).toBeDefined();
+    expect(result.data.documents).toBeUndefined();
   });
 
   it("keeps small document rows within budget", async () => {

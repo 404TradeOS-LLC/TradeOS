@@ -173,15 +173,19 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
       // own deadline omits documents only and never takes down the
       // stats/trades/KE results.
       //
-      // Documents must not evict existing context either: the
-      // assembler omits the whole section when the serialized data
-      // exceeds maxBytes, so rows are added in relevance order only
-      // while the payload stays within budget. A row that does not
-      // fit is dropped whole — never truncated, since the claim
-      // builder must quote the passage exactly — and later (smaller)
-      // rows are still considered.
+      // Documents must not evict existing context within this
+      // provider's own payload: rows are added in relevance order
+      // only while the payload stays within PROVIDER_MAX_BYTES. A
+      // row that does not fit is dropped whole — never truncated,
+      // since the claim builder must quote the passage exactly —
+      // and later (smaller) rows are still considered. The
+      // assembler's aggregate budget is separate: when documents
+      // would push the whole section over it, the assembler retries
+      // this provider with excludeDocuments and keeps the base
+      // payload instead of omitting the section (CodeRabbit round
+      // 5, PR #1280).
       let documents: DocumentPassageRow[] | undefined;
-      if (query) {
+      if (query && !input.excludeDocuments) {
         // The question's location scopes the document search: a
         // parsed state/county yields the federal + state + county
         // jurisdiction keys, and only passages under those keys are

@@ -196,6 +196,11 @@ must enforce:
   plugin exposure;
 - omission metadata when useful data exists but is withheld by policy, budget,
   or freshness.
+- document passages never evict a section's base payload: when admitted
+  passages would push a section over the provider aggregate budget, the
+  assembler refetches the section without documents and records
+  `documents` in `omittedFields` instead of omitting the whole section
+  (AIE-011, CodeRabbit round 5 on PR #1280).
 
 High-PII sections such as customers, dispatch, invoices, notifications,
 calendar, and memory-backed preferences are lazy and intent-gated by default.

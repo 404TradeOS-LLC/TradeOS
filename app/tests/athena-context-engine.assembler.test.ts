@@ -262,6 +262,101 @@ describe("athena context assembler", () => {
     });
   });
 
+  describe("document budget retry (AIE-011, CodeRabbit round 5, PR #1280)", () => {
+    // A large costbook section leaves ~32 KB of the 98,304-byte
+    // aggregate budget. A knowledge base payload of ~20 KB fits; adding
+    // ~12 KB of document passages pushes the section over the
+    // remainder, and the assembler used to omit the whole section —
+    // base payload included. The retry refetches without documents
+    // and keeps the base payload instead.
+    const buildCostbookProvider = (payloadChars: number) =>
+      createTestContextProvider({
+        id: "tradeos.athena.context.fixture.costbook",
+        section: "costbook",
+        priority: 60,
+        maxBytes: 90_000,
+        data: { payload: "x".repeat(payloadChars) },
+      });
+
+    const buildDocumentsProvider = (onFetch: () => void, cacheKeyPolicy: "none" | "tenant_actor_permission_input" = "none") =>
+      createTestContextProvider({
+        id: "tradeos.athena.context.fixture.knowledge-documents",
+        section: "knowledgeEngine",
+        priority: 50,
+        maxBytes: 40_000,
+        cacheKeyPolicy,
+        onFetch,
+        provideImpl: (input) => {
+          const base = { payload: "x".repeat(20_000) };
+          const documents = input.excludeDocuments ? undefined : [{ passage: "x".repeat(12_000) }];
+          return Promise.resolve({
+            data: documents ? { ...base, documents } : base,
+            itemCount: 1,
+            omittedFields: [],
+          });
+        },
+      });
+
+    it("keeps the base payload when documents would push the section over the aggregate budget", async () => {
+      const registry = createAthenaContextRegistry();
+      let fetchCount = 0;
+      registry.register(buildCostbookProvider(66_000));
+      registry.register(buildDocumentsProvider(() => { fetchCount += 1; }));
+
+      const outcome = await assembleAthenaContext(registry, buildRequest());
+
+      expect(outcome.sections.costbook?.status).toBe("available");
+      expect(outcome.sections.knowledgeEngine?.status).toBe("available");
+      expect(outcome.sections.knowledgeEngine?.data).toMatchObject({ payload: expect.any(String) });
+      expect(outcome.sections.knowledgeEngine?.data).not.toHaveProperty("documents");
+      expect(outcome.sections.knowledgeEngine?.omittedFields).toContain("documents");
+      // The provider was fetched twice: once with documents, once
+      // without — the retry, not a second assembly.
+      expect(fetchCount).toBe(2);
+    });
+
+    it("still omits the section when the base payload alone does not fit", async () => {
+      const registry = createAthenaContextRegistry();
+      registry.register(buildCostbookProvider(80_000));
+      registry.register(buildDocumentsProvider(() => {}));
+
+      const outcome = await assembleAthenaContext(registry, buildRequest());
+
+      expect(outcome.sections.costbook?.status).toBe("available");
+      expect(outcome.sections.knowledgeEngine?.status).toBe("omitted");
+      expect(outcome.sections.knowledgeEngine?.truncationReason).toBe("aggregate_context_budget_exceeded");
+      expect(outcome.sections.knowledgeEngine?.data).toBeNull();
+    });
+
+    it("retries a cached section without documents when it no longer fits", async () => {
+      const registry = createAthenaContextRegistry();
+      let fetchCount = 0;
+      const documentsProvider = buildDocumentsProvider(() => { fetchCount += 1; }, "tenant_actor_permission_input");
+      const cache = new AthenaContextCache<AthenaContextProviderSnapshot>();
+
+      // First assembly: small costbook, the section fits with
+      // documents and is cached whole.
+      registry.register(buildCostbookProvider(1_000));
+      registry.register(documentsProvider);
+      const first = await assembleAthenaContext(registry, buildRequest({ query: "scaffold" }), cache);
+      expect(first.sections.knowledgeEngine?.status).toBe("available");
+      expect(first.sections.knowledgeEngine?.data).toHaveProperty("documents");
+      expect(fetchCount).toBe(1);
+
+      // Second assembly, same cache: a large costbook section leaves
+      // no room for the cached documents. The cached base payload
+      // survives via the retry; the full snapshot stays cached.
+      const secondRegistry = createAthenaContextRegistry();
+      secondRegistry.register(buildCostbookProvider(66_000));
+      secondRegistry.register(documentsProvider);
+      const second = await assembleAthenaContext(secondRegistry, buildRequest({ query: "scaffold" }), cache);
+      expect(second.sections.knowledgeEngine?.status).toBe("available");
+      expect(second.sections.knowledgeEngine?.data).not.toHaveProperty("documents");
+      expect(second.sections.knowledgeEngine?.omittedFields).toContain("documents");
+      expect(fetchCount).toBe(2);
+    });
+  });
+
   describe("tenant stamping (AIE-002)", () => {
     it("stamps available and denied sections with the requesting orgId", async () => {
       const registry = createAthenaContextRegistry();

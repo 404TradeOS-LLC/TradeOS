@@ -82,6 +82,19 @@ function estimateBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value) ?? "null", "utf8");
 }
 
+// AIE-011 (CodeRabbit round 5, PR #1280): a section carries optional
+// document passages when its data has a non-empty `documents` array.
+// Only such a section can be rescued by a documents-free retry.
+function hasDocuments(data: unknown): boolean {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    "documents" in data &&
+    Array.isArray((data as { documents?: unknown }).documents) &&
+    (data as { documents: unknown[] }).documents.length > 0
+  );
+}
+
 function buildDeniedSection(provider: AthenaContextProviderDefinition<unknown>, now: string, orgId: string): AthenaProviderSection {
   return {
     status: "denied",
@@ -176,6 +189,112 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
     return true;
   };
 
+  type ProviderFetchOutcome =
+    | { kind: "ok"; snapshot: AthenaContextProviderSnapshot }
+    | { kind: "max_bytes_exceeded" }
+    | { kind: "failed"; reason: string };
+
+  // Fetch one provider section: race provide() against the provider
+  // timeout, validate the result, and build the section. A payload
+  // over the provider's own maxBytes omits inline, exactly as before.
+  const fetchProviderSection = async (
+    provider: AthenaContextProviderDefinition<unknown>,
+    excludeDocuments: boolean,
+    fetchedAt: Date,
+    cacheKey: string | undefined,
+  ): Promise<ProviderFetchOutcome> => {
+    const deadline = new Date(fetchedAt.getTime() + provider.timeoutMs);
+    try {
+      const result = await raceWithTimeout(
+        (signal) =>
+          provider.provide({
+            orgId: request.orgId,
+            actor: request.actor,
+            selectedScope: request.selectedScope,
+            interaction: request.interaction,
+            deadline,
+            cancellationSignal: signal,
+            query: request.query,
+            ...(excludeDocuments ? { excludeDocuments: true } : {}),
+          }),
+        provider.timeoutMs,
+        request.clientSignal,
+      );
+      try {
+        assertValidContextProviderFetchResult(result);
+      } catch {
+        throw new AthenaContextProviderFetchError("invalid_result", `Athena context provider "${provider.id}" returned an invalid fetch result`);
+      }
+      if (result.itemCount > provider.maxItems) {
+        return { kind: "failed", reason: "invalid_result" };
+      }
+      const bytes = estimateBytes(result.data);
+      if (bytes > provider.maxBytes) {
+        return { kind: "max_bytes_exceeded" };
+      }
+      const injectionScan = scanContextSectionForInjection(result.data);
+      const section: AthenaProviderSection = {
+        status: "available",
+        freshness: {
+          status: "live",
+          fetchedAt: fetchedAt.toISOString(),
+          cacheHit: false,
+          sourceVersion: result.sourceVersion,
+          sourceHash: result.sourceHash,
+          ...(cacheKey ? { ttlMs: provider.freshnessTtlMs, expiresAt: new Date(fetchedAt.getTime() + provider.freshnessTtlMs).toISOString() } : {}),
+        },
+        sensitivity: provider.sensitivity,
+        source: { providerId: provider.id, providerVersion: provider.version },
+        data: result.data,
+        omittedFields: result.omittedFields,
+        maxItems: provider.maxItems,
+        maxBytes: provider.maxBytes,
+        estimatedTokens: Math.ceil(bytes / 4),
+        injectionScan,
+        // AIE-002: tenant stamp. The renderer only renders sections whose
+        // stamp equals the requesting organization; this is what makes the
+        // provider boundary fail-closed against foreign-tenant sections.
+        orgId: request.orgId,
+      };
+      const snapshot = { section, itemCount: result.itemCount };
+      if (injectionScan.suspicious) warnings.push(athenaContextPossibleInjectionWarning(provider.id, injectionScan.matchedPatternNames));
+      return { kind: "ok", snapshot };
+    } catch (error) {
+      const reason = error instanceof AthenaContextProviderAbortedError ? error.reason : error instanceof AthenaContextProviderFetchError ? error.reason : "unexpected_error";
+      return { kind: "failed", reason };
+    }
+  };
+
+  // AIE-011 (CodeRabbit round 5, PR #1280): documents must not evict
+  // the base payload. If a section carrying documents does not fit
+  // the aggregate budget, refetch it without documents and include
+  // the base payload instead of omitting the whole section. The
+  // retry records "documents" in omittedFields so the degradation is
+  // visible, and the retried snapshot is never cached under the
+  // full-payload key. Returns the included snapshot, or null when
+  // the base payload does not fit either. A provider-count limit
+  // cannot be fixed by dropping documents, so it is not retried.
+  const retrySectionWithoutDocuments = async (
+    provider: AthenaContextProviderDefinition<unknown>,
+    snapshot: AthenaContextProviderSnapshot,
+    cacheKey: string | undefined,
+  ): Promise<AthenaContextProviderSnapshot | null> => {
+    if (!hasDocuments(snapshot.section.data)) return null;
+    if (providerCount + 1 > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxProviderCount) return null;
+    const retriedAt = new Date();
+    const retried = await fetchProviderSection(provider, true, retriedAt, cacheKey);
+    if (retried.kind !== "ok") return null;
+    const retriedSnapshot: AthenaContextProviderSnapshot = {
+      ...retried.snapshot,
+      section: {
+        ...retried.snapshot.section,
+        omittedFields: [...retried.snapshot.section.omittedFields, "documents"],
+      },
+    };
+    if (!tryIncludeProviderSection(provider, retriedSnapshot, retriedAt.toISOString())) return null;
+    return retriedSnapshot;
+  };
+
   for (const provider of registry.list()) {
     if (stoppedByCriticalFailure) {
       audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: "stopped_by_critical_failure" });
@@ -216,79 +335,33 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
     const cached = cacheKey ? cache.get(cacheKey) : undefined;
     if (cached) {
       const cachedSection = cacheHitSection(cached.section);
-      if (!tryIncludeProviderSection(provider, { ...cached, section: cachedSection }, new Date().toISOString())) continue;
-      if (cachedSection.injectionScan?.suspicious) warnings.push(athenaContextPossibleInjectionWarning(provider.id, cachedSection.injectionScan.matchedPatternNames));
+      if (tryIncludeProviderSection(provider, { ...cached, section: cachedSection }, new Date().toISOString())) {
+        if (cachedSection.injectionScan?.suspicious) warnings.push(athenaContextPossibleInjectionWarning(provider.id, cachedSection.injectionScan.matchedPatternNames));
+      } else {
+        // AIE-011: a cached section carrying documents that no longer
+        // fits the aggregate budget retries without them instead of
+        // dropping the base payload. The retry fetch already records
+        // an injection warning if the retried payload is suspicious.
+        const retried = await retrySectionWithoutDocuments(provider, cached, cacheKey);
+        if (!retried) continue;
+      }
       audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: "activated" });
       continue;
     }
 
     const fetchedAt = new Date();
-    const deadline = new Date(fetchedAt.getTime() + provider.timeoutMs);
-    let outcome: { ok: true; snapshot: AthenaContextProviderSnapshot } | { ok: false; reason: string };
-    try {
-      const result = await raceWithTimeout(
-        (signal) => provider.provide({
-          orgId: request.orgId,
-          actor: request.actor,
-          selectedScope: request.selectedScope,
-          interaction: request.interaction,
-          deadline,
-          cancellationSignal: signal,
-          query: request.query,
-        }),
-        provider.timeoutMs,
-        request.clientSignal
-      );
-      try {
-        assertValidContextProviderFetchResult(result);
-      } catch {
-        throw new AthenaContextProviderFetchError("invalid_result", `Athena context provider "${provider.id}" returned an invalid fetch result`);
-      }
-      if (result.itemCount > provider.maxItems) {
-        outcome = { ok: false, reason: "invalid_result" };
-      } else {
-        const bytes = estimateBytes(result.data);
-        if (bytes > provider.maxBytes) {
-          sections[provider.section] = buildOmittedSection(provider, fetchedAt.toISOString(), "max_bytes_exceeded", request.orgId);
-          audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: "omitted" });
-          continue;
-        }
-        const injectionScan = scanContextSectionForInjection(result.data);
-        const section: AthenaProviderSection = {
-          status: "available",
-          freshness: {
-            status: "live",
-            fetchedAt: fetchedAt.toISOString(),
-            cacheHit: false,
-            sourceVersion: result.sourceVersion,
-            sourceHash: result.sourceHash,
-            ...(cacheKey ? { ttlMs: provider.freshnessTtlMs, expiresAt: new Date(fetchedAt.getTime() + provider.freshnessTtlMs).toISOString() } : {}),
-          },
-          sensitivity: provider.sensitivity,
-          source: { providerId: provider.id, providerVersion: provider.version },
-          data: result.data,
-          omittedFields: result.omittedFields,
-          maxItems: provider.maxItems,
-          maxBytes: provider.maxBytes,
-          estimatedTokens: Math.ceil(bytes / 4),
-          injectionScan,
-          // AIE-002: tenant stamp. The renderer only renders sections whose
-          // stamp equals the requesting organization; this is what makes the
-          // provider boundary fail-closed against foreign-tenant sections.
-          orgId: request.orgId,
-        };
-        const snapshot = { section, itemCount: result.itemCount };
-        if (cacheKey) cache.set(cacheKey, snapshot, provider.freshnessTtlMs);
-        if (injectionScan.suspicious) warnings.push(athenaContextPossibleInjectionWarning(provider.id, injectionScan.matchedPatternNames));
-        outcome = { ok: true, snapshot };
-      }
-    } catch (error) {
-      const reason = error instanceof AthenaContextProviderAbortedError ? error.reason : error instanceof AthenaContextProviderFetchError ? error.reason : "unexpected_error";
-      outcome = { ok: false, reason };
+    const outcome = await fetchProviderSection(provider, false, fetchedAt, cacheKey);
+    if (outcome.kind === "max_bytes_exceeded") {
+      sections[provider.section] = buildOmittedSection(provider, fetchedAt.toISOString(), "max_bytes_exceeded", request.orgId);
+      audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: "omitted" });
+      continue;
     }
-
-    if (outcome.ok) {
-      if (!tryIncludeProviderSection(provider, outcome.snapshot, fetchedAt.toISOString())) continue;
+    if (outcome.kind === "ok") {
+      if (cacheKey) cache.set(cacheKey, outcome.snapshot, provider.freshnessTtlMs);
+      if (!tryIncludeProviderSection(provider, outcome.snapshot, fetchedAt.toISOString())) {
+        const retried = await retrySectionWithoutDocuments(provider, outcome.snapshot, cacheKey);
+        if (!retried) continue;
+      }
       audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: "activated" });
       continue;
     }
