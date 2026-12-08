@@ -2,12 +2,17 @@
 # rule only when EVERY changed file that triggers the rule is covered by an
 # exemption path. If any triggering file is not exempt, the rule still fires.
 # Before this fix the checker computed exemption matches but never applied
-# them, so the `exemptions:` mechanism could not exempt anything. Exemptions
-# are path-based only: they cannot express "version-only" or "author-only",
-# so no exemption here covers `.github/workflows/**` — a version-only
-# Dependabot workflow bump still requires the owning docs (see
-# docs/REPOSITORY_GOVERNANCE.md); narrowing that rule is a governance
-# decision, not a checker fix.
+# them, so the `exemptions:` mechanism could not exempt anything.
+#
+# Version-only exemptions (decided 2026-12-07, founder word, option (a),
+# Forge's recommendation): a `versionOnlyExemptions:` entry suppresses a rule
+# for a covered file only when that file's diff changes nothing but `uses:`
+# version pins (same action, version differs). Detection keys on diff content,
+# not on the PR author, so it behaves the same locally and in CI: a Dependabot
+# PR that also changes behavior is not exempt, and a human version-only bump
+# is. SHA-pinned actions, branch pins, new or deleted files, and any
+# non-`uses:` line are never version-only. Any behavior-changing workflow edit
+# still requires the owning docs.
 rules:
   - paths:
       - app/prisma/schema.prisma
@@ -233,7 +238,7 @@ rules:
       - docs/README.md
       - docs/REPOSITORY_GOVERNANCE.md
       - docs/ENGINEERING_COMMAND_CENTER.md
-    explanation: Workflow changes that affect documentation governance must update the docs entrypoint when behavior changes.
+    explanation: Workflow changes that affect documentation governance must update the docs entrypoint when behavior changes. Version-only Dependabot bumps are exempt; see versionOnlyExemptions below.
 
   - paths:
       - .github/pull_request_template.md
@@ -345,3 +350,8 @@ exemptions:
       - web/public/**
       - docs/archive/**
     reason: Changes in these paths do not automatically imply live implementation doc impact, but contributors may still update docs when content changes behavior.
+
+versionOnlyExemptions:
+  - paths:
+      - .github/workflows/**
+    reason: Version-only Dependabot bumps change no workflow behavior, so the owning docs (which pin action majors only) need no update; any other workflow edit still requires them (Dec 7, 2026 founder decision, option (a)).

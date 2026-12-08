@@ -395,7 +395,7 @@ of surfaced branches, pull requests, commits, or overlapping file paths.
 
 ## `DOC_OWNERSHIP.yml` format
 
-The file contains `rules` and optional `exemptions`.
+The file contains `rules`, optional `exemptions`, and optional `versionOnlyExemptions`.
 
 Each rule supports:
 
@@ -408,9 +408,11 @@ Each exemption supports:
 - `paths`: one or more exact paths or glob patterns
 - `reason`: required explanation for why doc updates are not required
 
+Each version-only exemption supports the same `paths` and `reason` fields. It suppresses a rule for a covered file only when that file's diff changes nothing but `uses:` version pins (same action, version differs); detection keys on diff content, not on the PR author.
+
 Rules are additive. If multiple rules match the same code changes, the checker requires the union of all referenced docs.
 
-Exemptions suppress a rule only when every changed file that triggers the rule is covered by an exemption path; a rule still fires if any triggering file is not exempt, so an exemption can never silently waive a requirement for a change that also touches non-exempt paths. Suppressed rules are listed in the `docs:check` report. Exemptions are path-based only and cannot express "version-only" or "author-only" — no exemption covers `.github/workflows/**`, so a version-only Dependabot workflow bump still requires the owning docs; narrowing that rule is a governance decision, not a checker fix.
+Exemptions suppress a rule only when every changed file that triggers the rule is covered by an exemption path; a rule still fires if any triggering file is not exempt, so an exemption can never silently waive a requirement for a change that also touches non-exempt paths. Suppressed rules are listed in the `docs:check` report. The same every-triggering-file invariant applies to version-only exemptions, and version-only files are listed in the report too. Version-only Dependabot bumps to `.github/workflows/**` are exempt from the owning-doc requirement (Dec 7, 2026 founder decision, option (a)); any behavior-changing workflow edit still requires the owning docs.
 
 Ownership rule change (2026-11-21): routine corrections to `docs/SPRINT_BACKLOG.md` or `docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md` no longer require `docs/TRADEOS_BIBLE.md` to change alongside them — the Bible is a trigger for the rule, not a requirement. A Bible edit still requires the backlog, Command Center, and handoff to be updated alongside it. The Bible remains the top of the authority hierarchy in `AGENTS.md`; this change only stops forcing a Bible touch on every planning-doc correction.
 
