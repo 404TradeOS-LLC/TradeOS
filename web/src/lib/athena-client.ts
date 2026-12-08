@@ -70,6 +70,11 @@ export interface AthenaKernelResult {
   followUps: AthenaFollowUp[];
   // Older kernel responses omit this field.
   contextUsed?: AthenaContextUsedEntry[];
+  draftEvidence?: {
+    verified: number;
+    unverified: number;
+    stale: number;
+  };
   telemetry: {
     traceId: string;
     executionId: string;

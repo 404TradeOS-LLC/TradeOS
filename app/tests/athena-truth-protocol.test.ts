@@ -111,6 +111,7 @@ jest.mock("../db/client", () => ({
 
 import { verifyDraftClaims, TRUTH_PROTOCOL_DECISION_TABLE } from "../modules/athena-kernel/truthprotocol";
 import { attachClaimsToContextUsed } from "../modules/athena-kernel/claims";
+import * as athenaClaims from "../modules/athena-kernel/claims";
 import type { AthenaClaim, EvidenceSource } from "../modules/athena-kernel/types";
 import { AthenaKernelService } from "../modules/athena-kernel/service";
 import type { AthenaActorContext } from "../modules/athena-kernel/types";
@@ -1486,6 +1487,41 @@ describe("kernel wiring — Gate 2 runs after generateDraft, Gate 3 lands on the
     jest.clearAllMocks();
   });
 
+  it.each([
+    { responseOffsetMs: 0, verified: 1, stale: 0 },
+    { responseOffsetMs: 1, verified: 0, stale: 1 },
+  ])("reports distinct asserted claims at delivery ($responseOffsetMs ms)", async ({ responseOffsetMs, verified, stale }) => {
+    const expiresAt = new Date(NOW.getTime() + 1).toISOString();
+    const claims = jest.spyOn(athenaClaims, "buildClaims").mockReturnValue([
+      amountClaim({ evidence: [evidence({ expiresAt, ttlMs: 1 })] }),
+      referenceClaim(),
+    ]);
+    jest.useFakeTimers({ doNotFake: ["setTimeout", "clearTimeout", "setImmediate", "clearImmediate", "nextTick", "queueMicrotask"] });
+    jest.setSystemTime(NOW);
+    try {
+      const result = await new AthenaKernelService().handleRequest({
+        request: { message: "What is the price of copper pipe?", requestSource: "http" },
+        actor: actor(),
+        requestId: "req-draft-evidence",
+        env: { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true", ATHENA_ROUTER_PLANNER_ENABLED: "true" } as NodeJS.ProcessEnv,
+        contextRegistry: createAthenaContextRegistry(),
+        provider: {
+          generateDraft: async () => {
+            jest.setSystemTime(NOW.getTime() + responseOffsetMs);
+            return { text: "Copper Pipe is $8.25 per ft.\nCopper Pipe costs $8.25 per ft.", provider: "fake", model: "test" };
+          },
+        },
+      });
+      expect(result.success).toBe(true);
+      expect(result.message).toContain("$8.25");
+      expect(result.claims).toHaveLength(2);
+      expect(result).toHaveProperty("draftEvidence", { verified, unverified: 0, stale });
+    } finally {
+      jest.useRealTimers();
+      claims.mockRestore();
+    }
+  });
+
   it("refuses a provider draft asserting an invented price, and records the refusal in the generation ledger", async () => {
     const generateDraft = jest.fn(async () => ({ text: "Copper Pipe is $9.99 per ft.", provider: "fake", model: "test" }));
     const result = await new AthenaKernelService().handleRequest({
@@ -1505,6 +1541,7 @@ describe("kernel wiring — Gate 2 runs after generateDraft, Gate 3 lands on the
     expect(generationRows).toHaveLength(1);
     const ledger = (generationRows[0].provenanceJson as Record<string, unknown>).truthProtocol as Record<string, unknown>;
     expect(ledger.verdict).toBe("refused");
+    expect(result).not.toHaveProperty("draftEvidence");
     expect(ledger.admittedClaimIds).toEqual([]);
     expect(ledger.refused).toEqual([{ reason: "no matching claim", value: "$9.99" }]);
     // The ledger carries ids + states only — never the draft text itself.
@@ -1523,6 +1560,7 @@ describe("kernel wiring — Gate 2 runs after generateDraft, Gate 3 lands on the
 
     expect(result.success).toBe(true);
     expect(result.message).toBe("Here is your draft.");
+    expect(result).not.toHaveProperty("draftEvidence");
     expect(generationRows).toHaveLength(1);
     const ledger = (generationRows[0].provenanceJson as Record<string, unknown>).truthProtocol as Record<string, unknown>;
     expect(ledger.verdict).toBe("passed");
@@ -1562,6 +1600,7 @@ describe("kernel wiring — Gate 2 runs after generateDraft, Gate 3 lands on the
     expect(result.success).toBe(true);
     expect(result.message).toContain("$1.98");
     expect(result.message).toContain("unverified — reference data, confirm before quoting");
+    expect(result).toHaveProperty("draftEvidence", { verified: 0, unverified: 1, stale: 0 });
     expect(result.warnings.some((warning) => warning.code === "truth_protocol_unverified_claim")).toBe(true);
     expect(generationRows).toHaveLength(1);
     const ledger = (generationRows[0].provenanceJson as Record<string, unknown>).truthProtocol as Record<string, unknown>;

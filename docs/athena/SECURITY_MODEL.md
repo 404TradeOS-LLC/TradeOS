@@ -224,6 +224,10 @@ prompts, bearer tokens, and unrestricted record payloads are forbidden.
 
 ## Prompt-injection boundary
 
+The optional `draftEvidence` object contains only state counts derived from the
+existing draft verification result. The server does not add ledger rows,
+assertion values, source identifiers, or tenant identifiers to this object.
+
 Budget omission metadata marks only entries already present in authorized `contextUsed`. It carries no section contents, tenant identifiers, or names of denied or foreign sections.
 
 Prompt text, retrieved context, and model suggestions are untrusted input.

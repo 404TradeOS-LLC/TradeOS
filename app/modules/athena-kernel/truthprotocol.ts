@@ -121,7 +121,7 @@
 //     coverage above. The gate must not be described as covering
 //     free-form drafts until then — and now it covers these forms.
 import { canonicalIsoDate, ISO_DATE_TOKEN_SOURCE, MONTH_NAME_ALTERNATION, monthNumberForName, normalizeUnit, OWNER_STATED_LABEL } from "./claims";
-import type { AthenaClaim, AthenaWarning, ClaimState } from "./types";
+import type { AthenaClaim, AthenaDraftEvidence, AthenaWarning, ClaimState } from "./types";
 
 /** Where the verified draft is headed — the destination decides the table. */
 export type TruthProtocolDestination = "contractor-chat" | "customer-estimate";
@@ -190,6 +190,20 @@ export interface TruthProtocolResult {
   warnings: AthenaWarning[];
   ledger: TruthProtocolLedgerEntry;
   refusalCode: TruthProtocolRefusalCode | null;
+}
+
+/** Count claims in the delivered answer, excluding unused evidence and the audit ledger's identifiers. */
+export function summarizeDraftEvidence(ledger: TruthProtocolLedgerEntry): AthenaDraftEvidence | undefined {
+  if (ledger.verdict === "refused") return undefined;
+
+  const counts = { verified: 0, unverified: 0, stale: 0 };
+  const counted = new Set<string>();
+  for (const { claimId, effectiveState } of ledger.asserted) {
+    if (effectiveState === "conflicting" || effectiveState === "unknown" || counted.has(claimId)) continue;
+    counts[effectiveState] += 1;
+    counted.add(claimId);
+  }
+  return counted.size > 0 ? counts : undefined;
 }
 
 export interface VerifyDraftClaimsOptions {

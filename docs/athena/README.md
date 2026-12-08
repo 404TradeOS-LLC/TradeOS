@@ -143,6 +143,11 @@ Chat presents Truth Protocol warnings under **Evidence notes**. Warnings about
 request handling, such as a budget pause or a provider fallback, appear under
 **Request notices**. Both use the kernel’s existing safe summaries.
 
+**Claims checked in this draft** shows verified, unverified, and stale counts for
+distinct claims the Truth Protocol matched at delivery. Chat omits the section
+when the draft was refused or no claims matched. Claim-level source attribution
+remains a separate follow-up.
+
 An `awaiting_approval` envelope reports that confirmation is required and
 points authorized users to the approvals queue. A future contractor
 approval execution flow must bind to the durable approval, risk, and

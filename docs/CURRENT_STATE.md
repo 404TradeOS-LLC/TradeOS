@@ -112,6 +112,8 @@ Chat identifies assembled sections withheld by Gemini’s context budget. The ex
 
 ## Athena Chat evidence and request notices
 
+Chat shows evidence states for distinct claims matched by the Truth Protocol in a delivered draft. These counts use effective states at delivery, which include the expiry re-check.
+
 The Chat result shows Truth Protocol warnings under **Evidence notes** and operational warnings under **Request notices**. A budget pause or provider fallback is presented as a request notice.
 
 ## Athena source review status
