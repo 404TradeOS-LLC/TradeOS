@@ -316,16 +316,15 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
       n: 42,
       interval: { lower: expect.closeTo(0.916198, 6), upper: 1 },
     });
-    // AIE-019 set growth: two cases (RO-037/RO-038) pin the incumbent's
-    // known diagnostic gap — the knowledge branch drops the memory
-    // provider, so context-intents accuracy is 40/42 (95% CI
-    // [0.8421, 0.9868]), with RO-041 and RO-042 passing. Intent and risk-hint stay perfect;
-    // the gap is diagnostic, not gated, and it is what a candidate must
-    // beat on this axis.
+    // AIE-019: this PR closes the RO-037/RO-038 diagnostic gap — the
+    // knowledge branch now retains the memory provider when a pricing
+    // question explicitly asks about preferences, so context-intents
+    // accuracy is 42/42 (95% CI [0.9162, 1.0000]). RO-041 and RO-042
+    // are passing cases. Intent and risk-hint stay perfect.
     expect(report.routing.contextIntentsAccuracyReport).toEqual({
-      rate: 40 / 42,
+      rate: 1,
       n: 42,
-      interval: { lower: expect.closeTo(0.842099, 6), upper: expect.closeTo(0.986843, 6) },
+      interval: { lower: expect.closeTo(0.916198, 6), upper: 1 },
     });
   });
 

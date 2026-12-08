@@ -256,8 +256,8 @@ or production config changed, and no migration or schema change was made.
   and the code-reference clarification reply. RO-017–RO-040 (Dec 3,
   2026) add the remaining dispatch phrases, knowledge/estimate/memory
   phrasings, mutation verbs, code-reference phrasings, and the
-  bare-location edges; RO-037/RO-038 pin the incumbent's known
-  context-intents gap (the knowledge branch drops the memory provider).
+  bare-location edges. RO-037/RO-038 require both pricing context and
+  the caller's preference context.
   A future candidate is
   scored on this same case set — same messages, same expected intents —
   so candidates are compared on identical ground.
@@ -305,10 +305,11 @@ interval from [0.8064, 1.0000] to [0.9124, 1.0000], but a strict
 non-overlap superiority proof is still impossible while the incumbent
 is perfect on intent: a candidate can at best tie at 40/40 with the
 identical interval. The set now gives a candidate something to beat on
-the diagnostic axis instead — RO-037/RO-038 pin a real incumbent
-failure (context-intents 0.95, not 1.0) — and any candidate must also
-stay perfect on all 40 intents, so the set is a regression net, not
-yet a discriminator. For the rule to ever fire on intent alone, the
+the diagnostic axis as well as intent. The original baseline missed
+the memory context requested by RO-037/RO-038 and scored 38/40 on
+context intents. The keyword classifier now includes the memory intent
+on those questions and scores 40/40 on this diagnostic (95% Wilson CI
+[0.9124, 1.0000]). The same cases and intent gate remain in use. For the rule to ever fire on intent alone, the
 set needs intent-wrong incumbent cases, which would move the intent
 floor below 1.0: that is a founder decision, not a lane decision.
 Eight such messages were probed against the real router while growing

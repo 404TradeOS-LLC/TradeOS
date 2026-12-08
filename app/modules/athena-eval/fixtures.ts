@@ -823,14 +823,8 @@ export const EVAL_ROUTING_CASES: EvalRoutingCase[] = [
     expectedRiskHint: "low",
     expectedRequestedContextIntents: [],
   },
-  // Failing-incumbent diagnostic cases (intent right, context intents
-  // wrong — diagnostic, NOT gated, so the eval gate still holds): the
-  // knowledge branch returns before the memory branch, so a priced
-  // question that also asks about a preference never activates the
-  // memory provider. The AIE-002 repair added the memory provider to
-  // the estimate branch only; the knowledge branch has the same gap.
-  // The correct expectation includes memory_preferences — that is what
-  // a candidate must produce to beat the incumbent on this axis.
+  // Pricing questions keep both lookup providers and the actor-scoped
+  // preference provider when the caller also asks about preferences.
   {
     id: "RO-037",
     message: "What is the cost of drywall, and what markup do I prefer?",
