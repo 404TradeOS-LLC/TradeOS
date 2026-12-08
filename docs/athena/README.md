@@ -139,6 +139,10 @@ is refused. Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (
 render claim states yet (AIE-029 evidence-aware UX); the field is present
 in `AthenaKernelResult` for later slices.
 
+Chat presents Truth Protocol warnings under **Evidence notes**. Warnings about
+request handling, such as a budget pause or a provider fallback, appear under
+**Request notices**. Both use the kernel’s existing safe summaries.
+
 An `awaiting_approval` envelope reports that confirmation is required and
 points authorized users to the approvals queue. A future contractor
 approval execution flow must bind to the durable approval, risk, and

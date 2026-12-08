@@ -110,6 +110,10 @@ Athena Models & Cost shows the existing daily Gemini circuit breaker when deploy
 
 Chat identifies assembled sections withheld by Gemini’s context budget. The existing Context used panel shows the omission reason in place of the item count for each marked section.
 
+## Athena Chat evidence and request notices
+
+The Chat result shows Truth Protocol warnings under **Evidence notes** and operational warnings under **Request notices**. A budget pause or provider fallback is presented as a request notice.
+
 ## Athena source review status
 
 Athena Ops displays review status from the deployed Source Authority Registry, including overdue reviews and sources still pending review. This panel reports registry metadata. Live source connectivity remains unmeasured.

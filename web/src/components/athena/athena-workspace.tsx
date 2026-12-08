@@ -168,6 +168,20 @@ function ResultCard({
       ? result.followUps.filter((followUp) => followUp.kind === "question").slice(0, 1)
       : result.followUps;
 
+  const evidenceNotes: AthenaKernelResult["warnings"] = [];
+  const requestNotices: AthenaKernelResult["warnings"] = [];
+  for (const warning of result.warnings) {
+    if (warning.code.startsWith("truth_protocol_")) {
+      evidenceNotes.push(warning);
+    } else {
+      requestNotices.push(warning);
+    }
+  }
+  const warningGroups = [
+    { title: "Evidence notes", warnings: evidenceNotes },
+    { title: "Request notices", warnings: requestNotices },
+  ].filter(({ warnings }) => warnings.length > 0);
+
   return (
     <article className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-2">
@@ -181,11 +195,11 @@ function ResultCard({
       <p className="mt-3 text-sm leading-6 text-foreground sm:text-[15px]">{result.summary}</p>
       {detail ? <p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p> : null}
 
-      {result.warnings.length > 0 ? (
-        <div className="mt-4 rounded-xl border border-warning/30 bg-warning/10 p-3">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-warning">What Athena could not fully verify</p>
+      {warningGroups.map(({ title, warnings }) => (
+        <div key={title} className="mt-4 rounded-xl border border-warning/30 bg-warning/10 p-3">
+          <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-foreground">{title}</h3>
           <ul className="mt-2 grid gap-1.5 text-sm text-muted-foreground">
-            {result.warnings.map((warning, index) => (
+            {warnings.map((warning, index) => (
               <li key={`${warning.code}-${index}`} className="flex gap-2">
                 <span aria-hidden="true">—</span>
                 <span>{warning.message}</span>
@@ -193,7 +207,7 @@ function ResultCard({
             ))}
           </ul>
         </div>
-      ) : null}
+      ))}
 
       {visibleFollowUps.length > 0 ? (
         <div className="mt-4 border-t border-border/60 pt-4">
