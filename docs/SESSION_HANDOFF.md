@@ -23,6 +23,19 @@ related_docs:
 - Correction (CodeRabbit review on this PR, verified live): the AIE-019 model-evaluation heading was first written as #1262 — wrong; #1262 (`8aa68bca`) is the AIE-033 release-targets record, whose heading was already correct. The AIE-019 implementation is #1263 (`38c77b4f`). The Dec 2 handoff section carries the same #1262 error in its parenthetical; left as written history, corrected here. The promotion summary also names BLOCKED blockers explicitly (S082/S091 BLOCKED, blocking S083/S092).
 - Staging acceptance still owed for the merged Dec 4 items + #1325/#1326/#1316/#1328/#1330/#1267/#1334/#1342/#1343/#1344/#1345; S072 live staging `/ready` evidence still owed. Promotion 16 still HELD (ledger 95 vs 94, untracked GPS migration; per the 02:45 queue run).
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:257ffff8bfc60836ffaaccd8c47cd5ed05a8f2c5e74761fa5d69f486635a6d4e -->
+
+### Merge validation — PR [#1348](https://github.com/404TradeOS-LLC/TradeOS/pull/1348)
+
+- Change and domains: the sprint-runner handoff records the Dec 8 readiness and PR-overlap check; current-state documentation updates 16 merged PR labels across estimates and proposals, Athena evaluation and contracts, Codes & Permits, invoicing, and PR coordination. No sprint status or runtime behavior changed.
+- PR-reported pre-merge validation: `npm run docs:check` and `npm run pr:preflight -- --base origin/main` passed; `npm run docs:test` passed 63/63; `npm run pr:test` passed 594/594; `git diff --check` was clean; `node scripts/sprint-state-check.mjs` validated 100 sprints with `READY=NONE`.
+- `test:integration` was not run locally for this docs-only change; the PR identifies CI as the backstop, without supplied evidence of an integration result. Codex and Copilot reviews could not complete because of usage limits. CodeRabbit identified two documentation findings on the earlier head; the merged diff contains both corrections.
+- Staging acceptance and S072 live `/ready` evidence remain outstanding, and S048 execution-record completion remains founder-owned. The handoff records Promotion 16 as held. These are not evidence of deployment or integration success.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 ## Source Authority Registry — AIE-006 (2026-12-05)
 
 - Branch `feat/aie-006-governed-registry`, base `42ed1268` (= origin/main at branch time). Design `docs/athena/roadmap/aie-006-source-authority-registry-design.md`. Merged as PR #1325 (squash `6ef8cda1`, 2026-12-05 14:53 EST). Founder-authorized Dec 5 ~12:00 EST ("Build 006 next"); coordinator-run AIE program, §12 send-gate decisions queued after 006.
