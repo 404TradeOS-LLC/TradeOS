@@ -589,6 +589,21 @@ index 1111111..2222222 100644
 +      run: npm run test:integration
 `;
 
+// Two steps swap actions: step 1's checkout becomes setup-node and step 2's
+// setup-node becomes checkout. The file-wide action inventory is unchanged,
+// but execution order and each step's inputs change, so this is not
+// version-only.
+const swappedActionsDiff = `diff --git a/.github/workflows/verify-repository.yml b/.github/workflows/verify-repository.yml
+index 1111111..2222222 100644
+--- a/.github/workflows/verify-repository.yml
++++ b/.github/workflows/verify-repository.yml
+@@ -1,6 +1,6 @@ jobs:
+-      - uses: actions/checkout@v7.0.1
+-      - uses: actions/setup-node@v7.2.0
++      - uses: actions/setup-node@v7.3.0
++      - uses: actions/checkout@v7.0.2
+`;
+
 const runOnlyChangeDiff = `diff --git a/.github/workflows/dependency-review.yml b/.github/workflows/dependency-review.yml
 index 1111111..2222222 100644
 --- a/.github/workflows/dependency-review.yml
@@ -652,6 +667,10 @@ test("isVersionOnlyDiff rejects a version bump bundled with a behavior change", 
   assert.equal(isVersionOnlyDiff(behaviorChangeDiff), false);
 });
 
+test("isVersionOnlyDiff rejects actions swapped across steps", () => {
+  assert.equal(isVersionOnlyDiff(swappedActionsDiff), false);
+});
+
 test("isVersionOnlyDiff rejects a non-version workflow change", () => {
   assert.equal(isVersionOnlyDiff(runOnlyChangeDiff), false);
 });
@@ -690,6 +709,21 @@ test("behavior-changing workflow edit still requires the owning docs", () => {
     changedFiles: [".github/workflows/dependency-review.yml"],
     config: versionOnlyConfig(),
     fileDiffs: { ".github/workflows/dependency-review.yml": behaviorChangeDiff },
+  });
+  assert.deepEqual(result.missingDocs, [
+    "docs/ENGINEERING_COMMAND_CENTER.md",
+    "docs/README.md",
+    "docs/REPOSITORY_GOVERNANCE.md",
+  ]);
+  assert.deepEqual(result.versionOnlyExemptedFiles, []);
+  assert.deepEqual(result.suppressedRules, []);
+});
+
+test("actions swapped across steps still require the owning docs", () => {
+  const result = evaluateOwnership({
+    changedFiles: [".github/workflows/verify-repository.yml"],
+    config: versionOnlyConfig(),
+    fileDiffs: { ".github/workflows/verify-repository.yml": swappedActionsDiff },
   });
   assert.deepEqual(result.missingDocs, [
     "docs/ENGINEERING_COMMAND_CENTER.md",

@@ -165,9 +165,11 @@ export function isVersionOnlyDiff(diffText) {
   if (removedUses.some((entry) => entry === null) || addedUses.some((entry) => entry === null)) {
     return false;
   }
-  const byAction = (a, b) => (a.action < b.action ? -1 : a.action > b.action ? 1 : 0);
-  removedUses.sort(byAction);
-  addedUses.sort(byAction);
+  // Compare replacements at their original locations: the removed and added
+  // `uses:` lines appear in file order, so pairing by index keeps each
+  // replacement inside its original step. Sorting by action name would let
+  // two swapped actions (checkout <-> setup-node) pass as version-only while
+  // changing execution order and each step's inputs.
   return removedUses.every((entry, index) => entry.action === addedUses[index].action && entry.version !== addedUses[index].version);
 }
 
