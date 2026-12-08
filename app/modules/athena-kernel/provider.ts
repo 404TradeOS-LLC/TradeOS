@@ -14,6 +14,7 @@ export interface AthenaProviderResult {
   inputTokens?: number;
   outputTokens?: number;
   estimatedUsd?: number;
+  withheldContextProviderIds?: string[];
 }
 
 export interface AthenaProviderCallInput {
@@ -458,6 +459,7 @@ export interface BudgetAdmittedProviderSection {
 export interface BudgetAdmissionResult {
   admitted: BudgetAdmittedProviderSection[];
   withheld: number;
+  withheldContextProviderIds: string[];
 }
 
 // AIE-003 Slice 1 — one budget decision, made once (design §3.1). The
@@ -477,7 +479,7 @@ export function selectBudgetAdmittedSections(
   context: AthenaAIContext | undefined,
   claims?: AthenaClaim[]
 ): BudgetAdmissionResult {
-  if (!context) return { admitted: [], withheld: 0 };
+  if (!context) return { admitted: [], withheld: 0, withheldContextProviderIds: [] };
   const { text: minimalText } = measureMinimalContextBlock(context);
   const maxChars = ATHENA_CONTEXT_BUDGET.maxEstimatedTokens * ESTIMATED_CHARS_PER_TOKEN;
   const orgId = context.organization.orgId;
@@ -494,7 +496,7 @@ export function selectBudgetAdmittedSections(
   // tags' bytes — one short tag per priced row, bounded.
   const claimsById = claimsBySourceId(claims);
   let sectionBytes = 0;
-  let withheld = 0;
+  const withheldContextProviderIds: string[] = [];
   const admitted: BudgetAdmittedProviderSection[] = [];
   for (const { key, label } of SECTION_DISPLAY_ORDER) {
     const section = context[key];
@@ -503,18 +505,18 @@ export function selectBudgetAdmittedSections(
     if (!measured) continue;
     const bytes = Buffer.byteLength(measured, "utf8");
     if (sectionBytes + bytes > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes || minimalText.length + 2 + measured.length > maxChars) {
-      withheld += 1;
+      withheldContextProviderIds.push(section.source.providerId);
       continue;
     }
     sectionBytes += bytes;
     const rendered = claimsById ? renderProviderSection(key, label, section, orgId, claimsById) ?? measured : measured;
     admitted.push({ key, section, rendered });
   }
-  return { admitted, withheld };
+  return { admitted, withheld: withheldContextProviderIds.length, withheldContextProviderIds };
 }
 
-function renderGeminiContextBlock(context: AthenaAIContext | undefined, claims?: AthenaClaim[]): string {
-  if (!context) return "";
+function renderGeminiContextBlock(context: AthenaAIContext | undefined, claims?: AthenaClaim[]) {
+  if (!context) return { text: "", withheldContextProviderIds: [] };
   const { text: minimalText, scopeIds } = measureMinimalContextBlock(context);
   const maxChars = ATHENA_CONTEXT_BUDGET.maxEstimatedTokens * ESTIMATED_CHARS_PER_TOKEN;
   const dropped = scopeIds.filter((id) => !minimalText.includes(id));
@@ -530,7 +532,7 @@ function renderGeminiContextBlock(context: AthenaAIContext | undefined, claims?:
   // function measures the untagged rendering, so the tags never change
   // which sections are admitted.
   let text = minimalText;
-  const { admitted, withheld } = selectBudgetAdmittedSections(context, claims);
+  const { admitted, withheld, withheldContextProviderIds } = selectBudgetAdmittedSections(context, claims);
   if (admitted.length > 0) {
     text = `${text}\n\n${admitted.map((entry) => entry.rendered).join("\n\n")}`;
   }
@@ -538,7 +540,7 @@ function renderGeminiContextBlock(context: AthenaAIContext | undefined, claims?:
     const note = `\n\nContext note: ${withheld} assembled section(s) withheld (context budget).`;
     if (text.length + note.length <= maxChars) text = `${text}${note}`;
   }
-  return text;
+  return { text, withheldContextProviderIds };
 }
 
 function isAbortError(error: unknown): boolean {
@@ -566,7 +568,7 @@ export class GoogleGeminiAthenaProvider implements AthenaProviderAdapter {
         safeSummary: "Athena's model provider is not configured correctly.",
       });
     }
-    const contextBlock = renderGeminiContextBlock(input.context, input.claims);
+    const { text: contextBlock, withheldContextProviderIds } = renderGeminiContextBlock(input.context, input.claims);
     const userText = contextBlock ? `${contextBlock}\n\n${input.message}` : input.message;
     const url = `${GEMINI_API_BASE_URL}/v1beta/models/${encodeURIComponent(this.model)}:generateContent`;
     // Fetch-level cap at the provider deadline: the kernel races
@@ -671,6 +673,7 @@ export class GoogleGeminiAthenaProvider implements AthenaProviderAdapter {
       inputTokens,
       outputTokens,
       estimatedUsd,
+      ...(withheldContextProviderIds.length > 0 ? { withheldContextProviderIds } : {}),
     };
   }
 }

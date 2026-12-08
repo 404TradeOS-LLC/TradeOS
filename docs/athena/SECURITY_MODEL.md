@@ -224,6 +224,8 @@ prompts, bearer tokens, and unrestricted record payloads are forbidden.
 
 ## Prompt-injection boundary
 
+Budget omission metadata marks only entries already present in authorized `contextUsed`. It carries no section contents, tenant identifiers, or names of denied or foreign sections.
+
 Prompt text, retrieved context, and model suggestions are untrusted input.
 Athena may summarize or route on that input, but it may not:
 

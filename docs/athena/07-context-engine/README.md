@@ -77,9 +77,10 @@ Since AIE-002 (2026-12-01) the Gemini adapter renders the admitted sections
 into the model input after the minimal scope block. `contextUsed` is
 assembly-level attribution: it lists the sections admitted into the assembled
 context, not a guarantee of what the model received. A section can still be
-withheld by the renderer's provider aggregate budget, in which case the
-prompt notes the withheld section(s) but `contextUsed` is not reconciled
-with what was actually sent. Rendering is allowlist-based (only
+withheld by the renderer's provider aggregate budget. A successful Gemini
+draft marks those existing entries with `modelInput: "withheld-budget"`
+from the renderer’s admission result. The count still describes assembled
+items. The Workspace shows the omission reason in place of the count. Rendering is allowlist-based (only
 human-meaningful fields; record ids, organization/user ids, permission
 names, and request ids never render) and fail-closed on tenant: the assembler
 stamps every section with the requesting `orgId`, and the adapter renders

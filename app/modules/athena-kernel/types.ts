@@ -99,6 +99,7 @@ export interface AthenaContextUsedEntry {
   providerId: string;
   label: string;
   itemCount: number;
+  modelInput?: "withheld-budget";
   /**
    * AIE-003 Slice 4 (AIE-005): the claims built from this provider's
    * section — claim id + assembly state per claim. Provider-section

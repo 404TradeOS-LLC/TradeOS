@@ -24,6 +24,10 @@ Workspace Settings and CRM company profile saves serialize updates to the shared
 
 `GET /api/v1/athena/observability/source-reviews` returns each governed source’s review status, available data date, last review date and revalidation date. The existing observability feature gate and owner/admin roles apply. Review freshness uses the registry’s UTC revalidation rule. This read reports no provider connectivity.
 
+## Athena model context budget disclosure
+
+For a successful Gemini draft, an existing `contextUsed` entry has optional `modelInput: "withheld-budget"` when the renderer omits its section to fit the context budget. Item counts retain their assembly meaning. Older responses omit this field.
+
 ## Athena deployment configuration
 
 Authenticated clients can discover model-draft configuration through `GET /api/v1/athena/capabilities`. The endpoint exposes the version and draft capability from the internal deployment resolver.
