@@ -5,6 +5,7 @@ import {
   EXIT_CODES,
   formatReport,
   getChangedFiles,
+  getVersionOnlyCandidateDiffs,
   helpText,
   loadOwnershipConfig,
   parseArgs,
@@ -25,7 +26,8 @@ function main() {
     const config = loadOwnershipConfig(configPath);
     const baseRef = resolveBaseRef({ argsBase: args.base });
     const changedFiles = getChangedFiles(baseRef);
-    const result = evaluateOwnership({ changedFiles, config });
+    const fileDiffs = getVersionOnlyCandidateDiffs({ baseRef, changedFiles, config });
+    const result = evaluateOwnership({ changedFiles, config, fileDiffs });
     console.log(formatReport({ baseRef, result }));
     process.exit(result.missingDocs.length === 0 ? EXIT_CODES.OK : EXIT_CODES.MISSING_DOCS);
   } catch (error) {
