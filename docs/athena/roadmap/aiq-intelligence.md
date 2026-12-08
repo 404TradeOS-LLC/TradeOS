@@ -106,10 +106,10 @@ flowchart TB
     DB --> DL
     DL --> HR[Human review — HMAC tokens, idempotency keys]
   end
-  KR -.->|counts only| CH
+  KR -.->|context attribution and budget omissions| CH
 ```
 
-The gap the diagram used to make visible is closed: the assembler builds seven provider sections and `renderGeminiContextBlock` now renders the admitted ones into the model input with provenance and freshness metadata (AIE-002, #1241), and the kernel attaches per-claim evidence from the claim builder (AIE-003 Slice 1, #1249). The remaining gap is budget: sections that do not fit the context budget are withheld, and the "withheld" note is not yet surfaced in `contextUsed` (follow-up recorded in #1241).
+The gap the diagram used to make visible is closed: the assembler builds seven provider sections and `renderGeminiContextBlock` now renders the admitted ones into the model input with provenance and freshness metadata (AIE-002, #1241), and the kernel attaches per-claim evidence from the claim builder (AIE-003 Slice 1, #1249). When an eligible section does not fit the Gemini context budget, the kernel marks its existing authorized `contextUsed` entry as `withheld-budget` so Chat can show the omission reason.
 
 ### Priority 0 — establish truth and fix existing intelligence
 
