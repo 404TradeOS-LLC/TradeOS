@@ -164,6 +164,17 @@ The gap the diagram used to make visible is closed: the assembler builds seven p
 
 ### Top next task after grounding: AIE-002 — DONE
 
-AIE-002 is implemented and merged via #1241 (`e6c1db02`). The failing-test-first plan this section used to carry was executed by that lane: the renderer now renders admitted sections, the classifier emits the intents providers need, and providers select by query. The plan text is retained in git history (main `a21043da`) and is not repeated here.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a291d0547e43602738e76988dbc9baa1dfea19abe83dd5d65a6fb19fa8bddcc5 -->
+
+AIE-002 shipped in #1241 (`e6c1db02`): Gemini renders admitted sections, the classifier emits the intents providers need, and providers select by query. The original plan remains in Git history (main `a21043da`).
+
+#### Follow-up risks from PR #1342
+
+- **Staging response and panel are unverified.** After promotion, during the next authorized staging pass, sign in to a test organization with Gemini drafts enabled. Use synthetic data that passes assembly and causes Gemini’s renderer to withhold one section while admitting another. The assembler applies its own limits first, so an assembly omission does not exercise this path. If the staging fixture cannot reach a renderer omission, record the staging check as blocked and exercise the response and panel together locally with a controlled assembly fixture. Confirm the chat response marks only the existing withheld entry with `modelInput: "withheld-budget"`, preserves its assembly count, and leaves the admitted entry unmarked. Confirm Chat shows the omission reason for the withheld entry and the item count for the admitted entry. Record the deployed revision, trace ID, and a redacted result. Local verification used synthetic transport and a synthetic browser response.
+- **Tenant filtering at the omission boundary is only indirectly covered.** The provider test's foreign section is small enough that an accidentally admitted section could leave the withheld ID list unchanged. Extend the [Gemini provider regression](../../../app/tests/athena-kernel.gemini-provider.test.ts) with an otherwise renderable, oversized foreign section and a same-tenant control showing that the same data would be budget-withheld. Assert that the foreign ID is absent from `withheldContextProviderIds` and that its fixture content and claims are absent. This tests the order of tenant filtering and omission reporting; no leak was observed.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Current top next task: AIE-019 (model evaluation / routing) — deterministic half done, routing set grown Dec 3, 2026 to 40 cases (RO-001–RO-040, draft PR, queue owns the merge): candidate comparison defined in Volume 12, incumbent keyword classifier measured 40/40 (n=40, 95% CI [0.9124, 1.0000]) on intent, context-intents 38/40 (RO-037/RO-038 pin the knowledge-branch memory gap); next step is the live C1 comparison on the grown routing set inside the $1/day cap, supplemental only. AIE-033 merged as #1262 (`8aa68bca`): release targets RT-1–RT-7 recorded in Volume 12; estimate accuracy (0.875) and aggregate (0.9375) do not yet meet their 1.0 targets — the gap is AM-003. AIE-032 merged as #1261 (`c713fd63`): precision/recall 1.0 (n=14, 95% CI [0.7847, 1.0000]), accuracy 0.875 (n=8, 95% CI [0.5291, 0.9776]), aggregate 0.9375 (derived range [0.6569, 0.9888]). AIE-031 baseline merged as #1258 (`960def78`): retrieval micro-F1 1.0, estimate accuracy 0.875, aggregate 0.9375 on main `b8ea90b3`. AIE-005 follow-up (date + named-fact scanning in Gate 2) merged as #1259 (`12861e41`). AIE-020 merged as #1260 (`5a11f722`). D1/D2 as decided by Billy Dec 2 ~05:07 EST (see the AIE-003 queue row).
