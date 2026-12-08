@@ -539,6 +539,37 @@ describe("AuthService", () => {
     expect(mockProvision).not.toHaveBeenCalled();
   });
 
+  it("rejects bootstrap for an existing user whose memberships are all disabled", async () => {
+    // Regression test for the S052 inactive-member lockout (Dec 8, 2026):
+    // the staging S052 inactive member held no S052 membership at all and
+    // an ACTIVE membership in TEST Org, so bootstrap resolved them into
+    // TEST Org and the deactivation denial never triggered. Once the
+    // fixture was corrected (disabled memberships only, no active
+    // membership anywhere), bootstrap must deny with 409. The membership
+    // lookup filters by status "active", so disabled-only rows must not
+    // satisfy it.
+    mockTransactionClient.appUser.findFirst.mockResolvedValue({
+      id: "user-1",
+      email: "inactive@example.com",
+      fullName: "Inactive Person",
+      isActive: true,
+    });
+    // The status="active" membership lookup finds nothing: every membership
+    // this user holds is disabled.
+    mockTransactionClient.organizationMembership.findFirst.mockResolvedValue(null);
+
+    await expect(
+      new AuthService().bootstrapSupabaseIdentity({ authSubject: "supabase:abc", email: "inactive@example.com" })
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: "User exists but has no active organization membership",
+    });
+    expect(mockTransactionClient.organizationMembership.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ userId: "user-1", status: "active" }) })
+    );
+    expect(mockProvision).not.toHaveBeenCalled();
+  });
+
   it("bootstrapSupabaseIdentity rejects provisioning a new organization without a name", async () => {
     mockTransactionClient.appUser.findFirst.mockResolvedValue(null);
 
