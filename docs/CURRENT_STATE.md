@@ -106,6 +106,10 @@ The Gemini adapter factory and draft capability now resolve provider mode and mo
 
 Athena Models & Cost shows the existing daily Gemini circuit breaker when deployment settings enable Gemini drafts. Its spend comes from recorded generation runs. The current UTC day is independent of the historical usage window. Chat identifies a zero-dollar budget as a configured pause, and a reached positive budget as resetting at midnight UTC.
 
+## Athena model context budget disclosure
+
+Chat identifies assembled sections withheld by Gemini’s context budget. The existing Context used panel shows the omission reason in place of the item count for each marked section.
+
 ## Athena source review status
 
 Athena Ops displays review status from the deployed Source Authority Registry, including overdue reviews and sources still pending review. This panel reports registry metadata. Live source connectivity remains unmeasured.

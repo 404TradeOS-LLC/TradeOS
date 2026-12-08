@@ -798,7 +798,11 @@ export class AthenaKernelService {
 
       await applyTransition("succeeded", "draft_response_completed");
       await executionStore.finalizeExecutionRecord({ executionId, safeSummary: draftResult.summary });
-      return { success: true, executionId, traceId, state: "succeeded", summary: draftResult.summary, message: draftResult.message, warnings: draftResult.warnings, followUps: [], contextUsed: draftResult.message === null ? [] : contextUsed, claims: draftResult.message === null ? [] : claims, telemetry: { traceId, executionId } };
+      const withheldProviders = new Set(draftResult.withheldContextProviderIds);
+      const reportedContext = contextUsed.map((entry): AthenaContextUsedEntry =>
+        withheldProviders.has(entry.providerId) ? { ...entry, modelInput: "withheld-budget" } : entry,
+      );
+      return { success: true, executionId, traceId, state: "succeeded", summary: draftResult.summary, message: draftResult.message, warnings: draftResult.warnings, followUps: [], contextUsed: draftResult.message === null ? [] : reportedContext, claims: draftResult.message === null ? [] : claims, telemetry: { traceId, executionId } };
     } catch (error) {
       if (error instanceof AthenaAbortedError) {
         const isExpired = error.reason === "deadline_exceeded";
@@ -922,7 +926,12 @@ export class AthenaKernelService {
       retentionExpiresAt: Date;
       completedAt: Date;
     }) => Promise<void>;
-  }): Promise<{ summary: string; message: string | null; warnings: { code: string; message: string }[] }> {
+  }): Promise<{
+    summary: string;
+    message: string | null;
+    warnings: { code: string; message: string }[];
+    withheldContextProviderIds?: string[];
+  }> {
     if (!input.flags.draftResponsesEnabled) {
       return { summary: "Athena acknowledged your request. Draft responses are disabled in this environment.", message: null, warnings: [{ code: "athena_draft_responses_disabled", message: "Draft responses are disabled in this environment." }] };
     }
@@ -1009,6 +1018,7 @@ export class AthenaKernelService {
         summary: verification.verdict === "refused" ? "Athena couldn't verify that draft against your records." : "Athena prepared a draft response.",
         message: verification.text,
         warnings: verification.warnings,
+        withheldContextProviderIds: result.withheldContextProviderIds,
       };
     } catch (error) {
       const errorCode = error instanceof AthenaAbortedError ? `athena_${error.reason}` : error instanceof AthenaKernelError ? error.code : "unknown";

@@ -606,6 +606,32 @@ describe("AthenaKernelService", () => {
       expect(result.claims?.every((claim) => claim.evidence[0]?.orgId === null)).toBe(true);
     });
 
+    it("annotates only assembled providers reported as withheld by the Gemini renderer", async () => {
+      const contextRegistry = createAthenaContextRegistry();
+      contextRegistry.register(createKnowledgeEngineProvider());
+      const google = new GoogleGeminiAthenaProvider({ GEMINI_API_KEY: "test-key" } as NodeJS.ProcessEnv);
+      jest.spyOn(google, "generateDraft").mockResolvedValue({
+        text: "Check the project records.",
+        provider: "google",
+        model: "gemini-test",
+        withheldContextProviderIds: ["tradeos.athena.context.knowledge-engine", "foreign-context"],
+      });
+
+      const result = await new AthenaKernelService().handleRequest({
+        request: { message: "What's the cost of drywall?", requestSource: "http" },
+        actor: actor(),
+        requestId: "req-context-budget",
+        env: { ...routerEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+        contextRegistry,
+        provider: google,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.contextUsed).toEqual([
+        expect.objectContaining({ providerId: "tradeos.athena.context.knowledge-engine", modelInput: "withheld-budget" }),
+      ]);
+    });
+
     it("reports a malformed claim as a validation error, never an unknown error", async () => {
       // AIE-020 (C013): a claim that fails the runtime validator must surface
       // as the documented safe validation error — validator details stay

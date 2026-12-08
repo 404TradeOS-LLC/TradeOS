@@ -140,6 +140,11 @@ test("Context used renders ordered labels and counts and handles empty and older
   assert.match(markup, /Context used<\/h3>/);
   assert.match(markup, /<ul[^>]*>[\s\S]*Mobile Field Context[\s\S]*3 items[\s\S]*Customer Context[\s\S]*2 items[\s\S]*Estimate Context[\s\S]*1 item<\/span>/);
   assert.doesNotMatch(markup, /No additional context used/);
+  const withheld = render({ result: { contextUsed: [
+    { providerId: "tradeos.athena.context.costbook", label: "Costbook Context", itemCount: 8, modelInput: "withheld-budget" },
+  ] } });
+  assert.match(withheld, /Omitted from model input to fit the context budget/);
+  assert.doesNotMatch(withheld, /8 items/);
   for (const props of [{ result: { contextUsed: [] } }, { result: {} }, {}]) {
     const empty = render(props);
     assert.match(empty, /<p[^>]*>No additional context used<\/p>/);

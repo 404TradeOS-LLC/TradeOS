@@ -113,7 +113,8 @@ The web product has two distinct Athena surfaces:
 The reusable browser client lives at `web/src/lib/athena-client.ts` and supports only the public chat contract: message, optional conversation id, optional selected scope, safe interaction metadata, and optional idempotency key. The current contractor workspace deliberately does not generate a `conversationId`, because the platform does not yet have a durable contractor conversation/session lifecycle behind that reference; visible turns are page-local UI history. The workspace renders only fields present in `AthenaKernelResult`. It does not infer hidden planner steps, tool arguments, provider payloads, or business-state changes.
 
 The workspace's **Context used** section shows the latest response's
-`contextUsed` provider labels and item counts. An empty or older response
+`contextUsed` provider labels and item counts. For Gemini sections withheld
+by the renderer’s context budget, the panel shows the omission reason. An empty or older response
 with no attribution shows “No additional context used.” The job route
 reuses the same section in its desktop rail and compact mobile sheet. See
 [Context used in chat responses](07-context-engine/README.md#context-used-in-chat-responses)

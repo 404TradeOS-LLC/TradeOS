@@ -1,7 +1,7 @@
 import { ATHENA_PROVIDER_AGGREGATE_BUDGET } from "../modules/athena-context-engine/budget";
 import { AthenaKernelError } from "../modules/athena-kernel/errors";
 import { buildClaims } from "../modules/athena-kernel/claims";
-import { GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, selectBudgetAdmittedSections } from "../modules/athena-kernel/provider";
+import { GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, selectBudgetAdmittedSections, type AthenaProviderResult } from "../modules/athena-kernel/provider";
 import type { AthenaAIContext, AthenaClaim, AthenaProviderSection } from "../modules/athena-kernel/types";
 
 // Deliberately fake key material: the adapter must never echo a key into an
@@ -577,7 +577,7 @@ describe("GoogleGeminiAthenaProvider", () => {
     }
 
     /** Mirrors the kernel path: one budget decision, then claims, then the model call. */
-    async function draftWithClaims(context: AthenaAIContext, message: string): Promise<{ userText: string; systemPrompt: string; claims: AthenaClaim[] }> {
+    async function draftWithClaims(context: AthenaAIContext, message: string): Promise<{ userText: string; systemPrompt: string; claims: AthenaClaim[]; result: AthenaProviderResult }> {
       const { admitted } = selectBudgetAdmittedSections(context);
       const claims = buildClaims({
         sections: Object.fromEntries(admitted.map((entry) => [entry.key, entry.section])),
@@ -589,7 +589,7 @@ describe("GoogleGeminiAthenaProvider", () => {
         capturedBody = String(init.body);
         return geminiOkResponse(successPayload());
       }) as unknown as typeof fetch;
-      await provider().generateDraft({
+      const result = await provider().generateDraft({
         message,
         context,
         claims,
@@ -601,7 +601,7 @@ describe("GoogleGeminiAthenaProvider", () => {
         contents: Array<{ parts: Array<{ text: string }> }>;
       };
       const userText = body.contents.flatMap((content) => content.parts.map((part) => part.text)).join("\n");
-      return { userText, systemPrompt: body.system_instruction.parts[0].text, claims };
+      return { userText, systemPrompt: body.system_instruction.parts[0].text, claims, result };
     }
 
     it("tags an admitted KE reference row unverified with the D2(a) label and a documented org row verified", async () => {
@@ -646,7 +646,13 @@ describe("GoogleGeminiAthenaProvider", () => {
         }),
       });
 
-      const { userText, claims } = await draftWithClaims(context, "What does the steel stud install cost?");
+      context.customers = makeSection({
+        orgId: "foreign-org",
+        source: { providerId: "foreign-context", providerVersion: "1.0.0" },
+        data: { customers: [{ name: "Foreign fixture" }] },
+      });
+      const { userText, claims, result } = await draftWithClaims(context, "What does the steel stud install cost?");
+      expect(result).toMatchObject({ withheldContextProviderIds: ["tradeos.athena.context.costbook"] });
 
       // The oversized costbook section is withheld: no claims from it, no
       // rows rendered, no tags for it. The small knowledge section renders
