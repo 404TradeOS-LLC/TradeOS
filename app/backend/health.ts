@@ -1,5 +1,5 @@
 import { basePrisma } from "../db/client";
-import { logError } from "./logging";
+import { logError, logWarn } from "./logging";
 
 export type RuntimeEnvironment = "production" | "preview" | "development";
 
@@ -119,6 +119,48 @@ type SchemaColumn = { table_name: string; column_name: string };
 const HEALTH_PROBE_STATEMENT_TIMEOUT = "5s";
 const HEALTH_PROBE_TIMEOUT_MS = 5_000;
 
+// Bounded retry for transient probe failures (issue #1111). The Supabase
+// shared transaction pooler (Supavisor) intermittently rejects the first
+// database connection after a long idle period with a Prisma P1000 auth
+// error even though the credentials are valid; the immediate next attempt
+// succeeds. A single failed probe therefore must not mark the service
+// not_ready. Retry only on probe *errors* (exceptions): a probe that
+// succeeds but reports missing schema columns is a real schema gap that
+// will not heal on retry, so it reports not_ready immediately without
+// retrying (that path never reaches this helper). Worst case is three
+// 5 s attempts plus two 500 ms backoffs (~16 s) when the database is
+// hung; the observed transient failures resolve on the first retry at
+// ~1.5 s.
+const HEALTH_PROBE_MAX_ATTEMPTS = 3;
+const HEALTH_PROBE_RETRY_DELAY_MS = 500;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function runReadinessProbesWithRetry(): Promise<SchemaColumn[]> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= HEALTH_PROBE_MAX_ATTEMPTS; attempt++) {
+    try {
+      return await runReadinessProbes();
+    } catch (error) {
+      lastError = error;
+      if (attempt === HEALTH_PROBE_MAX_ATTEMPTS) break;
+      // Warn, not error: only the terminal failure emits
+      // health.readiness_failed, so the error group keeps counting real
+      // outages rather than absorbed transient blips.
+      logWarn("health.readiness_attempt_failed", {
+        component: "database",
+        attempt,
+        maxAttempts: HEALTH_PROBE_MAX_ATTEMPTS,
+        error: error instanceof Error ? error.message : "Unknown readiness error",
+      });
+      await sleep(HEALTH_PROBE_RETRY_DELAY_MS);
+    }
+  }
+  throw lastError ?? new Error("readiness probe failed");
+}
+
 async function runReadinessProbes(): Promise<SchemaColumn[]> {
   // Explicit maxWait: Prisma defaults interactive-transaction acquisition
   // to 2,000 ms, and the pool holds one connection — without this, an
@@ -225,7 +267,7 @@ export async function checkReadiness(now: Date = new Date()): Promise<ReadinessP
   const projectRef = resolveDatabaseProjectRef();
 
   try {
-    const columns = await runReadinessProbes();
+    const columns = await runReadinessProbesWithRetry();
     const present = new Set((columns ?? []).map(({ table_name, column_name }) => `${table_name}.${column_name}`));
     const missingColumns = FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS
       .map(([table, column]) => `${table}.${column}`)

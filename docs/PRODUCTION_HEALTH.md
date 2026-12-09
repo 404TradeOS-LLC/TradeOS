@@ -22,6 +22,8 @@ The response includes status, service name, application version, timestamp, proc
 
 Readiness failures emit the structured log event `health.readiness_failed` with component, latency, and normalized error message.
 
+Transient probe failures are retried before the service reports not_ready: when the probe throws — for example, the Supabase shared pooler intermittently rejecting the first connection after a long idle period with a Prisma P1000 auth error (issue #1111) — `checkReadiness` retries the probe up to two more times with a 500 ms backoff, logging each failed attempt as `health.readiness_attempt_failed` (warn). Only after all three attempts fail does it emit `health.readiness_failed` and return 503. A probe that succeeds but reports missing schema columns is a real schema gap and is not retried.
+
 ## Monitoring and repair-agent use
 
 1. `/health` fails: investigate deployment, runtime start, routing, DNS, or platform availability.

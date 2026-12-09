@@ -11,15 +11,22 @@ jest.mock("../db/client", () => {
   return { basePrisma };
 });
 
-jest.mock("../backend/logging", () => ({ logError: jest.fn() }));
+jest.mock("../backend/logging", () => ({ logError: jest.fn(), logWarn: jest.fn() }));
 
 import { basePrisma } from "../db/client";
-import { logError } from "../backend/logging";
-import { buildHealthPayload, checkReadiness, resolveDatabaseProjectRef, resolveRuntimeEnvironment } from "../backend/health";
+import { logError, logWarn } from "../backend/logging";
+import {
+  FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS,
+  buildHealthPayload,
+  checkReadiness,
+  resolveDatabaseProjectRef,
+  resolveRuntimeEnvironment,
+} from "../backend/health";
 
 const queryRawUnsafe = basePrisma.$queryRawUnsafe as jest.Mock;
 const transaction = basePrisma.$transaction as jest.Mock;
 const mockedLogError = logError as jest.Mock;
+const mockedLogWarn = logWarn as jest.Mock;
 
 describe("production health surfaces", () => {
   beforeEach(() => {
@@ -154,30 +161,97 @@ describe("production health surfaces", () => {
     } as NodeJS.ProcessEnv)).toBe("kssaceuetdjwfqnbzhly");
   });
 
-  it("fails closed and logs when the database probe fails", async () => {
-    queryRawUnsafe.mockRejectedValueOnce(new Error("database unavailable"));
+  it("retries the probe and reports ready when a later attempt succeeds", async () => {
+    process.env.DATABASE_URL = "postgresql://app:example@db.qfbgdkbamfaasmtjfyru.supabase.co:5432/postgres";
+    const allColumns = FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS.map(([table, column]) => ({
+      table_name: table,
+      column_name: column,
+    }));
+    // First attempt fails like the transient pooler auth rejection
+    // (issue #1111: Prisma P1000 on the first connection after idle).
+    queryRawUnsafe.mockRejectedValueOnce(new Error("Authentication failed against database server"));
+    // Second attempt succeeds.
+    queryRawUnsafe.mockResolvedValueOnce([]);
+    queryRawUnsafe.mockResolvedValueOnce([{ "?column?": 1 }]);
+    queryRawUnsafe.mockResolvedValueOnce(allColumns);
+
     const payload = await checkReadiness(new Date("2026-08-12T22:00:00.000Z"));
+
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(payload.status).toBe("ready");
+    expect(payload.checks.database.status).toBe("ok");
+    expect(payload.checks.database.projectRef).toBe("qfbgdkbamfaasmtjfyru");
+    expect(payload.checks.schema.status).toBe("ok");
+    expect(payload.checks.schema.checkedColumns).toBe(34);
+    expect(mockedLogWarn).toHaveBeenCalledTimes(1);
+    expect(mockedLogWarn).toHaveBeenCalledWith(
+      "health.readiness_attempt_failed",
+      expect.objectContaining({ attempt: 1, maxAttempts: 3 }),
+    );
+    expect(mockedLogError).not.toHaveBeenCalled();
+  });
+
+  it("does not retry when schema columns are missing", async () => {
+    process.env.DATABASE_URL = "postgresql://app:example@db.qfbgdkbamfaasmtjfyru.supabase.co:5432/postgres";
+    queryRawUnsafe.mockResolvedValueOnce([]);
+    queryRawUnsafe.mockResolvedValueOnce([{ "?column?": 1 }]);
+    queryRawUnsafe.mockResolvedValueOnce([{ table_name: "estimates", column_name: "tax_pct" }]);
+
+    const payload = await checkReadiness(new Date("2026-08-12T22:00:00.000Z"));
+
+    expect(payload.status).toBe("not_ready");
+    expect(payload.checks.database.status).toBe("ok");
+    expect(payload.checks.schema).toEqual(expect.objectContaining({
+      status: "error",
+      missingColumns: expect.arrayContaining(["estimates.tax_amount", "invoices.tax_pct"]),
+    }));
+    // A real schema gap will not heal on retry: exactly one probe attempt.
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(mockedLogWarn).not.toHaveBeenCalled();
+    expect(mockedLogError).toHaveBeenCalledWith(
+      "health.readiness_failed",
+      expect.objectContaining({ component: "schema" }),
+    );
+  });
+
+  it("fails closed and logs when the database probe fails", async () => {
+    // Persistent failure: every attempt rejects, so all three attempts
+    // run before the service reports not_ready.
+    queryRawUnsafe.mockRejectedValue(new Error("database unavailable"));
+    const payload = await checkReadiness(new Date("2026-08-12T22:00:00.000Z"));
+    expect(transaction).toHaveBeenCalledTimes(3);
     expect(payload.status).toBe("not_ready");
     expect(payload.checks.database.status).toBe("error");
+    expect(mockedLogWarn).toHaveBeenCalledTimes(2);
+    expect(mockedLogWarn).toHaveBeenCalledWith(
+      "health.readiness_attempt_failed",
+      expect.objectContaining({ attempt: 1, maxAttempts: 3, error: "database unavailable" }),
+    );
+    expect(mockedLogWarn).toHaveBeenCalledWith(
+      "health.readiness_attempt_failed",
+      expect.objectContaining({ attempt: 2, maxAttempts: 3, error: "database unavailable" }),
+    );
     expect(mockedLogError).toHaveBeenCalledWith(
       "health.readiness_failed",
       expect.objectContaining({ component: "database", error: "database unavailable" }),
     );
   });
 
-  it("fails closed within ~5s when the database probe hangs", async () => {
-    // A hung database must 503 fast instead of holding the function: the
-    // probe is bounded by the statement timeout server-side and by the
-    // application-level race, so even a query that never settles resolves
-    // to not_ready once the bound fires.
+  it("fails closed within ~16s when the database probe hangs on every attempt", async () => {
+    // A hung database must 503 instead of holding the function: each
+    // probe attempt is bounded by the statement timeout server-side and
+    // by the application-level race, and the bounded retry runs at most
+    // three attempts (3 x 5 s + 2 x 500 ms backoff) before giving up.
     jest.useFakeTimers();
     try {
       queryRawUnsafe.mockImplementation(() => new Promise(() => undefined));
       const pending = checkReadiness(new Date("2026-08-12T22:00:00.000Z"));
-      await jest.advanceTimersByTimeAsync(5_000);
+      await jest.advanceTimersByTimeAsync(16_500);
       const payload = await pending;
+      expect(transaction).toHaveBeenCalledTimes(3);
       expect(payload.status).toBe("not_ready");
       expect(payload.checks.database.status).toBe("error");
+      expect(mockedLogWarn).toHaveBeenCalledTimes(2);
       expect(mockedLogError).toHaveBeenCalledWith(
         "health.readiness_failed",
         expect.objectContaining({ component: "database", error: "readiness probe timed out" }),
