@@ -40,7 +40,10 @@
 // Exit code is non-zero if any check fails.
 
 const ALWAYS_FORBIDDEN_HOSTS = ["api.404tradeos.com", "kssaceuetdjwfqnbzhly.supabase.co"];
-const FETCH_TIMEOUT_MS = 10_000;
+// /ready can take up to ~16 s to answer when its bounded retry runs out
+// (3 attempts x 5 s + 2 x 500 ms backoff — see app/backend/health.ts), so the
+// fetch deadline must clear that budget with transport margin.
+const FETCH_TIMEOUT_MS = 20_000;
 
 function containsForbiddenHost(value, hosts) {
   const lower = value.toLowerCase();
