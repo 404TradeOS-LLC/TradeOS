@@ -228,7 +228,10 @@ function assertPublicOrigin(rawOrigin, label) {
 async function readJson(fetchImpl, url, label) {
   let response;
   try {
-    response = await fetchImpl(url, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15_000) });
+    // /ready can take up to ~16 s to answer when its bounded retry runs out
+    // (3 attempts x 5 s + 2 x 500 ms backoff — see app/backend/health.ts), so
+    // the fetch deadline must clear that budget with transport margin.
+    response = await fetchImpl(url, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(20_000) });
   } catch {
     // Transport errors are never echoed: they can carry credentials or
     // internal host detail, and the message reaches CI logs.
