@@ -303,13 +303,13 @@ intervals, or a founder decision records the switch with the reason.
 Growing the set from n=16 to n=40 narrowed the incumbent's intent
 interval from [0.8064, 1.0000] to [0.9124, 1.0000], but a strict
 non-overlap superiority proof is still impossible while the incumbent
-is perfect on intent: a candidate can at best tie at 40/40 with the
+is perfect on intent: a candidate can at best tie at 42/42 with the
 identical interval. The set now gives a candidate something to beat on
 the diagnostic axis as well as intent. The original baseline missed
 the memory context requested by RO-037/RO-038 and scored 38/40 on
 context intents. The keyword classifier now includes the memory intent
-on those questions and scores 40/40 on this diagnostic (95% Wilson CI
-[0.9124, 1.0000]). The same cases and intent gate remain in use. For the rule to ever fire on intent alone, the
+on those questions and scores 42/42 on this diagnostic (95% Wilson CI
+[0.9162, 1.0000]). The same cases and intent gate remain in use. For the rule to ever fire on intent alone, the
 set needs intent-wrong incumbent cases, which would move the intent
 floor below 1.0: that is a founder decision, not a lane decision.
 Eight such messages were probed against the real router while growing
@@ -364,7 +364,7 @@ moves from this list to `EVAL_ROUTING_CASES` until then.
 The explicit price-check alias closed gap 6 (RO-041), and the “running these
 days” wording closes gap 5 (RO-042). Both use the existing Knowledge Engine
 and Costbook intents. The benchmark measures 42/42 on intent and risk, and
-40/42 on context selection. The floor stays 1.0.
+42/42 on context selection. The floor stays 1.0.
 
 ### Live-scoring design (next step, not run)
 
