@@ -111,7 +111,10 @@ const RUNTIME_EXCUSABLE = {
 };
 
 async function fetchJson(fetchImpl, url) {
-  const res = await fetchImpl(url, { signal: AbortSignal.timeout(15000) });
+  // /ready can take up to ~16 s to answer when its bounded retry runs out
+  // (3 attempts x 5 s + 2 x 500 ms backoff — see app/backend/health.ts), so
+  // the fetch deadline must clear that budget with transport margin.
+  const res = await fetchImpl(url, { signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(`fetch failed: ${res.status}`);
   return res.json();
 }
