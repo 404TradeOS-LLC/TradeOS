@@ -116,7 +116,11 @@ describe("costbook context provider", () => {
     expect(result.data.materials[0]).toMatchObject({ materialId: "material-2", name: "Copper Elbow", unitCost: 3.5 });
   });
 
-  it.each(["What is the price of copper pipe?", "Price check on copper pipe?"])("extracts catalog search terms from a full question instead of passing the sentence to the substring search (AIE-002 review) (%s)", async (query) => {
+  it.each([
+    "What is the price of copper pipe?",
+    "Price check on copper pipe?",
+    "What's copper pipe running these days?",
+  ])("extracts catalog search terms from a full question instead of passing the sentence to the substring search (AIE-002 review) (%s)", async (query) => {
     const calls: Array<{ orgId: string; q?: string }> = [];
     const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials" | "listMaterialsPage"> = {
       async getWorkspace(auth) {

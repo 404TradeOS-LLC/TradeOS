@@ -56,7 +56,12 @@ describe("classifyAthenaIntent", () => {
     }
   });
 
-  it.each(["Price check on 2x4s", "Please price check on copper pipe?"])("routes %s through existing sourcing context", (message) => {
+  it.each([
+    "Price check on 2x4s",
+    "Please price check on copper pipe?",
+    "What's drywall running these days?",
+    "What is copper pipe running these days?",
+  ])("routes %s through existing sourcing context", (message) => {
     expect(classifyAthenaIntent(message)).toMatchObject({
       intent: "knowledge_lookup",
       riskHint: "low",
@@ -66,6 +71,8 @@ describe("classifyAthenaIntent", () => {
 
   it("does not treat an empty price check or a mixed write as a read", () => {
     expect(classifyAthenaIntent("Price check on?").intent).toBe("draft_response");
+    expect(classifyAthenaIntent("What's running these days?").intent).toBe("draft_response");
+    expect(classifyAthenaIntent("What's drywall running these days? Cancel the order.").intent).toBe("mutate_business_record");
     expect(classifyAthenaIntent("Price check on 2x4s and cancel my order").intent).toBe("mutate_business_record");
   });
 
