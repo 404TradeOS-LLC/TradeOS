@@ -1,4 +1,5 @@
 import { isCodeReferenceRequest } from "./codeReferences";
+import { getPriceCheckSubject } from "./priceCheck";
 import { AthenaRouterResult, AthenaRoutingStrategy } from "./types";
 
 // Deterministic, non-LLM intent classification (docs/athena/04-system-architecture/
@@ -54,7 +55,8 @@ export function classifyAthenaIntent(message: string): AthenaRouterResult {
   if (isCodeReferenceRequest(message)) {
     return { intent: "code_references", riskHint: "low", requestedContextIntents: [], reasonCode: "athena_router_code_references_matched" };
   }
-  if (matchesAny(message, KNOWLEDGE_LOOKUP_PHRASES)) {
+  const isPriceCheck = !MUTATION_KEYWORD_PATTERN.test(message) && getPriceCheckSubject(message) !== undefined;
+  if (isPriceCheck || matchesAny(message, KNOWLEDGE_LOOKUP_PHRASES)) {
     return { intent: "knowledge_lookup", riskHint: "low", requestedContextIntents: ["knowledge_lookup", "costbook_lookup"], reasonCode: "athena_router_knowledge_lookup_matched" };
   }
   if (MUTATION_KEYWORD_PATTERN.test(message)) {

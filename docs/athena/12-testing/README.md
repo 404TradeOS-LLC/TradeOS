@@ -343,7 +343,7 @@ since #1290, merged Dec 4, 2026).
 | 3 | "How many jobs do we have this week?" | Draft fallback | Answer from the schedule |
 | 4 | "How much for a mud job?" | Draft fallback | Price ask (contractor slang; also AIE-010 synonym-gap evidence) |
 | 5 | "What's drywall running these days?" | Draft fallback | Price ask |
-| 6 | "Price check on 2x4s" | Draft fallback | Price ask |
+| 6 | "Price check on 2x4s" | Pricing lookup (RO-041) | Price ask |
 | 7 | "Submit a permit in IN." | Draft fallback | Start a permit filing |
 | 8 | "Take the patio line off the estimate" | knowledge_lookup/low | Remove a line (a change) |
 
@@ -359,6 +359,10 @@ and estimate-line-removal (8) routing — then admit each gap as a
 case once it passes. Admitting a gap as a case before its routing
 fix exists would put the eval red with no fix in hand, so no gap
 moves from this list to `EVAL_ROUTING_CASES` until then.
+
+The explicit price-check alias closed gap 6. RO-041 passes using the existing
+Knowledge Engine and Costbook intents. The benchmark now measures 41/41 on
+intent and risk, and 39/41 on context selection. The floor stays 1.0.
 
 ### Live-scoring design (next step, not run)
 

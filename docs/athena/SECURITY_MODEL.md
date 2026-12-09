@@ -224,6 +224,10 @@ prompts, bearer tokens, and unrestricted record payloads are forbidden.
 
 ## Prompt-injection boundary
 
+The explicit price-check phrasing selects existing read-only pricing providers
+under their normal permission and tenant checks. The named subject is used as a
+search term and remains subject to the same price verification policy.
+
 The optional `draftEvidence` object contains only state counts derived from the
 existing draft verification result. The server does not add ledger rows,
 assertion values, source identifiers, or tenant identifiers to this object.

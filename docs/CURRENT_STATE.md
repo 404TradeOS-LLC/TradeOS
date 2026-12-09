@@ -110,6 +110,10 @@ Athena Models & Cost shows the existing daily Gemini circuit breaker when deploy
 
 Chat identifies assembled sections withheld by Gemini’s context budget. The existing Context used panel shows the omission reason in place of the item count for each marked section.
 
+## Athena price checks
+
+“Price check on …” routes to Knowledge Engine and Costbook. Both search for the named material or work item. The existing evidence policy still governs any price shown in the answer.
+
 ## Athena Chat evidence and request notices
 
 Chat shows evidence states for distinct claims matched by the Truth Protocol in a delivered draft. These counts use effective states at delivery, which include the expiry re-check.

@@ -116,7 +116,7 @@ describe("costbook context provider", () => {
     expect(result.data.materials[0]).toMatchObject({ materialId: "material-2", name: "Copper Elbow", unitCost: 3.5 });
   });
 
-  it("extracts catalog search terms from a full question instead of passing the sentence to the substring search (AIE-002 review)", async () => {
+  it.each(["What is the price of copper pipe?", "Price check on copper pipe?"])("extracts catalog search terms from a full question instead of passing the sentence to the substring search (AIE-002 review) (%s)", async (query) => {
     const calls: Array<{ orgId: string; q?: string }> = [];
     const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials" | "listMaterialsPage"> = {
       async getWorkspace(auth) {
@@ -160,7 +160,7 @@ describe("costbook context provider", () => {
     };
     const provider = createCostbookProvider({}, costbookService);
 
-    const result = await provider.provide(baseInput({ query: "What is the price of copper pipe?" }));
+    const result = await provider.provide(baseInput({ query }));
 
     expect(calls).toEqual([{ orgId: "org-1", q: "copper pipe" }]);
     expect(result.data.materials).toHaveLength(1);

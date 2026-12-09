@@ -33,8 +33,8 @@ import {
  *   estimate assertion is exact-match-first (round2 numeric equality).
  * - Aggregate = (retrieval micro-F1 + estimate accuracy) / 2.
  * - Reference rows are never verified: verifiedTruePositives must stay 0.
- * - AIE-019 routing: the incumbent keyword router is scored on 40
- *   contractor messages (RO-001–RO-040) with pinned intent / risk hint /
+ * - AIE-019 routing: the incumbent keyword router is scored on 41
+ *   contractor messages (RO-001–RO-041) with pinned intent / risk hint /
  *   requested context intents. Intent accuracy is a binomial rate with n
  *   + 95% Wilson interval; risk-hint and context-intents accuracy are
  *   reported the same way but not gated. Routing is NOT part of the
@@ -199,7 +199,7 @@ describe("AIE-031 eval fixtures", () => {
   });
 
   test("routing cases cover every router intent", () => {
-    expect(EVAL_ROUTING_CASES).toHaveLength(40);
+    expect(EVAL_ROUTING_CASES).toHaveLength(41);
     const intents = EVAL_ROUTING_CASES.map((c) => c.expectedIntent);
     for (const intent of ["draft_response", "dispatch_overview", "knowledge_lookup", "code_references", "mutate_business_record"]) {
       expect(intents).toContain(intent);
@@ -229,7 +229,7 @@ describe("AIE-031 eval fixtures", () => {
 const BASELINE_RETRIEVAL_F1_FLOOR = 1;
 const BASELINE_ESTIMATE_ACCURACY_FLOOR = 1;
 const BASELINE_AGGREGATE_FLOOR = 1;
-/** AIE-019: incumbent keyword-router intent accuracy on 40 routing cases. */
+/** AIE-019: incumbent keyword-router intent accuracy on 41 routing cases. */
 const BASELINE_ROUTING_ACCURACY_FLOOR = 1;
 
 describe("AIE-031 eval baseline (full run, deterministic)", () => {
@@ -302,8 +302,8 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     expect(report.aggregate).toBeLessThanOrEqual(report.aggregateInterval.upper);
 
     // AIE-019: the incumbent keyword router scores every routing case on
-    // intent (40/40). The Wilson lower bound is the honest statement at
-    // this n: 40/40 is 95% CI [0.9124, 1.0000], not certainty. Routing
+    // intent (41/41). The Wilson lower bound is the honest statement at
+    // this n: 41/41 is 95% CI [0.9143, 1.0000], not certainty. Routing
     // is not part of the aggregate, so it cannot move RT-3. Risk-hint
     // and context-intents accuracy are diagnostic, not gated — a correct
     // intent with a wrong hint must not fail this baseline (see the
@@ -313,26 +313,26 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     }
     expect(report.routing.intentAccuracyReport).toEqual({
       rate: 1,
-      n: 40,
-      interval: { lower: expect.closeTo(0.912375, 6), upper: 1 },
+      n: 41,
+      interval: { lower: expect.closeTo(0.914330, 6), upper: 1 },
     });
     // AIE-019 set growth: two cases (RO-037/RO-038) pin the incumbent's
     // known diagnostic gap — the knowledge branch drops the memory
-    // provider, so context-intents accuracy is 38/40 (0.95, 95% CI
-    // [0.8350, 0.9862]), not 40/40. Intent and risk-hint stay perfect;
+    // provider, so context-intents accuracy is 39/41 (95% CI
+    // [0.8386, 0.9865]), with RO-041 adding a passing case. Intent and risk-hint stay perfect;
     // the gap is diagnostic, not gated, and it is what a candidate must
     // beat on this axis.
     expect(report.routing.contextIntentsAccuracyReport).toEqual({
-      rate: 0.95,
-      n: 40,
-      interval: { lower: expect.closeTo(0.834958, 6), upper: expect.closeTo(0.98618, 6) },
+      rate: 39 / 41,
+      n: 41,
+      interval: { lower: expect.closeTo(0.838607, 6), upper: expect.closeTo(0.986519, 6) },
     });
   });
 
   test("routing diagnostics are reported, not gated", () => {
     const report = runAthenaEval();
     // Diagnostic calculations are tested for consistency with the cases,
-    // not for perfection: each diagnostic report must carry n=40, a rate
+    // not for perfection: each diagnostic report must carry n=41, a rate
     // equal to the fraction of cases with that diagnostic correct, and a
     // 95% interval bracketing that rate. A wrong risk hint on a right
     // intent moves these numbers; it must never fail the baseline gate.
@@ -342,8 +342,8 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     ] as const) {
       const diagnostic = report.routing[reportKey];
       const correct = report.routing.cases.filter((c) => c[correctKey]).length;
-      expect(diagnostic.n).toBe(40);
-      expect(diagnostic.rate).toBe(correct / 40);
+      expect(diagnostic.n).toBe(41);
+      expect(diagnostic.rate).toBe(correct / 41);
       expect(diagnostic.interval.lower).toBeLessThanOrEqual(diagnostic.rate);
       expect(diagnostic.rate).toBeLessThanOrEqual(diagnostic.interval.upper);
     }
@@ -353,11 +353,11 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     const text = formatEvalReport(runAthenaEval());
     expect(text).toContain("n=14");
     expect(text).toContain("n=16");
-    expect(text).toContain("n=40");
+    expect(text).toContain("n=41");
     expect(text).toContain("95% CI");
     expect(text).toContain("[0.7847, 1.0000]");
     expect(text).toContain("[0.8064, 1.0000]");
-    expect(text).toContain("[0.9124, 1.0000]");
+    expect(text).toContain("[0.9143, 1.0000]");
     expect(text).toContain("Routing (AIE-019");
     // Derived ranges (F1, aggregate) propagate component 95% endpoints, so
     // their joint coverage is only bounded below (Bonferroni) — they must

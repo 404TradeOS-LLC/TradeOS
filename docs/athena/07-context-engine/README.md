@@ -154,6 +154,9 @@ total is also extractable from chat ("Total labor: $700" /
 `owner-stated` fact. The extractor pattern is `STATED_TOTAL_PATTERN`
 in `claims.ts`.
 
+For an explicit “Price check on …” request, Knowledge Engine and Costbook
+search the named subject while the assembly keeps the original query.
+
 The kernel threads the user's message through as the assembly query
 (`AthenaContextAssemblyRequest.query`, included in the provider cache key so
 one question never reuses another question's rows). The knowledge provider

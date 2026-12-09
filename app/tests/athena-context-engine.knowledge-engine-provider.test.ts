@@ -38,6 +38,8 @@ describe("knowledgeEngine context provider", () => {
     expect(withoutQuery.data.results).toBeUndefined();
 
     const withQuery = await provider.provide({ ...request, query: "window" });
+    const priceCheck = await provider.provide({ ...request, query: "Price check on window?" });
+    expect(priceCheck.data.results).toEqual(withQuery.data.results);
 
     expect(() => assertValidContextProviderFetchResult(withQuery)).not.toThrow();
     expect(withQuery.data.results).toBeDefined();
