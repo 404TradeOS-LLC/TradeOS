@@ -2802,3 +2802,7 @@ Today, the job workspace, and the Athena page share the same composer. The dicta
 ## ABC catalog import capacity guard
 
 The importer defaults to a 256 MiB free-space reserve and stops between batches when the target has less room. This does not provision a destination or prove a persistent catalog import. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md).
+
+## Team & Time crew GPS
+
+The Team & Time clock in this branch will let a worker opt in during an assigned open shift, once the matching web and Edge deployments land on staging. The foreground page samples the device about once a minute. Authorized supervisors see last-known locations in a separate Crew GPS panel on Today and can open the map. A missing permission, signal or browser capability never prevents a punch or changes payroll. Protected schema rollout and signed-in phone validation are pending. The map and list expire stale points even when a refresh fails. Stop disables sampling immediately and can be retried if the server could not confirm it.

@@ -115,11 +115,96 @@ async function bootstrap(req:Request,user:{id:string,full_name:string},orgId:unk
  }
  return reply(req,{orgId:org,role:selected.role,user:{id:user.id,name:user.full_name},workerType:ownProfile?.active?ownProfile.worker_type:null,supervisor,jobs,assignedJobIds:assignments.map((a:{job_id:string})=>a.job_id),shifts,workers,organizations})
 }
+const LOCATION_STAGING_HOST = "qfbgdkbamfaasmtjfyru.supabase.co";
+const LOCATION_ACTIONS = new Set(["location_start", "location_update", "location_stop", "location_list"]);
+const LOCATION_TTL_MS = 10 * 60_000;
+const LOCATION_INTERVAL_MS = 30_000;
+const LOCATION_LIST_LIMIT = 200;
+
+type LiveLocation = {
+  shift_id: string; latitude: number; longitude: number; accuracy_meters: number; seen_at: string;
+  shift: { org_id: string; worker_user_id: string; job_id: string };
+};
+
+async function liveLocations(req: Request, orgId: string) {
+  // The crew list is a live display, not an export: fetch one bounded page
+  // and say so when more fresh points exist. The shared allRows helper
+  // fails the whole request once its hard limit is crossed, which would
+  // leave supervisors with no positions at all once a 201st point appears.
+  const page = await db("team_time_live_locations", {
+    select: "shift_id,latitude,longitude,accuracy_meters,seen_at,shift:team_time_shifts!inner(org_id,worker_user_id,job_id)",
+    "shift.org_id": `eq.${orgId}`, "shift.status": "eq.open", "shift.ended_at": "is.null",
+    seen_at: `gte.${new Date(Date.now() - LOCATION_TTL_MS).toISOString()}`, order: "shift_id.asc",
+    limit: String(LOCATION_LIST_LIMIT + 1),
+  }) as LiveLocation[];
+  if (!Array.isArray(page)) throw new HttpError(503, "Team & Time could not load the complete records.");
+  const truncated = page.length > LOCATION_LIST_LIMIT;
+  const locations = truncated ? page.slice(0, LOCATION_LIST_LIMIT) : page;
+  if (!locations.length) return reply(req, { locations: [], truncated: false, serverNow: now() });
+  const workerIds = [...new Set(locations.map(({ shift }) => shift.worker_user_id))].filter(validId);
+  const jobIds = [...new Set(locations.map(({ shift }) => shift.job_id))].filter(validId);
+  const [members, users, jobs] = await Promise.all([
+    allRows<{ user_id: string }>("organization_memberships", { select: "user_id", org_id: `eq.${orgId}`, status: "eq.active", user_id: `in.(${workerIds.join(",")})`, order: "user_id.asc" }),
+    allRows<{ id: string; full_name: string }>("users", { select: "id,full_name", is_active: "eq.true", id: `in.(${workerIds.join(",")})`, order: "id.asc" }),
+    allRows<{ id: string; title: string }>("jobs", { select: "id,title", org_id: `eq.${orgId}`, archived_at: "is.null", id: `in.(${jobIds.join(",")})`, order: "id.asc" }),
+  ]);
+  const active = new Set(members.map((member) => member.user_id));
+  const names = new Map(users.map((user) => [user.id, user.full_name]));
+  const titles = new Map(jobs.map((job) => [job.id, job.title]));
+  return reply(req, { locations: locations.flatMap((location) => {
+    const { shift, shift_id, latitude, longitude, accuracy_meters, seen_at } = location;
+    const name = names.get(shift.worker_user_id), job = titles.get(shift.job_id);
+    if (shift.org_id !== orgId || !active.has(shift.worker_user_id) || !name || !job) return [];
+    return [{ shiftId: shift_id, name, job, latitude, longitude, accuracyMeters: accuracy_meters, seenAt: seen_at }];
+  }), truncated, serverNow: now() });
+}
+
+async function handleLocation(req: Request, body: Record<string, unknown>, orgId: string, userId: string, supervisor: boolean) {
+  if (new URL(Deno.env.get("SUPABASE_URL") ?? "").hostname !== LOCATION_STAGING_HOST) {
+    throw new HttpError(404, "Crew location is available in staging only.");
+  }
+  if (body.action === "location_list") {
+    if (!supervisor) throw new HttpError(403, "Only team supervisors can see live crew locations.");
+    return liveLocations(req, orgId);
+  }
+  if (!validId(body.shareId)) throw new HttpError(400, "Start a valid location share.");
+  const shift = await shiftInOrg(body.shiftId, orgId);
+  if (shift.worker_user_id !== userId) throw new HttpError(403, "You can share location only for your own shift.");
+  const filter = { shift_id: `eq.${shift.id}`, share_id: `eq.${body.shareId}` };
+  if (body.action === "location_stop") {
+    await db("rpc/stop_team_time_location", {}, "POST", { target_shift: shift.id, target_share: body.shareId });
+    return reply(req, { sharing: false });
+  }
+  if (shift.ended_at || shift.status !== "open") throw new HttpError(409, "Clock in before sharing location.");
+  const { latitude, longitude, accuracyMeters } = body;
+  if (typeof latitude !== "number" || !Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
+      typeof longitude !== "number" || !Number.isFinite(longitude) || Math.abs(longitude) > 180 ||
+      typeof accuracyMeters !== "number" || !Number.isFinite(accuracyMeters) || accuracyMeters < 0 || accuracyMeters > 1000) {
+    throw new HttpError(400, "Wait for a usable device location.");
+  }
+  await authorizedJob(orgId, userId, shift.job_id);
+  const point = { latitude, longitude, accuracy_meters: accuracyMeters, seen_at: now() };
+  if (body.action === "location_start") {
+    const started = await db("team_time_live_locations", { on_conflict: "shift_id", select: "shift_id" }, "POST", {
+      ...point, shift_id: shift.id, share_id: body.shareId,
+    });
+    if (!started.length) throw new HttpError(409, "This location share was stopped.");
+  } else {
+    // An existing share and a server-measured interval are both required.
+    const updated = await db("team_time_live_locations", {
+      ...filter, seen_at: `lte.${new Date(Date.now() - LOCATION_INTERVAL_MS).toISOString()}`, select: "shift_id",
+    }, "PATCH", point);
+    if (!updated.length) throw new HttpError(409, "Location share changed or was updated recently.");
+  }
+  return reply(req, { sharing: true, seenAt: point.seen_at });
+}
+
 async function mutate(req:Request,body:Record<string,unknown>,user:{id:string}){
  const action=body.action
  const {selected}=await context(user,body.orgId)
  if(!selected)throw new HttpError(400,'Select an organization first.')
  const org=selected.org_id,supervisor=SUPERVISORS.has(selected.role),at=now()
+ if (LOCATION_ACTIONS.has(String(action))) return handleLocation(req, body, org, user.id, supervisor)
  if(action==='configure_profile'){
   if(!supervisor)throw new HttpError(403,'Only a team manager can set worker types.')
   const workerId=body.workerId,type=body.workerType,subId=body.subcontractorId
