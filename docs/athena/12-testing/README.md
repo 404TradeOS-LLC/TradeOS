@@ -84,13 +84,12 @@ correct this section with the new numbers and the reason — do not silently
 overwrite them.
 
 A release target is the bar a release claim must clear; a regression floor
-is the line a later eval run must not cross. They are different on purpose:
-the floors (`EVAL_RETRIEVAL_F1_FLOOR` 1.0, `EVAL_ESTIMATE_ACCURACY_FLOOR`
-0.875, `EVAL_AGGREGATE_FLOOR` 0.9375 in `app/modules/athena-eval/runner.ts`)
-stop regressions below the measured baseline, while the targets below state
-what "ready to release" means. The eval enforces the floors; the targets
-are checked by reading the eval report on the release candidate. RT-1
-coincides with its floor; RT-2 and RT-3 sit above theirs.
+is the line a later eval run must not cross. The floors
+(`EVAL_RETRIEVAL_F1_FLOOR` 1.0, `EVAL_ESTIMATE_ACCURACY_FLOOR` 1.0,
+`EVAL_AGGREGATE_FLOOR` 1.0 in `app/modules/athena-eval/runner.ts`) were raised
+to 1.0 on Dec 4, 2026 (#1290), so each target now coincides with its floor.
+The eval enforces the floors; the targets are checked by reading the eval
+report on the release candidate.
 
 | # | Target | Baseline (Dec 2, 2026) | Status |
 | --- | --- | --- | --- |
@@ -328,6 +327,42 @@ any of these, or a floor decision admitting them as failing cases,
 is the next step after the live C1 comparison. The
 deterministic gate stays the gate: a model judge, if ever added, is
 supplemental scoring only (AIE-032), never the decision.
+
+### Founder decision — found gaps stay found gaps (Dec 7, 2026)
+
+Founder decision (Billy, Dec 7, 2026): the eight found gaps recorded
+above stay found gaps. They are NOT admitted as eval cases, and the
+routing floor stays 1.0 (`EVAL_ROUTING_ACCURACY_FLOOR` in
+`app/modules/athena-eval/runner.ts`; all four eval floors are 1.0
+since #1290, merged Dec 4, 2026).
+
+| # | Message | Today | Should be |
+| --- | --- | --- | --- |
+| 1 | "Show me the schedule for Friday" | mutate/high | Read-only schedule view |
+| 2 | "Who is working tomorrow?" | Draft fallback | Answer from the schedule |
+| 3 | "How many jobs do we have this week?" | Draft fallback | Answer from the schedule |
+| 4 | "How much for a mud job?" | Draft fallback | Price ask (contractor slang; also AIE-010 synonym-gap evidence) |
+| 5 | "What's drywall running these days?" | Draft fallback | Price ask |
+| 6 | "Price check on 2x4s" | Pricing lookup (RO-041) | Price ask |
+| 7 | "Submit a permit in IN." | Draft fallback | Start a permit filing |
+| 8 | "Take the patio line off the estimate" | knowledge_lookup/low | Remove a line (a change) |
+
+The math: admitting all eight as failing cases would move routing
+intent accuracy to 40/48 = 0.833 (95% CI [0.70, 0.91]), below the
+1.0 floor — the eval would go red. Admitting even one would give
+40/41 = 0.9756, still below 1.0. Current routing is 40/40
+(`npm run athena:eval` 24/24, Dec 6, 2026).
+
+Plan: fix the router first — the schedule-read work (messages 1–3)
+and the price-slang work (messages 4–6), plus the permit-filing (7)
+and estimate-line-removal (8) routing — then admit each gap as a
+case once it passes. Admitting a gap as a case before its routing
+fix exists would put the eval red with no fix in hand, so no gap
+moves from this list to `EVAL_ROUTING_CASES` until then.
+
+The explicit price-check alias closed gap 6. RO-041 passes using the existing
+Knowledge Engine and Costbook intents. The benchmark now measures 41/41 on
+intent and risk, and 39/41 on context selection. The floor stays 1.0.
 
 ### Live-scoring design (next step, not run)
 

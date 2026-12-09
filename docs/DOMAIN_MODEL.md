@@ -804,3 +804,7 @@ future delete path. The version-1 baseline now also freezes `customerId`,
 `serviceAddressId`, and the structured `serviceAddress` (id, label, line 1/2,
 city, state, postal code, country) accepted with the proposal; older baselines
 recorded without those fields keep them absent and are never rewritten.
+
+## Active crew GPS
+
+`team_time_live_locations` stores a single latest, optional device point per open `team_time_shifts` row. The shift owns the organization, worker and job identity. Location writes are scoped to the worker and the current share ID and are separate from time events. Clock-out deletes the row in the same transaction. Direct browser and regular app roles have no table access.

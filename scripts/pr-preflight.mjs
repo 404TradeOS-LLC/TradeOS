@@ -5,6 +5,7 @@ import {
   ensureConfigExists,
   evaluateOwnership,
   getChangedFiles,
+  getVersionOnlyCandidateDiffs,
   loadOwnershipConfig,
   repoPath,
   resolveBaseRef,
@@ -148,7 +149,11 @@ function main() {
   const config = loadOwnershipConfig(configPath);
   const baseRef = resolveBaseRef({ argsBase: args.base });
   const changedFiles = getChangedFiles(baseRef);
-  const ownership = evaluateOwnership({ changedFiles, config });
+  // Supply candidate diffs so a version-only workflow bump is exempt here
+  // exactly as in docs:check; without them the evaluator's default empty
+  // fileDiffs would report the owning docs as missing and --run would throw.
+  const fileDiffs = getVersionOnlyCandidateDiffs({ baseRef, changedFiles, config });
+  const ownership = evaluateOwnership({ changedFiles, config, fileDiffs });
   const preflight = buildPreflight({ baseRef, changedFiles, ownership });
 
   console.log(args.json ? JSON.stringify(preflight, null, 2) : formatPreflight(preflight));

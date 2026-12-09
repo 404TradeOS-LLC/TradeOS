@@ -42,8 +42,10 @@ import type {
 
 export const ABC_CATALOG_IMPORT_ITEMS_PER_PAGE = 1000;
 export const ABC_CATALOG_IMPORT_HIERARCHY_PER_PAGE = 50;
-/** Minimum free database space required before an import may start. */
-export const ABC_CATALOG_IMPORT_MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024;
+/** Default free-space reserve checked before each write batch. */
+export const ABC_CATALOG_IMPORT_MIN_FREE_BYTES = 256 * 1024 * 1024;
+/** A nonzero buffer for a page transaction, indexes, and the run checkpoint. */
+const ABSOLUTE_MIN_FREE_BYTES = 128 * 1024 * 1024;
 /**
  * Documented provider drift (issue #735): the sandbox listing holds
  * 258,491 items while the provider reports totalItems 258,494 — three
@@ -108,6 +110,8 @@ export interface AbcCatalogImportOptions {
    * Falls back to `ABC_CATALOG_DB_CAPACITY_BYTES`.
    */
   dbCapacityBytes?: number;
+  /** Free bytes to reserve before each batch; falls back to ABC_CATALOG_DB_MIN_FREE_BYTES. */
+  dbMinFreeBytes?: number;
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -383,21 +387,48 @@ async function readDatabaseUsedBytes(db: PrismaClient): Promise<number> {
     Prisma.sql`select pg_database_size(current_database()) as size`,
   );
   const size = rows[0]?.size;
-  if (typeof size === "bigint") return Number(size);
-  if (typeof size === "number") return size;
-  const parsed = Number(size);
-  if (!Number.isFinite(parsed) || parsed < 0) {
+  const parsed = size == null || size === "" ? NaN : Number(size);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
     throw new AbcCatalogImportError("catalog_import_headroom_unreadable");
   }
   return parsed;
 }
 
-function headroomErrorMessage(freeBytes: number, usedBytes: number, capacityBytes: number): string {
-  return "catalog_import_insufficient_headroom: " +
-    `database uses ${(usedBytes / 1024 / 1024).toFixed(1)} MB of ` +
-    `${(capacityBytes / 1024 / 1024 / 1024).toFixed(2)} GB capacity, ` +
-    `${(freeBytes / 1024 / 1024).toFixed(1)} MB free, ` +
-    `minimum ${(ABC_CATALOG_IMPORT_MIN_FREE_BYTES / 1024 / 1024 / 1024).toFixed(0)} GB free required`;
+function resolveHeadroom(options: Pick<AbcCatalogImportOptions, "dbCapacityBytes" | "dbMinFreeBytes">) {
+  const capacity = options.dbCapacityBytes ?? Number(process.env.ABC_CATALOG_DB_CAPACITY_BYTES);
+  if (!Number.isSafeInteger(capacity) || capacity <= 0) {
+    throw new AbcCatalogImportError(
+      "catalog_import_headroom_unconfigured",
+      "catalog_import_headroom_unconfigured: set ABC_CATALOG_DB_CAPACITY_BYTES to the verified database quota",
+    );
+  }
+  const configuredReserve = process.env.ABC_CATALOG_DB_MIN_FREE_BYTES;
+  const reserve = options.dbMinFreeBytes ??
+    (configuredReserve === undefined ? ABC_CATALOG_IMPORT_MIN_FREE_BYTES : Number(configuredReserve));
+  if (!Number.isSafeInteger(reserve) || reserve < ABSOLUTE_MIN_FREE_BYTES) {
+    throw new AbcCatalogImportError(
+      "catalog_import_invalid_headroom_reserve",
+      "catalog_import_invalid_headroom_reserve: free-space reserve must be at least 128 MiB",
+    );
+  }
+  return { capacity, reserve };
+}
+
+async function checkHeadroom(
+  db: PrismaClient,
+  report: AbcCatalogImportReport,
+  { capacity, reserve }: ReturnType<typeof resolveHeadroom>,
+  code: "catalog_import_insufficient_headroom" | "catalog_import_capacity_pause",
+): Promise<void> {
+  const used = await readDatabaseUsedBytes(db);
+  const free = capacity - used;
+  report.databaseUsedBytes = used;
+  report.databaseFreeBytes = free;
+  if (free < reserve) {
+    const mib = (bytes: number) => (bytes / 1048576).toFixed(1);
+    throw new AbcCatalogImportError(code,
+      `${code}: ${mib(used)} MiB used of ${mib(capacity)} MiB capacity; ${mib(free)} MiB free, ${mib(reserve)} MiB reserve required`);
+  }
 }
 
 interface RunState {
@@ -460,7 +491,7 @@ export async function runFullCatalogImport(
       now,
       log,
       recordFailedItem,
-      dbCapacityBytes: options.dbCapacityBytes,
+      headroom: resolveHeadroom(options),
     });
   }
 
@@ -628,37 +659,20 @@ export async function runFullCatalogImport(
       report.runId = run.id;
     }
 
-    // Pre-flight headroom gate (Phase 1 open check): the operator records
-    // total capacity from the Supabase dashboard; the importer measures
-    // live usage and refuses to start below ~2 GB free. No guesswork.
-    const capacityRaw = options.dbCapacityBytes ??
-      (process.env.ABC_CATALOG_DB_CAPACITY_BYTES ? Number(process.env.ABC_CATALOG_DB_CAPACITY_BYTES) : null);
-    const usedBytes = await readDatabaseUsedBytes(db);
-    report.databaseUsedBytes = usedBytes;
-    if (capacityRaw === null || capacityRaw === undefined || !Number.isFinite(capacityRaw) || capacityRaw <= 0) {
-      throw new AbcCatalogImportError(
-        "catalog_import_headroom_unconfigured",
-        "catalog_import_headroom_unconfigured: set ABC_CATALOG_DB_CAPACITY_BYTES to the database plan's included storage " +
-          "(Supabase dashboard → Settings → Database → disk usage vs plan) before importing",
-      );
-    }
-    const freeBytes = capacityRaw - usedBytes;
-    report.databaseFreeBytes = freeBytes;
-    if (freeBytes < ABC_CATALOG_IMPORT_MIN_FREE_BYTES) {
-      throw new AbcCatalogImportError(
-        "catalog_import_insufficient_headroom",
-        headroomErrorMessage(freeBytes, usedBytes, capacityRaw),
-      );
-    }
-    log(`[abc-catalog-import] run ${run.id} headroom ok: ${(usedBytes / 1048576).toFixed(1)} MB used, ${(freeBytes / 1048576).toFixed(1)} MB free`);
+    // Check the verified quota at startup and before every write batch.
+    const headroom = resolveHeadroom(options);
+    await checkHeadroom(db, report, headroom, "catalog_import_insufficient_headroom");
+    const checkBatchHeadroom = () => checkHeadroom(db, report, headroom, "catalog_import_capacity_pause");
+    log(`[abc-catalog-import] run ${run.id} headroom ok: ${report.databaseFreeBytes} bytes free`);
 
     // Hierarchy seed (idempotent upsert; re-run in full on resume).
     failurePhase = "hierarchy seed";
     await seedHierarchy(db, catalog, report, {
       now,
       log,
-      onPage: (page) => {
+      onPage: async (page) => {
         failurePage = page;
+        await checkBatchHeadroom();
       },
     });
 
@@ -676,6 +690,7 @@ export async function runFullCatalogImport(
         return report;
       }
       failurePage = pageNumber;
+      await checkBatchHeadroom();
       const page = await catalog.listRaw({
         pageNumber,
         itemsPerPage: ABC_CATALOG_IMPORT_ITEMS_PER_PAGE,
@@ -875,6 +890,10 @@ export async function runFullCatalogImport(
     contextParts.push(`checkpoint ${report.checkpointPage}`);
     contextParts.push(`hierarchy paths seen ${report.hierarchyPathsSeen}`);
     const failureDetail = `${detail} (${contextParts.join("; ")})`;
+    if (run && code === "catalog_import_capacity_pause") {
+      await finishRun("partial", `${failureDetail}; free space, then resume with --resume ${run.id}`);
+      return report;
+    }
     // A drift/partial finish already persisted its own status; anything
     // else fails the run with the checkpoint preserved.
     if (run && report.status === "succeeded") {
@@ -981,14 +1000,14 @@ async function seedHierarchy(
   db: PrismaClient,
   catalog: AbcCatalogImportCatalog,
   report: AbcCatalogImportReport,
-  deps: { now: () => Date; log: (line: string) => void; onPage?: (pageNumber: number) => void },
+  deps: { now: () => Date; log: (line: string) => void; onPage?: (pageNumber: number) => Promise<void> },
 ): Promise<void> {
   let pageNumber = 1;
   let providerTotalItems: number | null = null;
   let providerTotalPages: number | null = null;
   for (;;) {
     if (providerTotalPages !== null && pageNumber > providerTotalPages) break;
-    deps.onPage?.(pageNumber);
+    await deps.onPage?.(pageNumber);
     const page = await catalog.listHierarchyRaw(pageNumber, ABC_CATALOG_IMPORT_HIERARCHY_PER_PAGE);
     const pagination = page.pagination;
     if (providerTotalItems === null) {
@@ -1011,13 +1030,18 @@ async function seedHierarchy(
       paths.push({ pathKey: hierarchyPathKey(levels), levels });
       report.hierarchyPathsSeen += 1;
     }
+    // One transaction per seed page, with the same explicit budget as the
+    // item pages: Prisma defaults interactive transactions to a 5 s
+    // timeout, and a slow seed page against the remote database exceeds
+    // it (live run 47599876745 failed on page 7 with "Transaction not
+    // found" while pages 1-6 committed).
     await db.$transaction(async (tx) => {
       await setIngestionFlag(tx);
       const counts = await upsertHierarchyPaths(tx, paths, deps.now());
       report.hierarchyAdded += counts.added;
       report.hierarchyUpdated += counts.updated;
       report.hierarchySkipped += counts.skipped;
-    });
+    }, { timeout: 120_000, maxWait: 10_000 });
     deps.log(`[abc-catalog-import] hierarchy page ${pageNumber}/${providerTotalPages ?? "?"} committed: ${report.hierarchyPathsSeen} paths seen`);
     pageNumber += 1;
   }
@@ -1032,37 +1056,15 @@ async function runDryCount(
     now: () => Date;
     log: (line: string) => void;
     recordFailedItem: (itemNumber: string) => void;
-    dbCapacityBytes?: number;
+    headroom: ReturnType<typeof resolveHeadroom>;
   },
 ): Promise<AbcCatalogImportReport> {
-  // Counts only, no writes: reads run under the ingestion flag (the ingest
-  // SELECT policy is the only read path without an org session) inside
-  // transactions that perform no writes.
-  const capacityRaw = deps.dbCapacityBytes ??
-    (process.env.ABC_CATALOG_DB_CAPACITY_BYTES
-      ? Number(process.env.ABC_CATALOG_DB_CAPACITY_BYTES)
-      : null);
-  const usedBytes = await readDatabaseUsedBytes(db);
-  report.databaseUsedBytes = usedBytes;
-  if (capacityRaw === null || !Number.isFinite(capacityRaw) || capacityRaw <= 0) {
-    throw new AbcCatalogImportError(
-      "catalog_import_headroom_unconfigured",
-      "catalog_import_headroom_unconfigured: set ABC_CATALOG_DB_CAPACITY_BYTES to the database plan's included storage " +
-        "(Supabase dashboard → Settings → Database → disk usage vs plan) before importing",
-    );
-  }
-  const freeBytes = capacityRaw - usedBytes;
-  report.databaseFreeBytes = freeBytes;
-  if (freeBytes < ABC_CATALOG_IMPORT_MIN_FREE_BYTES) {
-    throw new AbcCatalogImportError(
-      "catalog_import_insufficient_headroom",
-      headroomErrorMessage(freeBytes, usedBytes, capacityRaw),
-    );
-  }
+  // Read-only dry runs use the same startup quota validation.
+  await checkHeadroom(db, report, deps.headroom, "catalog_import_insufficient_headroom");
   // Dry runs were silent: no per-page lines at all, so a stall (run
   // 45926477998, ~113 min with no output) left no signal about where it
   // stopped. Log progress like the write path does — counts only.
-  deps.log(`[abc-catalog-import] dry run headroom ok: ${(usedBytes / 1048576).toFixed(1)} MB used, ${(freeBytes / 1048576).toFixed(1)} MB free`);
+  deps.log(`[abc-catalog-import] dry run headroom ok: ${report.databaseFreeBytes} bytes free`);
 
   let providerTotalItems: number | null = null;
   let providerTotalPages: number | null = null;

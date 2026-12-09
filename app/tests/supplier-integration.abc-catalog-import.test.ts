@@ -742,6 +742,37 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     expect(fake.tx.abcCatalogHierarchy.findMany).toHaveBeenCalled();
   });
 
+  it("budgets the hierarchy-seed page transaction like the item-page transaction", async () => {
+    const fake = createFakeDb();
+    // The item carries no hierarchy, so the only hierarchy upserts in the
+    // run come from the seed page. That page transaction must carry the
+    // same 120 s budget as the item-page transaction: Prisma defaults an
+    // interactive transaction to 5 s, and a slow seed page against the
+    // remote database exceeds it — live run 47599876745 failed exactly
+    // there ("Transaction not found", hierarchy seed page 7, 350 paths
+    // seen) while the dry run, which never writes, passed.
+    const pages = [
+      { items: [rawItem("ABC-H01", { hierarchy: null })], totalItems: 1, totalPages: 1 },
+    ];
+    const txMock = (fake.db as Record<string, any>).$transaction as jest.Mock;
+    const hierarchyUpsert = fake.tx.abcCatalogHierarchy.upsert as jest.Mock;
+    const seedTransactions: Array<{ timeout?: number; maxWait?: number }> = [];
+    txMock.mockImplementation(async (fn: any, options: any) => {
+      const before = hierarchyUpsert.mock.calls.length;
+      const out = await fn(fake.tx);
+      if (hierarchyUpsert.mock.calls.length > before) {
+        seedTransactions.push({ timeout: options?.timeout, maxWait: options?.maxWait });
+      }
+      return out;
+    });
+    const report = await runImport(fake, fakeCatalog(pages));
+    expect(report.status).toBe("succeeded");
+    expect(report.hierarchyPathsSeen).toBe(1);
+    expect(seedTransactions).toHaveLength(1);
+    expect(seedTransactions[0].timeout).toBe(120_000);
+    expect(seedTransactions[0].maxWait).toBe(10_000);
+  });
+
   it("fails closed on an empty first page and retains stored data", async () => {
     const fake = createFakeDb();
     await runImport(fake, fakeCatalog([
@@ -868,7 +899,7 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
   });
 
   it("fails the headroom gate before any provider call", async () => {
-    const fake = createFakeDb({ usedBytes: BigInt(9 * 1024 * 1024 * 1024) });
+    const fake = createFakeDb({ usedBytes: BigInt(CAPACITY_BYTES - 255 * 1024 * 1024) });
     const catalog = fakeCatalog([
       { items: [rawItem("ABC-C01")], totalItems: 1, totalPages: 1 },
     ]);
@@ -878,6 +909,48 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     const failedRuns = [...fake.runs.values()].filter((row) => row.status === "failed");
     expect(failedRuns).toHaveLength(1);
     expect(failedRuns[0].error).toMatch(/catalog_import_insufficient_headroom/);
+  });
+
+  it("accepts a 2 GiB database with the new default reserve and pauses before the next page", async () => {
+    const MiB = 1024 * 1024;
+    const capacity = 2 * 1024 * MiB;
+    const fake = createFakeDb();
+    const usage = (fake.db as { $queryRaw: jest.Mock }).$queryRaw;
+    usage.mockResolvedValue([{ size: BigInt(capacity - 255 * MiB) }]);
+    for (let check = 0; check < 3; check++) {
+      usage.mockResolvedValueOnce([{ size: BigInt(capacity - 256 * MiB) }]);
+    }
+    const pages = [
+      { items: Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-CAP-${i}`)), totalItems: 1001, totalPages: 2 },
+      { items: [rawItem("ABC-CAP-LAST")], totalItems: 1001, totalPages: 2 },
+    ];
+    const catalog = fakeCatalog(pages);
+    const paused = await runImport(fake, catalog, { dbCapacityBytes: capacity });
+    expect(paused).toMatchObject({
+      status: "partial", checkpointPage: 1, itemsSeen: 1000, databaseFreeBytes: 255 * MiB,
+    });
+    expect(paused.error).toContain("catalog_import_capacity_pause");
+    expect(catalog.listRaw).toHaveBeenCalledTimes(1);
+    expect(fake.items.has("ABC-CAP-LAST")).toBe(false);
+    expect(fake.runs.get(paused.runId!)).toMatchObject({ status: "partial", checkpointPage: 1 });
+    expect(fake.getState()).toBeNull();
+
+    usage.mockResolvedValue([{ size: BigInt(capacity - 300 * MiB) }]);
+    const resumed = fakeCatalog(pages);
+    expect(await runImport(fake, resumed, { dbCapacityBytes: capacity, resumeRunId: paused.runId! }))
+      .toMatchObject({ status: "succeeded", checkpointPage: 2, itemsSeen: 1001 });
+    expect(resumed.listRaw).toHaveBeenCalledTimes(1);
+    expect(resumed.listRaw).toHaveBeenCalledWith(expect.objectContaining({ pageNumber: 2 }));
+    expect(fake.items.size).toBe(1001);
+  });
+
+  it("rejects an override that would disable the reserve", async () => {
+    const fake = createFakeDb();
+    const catalog = fakeCatalog([]);
+    await expect(runImport(fake, catalog, { dbMinFreeBytes: 0 }))
+      .rejects.toMatchObject({ code: "catalog_import_invalid_headroom_reserve" });
+    expect(catalog.listHierarchyRaw).not.toHaveBeenCalled();
+    expect(catalog.listRaw).not.toHaveBeenCalled();
   });
 
   it("fails closed when no database capacity is configured", async () => {
@@ -921,6 +994,8 @@ describe("abc catalog import CLI (issue #735, Phase 2)", () => {
       correlationId: "abc",
       dbCapacityBytes: 42,
     });
+    expect(parseArgs(["--db-min-free-bytes", "268435456"]).dbMinFreeBytes).toBe(268435456);
+    expect(() => parseArgs(["--db-min-free-bytes", "0"])).toThrow("invalid_import_arguments");
     expect(() => parseArgs(["--bogus"])).toThrow("invalid_import_arguments");
     expect(() => parseArgs(["--max-pages", "-1"])).toThrow("invalid_import_arguments");
   });
@@ -1003,7 +1078,7 @@ describe("abc catalog import CLI (issue #735, Phase 2)", () => {
     expect(report.error).toContain("ABC-902");
   });
 
-  it("requires at least ~2 GB free", () => {
-    expect(ABC_CATALOG_IMPORT_MIN_FREE_BYTES).toBe(2 * 1024 * 1024 * 1024);
+  it("defaults to a 256 MiB database reserve", () => {
+    expect(ABC_CATALOG_IMPORT_MIN_FREE_BYTES).toBe(256 * 1024 * 1024);
   });
 });

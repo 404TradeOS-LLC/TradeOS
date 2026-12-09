@@ -77,9 +77,10 @@ Since AIE-002 (2026-12-01) the Gemini adapter renders the admitted sections
 into the model input after the minimal scope block. `contextUsed` is
 assembly-level attribution: it lists the sections admitted into the assembled
 context, not a guarantee of what the model received. A section can still be
-withheld by the renderer's provider aggregate budget, in which case the
-prompt notes the withheld section(s) but `contextUsed` is not reconciled
-with what was actually sent. Rendering is allowlist-based (only
+withheld by the renderer's provider aggregate budget. A successful Gemini
+draft marks those existing entries with `modelInput: "withheld-budget"`
+from the renderer’s admission result. The count still describes assembled
+items. The Workspace shows the omission reason in place of the count. Rendering is allowlist-based (only
 human-meaningful fields; record ids, organization/user ids, permission
 names, and request ids never render) and fail-closed on tenant: the assembler
 stamps every section with the requesting `orgId`, and the adapter renders
@@ -108,11 +109,16 @@ model to repeat a number only as shown with its tag and never upgrade an
 gates) a draft is verified before it returns, for the supported assertion forms only (amounts; measurements only when measurement claims are admitted; statuses from the closed lifecycle vocabulary only when status claims are admitted): invented or `conflicting`
 values refuse it, `unverified` / `stale` values asserted as certain
 downgrade it with the qualifier appended, and the verdict + per-claim
-ledger land on the generation record (see the design doc §5). Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims yet (the AIE-006 reviewed registry is the first source). Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape. Since Slice 4 (AIE-005, 2026-12-02) each `contextUsed` entry carries the claims built from its section (`claims: { claimId, state }[]`, attached by the kernel after `buildClaims`; provider-section counts stay, and a section that yielded no claims omits the field), and the gate fails closed on source coverage: an asserted value whose matched claim carries zero evidence sources re-derives as `unknown` and the draft is refused. The D1/D2 decisions the tags depend on
+ledger land on the generation record (see the design doc §5). Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims: no admitted section carries a canonical named fact in a renderer-allowlisted field. Since AIE-006 (2026-12-05, design `docs/athena/roadmap/aie-006-source-authority-registry-design.md`) the Source Authority Registry is the first source — the kernel builds one per reviewed registry entry governing a resolved code/permit reference (`<citation> — <official URL>`, field `sourceAuthority`, `reviewed-registry` evidence) on the code-reference tool path, not from a context section, so registry fact claims ride the result's claim set and not `contextUsed` (no code-references provider section exists to attach them to). Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape. Since Slice 4 (AIE-005, 2026-12-02) each `contextUsed` entry carries the claims built from its section (`claims: { claimId, state }[]`, attached by the kernel after `buildClaims`; provider-section counts stay, and a section that yielded no claims omits the field), and the gate fails closed on source coverage: an asserted value whose matched claim carries zero evidence sources re-derives as `unknown` and the draft is refused. The D1/D2 decisions the tags depend on
 were made by the founder 2026-12-02: 90 days for supplier-influenced
 materials, 12 months for labor rates, a dated claim with no `asOfDate`
 caps at `unverified`; `unverified` claims are shown labelled "unverified
 — reference data, confirm before quoting".
+
+Chat uses the final Truth Protocol ledger to display the distinct matched claims
+in a delivered draft by response-time evidence state. The summary excludes
+unused context and refused drafts. The existing `contextUsed.claims` field
+continues to describe claims at assembly time.
 
 Since the stated-total path (fix-list item 17, part 2, 2026-12-04) the
 Truth Protocol also admits a third user-supplied fact kind, `amount`
@@ -147,6 +153,9 @@ total is also extractable from chat ("Total labor: $700" /
 "Contractor total: $700" / "Total: $700", never a bare `$700`) as an
 `owner-stated` fact. The extractor pattern is `STATED_TOTAL_PATTERN`
 in `claims.ts`.
+
+For an explicit “Price check on …” request, Knowledge Engine and Costbook
+search the named subject while the assembly keeps the original query.
 
 The kernel threads the user's message through as the assembly query
 (`AthenaContextAssemblyRequest.query`, included in the provider cache key so
@@ -318,8 +327,10 @@ the current UTC day, per organization, and the kernel pauses real drafts at
 `public.athena_org_daily_spend_usd` SECURITY DEFINER function, not a plain
 query, because the generation-runs SELECT policy is actor-scoped: a plain
 read would give non-admin actors a per-actor budget instead of the org-wide
-one. Context assembly itself is unchanged and read-only; the cap is
-a kernel-side budget guard on the provider call, not a context change.
+one. The kernel checks the ledger before generating a draft. Reaching a
+positive cap pauses drafts for the current UTC day. A configured zero cap
+blocks real drafts after the day rolls over as well. Context assembly stays
+read-only.
 
 ## S028 boundary
 

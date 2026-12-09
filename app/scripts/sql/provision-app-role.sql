@@ -36,8 +36,26 @@ grant select, insert, update, delete on all tables in schema public to :"role_na
 -- application roles.
 revoke all privileges on table public._prisma_migrations from :"role_name";
 
+-- Live crew GPS points are service-role-only: the migration revokes the
+-- application role, but this script's broad table grant runs after every
+-- deploy and would silently re-grant it. Keep this explicit exception after
+-- the broad table grant (same pattern as _prisma_migrations) so every
+-- idempotent role reprovision preserves the boundary. Conditional so
+-- standalone provisioning still works before the migration exists.
+select format('revoke all privileges on table public.team_time_live_locations from %I', :'role_name')
+where to_regclass('public.team_time_live_locations') is not null
+\gexec
+
+select format('revoke all privileges on table public.team_time_location_stops from %I', :'role_name')
+where to_regclass('public.team_time_location_stops') is not null
+\gexec
+
 grant usage, select on all sequences in schema public to :"role_name";
 grant execute on all functions in schema public to :"role_name";
+
+select format('revoke execute on function public.stop_team_time_location(uuid, uuid) from %I', :'role_name')
+where to_regprocedure('public.stop_team_time_location(uuid,uuid)') is not null
+\gexec
 
 alter default privileges in schema public grant select, insert, update, delete on tables to :"role_name";
 alter default privileges in schema public grant usage, select on sequences to :"role_name";

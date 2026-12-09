@@ -7,9 +7,11 @@ athenaObservabilityRouter.get("/overview", asyncHandler(athenaObservabilityContr
 athenaObservabilityRouter.get("/traces", asyncHandler(athenaObservabilityController.searchTraces));
 athenaObservabilityRouter.get("/traces/by-trace/:traceId", asyncHandler(athenaObservabilityController.getTrace));
 athenaObservabilityRouter.get("/traces/by-request/:requestId", asyncHandler(athenaObservabilityController.getTraceByRequest));
+athenaObservabilityRouter.get("/source-reviews", asyncHandler(athenaObservabilityController.sourceReviews));
 athenaObservabilityRouter.get("/tools", asyncHandler(athenaObservabilityController.toolMetrics));
 athenaObservabilityRouter.get("/models", asyncHandler(athenaObservabilityController.modelMetrics));
 athenaObservabilityRouter.get("/cost", asyncHandler(athenaObservabilityController.costSummary));
+athenaObservabilityRouter.get("/daily-spend", asyncHandler(athenaObservabilityController.dailySpend));
 athenaObservabilityRouter.get("/events", asyncHandler(athenaObservabilityController.eventHealth));
 athenaObservabilityRouter.get("/alerts", asyncHandler(athenaObservabilityController.alerts));
 athenaObservabilityRouter.get("/security-events", asyncHandler(athenaObservabilityController.securityEvents));

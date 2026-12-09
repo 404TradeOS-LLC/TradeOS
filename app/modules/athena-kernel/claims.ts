@@ -20,8 +20,10 @@
 // AIE-005 follow-up: dispatch + mobile sections yield `date` claims for a
 // job's rendered `scheduledStart`, and the extractor below yields
 // user-supplied `date` claims for closed-form dates in the request
-// message. No section builds `fact` claims yet (see
-// `buildClaimsFromSection`).
+// message. `fact` claims are built by `buildRegistryFactClaims` (AIE-006,
+// below) from reviewed registry entries — no section builds them, because
+// no admitted section carries a canonical named fact in a
+// renderer-allowlisted field.
 //
 // Founder decisions D1/D2 — DECIDED by Billy 2026-12-02 (recorded in the
 // PR body and in docs/athena/roadmap/aie-003-evidence-contracts-design.md
@@ -33,6 +35,13 @@
 import { createHash } from "node:crypto";
 import { normalizeCostDataProvenanceStatus } from "../costbook/provenance";
 import type { CostDataProvenanceStatus } from "../costbook/provenance";
+import { selectRenderedCodeReferences } from "../costbook/codes/registry";
+import {
+  SOURCE_AUTHORITY_REGISTRY,
+  findRegistryEntryForCodeReference,
+  revalidateByEndOfDay,
+  type SourceAuthorityEntry,
+} from "./sourceRegistry";
 import type {
   AthenaClaim,
   AthenaContextUsedEntry,
@@ -613,30 +622,63 @@ export interface SendLineClaimInput {
    * Provenance of the evidence. DB catalog rows carry no stored
    * provenance — the only `provenanceStatus` column in the schema is on
    * the research-candidate queue, not on CostItem/Material/LaborRate —
-   * so a catalog line is "unverified-legacy" by construction until the
-   * AIE-006 governed registry exists.
+   * so a catalog line is "unverified-legacy" by construction UNLESS the
+   * AIE-006 governed registry vouches for it (see `registry` below):
+   * a resolved reviewed entry supplies `documented` + the freshness
+   * datum, and the claim can then reach `verified` (or `stale` under
+   * D1 / past the entry's revalidate-by date).
    */
   provenanceStatus: CostDataProvenanceStatus;
   /** Freshness datum when one exists (Material.lastPriceUpdate; estimate creation for contractor-stated). */
   asOfDate?: string;
   orgId: string;
   priceKind?: PriceKind;
+  /**
+   * AIE-006 registry attestation for a catalog line: the reviewed entry
+   * that vouches for the row's price (`resolveCatalogRegistryEvidence`
+   * in `sourceRegistry.ts`). When present, the claim carries a second
+   * evidence source (`reviewed-registry`, `registry:<entry-id>`) with
+   * the same freshness datum and the entry's revalidate-by date as
+   * `expiresAt` — the audit trail for the `verified` state, and the
+   * mechanism by which a lapsed entry makes the claim `stale`. The
+   * registry source carries the same `asOfDate` as the org source on
+   * purpose: the D1 age check takes the freshest datum across
+   * evidence, so a recent review date must never mask an old price.
+   */
+  registry?: { entryId: string; asOfDate: string; expiresAt: string };
 }
 
 export function buildSendLineClaim(input: SendLineClaimInput, now: Date = new Date()): AthenaClaim {
   const subjectId = subjectIdForMaterial(input.subject, input.unit);
   const value = amountValue(input.subject, input.amount, input.unit);
-  const evidence: EvidenceSource = {
-    kind: input.evidenceKind,
-    providerId: "tradeos.costbook",
-    providerVersion: "1.0.0",
-    sourceId: input.sourceId,
-    fetchedAt: now.toISOString(),
-    provenanceStatus: input.provenanceStatus,
-    ...(input.asOfDate !== undefined ? { asOfDate: input.asOfDate } : {}),
-    orgId: input.orgId,
-  };
-  return toClaim("amount", input.field, value, subjectId, input.sourceId, [evidence], now, input.priceKind ?? priceKindForUnit(input.unit));
+  const evidence: EvidenceSource[] = [
+    {
+      kind: input.evidenceKind,
+      providerId: "tradeos.costbook",
+      providerVersion: "1.0.0",
+      sourceId: input.sourceId,
+      fetchedAt: now.toISOString(),
+      provenanceStatus: input.provenanceStatus,
+      ...(input.asOfDate !== undefined ? { asOfDate: input.asOfDate } : {}),
+      orgId: input.orgId,
+    },
+  ];
+  if (input.registry) {
+    evidence.push({
+      kind: "reviewed-registry",
+      providerId: "tradeos.athena.registry",
+      providerVersion: "1.0.0",
+      sourceId: `registry:${input.registry.entryId}`,
+      fetchedAt: now.toISOString(),
+      provenanceStatus: "documented",
+      asOfDate: input.registry.asOfDate,
+      expiresAt: input.registry.expiresAt,
+      // Shared governed data, not org-scoped — the same null org as a
+      // knowledge-reference source.
+      orgId: null,
+    });
+  }
+  return toClaim("amount", input.field, value, subjectId, input.sourceId, evidence, now, input.priceKind ?? priceKindForUnit(input.unit));
 }
 
 /**
@@ -656,6 +698,117 @@ export function findSendLineClaim(
 ): AthenaClaim | undefined {
   const subjectId = subjectIdForMaterial(subject, unit);
   return claims.find((claim) => claim.subjectId === subjectId && claim.field === field);
+}
+
+// --- AIE-006 Source Authority Registry: first `fact` claims -------------
+
+/** One resolved code/permit reference, as the code-reference tool returns it. */
+export interface RegistryFactInput {
+  citation: string;
+  issuer: string;
+  sourceUrl: string;
+}
+
+/**
+ * The first `fact` claims in the system (AIE-006; design §3.1, §6.3).
+ * One claim per reviewed registry entry that governs the input
+ * reference — a claim about the SOURCE, not about parcel applicability:
+ * "<citation> — <official URL>" is the exact form the code-reference
+ * tool renders, so Gate 2 exact-matches it when a draft repeats the
+ * citation, and the claim never supplies a price or a status the source
+ * did not state (a permit requirement for a parcel is not in the value
+ * at all — the reference's own `applicability` stays `unverified` and
+ * its `nextAction` still applies). Ungoverned references and pending
+ * families build no claim. State comes from the shared derivation:
+ * `documented` + in-window → `verified`; past the entry's
+ * revalidate-by date → `stale` via the evidence `expiresAt`.
+ */
+export function buildRegistryFactClaims(
+  inputs: readonly RegistryFactInput[],
+  now: Date = new Date(),
+  entries: readonly SourceAuthorityEntry[] = SOURCE_AUTHORITY_REGISTRY
+): AthenaClaim[] {
+  const claims: AthenaClaim[] = [];
+  for (const input of inputs) {
+    const entry = findRegistryEntryForCodeReference(
+      { citation: input.citation, issuer: input.issuer },
+      entries
+    );
+    // The registry attests only the URL in `authorityUrl`: the lookup
+    // matches citation + issuer, so a reference pairing a reviewed
+    // citation with a different (even allowlisted) URL builds no claim
+    // — the value must be a URL the review pass actually attested.
+    if (!entry || input.sourceUrl !== entry.authorityUrl) continue;
+    const value = `${input.citation} — ${input.sourceUrl}`;
+    const subjectId = hash(normalizeName(input.citation));
+    const evidence: EvidenceSource = {
+      kind: "reviewed-registry",
+      providerId: "tradeos.athena.context.code-references",
+      providerVersion: "1.0.0",
+      sourceId: `registry:${entry.id}`,
+      fetchedAt: now.toISOString(),
+      provenanceStatus: "documented",
+      ...(entry.asOfDate !== undefined ? { asOfDate: entry.asOfDate } : {}),
+      expiresAt: revalidateByEndOfDay(entry),
+      // Shared governed data, not org-scoped — the same null org as a
+      // knowledge-reference source.
+      orgId: null,
+    };
+    claims.push(toClaim("fact", "sourceAuthority", value, subjectId, evidence.sourceId, [evidence], now));
+  }
+  return claims;
+}
+
+function isCodeReferenceToolItem(value: unknown): value is RegistryFactInput & { county: string | null } {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.citation === "string" &&
+    value.citation.length > 0 &&
+    typeof value.issuer === "string" &&
+    value.issuer.length > 0 &&
+    typeof value.sourceUrl === "string" &&
+    value.sourceUrl.length > 0 &&
+    (value.county === null || value.county === undefined || typeof value.county === "string")
+  );
+}
+
+/**
+ * Fact claims from a code-reference tool result's `data` envelope
+ * (`{ items, total }`), for the kernel's tool-result path: the claims
+ * cover exactly the references the tool rendered (local-county first,
+ * at most three — `selectRenderedCodeReferences`), never the full
+ * matched set. The selection runs on the RAW rows first and invalid
+ * rows are dropped after — the same order the tool renders in — so a
+ * row with an empty citation/issuer/sourceUrl cannot shift the
+ * selection: claims are always a subset of what the contractor saw.
+ * Defensive by design: malformed tool data yields no claims and never
+ * throws — a missing claim is `unknown`, never a crash on the tool
+ * path. The kernel C013-validates every claim this returns before it
+ * reaches the client.
+ */
+export function buildRegistryFactClaimsFromToolData(
+  data: unknown,
+  now: Date = new Date(),
+  entries: readonly SourceAuthorityEntry[] = SOURCE_AUTHORITY_REGISTRY
+): AthenaClaim[] {
+  if (!isRecord(data)) return [];
+  const rawItems = asArray(data.items).filter(isRecord);
+  // Select the rendered three from the raw rows, exactly as the tool
+  // does, then drop invalid rows — never the other way around.
+  const rendered = selectRenderedCodeReferences(
+    rawItems as Array<Record<string, unknown> & { county: string | null }>
+  );
+  const items: Array<RegistryFactInput & { county: string | null }> = [];
+  for (const entry of rendered) {
+    if (!isCodeReferenceToolItem(entry)) continue;
+    items.push({
+      citation: entry.citation,
+      issuer: entry.issuer,
+      sourceUrl: entry.sourceUrl,
+      county: typeof entry.county === "string" ? entry.county : null,
+    });
+  }
+  return buildRegistryFactClaims(items, now, entries);
 }
 
 function evidenceForRow(
@@ -801,11 +954,11 @@ function buildClaimsFromSection(
   }
   // Slice 1 covers costbook + knowledgeEngine (amounts) and dispatch +
   // mobile (scheduled-start dates, AIE-005 follow-up). Other sections
-  // yield no claims. No section builds `fact` claims yet: no admitted
+  // yield no claims. No section builds `fact` claims: no admitted
   // section carries a canonical named fact in a renderer-allowlisted
-  // field — the AIE-006 reviewed registry is the design-named first
-  // source, and the verifier scans `fact` claims source-agnostically
-  // until it exists.
+  // field — the AIE-006 reviewed registry is the first source, and
+  // `fact` claims are built from it by `buildRegistryFactClaims`
+  // (below), not by this section builder.
 }
 
 /**

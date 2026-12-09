@@ -34,12 +34,13 @@ import { getAthenaFlags } from "./flags";
 import { assertTransition, getMaxRoundTrips, isTerminalState, nextRoundTripCount } from "./lifecycle";
 import { classifyAthenaCapability, evaluateAthenaPolicy } from "./policy";
 import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, resolveAthenaProvider, selectBudgetAdmittedSections } from "./provider";
-import { attachClaimsToContextUsed, buildClaims, extractUserSuppliedFacts } from "./claims";
+import { attachClaimsToContextUsed, buildClaims, buildRegistryFactClaimsFromToolData, extractUserSuppliedFacts } from "./claims";
+import { COSTBOOK_CODE_REFERENCES_TOOL_ID } from "../athena-tools/costbook/codeReferences.tool";
 import { assertValidAthenaClaim } from "./resultValidation";
 import { getDailySpendStatus, parseDailySpendCapUsd } from "./spendCap";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
-import { verifyDraftClaims } from "./truthprotocol";
-import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
+import { summarizeDraftEvidence, verifyDraftClaims } from "./truthprotocol";
+import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaDraftEvidence, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
 
 export const ATHENA_MAX_MESSAGE_LENGTH = 4_000;
 const DEFAULT_REQUEST_DEADLINE_MS = 15_000;
@@ -516,6 +517,10 @@ export class AthenaKernelService {
         // the last one let the active-job list overwrite the day's
         // schedule summary.
         const successfulToolResults: Pick<AthenaKernelResult, "summary" | "warnings" | "followUps">[] = [];
+        // AIE-006: code-reference tool results feed the first `fact`
+        // claims (the tool's `data` envelope, collected per successful
+        // call — the tool may run more than once in a plan).
+        const codeReferenceToolData: unknown[] = [];
 
         if (plan.status === "needs_clarification") {
           const decision = evaluateAthenaPolicy({ rawRole: input.actor.role, orgId: actor.orgId, userId: actor.userId, capability: "mutate_business_record" });
@@ -702,6 +707,9 @@ export class AthenaKernelService {
           }
 
           successfulToolResults.push(actionOutcome.result.toolResult);
+          if (step.toolId === COSTBOOK_CODE_REFERENCES_TOOL_ID) {
+            codeReferenceToolData.push(actionOutcome.result.toolResult.data);
+          }
           await recordAudit("execution_completed", { toolId: step.toolId, planId: plan.planId, stepId: step.stepId, summary: actionOutcome.result.toolResult.summary });
           await recordSecurityAudit("sensitive_action_completed", "succeeded", { decision: stepDecision.decision, planId: plan.planId, stepId: step.stepId, toolId: step.toolId, toolVersion: step.toolVersion, riskLevel: tool.risk }, { actionId: actionAuditId, approvalId: input.approvalId });
 
@@ -728,6 +736,26 @@ export class AthenaKernelService {
         await emitSpan("approval", "ok", Date.now() - policyStart, { planId: plan.planId, planStatus: plan.status, intent: plan.intent });
 
         if (successfulToolResults.length > 0) {
+          // AIE-006 — first `fact` claims: the code-reference tool's
+          // rendered references resolve against the governed registry
+          // and append as `reviewed-registry` fact claims on the
+          // result's claim set (C013-validated here, like the
+          // section-built claims above). They do NOT join `contextUsed`
+          // — no code-references provider section exists to attach
+          // them to — and Gate 2 does not run on this path: the tool
+          // text is deterministic tool output, not a model draft. The
+          // claims are the audit surface AIE-005 enforcement builds on.
+          const registryFactClaims = codeReferenceToolData.flatMap((data) =>
+            buildRegistryFactClaimsFromToolData(data, new Date())
+          );
+          if (registryFactClaims.length > 0) {
+            try {
+              for (const claim of registryFactClaims) assertValidAthenaClaim(claim);
+            } catch {
+              throw athenaValidationError("Athena could not validate the response before sending it.");
+            }
+            claims.push(...registryFactClaims);
+          }
           const combined: AthenaKernelResult = {
             success: true,
             executionId,
@@ -770,7 +798,24 @@ export class AthenaKernelService {
 
       await applyTransition("succeeded", "draft_response_completed");
       await executionStore.finalizeExecutionRecord({ executionId, safeSummary: draftResult.summary });
-      return { success: true, executionId, traceId, state: "succeeded", summary: draftResult.summary, message: draftResult.message, warnings: draftResult.warnings, followUps: [], contextUsed: draftResult.message === null ? [] : contextUsed, claims: draftResult.message === null ? [] : claims, telemetry: { traceId, executionId } };
+      const withheldProviders = new Set(draftResult.withheldContextProviderIds);
+      const reportedContext = contextUsed.map((entry): AthenaContextUsedEntry =>
+        withheldProviders.has(entry.providerId) ? { ...entry, modelInput: "withheld-budget" } : entry,
+      );
+      return {
+        success: true,
+        executionId,
+        traceId,
+        state: "succeeded",
+        summary: draftResult.summary,
+        message: draftResult.message,
+        warnings: draftResult.warnings,
+        followUps: [],
+        contextUsed: draftResult.message === null ? [] : reportedContext,
+        claims: draftResult.message === null ? [] : claims,
+        ...(draftResult.draftEvidence ? { draftEvidence: draftResult.draftEvidence } : {}),
+        telemetry: { traceId, executionId },
+      };
     } catch (error) {
       if (error instanceof AthenaAbortedError) {
         const isExpired = error.reason === "deadline_exceeded";
@@ -894,7 +939,13 @@ export class AthenaKernelService {
       retentionExpiresAt: Date;
       completedAt: Date;
     }) => Promise<void>;
-  }): Promise<{ summary: string; message: string | null; warnings: { code: string; message: string }[] }> {
+  }): Promise<{
+    summary: string;
+    message: string | null;
+    warnings: { code: string; message: string }[];
+    withheldContextProviderIds?: string[];
+    draftEvidence?: AthenaDraftEvidence;
+  }> {
     if (!input.flags.draftResponsesEnabled) {
       return { summary: "Athena acknowledged your request. Draft responses are disabled in this environment.", message: null, warnings: [{ code: "athena_draft_responses_disabled", message: "Draft responses are disabled in this environment." }] };
     }
@@ -906,23 +957,26 @@ export class AthenaKernelService {
     // Daily Gemini spend cap (founder-approved 2026-11-26): enforced before
     // EVERY real provider attempt. The kernel never re-fires generateDraft
     // inside one request, so each client-level retry is a fresh
-    // produceDraftResponse call and re-checks the cap - a retry can never
-    // double-spend past it. The fake provider never spends, so it is never
-    // capped. On a trip, no model call is made; the pause is recorded as a
+    // produceDraftResponse call and re-checks recorded spend. In-flight
+    // usage can still exceed the threshold. The fake provider never spends,
+    // so it is never capped. On a trip, the pause is recorded as a
     // model/error telemetry span (errorCode athena_daily_spend_cap_reached)
     // so it is visible in observability alongside the cost-spike alert.
     if (input.provider instanceof GoogleGeminiAthenaProvider) {
       const spend = await getDailySpendStatus({ orgId: input.orgId, capUsd: input.dailySpendCapUsd });
       if (spend.reached) {
+        const message = spend.capUsd === 0
+          ? "Athena draft responses are paused because the configured daily budget is zero."
+          : "Athena draft responses are paused because the daily budget has been reached. The budget resets at midnight UTC.";
         await input.emitSpan("model", "error", 0, {
           errorCode: "athena_daily_spend_cap_reached",
           dailySpendUsd: spend.spentUsd,
           dailySpendCapUsd: spend.capUsd,
         });
         return {
-          summary: "Athena draft responses are paused for today — the daily budget has been reached. They resume tomorrow.",
+          summary: message,
           message: null,
-          warnings: [{ code: "athena_daily_spend_cap_reached", message: "Athena draft responses are paused for today — the daily budget has been reached. They resume tomorrow." }],
+          warnings: [{ code: "athena_daily_spend_cap_reached", message }],
         };
       }
     }
@@ -978,6 +1032,8 @@ export class AthenaKernelService {
         summary: verification.verdict === "refused" ? "Athena couldn't verify that draft against your records." : "Athena prepared a draft response.",
         message: verification.text,
         warnings: verification.warnings,
+        withheldContextProviderIds: result.withheldContextProviderIds,
+        draftEvidence: summarizeDraftEvidence(verification.ledger),
       };
     } catch (error) {
       const errorCode = error instanceof AthenaAbortedError ? `athena_${error.reason}` : error instanceof AthenaKernelError ? error.code : "unknown";

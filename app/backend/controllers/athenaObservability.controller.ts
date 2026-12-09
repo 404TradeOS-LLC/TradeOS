@@ -1,8 +1,9 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { isAthenaObservabilityEnabled } from "../../modules/athena-kernel/flags";
-import { getCostSummary, getEventHealth, getModelMetrics, getOverviewMetrics, getToolMetrics } from "../../modules/athena-observability/metricsService";
+import { getCostSummary, getDailySpendVisibility, getEventHealth, getModelMetrics, getOverviewMetrics, getToolMetrics } from "../../modules/athena-observability/metricsService";
 import { getTrace, getTraceByRequest, searchTraces } from "../../modules/athena-observability/traceService";
+import { getSourceReviews } from "../../modules/athena-observability/sourceReviews";
 import { listAthenaAlerts } from "../../modules/athena-observability/alerts";
 import { athenaSecurityAuditEventTypes } from "../../modules/athena-audit/types";
 import { createPrismaAthenaAuditStore } from "../../modules/athena-audit/store";
@@ -115,6 +116,11 @@ const traceSearchQuerySchema = z
   .superRefine(validateWindowBounds);
 
 export const athenaObservabilityController = {
+  async dailySpend(req: Request, res: Response): Promise<void> {
+    const { orgId } = requireObservabilityAccess(req);
+    res.json(await getDailySpendVisibility(orgId));
+  },
+
   async overview(req: Request, res: Response): Promise<void> {
     const { orgId } = requireObservabilityAccess(req);
     const query = windowQuerySchema.parse(req.query);
@@ -146,6 +152,11 @@ export const athenaObservabilityController = {
       throw new ApiError(404, "Trace not found");
     }
     res.json(trace);
+  },
+
+  async sourceReviews(req: Request, res: Response): Promise<void> {
+    requireObservabilityAccess(req);
+    res.json({ sources: getSourceReviews() });
   },
 
   async toolMetrics(req: Request, res: Response): Promise<void> {

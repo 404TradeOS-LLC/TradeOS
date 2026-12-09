@@ -57,7 +57,8 @@ export function loadOwnershipConfig(filePath) {
   }
   const rules = validateEntries(parsed.rules, "rules", "requires");
   const exemptions = validateEntries(parsed.exemptions ?? [], "exemptions", "reason");
-  return { rules, exemptions };
+  const versionOnlyExemptions = validateEntries(parsed.versionOnlyExemptions ?? [], "versionOnlyExemptions", "reason");
+  return { rules, exemptions, versionOnlyExemptions };
 }
 
 function validateEntries(entries, fieldName, secondaryKey) {
@@ -105,23 +106,140 @@ export function getChangedFiles(baseRef, git = defaultGit) {
   }
 }
 
-export function evaluateOwnership({ changedFiles, config }) {
+const USES_VERSION_PATTERN = /^\s*(?:-\s+)?uses:\s*(\S+)@([^\s#]+)\s*$/;
+const VERSION_PATTERN = /^v?\d+(\.\d+)*$/;
+
+// A unified diff is version-only when every added and removed line is a
+// `uses:` version-pin change for the same action with a different version.
+// Detection keys on diff content, not on the PR author, so it behaves the
+// same locally and in CI: a Dependabot PR that also changes behavior is not
+// exempt, and a human version-only bump is. SHA-pinned actions, branch pins,
+// new or deleted files, and any non-`uses:` line are never version-only, so
+// those changes still require the owning docs (fail-safe direction).
+export function isVersionOnlyDiff(diffText) {
+  if (typeof diffText !== "string" || diffText.trim() === "") {
+    return false;
+  }
+  const removed = [];
+  const added = [];
+  for (const rawLine of diffText.split("\n")) {
+    const line = rawLine.replace(/\r$/, "");
+    if (
+      line === "" ||
+      line.startsWith(" ") ||
+      line.startsWith("diff ") ||
+      line.startsWith("index ") ||
+      line.startsWith("--- ") ||
+      line.startsWith("+++ ") ||
+      line.startsWith("@@ ") ||
+      line.startsWith("\\")
+    ) {
+      continue;
+    }
+    if (line.startsWith("-")) {
+      removed.push(line.slice(1));
+      continue;
+    }
+    if (line.startsWith("+")) {
+      added.push(line.slice(1));
+      continue;
+    }
+    return false;
+  }
+  if (removed.length === 0 || removed.length !== added.length) {
+    return false;
+  }
+  const parseUses = (text) => {
+    const match = USES_VERSION_PATTERN.exec(text);
+    if (!match) {
+      return null;
+    }
+    const [, action, version] = match;
+    if (!VERSION_PATTERN.test(version)) {
+      return null;
+    }
+    return { action, version };
+  };
+  const removedUses = removed.map(parseUses);
+  const addedUses = added.map(parseUses);
+  if (removedUses.some((entry) => entry === null) || addedUses.some((entry) => entry === null)) {
+    return false;
+  }
+  // Compare replacements at their original locations: the removed and added
+  // `uses:` lines appear in file order, so pairing by index keeps each
+  // replacement inside its original step. Sorting by action name would let
+  // two swapped actions (checkout <-> setup-node) pass as version-only while
+  // changing execution order and each step's inputs.
+  return removedUses.every((entry, index) => entry.action === addedUses[index].action && entry.version !== addedUses[index].version);
+}
+
+// Unified diff (zero context lines) for one file across committed, staged,
+// and unstaged changes against the base ref. A file with no diff in any of
+// those sources yields an empty string, which is never version-only.
+export function getFileDiff(baseRef, filePath, git = defaultGit) {
+  const parts = [];
+  for (const args of [
+    ["diff", "--unified=0", `${baseRef}...HEAD`, "--", filePath],
+    ["diff", "--unified=0", "--cached", "--", filePath],
+    ["diff", "--unified=0", "--", filePath],
+  ]) {
+    try {
+      const output = git(args);
+      if (output) {
+        parts.push(output);
+      }
+    } catch {
+      // The file may not exist in one of the compared trees; ignore.
+    }
+  }
+  return parts.join("\n");
+}
+
+// Diffs for the changed files that could qualify for a version-only
+// exemption. Files outside every versionOnlyExemptions path are not read,
+// and a file with no diff available is never version-only exempt.
+export function getVersionOnlyCandidateDiffs({ baseRef, changedFiles, config, git = defaultGit }) {
+  const candidates = changedFiles.filter((file) =>
+    (config.versionOnlyExemptions ?? []).some((entry) => entry.paths.some((pattern) => pathMatches(file, pattern))),
+  );
+  const fileDiffs = {};
+  for (const file of candidates) {
+    fileDiffs[file] = getFileDiff(baseRef, file, git);
+  }
+  return fileDiffs;
+}
+
+export function evaluateOwnership({ changedFiles, config, fileDiffs = {} }) {
   const changedSet = new Set(changedFiles);
   const docChanges = changedFiles.filter((file) => file.startsWith("docs/"));
   const exemptionMatches = collectMatches(changedFiles, config.exemptions);
   const exemptedFiles = new Set(
     changedFiles.filter((file) => config.exemptions.some((entry) => entry.paths.some((pattern) => pathMatches(file, pattern)))),
   );
+  // Version-only exemption (Dec 7, 2026 founder decision, option (a)): a file
+  // covered by a versionOnlyExemptions path is exempt only when its diff is
+  // version-only. The same every-triggering-file invariant applies: a rule is
+  // suppressed only when every file that triggers it is path-exempt or
+  // version-only exempt, so a version bump bundled with a behavior change
+  // still requires the owning docs.
+  const versionOnlyExemptedFiles = new Set(
+    changedFiles.filter(
+      (file) =>
+        (config.versionOnlyExemptions ?? []).some((entry) => entry.paths.some((pattern) => pathMatches(file, pattern))) &&
+        isVersionOnlyDiff(fileDiffs[file] ?? ""),
+    ),
+  );
   const matchingRules = collectMatches(changedFiles, config.rules);
   // An exemption suppresses a rule only when EVERY changed file that triggers
-  // the rule is covered by an exemption path. A rule still fires when any
-  // triggering file is not exempt, so exemptions can never silently waive a
-  // requirement for a change that also touches non-exempt paths.
+  // the rule is covered by an exemption path or is version-only exempt. A rule
+  // still fires when any triggering file is not exempt, so exemptions can
+  // never silently waive a requirement for a change that also touches
+  // non-exempt paths.
   const suppressedRules = [];
   const requiredDocs = new Set();
   for (const rule of matchingRules) {
     const triggerFiles = changedFiles.filter((file) => rule.paths.some((pattern) => pathMatches(file, pattern)));
-    if (triggerFiles.length > 0 && triggerFiles.every((file) => exemptedFiles.has(file))) {
+    if (triggerFiles.length > 0 && triggerFiles.every((file) => exemptedFiles.has(file) || versionOnlyExemptedFiles.has(file))) {
       suppressedRules.push(rule);
       continue;
     }
@@ -136,6 +254,7 @@ export function evaluateOwnership({ changedFiles, config }) {
     matchingRules,
     exemptionMatches,
     suppressedRules,
+    versionOnlyExemptedFiles: [...versionOnlyExemptedFiles].sort(),
     requiredDocs: [...requiredDocs].sort(),
     missingDocs,
   };
@@ -176,6 +295,10 @@ export function formatReport({ baseRef, result }) {
     for (const rule of result.suppressedRules) {
       lines.push(`  - ${rule.paths.join(", ")}`);
     }
+  }
+  if (result.versionOnlyExemptedFiles && result.versionOnlyExemptedFiles.length > 0) {
+    lines.push("Version-only changes (exempt from owning docs; every changed line is a uses: version pin):");
+    lines.push(...result.versionOnlyExemptedFiles.map((file) => `  - ${file}`));
   }
   if (result.requiredDocs.length === 0) {
     lines.push("Required documentation files: none");

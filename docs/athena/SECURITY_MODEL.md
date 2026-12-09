@@ -224,6 +224,16 @@ prompts, bearer tokens, and unrestricted record payloads are forbidden.
 
 ## Prompt-injection boundary
 
+The explicit price-check phrasing selects existing read-only pricing providers
+under their normal permission and tenant checks. The named subject is used as a
+search term and remains subject to the same price verification policy.
+
+The optional `draftEvidence` object contains only state counts derived from the
+existing draft verification result. The server does not add ledger rows,
+assertion values, source identifiers, or tenant identifiers to this object.
+
+Budget omission metadata marks only entries already present in authorized `contextUsed`. It carries no section contents, tenant identifiers, or names of denied or foreign sections.
+
 Prompt text, retrieved context, and model suggestions are untrusted input.
 Athena may summarize or route on that input, but it may not:
 
@@ -284,7 +294,7 @@ no raw draft text) are recorded on the generation record's provenance.
 Since Slice 4 (AIE-005, 2026-12-02) the gate also fails closed on source
 coverage: an asserted value whose matched claim carries zero evidence
 sources re-derives as `unknown` and the draft is refused.
-Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims yet (the AIE-006 reviewed registry is the first source). Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape — no new identifiers reach the client, since the validators check shape only.
+Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims: since AIE-006 (2026-12-05, design `docs/athena/roadmap/aie-006-source-authority-registry-design.md`) the Source Authority Registry is the first source — the kernel builds one per reviewed registry entry governing a resolved code/permit reference (`<citation> — <official URL>`, field `sourceAuthority`, `reviewed-registry` evidence, C013-validated) on the code-reference tool path. The registry adds no new PII or tenant surface: entries name public authorities (and, for new review passes, the human reviewer as recorded in the review), and a registry claim's evidence carries only the entry id (`registry:<entry-id>`) and the public citation + URL — no record ids, org ids, or permission names reach the model. Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape — no new identifiers reach the client, since the validators check shape only.
 The `customer-estimate` destination refuses `unverified` and `stale`
 amounts outright (D2), so an unverified price can never reach a
 customer-facing estimate draft without review — and since the send-path
@@ -400,9 +410,10 @@ off.
 The daily spend cap (`ATHENA_DAILY_SPEND_CAP_USD`, default $1.00/day, `0` = kill
 switch) bounds abuse of the key: once the day's recorded generation-run spend
 reaches the cap, the kernel returns a paused response and never calls the
-provider, so a runaway client or retry storm cannot burn unbounded Gemini spend.
-The cap is enforced per organization per UTC day from the generation-run ledger
-and checked before every provider attempt. Provider and request timeouts are
+provider. The cap is checked per organization per UTC day from the
+generation-run ledger before every provider attempt. Concurrent calls can
+pass the same check before their usage is recorded, and timed-out calls may
+consume provider usage that has yet to reach the ledger. Provider and request timeouts are
 terminal (`retryable: false`, Fluid PR-3): the kernel no longer invites a retry
 after a timeout, and the web client no longer offers "Retry safely" on a thrown
 504, so a timeout cannot start a retry storm that re-runs the whole kernel per
@@ -420,7 +431,9 @@ the caller's session org and raises 42501 unless the requested org equals the
 session org — it can never return another org's spend, and a call with no
 session org raises instead of silently returning 0. It is left with the
 default PUBLIC execute grant (migrations run before role provisioning); it
-reveals only the org's aggregate spend, never per-actor rows.
+reveals only the org's aggregate spend, never per-actor rows. The Athena
+observability endpoint exposes this total under its existing owner/admin
+role check and uses the organization derived from the authenticated session.
 ## Validation runtime dependency repair
 
 Zod 4.6.7 replaces vulnerable validation code, including the nested Vercel validator through `$zod`. Constrained oversized collections reject before element parsing in the regression test. GUID parsing preserves existing identifier syntax only; tool grants, server-side record checks, approval gates, idempotency and forced tenant RLS are unchanged. Production code does not use the bundled Zod 3 compatibility entry point. See `docs/architecture/API_VALIDATION_RUNTIME_UPGRADE.md` for dependency versions, verification and rollback.

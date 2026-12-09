@@ -1,3 +1,4 @@
+import { getPriceCheckSubject } from "../../athena-router/priceCheck";
 import type { AuthContext } from "../../../backend/auth/context";
 import { getRolePermissions } from "../../../domain";
 import { CostbookService } from "../../costbook/service";
@@ -173,7 +174,8 @@ export function createCostbookProvider(
         canonicalRole: input.actor.role,
         permissions: getRolePermissions(input.actor.role),
       };
-      const query = input.query?.trim();
+      const question = input.query?.trim();
+      const query = question ? getPriceCheckSubject(question) ?? question : undefined;
       // AIE-002: with a question, search the org catalog by name/SKU
       // instead of returning the first 5 materials regardless of what was
       // asked. The search is org-scoped inside the Costbook service, so the

@@ -99,6 +99,7 @@ export interface AthenaContextUsedEntry {
   providerId: string;
   label: string;
   itemCount: number;
+  modelInput?: "withheld-budget";
   /**
    * AIE-003 Slice 4 (AIE-005): the claims built from this provider's
    * section — claim id + assembly state per claim. Provider-section
@@ -170,6 +171,13 @@ export interface AthenaClaim {
   supersededBy?: string;       // claim id, when a conflicting claim was resolved
 }
 
+/** Response-time evidence states of distinct claims asserted in a delivered draft. */
+export interface AthenaDraftEvidence {
+  verified: number;
+  unverified: number;
+  stale: number;
+}
+
 export interface AthenaKernelResult {
   success: boolean;
   executionId: string;
@@ -187,6 +195,7 @@ export interface AthenaKernelResult {
    * assembled for the request; empty when nothing admitted yields a claim.
    */
   claims?: AthenaClaim[];
+  draftEvidence?: AthenaDraftEvidence;
   telemetry: AthenaTelemetryReference;
   voiceConfirmation?: AthenaVoiceConfirmationChallenge;
   error?: AthenaToolError;

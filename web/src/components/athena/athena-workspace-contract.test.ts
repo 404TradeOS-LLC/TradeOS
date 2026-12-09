@@ -51,7 +51,6 @@ test("Athena workspace renders truthful kernel states without inventing context 
   assert.match(workspace, /"awaiting_approval"/);
   assert.match(workspace, /"degraded"/);
   assert.match(workspace, /"denied"/);
-  assert.match(workspace, /What Athena could not fully verify/);
   // DES-4: the contractor confirmation card IS connected now. Awaiting
   // approval routes to the real approvals queue, and a job-scoped succeeded
   // result can be saved as a job note only after the contractor confirms it
@@ -114,6 +113,69 @@ test("DES-4 displays the latest response's context in the desktop rail and compa
   assert.match(jobSheet, /<JobAthenaWorkspace[\s\S]*\bcompact\b/);
 });
 
+test("Chat puts evidence warnings and operational notices under separate headings", async () => {
+  const workspace = await readSource("./athena-workspace.tsx");
+  const source = ts.createSourceFile("athena-workspace.tsx", workspace, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const resultCard = source.statements.find((statement) =>
+    ts.isFunctionDeclaration(statement) && statement.name?.text === "ResultCard"
+  );
+  assert.ok(resultCard);
+  const compiled = ts.transpileModule(`export ${resultCard.getText(source)}`, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  type Props = { result: AthenaKernelResult };
+  const exports: { ResultCard?: (props: Props) => ReturnType<typeof createElement> } = {};
+  vm.runInNewContext(compiled, {
+    exports,
+    require(specifier: string) {
+      assert.equal(specifier, "react/jsx-runtime");
+      return jsxRuntime;
+    },
+    statePresentation: () => ({ icon: () => null, label: "Complete", className: "" }),
+    cn: (...values: string[]) => values.join(" "),
+  });
+  const { ResultCard } = exports;
+  assert.ok(ResultCard);
+  const render = (
+    warnings: AthenaKernelResult["warnings"],
+    draftEvidence?: AthenaKernelResult["draftEvidence"],
+  ) => renderToStaticMarkup(createElement(ResultCard, {
+    result: {
+      success: true,
+      executionId: "execution-test",
+      traceId: "trace-test",
+      state: "succeeded",
+      summary: "Fixture response",
+      message: null,
+      warnings,
+      ...(draftEvidence ? { draftEvidence, message: "Here is the draft." } : {}),
+      followUps: [],
+      telemetry: { traceId: "trace-test", executionId: "execution-test" },
+    },
+  }));
+  const budget = { code: "athena_daily_spend_cap_reached", message: "The daily budget has been reached." };
+  const stale = { code: "truth_protocol_stale_claim", message: "The pricing source is stale." };
+  const review = { code: "truth_protocol_reviewed_label", message: "The contractor reviewed this line." };
+  const future = { code: "unknown_future_notice", message: "The request used a fallback." };
+
+  const mixed = render([budget, stale, future, review]);
+  const evidenceList = mixed.match(/Evidence notes<\/h3>([\s\S]*?)<\/ul>/)?.[1] ?? "";
+  const noticeList = mixed.match(/Request notices<\/h3>([\s\S]*?)<\/ul>/)?.[1] ?? "";
+  assert.match(evidenceList, /pricing source is stale[\s\S]*contractor reviewed this line/);
+  assert.doesNotMatch(evidenceList, /daily budget|used a fallback/);
+  assert.match(noticeList, /daily budget has been reached[\s\S]*request used a fallback/);
+  assert.doesNotMatch(noticeList, /pricing source is stale|reviewed this line/);
+  assert.doesNotMatch(render([budget]), /Evidence notes/);
+  assert.doesNotMatch(render([stale]), /Request notices/);
+  assert.doesNotMatch(render([]), /Evidence notes|Request notices|Claims checked in this draft/);
+  const reviewed = render([stale], { verified: 2, unverified: 0, stale: 1 });
+  assert.match(reviewed, /Claims checked in this draft<\/h3>/);
+  assert.match(reviewed, /2 verified/);
+  assert.match(reviewed, /1 stale/);
+  assert.doesNotMatch(reviewed, /0 unverified/);
+  assert.doesNotMatch(render([], { verified: 0, unverified: 0, stale: 0 }), /Claims checked in this draft/);
+});
+
 test("Context used renders ordered labels and counts and handles empty and older responses", async () => {
   const source = await readSource("./athena-context-used.tsx");
   const compiled = ts.transpileModule(source, {
@@ -140,6 +202,11 @@ test("Context used renders ordered labels and counts and handles empty and older
   assert.match(markup, /Context used<\/h3>/);
   assert.match(markup, /<ul[^>]*>[\s\S]*Mobile Field Context[\s\S]*3 items[\s\S]*Customer Context[\s\S]*2 items[\s\S]*Estimate Context[\s\S]*1 item<\/span>/);
   assert.doesNotMatch(markup, /No additional context used/);
+  const withheld = render({ result: { contextUsed: [
+    { providerId: "tradeos.athena.context.costbook", label: "Costbook Context", itemCount: 8, modelInput: "withheld-budget" },
+  ] } });
+  assert.match(withheld, /Omitted from model input to fit the context budget/);
+  assert.doesNotMatch(withheld, /8 items/);
   for (const props of [{ result: { contextUsed: [] } }, { result: {} }, {}]) {
     const empty = render(props);
     assert.match(empty, /<p[^>]*>No additional context used<\/p>/);

@@ -8,6 +8,11 @@ import {
   formatClaimTag,
   priceKindForUnit,
 } from "../athena-kernel/claims";
+import {
+  SOURCE_AUTHORITY_REGISTRY,
+  resolveCatalogRegistryEvidence,
+  type SourceAuthorityEntry,
+} from "../athena-kernel/sourceRegistry";
 import type { AthenaClaim, ClaimState } from "../athena-kernel/types";
 import { AssembliesDatabaseService } from "../assemblies-database/service";
 import { CostDatabaseService } from "../cost-database/service";
@@ -41,13 +46,20 @@ import { computeStatedTotalVariance, isOwnerStatedSourceKey, parseOwnerStatedCla
  * finding, not a blocker): the DB catalog tables carry NO stored
  * provenance — the only `provenanceStatus` column in the schema is on
  * the research-candidate queue (`CostbookResearchCandidate`), not on
- * CostItem / Material / LaborRate. Catalog lines therefore build with
- * provenance "unverified-legacy" and cap at `unverified` ("no recorded
- * source/date") in v1, passing labelled only after review; a `verified`
- * catalog claim is unachievable at service level until the AIE-006
- * governed registry lands. `asOfDate` comes from
- * `Material.lastPriceUpdate` when present; labor-backed lines have no
- * date (LaborRate carries none) and are dateless → `unverified`.
+ * CostItem / Material / LaborRate. A catalog line therefore builds
+ * with provenance "unverified-legacy" and caps at `unverified` ("no
+ * recorded source/date") in v1 — UNLESS the AIE-006 governed registry
+ * vouches for the row's supplier (`resolveCatalogRegistryEvidence`):
+ * a resolved reviewed entry supplies `documented` provenance + the
+ * freshness datum, so the claim can reach `verified`, or go `stale`
+ * under D1 / past the entry's revalidate-by date. The seed registry's
+ * catalog families are all `pending` (no review pass exists), so no
+ * seeded row verifies today — the mechanism is live, the attestation
+ * is not. `asOfDate` comes from `Material.lastPriceUpdate` when
+ * present, else the entry's data date; labor-backed lines have no date
+ * (LaborRate carries none) and are dateless → `unverified`. Assembly
+ * lines never resolve (their leaves may carry different suppliers) and
+ * stay `unverified-legacy`.
  *
  * The gate never trusts a state recorded at draft time: every claim
  * state is re-derived here from the current evidence at send time.
@@ -92,6 +104,15 @@ export interface BuildSendClaimsInput {
   proposalAmounts: SendProposalAmountsInput;
   orgId: string;
   now?: Date;
+  /**
+   * AIE-006: the registry the catalog resolution reads. Defaults to the
+   * seeded registry; tests inject a reviewed entry to exercise the
+   * verified path (the seed's catalog families are all `pending`, so
+   * no seeded row verifies). Never pass a registry whose entries have
+   * not been reviewed — the resolver validates them and resolves only
+   * `reviewed` entries.
+   */
+  registryEntries?: readonly SourceAuthorityEntry[];
 }
 
 export interface SendRefusedLine {
@@ -201,6 +222,8 @@ export function latestVerifiedSnapshot(
 
 interface CatalogEvidence {
   asOfDate: string | undefined;
+  /** Material's supplier name, for AIE-006 registry resolution (undefined when the material has no supplier). */
+  supplierName: string | undefined;
 }
 
 export async function buildSendClaimsForEstimate(input: BuildSendClaimsInput): Promise<SendGateBuild> {
@@ -306,13 +329,16 @@ export async function buildSendClaimsForEstimate(input: BuildSendClaimsInput): P
     costItemIds.length > 0
       ? await prisma.costItem.findMany({
           where: { id: { in: costItemIds }, orgId: input.orgId },
-          select: { id: true, material: { select: { lastPriceUpdate: true } } },
+          select: { id: true, material: { select: { lastPriceUpdate: true, supplier: { select: { name: true } } } } },
         })
       : [];
   const costItemEvidence = new Map<string, CatalogEvidence>(
     costItems.map((item) => [
       item.id,
-      { asOfDate: item.material?.lastPriceUpdate?.toISOString() },
+      {
+        asOfDate: item.material?.lastPriceUpdate?.toISOString(),
+        supplierName: item.material?.supplier?.name,
+      },
     ])
   );
 
@@ -353,7 +379,17 @@ export async function buildSendClaimsForEstimate(input: BuildSendClaimsInput): P
         orgId: input.orgId,
         now,
         costItemEvidence,
-        currentUnitCost: () => costDatabase.getUnitCost(line.costItemId as string, line.quantity, undefined, input.orgId).then((breakdown) => breakdown.totalUnitCost),
+        registryEntries: input.registryEntries ?? SOURCE_AUTHORITY_REGISTRY,
+        currentUnitCost: () =>
+          costDatabase
+            .getUnitCost(line.costItemId as string, line.quantity, undefined, input.orgId)
+            .then((breakdown) => ({
+              total: breakdown.totalUnitCost,
+              // The registry vouches for the material supplier only:
+              // a composite cost (material + labor/equipment) is
+              // material-only exactly when the other legs contribute $0.
+              materialOnly: breakdown.laborCostPerUnit === 0 && breakdown.equipmentCostPerUnit === 0,
+            })),
       });
       if (outcome.claim) {
         claims.push(outcome.claim);
@@ -370,7 +406,13 @@ export async function buildSendClaimsForEstimate(input: BuildSendClaimsInput): P
         orgId: input.orgId,
         now,
         asOfDate,
-        currentUnitCost: () => assembliesDatabase.getAssemblyUnitCost(line.assemblyId as string, undefined, new Set(), input.orgId).then((result) => result.unitCost),
+        registryEntries: input.registryEntries ?? SOURCE_AUTHORITY_REGISTRY,
+        currentUnitCost: () =>
+          assembliesDatabase
+            .getAssemblyUnitCost(line.assemblyId as string, undefined, new Set(), input.orgId)
+            // Assemblies never resolve to the registry (their leaves may
+            // carry different suppliers), so materialOnly is always false.
+            .then((result) => ({ total: result.unitCost, materialOnly: false })),
       });
       if (outcome.claim) {
         claims.push(outcome.claim);
@@ -481,7 +523,15 @@ async function resolveCatalogLine(input: {
   now: Date;
   costItemEvidence?: Map<string, CatalogEvidence>;
   asOfDate?: string;
-  currentUnitCost: () => Promise<number>;
+  registryEntries?: readonly SourceAuthorityEntry[];
+  /**
+   * The line's current catalog unit cost, plus whether it is a
+   * material-only cost. The registry vouches for the material supplier
+   * alone, so only a material-only cost may be promoted to
+   * `documented` on material evidence — a composite cost keeps
+   * `unverified` even when its material leg is reviewed.
+   */
+  currentUnitCost: () => Promise<{ total: number; materialOnly: boolean }>;
 }): Promise<{ claim: AthenaClaim | null; outcome: SendLineOutcome; refusal: SendRefusedLine | null }> {
   const { line } = input;
   const sourceId = (line.costItemId ?? line.assemblyId) as string;
@@ -495,7 +545,7 @@ async function resolveCatalogLine(input: {
   if (line.costItemId && !input.costItemEvidence?.has(line.costItemId)) {
     return noClaim("no catalog record found for this line (the catalog row was deleted or belongs to another organization)");
   }
-  let current: number;
+  let current: { total: number; materialOnly: boolean };
   try {
     current = await input.currentUnitCost();
   } catch (error) {
@@ -510,7 +560,7 @@ async function resolveCatalogLine(input: {
   }
   // Kind 2 accepts only an amount that still equals its catalog source.
   // A mismatch is drift (kind 4) — never a kind-2 pass.
-  if (round2(line.unitCost) !== round2(current)) {
+  if (round2(line.unitCost) !== round2(current.total)) {
     return {
       claim: null,
       outcome: { lineId: line.id, description: line.description, claimId: null, state: "drift", label: null },
@@ -518,13 +568,34 @@ async function resolveCatalogLine(input: {
         lineId: line.id,
         subject: line.description,
         value: money(line.lineCost),
-        reason: `price no longer matches its catalog source (line ${money(line.unitCost)} per ${line.unitOfMeasure}, catalog ${money(current)} per ${line.unitOfMeasure})`,
+        reason: `price no longer matches its catalog source (line ${money(line.unitCost)} per ${line.unitOfMeasure}, catalog ${money(current.total)} per ${line.unitOfMeasure})`,
         fix: DRIFT_FIX,
       },
     };
   }
   const asOfDate =
     input.asOfDate ?? input.costItemEvidence?.get(line.costItemId as string)?.asOfDate;
+  // AIE-006: a direct catalog line resolves to the reviewed registry
+  // entry that vouches for its supplier, when one exists. The entry
+  // supplies `documented` provenance + the freshness datum, so the
+  // claim can reach `verified` (or `stale` under D1 / past the entry's
+  // revalidate-by date). Assembly lines never resolve — their leaves
+  // may carry different suppliers — and keep `unverified-legacy`.
+  // A composite cost item never resolves either: its material evidence
+  // vouches for the material leg only, not the labor/equipment legs
+  // folded into the same unit cost. An unresolvable line is unchanged:
+  // `unverified` by construction.
+  const registry =
+    line.costItemId && current.materialOnly
+      ? resolveCatalogRegistryEvidence(
+          {
+            supplierName: input.costItemEvidence?.get(line.costItemId)?.supplierName,
+            asOfDate,
+            now: input.now,
+          },
+          input.registryEntries ?? SOURCE_AUTHORITY_REGISTRY
+        )
+      : null;
   const claim = buildSendLineClaim(
     {
       subject: line.description,
@@ -533,10 +604,16 @@ async function resolveCatalogLine(input: {
       field: "lineAmount",
       sourceId,
       evidenceKind: "org-record",
-      provenanceStatus: "unverified-legacy",
-      ...(asOfDate !== undefined ? { asOfDate } : {}),
+      provenanceStatus: registry ? "documented" : "unverified-legacy",
+      ...(registry ? { asOfDate: registry.asOfDate } : asOfDate !== undefined ? { asOfDate } : {}),
       orgId: input.orgId,
-      priceKind: priceKindForUnit(line.unitOfMeasure),
+      // The entry's declared price window governs a resolved line — a
+      // material price on a "day" line still ages on 90 days. Only
+      // unresolved lines fall back to the unit classifier.
+      priceKind: registry?.priceKind ?? priceKindForUnit(line.unitOfMeasure),
+      ...(registry
+        ? { registry: { entryId: registry.entryId, asOfDate: registry.asOfDate, expiresAt: registry.expiresAt } }
+        : {}),
     },
     input.now
   );

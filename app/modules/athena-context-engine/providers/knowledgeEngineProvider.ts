@@ -1,3 +1,4 @@
+import { getPriceCheckSubject } from "../../athena-router/priceCheck";
 import { createHash } from "node:crypto";
 import { KnowledgeRuntimeService } from "../../knowledge-runtime/service";
 import { KnowledgeSearchResult, KnowledgeStats, KnowledgeTrade } from "../../knowledge-runtime/types";
@@ -59,7 +60,8 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
     async provide(input): Promise<AthenaContextProviderFetchResult<AthenaKnowledgeEngineContextData>> {
       const stats = knowledgeRuntimeService.getStats();
       const trades = knowledgeRuntimeService.listTrades();
-      const query = input.query?.trim();
+      const question = input.query?.trim();
+      const query = question ? getPriceCheckSubject(question) ?? question : undefined;
       // AIE-002: with a question, return the reference items the question
       // matches (cost items first, then assemblies) alongside the summary
       // metadata. The assembler includes the query in this provider's cache

@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-08-28
+last_verified: 2026-12-06
 source_of_truth: false
 related_code:
   - web/src/app/(app)/portal
@@ -99,6 +99,31 @@ file, never a form value. The authenticated `(app)/portal` accept/decline
 surface is unchanged and separate. See
 [proposals.md](proposals.md) and the DES-10-F7 amendment in
 [ADR-010](../decisions/ADR-010-customer-magic-link-portal.md).
+
+## Verified-snapshot Investment + D2 labels (send-path §5, §12 Q5 — 2026-12-06)
+
+Both proposal views — the public customer page
+(`/customer-portal/proposals/[proposalId]`) and the staff portal preview
+(`/portal/proposals/[proposalId]`) — render the Investment through the
+shared `ProposalInvestment` component
+(`web/src/components/proposals/proposal-investment.tsx`, resolver
+`web/src/lib/proposal-investment.ts`), so the customer and the contractor
+read the same record. When a verified snapshot exists (frozen at the last
+gated `send` / `acceptOffline` / `resend`, see the send-path design
+`docs/athena/roadmap/customer-estimate-send-path-design.md` §2), the
+portal shows the snapshot's frozen amounts instead of the live proposal
+amounts: a final price renders with the snapshot's total label, and a
+price range renders both frozen endpoints ("$low – $high") with each
+endpoint's range label. Identical labels render once. Drafts and
+proposals sent before the gate landed have no snapshot and fall back to
+the live amounts, without labels. Per-line labels have no portal amount
+to attach to — the portal shows the Investment and the allowances, not
+the estimate lines — so a line claim reaches the customer through the
+derived total label (§6: the total carries the weakest input's label),
+and each allowance carries its own label in the selections &
+allowances list. This is rendering only: no gate, checklist, or schema
+change. The §12 founder decisions (2026-12-06) keep the gate label-only
+(Q5: finish the portal labels first, do not flip to refuse-only).
 
 ## Closeout handoff
 

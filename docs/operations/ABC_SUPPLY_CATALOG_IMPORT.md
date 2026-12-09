@@ -128,7 +128,13 @@ records it from the Supabase dashboard (Settings → Database → disk usage
 vs the plan's included storage). **Without a capacity figure the import
 fails closed** (`catalog_import_headroom_unconfigured`); the importer
 never guesses headroom. The workflow also runs a read-only `psql`
-headroom step first and echoes used/free MB in its summary.
+headroom step first and echoes used/free MB in its summary. Every `psql`
+step in the workflow (TLS guard, headroom, stored-counts) appends
+`sslrootcert=system` to the writer URL when the owner-placed URL does
+not already set one: #1320 had pointed only the TLS step at the system
+roots, and dry run 47540474816 failed at the headroom step with a
+missing root-certificate file until the append was applied to all four
+`psql_url` constructions.
 
 For the disposable runner the capacity is its disk (10 GiB default). For
 a staging run the operator must replace it with the staging plan's
@@ -186,7 +192,7 @@ wiring, TLS `verify-full` preflight + bootstrap guard assertions, live
 headroom gate) runs first; `import` runs when no `resume_run_id` is
 given; `resume` runs instead when one is given. The preflight asserts
 the database name is `tradeos_abc_catalog_staging`, the role is
-`tradeos_abc_catalog_writer`, the connection is TLS, the writer holds
+`tradeos_abc_catalog_writer`, the connection is TLS (proven client-side: psql `\conninfo` must show the psql 18 table row `SSL Connection|true` — the runner installs psql 18, which rewrote `\conninfo` as a table, so the psql <=17 sentence `SSL connection (protocol: ...)` is still accepted as an alternative but no longer matches on the runner; dry run 47535641518 failed on exactly that mismatch, and the failure branch now prints the conninfo output — the earlier server-side guard read the stock `pg_stat_ssl` view, which observes the pooler-to-server leg behind the pooled host, not the client leg; dry run 47532309899 failed on it), the writer holds
 no superuser/BYPASSRLS privilege, all four tables exist with forced
 RLS and the `catalog_read` / `ingestion_insert` / `ingestion_update`
 policies, the writer has exactly SELECT/INSERT/UPDATE (no DELETE or

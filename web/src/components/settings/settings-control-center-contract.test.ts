@@ -267,3 +267,14 @@ test("Athena diagnostics links protect unsaved Settings changes", async () => {
   assert.match(source, /href="\/athena\/ops" onNavigate=\{confirmSettingsNavigation\}/);
   assert.match(source, /href="\/athena\/models" onNavigate=\{confirmSettingsNavigation\}/);
 });
+
+test("Athena Models shows the current UTC spend guard separately from history", async () => {
+  const page = await readSource("../../app/(app)/athena/models/page.tsx");
+
+  assert.match(page, /getAthenaDailySpend\(token\)\.catch\(\(\) => null\)/);
+  assert.match(page, /Daily Gemini circuit breaker/);
+  assert.match(page, /Recorded spend today/);
+  assert.match(page, /active\.state === "reached"/);
+  assert.match(page, /Daily spend status unavailable/);
+  assert.match(page, /In-flight requests may add spend/);
+});

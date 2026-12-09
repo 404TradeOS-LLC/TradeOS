@@ -113,7 +113,8 @@ The web product has two distinct Athena surfaces:
 The reusable browser client lives at `web/src/lib/athena-client.ts` and supports only the public chat contract: message, optional conversation id, optional selected scope, safe interaction metadata, and optional idempotency key. The current contractor workspace deliberately does not generate a `conversationId`, because the platform does not yet have a durable contractor conversation/session lifecycle behind that reference; visible turns are page-local UI history. The workspace renders only fields present in `AthenaKernelResult`. It does not infer hidden planner steps, tool arguments, provider payloads, or business-state changes.
 
 The workspace's **Context used** section shows the latest response's
-`contextUsed` provider labels and item counts. An empty or older response
+`contextUsed` provider labels and item counts. For Gemini sections withheld
+by the renderer’s context budget, the panel shows the omission reason. An empty or older response
 with no attribution shows “No additional context used.” The job route
 reuses the same section in its desktop rail and compact mobile sheet. See
 [Context used in chat responses](07-context-engine/README.md#context-used-in-chat-responses)
@@ -134,9 +135,21 @@ on the generation record. Since the send-path implementation (2026-12-04, design
 (`claims: { claimId, state }[]`; provider-section counts stay), and the
 gate fails closed on source coverage: an asserted value whose matched
 claim carries zero evidence sources re-derives as `unknown` and the draft
-is refused. Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims yet (the AIE-006 reviewed registry is the first source). Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape. The workspace does not
+is refused. Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims: no admitted section carries a canonical named fact in a renderer-allowlisted field. Since AIE-006 (2026-12-05, design `docs/athena/roadmap/aie-006-source-authority-registry-design.md`) the Source Authority Registry is the first source of `fact` claims — the kernel builds one per reviewed registry entry governing a resolved code/permit reference (`<citation> — <official URL>`, field `sourceAuthority`, `reviewed-registry` evidence, C013-validated) on the code-reference tool path, where they are C013-validated audit metadata attached to the tool result — the Truth Protocol gate (`verifyDraftClaims`) does not run on that path, because the tool text is deterministic tool output rather than a model draft (the gate scans them like any other admitted claim when they are admitted to a model draft). The seeded code/permit entries (Vigo UZO, Indiana DHS, INDOT; reviewed 2026-11-08) yield `verified` fact claims while inside their 365-day revalidation window; the seeded catalog families (ABC, BLS PPI/OEWS, INDOT unit prices) are `pending` and build no claims. Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape. The workspace does not
 render claim states yet (AIE-029 evidence-aware UX); the field is present
 in `AthenaKernelResult` for later slices.
+
+Chat presents Truth Protocol warnings under **Evidence notes**. Warnings about
+request handling, such as a budget pause or a provider fallback, appear under
+**Request notices**. Both use the kernel’s existing safe summaries.
+
+Chat recognizes “Price check on …” and searches the named subject through
+Knowledge Engine and the existing authorized Costbook provider.
+
+**Claims checked in this draft** shows verified, unverified, and stale counts for
+distinct claims the Truth Protocol matched at delivery. Chat omits the section
+when the draft was refused or no claims matched. Claim-level source attribution
+remains a separate follow-up.
 
 An `awaiting_approval` envelope reports that confirmation is required and
 points authorized users to the approvals queue. A future contractor
@@ -293,6 +306,10 @@ A configured key can still fail on a chat request, which returns a safe error
 summary. Staging-first verification with a real Gemini call is required before any
 production env change; the API key is a Vercel env var only, supplied by the
 founder via the Secure Vault.
+
+## Athena daily spend visibility
+
+The owner/admin Models & Cost page shows recorded daily spend, the circuit-breaker trigger, and the UTC reset boundary. Concurrent in-flight requests can add spend. The panel follows the deployment provider configuration and does not change the spending check.
 
 ## Daily Gemini spend cap (2026-11-26)
 
@@ -521,3 +538,7 @@ The full budget table, sources, and measured values live in Volume 12.
 ### Jobsite photos and dictation
 
 The shared Today, job, and Athena composers support one photo with a local preview and browser dictation into the editable draft. Send requires an explicit tap. An unanswered photo defaults to a request to describe visible conditions. Photo requests are draft-only and require Gemini. Dictation uses the browser’s speech service and submits the edited text through the ordinary chat contract.
+
+## Source review status
+
+Owners and admins can view the deployed Source Authority Registry’s review state, data date and revalidation dates in Athena Ops. The panel uses the registry’s evidence freshness calculation and makes no source network requests.

@@ -160,3 +160,24 @@ export function listCodeReferences(query: CodeReferenceQuery): {
     total: items.length,
   };
 }
+
+/**
+ * The references a code/permit answer actually shows: local-county
+ * references first, then statewide ones, at most three — the same
+ * bound the code-reference tool renders in its summary. The AIE-006
+ * registry builds `fact` claims from exactly this set (claims cover
+ * only facts the contractor saw), so the selector lives here, next to
+ * the reference type, and both call sites share it instead of each
+ * re-implementing the order. Generic over the reference shape: callers
+ * with validated partials (the claim builder's tool-data parsing) pass
+ * the `county` field only.
+ */
+export function selectRenderedCodeReferences<T extends Pick<CodeReference, "county">>(
+  items: readonly T[]
+): T[] {
+  const localReferences = items.filter((item) => item.county !== null);
+  return [
+    ...localReferences,
+    ...items.filter((item) => item.county === null),
+  ].slice(0, 3);
+}

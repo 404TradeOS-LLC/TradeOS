@@ -2168,6 +2168,10 @@ export interface AthenaModelMetric {
   latencyMsP95: number | null;
 }
 
+export type AthenaDailySpend =
+  | { state: "inactive" }
+  | { state: "below_limit" | "reached"; estimatedSpendUsd: number; capUsd: number; resetsAt: string };
+
 export interface AthenaCostSummary {
   window: AthenaMetricsWindow;
   totalEstimatedUsd: number;
@@ -2220,6 +2224,20 @@ function buildAthenaWindowQuery(window: AthenaMetricsWindowParams): string {
   return qs ? `?${qs}` : "";
 }
 
+export interface AthenaSourceReview {
+  id: string;
+  title: string;
+  authority: string;
+  state: "pending" | "reviewed" | "stale" | "superseded" | "retired";
+  dataAsOf: string | null;
+  lastReviewedAt: string | null;
+  revalidateBy: string | null;
+}
+
+export function getAthenaSourceReviews(token: string, signal?: AbortSignal) {
+  return apiFetch<{ sources: AthenaSourceReview[] }>("/api/v1/athena/observability/source-reviews", { token, cache: "no-store", signal });
+}
+
 export function getAthenaObservabilityOverview(token: string, window: AthenaMetricsWindowParams = {}) {
   return apiFetch<AthenaOverviewMetrics>(`/api/v1/athena/observability/overview${buildAthenaWindowQuery(window)}`, { token });
 }
@@ -2256,6 +2274,14 @@ export function getAthenaToolMetrics(token: string, window: AthenaMetricsWindowP
 
 export function getAthenaModelMetrics(token: string, window: AthenaMetricsWindowParams = {}) {
   return apiFetch<AthenaModelMetric[]>(`/api/v1/athena/observability/models${buildAthenaWindowQuery(window)}`, { token });
+}
+
+export function getAthenaDailySpend(token: string) {
+  return apiFetch<AthenaDailySpend>("/api/v1/athena/observability/daily-spend", {
+    token,
+    cache: "no-store",
+    signal: AbortSignal.timeout(3_000),
+  });
 }
 
 export function getAthenaCostSummary(token: string, window: AthenaMetricsWindowParams = {}) {

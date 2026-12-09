@@ -29,9 +29,14 @@ export function AthenaContextUsed({ result }: { result?: Pick<AthenaKernelResult
         <p className="mt-2 text-sm text-muted-foreground">No additional context used</p>
       ) : (
         <ul className="mt-2 grid gap-2">
-          {providers.map(({ providerId, label, itemCount }) => (
+          {providers.map(({ providerId, label, itemCount, modelInput }) => (
             <li key={providerId} className="text-sm text-foreground">
-              {label} <span className="text-xs text-muted-foreground">· {itemCount} {itemCount === 1 ? "item" : "items"}</span>
+              {label}{" "}
+              <span className="text-xs text-muted-foreground">
+                · {modelInput === "withheld-budget"
+                  ? "Omitted from model input to fit the context budget"
+                  : `${itemCount} ${itemCount === 1 ? "item" : "items"}`}
+              </span>
             </li>
           ))}
         </ul>

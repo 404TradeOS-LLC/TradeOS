@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { TodayExperience } from "@/components/dashboard/today-experience";
 import { JobsiteWeather } from "@/components/dashboard/jobsite-weather";
+import { CrewGpsPanel } from "@/components/dashboard/crew-gps-panel";
+import { isTeamTimeEnabled } from "@/lib/team-time-config";
 import { TodayAccessState } from "@/components/dashboard/today-access-state";
 import { loadTodayData } from "@/lib/today-data";
 import { isFirstRunRedirectNeeded } from "@/lib/onboarding-first-run";
@@ -25,6 +27,9 @@ export default async function DashboardPage() {
     <TodayExperience
       data={data}
       weather={<Suspense fallback={null}><JobsiteWeather work={data.work} /></Suspense>}
+      crewGps={isTeamTimeEnabled() && data.dispatchOrganizationId
+        ? <CrewGpsPanel key={data.dispatchOrganizationId} orgId={data.dispatchOrganizationId} timeZone={data.viewer.timeZone} />
+        : undefined}
     />
   );
 }

@@ -10,7 +10,7 @@ related_docs:
 
 # Crew GPS staging acceptance
 
-The [crew GPS candidate](https://github.com/404TradeOS-LLC/TradeOS/pull/1294) is selected by its full current PR head SHA. The runner pins the reviewed migration `20261204183000_add_team_time_live_locations` to SHA-256 `637dc63aaa065d64d01a8e1a55360ff4bc6a07699c217750282782e87de8452c` and apply additionally requires that exact PR head to be approved in the staging Environment. The Stop-fence revision of the Edge entrypoint has SHA-256 `8aa3174043eb844d6f5cf547230eeb758c282b0028757d778e97a212e4608f77`. Verify Edge source identity against the same candidate before deploying. On December 4, staging reported the GPS migration and table absent and Team & Time Edge v7 with JWT verification enabled.
+The [crew GPS candidate](https://github.com/404TradeOS-LLC/TradeOS/pull/1294) is selected by its full current PR head SHA. The runner pins the reviewed migration `20261204183000_add_team_time_live_locations` to SHA-256 `637dc63aaa065d64d01a8e1a55360ff4bc6a07699c217750282782e87de8452c` and apply additionally requires that exact PR head to be approved in the staging Environment. The Stop-fence revision of the Edge entrypoint has SHA-256 `ea3007a0711b9ffa9d1c98fa0b3241d6a953e02c0016e2a789afeb76ab834827`. Verify Edge source identity against the same candidate before deploying. On December 4, staging reported the GPS migration and table absent and Team & Time Edge v7 with JWT verification enabled.
 
 ## Protected migration
 

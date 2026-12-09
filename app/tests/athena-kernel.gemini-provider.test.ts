@@ -1,7 +1,7 @@
 import { ATHENA_PROVIDER_AGGREGATE_BUDGET } from "../modules/athena-context-engine/budget";
 import { AthenaKernelError } from "../modules/athena-kernel/errors";
 import { buildClaims } from "../modules/athena-kernel/claims";
-import { GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, selectBudgetAdmittedSections } from "../modules/athena-kernel/provider";
+import { GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, selectBudgetAdmittedSections, type AthenaProviderResult } from "../modules/athena-kernel/provider";
 import type { AthenaAIContext, AthenaClaim, AthenaProviderSection } from "../modules/athena-kernel/types";
 
 // Deliberately fake key material: the adapter must never echo a key into an
@@ -577,7 +577,7 @@ describe("GoogleGeminiAthenaProvider", () => {
     }
 
     /** Mirrors the kernel path: one budget decision, then claims, then the model call. */
-    async function draftWithClaims(context: AthenaAIContext, message: string): Promise<{ userText: string; systemPrompt: string; claims: AthenaClaim[] }> {
+    async function draftWithClaims(context: AthenaAIContext, message: string): Promise<{ userText: string; systemPrompt: string; claims: AthenaClaim[]; result: AthenaProviderResult }> {
       const { admitted } = selectBudgetAdmittedSections(context);
       const claims = buildClaims({
         sections: Object.fromEntries(admitted.map((entry) => [entry.key, entry.section])),
@@ -589,7 +589,7 @@ describe("GoogleGeminiAthenaProvider", () => {
         capturedBody = String(init.body);
         return geminiOkResponse(successPayload());
       }) as unknown as typeof fetch;
-      await provider().generateDraft({
+      const result = await provider().generateDraft({
         message,
         context,
         claims,
@@ -601,7 +601,7 @@ describe("GoogleGeminiAthenaProvider", () => {
         contents: Array<{ parts: Array<{ text: string }> }>;
       };
       const userText = body.contents.flatMap((content) => content.parts.map((part) => part.text)).join("\n");
-      return { userText, systemPrompt: body.system_instruction.parts[0].text, claims };
+      return { userText, systemPrompt: body.system_instruction.parts[0].text, claims, result };
     }
 
     it("tags an admitted KE reference row unverified with the D2(a) label and a documented org row verified", async () => {
@@ -633,9 +633,13 @@ describe("GoogleGeminiAthenaProvider", () => {
       expect(systemPrompt).toContain("never upgrade an 'unverified' or 'stale' claim to a certain statement");
     });
 
-    it("a section withheld by budget renders no rows and no claim tags (one budget decision, §3.1)", async () => {
+    it.each([
+      { scope: "same workspace", orgId: "org-123", withheld: ["tradeos.athena.context.costbook"] },
+      { scope: "another workspace", orgId: "foreign-org", withheld: undefined },
+    ])("reports only the eligible oversized section ($scope)", async ({ orgId, withheld }) => {
       const context = makeContext({
         costbook: makeSection({
+          orgId,
           source: { providerId: "tradeos.athena.context.costbook", providerVersion: "1.0.0" },
           data: { materials: [{ materialId: "mat-huge", name: "X".repeat(100_000), unitOfMeasure: "ft", unitCost: 1 }] },
         }),
@@ -646,12 +650,18 @@ describe("GoogleGeminiAthenaProvider", () => {
         }),
       });
 
-      const { userText, claims } = await draftWithClaims(context, "What does the steel stud install cost?");
+      context.customers = makeSection({
+        orgId: "foreign-org",
+        source: { providerId: "foreign-context", providerVersion: "1.0.0" },
+        data: { customers: [{ name: "Foreign fixture" }] },
+      });
+      const { userText, claims, result } = await draftWithClaims(context, "What does the steel stud install cost?");
+      expect(result.withheldContextProviderIds).toEqual(withheld);
 
-      // The oversized costbook section is withheld: no claims from it, no
-      // rows rendered, no tags for it. The small knowledge section renders
-      // with its tag.
-      expect(claims.every((claim) => !claim.value.includes("X".repeat(100)))).toBe(true);
+      // Only the admitted knowledge row can contribute a claim or tag.
+      expect(claims).toHaveLength(1);
+      expect(claims[0].value).toContain("Steel Stud Install");
+      expect(userText).not.toContain("Foreign fixture");
       expect(userText).not.toContain("X".repeat(100));
       expect(userText).not.toContain("$1.00");
       expect(userText).toContain("[claim: unverified — reference data, confirm before quoting]");

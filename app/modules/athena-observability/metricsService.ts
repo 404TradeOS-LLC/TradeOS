@@ -1,4 +1,6 @@
 import { prisma } from "../../db/client";
+import { resolveAthenaConfiguration } from "../athena-kernel/configuration";
+import { getDailySpendStatus, getUtcDayWindow } from "../athena-kernel/spendCap";
 import { computeTraceCompleteness } from "./completeness";
 import type { AthenaKernelState, AthenaTelemetryCost, AthenaTelemetrySpanType } from "../athena-kernel/types";
 import type { AthenaCostSummary, AthenaEventHealthSummary, AthenaMetricsWindow, AthenaModelMetric, AthenaOverviewMetrics, AthenaTelemetrySpan, AthenaToolMetric } from "./types";
@@ -13,6 +15,22 @@ import type { AthenaCostSummary, AthenaEventHealthSummary, AthenaMetricsWindow, 
 // only ever imports `prisma` (the RLS-scoped proxy from app/db/client.ts),
 // never basePrisma, and passes orgId explicitly in every where clause as
 // defense in depth on top of RLS.
+
+export async function getDailySpendVisibility(orgId: string) {
+  const { flags, provider, dailySpendCapUsd } = resolveAthenaConfiguration();
+  if (!flags.kernelEnabled || !flags.draftResponsesEnabled || provider.mode !== "google") {
+    return { state: "inactive" } as const;
+  }
+
+  const now = new Date();
+  const spend = await getDailySpendStatus({ orgId, capUsd: dailySpendCapUsd, now });
+  return {
+    state: spend.reached ? "reached" : "below_limit",
+    estimatedSpendUsd: spend.spentUsd,
+    capUsd: spend.capUsd,
+    resetsAt: getUtcDayWindow(now).end.toISOString(),
+  } as const;
+}
 
 export interface AthenaMetricsQuery {
   orgId: string;
