@@ -136,7 +136,10 @@ test("Chat puts evidence warnings and operational notices under separate heading
   });
   const { ResultCard } = exports;
   assert.ok(ResultCard);
-  const render = (warnings: AthenaKernelResult["warnings"]) => renderToStaticMarkup(createElement(ResultCard, {
+  const render = (
+    warnings: AthenaKernelResult["warnings"],
+    draftEvidence?: AthenaKernelResult["draftEvidence"],
+  ) => renderToStaticMarkup(createElement(ResultCard, {
     result: {
       success: true,
       executionId: "execution-test",
@@ -145,6 +148,7 @@ test("Chat puts evidence warnings and operational notices under separate heading
       summary: "Fixture response",
       message: null,
       warnings,
+      ...(draftEvidence ? { draftEvidence, message: "Here is the draft." } : {}),
       followUps: [],
       telemetry: { traceId: "trace-test", executionId: "execution-test" },
     },
@@ -163,7 +167,13 @@ test("Chat puts evidence warnings and operational notices under separate heading
   assert.doesNotMatch(noticeList, /pricing source is stale|reviewed this line/);
   assert.doesNotMatch(render([budget]), /Evidence notes/);
   assert.doesNotMatch(render([stale]), /Request notices/);
-  assert.doesNotMatch(render([]), /Evidence notes|Request notices/);
+  assert.doesNotMatch(render([]), /Evidence notes|Request notices|Claims checked in this draft/);
+  const reviewed = render([stale], { verified: 2, unverified: 0, stale: 1 });
+  assert.match(reviewed, /Claims checked in this draft<\/h3>/);
+  assert.match(reviewed, /2 verified/);
+  assert.match(reviewed, /1 stale/);
+  assert.doesNotMatch(reviewed, /0 unverified/);
+  assert.doesNotMatch(render([], { verified: 0, unverified: 0, stale: 0 }), /Claims checked in this draft/);
 });
 
 test("Context used renders ordered labels and counts and handles empty and older responses", async () => {

@@ -115,6 +115,11 @@ materials, 12 months for labor rates, a dated claim with no `asOfDate`
 caps at `unverified`; `unverified` claims are shown labelled "unverified
 — reference data, confirm before quoting".
 
+Chat uses the final Truth Protocol ledger to display the distinct matched claims
+in a delivered draft by response-time evidence state. The summary excludes
+unused context and refused drafts. The existing `contextUsed.claims` field
+continues to describe claims at assembly time.
+
 Since the stated-total path (fix-list item 17, part 2, 2026-12-04) the
 Truth Protocol also admits a third user-supplied fact kind, `amount`
 (beside `measurement` and `date`), with a new evidence kind

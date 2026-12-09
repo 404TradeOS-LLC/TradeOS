@@ -177,6 +177,11 @@ function ResultCard({
       requestNotices.push(warning);
     }
   }
+  const claimCounts = [
+    { label: "verified", count: result.draftEvidence?.verified },
+    { label: "unverified", count: result.draftEvidence?.unverified },
+    { label: "stale", count: result.draftEvidence?.stale },
+  ].filter(({ count }) => typeof count === "number" && Number.isSafeInteger(count) && count > 0);
   const warningGroups = [
     { title: "Evidence notes", warnings: evidenceNotes },
     { title: "Request notices", warnings: requestNotices },
@@ -194,6 +199,15 @@ function ResultCard({
 
       <p className="mt-3 text-sm leading-6 text-foreground sm:text-[15px]">{result.summary}</p>
       {detail ? <p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p> : null}
+
+      {claimCounts.length > 0 ? (
+        <div className="mt-4 border-t border-border/60 pt-4">
+          <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-foreground">Claims checked in this draft</h3>
+          <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-foreground">
+            {claimCounts.map(({ label, count }) => <li key={label}>{count} {label}</li>)}
+          </ul>
+        </div>
+      ) : null}
 
       {warningGroups.map(({ title, warnings }) => (
         <div key={title} className="mt-4 rounded-xl border border-warning/30 bg-warning/10 p-3">

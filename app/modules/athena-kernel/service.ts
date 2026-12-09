@@ -39,8 +39,8 @@ import { COSTBOOK_CODE_REFERENCES_TOOL_ID } from "../athena-tools/costbook/codeR
 import { assertValidAthenaClaim } from "./resultValidation";
 import { getDailySpendStatus, parseDailySpendCapUsd } from "./spendCap";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
-import { verifyDraftClaims } from "./truthprotocol";
-import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
+import { summarizeDraftEvidence, verifyDraftClaims } from "./truthprotocol";
+import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaDraftEvidence, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
 
 export const ATHENA_MAX_MESSAGE_LENGTH = 4_000;
 const DEFAULT_REQUEST_DEADLINE_MS = 15_000;
@@ -802,7 +802,20 @@ export class AthenaKernelService {
       const reportedContext = contextUsed.map((entry): AthenaContextUsedEntry =>
         withheldProviders.has(entry.providerId) ? { ...entry, modelInput: "withheld-budget" } : entry,
       );
-      return { success: true, executionId, traceId, state: "succeeded", summary: draftResult.summary, message: draftResult.message, warnings: draftResult.warnings, followUps: [], contextUsed: draftResult.message === null ? [] : reportedContext, claims: draftResult.message === null ? [] : claims, telemetry: { traceId, executionId } };
+      return {
+        success: true,
+        executionId,
+        traceId,
+        state: "succeeded",
+        summary: draftResult.summary,
+        message: draftResult.message,
+        warnings: draftResult.warnings,
+        followUps: [],
+        contextUsed: draftResult.message === null ? [] : reportedContext,
+        claims: draftResult.message === null ? [] : claims,
+        ...(draftResult.draftEvidence ? { draftEvidence: draftResult.draftEvidence } : {}),
+        telemetry: { traceId, executionId },
+      };
     } catch (error) {
       if (error instanceof AthenaAbortedError) {
         const isExpired = error.reason === "deadline_exceeded";
@@ -931,6 +944,7 @@ export class AthenaKernelService {
     message: string | null;
     warnings: { code: string; message: string }[];
     withheldContextProviderIds?: string[];
+    draftEvidence?: AthenaDraftEvidence;
   }> {
     if (!input.flags.draftResponsesEnabled) {
       return { summary: "Athena acknowledged your request. Draft responses are disabled in this environment.", message: null, warnings: [{ code: "athena_draft_responses_disabled", message: "Draft responses are disabled in this environment." }] };
@@ -1019,6 +1033,7 @@ export class AthenaKernelService {
         message: verification.text,
         warnings: verification.warnings,
         withheldContextProviderIds: result.withheldContextProviderIds,
+        draftEvidence: summarizeDraftEvidence(verification.ledger),
       };
     } catch (error) {
       const errorCode = error instanceof AthenaAbortedError ? `athena_${error.reason}` : error instanceof AthenaKernelError ? error.code : "unknown";
