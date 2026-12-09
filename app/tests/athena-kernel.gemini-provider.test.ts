@@ -633,9 +633,13 @@ describe("GoogleGeminiAthenaProvider", () => {
       expect(systemPrompt).toContain("never upgrade an 'unverified' or 'stale' claim to a certain statement");
     });
 
-    it("a section withheld by budget renders no rows and no claim tags (one budget decision, §3.1)", async () => {
+    it.each([
+      { scope: "same workspace", orgId: "org-123", withheld: ["tradeos.athena.context.costbook"] },
+      { scope: "another workspace", orgId: "foreign-org", withheld: undefined },
+    ])("reports only the eligible oversized section ($scope)", async ({ orgId, withheld }) => {
       const context = makeContext({
         costbook: makeSection({
+          orgId,
           source: { providerId: "tradeos.athena.context.costbook", providerVersion: "1.0.0" },
           data: { materials: [{ materialId: "mat-huge", name: "X".repeat(100_000), unitOfMeasure: "ft", unitCost: 1 }] },
         }),
@@ -652,12 +656,12 @@ describe("GoogleGeminiAthenaProvider", () => {
         data: { customers: [{ name: "Foreign fixture" }] },
       });
       const { userText, claims, result } = await draftWithClaims(context, "What does the steel stud install cost?");
-      expect(result).toMatchObject({ withheldContextProviderIds: ["tradeos.athena.context.costbook"] });
+      expect(result.withheldContextProviderIds).toEqual(withheld);
 
-      // The oversized costbook section is withheld: no claims from it, no
-      // rows rendered, no tags for it. The small knowledge section renders
-      // with its tag.
-      expect(claims.every((claim) => !claim.value.includes("X".repeat(100)))).toBe(true);
+      // Only the admitted knowledge row can contribute a claim or tag.
+      expect(claims).toHaveLength(1);
+      expect(claims[0].value).toContain("Steel Stud Install");
+      expect(userText).not.toContain("Foreign fixture");
       expect(userText).not.toContain("X".repeat(100));
       expect(userText).not.toContain("$1.00");
       expect(userText).toContain("[claim: unverified — reference data, confirm before quoting]");
