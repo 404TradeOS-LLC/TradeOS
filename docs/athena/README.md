@@ -143,8 +143,9 @@ Chat presents Truth Protocol warnings under **Evidence notes**. Warnings about
 request handling, such as a budget pause or a provider fallback, appear under
 **Request notices**. Both use the kernel’s existing safe summaries.
 
-Chat recognizes “Price check on …” and searches the named subject through
-Knowledge Engine and the existing authorized Costbook provider.
+Chat recognizes “Price check on …” and “What’s … running these days?” and
+searches the named subject through Knowledge Engine and the existing authorized
+Costbook provider.
 
 **Claims checked in this draft** shows verified, unverified, and stale counts for
 distinct claims the Truth Protocol matched at delivery. Chat omits the section

@@ -112,7 +112,7 @@ Chat identifies assembled sections withheld by Gemini’s context budget. The ex
 
 ## Athena price checks
 
-“Price check on …” routes to Knowledge Engine and Costbook. Both search for the named material or work item. The existing evidence policy still governs any price shown in the answer.
+“Price check on …” and “What’s … running these days?” route to Knowledge Engine and Costbook. Both search for the named material or work item. The existing evidence policy still governs any price shown in the answer.
 
 ## Athena Chat evidence and request notices
 

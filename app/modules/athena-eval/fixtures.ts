@@ -869,4 +869,11 @@ export const EVAL_ROUTING_CASES: EvalRoutingCase[] = [
     expectedRiskHint: "low",
     expectedRequestedContextIntents: ["knowledge_lookup", "costbook_lookup"],
   },
+  {
+    id: "RO-042",
+    message: "What's drywall running these days?",
+    expectedIntent: "knowledge_lookup",
+    expectedRiskHint: "low",
+    expectedRequestedContextIntents: ["knowledge_lookup", "costbook_lookup"],
+  },
 ];

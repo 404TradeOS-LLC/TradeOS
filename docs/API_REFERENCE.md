@@ -829,7 +829,7 @@ Each kernel response also includes `claims: Array<AthenaClaim>` (AIE-003 Slice 1
 
 A delivered model draft can include optional `draftEvidence: { verified: number; unverified: number; stale: number }`. The counts cover distinct claims matched to assertions in the draft by the Truth Protocol, using their effective states at response time. The field is omitted for refused drafts, drafts with no matched claims, and tool responses. The object contains only counts.
 
-Athena recognizes a chat request phrased “Price check on …” as a pricing lookup and uses the named subject to search existing reference and authorized Costbook sources.
+Athena recognizes the chat phrasing “Price check on …” and “What’s … running these days?” as pricing lookups. It uses the named subject to search existing reference and authorized Costbook sources.
 
 The chat request body accepts `message`, optional `conversationId`, optional
 `selectedScope`, optional `idempotencyKey`, and the additive optional A14
