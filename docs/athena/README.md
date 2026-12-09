@@ -343,15 +343,17 @@ unchanged. Note: the alert evaluation pipeline is currently unscheduled (no
 workflow or cron runs `run-athena-observability-alerts.ts`), so the in-request
 telemetry span is the live cap-trip signal until that pipeline is scheduled. The
 cap check runs inside `produceDraftResponse` before every provider attempt.
-Provider and request timeouts are terminal (`retryable: false`), so the kernel
-no longer invites a retry after a timeout — a manual re-send by the user still
-re-checks the cap before any new provider attempt and can never double-spend
-past it. Concurrent in-flight calls can overshoot the cap by
-~$0.002 each — the cap is a budget guard, not a real-time ledger. CI, unit
-tests, preview smoke checks, and evidence workflows reach no real provider spend
-(no workflow sets `GEMINI_API_KEY` or `ATHENA_PROVIDER_MODE`; the provider
-resolves to `disabled` in CI), and staging acceptance (S071/S069) deliberately
-keeps the real provider for its single live draft re-check, bounded by the cap.
+Provider and request timeouts are terminal (`retryable: false`). A manual
+resend checks the recorded total again before calling Gemini. A timed-out call
+may have incurred charges whose usage Athena did not receive. Concurrent calls
+can also pass the check before their usage reaches the ledger. The threshold
+therefore stops new calls once recorded estimates reach it. A hard spending
+limit would require atomic admission and accounting for unknown usage. CI,
+unit tests, preview smoke checks, and evidence workflows incur no real
+provider spend (no workflow sets `GEMINI_API_KEY` or `ATHENA_PROVIDER_MODE`;
+the provider resolves to `disabled` in CI). The single live draft in staging
+acceptance (S071/S069) checks the recorded threshold before calling Gemini.
+
 ## Patched tool input validation
 
 Athena tool inputs now use the API’s patched Zod 4 runtime. UUID-shaped inputs preserve their former accepted shapes through `z.guid()`; malformed IDs remain invalid. Explicit record schemas retain plugin metadata/action dictionary semantics. Tool permissions, confirmation policy, idempotency, audit and domain ownership remain unchanged. See `docs/architecture/API_VALIDATION_RUNTIME_UPGRADE.md` for dependency versions, verification and rollback.
