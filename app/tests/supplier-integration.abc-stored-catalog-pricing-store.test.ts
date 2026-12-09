@@ -145,6 +145,10 @@ describe("PrismaStoredCatalogPricingStore", () => {
     // fail closed as pricing-unavailable (PR #1331, CodeRabbit re-review).
     expect(sql.sql).toContain("FROM supplier_price_observations");
     expect(sql.sql).not.toContain('"SupplierPriceObservation"');
+    // Bound IDs are cast to uuid: Prisma binds string parameters as
+    // text and Postgres rejects `uuid = text` — without the cast every
+    // priced read fails closed as pricing-unavailable.
+    expect(sql.sql).toContain("::uuid");
     expect(sql.values).toEqual(expect.arrayContaining(["org-1", "product-1", "product-2"]));
     expect(observations).toHaveLength(2);
     expect(observations[0].supplierProductId).toBe("product-1");

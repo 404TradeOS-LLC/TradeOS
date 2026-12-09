@@ -470,7 +470,10 @@ export class PrismaStoredCatalogPricingStore implements StoredCatalogPricingStor
     // generator does not enable nativeDistinct, so the findMany form
     // transferred every matching observation row on each pricing read.
     // The org filter is kept in SQL (defense in depth with the RLS
-    // session), and product IDs are bound as parameters.
+    // session), and product IDs are bound as parameters. Bound IDs are
+    // cast to uuid: Prisma sends string parameters as text and Postgres
+    // rejects `uuid = text`, which would fail every priced read closed
+    // as pricing-unavailable (PR #1331, CodeRabbit re-review).
     const rows = await withOrgSession((tx) =>
       tx.$queryRaw<
         Array<{
@@ -506,8 +509,8 @@ export class PrismaStoredCatalogPricingStore implements StoredCatalogPricingStor
           currency AS "currency",
           source_confidence AS "sourceConfidence"
         FROM supplier_price_observations
-        WHERE org_id = ${orgId}
-          AND supplier_product_id IN (${Prisma.join(productIds)})
+        WHERE org_id = ${orgId}::uuid
+          AND supplier_product_id IN (${Prisma.join(productIds.map((productId) => Prisma.sql`${productId}::uuid`))})
         ORDER BY supplier_product_id, observed_at DESC, created_at DESC
       `),
     );
