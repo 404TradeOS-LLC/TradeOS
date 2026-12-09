@@ -502,6 +502,8 @@ Current `main` already contains S061's structural implementation through merged 
 
 Readiness PR #636 merged as `ee714a38c52ef59ab97d1218d70bdab2af2ad35f`; certification PR #637 merged as `16d297f70e8bd0d2e89b3506e06cd04cbfbd3a60`. The `s052` Beta Evidence harness is now on `main` and preserves the existing Customer/ServiceAddress/Project, auth, membership, and tenant-isolation contracts. Exact-head required CI, branch currency, workflow security/governance, dependency review, live-document reconciliation, and review-thread resolution passed before merge. S052 remains `IN_REVIEW` because one retained full non-production evidence run is still required. The merge-SHA production deployment was canceled and staging remains on an older SHA, so no matching approved non-production frontend is currently available; dedicated synthetic role/foreign-tenant fixture availability is also unverified through the available secret-safe integrations. Treat this as a certification-environment blocker, not a reason to reopen product implementation.
 
+Dec 8, 2026 update: the inactive-member lockout surfaced by the S052 fixture check was a fixture-data defect, not app code — the inactive member held no S052 membership and an active TEST Org membership. It was corrected via the service-role API and verified live in the UI (inactive member gets 403 on `GET /api/v1/settings`, S052 admin + foreign admin still 200; UI shows "User exists but has no active organization membership"). Regression test PR #1350 merged Dec 8 as `de1e2a07`; follow-up risks are recorded in PR #1351 (`394c28cb`). S052 stays `IN_REVIEW` until one retained full non-production `s052` evidence run passes.
+
 
 ## S066 mobile field implementation — 2026-10-03
 
