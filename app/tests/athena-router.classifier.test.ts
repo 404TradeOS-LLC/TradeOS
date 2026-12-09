@@ -56,6 +56,19 @@ describe("classifyAthenaIntent", () => {
     }
   });
 
+  it.each(["Price check on 2x4s", "Please price check on copper pipe?"])("routes %s through existing sourcing context", (message) => {
+    expect(classifyAthenaIntent(message)).toMatchObject({
+      intent: "knowledge_lookup",
+      riskHint: "low",
+      requestedContextIntents: ["knowledge_lookup", "costbook_lookup"],
+    });
+  });
+
+  it("does not treat an empty price check or a mixed write as a read", () => {
+    expect(classifyAthenaIntent("Price check on?").intent).toBe("draft_response");
+    expect(classifyAthenaIntent("Price check on 2x4s and cancel my order").intent).toBe("mutate_business_record");
+  });
+
   it("classifies estimate questions as knowledge_lookup with estimate and costbook intents (AIE-002)", () => {
     for (const message of ["What's the total on this estimate?", "Quote me a price for a new water heater", "What changed in change order 2?"]) {
       const result = classifyAthenaIntent(message);
