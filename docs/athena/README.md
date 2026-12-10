@@ -325,6 +325,9 @@ Spend is read from the generation-run ledger (`AthenaGenerationRun`, status
 `succeeded` or `failed` with non-null `estimatedUsd`) for the current UTC
 calendar day, per organization — the ledger is written unconditionally, unlike
 telemetry cost rows, which require the telemetry and cost-tracking flags.
+
+Gemini usage accounting uses the reported candidate and thinking counts when available and falls back to a consistent aggregate when they are absent. The same estimate feeds usage reporting and the daily spend guard. See the [Gemini API usage fields](https://ai.google.dev/api/generate-content#UsageMetadata).
+
 The read goes through `public.athena_org_daily_spend_usd` (migration
 `20261127050000_add_athena_org_daily_spend`), a read-only STABLE SECURITY
 DEFINER function: the generation-runs SELECT policy is actor-scoped, so a

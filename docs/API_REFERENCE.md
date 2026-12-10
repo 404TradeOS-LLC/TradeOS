@@ -32,6 +32,10 @@ For a successful Gemini draft, an existing `contextUsed` entry has optional `mod
 
 `GET /api/v1/athena/organization-policy` requires the existing organization-admin Settings permission and returns `{ version: 1, revision, allowModelDrafts }`. The default for a workspace with no policy is revision 0 and drafts allowed by organization policy. `PATCH` at the same path requires `{ version: 1, expectedRevision, allowModelDrafts }` and returns the persisted policy. A stale revision receives HTTP 409. Organization and actor are derived from authenticated context. Deployment gates remain authoritative.
 
+## Athena Gemini usage estimates
+
+The kernel estimates cost using Gemini’s reported prompt and output usage. If the response omits output subtotals, it derives output from a valid total and prompt count. This also captures reported usage for blocked drafts with no output tokens.
+
 ## Athena deployment configuration
 
 Authenticated clients can discover model-draft configuration through `GET /api/v1/athena/capabilities`. The endpoint exposes the version and draft capability from the internal deployment resolver.
