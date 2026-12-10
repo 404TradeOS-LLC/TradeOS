@@ -68,6 +68,11 @@ interface SuggestionDraft extends AIEstimateSuggestion {
   // target, no price yet. It applies as a custom line, so it is ready to
   // apply once accepted, with no target to resolve.
   isScopeLine: boolean;
+  // Priced-custom lines (Dec 9 walkthrough P0): a knowledge line whose
+  // target never resolved but whose corpus record carries a price. The
+  // server applies it as a priced custom line, so it is ready to apply
+  // once accepted — same as a scope line, but priced.
+  unitCost?: number;
 }
 
 interface ApplySuggestionsResponse {
@@ -180,6 +185,7 @@ function structuredToDraft(line: StructuredAIEstimateDraftLineItem): SuggestionD
     originalTargetId: line.targetId,
     originalTargetKind: line.targetKind,
     isScopeLine: line.source === "scope-parse",
+    unitCost: line.unitCost,
     selectedTarget: line.targetId && line.targetName && line.targetCode
       ? { id: line.targetId, kind: line.targetKind ?? "costItem", code: line.targetCode, name: line.targetName, unitOfMeasure: line.unitOfMeasure }
       : null,
@@ -265,9 +271,18 @@ export function AIEstimateAssist({
     const pending = suggestions.filter((suggestion) => suggestion.status === "pending");
     // Scope lines apply as custom lines with no target to resolve, so an
     // accepted scope line is ready; only accepted package suggestions
-    // without a target still need resolution.
-    const acceptedReady = accepted.filter((suggestion) => suggestion.isScopeLine || suggestion.selectedTarget);
-    const acceptedNeedsResolution = accepted.filter((suggestion) => !suggestion.isScopeLine && !suggestion.selectedTarget);
+    // without a target still need resolution — unless they carry a
+    // reference price, in which case they apply as priced custom lines
+    // (Dec 9 walkthrough P0) and are ready too.
+    const acceptedReady = accepted.filter(
+      (suggestion) =>
+        suggestion.isScopeLine ||
+        suggestion.selectedTarget ||
+        (!suggestion.isScopeLine && !suggestion.selectedTarget && (suggestion.unitCost ?? 0) > 0)
+    );
+    const acceptedNeedsResolution = accepted.filter(
+      (suggestion) => !suggestion.isScopeLine && !suggestion.selectedTarget && (suggestion.unitCost ?? 0) <= 0
+    );
 
     return {
       acceptedCount: accepted.length,
@@ -399,7 +414,15 @@ export function AIEstimateAssist({
     setSuggestions((current) => current.map((suggestion) => (suggestion.id === id ? updater(suggestion) : suggestion)));
   };
 
-  const acceptedReadyToApply = suggestions.some((suggestion) => suggestion.status === "accepted" && (suggestion.isScopeLine || (suggestion.selectedTarget && suggestion.originalTargetId === suggestion.selectedTarget.id && suggestion.originalTargetKind === suggestion.selectedTarget.kind)));
+  const acceptedReadyToApply = suggestions.some(
+    (suggestion) =>
+      suggestion.status === "accepted" &&
+      (suggestion.isScopeLine ||
+        (suggestion.selectedTarget &&
+          suggestion.originalTargetId === suggestion.selectedTarget.id &&
+          suggestion.originalTargetKind === suggestion.selectedTarget.kind) ||
+        (!suggestion.isScopeLine && !suggestion.selectedTarget && (suggestion.unitCost ?? 0) > 0))
+  );
   const reviewLocked = applyState === "pending" || applyState === "unconfirmed" || regenerateSuggestions.isPending;
 
   // Stable enough for the auto-run effect's dependency list: the mutation
@@ -644,7 +667,7 @@ export function AIEstimateAssist({
             ) : null}
 
             <p className="text-sm text-muted-foreground">
-              Accepted scope lines are added as custom lines (price them in the estimate builder). Resolved suggestions are added as estimate line items through the existing engine. Unresolved suggestions stay review-only until you map them manually.
+              Accepted scope lines are added as custom lines (price them in the estimate builder). Resolved suggestions are added as estimate line items through the existing engine. Suggestions priced from reference data are added as priced custom lines — confirm the price before quoting. Unresolved suggestions with no price stay review-only until you map them manually.
             </p>
 
             {applySummary ? (
@@ -792,10 +815,16 @@ function SuggestionCard({
   );
   const [targetSearchQuery, setTargetSearchQuery] = useState("");
   const [targetSearchResults, setTargetSearchResults] = useState<EstimateTargetOption[]>([]);
+  // Reference rows the estimate-database search surfaced but the picker
+  // cannot commit as targets (Dec 9 walkthrough P0): the server returns
+  // them, the picker filters them out, and the user saw an empty list for
+  // "garage door wall switch" with no explanation. The count is shown so
+  // the search no longer reads as broken.
+  const [targetSearchReferenceCount, setTargetSearchReferenceCount] = useState(0);
 
   const searchTargets = useMutation({
     mutationFn: async () => {
-      if (!targetSearchQuery.trim()) return [];
+      if (!targetSearchQuery.trim()) return { rows: [], referenceCount: 0 };
       const path =
         targetSearchMode === "assembly"
           ? `/assemblies/search?q=${encodeURIComponent(targetSearchQuery.trim())}`
@@ -805,16 +834,20 @@ function SuggestionCard({
       // A suggestion target must be a real catalog row: reference rows
       // carry `knowledge:` ids with no DB row behind them and can never be
       // committed to an estimate.
-      return rows.filter((row) => row.source !== "knowledge-reference").map((row) => ({
-        id: row.id,
-        kind: targetSearchMode,
-        code: row.code,
-        name: row.name,
-        unitOfMeasure: row.unitOfMeasure,
-      }));
+      return {
+        rows: rows.filter((row) => row.source !== "knowledge-reference").map((row) => ({
+          id: row.id,
+          kind: targetSearchMode,
+          code: row.code,
+          name: row.name,
+          unitOfMeasure: row.unitOfMeasure,
+        })),
+        referenceCount: rows.filter((row) => row.source === "knowledge-reference").length,
+      };
     },
     onSuccess: (payload) => {
-      setTargetSearchResults(payload);
+      setTargetSearchResults(payload.rows);
+      setTargetSearchReferenceCount(payload.referenceCount);
     },
   });
 
@@ -889,6 +922,14 @@ function SuggestionCard({
           <div className="mt-3 text-sm text-muted-foreground">
             Suggested quantity {formatQuantity(suggestion.quantity)} {suggestion.unit}
           </div>
+          {!suggestion.isScopeLine && (suggestion.unitCost ?? 0) > 0 ? (
+            <div className="mt-1 text-sm text-muted-foreground">
+              Reference price {formatCurrency(suggestion.unitCost ?? 0)} / {suggestion.unit} ·{" "}
+              {suggestion.provenanceStatus === "documented"
+                ? "documented reference rate — applies as a priced custom line"
+                : "unverified reference data — confirm before quoting; applies as a priced custom line"}
+            </div>
+          ) : null}
         </div>
 
         <div className="rounded-xl border border-border/70 bg-background/90 p-4">
@@ -949,6 +990,13 @@ function SuggestionCard({
                   </button>
                 ))}
               </div>
+            ) : null}
+            {targetSearchReferenceCount > 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {targetSearchReferenceCount} reference match{targetSearchReferenceCount === 1 ? "" : "es"} found in the
+                Knowledge Engine — install {targetSearchReferenceCount === 1 ? "it" : "them"} into your costbook to use{" "}
+                {targetSearchReferenceCount === 1 ? "it" : "them"} as a target.
+              </p>
             ) : null}
           </div>
         </div>
@@ -1097,6 +1145,10 @@ function SearchResultsList({ results, emptyLabel }: { results: KnowledgeSearchRe
 
 function formatQuantity(value: number) {
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(value);
+}
+
+function formatCurrency(value: number) {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 }
 
 
