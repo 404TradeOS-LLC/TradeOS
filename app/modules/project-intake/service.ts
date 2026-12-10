@@ -1,6 +1,6 @@
 import { ProposalDraftInput, ProposalDraftResult, SiteVisitAnalysisInput, SiteVisitAnalysisResult, IntakeResult } from "./types";
 import { PUNCH_LIST_PROJECT_TYPE, classifyScope } from "./classifier";
-import { getFollowUpQuestions, getMissingInformation } from "./questions";
+import { getFollowUpQuestions, getMissingInformation, getPunchListFollowUpQuestions, getPunchListMissingInformation } from "./questions";
 import { calculateConfidence, calculatePunchListConfidence } from "./confidence";
 import { buildProposalDraft as buildIntakeProposalDraft } from "./proposalDraft";
 
@@ -8,15 +8,24 @@ import { buildProposalDraft as buildIntakeProposalDraft } from "./proposalDraft"
 // Classify scope → determine missing info → generate follow-up questions → calculate confidence → draft proposal.
 export function buildProjectIntake(scope: string): IntakeResult {
   const { trade, projectType, category } = classifyScope(scope);
-  const missingInformation = getMissingInformation(scope, trade);
-  const followUpQuestions = getFollowUpQuestions(scope, trade);
+  // A punch list has no single trade by design: score it against the
+  // punch-list fields, not the unrecognized-trade fallback — the fallback
+  // would flag the already-known project type as missing. Both the
+  // classify endpoint and Site Visit persistence flow through here, so
+  // both get the corrected result.
+  const isPunchList = projectType === PUNCH_LIST_PROJECT_TYPE;
+  const missingInformation = isPunchList
+    ? getPunchListMissingInformation(scope)
+    : getMissingInformation(scope, trade);
+  const followUpQuestions = isPunchList
+    ? getPunchListFollowUpQuestions(scope)
+    : getFollowUpQuestions(scope, trade);
   // A punch list has no single trade by design; score confidence for the
   // punch-list detection itself rather than falling through to the
   // no-trade "could not be determined" score of 5.
-  const confidenceScore =
-    projectType === PUNCH_LIST_PROJECT_TYPE
-      ? calculatePunchListConfidence(missingInformation)
-      : calculateConfidence(trade, missingInformation);
+  const confidenceScore = isPunchList
+    ? calculatePunchListConfidence(missingInformation)
+    : calculateConfidence(trade, missingInformation);
   const proposalDraft = buildIntakeProposalDraft(scope, trade);
 
   return { trade, projectType, category, missingInformation, followUpQuestions, confidenceScore, proposalDraft };

@@ -204,6 +204,21 @@ const UNRECOGNIZED_TRADE_FIELD: FieldCheck = {
   isAnswered: () => false,
 };
 
+// ── Punch-list fields ─────────────────────────────────────────────────────
+// A multi-trade punch list has no single trade by design, so neither the
+// per-trade fields nor the unrecognized-trade fallback apply: the
+// fallback's Critical "project type" field would report the already-known
+// project type as missing (Crowell scored 80 with one critical item
+// missing, although the project type was known). These fields ask about
+// the list itself instead.
+const PUNCH_LIST_FIELDS: FieldCheck[] = [
+  { field: "punch-list items", question: "Are all punch-list items listed, or are there more items to add?", reason: "A punch list is only complete when every item is named.", importance: "Critical", isAnswered: (s) => /\d+[.)]\s+\S/.test(s) },
+  { field: "item quantities", question: "Are quantities or measurements given for each punch-list item?", reason: "Per-item quantities drive the per-line pricing.", importance: "Recommended", isAnswered: (s) => /\d/.test(s) || mentions(s, "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve") },
+  { field: "owner-supplied materials", question: "Which materials are owner-supplied versus contractor-supplied?", reason: "Owner-supplied items must not be priced as contractor materials.", importance: "Recommended", isAnswered: (s) => mentions(s, "owner-supplied", "owner supplied", "supplied by owner", "owner provides") },
+  { field: "exclusions", question: "Are there items explicitly excluded from this punch list?", reason: "Stated exclusions keep the estimate from pricing work the owner does not want.", importance: "Optional", isAnswered: (s) => mentions(s, "not included", "excluding", "excluded") },
+  { field: "site access", question: "Is site access arranged for the punch-list visit?", reason: "Access determines whether the work can be scheduled.", importance: "Optional", isAnswered: (s) => /\b(access|key|lockbox|occupied|vacant)\b/.test(s) },
+];
+
 function resolveFields(trade: Trade | null): FieldCheck[] {
   return trade ? TRADE_FIELDS[trade] : [UNRECOGNIZED_TRADE_FIELD];
 }
@@ -218,6 +233,20 @@ export function getMissingInformation(scope: string, trade: Trade | null): Missi
 export function getFollowUpQuestions(scope: string, trade: Trade | null): string[] {
   const normalized = scope.toLowerCase();
   return resolveFields(trade)
+    .filter((check) => !check.isAnswered(normalized))
+    .map((check) => check.question);
+}
+
+export function getPunchListMissingInformation(scope: string): MissingInformationItem[] {
+  const normalized = scope.toLowerCase();
+  return PUNCH_LIST_FIELDS
+    .filter((check) => !check.isAnswered(normalized))
+    .map(({ field, reason, importance }) => ({ field, reason, importance }));
+}
+
+export function getPunchListFollowUpQuestions(scope: string): string[] {
+  const normalized = scope.toLowerCase();
+  return PUNCH_LIST_FIELDS
     .filter((check) => !check.isAnswered(normalized))
     .map((check) => check.question);
 }
