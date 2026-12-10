@@ -20,7 +20,11 @@ import {
   WorkspaceMembership,
 } from "./types";
 import { normalizeRole } from "../../domain";
-import { runInDatabaseTransaction } from "../../db/requestSession";
+import {
+  getDatabaseTransactionMaxWait,
+  getDatabaseTransactionTimeout,
+  runInDatabaseTransaction,
+} from "../../db/requestSession";
 import { logError } from "../../backend/logging";
 import { emailService, EmailDispatchScheduler, scheduleEmailInBackground } from "../email/service";
 import { hashRecipientAddress, recordOutboundDeliveryMessage } from "../email/deliveryJournal";
@@ -30,6 +34,26 @@ const INVALID_CREDENTIALS = "Invalid email or password";
 const REFRESH_TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 const PASSWORD_RESET_TTL_MS = 1000 * 60 * 30;
 const INVITE_TTL_MS = 1000 * 60 * 60 * 24 * 7;
+
+/**
+ * Run a self-contained auth transaction on the dedicated auth pool with
+ * the repo-standard transaction options (15 s acquisition wait, 60 s
+ * timeout — `getDatabaseTransactionMaxWait()` /
+ * `getDatabaseTransactionTimeout()`). The nine AuthService transactions
+ * previously passed no options, so they ran on Prisma's 2 s default
+ * maxWait — the failure mode behind issue #1358 ("Unable to start a
+ * transaction in the given time"). Routing them through this helper
+ * makes the documented 15 s wait real and matches `requestSession`'s
+ * session transactions.
+ */
+function authTransaction<T>(
+  fn: (transaction: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  return getAuthClient().$transaction(fn, {
+    maxWait: getDatabaseTransactionMaxWait(),
+    timeout: getDatabaseTransactionTimeout(),
+  });
+}
 
 export class AuthService {
   private readonly provisioning = new OrganizationProvisioningService();
@@ -64,7 +88,7 @@ export class AuthService {
   async login(input: LoginInput): Promise<AuthSessionResult> {
     const normalizedEmail = input.email.toLowerCase();
 
-    const result = await getAuthClient().$transaction(async (transaction) => {
+    const result = await authTransaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
       const user = await transaction.appUser.findUnique({ where: { email: normalizedEmail } });
@@ -115,7 +139,7 @@ export class AuthService {
    * of orgs), so the per-org read is bounded and explicit.
    */
   async listMemberships(userId: string): Promise<WorkspaceMembership[]> {
-    return getAuthClient().$transaction(async (transaction) => {
+    return authTransaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`
         select
           set_config('app.login_lookup', 'true', true),
@@ -156,7 +180,7 @@ export class AuthService {
    * requested orgId is never trusted on its own.
    */
   async selectOrganization(userId: string, orgId: string): Promise<AuthSessionResult> {
-    const result = await getAuthClient().$transaction(async (transaction) => {
+    const result = await authTransaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
       const user = await transaction.appUser.findUnique({ where: { id: userId } });
@@ -198,7 +222,7 @@ export class AuthService {
   async refresh(input: RefreshSessionInput): Promise<AuthSessionResult> {
     const tokenHash = hashOpaqueToken(input.refreshToken);
 
-    return getAuthClient().$transaction(async (transaction) => {
+    return authTransaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
       const existing = await transaction.authRefreshToken.findUnique({
@@ -274,7 +298,7 @@ export class AuthService {
   ): Promise<PasswordResetRequestResult> {
     const normalizedEmail = input.email.toLowerCase();
 
-    const reset = await getAuthClient().$transaction(async (transaction) => {
+    const reset = await authTransaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
       const user = await transaction.appUser.findUnique({ where: { email: normalizedEmail } });
@@ -331,7 +355,7 @@ export class AuthService {
     const tokenHash = hashOpaqueToken(input.token);
     const passwordHash = await hashPassword(input.password);
 
-    await getAuthClient().$transaction(async (transaction) => {
+    await authTransaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
       const row = await transaction.passwordResetToken.findUnique({ where: { tokenHash } });
       if (!row || row.consumedAt || row.expiresAt <= new Date()) {
@@ -431,7 +455,7 @@ export class AuthService {
     const tokenHash = hashOpaqueToken(input.token);
     const passwordHash = await hashPassword(input.password);
 
-    return getAuthClient().$transaction(async (transaction) => {
+    return authTransaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
       const invite = await transaction.organizationInvite.findUnique({ where: { tokenHash } });
@@ -556,7 +580,7 @@ export class AuthService {
     // real hello@404tradeos.com account was fully provisioned (owner role,
     // active membership) yet got this exact false 409 on every login after
     // the one that provisioned it.
-    const existing = await getAuthClient().$transaction(async (transaction) => {
+    const existing = await authTransaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
       const user = await transaction.appUser.findFirst({
@@ -636,7 +660,7 @@ export class AuthService {
 
   private async issueSession(context: SessionContext): Promise<AuthSessionResult> {
     const refreshToken = createOpaqueToken();
-    await getAuthClient().$transaction(async (transaction) => {
+    await authTransaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`
         select
           set_config('app.login_lookup', 'true', true),
