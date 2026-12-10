@@ -35,7 +35,12 @@ const athenaAuditEventCreateMany = jest.fn(async () => ({ count: 0 }));
 // $queryRaw on the transaction handle when a session actor is present (the
 // controller sets one), so the fake handle needs $queryRaw; the store
 // callbacks themselves read via the mocked prisma proxy.
-const mockTransaction = { $queryRaw: jest.fn(async () => []) };
+const mockTransaction = {
+  $queryRaw: jest.fn(async () => []),
+  organizationSettings: {
+    findUnique: jest.fn<Promise<{ settingsJson: unknown } | null>, [unknown]>().mockResolvedValue(null),
+  },
+};
 
 jest.mock("../db/client", () => ({
   prisma: {
@@ -139,6 +144,39 @@ describe("athena:smoke - authenticated no-op/draft path", () => {
     const body = res.json.mock.calls[0][0];
     expect(body.success).toBe(true);
     expect(body.message).toEqual(expect.any(String));
+  });
+
+  it("checks the workspace policy before generating a model draft", async () => {
+    process.env.ATHENA_KERNEL_ENABLED = "true";
+    process.env.ATHENA_PROVIDER_MODE = "fake";
+    process.env.ATHENA_DRAFT_RESPONSES_ENABLED = "true";
+    const findPolicy = mockTransaction.organizationSettings.findUnique;
+    findPolicy.mockResolvedValueOnce({
+      settingsJson: { athenaOrganizationPolicy: { version: 1, revision: 1, allowModelDrafts: false } },
+    });
+    const generations = athenaGenerationRunCreate.mock.calls.length;
+    const req = {
+      method: "POST",
+      path: "/api/v1/athena/chat",
+      body: { message: "What is the status of this project this week?" },
+      orgId: "org-1",
+      auth: { userId: "user-1", orgId: "org-1", role: "owner" },
+      once: jest.fn(),
+    } as unknown as Parameters<typeof athenaController.chat>[0];
+    const res = responseDouble();
+
+    await athenaController.chat(req, res as never);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(findPolicy).toHaveBeenLastCalledWith({
+      where: { orgId: "org-1" }, select: { settingsJson: true },
+    });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: true,
+      message: null,
+      warnings: [expect.objectContaining({ code: "athena_organization_drafts_disabled" })],
+    }));
+    expect(athenaGenerationRunCreate).toHaveBeenCalledTimes(generations);
   });
 
   it("never mutates a business record - denies a mutation-shaped request", async () => {

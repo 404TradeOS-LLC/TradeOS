@@ -26,6 +26,7 @@ const SAFE_METADATA_KEYS = new Set([
   "eventSource",
   "layer",
   "planId",
+  "policyRevision",
   "reasonCode",
   "riskLevel",
   "securityDecision",

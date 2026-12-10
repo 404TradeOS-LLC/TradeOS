@@ -32,6 +32,7 @@ import type { PersistTelemetryInput } from "./executionStore";
 import { AthenaKernelError, athenaValidationError, normalizeAthenaError } from "./errors";
 import { getAthenaFlags } from "./flags";
 import { assertTransition, getMaxRoundTrips, isTerminalState, nextRoundTripCount } from "./lifecycle";
+import type { AthenaOrganizationPolicy } from "./organizationPolicy";
 import { classifyAthenaCapability, evaluateAthenaPolicy } from "./policy";
 import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, resolveAthenaProvider, selectBudgetAdmittedSections } from "./provider";
 import { attachClaimsToContextUsed, buildClaims, buildRegistryFactClaimsFromToolData, extractUserSuppliedFacts } from "./claims";
@@ -155,6 +156,7 @@ function selectDiscoveredCandidateTools(
 }
 
 export interface AthenaKernelHandleInput {
+  readOrganizationPolicy?: () => Promise<AthenaOrganizationPolicy>;
   request: AthenaKernelRequest;
   actor: AthenaActorContext;
   requestId: string;
@@ -785,6 +787,7 @@ export class AthenaKernelService {
         flags,
         orgId: actor.orgId,
         dailySpendCapUsd: parseDailySpendCapUsd(env),
+        readOrganizationPolicy: input.readOrganizationPolicy,
         provider: input.provider ?? resolveAthenaProvider(env),
         signal: controller.signal,
         deadline,
@@ -917,6 +920,7 @@ export class AthenaKernelService {
     flags: ReturnType<typeof getAthenaFlags>;
     orgId: string;
     dailySpendCapUsd: number;
+    readOrganizationPolicy?: AthenaKernelHandleInput["readOrganizationPolicy"];
     provider: AthenaProviderAdapter;
     signal: AbortSignal;
     deadline: Date;
@@ -948,6 +952,15 @@ export class AthenaKernelService {
   }> {
     if (!input.flags.draftResponsesEnabled) {
       return { summary: "Athena acknowledged your request. Draft responses are disabled in this environment.", message: null, warnings: [{ code: "athena_draft_responses_disabled", message: "Draft responses are disabled in this environment." }] };
+    }
+
+    const policy = await input.readOrganizationPolicy?.();
+    if (input.signal.aborted || Date.now() >= input.deadline.getTime()) {
+      throw new AthenaAbortedError(input.getCancellationReason() ?? "deadline_exceeded");
+    }
+    if (policy?.allowModelDrafts === false) {
+      const message = "Your organization has paused Athena model drafts.";
+      return { summary: message, message: null, warnings: [{ code: "athena_organization_drafts_disabled", message }] };
     }
 
     if (input.photo && !(input.provider instanceof GoogleGeminiAthenaProvider)) {

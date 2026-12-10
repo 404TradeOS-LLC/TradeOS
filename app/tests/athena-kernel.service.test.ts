@@ -218,6 +218,29 @@ describe("AthenaKernelService", () => {
     expect(telemetryRows.some((row) => row.spanType === "model")).toBe(true);
   });
 
+  it("honors an organization draft pause before calling a provider", async () => {
+    const generateDraft = jest.fn(async () => ({ text: "Fixture draft", provider: "fake", model: "test" }));
+    const readOrganizationPolicy = jest.fn(async () => ({
+      version: 1 as const, revision: 1, allowModelDrafts: false,
+    }));
+
+    const result = await new AthenaKernelService().handleRequest({
+      request: { message: "What is the status of this project this week?", requestSource: "http" },
+      actor: actor(),
+      requestId: "req-org-pause",
+      env: { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" },
+      provider: { generateDraft },
+      readOrganizationPolicy,
+    });
+
+    expect(result.message).toBeNull();
+    expect(result.warnings).toEqual([
+      { code: "athena_organization_drafts_disabled", message: "Your organization has paused Athena model drafts." },
+    ]);
+    expect(readOrganizationPolicy).toHaveBeenCalledTimes(1);
+    expect(generateDraft).not.toHaveBeenCalled();
+  });
+
   it("uses the configured generation retention window", async () => {
     const before = Date.now();
     const service = new AthenaKernelService();
