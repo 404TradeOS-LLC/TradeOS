@@ -36,6 +36,10 @@ official PDF, source locator, applicability, usage rights, and digest before
 changing the checked-in list in `app/scripts/athena-publications/sources.ts`.
 Review both the source and any proposed text against the current publication.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:5b5c56318e3a8a8d4011fb70bd0638885d1dc6c7f313235dbfe8905d2571fd1a -->
+
 The packet is reviewer input for [AIE-011](aie-011-document-intelligence-design.md).
 The PDF hash records what was fetched. AIE-011's importer uses a separate
 document hash derived from the approved passage manifest. After rights and
@@ -45,3 +49,16 @@ and validates the approved manifest. The manufacturer packet remains in the
 source inventory as a link while its passage permission is unresolved.
 Publishing and retrieval depend on [PR #1280](https://github.com/404TradeOS-LLC/TradeOS/pull/1280)
 and its approved import path.
+
+## Follow-up risks from PR #1355
+
+| Risk | When to act and how to verify |
+| --- | --- |
+| **Pending packet used as an approved import.** The PDF digest verifies the acquired bytes; it does not verify the summary, approval, or approved manifest. | Before publishing OSHA 3146 through AIE-011, review the summary against the printed page, confirm the current rule and any applicable state-plan standard, and preserve source credit and the agency-guidance label. Record the reviewed PDF digest with the approval decision and compute importer hashes from the approved manifest. In nonproduction, confirm a raw pending packet is refused and an approved fixture returns the same revision and locator in Athena and catalog search. Use the [AIE-011 rollout checks](aie-011-document-intelligence-design.md#7-rollout) for the downstream migration and tenant isolation evidence. |
+| **RedGard text enters the shared index without permission.** The packet has zero passages, but the conversion to an approved manifest is a separate step. | Keep RedGard in the source inventory as a link until a reviewer records permission to store and index its text. At the first AIE-011 handoff, verify the link remains available without creating a searchable passage or passage citation. |
+| **The intake catalog drifts from reviewed source records.** It pins URLs and digests for acquisition, while the [AIE-006 registry](aie-006-source-authority-registry-design.md) governs what Athena can treat as reviewed. | At handoff, reconcile each candidate with its governed source record where applicable: publisher, URL, edition, authority, and disposition. Resolve discrepancies in review. A successful fetch must not grant reviewed status or feed the runtime directly. |
+| **Publisher moves and revisions can halt intake or leave a saved packet stale.** A redirect or changed digest stops the CLI, but a previously saved packet can still exist. | Before using a saved packet for approval, rerun acquisition. If it fails after a publisher change, hold the packet and review the new canonical URL or edition, digest, locator, and rights before updating the pin and regenerating the packet. After a pin update, verify the affected key against the official PDF; the unit fixtures replace the real digests. |
+| **Network behavior is only partly covered by unit tests.** The redirect assertion inspects a Fetch option, and no test stalls a response body. | Before adding sources or automating intake, test the real Fetch implementation against a local HTTP fixture. Verify a redirect target is never contacted and a PDF body that stalls after headers aborts within the configured deadline. Check that both failures exit nonzero and emit no packet. |
+
+
+<!-- /coderabbit-ai-generated:v1 -->
