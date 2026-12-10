@@ -456,6 +456,21 @@ change does not turn an approval state into success or resubmit restricted
 actions. Action-engine dispatch is required for receipt guarantees; calling
 the service or tool handler directly does not provide deduplication.
 
+## Estimator update-estimate unit inputs (2026-12-09)
+
+The `tradeos.athena.tools.estimator.update-estimate` tool is v1.1.0 (additive,
+from v1.0.0; draft PR #1363). Its `lineItem` input gains optional
+`unitOfMeasure` (trimmed, 1–40 chars) and `unitCost` (≥ 0), validated by the
+tool's Zod schema before the engine call and passed through to
+`EstimateEngineService.addLineItemAndRecalculate`. No permission change
+(`billing.write`, low risk, `draft_only`); no new REST route; no RLS, audit,
+or approval-policy change. The security-relevant effect is visibility, not a
+new boundary: the result summary now reports the saved unit and flags a
+requested-vs-saved difference, so a catalog target pricing a line in its own
+unit instead of the requested unit is visible to the operator instead of a
+silent override — the Dec 9 staging walkthrough's 1 HR → 1 EA flip was
+invisible precisely because the old summary never mentioned the unit.
+
 ## Codes & Permits advisory lookup boundary
 
 The `tradeos.athena.tools.costbook.code.references` tool requires `costbook.read` and reads reviewed public reference rows through the Costbook service in the existing authenticated action transaction. The service filters by jurisdiction and optional topic. Authenticated identity and organization permissions come from the server session. Citations retain `applicability: "unverified"`. The tool opens no publisher connections and performs no permit, estimate, or pricing writes. Missing local coverage calls for direct verification with the authority.
