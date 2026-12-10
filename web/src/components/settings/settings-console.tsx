@@ -245,7 +245,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
           sampleData: true,
           items: [
             { label: "Version", value: developerMeta.version, description: "Frontend package version." },
-            { label: "Environment", value: developerMeta.environment, description: "Current Next.js runtime environment." },
+            { label: "Environment", value: developerMeta.environment, description: "Deployment environment for this build." },
             { label: "Git commit", value: developerMeta.gitCommit, description: "From deployment environment variables." },
             { label: "Build number", value: developerMeta.buildNumber, description: "Release identifier for this build." },
             { label: "Database version", value: developerMeta.databaseVersion, description: "Awaiting richer backend diagnostics." },
