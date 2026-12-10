@@ -17,6 +17,22 @@ describe("Athena deployment configuration", () => {
     expect(effective.draftCapability).toEqual({ state: "restricted", reason: "kernel-disabled" });
   });
 
+  it.each([
+    [undefined, { state: "unconfigured" }],
+    ["2.50", { state: "configured", capUsd: 2.5 }],
+    ["0", { state: "configured", capUsd: 0 }],
+    ["-5", { state: "invalid" }],
+    ["1e999", { state: "invalid" }],
+  ])("validates monthly Gemini budget %s at the deployment boundary", (raw, expected) => {
+    const effective = resolveAthenaConfiguration({
+      ...googleDrafts, GEMINI_API_KEY: "test", ATHENA_MONTHLY_SPEND_CAP_USD: raw,
+    });
+    expect(effective).toMatchObject({ monthlySpend: expected });
+    if (raw === "0" || expected.state === "invalid") {
+      expect(effective.draftCapability).toEqual({ state: "restricted", reason: "monthly-spend-disabled" });
+    }
+  });
+
   it("requires configuration for Google drafts and keeps credentials out of the result", () => {
     expect(resolveAthenaConfiguration(googleDrafts).draftCapability).toEqual({
       state: "unconfigured", reason: "provider-credentials-missing",

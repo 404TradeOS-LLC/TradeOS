@@ -10,7 +10,7 @@
 import { PrismaClient } from "@prisma/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
-import { getDailySpendStatus } from "../modules/athena-kernel/spendCap";
+import { getDailySpendStatus, getMonthlySpendStatus } from "../modules/athena-kernel/spendCap";
 
 function requiredEnvironment(name: string): string {
   const value = process.env[name];
@@ -30,7 +30,7 @@ const ownerA = "e0000000-0000-0000-0000-000000000011";
 const technicianA = "e0000000-0000-0000-0000-000000000012";
 const ownerB = "e1000000-0000-0000-0000-000000000021";
 
-const now = new Date();
+const now = new Date("2026-12-15T17:00:00Z");
 const yesterday = new Date(now.getTime() - 36 * 60 * 60 * 1000);
 
 function inSession<T>(userId: string, orgId: string, role: SupportedRole, operation: () => Promise<T>): Promise<T> {
@@ -98,6 +98,7 @@ describe("Athena daily spend cap — org-wide ledger (live Postgres)", () => {
     await seedGenerationRun({ id: "e0000000-0000-0000-0000-000000000103", orgId: orgA, actorUserId: technicianA, status: "failed", estimatedUsd: 0.1, createdAt: now });
     await seedGenerationRun({ id: "e0000000-0000-0000-0000-000000000104", orgId: orgA, actorUserId: ownerA, status: "succeeded", estimatedUsd: 5, createdAt: yesterday });
     await seedGenerationRun({ id: "e0000000-0000-0000-0000-000000000105", orgId: orgA, actorUserId: ownerA, status: "succeeded", estimatedUsd: null, createdAt: now });
+    await seedGenerationRun({ id: "e0000000-0000-0000-0000-000000000106", orgId: orgA, actorUserId: ownerA, status: "succeeded", estimatedUsd: 100, createdAt: new Date("2026-11-30T23:59:59.999Z") });
     await seedGenerationRun({ id: "e1000000-0000-0000-0000-000000000101", orgId: orgB, actorUserId: ownerB, status: "succeeded", estimatedUsd: 2, createdAt: now });
   });
 
@@ -132,6 +133,18 @@ describe("Athena daily spend cap — org-wide ledger (live Postgres)", () => {
 
     expect(status.spentUsd).toBeCloseTo(2);
     expect(status.reached).toBe(true);
+  });
+
+  it("sums the current UTC month for each tenant and refuses a foreign month lookup", async () => {
+    const own = await inSession(technicianA, orgA, "technician", () => getMonthlySpendStatus({ orgId: orgA, capUsd: 6, now }));
+    const other = await inSession(ownerB, orgB, "owner", () => getMonthlySpendStatus({ orgId: orgB, capUsd: 6, now }));
+
+    expect(own.spentUsd).toBeCloseTo(6.2);
+    expect(own.reached).toBe(true);
+    expect(other.spentUsd).toBeCloseTo(2);
+    expect(other.reached).toBe(false);
+    await expect(inSession(technicianA, orgA, "technician", () => getMonthlySpendStatus({ orgId: orgB, capUsd: 6, now })))
+      .rejects.toThrow(/42501/);
   });
 
   it("refuses a cross-org lookup instead of returning another org's spend", async () => {

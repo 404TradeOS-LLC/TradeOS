@@ -26,6 +26,9 @@ export function getAthenaDraftStatus(configuration: unknown): SettingsStatusItem
       return unknownStatus;
     case "restricted": {
       const reason = "reason" in configuration ? configuration.reason : undefined;
+      if (reason === "monthly-spend-disabled") {
+        return { label, value: "Restricted", description: "Monthly spending configuration has paused real model drafts." };
+      }
       const description = reason === "daily-spend-disabled"
         ? "Deployment settings have paused real model drafts."
         : "Drafts are disabled by deployment settings.";
