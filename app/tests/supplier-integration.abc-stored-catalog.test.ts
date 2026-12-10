@@ -524,6 +524,24 @@ describe("application-level price join", () => {
         sourceFile: "abc-47802.csv",
         currency: "USD",
         sourceConfidence: "high",
+      }, {
+        // Older priced observation for the same product: the latest row
+        // wins, so code that skips the unavailable latest row and falls
+        // back to this older price must fail this test (#1331 nitpick).
+        supplierProductId: "product-1",
+        priceStatus: "priced",
+        regularPrice: 44.85,
+        salePrice: null,
+        rebatePrice: null,
+        effectivePrice: 44.85,
+        normalizedUnitPrice: 44.85,
+        normalizedUnit: "BD",
+        purchaseUnit: "BD",
+        observedAt: new Date("2026-12-01T00:00:00.000Z"),
+        sourceUrl: null,
+        sourceFile: "abc-47802.csv",
+        currency: "USD",
+        sourceConfidence: "high",
       }]),
     });
     const service = serviceWith(pool, store);
