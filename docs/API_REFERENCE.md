@@ -38,7 +38,7 @@ The kernel estimates cost using Gemini’s reported prompt and output usage. If 
 
 ## Athena monthly spend guard
 
-`ATHENA_MONTHLY_SPEND_CAP_USD` is an optional deployment limit per organization per UTC calendar month. A reached positive limit returns a null draft and `athena_monthly_spend_cap_reached`. A configured zero also pauses real drafts. An invalid value pauses them with `athena_monthly_spend_cap_invalid`. The deployment capabilities endpoint reports `restricted` with `monthly-spend-disabled` for zero or invalid monthly configuration if no higher-priority deployment restriction applies.
+`ATHENA_MONTHLY_SPEND_CAP_USD` is an optional deployment limit per organization per UTC calendar month. A reached positive limit returns a null draft and `athena_monthly_spend_cap_reached`. A configured zero also pauses real drafts. An invalid value pauses them with `athena_monthly_spend_cap_invalid`. In Google mode, the deployment capabilities endpoint reports `restricted` with `monthly-spend-disabled` for zero or invalid monthly configuration if no higher-priority deployment restriction applies; the fake provider reports `effective` regardless of the monthly configuration.
 
 `GET /api/v1/athena/observability/monthly-spend` uses the existing owner/admin observability gate. It reports the authenticated organization’s estimated retained spend, trigger and UTC reset, or an inactive, unconfigured or invalid state.
 

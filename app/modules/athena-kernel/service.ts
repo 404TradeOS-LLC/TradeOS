@@ -991,6 +991,10 @@ export class AthenaKernelService {
           dailySpendUsd: spend.spentUsd,
           dailySpendCapUsd: spend.capUsd,
         });
+        // An expired request must not be recorded as a paused draft that
+        // succeeded: if the client disconnected while the pause was being
+        // recorded, surface the cancellation instead.
+        if (input.signal.aborted) throw new AthenaAbortedError(input.getCancellationReason() ?? "shutdown");
         return {
           summary: message,
           message: null,
@@ -1003,9 +1007,23 @@ export class AthenaKernelService {
         // Re-read the clock here: the daily lookup above awaits a DB read,
         // so a UTC month boundary crossed during it must not apply the
         // previous month's exhausted budget to the new month.
-        const monthlyStatus = monthly.state === "configured" && monthly.capUsd > 0
-          ? await getMonthlySpendStatus({ orgId: input.orgId, capUsd: monthly.capUsd, now: new Date() })
+        const monthlyLookupNow = new Date();
+        let monthlyStatus = monthly.state === "configured" && monthly.capUsd > 0
+          ? await getMonthlySpendStatus({ orgId: input.orgId, capUsd: monthly.capUsd, now: monthlyLookupNow })
           : null;
+        // The monthly lookup itself awaits a DB read: if a UTC month
+        // boundary crossed during it, repeat the lookup with the new
+        // month's bounds instead of pausing on the previous month's
+        // exhausted budget.
+        const afterMonthlyLookup = new Date();
+        if (
+          monthlyStatus !== null &&
+          monthly.state === "configured" &&
+          (afterMonthlyLookup.getUTCFullYear() !== monthlyLookupNow.getUTCFullYear() ||
+            afterMonthlyLookup.getUTCMonth() !== monthlyLookupNow.getUTCMonth())
+        ) {
+          monthlyStatus = await getMonthlySpendStatus({ orgId: input.orgId, capUsd: monthly.capUsd, now: afterMonthlyLookup });
+        }
         if (monthlyStatus === null || monthlyStatus.reached) {
           const message = monthly.state === "invalid"
             ? "Athena draft responses are paused because the deployment monthly budget is invalid."
@@ -1018,6 +1036,8 @@ export class AthenaKernelService {
             monthlySpendUsd: monthlyStatus?.spentUsd,
             monthlySpendCapUsd: monthly.state === "configured" ? monthly.capUsd : undefined,
           });
+          // Same expired-request rule as the daily pause above.
+          if (input.signal.aborted) throw new AthenaAbortedError(input.getCancellationReason() ?? "shutdown");
           return { summary: message, message: null, warnings: [{ code, message }] };
         }
       }
