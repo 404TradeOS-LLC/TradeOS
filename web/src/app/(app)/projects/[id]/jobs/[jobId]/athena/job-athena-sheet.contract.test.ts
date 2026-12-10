@@ -42,7 +42,13 @@ test("AppNav Create and More sheets are BottomSheet instances, not duplicated di
   assert.match(nav, /label="More navigation"/);
   assert.match(nav, /closeLabel="Close more menu"/);
   assert.match(nav, /returnFocusRef=\{createButtonRef\}/);
-  assert.match(nav, /returnFocusRef=\{dockMoreButtonRef\}/);
+  // The More sheet returns focus to whichever More button opened it: the
+  // dock button below 1900px, the header button at >=1900px where the dock
+  // (and its More button) is hidden (walkthrough P3 follow-up, PR #1366).
+  assert.match(
+    nav,
+    /returnFocusRef=\{moreSheetOpener === "header" \? headerMoreButtonRef : dockMoreButtonRef\}/,
+  );
   // The More sheet keeps its shorter max height; the Create sheet keeps the
   // shared default. Both keep the centered desktop panel geometry.
   assert.match(nav, /panelClassName="max-h-\[75dvh\] sm:left-1\/2 sm:right-auto sm:w-\[min\(42rem,calc\(100%_-_2rem\)\)\] sm:-translate-x-1\/2"/);
