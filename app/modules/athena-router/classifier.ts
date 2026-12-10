@@ -37,7 +37,8 @@ const KNOWLEDGE_LOOKUP_PHRASES: RegExp[] = [/\bcost of\b/i, /\bprice of\b/i, /\b
 // read-only preference question, not a record change.
 const ESTIMATE_REVIEW_PHRASES: RegExp[] = [/\bestimate\b/i, /\bquote\b/i, /\bchange order\b/i];
 
-const MEMORY_PREFERENCES_PHRASES: RegExp[] = [/\bremember\b/i, /\bmy preferences?\b/i, /\bI prefer\b/i, /\bwhat do you remember\b/i];
+const EXPLICIT_PREFERENCE_PHRASES: readonly RegExp[] = [/\bmy preferences?\b/i, /\bI prefer\b/i, /\bwhat do you remember\b/i];
+const MEMORY_PREFERENCES_PHRASES: readonly RegExp[] = [/\bremember\b/i, ...EXPLICIT_PREFERENCE_PHRASES];
 
 const MUTATION_KEYWORDS = ["send", "delete", "remove", "cancel", "approve", "reject", "charge", "pay", "schedule", "dispatch", "assign", "create", "update", "sign", "book"];
 const MUTATION_KEYWORD_PATTERN = new RegExp(`\\b(?:${MUTATION_KEYWORDS.join("|")})\\b`, "i");
@@ -57,7 +58,11 @@ export function classifyAthenaIntent(message: string): AthenaRouterResult {
   }
   const isPriceCheck = !MUTATION_KEYWORD_PATTERN.test(message) && getPriceCheckSubject(message) !== undefined;
   if (isPriceCheck || matchesAny(message, KNOWLEDGE_LOOKUP_PHRASES)) {
-    return { intent: "knowledge_lookup", riskHint: "low", requestedContextIntents: ["knowledge_lookup", "costbook_lookup"], reasonCode: "athena_router_knowledge_lookup_matched" };
+    const requestedContextIntents = ["knowledge_lookup", "costbook_lookup"];
+    if (matchesAny(message, EXPLICIT_PREFERENCE_PHRASES) && !MUTATION_KEYWORD_PATTERN.test(message)) {
+      requestedContextIntents.push("memory_preferences");
+    }
+    return { intent: "knowledge_lookup", riskHint: "low", requestedContextIntents, reasonCode: "athena_router_knowledge_lookup_matched" };
   }
   if (MUTATION_KEYWORD_PATTERN.test(message)) {
     return { intent: "mutate_business_record", riskHint: "high", requestedContextIntents: [], reasonCode: "athena_router_mutation_keyword_matched" };

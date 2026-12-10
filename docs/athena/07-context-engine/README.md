@@ -120,6 +120,12 @@ in a delivered draft by response-time evidence state. The summary excludes
 unused context and refused drafts. The existing `contextUsed.claims` field
 continues to describe claims at assembly time.
 
+A pricing lookup that also explicitly asks about the caller’s preferences
+requests the existing actor-scoped memory context along with Knowledge Engine
+and Costbook. A bare “remember” or a recognized mutation keyword in the same
+pricing request does not add memory context. The memory provider continues
+to use the authenticated organization and requesting actor.
+
 Since the stated-total path (fix-list item 17, part 2, 2026-12-04) the
 Truth Protocol also admits a third user-supplied fact kind, `amount`
 (beside `measurement` and `date`), with a new evidence kind

@@ -76,6 +76,26 @@ describe("classifyAthenaIntent", () => {
     expect(classifyAthenaIntent("Price check on 2x4s and cancel my order").intent).toBe("mutate_business_record");
   });
 
+  it.each([
+    "What is the cost of drywall, and what markup do I prefer?",
+    "How much does a new roof cost? Remember I prefer GAF shingles.",
+    "What is the cost of drywall using my preferences?",
+  ])("keeps knowledge and costbook and includes explicitly requested preferences for %s", (message) => {
+    expect(classifyAthenaIntent(message)).toMatchObject({
+      intent: "knowledge_lookup",
+      riskHint: "low",
+      requestedContextIntents: ["knowledge_lookup", "costbook_lookup", "memory_preferences"],
+    });
+  });
+
+  it.each([
+    "What is the cost of drywall?",
+    "What is the cost of drywall? Remember to check stock.",
+    "What is the cost of drywall? Send my preferences to the customer.",
+  ])("does not add memory context to pricing query %s", (message) => {
+    expect(classifyAthenaIntent(message).requestedContextIntents).toEqual(["knowledge_lookup", "costbook_lookup"]);
+  });
+
   it("classifies estimate questions as knowledge_lookup with estimate and costbook intents (AIE-002)", () => {
     for (const message of ["What's the total on this estimate?", "Quote me a price for a new water heater", "What changed in change order 2?"]) {
       const result = classifyAthenaIntent(message);
