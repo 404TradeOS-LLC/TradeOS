@@ -923,12 +923,18 @@ function SuggestionCard({
             Suggested quantity {formatQuantity(suggestion.quantity)} {suggestion.unit}
           </div>
           {!suggestion.isScopeLine && (suggestion.unitCost ?? 0) > 0 ? (
-            <div className="mt-1 text-sm text-muted-foreground">
-              Reference price {formatCurrency(suggestion.unitCost ?? 0)} / {suggestion.unit} ·{" "}
-              {suggestion.provenanceStatus === "documented"
-                ? "documented reference rate — applies as a priced custom line"
-                : "unverified reference data — confirm before quoting; applies as a priced custom line"}
-            </div>
+            suggestion.selectedTarget ? (
+              <div className="mt-1 text-sm text-muted-foreground">
+                Target price {formatCurrency(suggestion.unitCost ?? 0)} / {suggestion.unit}
+              </div>
+            ) : (
+              <div className="mt-1 text-sm text-muted-foreground">
+                Reference price {formatCurrency(suggestion.unitCost ?? 0)} / {suggestion.unit} ·{" "}
+                {suggestion.provenanceStatus === "documented"
+                  ? "documented reference rate — applies as a priced custom line"
+                  : "unverified reference data — confirm before quoting; applies as a priced custom line"}
+              </div>
+            )
           ) : null}
         </div>
 

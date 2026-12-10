@@ -67,6 +67,29 @@ test("an accepted priced-custom line shows its reference price in the card", asy
   );
 });
 
+// CodeRabbit #1371 thread 9: structuredToDraft copies unitCost for
+// resolved lines too, so the "Reference price ... applies as a priced
+// custom line" label misdescribed resolved cost items and assemblies
+// whose price comes from the org target. The label is now restricted to
+// targetless suggestions; resolved lines keep their price visible under
+// a "Target price" label instead.
+test("the priced-custom label applies only to targetless suggestions", async () => {
+  const component = await readSource("./ai-estimate-assist.tsx");
+  const referenceIndex = component.indexOf(
+    "Reference price {formatCurrency(suggestion.unitCost ?? 0)}"
+  );
+  assert.ok(referenceIndex !== -1, "expected the reference-price label");
+  const enclosing = component.slice(Math.max(0, referenceIndex - 400), referenceIndex);
+  assert.ok(
+    enclosing.includes("suggestion.selectedTarget ? ("),
+    "expected the reference-price label to sit in the no-target branch"
+  );
+  assert.ok(
+    component.includes("Target price {formatCurrency(suggestion.unitCost ?? 0)}"),
+    "expected resolved lines to keep their price visible as a target price"
+  );
+});
+
 test("the in-card target search reports reference-only matches instead of an empty list", async () => {
   const component = await readSource("./ai-estimate-assist.tsx");
   assert.ok(
