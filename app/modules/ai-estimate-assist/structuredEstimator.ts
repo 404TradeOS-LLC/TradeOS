@@ -1015,11 +1015,26 @@ function referenceCostBreakdown(candidate: KnowledgeCandidate): AIEstimatorCostB
   return { laborCostPerUnit: labor, materialCostPerUnit: material, equipmentCostPerUnit: equipment, totalUnitCost: total };
 }
 
-/** True when a candidate names work the scope explicitly excludes. */
+/**
+ * True when a candidate names work the scope explicitly excludes. A
+ * candidate matches only when it carries a WHOLE excluded concept: "No
+ * window replacement" excludes window replacement, not every candidate
+ * sharing the single token "window" — "Window Cleaning - Inside and Out,
+ * Per Window" stays available while window replacement stays excluded.
+ * A one-token concept still excludes on that token alone ("No waxing"
+ * excludes waxing). Concept groups come from `ScopeExclusion.concepts`;
+ * the flat `tokens` union is the fallback for exclusions built without
+ * them.
+ */
 function isExcludedCandidate(candidateName: string, exclusions: ScopeExclusion[]): boolean {
   if (exclusions.length === 0) return false;
   const nameTokens = contentTokens(candidateName);
-  return exclusions.some((exclusion) => exclusion.tokens.some((token) => nameTokens.has(token)));
+  return exclusions.some((exclusion) => {
+    const concepts = exclusion.concepts?.length ? exclusion.concepts : [exclusion.tokens];
+    return concepts.some(
+      (concept) => concept.length > 0 && concept.every((token) => nameTokens.has(token))
+    );
+  });
 }
 
 /**

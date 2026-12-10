@@ -51,6 +51,11 @@ jest.mock("../modules/cost-database/service", () => ({
 }));
 
 import { AIEstimateAssistService } from "../modules/ai-estimate-assist/service";
+import {
+  extractScopeExclusions,
+  parseScopeItems,
+  parseScopeItemsForStatedTotal,
+} from "../modules/ai-estimate-assist/scopeItems";
 
 const BETA_SCOPE =
   "cleaning 11 windows; top and side weatherstripping on two garage doors; replacing one entry-door bottom seal; cleaning and painting a small 8x8 patio";
@@ -313,5 +318,76 @@ describe("AIEstimateAssistService legacy scope lines (beta item #4b)", () => {
         expect.objectContaining({ suggestionId: "scope-item-4", reason: expect.stringContaining("unsupported unit") }),
       ])
     );
+  });
+});
+
+describe("scope parsing — CodeRabbit #1371 threads 1, 2, 3, 6", () => {
+  it("keeps the work quantity when a limit caps it (thread 1)", () => {
+    const items = parseScopeItems("1. Install 2 windows; no more than 3 hours");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.quantity).toBe(2);
+    expect(items[0]?.unit).toBe("EA");
+    expect(items[0]?.text).toMatch(/no more than 3 hours/);
+  });
+
+  it("keeps the work quantity for a spelled-out limit (thread 1)", () => {
+    const items = parseScopeItems("1. Install two windows; no more than three hours");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.quantity).toBe(2);
+    expect(items[0]?.unit).toBe("EA");
+  });
+
+  it("still reads 'up to five labor hours' as the work amount (thread 1 guard)", () => {
+    const items = parseScopeItems("1. Paint touch-ups: spot-touch up wall paint. Includes up to five labor hours.");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.quantity).toBe(5);
+    expect(items[0]?.unit).toBe("HR");
+  });
+
+  it("keeps an ambiguous leading work instruction in the stated-total path (thread 2)", () => {
+    const items = parseScopeItemsForStatedTotal("Clean the bathtub\n1. Paint the cabinet");
+    expect(items).toHaveLength(2);
+    expect(items[0]?.text).toBe("Clean the bathtub");
+    expect(items[1]?.text).toBe("Paint the cabinet");
+  });
+
+  it("still drops a genuine leading title in the stated-total path (thread 2 guard)", () => {
+    const items = parseScopeItemsForStatedTotal("Final Punch List & Cleanup\n1. Paint the cabinet");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.text).toBe("Paint the cabinet");
+  });
+
+  it("limits 'not included' matching to the excluded subject (thread 3)", () => {
+    const items = parseScopeItems("1. Paint one cabinet but cabinet interiors are not included.");
+    const exclusions = extractScopeExclusions(items);
+    expect(exclusions).toHaveLength(1);
+    // "cabinet" stays positive (the painting is work); only the interiors
+    // are excluded — so cabinet-painting candidates stay eligible.
+    expect(exclusions[0]?.tokens).toEqual(["interiors"]);
+    expect(exclusions[0]?.concepts).toEqual([["interiors"]]);
+  });
+
+  it("does not treat a limit as an excluded work item (threads 1 + 3)", () => {
+    const items = parseScopeItems("1. Install 2 windows; no more than 3 hours");
+    expect(extractScopeExclusions(items)).toHaveLength(0);
+  });
+
+  it("keeps exclusion concepts separate per or/and part (thread 6)", () => {
+    const items = parseScopeItems(
+      "7. Garage door wall switch: Install one owner-supplied wall switch using existing wiring. No opener replacement or new wiring."
+    );
+    const exclusions = extractScopeExclusions(items);
+    expect(exclusions).toHaveLength(1);
+    // "wiring" is positive (the switch install uses it) and "new" is too
+    // short to be a content token, so the second part contributes nothing;
+    // the opener concept stays whole.
+    expect(exclusions[0]?.concepts).toEqual([["opener", "replacement"]]);
+  });
+
+  it("keeps a window-replacement exclusion as one two-token concept (thread 6)", () => {
+    const items = parseScopeItems("1. Wash the windows. No window replacement.");
+    const exclusions = extractScopeExclusions(items);
+    expect(exclusions).toHaveLength(1);
+    expect(exclusions[0]?.concepts).toEqual([["window", "replacement"]]);
   });
 });

@@ -192,9 +192,11 @@ export function parseScopeItemsForStatedTotal(scopeOfWork: string): ScopeItem[] 
     }
     // A leading title segment ("Final Punch List & Cleanup") is not work:
     // an unnumbered, quantity-less clause before the first numbered item
-    // is dropped instead of becoming a whole-scope blob line. A scope
-    // with no numbered items at all keeps its single free-form clause.
-    if (!clause.numbered && quantities.length === 0 && firstNumbered !== -1 && clauseIndex < firstNumbered) {
+    // is dropped instead of becoming a whole-scope blob line — unless it
+    // reads as a work instruction ("Clean the bathtub" opens with a work
+    // verb), in which case it is kept as a clause. A scope with no
+    // numbered items at all keeps its single free-form clause.
+    if (!clause.numbered && quantities.length === 0 && firstNumbered !== -1 && clauseIndex < firstNumbered && !startsWithWorkVerb(text)) {
       return;
     }
     // An exclusion-only fragment ("no refinishing.", "no full-wall
@@ -264,12 +266,18 @@ function selectPrimaryQuantity(quantities: ParsedScopeQuantity[]): ParsedScopeQu
 
 function extractClauseQuantities(clause: string): ParsedScopeQuantity[] {
   const lower = clause.toLowerCase();
-  const quantities = extractQuantities(lower);
+  // Quantities inside a limit/exclusion qualifier ("no more than 3 hours",
+  // "excluding 2 hours of touch-up") cap the work — they are not the work.
+  // Blank them before extraction so the qualifier text stays in the clause
+  // but its quantity can never replace the work item's quantity: "Install
+  // 2 windows; no more than 3 hours" is 2 EA, not 3 HR.
+  const quantityText = blankLimitQualifierSpans(lower);
+  const quantities = extractQuantities(quantityText);
 
   // Blank out every consumed span so a bare count cannot double-count a
   // number already claimed by a dimension or a unit-bearing match
   // ("12x16" must not also become a bare count of 12).
-  let remainder = lower;
+  let remainder = quantityText;
   for (const quantity of quantities) {
     const at = remainder.indexOf(quantity.sourceText);
     if (at >= 0) {
@@ -315,6 +323,52 @@ function extractClauseQuantities(clause: string): ParsedScopeQuantity[] {
   }
 
   return dedupeQuantities(quantities);
+}
+
+// Limit/exclusion qualifier spans whose quantities must never become the
+// work quantity: an explicit cap ("no more than 3 hours") or excluded work
+// ("excluding 2 hours of touch-up"). "Up to five labor hours" is NOT
+// blanked — it states the work amount itself, and the Crowell touch-up
+// line prices from it.
+const LIMIT_QUALIFIER_PATTERNS: RegExp[] = [
+  /\b(?:no|not)\s+more\s+than\b[^,.;]*/gi,
+  /\bexcluding\b[^,.;]*/gi,
+];
+
+function blankLimitQualifierSpans(text: string): string {
+  let blanked = text;
+  for (const pattern of LIMIT_QUALIFIER_PATTERNS) {
+    pattern.lastIndex = 0;
+    blanked = blanked.replace(pattern, (match) => " ".repeat(match.length));
+  }
+  return blanked;
+}
+
+// Imperative work verbs (and their gerunds) that open a work instruction.
+// A leading clause starting with one is work, not a title: "Clean the
+// bathtub" is a job, "Final Punch List & Cleanup" is a heading. Only the
+// first two words are checked, so hyphenated openers ("Deep-clean ...")
+// count too.
+const WORK_VERBS = new Set([
+  "add", "adjust", "align", "apply", "assemble", "attach", "build",
+  "caulk", "clean", "cleaning", "clear", "cover", "cut", "demo", "demolish",
+  "detail", "disconnect", "dry", "dust", "fill", "finish", "fix", "grout",
+  "hang", "haul", "install", "installing", "level", "move", "paint",
+  "painting", "patch", "polish", "prep", "prime", "priming", "put", "recaulk",
+  "refinish", "refinishing", "remove", "removing", "repair", "repairing",
+  "replace", "replacing", "reseal", "reset", "restore", "sand", "sanding",
+  "scrub", "seal", "sealing", "secure", "set", "stain", "strip", "sweep",
+  "test", "tighten", "tile", "tiling", "touch", "trim", "unclog", "vacuum",
+  "wash", "washing", "wipe", "wiping",
+]);
+
+function startsWithWorkVerb(text: string): boolean {
+  const words = text
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter(Boolean)
+    .slice(0, 2);
+  return words.some((word) => WORK_VERBS.has(word));
 }
 
 // Unit phrases a spelled-out number can carry ("five labor hours" → 5
@@ -400,12 +454,17 @@ export function toScopeSuggestion(item: ScopeItem): AIEstimateSuggestion {
  * excludes "interiors", not "cabinet", so the cabinet work itself is
  * never suppressed; "No opener replacement or new wiring" excludes
  * "opener" / "replacement", not "wiring", which the clause uses for the
- * switch install.
+ * switch install. `concepts` keeps the same tokens split into one group
+ * per or/and-separated part, so matching can require a whole concept:
+ * "No window replacement" excludes window replacement, not every
+ * candidate sharing the single token "window".
  */
 export interface ScopeExclusion {
   /** The exclusion as written. */
   phrase: string;
   tokens: string[];
+  /** One token group per or/and-separated part of the excluded phrase. */
+  concepts: string[][];
 }
 
 const EXCLUSION_PATTERNS: RegExp[] = [
@@ -418,14 +477,32 @@ export function extractScopeExclusions(scopeItems: ScopeItem[]): ScopeExclusion[
   const exclusions: ScopeExclusion[] = [];
   for (const item of scopeItems) {
     const matches: Array<{ start: number; end: number; phrase: string; concept: string }> = [];
-    for (const pattern of EXCLUSION_PATTERNS) {
+    for (const [patternIndex, pattern] of EXCLUSION_PATTERNS.entries()) {
       pattern.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = pattern.exec(item.text)) !== null) {
-        const concept = match[1]?.trim();
+        let concept = match[1]?.trim();
         if (!concept || match.index === undefined) continue;
-        if (matches.some((seen) => match!.index >= seen.start && match!.index < seen.end)) continue;
-        matches.push({ start: match.index, end: match.index + match[0].length, phrase: match[0].trim(), concept });
+        // A limit ("no more than 3 hours") caps the work; it names no
+        // excluded work item, so it is not an exclusion at all.
+        if (/^(more|less)\s+than\b/i.test(concept)) continue;
+        // A "not included" clause may carry a positive instruction in the
+        // same sentence ("Paint one cabinet but cabinet interiors are not
+        // included"): only the tail after the last conjunction names the
+        // excluded subject. The span start moves with it, so the positive
+        // instruction stays positive text and its tokens are never treated
+        // as excluded.
+        let start = match.index;
+        if (patternIndex === 1) {
+          const tail = tailAfterConjunction(concept);
+          if (tail !== concept) {
+            const groupOffset = match[0].indexOf(match[1]);
+            start = match.index + groupOffset + (concept.length - tail.length);
+            concept = tail;
+          }
+        }
+        if (matches.some((seen) => start >= seen.start && start < seen.end)) continue;
+        matches.push({ start, end: match.index + match[0].length, phrase: match[0].trim(), concept });
       }
     }
     if (matches.length === 0) continue;
@@ -435,15 +512,33 @@ export function extractScopeExclusions(scopeItems: ScopeItem[]): ScopeExclusion[
     );
     const positiveTokens = contentTokens(positiveText);
     for (const entry of matches) {
+      const concepts: string[][] = [];
       const phraseTokens = new Set<string>();
       for (const part of entry.concept.split(/\s+(?:or|and)\s+/)) {
-        for (const token of contentTokens(part)) phraseTokens.add(token);
+        const partTokens = [...contentTokens(part)].filter((token) => !positiveTokens.has(token));
+        for (const token of partTokens) phraseTokens.add(token);
+        if (partTokens.length > 0) concepts.push(partTokens);
       }
-      const tokens = [...phraseTokens].filter((token) => !positiveTokens.has(token));
-      if (tokens.length > 0) exclusions.push({ phrase: entry.phrase, tokens });
+      const tokens = [...phraseTokens];
+      if (tokens.length > 0) exclusions.push({ phrase: entry.phrase, tokens, concepts });
     }
   }
   return exclusions;
+}
+
+/**
+ * The tail of a "not included" subject after its last sentence-internal
+ * conjunction: "Paint one cabinet but cabinet interiors" → "cabinet
+ * interiors". Returns the input unchanged when there is no conjunction.
+ */
+function tailAfterConjunction(concept: string): string {
+  const conjunction = /\b(?:but|and|however)\s+/gi;
+  let lastEnd = -1;
+  let match: RegExpExecArray | null;
+  while ((match = conjunction.exec(concept)) !== null) {
+    lastEnd = match.index + match[0].length;
+  }
+  return lastEnd >= 0 ? concept.slice(lastEnd).trim() : concept;
 }
 
 function stripSpans(text: string, spans: ReadonlyArray<readonly [number, number]>): string {
