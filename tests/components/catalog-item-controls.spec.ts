@@ -31,6 +31,7 @@ test.beforeAll(async () => {
     import {Badge} from '@/components/ui/badge';
     import {cn} from '@/lib/utils';
     import {canAddReviewedEstimateCatalogItem} from '@/lib/estimate-catalog-review';
+    import {isHourlyUnitOfMeasure} from '@/lib/estimate-units';
     const costTypes=['labor','material','equipment','disposal','subcontractor','other'];
     const clientFetch=(url,options)=>{
       if(url.startsWith('/cost-database/cost-items/search'))return Promise.resolve([
