@@ -118,9 +118,13 @@ export const estimateEngineController = {
       })
       .refine((v) => {
         if (v.costItemId || v.assemblyId) return Boolean(v.costItemId) !== Boolean(v.assemblyId);
-        return Boolean(v.description && v.unitOfMeasure && v.unitCost != null);
+        // Walkthrough P2 (Dec 9, 2026): a custom labor line may omit the
+        // unit cost — the service resolves the org's default labor rate
+        // from Settings > Pricing, or rejects with a clear 400 when none
+        // is configured. Non-labor custom lines still require a unit cost.
+        return Boolean(v.description && v.unitOfMeasure && (v.unitCost != null || v.costType === "labor"));
       }, {
-        message: "Provide one catalog item or a custom description, unit, and unit cost",
+        message: "Provide one catalog item or a custom description, unit, and unit cost (labor lines may use the organization's default labor rate)",
       });
     const body = schema.parse(req.body);
     const lineItem = await service.addLineItem({ estimateId: req.params.id, ...body, orgId: requireOrgId(req) });

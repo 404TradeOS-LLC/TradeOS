@@ -24,6 +24,7 @@ import { Label } from "@/components/ui/label";
 import { FeedbackState } from "@/components/ui/feedback-state";
 import { Textarea } from "@/components/ui/textarea";
 import type { Estimate, EstimateLinePriceReadiness } from "@/lib/api";
+import type { OrganizationSettingsResponse } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { markerGeometry, type MarkerGeometry } from "@/lib/motion/lifecycle";
 import { PriceDelta } from "@/components/motion/price-delta";
@@ -1504,6 +1505,30 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   const [custom, setCustom] = useState({ description: "", unitOfMeasure: "EA", unitCost: "", quantity: "1", section: "Reconstruction / Finish", costType: "labor" as LineItem["costType"], taxable: false });
   const [error, setError] = useState<string | null>(null);
 
+  // Walkthrough P2 (Dec 9, 2026): prefill the custom labor line's unit cost
+  // with the org's default labor rate from Settings > Pricing. The prefill
+  // is a starting point only — the rate stays editable per line, and the
+  // backend applies the same default if a labor line is submitted without
+  // a rate. The ref keeps a cleared field from being refilled after the
+  // contractor deliberately empties it; it resets after each successful
+  // add so the next fresh labor line is prefilled again.
+  const { data: pricingDefaults } = useQuery({
+    queryKey: ["organization-pricing-defaults"],
+    queryFn: async (): Promise<{ laborRate: string }> => {
+      const response = await clientFetch<OrganizationSettingsResponse>("/settings");
+      return { laborRate: response.settings.laborRate ?? "" };
+    },
+    staleTime: 5 * 60 * 1000,
+  });
+  const defaultLaborRate = pricingDefaults?.laborRate.trim() ?? "";
+  const defaultLaborRateAppliedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (custom.costType !== "labor" || custom.unitCost !== "" || !defaultLaborRate) return;
+    if (defaultLaborRateAppliedRef.current === defaultLaborRate) return;
+    defaultLaborRateAppliedRef.current = defaultLaborRate;
+    setCustom((prev) => (prev.costType === "labor" && prev.unitCost === "" ? { ...prev, unitCost: defaultLaborRate } : prev));
+  }, [custom.costType, custom.unitCost, defaultLaborRate]);
+
   useEffect(() => {
     const timeout = setTimeout(() => setDebouncedQuery(query), 300);
     return () => clearTimeout(timeout);
@@ -1629,7 +1654,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   // surfacing on submit.
   const quantityInvalid = quantity !== "" && (!Number.isFinite(Number(quantity)) || Number(quantity) <= 0);
   const customQuantityInvalid = custom.quantity !== "" && (!Number.isFinite(Number(custom.quantity)) || Number(custom.quantity) <= 0);
-  const customUnitCostMissing = !custom.unitCost.trim();
+  const customUnitCostMissing = !custom.unitCost.trim() && custom.costType !== "labor";
   const customUnitCostInvalid = custom.unitCost !== "" && (!Number.isFinite(Number(custom.unitCost)) || Number(custom.unitCost) < 0);
 
   useEffect(() => {
@@ -1725,11 +1750,12 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   });
 
   const customAdd = useMutation({
-    mutationFn: (payload: { description: string; unitOfMeasure: string; quantity: number; unitCost: number; section: string; costType: LineItem["costType"]; taxable: boolean }) => clientFetch(`/estimates/${estimateId}/line-items`, { method: "POST", body: JSON.stringify(payload) }),
+    mutationFn: (payload: { description: string; unitOfMeasure: string; quantity: number; unitCost?: number; section: string; costType: LineItem["costType"]; taxable: boolean }) => clientFetch(`/estimates/${estimateId}/line-items`, { method: "POST", body: JSON.stringify(payload) }),
     // Capture the pre-write total before the add runs: a refresh that
     // lands before onSuccess would otherwise snapshot the new total.
     onMutate: () => ({ previousTotalMinor: currentTotalMinor }),
     onSuccess: (_data, _variables, context) => {
+      defaultLaborRateAppliedRef.current = null;
       setCustom({ description: "", unitOfMeasure: "EA", unitCost: "", quantity: "1", section: "Reconstruction / Finish", costType: "labor", taxable: false });
       setError(null);
       onAdded("Custom line item added", context?.previousTotalMinor);
@@ -2150,7 +2176,15 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
               aria-describedby={customUnitCostInvalid ? "custom-unit-cost-error" : "custom-unit-cost-help"}
               onChange={(e) => setCustom({ ...custom, unitCost: e.target.value })}
             />
-            <p id="custom-unit-cost-help" className="mt-1 text-xs text-muted-foreground">Enter a unit cost. Use 0 only when this item intentionally has no cost.</p>
+            <p id="custom-unit-cost-help" className="mt-1 text-xs text-muted-foreground">
+              {custom.costType === "labor" && defaultLaborRate && custom.unitCost === defaultLaborRate
+                ? "Prefilled with your default labor rate from Settings > Pricing. Edit as needed."
+                : custom.costType === "labor" && !custom.unitCost.trim() && defaultLaborRate
+                  ? `Leave blank to use your default labor rate ($${defaultLaborRate}/hr) from Settings > Pricing.`
+                  : custom.costType === "labor" && !custom.unitCost.trim()
+                    ? "Enter a unit cost, or set a default labor rate in Settings > Pricing."
+                    : "Enter a unit cost. Use 0 only when this item intentionally has no cost."}
+            </p>
             {customUnitCostInvalid ? (
               <p id="custom-unit-cost-error" className="mt-1 text-xs text-destructive">
                 Can&apos;t be negative.
@@ -2184,12 +2218,16 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
 
   function addCustomLineItem() {
     const qty = Number(custom.quantity);
-    const unitCost = Number(custom.unitCost);
-    if (!custom.description.trim() || !custom.unitOfMeasure.trim() || !custom.unitCost.trim() || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
+    // Walkthrough P2 (Dec 9, 2026): a custom labor line may omit the unit
+    // cost — the backend resolves the org's default labor rate from
+    // Settings > Pricing. Omit the field entirely so the backend default
+    // path (not a 0) applies; non-labor lines still require a rate.
+    const unitCost = custom.unitCost.trim() ? Number(custom.unitCost) : undefined;
+    if (!custom.description.trim() || !custom.unitOfMeasure.trim() || (unitCost === undefined && custom.costType !== "labor") || !Number.isFinite(qty) || qty <= 0 || (unitCost !== undefined && (!Number.isFinite(unitCost) || unitCost < 0))) {
       setError("Custom lines need a description, unit, positive quantity, and non-negative unit cost.");
       return;
     }
-    customAdd.mutate({ description: custom.description.trim(), unitOfMeasure: custom.unitOfMeasure.trim(), quantity: qty, unitCost, section: custom.section.trim() || "General", costType: custom.costType, taxable: custom.taxable });
+    customAdd.mutate({ description: custom.description.trim(), unitOfMeasure: custom.unitOfMeasure.trim(), quantity: qty, ...(unitCost !== undefined ? { unitCost } : {}), section: custom.section.trim() || "General", costType: custom.costType, taxable: custom.taxable });
   }
 
 }

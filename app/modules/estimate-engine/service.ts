@@ -59,12 +59,18 @@ export class EstimateEngineService {
       `);
     }
     const priorVersions = await prisma.estimate.count({ where: { projectId: input.projectId } });
+    // Walkthrough P2 (Dec 9, 2026): a new estimate starts with the org's
+    // default markup from Settings > Pricing when one is configured, so the
+    // contractor does not have to re-enter it per estimate. The pricing mode
+    // can still be changed afterwards via setPricingMode.
+    const pricingDefaults = input.orgId ? await this.getOrganizationPricingDefaults(input.orgId) : null;
     const row = await prisma.estimate.create({
       data: {
         orgId: input.orgId,
         projectId: input.projectId,
         version: priorVersions + 1,
         overheadPct: input.overheadPct ?? 0,
+        ...(pricingDefaults?.defaultMarkupPercent != null ? { profitPct: pricingDefaults.defaultMarkupPercent } : {}),
       },
     });
     const athenaEvent = await this.publishEstimateEvent(input.orgId, "EstimateStarted", row.id, `estimate:${row.id}:started:v1`, { projectId: row.projectId, version: row.version });
@@ -406,8 +412,23 @@ export class EstimateEngineService {
         unitOfMeasure = assembly.unitOfMeasure;
         unitCost = result.unitCost;
         description = description || assembly.name;
-      } else if (!description.trim() || input.unitCost == null || !input.unitOfMeasure?.trim()) {
+      } else if (!description.trim() || !input.unitOfMeasure?.trim()) {
         throw new ApiError(400, "Custom estimate lines require description, unit of measure, and unit cost");
+      } else if (input.unitCost == null) {
+        // Walkthrough P2 (Dec 9, 2026): a custom labor line without an
+        // explicit rate uses the org's default labor rate from Settings >
+        // Pricing. The resolved rate is stored on the line itself, so it
+        // stays individually editable afterwards — the default is a
+        // starting point, not a lock. Non-labor lines still require an
+        // explicit unit cost; there is no org default for them.
+        if (costType !== "labor") {
+          throw new ApiError(400, "Custom estimate lines require description, unit of measure, and unit cost");
+        }
+        const defaults = await this.getOrganizationPricingDefaults(input.orgId);
+        if (defaults.defaultLaborRate == null) {
+          throw new ApiError(400, "Custom labor lines require a unit cost or a default labor rate in Settings > Pricing");
+        }
+        unitCost = defaults.defaultLaborRate;
       }
     }
 
@@ -642,6 +663,24 @@ export class EstimateEngineService {
     const dto = toEstimateDTO(row);
     const athenaEvent = await this.publishEstimateEvent(orgId, "EstimateCompleted", row.id, `estimate:${row.id}:completed:v1`, { projectId: row.projectId, totalPrice: dto.totalPrice });
     return { ...dto, athenaEvent };
+  }
+
+  /**
+   * Org pricing defaults from Settings > Pricing (Organization columns
+   * default_labor_rate / default_markup_percent, written by the settings
+   * service). Read-only; returns nulls when the org has not configured
+   * them. The region default lives only in the settings JSON snapshot and
+   * has no line-level consumer, so it is intentionally not resolved here.
+   */
+  private async getOrganizationPricingDefaults(orgId: string): Promise<{ defaultLaborRate: number | null; defaultMarkupPercent: number | null }> {
+    const org = await prisma.organization.findUnique({
+      where: { id: orgId },
+      select: { defaultLaborRate: true, defaultMarkupPercent: true },
+    });
+    return {
+      defaultLaborRate: org?.defaultLaborRate != null ? Number(org.defaultLaborRate) : null,
+      defaultMarkupPercent: org?.defaultMarkupPercent != null ? Number(org.defaultMarkupPercent) : null,
+    };
   }
 
   private async lockEstimateForMutation(estimateId: string, orgId?: string): Promise<void> {
