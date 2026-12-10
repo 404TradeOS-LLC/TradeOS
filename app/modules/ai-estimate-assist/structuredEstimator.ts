@@ -26,6 +26,8 @@ import {
 } from "./scopeItems";
 import { getKnowledgeRepositorySnapshot } from "../knowledge-runtime/repository";
 import { isPunchListScope } from "../project-intake/classifier";
+import { normalizeCostDataProvenanceStatus } from "../costbook/provenance";
+import { REFERENCE_PRICED_SOURCE_KEY_PREFIX } from "../estimate-engine/referencePrice";
 import { findNumberUnitMatches, QuantityUnitAlternative } from "../shared/quantityText";
 import {
   AIEstimateSuggestionKind,
@@ -353,6 +355,8 @@ export class StructuredAIEstimatorService {
       sourceKey: string;
       unitOfMeasure?: string;
       unitCost?: number;
+      /** Priced-custom lines only: the reference trust state the saved line keeps. */
+      provenanceStatus?: CostDataProvenanceStatus;
     }> = [];
 
     for (const lineItem of input.lineItems) {
@@ -399,7 +403,9 @@ export class StructuredAIEstimatorService {
           lineItem.draftLineItemId,
           lineItem.quantity,
           referencePrice.unitOfMeasure,
-          description
+          description,
+          referencePrice.corpusId,
+          referencePrice.provenanceStatus
         );
         const acceptedLineKey = `reference:${lineItem.draftLineItemId}:${lineItem.quantity}:${normalizeText(description)}`;
         if (seenAcceptedLineKeys.has(acceptedLineKey)) {
@@ -434,6 +440,7 @@ export class StructuredAIEstimatorService {
           sourceKey,
           unitOfMeasure: referencePrice.unitOfMeasure,
           unitCost: referencePrice.unitCost,
+          provenanceStatus: referencePrice.provenanceStatus,
         });
         continue;
       }
@@ -634,6 +641,15 @@ export class StructuredAIEstimatorService {
         unresolvedCount: skipped.filter((lineItem) => lineItem.reason.includes("missing") || lineItem.reason.includes("does not exist")).length,
         duplicateCount: skipped.filter((lineItem) => lineItem.reason.includes("Duplicate") || lineItem.reason.includes("idempotency")).length,
         lineItemIds: applied.map((lineItem) => lineItem.lineItemId),
+        // Priced-custom lines: the reference trust state each saved line
+        // keeps in its sourceKey, so the applied record stays auditable
+        // to its source without repricing the snapshot.
+        referencePricedLines: pendingApplies
+          .filter((lineItem) => lineItem.provenanceStatus !== undefined)
+          .map((lineItem) => ({
+            draftLineItemId: lineItem.draftLineItemId,
+            provenanceStatus: lineItem.provenanceStatus,
+          })),
       },
     });
 
@@ -1107,8 +1123,21 @@ function findStronglyAttachedScopeItem(candidateName: string, scopeItems: ScopeI
  * structured draft, or the bare corpus id from a legacy suggestion); the
  * price and unit come from that vendored record, never from the client
  * payload. Assemblies carry no corpus unit cost, so they never qualify.
+ * The record's provenance travels with the price: the applied custom line
+ * keeps its reference identity and trust state in its sourceKey, so the
+ * known unverified (or documented) source survives reload instead of
+ * collapsing to "no supplier evidence".
  */
-function findReferenceCostItemPrice(draftLineItemId: string): { unitCost: number; unitOfMeasure: string; name: string } | null {
+function findReferenceCostItemPrice(
+  draftLineItemId: string
+): {
+  unitCost: number;
+  unitOfMeasure: string;
+  name: string;
+  corpusId: string;
+  provenanceStatus: CostDataProvenanceStatus;
+  provenanceDetail: ReturnType<typeof extractProvenanceDetail>;
+} | null {
   // A punch-list per-clause draft id carries its clause
   // ("costItem-<uuid>:clause-3"); the corpus record is named by the part
   // before the suffix.
@@ -1129,14 +1158,30 @@ function findReferenceCostItemPrice(draftLineItemId: string): { unitCost: number
     metadata: record.metadata as unknown as Record<string, unknown>,
   });
   if (!breakdown) return null;
-  return { unitCost: breakdown.totalUnitCost, unitOfMeasure: record.unitOfMeasure ?? "EA", name: record.name };
+  return {
+    unitCost: breakdown.totalUnitCost,
+    unitOfMeasure: record.unitOfMeasure ?? "EA",
+    name: record.name,
+    corpusId: record.id,
+    provenanceStatus: normalizeCostDataProvenanceStatus(
+      (record.metadata as unknown as Record<string, unknown> | undefined)?.["provenanceStatus"]
+    ),
+    provenanceDetail: extractProvenanceDetail(record.metadata as unknown as Record<string, unknown>),
+  };
 }
 
-function buildReferenceLineSourceKey(draftLineItemId: string, quantity: number, unitOfMeasure: string, description: string) {
+function buildReferenceLineSourceKey(
+  draftLineItemId: string,
+  quantity: number,
+  unitOfMeasure: string,
+  description: string,
+  corpusId: string,
+  provenanceStatus: CostDataProvenanceStatus
+) {
   const fingerprint = createHash("sha256")
     .update(["reference", draftLineItemId, normalizeQuantity(quantity), unitOfMeasure, normalizeText(description)].join("|"))
     .digest("hex");
-  return `ai-estimator:reference:v1:${fingerprint}`;
+  return `${REFERENCE_PRICED_SOURCE_KEY_PREFIX}${corpusId}:${provenanceStatus}:${fingerprint}`;
 }
 
 function parseContractorScope(scope: string, detectedTrade: string | null, runtimeMissingInformation: string[]): ParsedContractorScope {

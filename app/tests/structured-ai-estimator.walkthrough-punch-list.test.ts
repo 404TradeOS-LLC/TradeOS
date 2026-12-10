@@ -249,7 +249,10 @@ describe("StructuredAIEstimatorService walkthrough punch list (Dec 9)", () => {
           description: expected.name,
           unitOfMeasure: expected.unit,
           unitCost: expected.unitCost,
-          sourceKey: expect.stringMatching(/^ai-estimator:reference:v1:/),
+          // Thread 4: the saved line keeps its reference identity — the
+          // corpus id and trust state ride in the sourceKey ahead of the
+          // idempotency hash, so the price's source survives reload.
+          sourceKey: expect.stringMatching(/^ai-estimator:reference:v1:[0-9a-f-]+:documented:[0-9a-f]{64}$/),
         })
       );
     }

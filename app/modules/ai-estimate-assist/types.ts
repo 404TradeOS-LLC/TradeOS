@@ -341,7 +341,8 @@ export interface ReviewedStructuredEstimateLineItemInput {
    * unit comes from the resolved cost item or assembly — and ignored for
    * accepted targetless knowledge lines, whose unit and price come from
    * the server-side corpus record named by `draftLineItemId` (the
-   * priced-custom path: no target, but a corpus price).
+   * priced-custom path: no target, but a corpus price; a punch-list
+   * per-clause id carries a `:clause-N` suffix after the record id).
    */
   unitOfMeasure?: string;
 }
