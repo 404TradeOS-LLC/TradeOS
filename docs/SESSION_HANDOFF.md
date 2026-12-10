@@ -422,6 +422,14 @@ jurisdiction determination remain pending. Keep publisher ingestion under the
 existing source review process and use [#759](https://github.com/404TradeOS-LLC/TradeOS/issues/759)
 for the authenticated nonproduction acceptance dependency.
 
+## AIE-015 manufacturer and OSHA publication intake
+
+The pilot prepares pending review packets for OSHA 3146 and the RedGard
+TDS-104 product sheet. It verifies publisher PDF bytes against recorded
+digests. The OSHA packet proposes one original summary. RedGard stays
+link-only. The publishing path remains owned by AIE-011 (#1280).
+See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
+
 ## Next Eligible Sprint
 
 Sprint ID: NONE
