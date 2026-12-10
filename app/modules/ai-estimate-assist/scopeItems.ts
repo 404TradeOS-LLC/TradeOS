@@ -108,21 +108,44 @@ interface SplitScopeClause {
  * Numbered-list-aware clause splitting (see parseScopeItems). An
  * exclusion-only fragment ("no refinishing.", "no full-wall repainting.")
  * split off by a semicolon is not its own item — it is glued back onto
- * the numbered item it qualifies, so the exclusion stays attached to the
- * work it limits instead of becoming a junk line.
+ * the item it qualifies, so the exclusion stays attached to the work it
+ * limits instead of becoming a junk line. An exclusion fragment with no
+ * work clause before it ("No window replacement; install 2 windows")
+ * is carried onto the next clause instead of being dropped with the
+ * quantity-less fragment.
  */
 function splitScopeClauses(scopeOfWork: string): SplitScopeClause[] {
   const clauses: SplitScopeClause[] = [];
+  // Carried exclusion fragments (see above). Multiple carried fragments
+  // are joined with "; " so the exclusion pattern still captures each
+  // one on its own; the carry is appended at the end of the next clause
+  // for the same reason.
+  let pendingExclusion = "";
+  const appendOrPush = (text: string, numbered: boolean): void => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    if (!numbered && /^(no|not|excluding)\b/i.test(trimmed)) {
+      const previous = clauses[clauses.length - 1];
+      if (previous) {
+        previous.text = `${previous.text} ${trimmed}`;
+        return;
+      }
+      pendingExclusion = pendingExclusion ? `${pendingExclusion}; ${trimmed}` : trimmed;
+      return;
+    }
+    clauses.push({ text: pendingExclusion ? `${trimmed} ${pendingExclusion}` : trimmed, numbered });
+    pendingExclusion = "";
+  };
   const push = (text: string, numbered: boolean) => {
     const trimmed = text.trim();
     if (!trimmed) return;
     if (numbered) {
-      appendOrPush(clauses, trimmed, true);
+      appendOrPush(trimmed, true);
       return;
     }
     for (const fragment of trimmed.split(/,+/)) {
       const piece = fragment.trim();
-      if (piece) appendOrPush(clauses, piece, false);
+      if (piece) appendOrPush(piece, false);
     }
   };
   for (const segment of scopeOfWork.split(/[;\n]+/)) {
@@ -144,16 +167,6 @@ function splitScopeClauses(scopeOfWork: string): SplitScopeClause[] {
     push(rest, segmentNumbered);
   }
   return clauses;
-}
-
-/** An exclusion-led fragment qualifies the previous numbered item; anything else is its own clause. */
-function appendOrPush(clauses: SplitScopeClause[], text: string, numbered: boolean): void {
-  const previous = clauses[clauses.length - 1];
-  if (!numbered && previous?.numbered && /^(no|not|excluding)\b/i.test(text)) {
-    previous.text = `${previous.text} ${text}`;
-    return;
-  }
-  clauses.push({ text, numbered });
 }
 
 /**
@@ -488,10 +501,10 @@ export function extractScopeExclusions(scopeItems: ScopeItem[]): ScopeExclusion[
         if (/^(more|less)\s+than\b/i.test(concept)) continue;
         // A "not included" clause may carry a positive instruction in the
         // same sentence ("Paint one cabinet but cabinet interiors are not
-        // included"): only the tail after the last conjunction names the
-        // excluded subject. The span start moves with it, so the positive
-        // instruction stays positive text and its tokens are never treated
-        // as excluded.
+        // included"): only the tail after the conjunction names the
+        // excluded subject (see tailAfterConjunction). The span start
+        // moves with it, so the positive instruction stays positive text
+        // and its tokens are never treated as excluded.
         let start = match.index;
         if (patternIndex === 1) {
           const tail = tailAfterConjunction(concept);
@@ -527,18 +540,53 @@ export function extractScopeExclusions(scopeItems: ScopeItem[]): ScopeExclusion[
 }
 
 /**
- * The tail of a "not included" subject after its last sentence-internal
- * conjunction: "Paint one cabinet but cabinet interiors" → "cabinet
- * interiors". Returns the input unchanged when there is no conjunction.
+ * The excluded tail of a "not included" subject. A contrast conjunction
+ * ("but", "however") always separates positive work from the excluded
+ * subject: "Paint one cabinet but cabinet interiors" → "cabinet
+ * interiors". For "and"/"or", the tail starts at the first segment that
+ * is not itself a work instruction: "Paint one cabinet and cabinet
+ * interiors" → "cabinet interiors", while a coordinated exclusion with
+ * no leading instruction ("Window cleaning and cabinet painting") stays
+ * whole, so both subjects are excluded. Returns the input unchanged
+ * when there is no conjunction.
  */
 function tailAfterConjunction(concept: string): string {
-  const conjunction = /\b(?:but|and|however)\s+/gi;
-  let lastEnd = -1;
+  const contrast = /\b(?:but|however)\s+/gi;
+  let lastContrastEnd = -1;
   let match: RegExpExecArray | null;
-  while ((match = conjunction.exec(concept)) !== null) {
-    lastEnd = match.index + match[0].length;
+  while ((match = contrast.exec(concept)) !== null) {
+    lastContrastEnd = match.index + match[0].length;
   }
-  return lastEnd >= 0 ? concept.slice(lastEnd).trim() : concept;
+  if (lastContrastEnd >= 0) return concept.slice(lastContrastEnd).trim();
+
+  const separator = /\s+(?:and|or)\s+/gi;
+  const segments: Array<{ start: number; text: string }> = [];
+  let segmentStart = 0;
+  while ((match = separator.exec(concept)) !== null) {
+    segments.push({ start: segmentStart, text: concept.slice(segmentStart, match.index) });
+    segmentStart = match.index + match[0].length;
+  }
+  segments.push({ start: segmentStart, text: concept.slice(segmentStart) });
+  if (segments.length < 2) return concept;
+  // The excluded tail starts at the first segment that is not a work
+  // instruction — but only when a leading instruction precedes it. When
+  // no segment is an instruction (a coordinated exclusion) or every
+  // segment is one ("Paint walls and prime trim are not included"), the
+  // whole concept is the exclusion.
+  const firstNonInstruction = segments.findIndex((segment) => !startsWithImperativeVerb(segment.text));
+  if (firstNonInstruction <= 0) return concept;
+  return concept.slice(segments[firstNonInstruction].start).trim();
+}
+
+/**
+ * True when the text opens with a base-form work verb ("Paint one
+ * cabinet", "Touch up trim") — a work instruction, not a noun-phrase
+ * subject ("Window cleaning", "Cabinet interiors"). A leading gerund
+ * ("Cleaning windows") reads as a subject here, so it does not count.
+ */
+function startsWithImperativeVerb(text: string): boolean {
+  const first = text.toLowerCase().split(/[^a-z]+/).filter(Boolean)[0];
+  return !!first && !first.endsWith("ing") && WORK_VERBS.has(first);
 }
 
 function stripSpans(text: string, spans: ReadonlyArray<readonly [number, number]>): string {

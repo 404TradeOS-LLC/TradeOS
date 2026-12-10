@@ -390,4 +390,46 @@ describe("scope parsing — CodeRabbit #1371 threads 1, 2, 3, 6", () => {
     expect(exclusions).toHaveLength(1);
     expect(exclusions[0]?.concepts).toEqual([["window", "replacement"]]);
   });
+
+  it("keeps every subject of a coordinated exclusion (CodeRabbit #1371, 09:33 review)", () => {
+    const items = parseScopeItems("1. Paint 200 SF. Window cleaning and cabinet painting are not included.");
+    const exclusions = extractScopeExclusions(items);
+    expect(exclusions).toHaveLength(1);
+    // Both coordinated subjects are excluded — "window cleaning" must not
+    // survive to let a window-cleaning candidate through the filter.
+    expect(exclusions[0]?.concepts).toEqual([
+      ["window", "cleaning"],
+      ["cabinet", "painting"],
+    ]);
+  });
+
+  it("still excludes only the interiors when positive work leads with 'and' (CodeRabbit #1371, 09:33 review)", () => {
+    const items = parseScopeItems("1. Paint one cabinet and cabinet interiors are not included.");
+    const exclusions = extractScopeExclusions(items);
+    expect(exclusions).toHaveLength(1);
+    // "Paint one cabinet" is the positive work; only the interiors are
+    // excluded — cabinet-painting candidates stay eligible.
+    expect(exclusions[0]?.tokens).toEqual(["interiors"]);
+    expect(exclusions[0]?.concepts).toEqual([["interiors"]]);
+  });
+
+  it("keeps an unnumbered trailing exclusion on the work item (CodeRabbit #1371, 09:33 review)", () => {
+    const items = parseScopeItems("Install 2 windows; no window replacement");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.quantity).toBe(2);
+    expect(items[0]?.unit).toBe("EA");
+    const exclusions = extractScopeExclusions(items);
+    expect(exclusions).toHaveLength(1);
+    expect(exclusions[0]?.concepts).toEqual([["window", "replacement"]]);
+  });
+
+  it("keeps a leading unnumbered exclusion on the following work item (CodeRabbit #1371, 09:33 review)", () => {
+    const items = parseScopeItems("No window replacement; install 2 windows");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.quantity).toBe(2);
+    expect(items[0]?.unit).toBe("EA");
+    const exclusions = extractScopeExclusions(items);
+    expect(exclusions).toHaveLength(1);
+    expect(exclusions[0]?.concepts).toEqual([["window", "replacement"]]);
+  });
 });
