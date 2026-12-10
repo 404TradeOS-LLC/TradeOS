@@ -6,6 +6,46 @@ export interface ClassificationResult {
   category: string;
 }
 
+/**
+ * Scope intent for a multi-trade punch list / final cleanup (Dec 9, 2026
+ * staging walkthrough): a scope that names punch-list work across several
+ * trades is not one trade — crowning the keyword-count winner ("Bathroom
+ * Remodel" on staging, "Painting" on current main for the same Crowell
+ * scope) mislabels the job and, through the matcher, boosts that trade's
+ * records so the cleaning and small-item candidates never surface. A
+ * punch-list scope classifies with no single trade; the draft matches
+ * each described item on its own instead (see structuredEstimator.ts).
+ */
+export const PUNCH_LIST_PROJECT_TYPE = "Punch List / Final Cleanup";
+
+const PUNCH_LIST_SIGNALS = [
+  "punch list",
+  "punch-list",
+  "final cleanup",
+  "final clean-up",
+  "detail cleaning",
+  "final detail",
+  "touch-up",
+  "touch up",
+];
+
+/**
+ * True when the scope reads as a multi-trade punch list: it carries a
+ * punch-list signal and names work in at least two distinct trades. A
+ * single-trade scope that happens to mention a touch-up ("touch up the
+ * bathroom paint") stays single-trade — the multi-trade requirement is
+ * what separates a punch list from one trade's finish work.
+ */
+export function isPunchListScope(scope: string): boolean {
+  const normalized = scope.toLowerCase();
+  if (!PUNCH_LIST_SIGNALS.some((signal) => normalized.includes(signal))) return false;
+  const trades = new Set<Trade>();
+  for (const rule of TRADE_RULES) {
+    if (rule.keywords.some((keyword) => normalized.includes(keyword))) trades.add(rule.trade);
+  }
+  return trades.size >= 2;
+}
+
 // Ordered by trade name only for readability — matching itself is score-based, not order-based,
 // so overlapping vocabulary (e.g. "replace" appearing under multiple trades) can't cause an
 // earlier rule to shadow a better-fitting later one.
@@ -163,6 +203,16 @@ export function classifyScope(scope: string): ClassificationResult {
 
   if (scores.size === 0) {
     return { trade: null, projectType: "General Contracting", category: "Uncategorized" };
+  }
+
+  // Multi-trade punch list / final cleanup: no single trade owns the job,
+  // so no trade is crowned — the matcher must not boost one trade's
+  // records over the rest (see isPunchListScope). The project type names
+  // the intent instead; confidence is scored for the punch list itself
+  // (see calculatePunchListConfidence), not for a trade that was never
+  // identified.
+  if (isPunchListScope(scope)) {
+    return { trade: null, projectType: PUNCH_LIST_PROJECT_TYPE, category: "Finish Work" };
   }
 
   // Whole-scope winner: highest keyword count, earliest rule on ties

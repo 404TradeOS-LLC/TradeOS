@@ -60,30 +60,100 @@ export function parseScopeQuantities(scopeOfWork: string): ParsedScopeQuantity[]
 }
 
 /**
- * Split a scope into its described items. Clauses are separated by
- * semicolons, commas, or newlines — the separators contractors actually
- * type between punch-list items. A clause becomes a scope item only when
- * it carries its own quantity; a quantity-less clause ("repair an unknown
- * roof leak", "asdf qwer zxcv") yields nothing, so uncertain or
- * suspicious input stays review-blocked with zero lines, as before.
+ * Split a scope into its described items. Segments are separated by
+ * semicolons or newlines; a numbered-list marker (`1.`, `2)`, …) starts a
+ * new item wherever it appears. A numbered item is ONE described item —
+ * its commas are prose, not separators ("Deep-clean the bathtub, remove
+ * heavy surface buildup, and rinse..." is one item, not three). An
+ * unnumbered segment still splits on commas, as before: contractors type
+ * comma-separated items in free-form scopes. A clause becomes a scope
+ * item when it carries its own quantity — or, for a numbered item, when
+ * the contractor explicitly enumerated it: a quantity-less numbered item
+ * ("Bathtub deep cleaning", "Final detail cleaning") is still a line, at
+ * quantity 1 EA, the same rule the stated-total path already applies
+ * (design §7). A quantity-less unnumbered fragment ("asdf qwer zxcv",
+ * "Remove a 60 foot oak tree on a two-story house") still yields
+ * nothing, so uncertain or suspicious input stays review-blocked with
+ * zero lines, as before.
  */
 export function parseScopeItems(scopeOfWork: string): ScopeItem[] {
   const items: ScopeItem[] = [];
-  const clauses = scopeOfWork.split(/[;\n,]+/);
-  clauses.forEach((rawClause, clauseIndex) => {
-    const text = rawClause.trim();
-    if (!text) return;
+  const clauses = splitScopeClauses(scopeOfWork);
+  clauses.forEach((clause, clauseIndex) => {
+    const text = clause.text;
     let quantities: ParsedScopeQuantity[];
     try {
       quantities = extractClauseQuantities(text);
     } catch {
       return;
     }
-    if (quantities.length === 0) return;
+    if (quantities.length === 0) {
+      if (!clause.numbered) return;
+      items.push({ index: clauseIndex + 1, text, quantities: [], quantity: 1, unit: "EA" });
+      return;
+    }
     const primary = selectPrimaryQuantity(quantities);
     items.push({ index: clauseIndex + 1, text, quantities, quantity: primary.value, unit: primary.unit });
   });
   return items;
+}
+
+interface SplitScopeClause {
+  text: string;
+  /** True when the clause came from a numbered-list item. */
+  numbered: boolean;
+}
+
+/**
+ * Numbered-list-aware clause splitting (see parseScopeItems). An
+ * exclusion-only fragment ("no refinishing.", "no full-wall repainting.")
+ * split off by a semicolon is not its own item — it is glued back onto
+ * the numbered item it qualifies, so the exclusion stays attached to the
+ * work it limits instead of becoming a junk line.
+ */
+function splitScopeClauses(scopeOfWork: string): SplitScopeClause[] {
+  const clauses: SplitScopeClause[] = [];
+  const push = (text: string, numbered: boolean) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    if (numbered) {
+      appendOrPush(clauses, trimmed, true);
+      return;
+    }
+    for (const fragment of trimmed.split(/,+/)) {
+      const piece = fragment.trim();
+      if (piece) appendOrPush(clauses, piece, false);
+    }
+  };
+  for (const segment of scopeOfWork.split(/[;\n]+/)) {
+    let rest = segment;
+    let segmentNumbered = false;
+    for (;;) {
+      const marker = /(?:^|\s)(\d+)[.)]\s+/.exec(rest);
+      if (!marker || marker.index === undefined) break;
+      const markerStart = marker.index + (marker[0].startsWith(" ") ? 1 : 0);
+      if (markerStart === 0) {
+        rest = rest.slice(marker[0].length).trimStart();
+        segmentNumbered = true;
+        continue;
+      }
+      push(rest.slice(0, markerStart), segmentNumbered);
+      rest = rest.slice(markerStart + marker[0].trimStart().length).trimStart();
+      segmentNumbered = true;
+    }
+    push(rest, segmentNumbered);
+  }
+  return clauses;
+}
+
+/** An exclusion-led fragment qualifies the previous numbered item; anything else is its own clause. */
+function appendOrPush(clauses: SplitScopeClause[], text: string, numbered: boolean): void {
+  const previous = clauses[clauses.length - 1];
+  if (!numbered && previous?.numbered && /^(no|not|excluding)\b/i.test(text)) {
+    previous.text = `${previous.text} ${text}`;
+    return;
+  }
+  clauses.push({ text, numbered });
 }
 
 /**
@@ -110,13 +180,29 @@ export function parseScopeItems(scopeOfWork: string): ScopeItem[] {
 export function parseScopeItemsForStatedTotal(scopeOfWork: string): ScopeItem[] {
   const items: ScopeItem[] = [];
   const clauses = splitStatedTotalClauses(scopeOfWork);
-  clauses.forEach((rawClause, clauseIndex) => {
-    const text = rawClause.trim();
+  const firstNumbered = clauses.findIndex((clause) => clause.numbered);
+  clauses.forEach((clause, clauseIndex) => {
+    const text = clause.text;
     if (!text) return;
     let quantities: ParsedScopeQuantity[];
     try {
       quantities = extractClauseQuantities(text);
     } catch {
+      return;
+    }
+    // A leading title segment ("Final Punch List & Cleanup") is not work:
+    // an unnumbered, quantity-less clause before the first numbered item
+    // is dropped instead of becoming a whole-scope blob line. A scope
+    // with no numbered items at all keeps its single free-form clause.
+    if (!clause.numbered && quantities.length === 0 && firstNumbered !== -1 && clauseIndex < firstNumbered) {
+      return;
+    }
+    // An exclusion-only fragment ("no refinishing.", "no full-wall
+    // repainting.") qualifies the previous item instead of becoming a
+    // line of its own.
+    if (!clause.numbered && quantities.length === 0 && /^(no|not|excluding)\b/i.test(text) && items.length > 0) {
+      const previous = items[items.length - 1];
+      if (previous) previous.text = `${previous.text} ${text}`;
       return;
     }
     if (quantities.length === 0) {
@@ -136,16 +222,17 @@ export function parseScopeItemsForStatedTotal(scopeOfWork: string): ScopeItem[] 
  * Newlines and semicolons also split. Commas never split: they occur
  * inside clauses.
  */
-function splitStatedTotalClauses(scopeOfWork: string): string[] {
-  const clauses: string[] = [];
-  const push = (text: string): void => {
+function splitStatedTotalClauses(scopeOfWork: string): SplitScopeClause[] {
+  const clauses: SplitScopeClause[] = [];
+  const push = (text: string, numbered: boolean) => {
     const trimmed = text.trim();
-    if (trimmed) clauses.push(trimmed);
+    if (trimmed) clauses.push({ text: trimmed, numbered });
   };
   // Split on newlines and semicolons first; numbered markers are then
   // split within each segment so `1. … 2. …` on one line still separates.
   for (const segment of scopeOfWork.split(/[;\n]+/)) {
     let rest = segment;
+    let segmentNumbered = false;
     for (;;) {
       const marker = /(?:^|\s)(\d+)[.)]\s+/.exec(rest);
       if (!marker || marker.index === undefined) break;
@@ -153,12 +240,14 @@ function splitStatedTotalClauses(scopeOfWork: string): string[] {
       if (markerStart === 0) {
         // Marker leads this segment: strip it and keep scanning the tail.
         rest = rest.slice(marker[0].length).trimStart();
+        segmentNumbered = true;
         continue;
       }
-      push(rest.slice(0, markerStart));
+      push(rest.slice(0, markerStart), segmentNumbered);
       rest = rest.slice(markerStart + marker[0].trimStart().length).trimStart();
+      segmentNumbered = true;
     }
-    push(rest);
+    push(rest, segmentNumbered);
   }
   return clauses;
 }
@@ -206,12 +295,61 @@ function extractClauseQuantities(clause: string): ParsedScopeQuantity[] {
 
   for (const match of remainder.matchAll(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b(?!-)/g)) {
     const value = WORD_NUMBERS[match[1]];
-    if (value !== undefined) {
+    if (value === undefined || match.index === undefined) continue;
+    // A word number before a unit phrase is a measurement, not a count:
+    // "five labor hours" is 5 HR, "three square feet" is 3 SF — and it
+    // is not also an EA count ("five labor hours" is five hours, not five
+    // items). A word number with no unit phrase ("five windows") still
+    // becomes an EA count, as before.
+    const unit = findWordNumberUnit(remainder.slice(match.index + match[0].length));
+    if (unit) {
+      quantities.push({
+        type: unit === "HR" ? "hours" : unit === "SF" ? "area" : unit === "LF" ? "length" : unit === "CY" ? "volume" : "squares",
+        value,
+        unit,
+        sourceText: match[0],
+      });
+    } else {
       quantities.push({ type: "count", value, unit: "EA", sourceText: match[0] });
     }
   }
 
   return dedupeQuantities(quantities);
+}
+
+// Unit phrases a spelled-out number can carry ("five labor hours" → 5
+// HR). Checked against the one or two words after the number, so a
+// filler word ("labor") does not hide the unit. Bare "square" alone is
+// deliberately not a unit — "one square room" is a shape, not an area.
+const WORD_NUMBER_UNIT_PHRASES: Array<{ words: string[]; unit: ParsedScopeQuantity["unit"] }> = [
+  { words: ["square", "feet"], unit: "SF" },
+  { words: ["sq", "ft"], unit: "SF" },
+  { words: ["linear", "feet"], unit: "LF" },
+  { words: ["linear", "ft"], unit: "LF" },
+  { words: ["cubic", "yards"], unit: "CY" },
+  { words: ["cubic", "yard"], unit: "CY" },
+  { words: ["sf"], unit: "SF" },
+  { words: ["lf"], unit: "LF" },
+  { words: ["cy"], unit: "CY" },
+  { words: ["squares"], unit: "SQ" },
+  { words: ["hours"], unit: "HR" },
+  { words: ["hour"], unit: "HR" },
+  { words: ["hrs"], unit: "HR" },
+  { words: ["hr"], unit: "HR" },
+];
+
+function findWordNumberUnit(tail: string): ParsedScopeQuantity["unit"] | null {
+  const words = tail
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter(Boolean)
+    .slice(0, 3);
+  for (const offset of [0, 1]) {
+    for (const phrase of WORD_NUMBER_UNIT_PHRASES) {
+      if (phrase.words.every((word, index) => words[offset + index] === word)) return phrase.unit;
+    }
+  }
+  return null;
 }
 
 const BARE_COUNT_EXCLUDED_WORDS = new Set([
@@ -253,6 +391,71 @@ export function toScopeSuggestion(item: ScopeItem): AIEstimateSuggestion {
   };
 }
 
+/**
+ * One exclusion the contractor wrote into a scope clause — work the job
+ * does NOT include ("No opener replacement", "Cabinet interiors are not
+ * included", "No waxing or polishing"). `tokens` names the excluded work
+ * as content tokens, minus any token the clause's own positive
+ * description already uses: "Cabinet interiors are not included"
+ * excludes "interiors", not "cabinet", so the cabinet work itself is
+ * never suppressed; "No opener replacement or new wiring" excludes
+ * "opener" / "replacement", not "wiring", which the clause uses for the
+ * switch install.
+ */
+export interface ScopeExclusion {
+  /** The exclusion as written. */
+  phrase: string;
+  tokens: string[];
+}
+
+const EXCLUSION_PATTERNS: RegExp[] = [
+  /\bno\s+([^,.;]+)/gi,
+  /\b([^,.;]+?)\s+(?:are\s+|is\s+)?not included\b/gi,
+  /\bexcluding\s+([^,.;]+)/gi,
+];
+
+export function extractScopeExclusions(scopeItems: ScopeItem[]): ScopeExclusion[] {
+  const exclusions: ScopeExclusion[] = [];
+  for (const item of scopeItems) {
+    const matches: Array<{ start: number; end: number; phrase: string; concept: string }> = [];
+    for (const pattern of EXCLUSION_PATTERNS) {
+      pattern.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = pattern.exec(item.text)) !== null) {
+        const concept = match[1]?.trim();
+        if (!concept || match.index === undefined) continue;
+        if (matches.some((seen) => match!.index >= seen.start && match!.index < seen.end)) continue;
+        matches.push({ start: match.index, end: match.index + match[0].length, phrase: match[0].trim(), concept });
+      }
+    }
+    if (matches.length === 0) continue;
+    const positiveText = stripSpans(
+      item.text,
+      matches.map((entry) => [entry.start, entry.end] as const)
+    );
+    const positiveTokens = contentTokens(positiveText);
+    for (const entry of matches) {
+      const phraseTokens = new Set<string>();
+      for (const part of entry.concept.split(/\s+(?:or|and)\s+/)) {
+        for (const token of contentTokens(part)) phraseTokens.add(token);
+      }
+      const tokens = [...phraseTokens].filter((token) => !positiveTokens.has(token));
+      if (tokens.length > 0) exclusions.push({ phrase: entry.phrase, tokens });
+    }
+  }
+  return exclusions;
+}
+
+function stripSpans(text: string, spans: ReadonlyArray<readonly [number, number]>): string {
+  let stripped = "";
+  let cursor = 0;
+  for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0])) {
+    stripped += text.slice(cursor, start);
+    cursor = Math.max(cursor, end);
+  }
+  return stripped + text.slice(cursor);
+}
+
 // Content words for candidate-to-clause attachment: at least four letters
 // and not a function word. A candidate attaches to a clause only when
 // they share one of these — "and", "two", "one", and other short or
@@ -263,7 +466,7 @@ const SCOPE_CONTENT_STOPWORDS = new Set([
   "about", "after", "before", "between", "through", "during", "without",
 ]);
 
-function contentTokens(text: string): Set<string> {
+export function contentTokens(text: string): Set<string> {
   return new Set(
     normalizeText(text)
       .split(" ")
@@ -274,13 +477,25 @@ function contentTokens(text: string): Set<string> {
 export function findAttachedScopeItem(candidateName: string, scopeItems: ScopeItem[]): ScopeItem | null {
   const candidateTokens = contentTokens(candidateName);
   if (candidateTokens.size === 0) return null;
+  // Best token overlap wins, not the first clause sharing any token:
+  // "Window Cleaning" shares "cleaning" with the bathtub clause but
+  // "window, cleaning, inside, out" with the window clause — first-match
+  // attached it to the bathtub clause and its quantity defaulted to 1
+  // instead of the clause's 11.
+  let best: ScopeItem | null = null;
+  let bestShared = 0;
   for (const item of scopeItems) {
     const clauseTokens = contentTokens(item.text);
+    let shared = 0;
     for (const token of candidateTokens) {
-      if (clauseTokens.has(token)) return item;
+      if (clauseTokens.has(token)) shared += 1;
+    }
+    if (shared > bestShared) {
+      bestShared = shared;
+      best = item;
     }
   }
-  return null;
+  return best;
 }
 
 /**

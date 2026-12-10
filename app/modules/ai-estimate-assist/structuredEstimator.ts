@@ -16,15 +16,21 @@ import { scoreNameMatch } from "./nameMatching";
 import {
   buildScopeAcceptedLineKey,
   buildScopeLineSourceKey,
+  contentTokens,
+  extractScopeExclusions,
   normalizeScopeLineUnit,
   parseScopeItems,
   resolveCandidateQuantity,
+  type ScopeExclusion,
   type ScopeItem,
 } from "./scopeItems";
+import { getKnowledgeRepositorySnapshot } from "../knowledge-runtime/repository";
+import { isPunchListScope } from "../project-intake/classifier";
 import { findNumberUnitMatches, QuantityUnitAlternative } from "../shared/quantityText";
 import {
   AIEstimateSuggestionKind,
   AIEstimateSuggestionTarget,
+  AIEstimatorCostBreakdown,
   AIEstimatorToolRun,
   ApplyStructuredEstimateInput,
   CostDataProvenanceStatus,
@@ -39,6 +45,8 @@ import {
 } from "./types";
 
 const DEFAULT_DRAFT_LIMIT = 6;
+const MAX_PUNCH_LIST_CANDIDATES = 12;
+const PER_CLAUSE_MIN_CONFIDENCE = 40;
 const MIN_TARGET_MATCH_SCORE = 75;
 const ENGINE_VERSION = "structured-ai-estimator.v1";
 const REVIEW_TOKEN_VERSION = "v1";
@@ -86,6 +94,12 @@ export class StructuredAIEstimatorService {
     // package candidates may only draw a quantity from a clause they
     // actually attach to (see resolveCandidateQuantity).
     const scopeItems = parseScopeItems(scopeOfWork);
+    // Scope-intent classification (Dec 9 walkthrough P1): a multi-trade
+    // punch list is matched per described item, not per single trade, and
+    // the scope's own exclusions ("No opener replacement") suppress the
+    // candidates they name.
+    const punchList = isPunchListScope(scopeOfWork);
+    const exclusions = extractScopeExclusions(scopeItems);
     toolRuns.push({
       name: "scope.parse",
       status: parsedScope.quantities.length > 0 ? "passed" : "warning",
@@ -105,9 +119,17 @@ export class StructuredAIEstimatorService {
       },
     });
 
-    const candidateResults = [...knowledgeMatch.matchedAssemblies, ...knowledgeMatch.matchedCostItems]
-      .sort((a, b) => b.confidence - a.confidence || a.name.localeCompare(b.name))
-      .slice(0, input.limit ?? DEFAULT_DRAFT_LIMIT);
+    const wholeScopeCandidates = [...knowledgeMatch.matchedAssemblies, ...knowledgeMatch.matchedCostItems]
+      .sort((a, b) => b.confidence - a.confidence || a.name.localeCompare(b.name));
+    // A punch list gets one priced candidate per described item (each
+    // clause's own best match — the Dec 3 punch-list test proves the
+    // clause-local top-1 is the founder-rate line for every Crowell
+    // clause, while the whole-scope ranking buries them); any other scope
+    // keeps the whole-scope ranking, with exclusions applied.
+    const candidateResults = (punchList
+      ? this.selectPunchListCandidates(wholeScopeCandidates, scopeItems, exclusions)
+      : wholeScopeCandidates.filter((candidate) => !isExcludedCandidate(candidate.name, exclusions))
+    ).slice(0, punchList ? Math.min(Math.max(DEFAULT_DRAFT_LIMIT, scopeItems.length), MAX_PUNCH_LIST_CANDIDATES) : (input.limit ?? DEFAULT_DRAFT_LIMIT));
 
     const scopeLines = scopeItems.map((item) => toScopeDraftLineItem(item));
     const lineItems: StructuredEstimateDraftLineItem[] = [...scopeLines];
@@ -118,10 +140,14 @@ export class StructuredAIEstimatorService {
 
     const knowledgeLines = lineItems.filter((lineItem) => lineItem.source === "knowledge-runtime");
     const resolvedCount = knowledgeLines.filter((lineItem) => lineItem.targetId).length;
+    // Priced-custom lines (P0): unresolved knowledge lines that still
+    // carry a reference price and will apply as priced custom lines.
+    const pricedCustomCount = knowledgeLines.filter((lineItem) => !lineItem.targetId && lineItem.unitCost > 0).length;
     toolRuns.push({
       name: "costbook.resolve-targets",
-      status: resolvedCount > 0 ? "passed" : "failed",
-      summary: `Resolved ${resolvedCount} of ${knowledgeLines.length} candidate(s) to existing TradeOS estimate targets.`,
+      status: resolvedCount > 0 ? "passed" : pricedCustomCount > 0 ? "warning" : "failed",
+      summary: `Resolved ${resolvedCount} of ${knowledgeLines.length} candidate(s) to existing TradeOS estimate targets.` +
+        (pricedCustomCount > 0 ? ` ${pricedCustomCount} more will apply as priced custom lines from reference data.` : ""),
     });
     toolRuns.push({
       name: "costbook.retrieve-pricing",
@@ -131,6 +157,12 @@ export class StructuredAIEstimatorService {
 
     const warnings = [
       ...knowledgeMatch.reviewWarnings,
+      ...(punchList
+        ? ["Multi-trade punch list / final cleanup detected — suggestions are matched per described item, not per single trade."]
+        : []),
+      ...(exclusions.length > 0
+        ? [`Excluded per scope: ${[...new Set(exclusions.map((exclusion) => exclusion.phrase))].join("; ")}.`]
+        : []),
       ...(clarification ? [clarification.answer?.kind === "details"
         ? "Verify the saved footing field note before including replacement in the estimate."
         : "Confirm existing footings at the site before pricing replacement."] : []),
@@ -141,18 +173,20 @@ export class StructuredAIEstimatorService {
       ...(scopeLines.length > 0 && knowledgeLines.length > 0
         ? ["Review for overlap: scope lines and package suggestions may cover the same work — accept one or the other for the same work, not both."]
         : []),
-      ...(resolvedCount === 0 && scopeLines.length === 0 ? ["No generated line item is currently tied to an existing estimate target."] : []),
+      ...(resolvedCount === 0 && pricedCustomCount === 0 && scopeLines.length === 0 ? ["No generated line item is currently tied to an existing estimate target."] : []),
     ];
     const missingInformation = [...new Set([...parsedScope.missingInformation, ...knowledgeMatch.missingInformation])];
     // "blocked" means nothing in the draft can be applied: no resolved
-    // target and no scope line. A draft with scope lines is reviewable
-    // (needs_review) even when nothing resolves — the scope lines apply
-    // as $0 custom lines priced in the builder.
-    const validationStatus = resolvedCount === 0 && scopeLines.length === 0 ? "blocked" : missingInformation.length > 0 || warnings.length > 0 ? "needs_review" : "ready_for_review";
+    // target, no priced-custom line, and no scope line. A draft with
+    // scope lines is reviewable (needs_review) even when nothing
+    // resolves — the scope lines apply as $0 custom lines priced in the
+    // builder — and so is a draft whose unresolved lines carry reference
+    // prices (they apply as priced custom lines).
+    const validationStatus = resolvedCount === 0 && pricedCustomCount === 0 && scopeLines.length === 0 ? "blocked" : missingInformation.length > 0 || warnings.length > 0 ? "needs_review" : "ready_for_review";
     toolRuns.push({
       name: "estimate.validate",
       status: validationStatus === "blocked" ? "failed" : validationStatus === "needs_review" ? "warning" : "passed",
-      summary: validationStatus === "blocked" ? "Draft cannot be applied until at least one target is resolved." : "Draft is staged for human review.",
+      summary: validationStatus === "blocked" ? "Draft cannot be applied until at least one target is resolved or a priced custom line is available." : "Draft is staged for human review.",
     });
 
     const generationRecord = input.actorUserId
@@ -316,6 +350,7 @@ export class StructuredAIEstimatorService {
       description: string;
       sourceKey: string;
       unitOfMeasure?: string;
+      unitCost?: number;
     }> = [];
 
     for (const lineItem of input.lineItems) {
@@ -338,12 +373,79 @@ export class StructuredAIEstimatorService {
         continue;
       }
 
+      // Priced-custom lines (P0): an accepted knowledge line whose target
+      // never resolved but whose corpus record carries a price applies as
+      // a PRICED custom line — it must not fall into the scope-line branch
+      // below, which would apply it at $0. The price and unit come from
+      // the server-side corpus record named by the draft line id, never
+      // from the client payload, so a tampered review cannot inject a
+      // price. A targetless line with no corpus price falls through to
+      // the existing skip below.
+      const referencePrice =
+        !lineItem.targetId && !lineItem.targetKind ? findReferenceCostItemPrice(lineItem.draftLineItemId) : null;
+      if (referencePrice) {
+        const description = lineItem.description?.trim() || referencePrice.name;
+        if (!description) {
+          skipped.push({
+            draftLineItemId: lineItem.draftLineItemId,
+            status: lineItem.status,
+            reason: "Accepted line item is missing a description.",
+          });
+          continue;
+        }
+        const sourceKey = buildReferenceLineSourceKey(
+          lineItem.draftLineItemId,
+          lineItem.quantity,
+          referencePrice.unitOfMeasure,
+          description
+        );
+        const acceptedLineKey = `reference:${lineItem.draftLineItemId}:${lineItem.quantity}:${normalizeText(description)}`;
+        if (seenAcceptedLineKeys.has(acceptedLineKey)) {
+          skipped.push({
+            draftLineItemId: lineItem.draftLineItemId,
+            status: lineItem.status,
+            reason: "Duplicate accepted line in review payload.",
+          });
+          continue;
+        }
+        seenAcceptedLineKeys.add(acceptedLineKey);
+
+        const existingSourceLine = await this.findReviewedSourceLine(input.estimateId, input.orgId, sourceKey);
+        if (existingSourceLine) {
+          skipped.push({
+            draftLineItemId: lineItem.draftLineItemId,
+            status: lineItem.status,
+            reason: "Matching reviewed line already exists; skipped for idempotency.",
+            lineItemId: existingSourceLine.id,
+            quantity: existingSourceLine.quantity,
+            description: existingSourceLine.description,
+          });
+          continue;
+        }
+
+        pendingApplies.push({
+          draftLineItemId: lineItem.draftLineItemId,
+          targetKind: null,
+          targetId: null,
+          quantity: lineItem.quantity,
+          description,
+          sourceKey,
+          unitOfMeasure: referencePrice.unitOfMeasure,
+          unitCost: referencePrice.unitCost,
+        });
+        continue;
+      }
+
       // Scope lines carry neither a target nor a review token: there is no
       // priced target for the token to bind, and the description, quantity,
       // and unit are already reviewer-editable — the same custom line can
       // be created directly in the estimate builder. They apply as $0
-      // custom lines through the same Estimate Engine path.
-      if (!lineItem.targetId && !lineItem.targetKind) {
+      // custom lines through the same Estimate Engine path. Only genuine
+      // scope lines take this branch: a targetless knowledge line that
+      // reached here has no corpus price (the priced-custom branch above
+      // already claimed the ones that do) and is skipped below instead of
+      // silently landing as a $0 custom line.
+      if (!lineItem.targetId && !lineItem.targetKind && lineItem.draftLineItemId.startsWith("scope-item-")) {
         const description = lineItem.description?.trim();
         if (!description) {
           skipped.push({
@@ -501,7 +603,9 @@ export class StructuredAIEstimatorService {
               description: lineItem.description,
               sourceKey: lineItem.sourceKey,
               unitOfMeasure: lineItem.unitOfMeasure ?? "EA",
-              unitCost: 0,
+              // Priced-custom lines carry the server-derived corpus price;
+              // scope lines stay $0 (priced in the builder).
+              unitCost: lineItem.unitCost ?? 0,
             });
 
       applied.push({
@@ -605,17 +709,60 @@ export class StructuredAIEstimatorService {
       : null;
   }
 
+  /**
+   * Punch-list candidate selection (Dec 9 walkthrough P1). The whole-scope
+   * ranking is the wrong shape for a punch list: it crowns whole-job
+   * packages ("Full Kitchen Finish Package", "Full House Window & Entry
+   * Door Package") and buries the per-item lines the scope actually
+   * describes. Each described item contributes its own best cost-item
+   * match instead — the Dec 3 punch-list test proves the clause-local
+   * top-1 is the founder-rate line for every Crowell clause. Whole-scope
+   * candidates survive only when they attach strongly to a clause no
+   * per-clause winner already covers; assemblies never survive (a package
+   * is the wrong granularity for punch-list work), nor do whole-set items
+   * for a single-item clause ("Full Kitchen Set" for one 4-ft cabinet).
+   */
+  private selectPunchListCandidates(
+    wholeScopeCandidates: KnowledgeCandidate[],
+    scopeItems: ScopeItem[],
+    exclusions: ScopeExclusion[]
+  ): KnowledgeCandidate[] {
+    const perClause: KnowledgeCandidate[] = [];
+    const coveredClauses = new Set<number>();
+    for (const item of scopeItems) {
+      let top: KnowledgeCandidate | undefined;
+      try {
+        top = this.knowledgeRuntime.matchScope(item.text, 5).matchedCostItems[0] as KnowledgeCandidate | undefined;
+      } catch {
+        continue;
+      }
+      if (!top || top.confidence < PER_CLAUSE_MIN_CONFIDENCE) continue;
+      if (isExcludedCandidate(top.name, exclusions)) continue;
+      if (isWholeSetCandidate(top.name, item)) continue;
+      perClause.push(top);
+      coveredClauses.add(item.index);
+    }
+
+    const seen = new Set(perClause.map((candidate) => candidate.id));
+    const survivors = wholeScopeCandidates.filter((candidate) => {
+      if (seen.has(candidate.id)) return false;
+      if (candidate.type === "assembly") return false;
+      if (isExcludedCandidate(candidate.name, exclusions)) return false;
+      const attached = findStronglyAttachedScopeItem(candidate.name, scopeItems);
+      if (!attached) return false;
+      if (coveredClauses.has(attached.index)) return false;
+      if (isWholeSetCandidate(candidate.name, attached)) return false;
+      return true;
+    });
+
+    return [
+      ...perClause,
+      ...survivors.sort((a, b) => b.confidence - a.confidence || a.name.localeCompare(b.name)),
+    ];
+  }
+
   private async toDraftLineItem(
-    candidate: {
-      id: string;
-      type: "assembly" | "costItem";
-      name: string;
-      unitOfMeasure: string | null;
-      confidence: number;
-      rationale: string;
-      provenanceStatus?: CostDataProvenanceStatus;
-      metadata?: Record<string, unknown>;
-    },
+    candidate: KnowledgeCandidate,
     parsedScope: ParsedContractorScope,
     scopeItems: ScopeItem[],
     estimateId: string,
@@ -632,14 +779,38 @@ export class StructuredAIEstimatorService {
     const quantity = quantityResolution.quantity;
     const reviewWarnings: string[] = [];
 
+    // P0 (Dec 9 walkthrough): an unresolved candidate that still carries
+    // a corpus price lands as a PRICED custom line instead of stalling on
+    // target resolution and landing as a $0 line the estimator must
+    // hand-price. The price is the candidate's reference breakdown here
+    // for display, and is re-derived server-side from the corpus record
+    // at apply time (never trusted from the client). The line is labelled
+    // by its provenance; unverified reference pricing carries an explicit
+    // confirm-before-quoting warning (AIE D2).
+    const referenceBreakdown = !target ? referenceCostBreakdown(candidate) : null;
+    const effectiveResolution = !target && referenceBreakdown
+      ? {
+          status: "unresolved" as const,
+          reason: "No costbook target — applies as a priced custom line from reference data.",
+          target: null,
+        }
+      : targetResolution;
+
     if (!target) {
       reviewWarnings.push("No existing costbook target was resolved for this candidate.");
+      if (referenceBreakdown) {
+        reviewWarnings.push(
+          candidate.provenanceStatus === "documented"
+            ? "Priced from the documented reference rate — applies as a priced custom line."
+            : "Priced from unverified reference data — confirm before quoting; applies as a priced custom line."
+        );
+      }
     }
     if (!quantityResolution.attributed || (quantity === 1 && !["EA", "JOB"].includes(unitOfMeasure.toUpperCase()))) {
       reviewWarnings.push(`Quantity defaulted to 1 ${unitOfMeasure}; confirm measurement before applying.`);
     }
 
-    const pricing = target ? await this.safeRetrievePricing(target.kind, target.id, quantity, orgId) : { costBreakdown: null, warning: null };
+    const pricing = target ? await this.safeRetrievePricing(target.kind, target.id, quantity, orgId) : { costBreakdown: referenceBreakdown, warning: null };
     const costBreakdown = pricing.costBreakdown;
     if (pricing.warning) {
       reviewWarnings.push(pricing.warning);
@@ -662,7 +833,7 @@ export class StructuredAIEstimatorService {
       targetId: target?.id ?? null,
       targetCode: target?.code ?? null,
       targetName: target?.name ?? null,
-      targetResolution,
+      targetResolution: effectiveResolution,
       description: candidate.name,
       quantity,
       unitOfMeasure,
@@ -807,6 +978,119 @@ export class StructuredAIEstimatorService {
 
     return dedupeTargets(targets).sort((a, b) => b.matchScore - a.matchScore || a.name.localeCompare(b.name));
   }
+}
+
+/** One Knowledge Engine candidate as the matcher returns it. */
+type KnowledgeCandidate = {
+  id: string;
+  type: "assembly" | "costItem";
+  name: string;
+  unitOfMeasure: string | null;
+  confidence: number;
+  rationale: string;
+  provenanceStatus?: CostDataProvenanceStatus;
+  metadata?: Record<string, unknown>;
+};
+
+function toFiniteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * The corpus price behind a knowledge candidate, for the priced-custom
+ * path: the record's own labor/material/equipment split, with the
+ * record's total unit cost as the authority (falling back to the
+ * components' sum when the total is absent). Null when the record
+ * carries no usable price — such a line cannot land priced and keeps the
+ * old skip behavior.
+ */
+function referenceCostBreakdown(candidate: KnowledgeCandidate): AIEstimatorCostBreakdown | null {
+  const metadata = candidate.metadata;
+  if (!metadata) return null;
+  const labor = toFiniteNumber(metadata.laborCost) ?? 0;
+  const material = toFiniteNumber(metadata.materialCost) ?? 0;
+  const equipment = toFiniteNumber(metadata.equipmentCost) ?? 0;
+  const total = toFiniteNumber(metadata.totalUnitCost) ?? (labor + material + equipment > 0 ? labor + material + equipment : null);
+  if (total === null || total <= 0) return null;
+  return { laborCostPerUnit: labor, materialCostPerUnit: material, equipmentCostPerUnit: equipment, totalUnitCost: total };
+}
+
+/** True when a candidate names work the scope explicitly excludes. */
+function isExcludedCandidate(candidateName: string, exclusions: ScopeExclusion[]): boolean {
+  if (exclusions.length === 0) return false;
+  const nameTokens = contentTokens(candidateName);
+  return exclusions.some((exclusion) => exclusion.tokens.some((token) => nameTokens.has(token)));
+}
+
+/**
+ * Whole-job / whole-set items ("Full Kitchen Set", "Full House", "Whole
+ * Home") must not be proposed for a single-item clause — one 4-ft
+ * cabinet is not a full kitchen set. The clause's own quantity is the
+ * scale signal: a single EA item can never be a whole set.
+ */
+const WHOLE_SET_PHRASES = ["full kitchen set", "full set", "full house", "whole house", "complete set"];
+
+function isWholeSetCandidate(candidateName: string, attachedItem: ScopeItem): boolean {
+  if (!(attachedItem.quantity === 1 && attachedItem.unit === "EA")) return false;
+  const normalized = normalizeText(candidateName);
+  return WHOLE_SET_PHRASES.some((phrase) => normalized.includes(phrase));
+}
+
+/**
+ * Strict clause attachment for punch-list filtering: a whole-scope
+ * candidate earns its place only when it shares at least two content
+ * tokens with one clause. One shared token is too weak — "Interior Door
+ * Paint" shares only "door" with the garage-door-switch clause and is
+ * not garage work. (The looser one-token attachment in scopeItems.ts
+ * stays for quantity attribution, where a wrong attachment only costs a
+ * defaulted quantity with a warning.)
+ */
+function findStronglyAttachedScopeItem(candidateName: string, scopeItems: ScopeItem[]): ScopeItem | null {
+  const candidateTokens = contentTokens(candidateName);
+  if (candidateTokens.size === 0) return null;
+  for (const item of scopeItems) {
+    const clauseTokens = contentTokens(item.text);
+    let shared = 0;
+    for (const token of candidateTokens) {
+      if (clauseTokens.has(token)) shared += 1;
+    }
+    if (shared >= 2) return item;
+  }
+  return null;
+}
+
+/**
+ * The server-side corpus price for an accepted targetless knowledge line.
+ * The draft line id names the corpus record (`costItem-<uuid>` from a
+ * structured draft, or the bare corpus id from a legacy suggestion); the
+ * price and unit come from that vendored record, never from the client
+ * payload. Assemblies carry no corpus unit cost, so they never qualify.
+ */
+function findReferenceCostItemPrice(draftLineItemId: string): { unitCost: number; unitOfMeasure: string; name: string } | null {
+  const corpusId = draftLineItemId.startsWith("costItem-")
+    ? draftLineItemId.slice("costItem-".length)
+    : draftLineItemId;
+  if (!corpusId || corpusId.startsWith("scope-item-")) return null;
+  const record = getKnowledgeRepositorySnapshot().costItems.find((item) => item.id === corpusId);
+  if (!record) return null;
+  const breakdown = referenceCostBreakdown({
+    id: record.id,
+    type: "costItem",
+    name: record.name,
+    unitOfMeasure: record.unitOfMeasure,
+    confidence: 0,
+    rationale: "",
+    metadata: record.metadata as unknown as Record<string, unknown>,
+  });
+  if (!breakdown) return null;
+  return { unitCost: breakdown.totalUnitCost, unitOfMeasure: record.unitOfMeasure ?? "EA", name: record.name };
+}
+
+function buildReferenceLineSourceKey(draftLineItemId: string, quantity: number, unitOfMeasure: string, description: string) {
+  const fingerprint = createHash("sha256")
+    .update(["reference", draftLineItemId, normalizeQuantity(quantity), unitOfMeasure, normalizeText(description)].join("|"))
+    .digest("hex");
+  return `ai-estimator:reference:v1:${fingerprint}`;
 }
 
 function parseContractorScope(scope: string, detectedTrade: string | null, runtimeMissingInformation: string[]): ParsedContractorScope {

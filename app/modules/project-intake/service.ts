@@ -1,7 +1,7 @@
 import { ProposalDraftInput, ProposalDraftResult, SiteVisitAnalysisInput, SiteVisitAnalysisResult, IntakeResult } from "./types";
-import { classifyScope } from "./classifier";
+import { PUNCH_LIST_PROJECT_TYPE, classifyScope } from "./classifier";
 import { getFollowUpQuestions, getMissingInformation } from "./questions";
-import { calculateConfidence } from "./confidence";
+import { calculateConfidence, calculatePunchListConfidence } from "./confidence";
 import { buildProposalDraft as buildIntakeProposalDraft } from "./proposalDraft";
 
 // Sprint 002: deterministic scope → structured intake result.
@@ -10,7 +10,13 @@ export function buildProjectIntake(scope: string): IntakeResult {
   const { trade, projectType, category } = classifyScope(scope);
   const missingInformation = getMissingInformation(scope, trade);
   const followUpQuestions = getFollowUpQuestions(scope, trade);
-  const confidenceScore = calculateConfidence(trade, missingInformation);
+  // A punch list has no single trade by design; score confidence for the
+  // punch-list detection itself rather than falling through to the
+  // no-trade "could not be determined" score of 5.
+  const confidenceScore =
+    projectType === PUNCH_LIST_PROJECT_TYPE
+      ? calculatePunchListConfidence(missingInformation)
+      : calculateConfidence(trade, missingInformation);
   const proposalDraft = buildIntakeProposalDraft(scope, trade);
 
   return { trade, projectType, category, missingInformation, followUpQuestions, confidenceScore, proposalDraft };

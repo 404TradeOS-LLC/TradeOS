@@ -15,4 +15,21 @@ describe("classifyScope", () => {
   it("classifies a single-clause drywall scope", () => {
     expect(classifyScope("Tape and mud the walls.").trade).toBe("Drywall");
   });
+
+  it("classifies a multi-trade punch list as a punch list, not the keyword winner (Dec 9 walkthrough P1)", () => {
+    // The Crowell scope crowned "Bathroom Remodel" on staging and
+    // "Painting" on current main — same scope, different wrong trade.
+    const scope = [
+      "Final Punch List & Cleanup",
+      "Bathtub deep cleaning. Cabinet painting: one 4-ft. cabinet.",
+      "Window cleaning: wash 11 windows. Garage door wall switch install.",
+    ].join("\n");
+    const result = classifyScope(scope);
+    expect(result.trade).toBeNull();
+    expect(result.projectType).toBe("Punch List / Final Cleanup");
+  });
+
+  it("keeps a single-trade touch-up scope single-trade", () => {
+    expect(classifyScope("Touch up the living room paint.").trade).toBe("Painting");
+  });
 });

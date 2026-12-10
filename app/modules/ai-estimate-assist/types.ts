@@ -238,6 +238,16 @@ export interface StructuredEstimateDraftLineItem {
    * with each item's own quantity. Scope lines have no costbook target
    * (`targetId` null), no price yet (`unitCost` 0), and no review token —
    * they apply as custom estimate lines and are priced in the builder.
+   *
+   * A "knowledge-runtime" line whose target never resolved but whose
+   * corpus record carries a price is different: it keeps that reference
+   * price as `unitCost` (with a `costBreakdown` from the corpus split)
+   * and applies as a PRICED custom line — the Dec 9 walkthrough P0 fix.
+   * The price is re-derived server-side from the corpus record at apply
+   * time, never trusted from the client; unverified reference pricing is
+   * labelled in `reviewWarnings` (AIE D2). A knowledge line with no
+   * target and no corpus price keeps `unitCost` 0 and is skipped at
+   * apply, as before.
    */
   source: "knowledge-runtime" | "scope-parse";
   reviewToken: string | null;
@@ -328,7 +338,10 @@ export interface ReviewedStructuredEstimateLineItemInput {
   /**
    * Required for accepted scope lines (no target): the unit the custom
    * estimate line is created with. Ignored for targeted lines, whose
-   * unit comes from the resolved cost item or assembly.
+   * unit comes from the resolved cost item or assembly — and ignored for
+   * accepted targetless knowledge lines, whose unit and price come from
+   * the server-side corpus record named by `draftLineItemId` (the
+   * priced-custom path: no target, but a corpus price).
    */
   unitOfMeasure?: string;
 }
