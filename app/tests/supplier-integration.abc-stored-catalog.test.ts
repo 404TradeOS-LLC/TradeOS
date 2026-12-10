@@ -305,6 +305,37 @@ describe("stored catalog reads (fake pool)", () => {
     expect(pool.connect).not.toHaveBeenCalled();
   });
 
+  it("reports a retryable unavailable state when the eligibility store cannot connect", async () => {
+    const { pool } = fakePool(() => ({ rows: [] }));
+    const connectionError = Object.assign(new Error("connection terminated unexpectedly"), { code: "ECONNRESET" });
+    const store = fakeStore({ findAbcSupplierIds: jest.fn(async () => { throw connectionError; }) });
+    const service = serviceWith(pool, store);
+    let caught: unknown;
+    try {
+      await service.search("org-1", { pageNumber: 1, itemsPerPage: 25 });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(AbcStoredCatalogUnavailableError);
+    expect((caught as AbcStoredCatalogUnavailableError).retryable).toBe(true);
+    // A failed eligibility lookup never reaches the catalog.
+    expect(pool.connect).not.toHaveBeenCalled();
+  });
+
+  it("does not mask a non-connection eligibility failure as unavailable", async () => {
+    const { pool } = fakePool(() => ({ rows: [] }));
+    const store = fakeStore({
+      findAbcSupplierIds: jest.fn(async () => {
+        throw new Error("stored catalog pricing store requires a validated session actor");
+      }),
+    });
+    const service = serviceWith(pool, store);
+    await expect(service.search("org-1", { pageNumber: 1, itemsPerPage: 25 })).rejects.toThrow(
+      "requires a validated session actor",
+    );
+    expect(pool.connect).not.toHaveBeenCalled();
+  });
+
   it("reports a retryable unavailable state when the pool cannot connect", async () => {
     const { pool } = fakePool(() => ({ rows: [] }), new Error("connect ECONNREFUSED 127.0.0.1:5432"));
     const service = serviceWith(pool, fakeStore());
@@ -406,6 +437,24 @@ describe("stored catalog reads (fake pool)", () => {
     expect(client.query).toHaveBeenCalledWith("ROLLBACK");
     expect(client.release).toHaveBeenCalledWith(expect.any(Error));
   });
+
+  it("discards the connection when ROLLBACK fails while time remains", async () => {
+    // ROLLBACK rejects with ~7 s of budget left: the deadline check
+    // alone would plain-release a possibly mid-transaction client back
+    // to the pool. An unconfirmed rollback always discards the client,
+    // even when the deadline has not expired; plain release is only
+    // for a confirmed rollback.
+    const now = () => 1_000_000;
+    const { pool, client } = fakePool((text) => {
+      if (text.startsWith("SELECT COUNT")) throw new Error("page query failed");
+      if (text === "ROLLBACK") throw new Error("rollback failed");
+      return { rows: [] };
+    });
+    const service = serviceWith(pool, fakeStore(), ENABLED_ENV, now);
+    await expect(service.search("org-1", { pageNumber: 1, itemsPerPage: 25 })).rejects.toBeInstanceOf(AbcStoredCatalogUnavailableError);
+    expect(client.query).toHaveBeenCalledWith("ROLLBACK");
+    expect(client.release).toHaveBeenCalledWith(expect.any(Error));
+  });
 });
 
 describe("application-level price join", () => {
@@ -483,15 +532,42 @@ describe("application-level price join", () => {
 
   it("leaves an ambiguously mapped sku unpriced", async () => {
     const { pool } = fakePool(countHandler(0));
+    // Both duplicate candidates carry priced observations: if the
+    // service regressed to picking either duplicate, the item would
+    // price from that candidate — so the fixture must prove the item
+    // stays unpriced AND that neither candidate ID reaches the
+    // observation lookup at all.
+    const pricedObservationFor = (supplierProductId: string) => ({
+      supplierProductId,
+      priceStatus: "priced",
+      regularPrice: 44.85,
+      salePrice: null,
+      rebatePrice: null,
+      effectivePrice: 44.85,
+      normalizedUnitPrice: 44.85,
+      normalizedUnit: "BD",
+      purchaseUnit: "BD",
+      observedAt: new Date("2026-12-01T00:00:00.000Z"),
+      sourceUrl: null,
+      sourceFile: "abc-47802.csv",
+      currency: "USD",
+      sourceConfidence: "high",
+    });
     const store = fakeStore({
       findProductsBySku: jest.fn(async () => [
         { id: "product-1", sku: "0654210", purchaseUnit: "BD" },
         { id: "product-2", sku: "0654210", purchaseUnit: "BD" },
       ]),
+      findLatestObservations: jest.fn(async () => [
+        pricedObservationFor("product-1"),
+        pricedObservationFor("product-2"),
+      ]),
     });
     const service = serviceWith(pool, store);
     const enriched = await service.enrichItems("org-1", ["supplier-1"], items());
     expect(enriched.items[0].priceStatus).toBe("unpriced");
+    expect(enriched.items[0].pricing).toBeNull();
+    expect(store.findLatestObservations).not.toHaveBeenCalled();
   });
 
   it("does not match a sku by numeric normalization", async () => {
