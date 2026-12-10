@@ -347,7 +347,7 @@ The Settings UI distinguishes persisted organization keys from product-level fal
 
 The backend `PATCH /settings` controller validates the complete organization-settings schema, so the Control Center sends the full draft on save. The frontend does not claim partial-update semantics. To keep complete saves truthful, organization-specific fallback values are blank/off rather than populated with demo business, supplier, pricing, AI-budget, or security facts; canonical organization branding supplies the required real company name on reads.
 
-Pricing remains a defaults surface, not a competing Costbook. Labor/markup/overhead/profit/waste/material/supplier defaults can be configured here, but Costbook provenance remains authoritative for price trust and Settings does not upgrade stale, placeholder, or unverified supplier data.
+Pricing remains a defaults surface, not a competing Costbook. Labor/markup/overhead/profit/waste/material/supplier defaults can be configured here, but Costbook provenance remains authoritative for price trust and Settings does not upgrade stale, placeholder, or unverified supplier data. The labor rate and markup percent saved here must be non-negative numbers: the settings service rejects a negative value with a 400 instead of writing it, and the estimate engine treats any negative value already stored as unset rather than applying it to pricing.
 
 Schema cards marked `sampleData` remain clearly labeled and are grouped under Advanced/admin where appropriate. Runtime metadata reports missing diagnostics as not exposed/unavailable rather than synthesizing a healthy state.
 
