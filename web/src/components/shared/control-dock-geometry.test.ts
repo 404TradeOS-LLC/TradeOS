@@ -89,6 +89,41 @@ test("fixed and sheet content clear the dock by the clearance token", () => {
   );
 });
 
+test("header Primary nav keeps a More control where the dock is hidden", () => {
+  const appNav = read("components/shared/app-nav.tsx");
+  // Review P2 on PR #1366 (Dec 10, 2026): hiding the dock at >=1900px also
+  // hides its More button — the only opener for the More sheet, which
+  // carries the secondary nav (Brand Studio, Team & Time, Beta readiness).
+  // The header Primary nav renders only primaryLinks, so a desktop More
+  // button must live inside it and open the same sheet.
+  const primary = appNav.match(
+    /<nav[^>]*aria-label="Primary"[^>]*>([\s\S]*?)<\/nav>/,
+  );
+  assert.ok(primary, "app-nav.tsx must render the header Primary nav");
+  assert.ok(
+    primary[1].includes('aria-label={mobileOpen ? "Close more menu" : "Open more menu"}'),
+    "header Primary nav must carry a More button (same labels as the dock More button)",
+  );
+  assert.ok(
+    primary[1].includes('setMoreSheetOpener("header")') &&
+      primary[1].includes("setMobileOpen((value) => !value)"),
+    "header More button must open the More sheet and record itself as the opener",
+  );
+  assert.ok(
+    primary[1].includes("<span>More</span>"),
+    "header More button must be labelled More",
+  );
+  // Focus must return to the button that opened the sheet: the dock
+  // button is hidden at >=1900px, so returning focus to it there would
+  // strand keyboard users.
+  assert.ok(
+    appNav.includes(
+      'returnFocusRef={moreSheetOpener === "header" ? headerMoreButtonRef : dockMoreButtonRef}',
+    ),
+    "More sheet must return focus to the header More button when it opened the sheet",
+  );
+});
+
 test("Control Dock hides exactly where the header Primary nav appears", () => {
   const appNav = read("components/shared/app-nav.tsx");
   const dock = appNav.match(

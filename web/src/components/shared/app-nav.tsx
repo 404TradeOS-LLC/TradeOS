@@ -215,6 +215,9 @@ export function AppNav({
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  // Which More button opened the sheet ("dock" below 1900px, "header" at
+  // >=1900px where the dock is hidden), so focus returns to the opener.
+  const [moreSheetOpener, setMoreSheetOpener] = useState<"dock" | "header">("dock");
   // The dispatch-attention badge refreshes from the dispatch summary
   // (Fluid plan 2.3): a cached query with the plan's 30 s staleTime
   // instead of an uncached mount fetch with cache: "no-store" — the old
@@ -237,6 +240,10 @@ export function AppNav({
   const [clientAthenaCapability, setClientAthenaCapability] = useState<{ key: string; enabled: boolean } | null>(null);
   const createButtonRef = useRef<HTMLButtonElement>(null);
   const dockMoreButtonRef = useRef<HTMLButtonElement>(null);
+  const headerMoreButtonRef = useRef<HTMLButtonElement>(null);
+  // Which More button opened the sheet, so focus returns to the visible
+  // one: at >=1900px the dock (and its More button) is hidden and the
+  // header More button is the only opener.
   const effectiveDispatchAttentionCount = clientDispatchAttentionCount ?? dispatchAttentionCount;
   const dispatchBadgeCount = Math.max(effectiveDispatchAttentionCount ?? 0, 0);
   const secondaryLinks = [
@@ -321,7 +328,30 @@ export function AppNav({
                 />
               ))}
               <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
-
+              {/* Desktop More control (review P2 on this PR): hiding the
+                  dock at >=1900px also hides its More button, the only
+                  opener for the More sheet (secondary nav: Brand Studio,
+                  Team & Time, Beta readiness). The header Primary nav only
+                  renders primaryLinks, so without this button those
+                  destinations would be unreachable by navigation at
+                  desktop widths. Mirrors the dock More button: same sheet,
+                  same toggle, focus returns to this button on close. */}
+              <button
+                ref={headerMoreButtonRef}
+                type="button"
+                aria-label={mobileOpen ? "Close more menu" : "Open more menu"}
+                aria-expanded={mobileOpen}
+                onClick={() => { setCreateOpen(false); setMoreSheetOpener("header"); setMobileOpen((value) => !value); }}
+                className={cn(
+                  "inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[0.97]",
+                  mobileOpen
+                    ? "border-primary/20 bg-primary/10 text-foreground shadow-[inset_0_1px_0_0_color-mix(in_oklch,var(--primary)_25%,transparent)]"
+                    : "border-transparent text-muted-foreground hover:border-border/80 hover:bg-background hover:text-foreground"
+                )}
+              >
+                <MoreHorizontal className={cn("size-4", mobileOpen ? "text-primary" : "text-muted-foreground")} aria-hidden="true" />
+                <span>More</span>
+              </button>
             </nav>
           </div>
 
@@ -429,7 +459,7 @@ export function AppNav({
         closeLabel="Close more menu"
         onClose={() => setMobileOpen(false)}
         panelClassName="max-h-[75dvh] sm:left-1/2 sm:right-auto sm:w-[min(42rem,calc(100%_-_2rem))] sm:-translate-x-1/2"
-        returnFocusRef={dockMoreButtonRef}
+        returnFocusRef={moreSheetOpener === "header" ? headerMoreButtonRef : dockMoreButtonRef}
       >
         <div className="grid gap-4">
           <CommandPaletteTrigger onBeforeOpen={() => setMobileOpen(false)} />
@@ -511,7 +541,7 @@ export function AppNav({
           type="button"
           aria-label={mobileOpen ? "Close more menu" : "Open more menu"}
           aria-expanded={mobileOpen}
-          onClick={() => { setCreateOpen(false); setMobileOpen((value) => !value); }}
+          onClick={() => { setCreateOpen(false); setMoreSheetOpener("dock"); setMobileOpen((value) => !value); }}
           className={cn(
             "flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[11px] font-medium transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-95",
             mobileOpen ? "bg-primary/10 text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"
