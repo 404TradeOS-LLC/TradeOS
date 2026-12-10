@@ -153,6 +153,39 @@ describe("AthenaMemoryService", () => {
     expect(first.map((r) => r.kind)).toEqual(["fact.c", "fact.b", "fact.a"]);
   });
 
+  it("10b. returns identical-timestamp memories in stable id order (recency tie-break)", async () => {
+    // The documented list order (store.ts listActive) is createdAt desc with
+    // id asc as the tie-break for records created within the same millisecond.
+    // Seed three rows sharing one createdAt and updatedAt, inserted out of
+    // id order, and assert the list follows the tie-break, not insertion.
+    const repository = createInMemoryAthenaMemoryRepository();
+    const service = createAthenaMemoryService({ repository });
+    const stamp = new Date("2026-12-10T08:00:00.000Z").toISOString();
+    for (const [id, kind] of [["mem-tie-a", "fact.tie-a"], ["mem-tie-c", "fact.tie-c"], ["mem-tie-b", "fact.tie-b"]] as const) {
+      await repository.create({
+        id,
+        version: "1.0.0",
+        orgId: ORG_A,
+        scope: "user",
+        subjectId: USER_A.userId,
+        kind,
+        value: kind,
+        source: { kind: "user_message", trusted: true },
+        confidence: 0.6,
+        retention: { tier: "short_term" },
+        status: "active",
+        visibility: "actor",
+        createdByActor: { type: "user", id: USER_A.userId },
+        updatedByActor: { type: "user", id: USER_A.userId },
+        createdAt: stamp,
+        updatedAt: stamp,
+        metadata: {},
+      });
+    }
+    const listed = await service.list({ orgId: ORG_A, actor: USER_A, scope: "user", subjectId: USER_A.userId });
+    expect(listed.map((r) => r.id)).toEqual(["mem-tie-a", "mem-tie-b", "mem-tie-c"]);
+  });
+
   it("11. wrong-user isolation: user B cannot recall, search, list, or forget user A's memory even with the exact id", async () => {
     const { service } = buildService();
     const stored = await service.remember({ orgId: ORG_A, actor: USER_A, scope: "user", subjectId: USER_A.userId, kind: "preference.tone", value: "formal", source: { kind: "user_message", trusted: true } });

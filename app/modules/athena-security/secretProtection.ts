@@ -34,7 +34,7 @@ const STRING_SECRET_PATTERNS: { name: string; pattern: RegExp }[] = [
   // above, which only catches this when the *key* itself looks like
   // "databaseUrl"; this catches the *value* wherever it appears (e.g.
   // nested inside a free-text summary field).
-  { name: "credential_bearing_url", pattern: /^[a-z][a-z0-9+.-]*:\/\/[^\s/@]+:[^\s/@]+@/i },
+  { name: "credential_bearing_url", pattern: /[a-z][a-z0-9+.-]*:\/\/[^\s/@]+:[^\s/@]+@/i },
 ];
 
 const MAX_WALK_DEPTH = 6;

@@ -25,6 +25,7 @@ describe("athena-security detectSecrets()", () => {
     ["a PEM private key block", "-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAK...\n-----END RSA PRIVATE KEY-----", "pem_private_key"],
     ["a Stripe-shaped secret key", ["sk", "live", "abcdefghijklmnopqrstuvwx"].join("_"), "generic_prefixed_api_key"],
     ["a credential-bearing URL", "postgres://user:hunter2@db.internal:5432/app", "credential_bearing_url"],
+    ["a credential-bearing URL embedded in free text", "deploy with postgres://user:hunter2@db.internal/prod", "credential_bearing_url"],
   ])("flags %s via the matching string pattern detector", (_label, value, detectorName) => {
     const result = detectSecrets(value);
     expect(result.detected).toBe(true);
@@ -65,6 +66,12 @@ describe("athena-security redactSecrets()", () => {
 
   it("redacts a secret-shaped value under an innocuous key name", () => {
     const result = redactSecrets({ note: "Bearer abc123.def456-ghi" });
+    expect(result.data).toEqual({ note: "[redacted]" });
+    expect(result.redactedFieldPaths).toEqual(["note"]);
+  });
+
+  it("redacts a credential-bearing URL embedded in free text", () => {
+    const result = redactSecrets({ note: "deploy with postgres://user:hunter2@db.internal/prod" });
     expect(result.data).toEqual({ note: "[redacted]" });
     expect(result.redactedFieldPaths).toEqual(["note"]);
   });
