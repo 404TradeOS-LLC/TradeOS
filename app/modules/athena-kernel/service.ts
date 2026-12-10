@@ -922,7 +922,6 @@ export class AthenaKernelService {
     flags: ReturnType<typeof getAthenaFlags>;
     orgId: string;
     dailySpendCapUsd: number;
-    dailySpendCapUsd: number;
     readOrganizationPolicy?: AthenaKernelHandleInput["readOrganizationPolicy"];
     monthlySpend: AthenaMonthlySpendConfiguration;
     provider: AthenaProviderAdapter;
