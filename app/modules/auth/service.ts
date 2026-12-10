@@ -1,6 +1,6 @@
 import crypto, { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { basePrisma, prisma } from "../../db/client";
+import { basePrisma, getAuthClient, prisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { signAuthToken } from "../../backend/auth/jwt";
 import { hashPassword, verifyPassword } from "../../backend/auth/password";
@@ -64,7 +64,7 @@ export class AuthService {
   async login(input: LoginInput): Promise<AuthSessionResult> {
     const normalizedEmail = input.email.toLowerCase();
 
-    const result = await basePrisma.$transaction(async (transaction) => {
+    const result = await getAuthClient().$transaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
       const user = await transaction.appUser.findUnique({ where: { email: normalizedEmail } });
@@ -115,7 +115,7 @@ export class AuthService {
    * of orgs), so the per-org read is bounded and explicit.
    */
   async listMemberships(userId: string): Promise<WorkspaceMembership[]> {
-    return basePrisma.$transaction(async (transaction) => {
+    return getAuthClient().$transaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`
         select
           set_config('app.login_lookup', 'true', true),
@@ -156,7 +156,7 @@ export class AuthService {
    * requested orgId is never trusted on its own.
    */
   async selectOrganization(userId: string, orgId: string): Promise<AuthSessionResult> {
-    const result = await basePrisma.$transaction(async (transaction) => {
+    const result = await getAuthClient().$transaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
       const user = await transaction.appUser.findUnique({ where: { id: userId } });
@@ -198,7 +198,7 @@ export class AuthService {
   async refresh(input: RefreshSessionInput): Promise<AuthSessionResult> {
     const tokenHash = hashOpaqueToken(input.refreshToken);
 
-    return basePrisma.$transaction(async (transaction) => {
+    return getAuthClient().$transaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
       const existing = await transaction.authRefreshToken.findUnique({
@@ -274,7 +274,7 @@ export class AuthService {
   ): Promise<PasswordResetRequestResult> {
     const normalizedEmail = input.email.toLowerCase();
 
-    const reset = await basePrisma.$transaction(async (transaction) => {
+    const reset = await getAuthClient().$transaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
       const user = await transaction.appUser.findUnique({ where: { email: normalizedEmail } });
@@ -331,7 +331,7 @@ export class AuthService {
     const tokenHash = hashOpaqueToken(input.token);
     const passwordHash = await hashPassword(input.password);
 
-    await basePrisma.$transaction(async (transaction) => {
+    await getAuthClient().$transaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
       const row = await transaction.passwordResetToken.findUnique({ where: { tokenHash } });
       if (!row || row.consumedAt || row.expiresAt <= new Date()) {
@@ -431,7 +431,7 @@ export class AuthService {
     const tokenHash = hashOpaqueToken(input.token);
     const passwordHash = await hashPassword(input.password);
 
-    return basePrisma.$transaction(async (transaction) => {
+    return getAuthClient().$transaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
       const invite = await transaction.organizationInvite.findUnique({ where: { tokenHash } });
@@ -556,7 +556,7 @@ export class AuthService {
     // real hello@404tradeos.com account was fully provisioned (owner role,
     // active membership) yet got this exact false 409 on every login after
     // the one that provisioned it.
-    const existing = await basePrisma.$transaction(async (transaction) => {
+    const existing = await getAuthClient().$transaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
       const user = await transaction.appUser.findFirst({
@@ -636,7 +636,7 @@ export class AuthService {
 
   private async issueSession(context: SessionContext): Promise<AuthSessionResult> {
     const refreshToken = createOpaqueToken();
-    await basePrisma.$transaction(async (transaction) => {
+    await getAuthClient().$transaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`
         select
           set_config('app.login_lookup', 'true', true),
