@@ -386,6 +386,26 @@ describe("stored catalog reads (fake pool)", () => {
     expect(client.query).toHaveBeenCalledWith("COMMIT");
     expect(client.release).toHaveBeenCalled();
   });
+
+  it("discards the connection when ROLLBACK stalls past the remaining budget", async () => {
+    // The page query fails with 100 ms of budget left and ROLLBACK never
+    // resolves: without a bound on ROLLBACK the service would wait out
+    // the pool's 8 s query_timeout and answer after the 8 s deadline.
+    // Racing ROLLBACK against the remaining budget keeps the retryable
+    // response inside the deadline and discards the unconfirmed client.
+    const stamps = [1_000_000, 1_001_000, 1_002_000, 1_003_000, 1_007_900, 1_008_500];
+    let calls = 0;
+    const now = () => stamps[calls++] ?? 1_008_500;
+    const { pool, client } = fakePool((text) => {
+      if (text.startsWith("SELECT COUNT")) throw new Error("page query failed");
+      if (text === "ROLLBACK") return new Promise<never>(() => undefined) as unknown as { rows: Record<string, unknown>[] };
+      return { rows: [] };
+    });
+    const service = serviceWith(pool, fakeStore(), ENABLED_ENV, now);
+    await expect(service.search("org-1", { pageNumber: 1, itemsPerPage: 25 })).rejects.toBeInstanceOf(AbcStoredCatalogUnavailableError);
+    expect(client.query).toHaveBeenCalledWith("ROLLBACK");
+    expect(client.release).toHaveBeenCalledWith(expect.any(Error));
+  });
 });
 
 describe("application-level price join", () => {

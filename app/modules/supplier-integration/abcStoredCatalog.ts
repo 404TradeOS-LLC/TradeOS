@@ -681,11 +681,28 @@ export class AbcStoredCatalogService {
         return result;
       } catch (error) {
         let rollbackConfirmed = false;
-        try {
-          await client.query("ROLLBACK");
-          rollbackConfirmed = true;
-        } catch {
-          // Rollback could not be confirmed; discarded below if expired.
+        // ROLLBACK inherits the last SET LOCAL timeout, which was sized
+        // for the statement before it — not for the time left now. Race
+        // it against the remaining budget so a stalled rollback cannot
+        // push the retryable response past the 8 s deadline; a
+        // transaction that already ended (COMMIT path) resolves at once.
+        // Skipped entirely once the budget is gone — the client is
+        // discarded below instead of returning possibly mid-transaction.
+        const rollbackBudgetMs = deadline - this.now();
+        if (rollbackBudgetMs > 0) {
+          let rollbackTimer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            const rollbackTimeout = new Promise<never>((_resolve, reject) => {
+              rollbackTimer = setTimeout(() => reject(new Error("rollback budget exhausted")), rollbackBudgetMs);
+              rollbackTimer.unref?.();
+            });
+            await Promise.race([client.query("ROLLBACK"), rollbackTimeout]);
+            rollbackConfirmed = true;
+          } catch {
+            // Rollback could not be confirmed; discarded below if expired.
+          } finally {
+            if (rollbackTimer !== undefined) clearTimeout(rollbackTimer);
+          }
         }
         if (!rollbackConfirmed && this.now() >= deadline) {
           release(new AbcStoredCatalogUnavailableError("catalog request budget exhausted; rollback unconfirmed"));
