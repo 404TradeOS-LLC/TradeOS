@@ -256,8 +256,8 @@ or production config changed, and no migration or schema change was made.
   and the code-reference clarification reply. RO-017–RO-040 (Dec 3,
   2026) add the remaining dispatch phrases, knowledge/estimate/memory
   phrasings, mutation verbs, code-reference phrasings, and the
-  bare-location edges; RO-037/RO-038 pin the incumbent's known
-  context-intents gap (the knowledge branch drops the memory provider).
+  bare-location edges. RO-037/RO-038 require both pricing context and
+  the caller's preference context.
   A future candidate is
   scored on this same case set — same messages, same expected intents —
   so candidates are compared on identical ground.
@@ -303,12 +303,13 @@ intervals, or a founder decision records the switch with the reason.
 Growing the set from n=16 to n=40 narrowed the incumbent's intent
 interval from [0.8064, 1.0000] to [0.9124, 1.0000], but a strict
 non-overlap superiority proof is still impossible while the incumbent
-is perfect on intent: a candidate can at best tie at 40/40 with the
+is perfect on intent: a candidate can at best tie at 42/42 with the
 identical interval. The set now gives a candidate something to beat on
-the diagnostic axis instead — RO-037/RO-038 pin a real incumbent
-failure (context-intents 0.95, not 1.0) — and any candidate must also
-stay perfect on all 40 intents, so the set is a regression net, not
-yet a discriminator. For the rule to ever fire on intent alone, the
+the diagnostic axis as well as intent. The original baseline missed
+the memory context requested by RO-037/RO-038 and scored 38/40 on
+context intents. The keyword classifier now includes the memory intent
+on those questions and scores 42/42 on this diagnostic (95% Wilson CI
+[0.9162, 1.0000]). The same cases and intent gate remain in use. For the rule to ever fire on intent alone, the
 set needs intent-wrong incumbent cases, which would move the intent
 floor below 1.0: that is a founder decision, not a lane decision.
 Eight such messages were probed against the real router while growing
@@ -342,7 +343,7 @@ since #1290, merged Dec 4, 2026).
 | 2 | "Who is working tomorrow?" | Draft fallback | Answer from the schedule |
 | 3 | "How many jobs do we have this week?" | Draft fallback | Answer from the schedule |
 | 4 | "How much for a mud job?" | Draft fallback | Price ask (contractor slang; also AIE-010 synonym-gap evidence) |
-| 5 | "What's drywall running these days?" | Draft fallback | Price ask |
+| 5 | "What's drywall running these days?" | Pricing lookup (RO-042) | Price ask |
 | 6 | "Price check on 2x4s" | Pricing lookup (RO-041) | Price ask |
 | 7 | "Submit a permit in IN." | Draft fallback | Start a permit filing |
 | 8 | "Take the patio line off the estimate" | knowledge_lookup/low | Remove a line (a change) |
@@ -360,9 +361,10 @@ case once it passes. Admitting a gap as a case before its routing
 fix exists would put the eval red with no fix in hand, so no gap
 moves from this list to `EVAL_ROUTING_CASES` until then.
 
-The explicit price-check alias closed gap 6. RO-041 passes using the existing
-Knowledge Engine and Costbook intents. The benchmark now measures 41/41 on
-intent and risk, and 39/41 on context selection. The floor stays 1.0.
+The explicit price-check alias closed gap 6 (RO-041), and the “running these
+days” wording closes gap 5 (RO-042). Both use the existing Knowledge Engine
+and Costbook intents. The benchmark measures 42/42 on intent and risk, and
+42/42 on context selection. The floor stays 1.0.
 
 ### Live-scoring design (next step, not run)
 

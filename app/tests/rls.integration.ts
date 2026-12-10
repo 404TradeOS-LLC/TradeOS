@@ -41,8 +41,10 @@ import { FinancialSummaryService } from "../modules/intelligence/financialSummar
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
+const importerDatabaseUrl = requiredEnvironment("TEST_IMPORTER_DATABASE_URL");
 const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
 const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const importerClient = new PrismaClient({ datasources: { db: { url: importerDatabaseUrl } } });
 
 const orgA = "10000000-0000-0000-0000-000000000001";
 const orgB = "20000000-0000-0000-0000-000000000002";
@@ -4970,6 +4972,307 @@ describe("live organization row-level security", () => {
         statusCode: 409,
         details: { code: "ESTIMATE_FINALIZED" },
       });
+    });
+  });
+
+  // Knowledge document passages (AIE-011). The table is org-less shared
+  // reference data, like the ABC catalog: any authenticated org can read
+  // approved current/superseded rows, no tenant can write, and only the
+  // separate importer role — under the ingestion flag — can write. The
+  // runtime role holds no DML grant on this table on any provisioning
+  // run, so even a session that sets the flag cannot write as the
+  // runtime role; the grant (not the flag) is the mutation boundary.
+  // Withdrawn and unapproved rows are invisible to every tenant and to
+  // the runtime role even with the flag set — the ingestion SELECT
+  // policy is bound to the importer role at provisioning. Fixtures
+  // live only for this block.
+  describe("knowledge document passage RLS (AIE-011)", () => {
+    const documentId = "a1e01101-0000-4000-8000-000000000001";
+    const revisionCurrent = "a1e01101-0000-4000-8000-000000000011";
+    const revisionSuperseded = "a1e01101-0000-4000-8000-000000000012";
+    const revisionWithdrawn = "a1e01101-0000-4000-8000-000000000013";
+    const revisionPending = "a1e01101-0000-4000-8000-000000000014";
+    const passageCurrent = "a1e01101-0000-4000-8000-000000000101";
+    const passageSuperseded = "a1e01101-0000-4000-8000-000000000102";
+    const passageWithdrawn = "a1e01101-0000-4000-8000-000000000103";
+    const passagePendingCanary = "a1e01101-0000-4000-8000-000000000104";
+    const passageFlagInsert = "a1e01101-0000-4000-8000-000000000105";
+    const fixtureDigest = "d".repeat(64);
+    const fixtureBatch = "rls-aie-011-fixture";
+    const checkedAt = new Date("2026-12-01T10:00:00.000Z");
+
+    const passageIds = [
+      passageCurrent,
+      passageSuperseded,
+      passageWithdrawn,
+      passagePendingCanary,
+      passageFlagInsert,
+    ];
+
+    async function seedPassage(input: {
+      passageId: string;
+      revisionId: string;
+      publicationState: string;
+      reviewState: string;
+      sourceLocator: string;
+    }): Promise<void> {
+      await adminClient.knowledgeDocumentPassage.create({
+        data: {
+          passageId: input.passageId,
+          documentId,
+          revisionId: input.revisionId,
+          passageOrdinal: 0,
+          collectionKey: "osha-1926",
+          publisherSourceKey: "osha",
+          publisher: "Occupational Safety and Health Administration",
+          canonicalUrl: "https://www.osha.gov/laws-regs/regulations/standardnumber/1926/1926.451",
+          title: "OSHA 1926.451 — Scaffolds, general requirements",
+          authorityKind: "regulation",
+          jurisdictionKey: "us-federal",
+          applicabilityTags: ["construction"],
+          publishedOn: new Date("2020-01-01T00:00:00.000Z"),
+          effectiveFrom: new Date("2020-01-01T00:00:00.000Z"),
+          documentSha256: fixtureDigest,
+          passageSha256: "e".repeat(64),
+          sourceLocator: input.sourceLocator,
+          bodyText: "RLS fixture passage body.",
+          manifestSha256: fixtureDigest,
+          importBatchId: fixtureBatch,
+          reviewState: input.reviewState,
+          publicationState: input.publicationState,
+          sourceCheckedAt: checkedAt,
+        },
+      });
+    }
+
+    async function inDocumentIngestionSession<T>(operation: () => Promise<T>): Promise<T> {
+      return runWithBackgroundDatabaseSession(
+        appClient,
+        { jobName: "document-import", orgId: orgA, userId: adminUser },
+        async () => {
+          await currentTransaction().$queryRaw(
+            Prisma.sql`select set_config('app.knowledge_document_ingestion', 'true', true)`,
+          );
+          return operation();
+        },
+      );
+    }
+
+    // The manifest importer runs on its own database role, not the
+    // runtime role: same flag, separate connection. The importer role
+    // holds SELECT/INSERT/UPDATE on the passage table only.
+    async function inImporterIngestionSession<T>(
+      operation: (tx: Prisma.TransactionClient) => Promise<T>,
+    ): Promise<T> {
+      return importerClient.$transaction(async (tx) => {
+        await tx.$queryRaw(
+          Prisma.sql`select set_config('app.knowledge_document_ingestion', 'true', true)`,
+        );
+        return operation(tx);
+      });
+    }
+
+    beforeAll(async () => {
+      await seedPassage({
+        passageId: passageCurrent,
+        revisionId: revisionCurrent,
+        publicationState: "current",
+        reviewState: "approved",
+        sourceLocator: "1926.451(g)(1)",
+      });
+      await seedPassage({
+        passageId: passageSuperseded,
+        revisionId: revisionSuperseded,
+        publicationState: "superseded",
+        reviewState: "approved",
+        sourceLocator: "1926.451(g)(1)",
+      });
+      await seedPassage({
+        passageId: passageWithdrawn,
+        revisionId: revisionWithdrawn,
+        publicationState: "withdrawn",
+        reviewState: "approved",
+        sourceLocator: "1926.451(g)(1)",
+      });
+      await seedPassage({
+        passageId: passagePendingCanary,
+        revisionId: revisionPending,
+        publicationState: "current",
+        reviewState: "pending",
+        sourceLocator: "1926.451(g)(9)",
+      });
+    });
+
+    afterAll(async () => {
+      await adminClient.knowledgeDocumentPassage.deleteMany({
+        where: { passageId: { in: passageIds } },
+      });
+    });
+
+    it("reads approved current and superseded rows in both tenants; withdrawn and pending rows are invisible", async () => {
+      const seenByOrgA = await inSession(adminUser, orgA, "admin", () =>
+        currentTransaction().knowledgeDocumentPassage.findUnique({ where: { passageId: passageCurrent } }),
+      );
+      const seenByOrgB = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().knowledgeDocumentPassage.findUnique({ where: { passageId: passageCurrent } }),
+      );
+      expect(seenByOrgA?.passageId).toBe(passageCurrent);
+      expect(seenByOrgB?.passageId).toBe(passageCurrent);
+      expect(seenByOrgB?.sourceLocator).toBe("1926.451(g)(1)");
+
+      // Superseded rows stay resolvable for audit / explicit historical research.
+      const supersededByOrgB = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().knowledgeDocumentPassage.findUnique({ where: { passageId: passageSuperseded } }),
+      );
+      expect(supersededByOrgB?.publicationState).toBe("superseded");
+
+      for (const hidden of [passageWithdrawn, passagePendingCanary]) {
+        const hiddenByOrgA = await inSession(adminUser, orgA, "admin", () =>
+          currentTransaction().knowledgeDocumentPassage.findUnique({ where: { passageId: hidden } }),
+        );
+        const hiddenByOrgB = await inSession(otherUser, orgB, "owner", () =>
+          currentTransaction().knowledgeDocumentPassage.findUnique({ where: { passageId: hidden } }),
+        );
+        expect(hiddenByOrgA).toBeNull();
+        expect(hiddenByOrgB).toBeNull();
+      }
+
+      const visibleRows = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().knowledgeDocumentPassage.findMany({ where: { documentId } }),
+      );
+      expect(visibleRows.map((row) => row.passageId).sort()).toEqual(
+        [passageCurrent, passageSuperseded].sort(),
+      );
+    });
+
+    it("denies direct tenant writes without the ingestion flag", async () => {
+      // The runtime role holds no DML grant on this table, so the
+      // denial is a privilege error before RLS is even evaluated —
+      // the grant (not the flag or a policy) is the write boundary.
+      await expect(
+        inSession(adminUser, orgA, "admin", () =>
+          currentTransaction().$queryRaw(Prisma.sql`
+            insert into knowledge_document_passage (
+              passage_id, document_id, revision_id, passage_ordinal,
+              collection_key, publisher_source_key, publisher, canonical_url, title,
+              authority_kind, jurisdiction_key,
+              document_sha256, passage_sha256, source_locator, body_text,
+              manifest_sha256, import_batch_id
+            ) values (
+              ${passageFlagInsert}::uuid, ${documentId}::uuid, ${revisionCurrent}::uuid, 1,
+              'osha-1926', 'osha', 'OSHA', 'https://example.invalid', 'Direct write',
+              'regulation', 'us-federal',
+              ${fixtureDigest}, ${"e".repeat(64)}, '1926.451(g)(1)', 'direct write attempt',
+              ${fixtureDigest}, ${fixtureBatch}
+            )
+          `),
+        ),
+      ).rejects.toThrow(/permission denied for table/i);
+      await expect(
+        inSession(adminUser, orgA, "admin", () =>
+          currentTransaction().$executeRaw(Prisma.sql`
+            update knowledge_document_passage set body_text = 'direct edit' where passage_id = ${passageCurrent}::uuid
+          `),
+        ),
+      ).rejects.toThrow(/permission denied for table/i);
+      await expect(
+        inSession(adminUser, orgA, "admin", () =>
+          currentTransaction().$executeRaw(Prisma.sql`
+            delete from knowledge_document_passage where passage_id = ${passageCurrent}::uuid
+          `),
+        ),
+      ).rejects.toThrow(/permission denied for table/i);
+    });
+
+    it("denies runtime writes even with the ingestion flag set, after a runtime-only reprovision", async () => {
+      // The harness provisions the importer role, then re-runs the
+      // runtime-only provisioning exactly as a normal deployment
+      // does. The unconditional revoke in provision-app-role.sql must
+      // survive that re-run: the runtime role still cannot write,
+      // even in a session that sets the flag.
+      await expect(
+        inDocumentIngestionSession(() =>
+          currentTransaction().$queryRaw(Prisma.sql`
+            insert into knowledge_document_passage (
+              passage_id, document_id, revision_id, passage_ordinal,
+              collection_key, publisher_source_key, publisher, canonical_url, title,
+              authority_kind, jurisdiction_key,
+              document_sha256, passage_sha256, source_locator, body_text,
+              manifest_sha256, import_batch_id
+            ) values (
+              ${passageFlagInsert}::uuid, ${documentId}::uuid, ${revisionCurrent}::uuid, 1,
+              'osha-1926', 'osha', 'OSHA', 'https://example.invalid', 'Flagged write',
+              'regulation', 'us-federal',
+              ${fixtureDigest}, ${"e".repeat(64)}, '1926.451(g)(1)', 'flagged write attempt',
+              ${fixtureDigest}, ${fixtureBatch}
+            )
+          `),
+        ),
+      ).rejects.toThrow(/permission denied for table/i);
+      await expect(
+        inDocumentIngestionSession(() =>
+          currentTransaction().$executeRaw(Prisma.sql`
+            update knowledge_document_passage set body_text = 'flagged edit' where passage_id = ${passageCurrent}::uuid
+          `),
+        ),
+      ).rejects.toThrow(/permission denied for table/i);
+    });
+
+    it("keeps pending and withdrawn rows invisible to the runtime role even with the ingestion flag set", async () => {
+      // The ingestion SELECT policy is bound to the importer role at
+      // provisioning; permissive policies combine with OR, so a
+      // flag-only policy would otherwise bypass the approved-only
+      // rule for any session that sets the flag.
+      for (const hidden of [passageWithdrawn, passagePendingCanary]) {
+        const seen = await inDocumentIngestionSession(() =>
+          currentTransaction().knowledgeDocumentPassage.findUnique({ where: { passageId: hidden } }),
+        );
+        expect(seen).toBeNull();
+      }
+    });
+
+    it("importer role publishes under the ingestion flag, and the withdrawn row leaves tenant reads", async () => {
+      await inImporterIngestionSession((tx) =>
+        tx.knowledgeDocumentPassage.create({
+          data: {
+            passageId: passageFlagInsert,
+            documentId,
+            revisionId: revisionCurrent,
+            passageOrdinal: 1,
+            collectionKey: "osha-1926",
+            publisherSourceKey: "osha",
+            publisher: "Occupational Safety and Health Administration",
+            canonicalUrl: "https://www.osha.gov/laws-regs/regulations/standardnumber/1926/1926.451",
+            title: "OSHA 1926.451 — Scaffolds, general requirements",
+            authorityKind: "regulation",
+            jurisdictionKey: "us-federal",
+            documentSha256: fixtureDigest,
+            passageSha256: "e".repeat(64),
+            sourceLocator: "1926.451(g)(2)",
+            bodyText: "RLS fixture passage inserted under the ingestion flag.",
+            manifestSha256: fixtureDigest,
+            importBatchId: fixtureBatch,
+            reviewState: "approved",
+            publicationState: "current",
+            sourceCheckedAt: checkedAt,
+          },
+        }),
+      );
+      const seenAfterInsert = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().knowledgeDocumentPassage.findUnique({ where: { passageId: passageFlagInsert } }),
+      );
+      expect(seenAfterInsert?.sourceLocator).toBe("1926.451(g)(2)");
+
+      await inImporterIngestionSession((tx) =>
+        tx.knowledgeDocumentPassage.update({
+          where: { passageId: passageFlagInsert },
+          data: { publicationState: "withdrawn" },
+        }),
+      );
+      const seenAfterWithdraw = await inSession(otherUser, orgB, "owner", () =>
+        currentTransaction().knowledgeDocumentPassage.findUnique({ where: { passageId: passageFlagInsert } }),
+      );
+      expect(seenAfterWithdraw).toBeNull();
     });
   });
 

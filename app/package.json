@@ -19,6 +19,7 @@
     "jobs:supplier-price-sync": "ts-node scripts/run-supplier-price-sync.ts",
     "db:import-suppliers": "ts-node scripts/import-suppliers-from-dataset.ts",
     "costbook:ingest-bls-oews": "ts-node scripts/ingest-bls-oews-terre-haute-candidates.ts",
+    "knowledge:import-documents": "ts-node scripts/import-documents.ts",
     "jobs:athena-observability-retention": "ts-node scripts/run-athena-observability-retention.ts",
     "jobs:athena-observability-export": "ts-node scripts/run-athena-observability-export.ts",
     "jobs:athena-observability-alerts": "ts-node scripts/run-athena-observability-alerts.ts",
@@ -46,6 +47,7 @@
     "jose": "^4.15.9",
     "node-cron": "^4.6.0",
     "pdfkit": "^0.20.2",
+    "pg": "8.23.1",
     "zod": "^4.6.7",
     "@vercel/functions": "^3.12.1"
   },
@@ -56,6 +58,7 @@
     "@types/node": "^26.6.11",
     "@types/node-cron": "^4.6.0",
     "@types/pdfkit": "^0.17.7",
+    "@types/pg": "8.23.1",
     "@types/supertest": "^7.2.1",
     "jest": "^30.5.2",
     "nodemon": "^3.1.4",

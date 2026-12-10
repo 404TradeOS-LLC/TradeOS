@@ -12,6 +12,7 @@ athenaObservabilityRouter.get("/tools", asyncHandler(athenaObservabilityControll
 athenaObservabilityRouter.get("/models", asyncHandler(athenaObservabilityController.modelMetrics));
 athenaObservabilityRouter.get("/cost", asyncHandler(athenaObservabilityController.costSummary));
 athenaObservabilityRouter.get("/daily-spend", asyncHandler(athenaObservabilityController.dailySpend));
+athenaObservabilityRouter.get("/monthly-spend", asyncHandler(athenaObservabilityController.monthlySpend));
 athenaObservabilityRouter.get("/events", asyncHandler(athenaObservabilityController.eventHealth));
 athenaObservabilityRouter.get("/alerts", asyncHandler(athenaObservabilityController.alerts));
 athenaObservabilityRouter.get("/security-events", asyncHandler(athenaObservabilityController.securityEvents));

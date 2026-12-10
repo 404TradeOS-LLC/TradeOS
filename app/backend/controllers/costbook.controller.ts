@@ -3,7 +3,15 @@ import { z } from "zod";
 import { CostbookService } from "../../modules/costbook";
 import { RegionalSupplierEvidenceService } from "../../modules/regional-supplier-evidence/service";
 import { getSandboxAbcCatalogClient, isCatalogEnabled } from "../../modules/supplier-integration/abcCatalog";
+import {
+  AbcCustomerEligibilityError,
+  AbcStoredCatalogDisabledError,
+  AbcStoredCatalogNotFoundError,
+  AbcStoredCatalogUnavailableError,
+  getStoredCatalogService,
+} from "../../modules/supplier-integration/abcStoredCatalog";
 import { requireAuthContext, requirePermissions } from "../requestContext";
+import { runWithSessionActor } from "../../db/requestSession";
 import { catalogBooleanQuery, catalogQuerySchema, parseCatalogQuery } from "../../modules/shared/catalog-query";
 
 const service = new CostbookService();
@@ -11,6 +19,14 @@ const regionalSupplierEvidenceService = new RegionalSupplierEvidenceService();
 
 const idParamSchema = z.object({ id: z.guid() });
 const abcItemParamsSchema = z.object({ itemNumber: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/) });
+
+// Stored-catalog detail takes the opaque item number exactly as stored
+// search returns it and the catalog importer accepts it (nonblank, e.g.
+// `AB.123`): dots and other non-separator characters are valid here.
+// The stored bound is 81 characters — the sandbox API's 80-character
+// bound does not apply to stored item numbers. The sandbox schema above
+// stays unchanged.
+export const abcStoredItemParamsSchema = z.object({ itemNumber: z.string().trim().min(1).max(81) });
 const abcCatalogQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -131,7 +147,7 @@ const regionalSupplierProductSchema = z.object({
   sourceFile: z.string().trim().max(500).nullable().optional(),
 }).strict();
 
-const regionalSupplierObservationSchema = z.object({
+export const regionalSupplierObservationSchema = z.object({
   observationKey: z.string().trim().min(1).max(240),
   supplierProductKey: z.string().trim().min(1).max(200),
   marketCode: z.string().trim().max(120).nullable().optional(),
@@ -156,11 +172,13 @@ const regionalSupplierObservationSchema = z.object({
   eligibilityReason: z.string().trim().max(1000).nullable().optional(),
   sourceConfidence: z.enum(["low", "medium", "high"]).nullable().optional(),
 }).strict().superRefine((observation, ctx) => {
+  // A rebate is a discount amount, never a purchase price: no pricing
+  // path prices from rebatePrice, so a rebate-only row cannot be
+  // "priced" — it would claim a price the read path can never show.
   if (
     observation.priceStatus === "priced" &&
     observation.regularPrice == null &&
     observation.salePrice == null &&
-    observation.rebatePrice == null &&
     observation.effectivePrice == null &&
     observation.normalizedUnitPrice == null
   ) {
@@ -191,6 +209,27 @@ const regionalSupplierEvidenceListQuerySchema = z.object({
 }).strict();
 
 const materialsListQuerySchema = catalogQuerySchema.extend({ supplierId: z.guid().optional(), active: catalogBooleanQuery.optional() }).strict();
+
+/** Maps stored-catalog service errors to HTTP responses. Returns false for errors the central handler must see. */
+function sendStoredCatalogError(res: Response, error: unknown): boolean {
+  if (error instanceof AbcStoredCatalogDisabledError) {
+    res.status(503).json({ error: "abc_stored_catalog_disabled", message: "ABC stored catalog reads are not enabled" });
+    return true;
+  }
+  if (error instanceof AbcStoredCatalogUnavailableError) {
+    res.status(503).json({ error: "abc_stored_catalog_unavailable", message: "ABC stored catalog is unavailable", retryable: true });
+    return true;
+  }
+  if (error instanceof AbcCustomerEligibilityError) {
+    res.status(403).json({ error: "abc_customer_eligibility_required", message: "This workspace is not an ABC customer workspace" });
+    return true;
+  }
+  if (error instanceof AbcStoredCatalogNotFoundError) {
+    res.status(404).json({ error: "abc_stored_catalog_item_not_found", message: "ABC stored catalog item not found" });
+    return true;
+  }
+  return false;
+}
 const laborListQuerySchema = catalogQuerySchema.extend({ active: catalogBooleanQuery.optional(), trade: z.string().trim().max(120).optional() }).strict();
 const equipmentListQuerySchema = catalogQuerySchema.strict();
 const divisionsListQuerySchema = catalogQuerySchema.extend({ active: catalogBooleanQuery.optional() }).strict();
@@ -302,6 +341,63 @@ export const costbookController = {
       searchBy: query.searchBy,
       familyId: query.familyId,
     }));
+  },
+
+  /**
+   * Stored-catalog reads (issue #735, design
+   * docs/architecture/ABC_CATALOG_LAYERBASE_DESIGN.md §2). Same
+   * costbook.read gate as the sandbox browse, plus the mutual-ABC-customer
+   * eligibility gate inside the service. The staging-only switch and the
+   * reader URL live in the service: disabled or unconfigured deployments
+   * fail closed with a retryable 503, never an empty page.
+   *
+   * These routes run before databaseSession (see costbookStoredCatalogRouter):
+   * the Layerbase wait must not hold the request-scoped Supabase
+   * transaction. Establish the validated session actor — from requireAuth,
+   * never from the request body — for this request's async context; the
+   * pricing store opens its own short RLS sessions for eligibility
+   * (before the Layerbase read) and enrichment (after it).
+   */
+  async abcStoredCatalog(req: Request, res: Response) {
+    const auth = requirePermissions(req, ["costbook.read"]);
+    res.setHeader("Cache-Control", "no-store");
+    const query = abcCatalogQuerySchema.parse(req.query);
+    try {
+      res.json(await runWithSessionActor(auth, () => getStoredCatalogService().search(auth.orgId, {
+        pageNumber: query.page,
+        itemsPerPage: query.limit,
+        q: query.q,
+        searchBy: query.searchBy,
+        familyId: query.familyId,
+      })));
+    } catch (error) {
+      if (sendStoredCatalogError(res, error)) return;
+      throw error;
+    }
+  },
+
+  async abcStoredCatalogItem(req: Request, res: Response) {
+    const auth = requirePermissions(req, ["costbook.read"]);
+    res.setHeader("Cache-Control", "no-store");
+    const { itemNumber } = abcStoredItemParamsSchema.parse(req.params);
+    try {
+      res.json(await runWithSessionActor(auth, () => getStoredCatalogService().getItem(auth.orgId, itemNumber)));
+    } catch (error) {
+      if (sendStoredCatalogError(res, error)) return;
+      throw error;
+    }
+  },
+
+  async abcStoredCatalogHierarchy(req: Request, res: Response) {
+    const auth = requirePermissions(req, ["costbook.read"]);
+    res.setHeader("Cache-Control", "no-store");
+    const { page, limit } = abcHierarchyQuerySchema.parse(req.query);
+    try {
+      res.json(await runWithSessionActor(auth, () => getStoredCatalogService().listHierarchy(auth.orgId, page, limit)));
+    } catch (error) {
+      if (sendStoredCatalogError(res, error)) return;
+      throw error;
+    }
   },
 
   async listRegionalSupplierEvidence(req: Request, res: Response) {

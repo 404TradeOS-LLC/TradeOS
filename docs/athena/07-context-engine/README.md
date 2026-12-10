@@ -11,6 +11,10 @@ The Context Engine builds the shared immutable AI Context for one Athena
 request. It gathers facts; it does not implement business logic, choose final
 permissions, or mutate records.
 
+## Athena organization draft policy
+
+The model-draft policy is read before provider delivery. Context assembly, authorization, evidence verification, and deterministic tool routing keep their existing boundaries.
+
 ## Athena deployment configuration
 
 Deployment draft availability is resolved independently of context assembly. The configuration snapshot contains no context, actor identity, or credential value. The resolved deployment adapter controls delivery of the context already admitted by the kernel. The authenticated capability response exposes draft configuration without assembling context. Context providers continue to apply their existing scope and disclosure rules.
@@ -37,7 +41,7 @@ freshness policy.
 | `customers` | Customer, address, equipment, agreements, notes |
 | `estimates` | Selected estimate scope, status, totals, and bounded estimate context |
 | `costbook` | Cost items, assemblies, supplier and regional pricing summaries |
-| `knowledgeEngine` | Read-only Knowledge Runtime facts and retrieval metadata |
+| `knowledgeEngine` | Read-only Knowledge Runtime facts and retrieval metadata, plus admitted document passages (AIE-011) |
 | `inventory` | Materials, reservations, order constraints |
 | `notifications` | Unread alerts, reminders, follow-up queue |
 | `mobile` | Minimized actor-scoped field context for mobile/voice interactions |
@@ -109,7 +113,8 @@ model to repeat a number only as shown with its tag and never upgrade an
 gates) a draft is verified before it returns, for the supported assertion forms only (amounts; measurements only when measurement claims are admitted; statuses from the closed lifecycle vocabulary only when status claims are admitted): invented or `conflicting`
 values refuse it, `unverified` / `stale` values asserted as certain
 downgrade it with the qualifier appended, and the verdict + per-claim
-ledger land on the generation record (see the design doc §5). Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims: no admitted section carries a canonical named fact in a renderer-allowlisted field. Since AIE-006 (2026-12-05, design `docs/athena/roadmap/aie-006-source-authority-registry-design.md`) the Source Authority Registry is the first source — the kernel builds one per reviewed registry entry governing a resolved code/permit reference (`<citation> — <official URL>`, field `sourceAuthority`, `reviewed-registry` evidence) on the code-reference tool path, not from a context section, so registry fact claims ride the result's claim set and not `contextUsed` (no code-references provider section exists to attach them to). Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape. Since Slice 4 (AIE-005, 2026-12-02) each `contextUsed` entry carries the claims built from its section (`claims: { claimId, state }[]`, attached by the kernel after `buildClaims`; provider-section counts stay, and a section that yielded no claims omits the field), and the gate fails closed on source coverage: an asserted value whose matched claim carries zero evidence sources re-derives as `unknown` and the draft is refused. The D1/D2 decisions the tags depend on
+ledger land on the generation record (see the design doc §5). Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims yet except the document section: since AIE-011 (2026-12-04) the `knowledgeEngine` provider also returns admitted document passages (`documents`, full rows in-process, never over HTTP) and the claim builder admits them as `fact` claims with `"document"` evidence (sourceId = passage_id, sourceVersion = revision_id, sourceHash = passage_sha256, orgId null, expiry from the passage's own recheck clock). Since AIE-006 (2026-12-05, design `docs/athena/roadmap/aie-006-source-authority-registry-design.md`) the Source Authority Registry is the first source for non-document facts — the kernel builds one per reviewed registry entry governing a resolved code/permit reference (`<citation> — <official URL>`, field `sourceAuthority`, `reviewed-registry` evidence) on the code-reference tool path, not from a context section, so registry fact claims ride the result's claim set and not `contextUsed` (no code-references provider section exists to attach them to). Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape. Since Slice 4 (AIE-005, 2026-12-02) each `contextUsed` entry carries the claims built from its section (`claims: { claimId, state }[]`, attached by the kernel after `buildClaims`; provider-section counts stay, and a section that yielded no claims omits the field), and the gate fails closed on source coverage: an asserted value whose matched claim carries zero evidence sources re-derives as `unknown` and the draft is refused. The D1/D2 decisions the tags depend on
+
 were made by the founder 2026-12-02: 90 days for supplier-influenced
 materials, 12 months for labor rates, a dated claim with no `asOfDate`
 caps at `unverified`; `unverified` claims are shown labelled "unverified
@@ -119,6 +124,12 @@ Chat uses the final Truth Protocol ledger to display the distinct matched claims
 in a delivered draft by response-time evidence state. The summary excludes
 unused context and refused drafts. The existing `contextUsed.claims` field
 continues to describe claims at assembly time.
+
+A pricing lookup that also explicitly asks about the caller’s preferences
+requests the existing actor-scoped memory context along with Knowledge Engine
+and Costbook. A bare “remember” or a recognized mutation keyword in the same
+pricing request does not add memory context. The memory provider continues
+to use the authenticated organization and requesting actor.
 
 Since the stated-total path (fix-list item 17, part 2, 2026-12-04) the
 Truth Protocol also admits a third user-supplied fact kind, `amount`
@@ -154,8 +165,9 @@ total is also extractable from chat ("Total labor: $700" /
 `owner-stated` fact. The extractor pattern is `STATED_TOTAL_PATTERN`
 in `claims.ts`.
 
-For an explicit “Price check on …” request, Knowledge Engine and Costbook
-search the named subject while the assembly keeps the original query.
+For “Price check on …” and “What’s … running these days?”, Knowledge Engine
+and Costbook search the named subject while the assembly keeps the original
+query.
 
 The kernel threads the user's message through as the assembly query
 (`AthenaContextAssemblyRequest.query`, included in the provider cache key so
@@ -184,6 +196,11 @@ must enforce:
   plugin exposure;
 - omission metadata when useful data exists but is withheld by policy, budget,
   or freshness.
+- document passages never evict a section's base payload: when admitted
+  passages would push a section over the provider aggregate budget, the
+  assembler refetches the section without documents and records
+  `documents` in `omittedFields` instead of omitting the whole section
+  (AIE-011, CodeRabbit round 5 on PR #1280).
 
 High-PII sections such as customers, dispatch, invoices, notifications,
 calendar, and memory-backed preferences are lazy and intent-gated by default.
@@ -332,6 +349,10 @@ positive cap pauses drafts for the current UTC day. A configured zero cap
 blocks real drafts after the day rolls over as well. Context assembly stays
 read-only.
 
+The Gemini adapter estimates spend from reported usage. The stateless adapter sends no tools. If Gemini omits the candidate and thinking counts, the adapter can derive output from the total minus the prompt count.
+
+The optional monthly guard uses the same scoped spend ledger with UTC calendar-month bounds. Context assembly stays read-only. The provider call continues after the spend lookup transaction has closed.
+
 ## S028 boundary
 
 Estimate-to-proposal verification in PR #338 uses the existing authenticated Athena context, permission, and audit/event seams. It does not authorize autonomous AI writes, provider changes, or cross-tenant context expansion.
@@ -372,6 +393,18 @@ unchanged. High-risk confirmation/resume is still a separate contract; this
 change does not turn an approval state into success or resubmit restricted
 actions. Action-engine dispatch is required for receipt guarantees; calling
 the service or tool handler directly does not provide deduplication.
+
+## Estimator update-estimate result reports the saved unit (2026-12-09)
+
+The `tradeos.athena.tools.estimator.update-estimate` tool is v1.1.0 (additive,
+from v1.0.0; draft PR #1363). Its result summary now reports the saved unit
+and flags a requested-vs-saved difference for catalog lines, so the context
+assembled from the tool result carries the unit actually saved instead of the
+unit Athena proposed — the Dec 9 staging walkthrough's 1 HR → 1 EA flip was
+invisible to the model precisely because the old summary never mentioned the
+unit. The new optional inputs (`unitOfMeasure`, trimmed 1–40 chars; `unitCost`,
+≥ 0) are tool arguments, not context: no provider registration, projection,
+or context policy changes.
 
 ## Draft-refusal routing (2026-11-25)
 

@@ -24,6 +24,10 @@ Athena is a server-side orchestration layer inside TradeOS. It is not an
 alternate trust boundary. Every Athena request remains inside the same
 authentication, membership, and database-session model as the rest of the app.
 
+## Athena organization draft policy
+
+The existing Settings administrator permissions and organization RLS scope govern policy writes. The write binds the expected revision while holding the parent organization lock and commits the audit event in the same transaction. The event includes the server-derived actor, decision, and revision. A stored policy with an unsupported version or invalid fields prevents model generation until repaired.
+
 ## Athena deployment configuration
 
 The server-only deployment configuration snapshot classifies credential presence. It includes no credential values. An effective draft capability indicates that deployment settings permit an attempt. The existing request authorization, context checks, generation safeguards, and per-organization spend guard still run.
@@ -224,8 +228,8 @@ prompts, bearer tokens, and unrestricted record payloads are forbidden.
 
 ## Prompt-injection boundary
 
-The explicit price-check phrasing selects existing read-only pricing providers
-under their normal permission and tenant checks. The named subject is used as a
+Recognized pricing questions select existing read-only pricing providers under
+their normal permission and tenant checks. The named subject is used as a
 search term and remains subject to the same price verification policy.
 
 The optional `draftEvidence` object contains only state counts derived from the
@@ -294,7 +298,8 @@ no raw draft text) are recorded on the generation record's provenance.
 Since Slice 4 (AIE-005, 2026-12-02) the gate also fails closed on source
 coverage: an asserted value whose matched claim carries zero evidence
 sources re-derives as `unknown` and the draft is refused.
-Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims: since AIE-006 (2026-12-05, design `docs/athena/roadmap/aie-006-source-authority-registry-design.md`) the Source Authority Registry is the first source — the kernel builds one per reviewed registry entry governing a resolved code/permit reference (`<citation> — <official URL>`, field `sourceAuthority`, `reviewed-registry` evidence, C013-validated) on the code-reference tool path. The registry adds no new PII or tenant surface: entries name public authorities (and, for new review passes, the human reviewer as recorded in the review), and a registry claim's evidence carries only the entry id (`registry:<entry-id>`) and the public citation + URL — no record ids, org ids, or permission names reach the model. Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape — no new identifiers reach the client, since the validators check shape only.
+Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. No section builds `fact` claims yet except the document section (AIE-011, 2026-12-04 — see below): since AIE-006 (2026-12-05, design `docs/athena/roadmap/aie-006-source-authority-registry-design.md`) the Source Authority Registry is the first source for non-document facts — the kernel builds one per reviewed registry entry governing a resolved code/permit reference (`<citation> — <official URL>`, field `sourceAuthority`, `reviewed-registry` evidence, C013-validated) on the code-reference tool path. The registry adds no new PII or tenant surface: entries name public authorities (and, for new review passes, the human reviewer as recorded in the review), and a registry claim's evidence carries only the entry id (`registry:<entry-id>`) and the public citation + URL — no record ids, org ids, or permission names reach the model. Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape — no new identifiers reach the client, since the validators check shape only.
+
 The `customer-estimate` destination refuses `unverified` and `stale`
 amounts outright (D2), so an unverified price can never reach a
 customer-facing estimate draft without review — and since the send-path
@@ -309,6 +314,8 @@ catalog `unverified`/`stale` amounts pass labelled once the DES-10-F2
 review checklist is complete; `conflicting`/`unknown`/no-claim amounts
 refuse even after review. The kernel still calls the verifier only for
 `contractor-chat` for chat drafts; `applyReviewedDraft` is human-reviewed.
+
+Document evidence (AIE-011, 2026-12-04) follows the same fail-closed posture with its own boundaries. The shared `knowledge_document_passage` table has no organization, customer, project, job, or tenant-price columns; only vetted shared publisher content may enter, and the importer gate is mandatory because the DB policy cannot decide whether source text contains private data — an anonymous or de-identified tenant export stays out. Runtime reads admit approved current/superseded rows for any authenticated org session under forced RLS; withdrawn and unapproved rows are invisible to every tenant, and the citation endpoint returns 404 identically for missing, withdrawn, and unapproved passages so it never confirms a hidden row exists. Writes require the transaction-local `app.knowledge_document_ingestion` flag; there is no DELETE policy. The Truth Protocol gains a signal-based document-assertion scan: a draft sentence citing a code section or stating a rule with a document-source mention is withheld (removed from the rendered text, listed as unverified, recorded in the ledger's `withheldDocuments`) unless it binds to an admitted document fact claim — a labeled reference pointer, never an invented URL. Document evidence stays OFF the customer-estimate surface until the send-path check proves the destination gate, and a withdrawal re-check at render time (between search and rendering) is a disclosed follow-up: expiry is already re-derived from `expiresAt`, but a withdrawal in that window is not yet re-checked by the kernel.
 
 ## Intent-matched tool discovery (2026-11-25)
 
@@ -422,6 +429,10 @@ attempt. The fake provider is exempt, so test traffic cannot be blocked — and
 CI/test/evidence paths never hold a real key or a `google` provider mode, so no
 spend can originate there.
 
+A blocked Gemini response can carry valid prompt and total usage even when output subtotals are absent. The provider now includes the resulting estimated amount in the existing blocked-generation accounting. Unknown or inconsistent aggregate usage cannot create a negative estimate.
+
+The optional monthly guard uses the same tenant-scoped aggregate with UTC calendar-month bounds. It is controlled only by the server deployment variable `ATHENA_MONTHLY_SPEND_CAP_USD`. The real provider is paused if the deployment supplies an invalid nonempty limit. An unset monthly limit leaves the daily guard active. The ledger check does not reserve pending or unreported provider spend.
+
 The org-wide read is deliberately narrow: `public.athena_org_daily_spend_usd`
 (migration `20261127050000_add_athena_org_daily_spend`) is a read-only STABLE
 SECURITY DEFINER function, following the `app_job_belongs_to_caller_org`
@@ -455,6 +466,21 @@ unchanged. High-risk confirmation/resume is still a separate contract; this
 change does not turn an approval state into success or resubmit restricted
 actions. Action-engine dispatch is required for receipt guarantees; calling
 the service or tool handler directly does not provide deduplication.
+
+## Estimator update-estimate unit inputs (2026-12-09)
+
+The `tradeos.athena.tools.estimator.update-estimate` tool is v1.1.0 (additive,
+from v1.0.0; draft PR #1363). Its `lineItem` input gains optional
+`unitOfMeasure` (trimmed, 1–40 chars) and `unitCost` (≥ 0), validated by the
+tool's Zod schema before the engine call and passed through to
+`EstimateEngineService.addLineItemAndRecalculate`. No permission change
+(`billing.write`, low risk, `draft_only`); no new REST route; no RLS, audit,
+or approval-policy change. The security-relevant effect is visibility, not a
+new boundary: the result summary now reports the saved unit and flags a
+requested-vs-saved difference, so a catalog target pricing a line in its own
+unit instead of the requested unit is visible to the operator instead of a
+silent override — the Dec 9 staging walkthrough's 1 HR → 1 EA flip was
+invisible precisely because the old summary never mentioned the unit.
 
 ## Codes & Permits advisory lookup boundary
 

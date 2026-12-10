@@ -38,6 +38,7 @@ import {
   type SettingsSectionDefinition,
   type SettingsStatusItem,
 } from "./settings-schema";
+import { AthenaOrganizationPolicy } from "./athena-organization-policy";
 import { AddMemberForm } from "./add-member-form";
 import { SendInviteForm } from "./send-invite-form";
 
@@ -245,7 +246,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
           sampleData: true,
           items: [
             { label: "Version", value: developerMeta.version, description: "Frontend package version." },
-            { label: "Environment", value: developerMeta.environment, description: "Current Next.js runtime environment." },
+            { label: "Environment", value: developerMeta.environment, description: "Deployment environment for this build." },
             { label: "Git commit", value: developerMeta.gitCommit, description: "From deployment environment variables." },
             { label: "Build number", value: developerMeta.buildNumber, description: "Release identifier for this build." },
             { label: "Database version", value: developerMeta.databaseVersion, description: "Awaiting richer backend diagnostics." },
@@ -975,6 +976,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
           </div>
 
           {selectedSection.id === "ai" ? <StatusGrid items={[athenaDraftStatus]} /> : null}
+          {selectedSection.id === "ai" && initialWorkspaceData.canManageWorkspace ? <AthenaOrganizationPolicy /> : null}
 
           {selectedSection.id === "costbook" ? (
             <div className="flex flex-col gap-3 rounded-xl border border-success/25 bg-success/5 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">

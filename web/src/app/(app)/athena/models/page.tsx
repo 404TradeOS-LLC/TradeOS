@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { AthenaSectionTabs } from "@/components/athena/athena-section-tabs";
 import { AthenaStatePanel } from "@/components/athena/athena-state-panel";
 import { AthenaWindowSwitcher } from "@/components/athena/athena-window-switcher";
@@ -15,7 +16,7 @@ import {
   resolveAthenaWindowPreset,
 } from "@/lib/athena-overview-model";
 import { describeAthenaLoadError, type AthenaLoadOutcome } from "@/lib/athena-state";
-import { getAthenaCostSummary, getAthenaDailySpend, getAthenaModelMetrics, type AthenaCostSummary, type AthenaDailySpend, type AthenaModelMetric } from "@/lib/api";
+import { getAthenaCostSummary, getAthenaDailySpend, getAthenaModelMetrics, getAthenaMonthlySpend, type AthenaCostSummary, type AthenaModelMetric, type AthenaMonthlySpend } from "@/lib/api";
 
 export const metadata: Metadata = {
   title: "Athena Models & Cost | TradeOS",
@@ -38,26 +39,42 @@ export default async function AthenaModelsPage({ searchParams }: { searchParams:
   const window = buildAthenaWindow(preset);
 
   const { token } = access;
-  const dailySpend = getAthenaDailySpend(token).catch(() => null);
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title="Models & Cost" backHref="/athena" backLabel="Athena" description="Per-model usage and estimated cost for Athena." />
+      <AthenaSectionTabs active="models" />
+      <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading daily spend…</p>}>
+        <DailySpendPanel token={token} />
+      </Suspense>
+      <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading monthly spend…</p>}>
+        <MonthlySpendPanel token={token} />
+      </Suspense>
+      <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading model history…</p>}>
+        <ModelHistory token={token} preset={preset} window={window} />
+      </Suspense>
+    </div>
+  );
+}
+
+async function ModelHistory({ token, preset, window }: {
+  token: string;
+  preset: ReturnType<typeof resolveAthenaWindowPreset>;
+  window: ReturnType<typeof buildAthenaWindow>;
+}) {
   let models: AthenaModelMetric[] = [];
   let cost: AthenaCostSummary | null = null;
   let loadState: AthenaLoadOutcome | null = null;
 
   try {
-    [models, cost] = await Promise.all([getAthenaModelMetrics(access.token, window), getAthenaCostSummary(access.token, window)]);
+    [models, cost] = await Promise.all([getAthenaModelMetrics(token, window), getAthenaCostSummary(token, window)]);
   } catch (error) {
     loadState = describeAthenaLoadError(error);
   }
 
-  const budget = await dailySpend;
   const isEmpty = models.length === 0 && (!cost || cost.totalEstimatedUsd === 0);
 
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Models & Cost" backHref="/athena" backLabel="Athena" description="Per-model usage and estimated cost for Athena." />
-      <AthenaSectionTabs active="models" />
-      <DailySpendPanel budget={budget} />
-
+    <>
       {loadState || !cost ? (
         <AthenaStatePanel state={loadState ?? { kind: "error", message: "Unable to load model and cost metrics." }} />
       ) : (
@@ -157,11 +174,13 @@ export default async function AthenaModelsPage({ searchParams }: { searchParams:
           )}
         </>
       )}
-    </div>
+    </>
   );
 }
 
-function DailySpendPanel({ budget }: { budget: AthenaDailySpend | null }) {
+
+async function DailySpendPanel({ token }: { token: string }) {
+  const budget = await getAthenaDailySpend(token).catch(() => null);
   const active = budget && budget.state !== "inactive" ? budget : null;
   return (
     <TableSection title="Daily Gemini circuit breaker" description="Current UTC day. In-flight requests may add spend.">
@@ -181,6 +200,39 @@ function DailySpendPanel({ budget }: { budget: AthenaDailySpend | null }) {
       ) : (
         <p className="text-sm text-muted-foreground">
           {budget?.state === "inactive" ? "Gemini drafts are inactive in this deployment." : "Daily spend status unavailable."}
+        </p>
+      )}
+    </TableSection>
+  );
+}
+
+async function MonthlySpendPanel({ token }: { token: string }) {
+  const budget = await getAthenaMonthlySpend(token).catch(() => null);
+  const active = budget?.state === "below_limit" || budget?.state === "reached" ? budget : null;
+  const inactiveDescription: Partial<Record<AthenaMonthlySpend["state"], string>> = {
+    inactive: "Gemini drafts are inactive in this deployment.",
+    invalid: "Monthly spending configuration has paused real model drafts.",
+    unconfigured: "Monthly spending limit is unconfigured.",
+  };
+
+  return (
+    <TableSection title="Monthly Gemini spend" description="Current UTC month. In-flight requests may add spend.">
+      {active ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <SummaryMetricCard label="Estimated spend this month" value={formatAthenaUsd(active.estimatedSpendUsd)} />
+            <SummaryMetricCard label="Monthly trigger" value={formatAthenaUsd(active.capUsd)} />
+          </div>
+          <p className="mt-3 text-sm text-muted-foreground">
+            {active.state === "reached" ? "The monthly limit is blocking new Gemini drafts." : "Recorded spend is below the monthly trigger."}
+            {active.capUsd > 0 ? (
+              <> Resets at <time dateTime={active.resetsAt}>00:00 UTC on {active.resetsAt.slice(0, 10)}</time>.</>
+            ) : null}
+          </p>
+        </>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {(budget && inactiveDescription[budget.state]) ?? "Monthly spend status unavailable."}
         </p>
       )}
     </TableSection>

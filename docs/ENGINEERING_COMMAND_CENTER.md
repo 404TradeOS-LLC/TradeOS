@@ -52,7 +52,7 @@ related_code:
 
 ## Required app build memory
 
-The required Verify repository app build uses a 4 GiB Node heap limit after repeat heap exhaustion on the default runner. Changes to the workflow exercise the app jobs. Dependency audit, unit tests and integration remain required.
+The required Verify repository app build, app typecheck, and integration-test step use a 4 GiB Node heap limit after repeat heap exhaustion on the default runner. Changes to the workflow exercise the app jobs. Dependency audit, unit tests and integration remain required.
 
 ## Autonomous coordinator execution — PR #979 (merged 2026-11-13 as `e30b8d4a`)
 

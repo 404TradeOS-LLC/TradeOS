@@ -1,0 +1,40 @@
+export const publicationSources = [
+  {
+    key: "osha-3146",
+    publisher: "Occupational Safety and Health Administration",
+    canonicalUrl: "https://www.osha.gov/sites/default/files/publications/OSHA3146.pdf",
+    title: "Fall Protection in Construction",
+    authorityKind: "agency-guidance",
+    edition: "OSHA 3146-05R 2015",
+    publishedOn: null,
+    jurisdictionKey: "US",
+    tradeTags: ["roofing", "fall-protection"],
+    productKeys: [],
+    sourcePdfSha256: "ee461d74cd28328bed187fca0a3a63485380d7ea4b9ad73b10dfae97873d689b",
+    rights: {
+      disposition: "passage-review",
+      evidence: "The publication's front matter identifies its material as public domain and requests source credit. This candidate is text only.",
+    },
+    passage: {
+      sourceLocator: "Roofing Work on Low-Slope Roofs, printed p. 4",
+      bodyText: "This OSHA guide discusses fall protection for low-slope roofing and points readers to 29 CFR 1926.501(b)(10). Confirm the current rule and whether a state-plan standard applies to the jobsite.",
+    },
+  },
+  {
+    key: "redgard-tds-104",
+    publisher: "Custom Building Products",
+    canonicalUrl: "https://www.custombuildingproducts.com/wp-content/uploads/TDS-104-021425.pdf",
+    title: "RedGard Waterproofing and Crack Prevention Membrane",
+    authorityKind: "manufacturer-guidance",
+    edition: "TDS-104",
+    publishedOn: "2025-02-14",
+    jurisdictionKey: "US",
+    tradeTags: ["tile", "waterproofing"],
+    productKeys: ["redgard"],
+    sourcePdfSha256: "7905092b01e138a61868305ca767254b593de08fabf32c7bc79c367958a5d73c",
+    rights: {
+      disposition: "link-only",
+      evidence: "The manufacturer provides public access. Permission to store or index passages is unverified.",
+    },
+  },
+] as const;

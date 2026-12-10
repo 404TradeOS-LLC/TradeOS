@@ -20,6 +20,7 @@ import { assertValidAthenaPlan } from "../athena-planner/resultValidation";
 import type { AthenaPlanCandidateTool } from "../athena-planner/types";
 import { evaluateAthenaPermission } from "../athena-permissions/policy";
 import { parseCodeReferenceQuery } from "../athena-router/codeReferences";
+import { jurisdictionKeysForLocation } from "../knowledge-runtime/documentSearch";
 import { routeAthenaRequest, toAthenaRouterResult } from "../athena-router/router";
 import { buildAthenaSecurityAuditMetadata } from "../athena-security/audit";
 import { evaluateAthenaSecurityRisk } from "../athena-security/riskEngine";
@@ -32,12 +33,14 @@ import type { PersistTelemetryInput } from "./executionStore";
 import { AthenaKernelError, athenaValidationError, normalizeAthenaError } from "./errors";
 import { getAthenaFlags } from "./flags";
 import { assertTransition, getMaxRoundTrips, isTerminalState, nextRoundTripCount } from "./lifecycle";
+import type { AthenaOrganizationPolicy } from "./organizationPolicy";
 import { classifyAthenaCapability, evaluateAthenaPolicy } from "./policy";
 import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, resolveAthenaProvider, selectBudgetAdmittedSections } from "./provider";
 import { attachClaimsToContextUsed, buildClaims, buildRegistryFactClaimsFromToolData, extractUserSuppliedFacts } from "./claims";
 import { COSTBOOK_CODE_REFERENCES_TOOL_ID } from "../athena-tools/costbook/codeReferences.tool";
 import { assertValidAthenaClaim } from "./resultValidation";
-import { getDailySpendStatus, parseDailySpendCapUsd } from "./spendCap";
+import { getDailySpendStatus, getMonthlySpendStatus } from "./spendCap";
+import { resolveAthenaConfiguration, type AthenaMonthlySpendConfiguration } from "./configuration";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
 import { summarizeDraftEvidence, verifyDraftClaims } from "./truthprotocol";
 import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaDraftEvidence, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
@@ -155,6 +158,7 @@ function selectDiscoveredCandidateTools(
 }
 
 export interface AthenaKernelHandleInput {
+  readOrganizationPolicy?: () => Promise<AthenaOrganizationPolicy>;
   request: AthenaKernelRequest;
   actor: AthenaActorContext;
   requestId: string;
@@ -176,7 +180,7 @@ export interface AthenaKernelHandleInput {
 export class AthenaKernelService {
   async handleRequest(input: AthenaKernelHandleInput): Promise<AthenaKernelResult> {
     const env = input.env ?? process.env;
-    const flags = getAthenaFlags(env);
+    const { flags, dailySpendCapUsd, monthlySpend } = resolveAthenaConfiguration(env);
     const executionId = randomUUID();
     const traceId = randomUUID();
     const canonicalRole = normalizeRole(input.actor.role);
@@ -469,6 +473,16 @@ export class AthenaKernelService {
           sections: Object.fromEntries(admitted.map((entry) => [entry.key, entry.section])),
           orgId: actor.orgId,
           userFacts: extractUserSuppliedFacts(message, input.requestId),
+          // AIE-011 jurisdiction (CodeRabbit round on PR #1280): the
+          // claim builder re-checks applicability against the same
+          // location the provider searched under, so a passage from
+          // another jurisdiction cannot become a fact claim even if a
+          // section assembled outside the provider carried it. Only
+          // code-reference turns have a parsed location; other turns
+          // stay unscoped.
+          ...(codeQuery
+            ? { jurisdictions: jurisdictionKeysForLocation(codeQuery.state, codeQuery.county) }
+            : {}),
         });
         // AIE-020 (C013) — the claim set is serialized on the kernel result,
         // so it is validated here, before it reaches the client or Gate 2.
@@ -784,7 +798,9 @@ export class AthenaKernelService {
         claims,
         flags,
         orgId: actor.orgId,
-        dailySpendCapUsd: parseDailySpendCapUsd(env),
+        dailySpendCapUsd,
+        monthlySpend,
+        readOrganizationPolicy: input.readOrganizationPolicy,
         provider: input.provider ?? resolveAthenaProvider(env),
         signal: controller.signal,
         deadline,
@@ -917,6 +933,8 @@ export class AthenaKernelService {
     flags: ReturnType<typeof getAthenaFlags>;
     orgId: string;
     dailySpendCapUsd: number;
+    readOrganizationPolicy?: AthenaKernelHandleInput["readOrganizationPolicy"];
+    monthlySpend: AthenaMonthlySpendConfiguration;
     provider: AthenaProviderAdapter;
     signal: AbortSignal;
     deadline: Date;
@@ -950,6 +968,15 @@ export class AthenaKernelService {
       return { summary: "Athena acknowledged your request. Draft responses are disabled in this environment.", message: null, warnings: [{ code: "athena_draft_responses_disabled", message: "Draft responses are disabled in this environment." }] };
     }
 
+    const policy = await input.readOrganizationPolicy?.();
+    if (input.signal.aborted || Date.now() >= input.deadline.getTime()) {
+      throw new AthenaAbortedError(input.getCancellationReason() ?? "deadline_exceeded");
+    }
+    if (policy?.allowModelDrafts === false) {
+      const message = "Your organization has paused Athena model drafts.";
+      return { summary: message, message: null, warnings: [{ code: "athena_organization_drafts_disabled", message }] };
+    }
+
     if (input.photo && !(input.provider instanceof GoogleGeminiAthenaProvider)) {
       throw athenaValidationError("Photo analysis requires the configured Gemini provider.");
     }
@@ -963,7 +990,8 @@ export class AthenaKernelService {
     // model/error telemetry span (errorCode athena_daily_spend_cap_reached)
     // so it is visible in observability alongside the cost-spike alert.
     if (input.provider instanceof GoogleGeminiAthenaProvider) {
-      const spend = await getDailySpendStatus({ orgId: input.orgId, capUsd: input.dailySpendCapUsd });
+      const now = new Date();
+      const spend = await getDailySpendStatus({ orgId: input.orgId, capUsd: input.dailySpendCapUsd, now });
       if (spend.reached) {
         const message = spend.capUsd === 0
           ? "Athena draft responses are paused because the configured daily budget is zero."
@@ -973,11 +1001,55 @@ export class AthenaKernelService {
           dailySpendUsd: spend.spentUsd,
           dailySpendCapUsd: spend.capUsd,
         });
+        // An expired request must not be recorded as a paused draft that
+        // succeeded: if the client disconnected while the pause was being
+        // recorded, surface the cancellation instead.
+        if (input.signal.aborted) throw new AthenaAbortedError(input.getCancellationReason() ?? "shutdown");
         return {
           summary: message,
           message: null,
           warnings: [{ code: "athena_daily_spend_cap_reached", message }],
         };
+      }
+
+      const monthly = input.monthlySpend;
+      if (monthly.state !== "unconfigured") {
+        // Re-read the clock here: the daily lookup above awaits a DB read,
+        // so a UTC month boundary crossed during it must not apply the
+        // previous month's exhausted budget to the new month.
+        const monthlyLookupNow = new Date();
+        let monthlyStatus = monthly.state === "configured" && monthly.capUsd > 0
+          ? await getMonthlySpendStatus({ orgId: input.orgId, capUsd: monthly.capUsd, now: monthlyLookupNow })
+          : null;
+        // The monthly lookup itself awaits a DB read: if a UTC month
+        // boundary crossed during it, repeat the lookup with the new
+        // month's bounds instead of pausing on the previous month's
+        // exhausted budget.
+        const afterMonthlyLookup = new Date();
+        if (
+          monthlyStatus !== null &&
+          monthly.state === "configured" &&
+          (afterMonthlyLookup.getUTCFullYear() !== monthlyLookupNow.getUTCFullYear() ||
+            afterMonthlyLookup.getUTCMonth() !== monthlyLookupNow.getUTCMonth())
+        ) {
+          monthlyStatus = await getMonthlySpendStatus({ orgId: input.orgId, capUsd: monthly.capUsd, now: afterMonthlyLookup });
+        }
+        if (monthlyStatus === null || monthlyStatus.reached) {
+          const message = monthly.state === "invalid"
+            ? "Athena draft responses are paused because the deployment monthly budget is invalid."
+            : monthlyStatus === null
+              ? "Athena draft responses are paused because the configured monthly budget is zero."
+              : "Athena draft responses are paused because the monthly budget has been reached. The budget resets at the start of the next UTC month.";
+          const code = monthly.state === "invalid" ? "athena_monthly_spend_cap_invalid" : "athena_monthly_spend_cap_reached";
+          await input.emitSpan("model", "error", 0, {
+            errorCode: code,
+            monthlySpendUsd: monthlyStatus?.spentUsd,
+            monthlySpendCapUsd: monthly.state === "configured" ? monthly.capUsd : undefined,
+          });
+          // Same expired-request rule as the daily pause above.
+          if (input.signal.aborted) throw new AthenaAbortedError(input.getCancellationReason() ?? "shutdown");
+          return { summary: message, message: null, warnings: [{ code, message }] };
+        }
       }
     }
 

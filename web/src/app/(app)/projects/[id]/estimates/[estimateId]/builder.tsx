@@ -24,12 +24,14 @@ import { Label } from "@/components/ui/label";
 import { FeedbackState } from "@/components/ui/feedback-state";
 import { Textarea } from "@/components/ui/textarea";
 import type { Estimate, EstimateLinePriceReadiness } from "@/lib/api";
+import type { OrganizationSettingsResponse } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { markerGeometry, type MarkerGeometry } from "@/lib/motion/lifecycle";
 import { PriceDelta } from "@/components/motion/price-delta";
 import { nextRecalculationSnapshot, toMinorUnits } from "@/lib/motion/price-delta";
 import type { RecalculationSnapshot } from "@/lib/motion/price-delta";
 import { groupSavedDirectCosts } from "@/lib/estimate-direct-costs";
+import { isHourlyUnitOfMeasure } from "@/lib/estimate-units";
 import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
@@ -1004,6 +1006,23 @@ function EstimateFinalizationError({ message }: { message: string }) {
  * serialize on the estimate row lock, so two overlapping saves are
  * safe.
  *
+ * Dec 9 2026 staging walkthrough (P1): ticking both boxes together
+ * still lost the first checkbox, even with the independent saves —
+ * each box had to be ticked separately with a wait. The independent
+ * mutations and the sequence-guarded refresh were verified sound, so
+ * the remaining failure was a transient save failure being terminal:
+ * the two PATCHes run as concurrent transactions against a backend
+ * pool with connection_limit=1, so one can fail with a transient
+ * 5xx while the other succeeds, and a mutation with no retry left
+ * that box unchecked. Worse, the shared error state was cleared by
+ * the other box's success, so the failed box looked silently
+ * unsaved — no error, no tick. Each save now retries once on a
+ * transient failure (5xx or no HTTP status, i.e. the request never
+ * reached the backend) and carries its own per-item error, so one
+ * box's success can never clear — or hide — the other's failure.
+ * 4xx failures never retry: a validation or not-a-draft rejection
+ * would fail again unchanged.
+ *
  * Shipped items only. Figma item 01 (reconcile the $1,670 difference)
  * depends on DES-10-F4 (no imported-draft concept exists). Item 02
  * (review the footing assumption) is the `FootingAssumptionReview`
@@ -1141,6 +1160,20 @@ function FootingAssumptionReview({
   );
 }
 
+/**
+ * Retryable checklist-save failure: a 5xx, or no HTTP status at all
+ * (the request never reached the backend — network failure). 4xx
+ * responses never retry: validation, auth, and not-a-draft
+ * rejections would fail again unchanged. ClientApiError carries the
+ * status; a bare network TypeError carries none.
+ */
+function isRetryableChecklistSaveError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const status = (error as { status?: unknown }).status;
+  if (status === undefined) return true;
+  return typeof status === "number" && status >= 500;
+}
+
 function EstimateReviewChecklist({
   estimateId,
   exclusionsReviewedAt,
@@ -1151,7 +1184,11 @@ function EstimateReviewChecklist({
   priceSourcesReviewedAt: string | null;
 }) {
   const queryClient = useQueryClient();
-  const [error, setError] = useState<string | null>(null);
+  // Per-item errors (Dec 9 2026 walkthrough): a shared error was
+  // cleared by the other box's success, so a failed save could look
+  // silently unsaved. Each box owns its failure message.
+  const [exclusionsError, setExclusionsError] = useState<string | null>(null);
+  const [priceSourcesError, setPriceSourcesError] = useState<string | null>(null);
   const exclusionsId = useId();
   const priceSourcesId = useId();
 
@@ -1160,24 +1197,38 @@ function EstimateReviewChecklist({
   // the post-mutation refresh call stays a single site; the mutations
   // themselves stay per-field so one box's pending save never disables
   // the other (beta item #13).
-  const onSaveSuccess = () => {
-    setError(null);
+  const onExclusionsSaveSuccess = () => {
+    setExclusionsError(null);
     // Same browser-cache bypass as the builder's invalidate(): the
     // checklist PATCH must be followed by a fresh read, not the
     // HTTP-cached pre-save estimate.
     void refreshEstimateQuery(queryClient, estimateId).catch(() => undefined);
   };
-  const onSaveError = (err: unknown) =>
-    setError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again.");
+  const onPriceSourcesSaveSuccess = () => {
+    setPriceSourcesError(null);
+    void refreshEstimateQuery(queryClient, estimateId).catch(() => undefined);
+  };
+  const onExclusionsSaveError = (err: unknown) =>
+    setExclusionsError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again.");
+  const onPriceSourcesSaveError = (err: unknown) =>
+    setPriceSourcesError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again.");
 
+  // One bounded retry on a transient failure (Dec 9 2026 walkthrough):
+  // the two PATCHes run as concurrent transactions against a backend
+  // pool with connection_limit=1, so one can fail with a transient
+  // 5xx while the other succeeds. Without a retry that box stayed
+  // unchecked until the user noticed and re-tapped. The PATCH only
+  // sets its own field, so a retried save is idempotent.
   const saveExclusions = useMutation({
     mutationFn: (reviewed: boolean) =>
       clientFetch(`/estimates/${estimateId}`, {
         method: "PATCH",
         body: JSON.stringify({ exclusionsReviewed: reviewed }),
       }),
-    onSuccess: onSaveSuccess,
-    onError: onSaveError,
+    onSuccess: onExclusionsSaveSuccess,
+    onError: onExclusionsSaveError,
+    retry: (failureCount, error) => failureCount < 1 && isRetryableChecklistSaveError(error),
+    retryDelay: 500,
   });
 
   const savePriceSources = useMutation({
@@ -1186,8 +1237,10 @@ function EstimateReviewChecklist({
         method: "PATCH",
         body: JSON.stringify({ priceSourcesReviewed: reviewed }),
       }),
-    onSuccess: onSaveSuccess,
-    onError: onSaveError,
+    onSuccess: onPriceSourcesSaveSuccess,
+    onError: onPriceSourcesSaveError,
+    retry: (failureCount, error) => failureCount < 1 && isRetryableChecklistSaveError(error),
+    retryDelay: 500,
   });
 
   const complete = exclusionsReviewedAt != null && priceSourcesReviewedAt != null;
@@ -1211,6 +1264,7 @@ function EstimateReviewChecklist({
             <Label htmlFor={exclusionsId} className="text-sm font-medium">Exclusions reviewed</Label>
             <p className="mt-0.5 text-xs text-muted-foreground">Confirm the exclusions that will appear on the customer proposal have been reviewed. Exclusions are entered on the proposal form after finalizing.</p>
             {saveExclusions.isPending ? <p role="status" className="mt-0.5 text-xs text-muted-foreground">Saving…</p> : null}
+            {exclusionsError ? <p role="alert" className="mt-0.5 text-xs text-destructive">{exclusionsError}</p> : null}
           </div>
         </div>
         <div className="flex items-start gap-3">
@@ -1225,11 +1279,11 @@ function EstimateReviewChecklist({
             <Label htmlFor={priceSourcesId} className="text-sm font-medium">Price sources reviewed</Label>
             <p className="mt-0.5 text-xs text-muted-foreground">Confirm each line&apos;s Costbook price source was reviewed in Items before adding.</p>
             {savePriceSources.isPending ? <p role="status" className="mt-0.5 text-xs text-muted-foreground">Saving…</p> : null}
+            {priceSourcesError ? <p role="alert" className="mt-0.5 text-xs text-destructive">{priceSourcesError}</p> : null}
           </div>
         </div>
       </div>
       {complete ? <p className="text-xs text-muted-foreground">Checklist complete — Finalize estimate is available.</p> : null}
-      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
     </section>
   );
 }
@@ -1452,6 +1506,35 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   const [custom, setCustom] = useState({ description: "", unitOfMeasure: "EA", unitCost: "", quantity: "1", section: "Reconstruction / Finish", costType: "labor" as LineItem["costType"], taxable: false });
   const [error, setError] = useState<string | null>(null);
 
+  // Walkthrough P2 (Dec 9, 2026): prefill the custom labor line's unit cost
+  // with the org's default labor rate from Settings > Pricing. The prefill
+  // is a starting point only — the rate stays editable per line, and the
+  // backend applies the same default if a labor line is submitted without
+  // a rate. The ref keeps a cleared field from being refilled after the
+  // contractor deliberately empties it; it resets after each successful
+  // add so the next fresh labor line is prefilled again.
+  const { data: pricingDefaults } = useQuery({
+    queryKey: ["organization-pricing-defaults"],
+    queryFn: async (): Promise<{ laborRate: string }> => {
+      const response = await clientFetch<OrganizationSettingsResponse>("/settings");
+      return { laborRate: response.settings.laborRate ?? "" };
+    },
+    staleTime: 5 * 60 * 1000,
+  });
+  const defaultLaborRate = pricingDefaults?.laborRate.trim() ?? "";
+  const defaultLaborRateAppliedRef = useRef<string | null>(null);
+  useEffect(() => {
+    // The default is a per-hour rate: only prefill it for an hourly unit.
+    // A labor line measured in SF, DAY, EA, or any other unit keeps a
+    // blank cost so the contractor enters an explicit per-unit cost —
+    // prefilling $40/hr as $40/SF would silently invent a price, and the
+    // backend rejects the default for non-hourly units.
+    if (custom.costType !== "labor" || custom.unitCost !== "" || !defaultLaborRate || !isHourlyUnitOfMeasure(custom.unitOfMeasure)) return;
+    if (defaultLaborRateAppliedRef.current === defaultLaborRate) return;
+    defaultLaborRateAppliedRef.current = defaultLaborRate;
+    setCustom((prev) => (prev.costType === "labor" && prev.unitCost === "" && isHourlyUnitOfMeasure(prev.unitOfMeasure) ? { ...prev, unitCost: defaultLaborRate } : prev));
+  }, [custom.costType, custom.unitCost, custom.unitOfMeasure, defaultLaborRate]);
+
   useEffect(() => {
     const timeout = setTimeout(() => setDebouncedQuery(query), 300);
     return () => clearTimeout(timeout);
@@ -1577,8 +1660,19 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   // surfacing on submit.
   const quantityInvalid = quantity !== "" && (!Number.isFinite(Number(quantity)) || Number(quantity) <= 0);
   const customQuantityInvalid = custom.quantity !== "" && (!Number.isFinite(Number(custom.quantity)) || Number(custom.quantity) <= 0);
-  const customUnitCostMissing = !custom.unitCost.trim();
+  // A labor line may omit the unit cost only when its unit is hourly —
+  // the per-hour default cannot price an SF/DAY/EA line, so that case
+  // still counts as missing and keeps Add disabled until a cost is
+  // entered (the backend rejects the default for non-hourly units).
+  const customUnitIsHourly = isHourlyUnitOfMeasure(custom.unitOfMeasure);
+  const customUnitCostMissing = !custom.unitCost.trim() && (custom.costType !== "labor" || !customUnitIsHourly);
   const customUnitCostInvalid = custom.unitCost !== "" && (!Number.isFinite(Number(custom.unitCost)) || Number(custom.unitCost) < 0);
+  // Walkthrough P2 (Dec 9, 2026): a labor line may omit the unit cost, so
+  // the cost gate no longer keeps Add disabled on a fresh (empty) form —
+  // the description is now what holds it disabled until the line is
+  // submittable. The submit guard in addCustomLineItem requires a
+  // description too, so this keeps the button state matching it.
+  const customDescriptionMissing = !custom.description.trim();
 
   useEffect(() => {
     if (entryMode === "catalog") searchInputRef.current?.focus();
@@ -1673,11 +1767,12 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   });
 
   const customAdd = useMutation({
-    mutationFn: (payload: { description: string; unitOfMeasure: string; quantity: number; unitCost: number; section: string; costType: LineItem["costType"]; taxable: boolean }) => clientFetch(`/estimates/${estimateId}/line-items`, { method: "POST", body: JSON.stringify(payload) }),
+    mutationFn: (payload: { description: string; unitOfMeasure: string; quantity: number; unitCost?: number; section: string; costType: LineItem["costType"]; taxable: boolean }) => clientFetch(`/estimates/${estimateId}/line-items`, { method: "POST", body: JSON.stringify(payload) }),
     // Capture the pre-write total before the add runs: a refresh that
     // lands before onSuccess would otherwise snapshot the new total.
     onMutate: () => ({ previousTotalMinor: currentTotalMinor }),
     onSuccess: (_data, _variables, context) => {
+      defaultLaborRateAppliedRef.current = null;
       setCustom({ description: "", unitOfMeasure: "EA", unitCost: "", quantity: "1", section: "Reconstruction / Finish", costType: "labor", taxable: false });
       setError(null);
       onAdded("Custom line item added", context?.previousTotalMinor);
@@ -2098,14 +2193,22 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
               aria-describedby={customUnitCostInvalid ? "custom-unit-cost-error" : "custom-unit-cost-help"}
               onChange={(e) => setCustom({ ...custom, unitCost: e.target.value })}
             />
-            <p id="custom-unit-cost-help" className="mt-1 text-xs text-muted-foreground">Enter a unit cost. Use 0 only when this item intentionally has no cost.</p>
+            <p id="custom-unit-cost-help" className="mt-1 text-xs text-muted-foreground">
+              {custom.costType === "labor" && customUnitIsHourly && defaultLaborRate && custom.unitCost === defaultLaborRate
+                ? "Prefilled with your default labor rate from Settings > Pricing. Edit as needed."
+                : custom.costType === "labor" && customUnitIsHourly && !custom.unitCost.trim() && defaultLaborRate
+                  ? `Leave blank to use your default labor rate ($${defaultLaborRate}/hr) from Settings > Pricing.`
+                  : custom.costType === "labor" && customUnitIsHourly && !custom.unitCost.trim()
+                    ? "Enter a unit cost, or set a default labor rate in Settings > Pricing."
+                    : "Enter a unit cost. Use 0 only when this item intentionally has no cost."}
+            </p>
             {customUnitCostInvalid ? (
               <p id="custom-unit-cost-error" className="mt-1 text-xs text-destructive">
                 Can&apos;t be negative.
               </p>
             ) : null}
           </div>
-          <Button className="h-11 lg:mt-[26px]" type="button" variant="secondary" onClick={() => addCustomLineItem()} disabled={customAdd.isPending || customUnitCostMissing || customQuantityInvalid || customUnitCostInvalid}>
+          <Button className="h-11 lg:mt-[26px]" type="button" variant="secondary" onClick={() => addCustomLineItem()} disabled={customAdd.isPending || customDescriptionMissing || customUnitCostMissing || customQuantityInvalid || customUnitCostInvalid}>
             {customAdd.isPending ? "Adding…" : "Add custom"}
           </Button>
           <div className="space-y-1.5">
@@ -2132,12 +2235,18 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
 
   function addCustomLineItem() {
     const qty = Number(custom.quantity);
-    const unitCost = Number(custom.unitCost);
-    if (!custom.description.trim() || !custom.unitOfMeasure.trim() || !custom.unitCost.trim() || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
+    // Walkthrough P2 (Dec 9, 2026): a custom labor line may omit the unit
+    // cost — the backend resolves the org's default labor rate from
+    // Settings > Pricing. Omit the field entirely so the backend default
+    // path (not a 0) applies; non-labor lines still require a rate, as do
+    // labor lines whose unit is not hourly (the per-hour default cannot
+    // price them).
+    const unitCost = custom.unitCost.trim() ? Number(custom.unitCost) : undefined;
+    if (!custom.description.trim() || !custom.unitOfMeasure.trim() || (unitCost === undefined && (custom.costType !== "labor" || !isHourlyUnitOfMeasure(custom.unitOfMeasure))) || !Number.isFinite(qty) || qty <= 0 || (unitCost !== undefined && (!Number.isFinite(unitCost) || unitCost < 0))) {
       setError("Custom lines need a description, unit, positive quantity, and non-negative unit cost.");
       return;
     }
-    customAdd.mutate({ description: custom.description.trim(), unitOfMeasure: custom.unitOfMeasure.trim(), quantity: qty, unitCost, section: custom.section.trim() || "General", costType: custom.costType, taxable: custom.taxable });
+    customAdd.mutate({ description: custom.description.trim(), unitOfMeasure: custom.unitOfMeasure.trim(), quantity: qty, ...(unitCost !== undefined ? { unitCost } : {}), section: custom.section.trim() || "General", costType: custom.costType, taxable: custom.taxable });
   }
 
 }

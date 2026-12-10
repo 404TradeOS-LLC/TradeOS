@@ -27,6 +27,15 @@ export interface AthenaContextProviderInput {
    * reuses another question's rows.
    */
   query?: string;
+  /**
+   * AIE-011 (CodeRabbit round 5, PR #1280): assembler retry hint.
+   * When true, providers that attach optional document passages must
+   * omit them and return the base payload only. The assembler sets
+   * this when a section carrying documents does not fit the aggregate
+   * budget, so the base payload survives instead of the whole section
+   * being omitted. Providers that carry no documents ignore it.
+   */
+  excludeDocuments?: boolean;
 }
 
 export interface AthenaContextProviderFetchResult<TData> {

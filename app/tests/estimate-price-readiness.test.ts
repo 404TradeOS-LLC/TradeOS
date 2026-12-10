@@ -107,6 +107,16 @@ describe("deriveLinePriceReadiness (DES-10-F3)", () => {
       ),
     ).toBe("owner-stated");
   });
+
+  it("reports unverified for a priced-custom line applied from reference data (CodeRabbit #1371 thread 4)", () => {
+    // The price traces to a known reference record, not to a dated
+    // supplier price: it needs review, but the source is known — it must
+    // never read as null ("no supplier evidence").
+    expect(deriveLinePriceReadiness(evidence({ referencePriced: true }), NOW)).toBe("unverified");
+    expect(
+      deriveLinePriceReadiness(evidence({ referencePriced: true, unitCost: 0 }), NOW),
+    ).toBe("unverified");
+  });
 });
 
 describe("EstimateEngineService.getById price readiness (DES-10-F3)", () => {
@@ -353,5 +363,52 @@ describe("EstimateEngineService.getById price readiness (DES-10-F3)", () => {
     expect(byId.get("line-owner-key")).toBe("owner-stated");
     expect(byId.get("line-owner-duplicate")).toBe("owner-stated");
     expect(byId.get("line-catalog")).toBeNull();
+  });
+});
+
+describe("attachLinePriceReadiness for reference-priced custom lines (CodeRabbit #1371 thread 4)", () => {
+  it("reports unverified for a line whose sourceKey names its reference record", async () => {
+    const lines = await attachLinePriceReadiness(
+      [
+        {
+          id: "line-reference",
+          estimateId: "estimate-1",
+          costItemId: null,
+          assemblyId: null,
+          description: "Bathtub Deep Cleaning",
+          quantity: 1,
+          unitOfMeasure: "EA",
+          unitCost: 120,
+          lineCost: 120,
+          sortOrder: 0,
+          sourceKey: "ai-estimator:reference:v1:4bf0f3d4-946d-4cf2-945e-52589f3d9290:documented:0123456789abcdef",
+          section: "General",
+          costType: "labor",
+          taxable: false,
+        },
+        {
+          id: "line-custom",
+          estimateId: "estimate-1",
+          costItemId: null,
+          assemblyId: null,
+          description: "Hand-priced custom line",
+          quantity: 1,
+          unitOfMeasure: "EA",
+          unitCost: 50,
+          lineCost: 50,
+          sortOrder: 1,
+          sourceKey: null,
+          section: "General",
+          costType: "labor",
+          taxable: false,
+        },
+      ],
+      "org-1",
+    );
+    // The reference line's price traces to a known record: unverified
+    // (needs review), not null (no supplier evidence). The hand-priced
+    // custom line keeps null — no source backs it.
+    expect(lines[0]?.priceReadiness).toBe("unverified");
+    expect(lines[1]?.priceReadiness).toBeNull();
   });
 });

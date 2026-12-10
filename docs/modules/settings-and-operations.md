@@ -52,6 +52,10 @@ The table describes source behavior. It does not certify deployment status.
 
 The Knowledge Engine Settings section reports diagnostics, embedding selection and cache tuning as unavailable. The existing `embeddingsModel` and `cachePolicy` values and settings API contract remain compatible. Owners and admins reach Athena diagnostics at `/athena/ops` and estimated model usage and cost at `/athena/models`. Those pages retain their existing deployment and role checks.
 
+## Athena organization draft policy
+
+Athena's version 1 organization draft policy is stored at `OrganizationSettings.settingsJson.athenaOrganizationPolicy`. Missing policy inherits the product default, which allows drafts when deployment configuration permits them. Administrators can pause or allow model drafts. A revision mismatch requires reloading the policy before another write. The kernel reads policy before generation and records changes in Athena's existing audit store.
+
 ## Concurrent organization settings saves
 
 Workspace Settings and CRM update the same organization settings JSON document. An update of the parent organization serializes the two save paths before either reads and merges the document.
@@ -347,7 +351,7 @@ The Settings UI distinguishes persisted organization keys from product-level fal
 
 The backend `PATCH /settings` controller validates the complete organization-settings schema, so the Control Center sends the full draft on save. The frontend does not claim partial-update semantics. To keep complete saves truthful, organization-specific fallback values are blank/off rather than populated with demo business, supplier, pricing, AI-budget, or security facts; canonical organization branding supplies the required real company name on reads.
 
-Pricing remains a defaults surface, not a competing Costbook. Labor/markup/overhead/profit/waste/material/supplier defaults can be configured here, but Costbook provenance remains authoritative for price trust and Settings does not upgrade stale, placeholder, or unverified supplier data.
+Pricing remains a defaults surface, not a competing Costbook. Labor/markup/overhead/profit/waste/material/supplier defaults can be configured here, but Costbook provenance remains authoritative for price trust and Settings does not upgrade stale, placeholder, or unverified supplier data. The labor rate and markup percent saved here must be non-negative numbers: the settings service rejects a negative value with a 400 instead of writing it, and the estimate engine treats any negative value already stored as unset rather than applying it to pricing.
 
 Schema cards marked `sampleData` remain clearly labeled and are grouped under Advanced/admin where appropriate. Runtime metadata reports missing diagnostics as not exposed/unavailable rather than synthesizing a healthy state.
 
@@ -453,6 +457,8 @@ The `abc-sandbox-catalog-evidence.yml` GitHub Actions workflow is a manual, conf
 
 
 ## ABC Catalog item detail boundary (issue #735)
+
+**Phase 3 stored-catalog read service (issue #735).** The staging Layerbase catalog (258,491 items, imported Dec 6, 2026) is now readable by Costbook through `app/modules/supplier-integration/abcStoredCatalog.ts`: one server-only lazy `pg` pool (max 1 connection, one 8 s deadline across the Layerbase phase — connect + count + page share it, never a fresh timeout per statement — verified-TLS direct endpoint), routes `GET /abc/stored-catalog`, `GET /abc/stored-catalog/items/:itemNumber`, `GET /abc/stored-catalog/hierarchy` behind `costbook.read` plus the mutual-ABC-customer eligibility gate and the staging-only switch `ABC_CATALOG_STORED_READ_ENABLED=true`. The routes run before the request database session (see `costbookStoredCatalogRouter`): eligibility and price enrichment each run in their own short org-scoped Supabase sessions outside the 8 s Layerbase deadline, so no Supabase transaction is held across the Layerbase wait. Prices are the requesting org's own historical `SupplierPriceObservation` rows joined in memory on the exact `item_number`; unmapped/ambiguous skus stay unpriced and enrichment failure returns reference results labelled `pricing-unavailable`. The reader URL (`ABC_CATALOG_READ_DATABASE_URL`) is NOT placed on either Vercel project — the exact missing step is placing it in the staging backend env (owner action). Until then the service fails closed (503) and no live staging read has run; the live RLS suite (`app/tests/abc-stored-catalog-rls.integration.ts`) skips without both role URLs. The web UI still calls the sandbox endpoints; the sandbox browse stays the production read path.
 
 The new provider-backed Get Item detail screen reuses the same `ABC_SUPPLY_CATALOG_BROWSE_ENABLED` opt-in and sandbox-only TPA `product.read` credentials as catalog search. Both authenticated read routes share one global rate-limit namespace, independent of account- and branch-authorized pricing. Read-only details include provider hierarchy, units, optional variations, source warning text, and same-family items; family availability and pricing are **not verified**. No persistent source catalog copy, image cache, or automatic cost activation is introduced. See `docs/API_REFERENCE.md`, `docs/CURRENT_STATE.md` and issue #735.
 

@@ -26,6 +26,9 @@ const mockPrisma = {
     findUnique: jest.fn(),
     delete: jest.fn(),
   },
+  organization: {
+    findUnique: jest.fn(),
+  },
 };
 
 const mockCostDatabase = {
@@ -254,6 +257,322 @@ describe("EstimateEngineService", () => {
       })
     );
     expect(lineItem.id).toBe("line-new");
+  });
+
+  it("applies the org default labor rate to a custom labor line without a unit cost", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      taxPct: 0,
+      subtotalCost: 0,
+      totalPrice: 0,
+      lineItems: [{ lineCost: 120 }],
+    });
+    mockPrisma.organization.findUnique.mockResolvedValue({ defaultLaborRate: 40, defaultMarkupPercent: null });
+    mockPrisma.estimateLineItem.aggregate.mockResolvedValue({ _max: { sortOrder: 0 } });
+    mockPrisma.estimateLineItem.create.mockResolvedValue({
+      id: "line-1",
+      estimateId: "estimate-1",
+      costItemId: null,
+      assemblyId: null,
+      description: "Punch-list touch-ups",
+      quantity: 3,
+      unitOfMeasure: "HR",
+      unitCost: 40,
+      lineCost: 120,
+      sortOrder: 1,
+      section: "General",
+      costType: "labor",
+      taxable: false,
+    });
+    mockPrisma.estimate.update.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 120,
+      totalPrice: 120,
+    });
+
+    const lineItem = await new EstimateEngineService().addLineItem({
+      estimateId: "estimate-1",
+      orgId: "org-1",
+      description: "Punch-list touch-ups",
+      quantity: 3,
+      unitOfMeasure: "HR",
+      costType: "labor",
+    });
+
+    expect(mockPrisma.organization.findUnique).toHaveBeenCalledWith({
+      where: { id: "org-1" },
+      select: { defaultLaborRate: true, defaultMarkupPercent: true },
+    });
+    expect(mockPrisma.estimateLineItem.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ unitCost: 40, lineCost: 120, costType: "labor" }) })
+    );
+    expect(lineItem.unitCost).toBe(40);
+    expect(lineItem.lineCost).toBe(120);
+  });
+
+  it("rejects a custom labor line without a unit cost when no default labor rate is configured", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 0,
+      totalPrice: 0,
+      lineItems: [],
+    });
+    mockPrisma.organization.findUnique.mockResolvedValue(null);
+
+    await expect(
+      new EstimateEngineService().addLineItem({
+        estimateId: "estimate-1",
+        orgId: "org-1",
+        description: "Punch-list touch-ups",
+        quantity: 3,
+        unitOfMeasure: "HR",
+        costType: "labor",
+      })
+    ).rejects.toThrow("default labor rate in Settings > Pricing");
+    expect(mockPrisma.estimateLineItem.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a custom labor line without a unit cost when its unit is not hourly", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 0,
+      totalPrice: 0,
+      lineItems: [],
+    });
+    mockPrisma.organization.findUnique.mockResolvedValue({ defaultLaborRate: 40, defaultMarkupPercent: null });
+
+    await expect(
+      new EstimateEngineService().addLineItem({
+        estimateId: "estimate-1",
+        orgId: "org-1",
+        description: "Floor prep",
+        quantity: 100,
+        unitOfMeasure: "SF",
+        costType: "labor",
+      })
+    ).rejects.toThrow("non-hourly unit");
+    // The per-hour default is never even read for a non-hourly unit.
+    expect(mockPrisma.organization.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.estimateLineItem.create).not.toHaveBeenCalled();
+  });
+
+  it("treats a negative stored default labor rate as unset", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 0,
+      totalPrice: 0,
+      lineItems: [],
+    });
+    mockPrisma.organization.findUnique.mockResolvedValue({ defaultLaborRate: -40, defaultMarkupPercent: null });
+
+    await expect(
+      new EstimateEngineService().addLineItem({
+        estimateId: "estimate-1",
+        orgId: "org-1",
+        description: "Punch-list touch-ups",
+        quantity: 3,
+        unitOfMeasure: "HR",
+        costType: "labor",
+      })
+    ).rejects.toThrow("default labor rate in Settings > Pricing");
+    expect(mockPrisma.estimateLineItem.create).not.toHaveBeenCalled();
+  });
+
+  it("still requires an explicit unit cost for custom non-labor lines", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 0,
+      totalPrice: 0,
+      lineItems: [],
+    });
+
+    await expect(
+      new EstimateEngineService().addLineItem({
+        estimateId: "estimate-1",
+        orgId: "org-1",
+        description: "Primer",
+        quantity: 1,
+        unitOfMeasure: "GAL",
+        costType: "material",
+      })
+    ).rejects.toThrow("Custom estimate lines require description, unit of measure, and unit cost");
+    expect(mockPrisma.organization.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.estimateLineItem.create).not.toHaveBeenCalled();
+  });
+
+  it("keeps an explicit unit cost ahead of the org default labor rate", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      taxPct: 0,
+      subtotalCost: 0,
+      totalPrice: 0,
+      lineItems: [{ lineCost: 150 }],
+    });
+    mockPrisma.estimateLineItem.aggregate.mockResolvedValue({ _max: { sortOrder: 0 } });
+    mockPrisma.estimateLineItem.create.mockResolvedValue({
+      id: "line-1",
+      estimateId: "estimate-1",
+      costItemId: null,
+      assemblyId: null,
+      description: "Window cleaning",
+      quantity: 3,
+      unitOfMeasure: "HR",
+      unitCost: 50,
+      lineCost: 150,
+      sortOrder: 1,
+      section: "General",
+      costType: "labor",
+      taxable: false,
+    });
+    mockPrisma.estimate.update.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 150,
+      totalPrice: 150,
+    });
+
+    const lineItem = await new EstimateEngineService().addLineItem({
+      estimateId: "estimate-1",
+      orgId: "org-1",
+      description: "Window cleaning",
+      quantity: 3,
+      unitOfMeasure: "HR",
+      unitCost: 50,
+      costType: "labor",
+    });
+
+    expect(mockPrisma.organization.findUnique).not.toHaveBeenCalled();
+    expect(lineItem.unitCost).toBe(50);
+  });
+
+  it("starts a new estimate with the org default markup percent", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    mockPrisma.estimate.count.mockResolvedValue(0);
+    mockPrisma.organization.findUnique.mockResolvedValue({ defaultLaborRate: 40, defaultMarkupPercent: 15 });
+    mockPrisma.estimate.create.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 15,
+      targetMarginPct: null,
+      subtotalCost: 0,
+      totalPrice: 0,
+    });
+
+    const estimate = await new EstimateEngineService().create({ orgId: "org-1", projectId: "project-1" });
+
+    expect(mockPrisma.estimate.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ profitPct: 15 }) })
+    );
+    expect(estimate.profitPct).toBe(15);
+  });
+
+  it("starts a new estimate with zero markup when no default markup is configured", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    mockPrisma.estimate.count.mockResolvedValue(2);
+    mockPrisma.organization.findUnique.mockResolvedValue(null);
+    mockPrisma.estimate.create.mockResolvedValue({
+      id: "estimate-3",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 3,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 0,
+      totalPrice: 0,
+    });
+
+    await new EstimateEngineService().create({ orgId: "org-1", projectId: "project-1" });
+
+    expect(mockPrisma.estimate.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.not.objectContaining({ profitPct: expect.anything() }) })
+    );
+  });
+
+  it("starts a new estimate with zero markup when the stored default markup is negative", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    mockPrisma.estimate.count.mockResolvedValue(2);
+    mockPrisma.organization.findUnique.mockResolvedValue({ defaultLaborRate: 40, defaultMarkupPercent: -150 });
+    mockPrisma.estimate.create.mockResolvedValue({
+      id: "estimate-3",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 3,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 0,
+      totalPrice: 0,
+    });
+
+    await new EstimateEngineService().create({ orgId: "org-1", projectId: "project-1" });
+
+    // A negative stored markup is treated as unset, never applied — a new
+    // estimate must not start with a negative selling price.
+    expect(mockPrisma.estimate.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.not.objectContaining({ profitPct: expect.anything() }) })
+    );
   });
 
   it("finalizes an estimate after recalculating totals", async () => {

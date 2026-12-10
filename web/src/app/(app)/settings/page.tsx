@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CreditCard } from "lucide-react";
 import { SettingsConsole } from "@/components/settings/settings-console";
+import { resolveDisplayEnvironment } from "@/lib/runtime-environment";
 import { getAthenaDraftStatus } from "@/components/settings/athena-draft-status";
 import { ATHENA_CAPABILITY_TIMEOUT_MS, getCachedAthenaCapabilities } from "@/lib/cached-org-reads";
 import { getOrganizationSettings } from "@/lib/api";
@@ -73,7 +74,7 @@ export default async function SettingsPage({
         }}
         developerMeta={{
           version: "0.1.0",
-          environment: process.env.NODE_ENV === "production" ? "Production" : "Development",
+          environment: resolveDisplayEnvironment(process.env),
           gitCommit,
           buildNumber: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12) ?? "Unavailable",
           databaseVersion: "Not exposed",

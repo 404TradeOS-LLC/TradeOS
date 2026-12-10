@@ -1,7 +1,7 @@
-/** Extracts the subject of an explicit "price check on ..." lookup. */
+/** Extracts the subject from supported price-check and conversational pricing questions. */
 export function getPriceCheckSubject(message: string): string | undefined {
-  return message.trim()
-    .match(/^(?:please\s+)?price\s+check\s+on\s+(.+)$/i)?.[1]
-    .replace(/[?.!]+$/, "")
-    .trim() || undefined;
+  const question = message.trim();
+  const subject = question.match(/^(?:please\s+)?price\s+check\s+on\s+(.+)$/i)?.[1]
+    ?? question.match(/^what(?:['’]s|\s+is)\s+(.+?)\s+running\s+these\s+days[?.!]*$/i)?.[1];
+  return subject?.replace(/[?.!]+$/, "").trim() || undefined;
 }

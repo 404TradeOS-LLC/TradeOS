@@ -2,6 +2,7 @@ import { ATHENA_PROVIDER_AGGREGATE_BUDGET } from "../modules/athena-context-engi
 import { AthenaKernelError } from "../modules/athena-kernel/errors";
 import { buildClaims } from "../modules/athena-kernel/claims";
 import { GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider, selectBudgetAdmittedSections, type AthenaProviderResult } from "../modules/athena-kernel/provider";
+import { OSHA_SCAFFOLD_PASSAGE } from "../modules/knowledge-runtime/documentFixtures";
 import type { AthenaAIContext, AthenaClaim, AthenaProviderSection } from "../modules/athena-kernel/types";
 
 // Deliberately fake key material: the adapter must never echo a key into an
@@ -393,7 +394,48 @@ describe("GoogleGeminiAthenaProvider", () => {
     expect(caught).toBeInstanceOf(AthenaKernelError);
     expect(caught).toMatchObject({ code: "athena_provider_empty_response", inputTokens: 2900, outputTokens: 350, model: GEMINI_DEFAULT_MODEL });
     // (2900 x $0.30 + 350 x $2.50) / 1M = $0.001745.
-    expect((caught as AthenaKernelError).estimatedUsd).toBeCloseTo(0.001745);
+    expect((caught as AthenaKernelError).estimatedUsd).toBeCloseTo(0.001745, 9);
+  });
+
+  it("uses reported aggregate usage when a blocked prompt has no output breakdown", async () => {
+    global.fetch = jest.fn(async () => geminiOkResponse({
+      promptFeedback: { blockReason: "SAFETY" },
+      usageMetadata: { promptTokenCount: 2900, totalTokenCount: 2900 },
+    })) as unknown as typeof fetch;
+
+    const result = provider().generateDraft({
+      message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000),
+    });
+    await expect(result).rejects.toMatchObject({
+      code: "athena_provider_empty_response",
+      inputTokens: 2900,
+      outputTokens: 0,
+      estimatedUsd: 0.00087,
+    });
+  });
+
+  it("uses the aggregate output difference when a complete response has no output breakdown", async () => {
+    global.fetch = jest.fn(async () => geminiOkResponse(successPayload({
+      usageMetadata: { promptTokenCount: 2900, totalTokenCount: 3250 },
+    }))) as unknown as typeof fetch;
+
+    const result = await provider().generateDraft({
+      message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000),
+    });
+    expect(result.outputTokens).toBe(350);
+    expect(result.estimatedUsd).toBeCloseTo(0.001745, 9);
+  });
+
+  it("keeps cost unknown when the aggregate is lower than the prompt count", async () => {
+    global.fetch = jest.fn(async () => geminiOkResponse(successPayload({
+      usageMetadata: { promptTokenCount: 2900, totalTokenCount: 2800 },
+    }))) as unknown as typeof fetch;
+
+    const result = await provider().generateDraft({
+      message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000),
+    });
+    expect(result.outputTokens).toBeUndefined();
+    expect(result.estimatedUsd).toBeUndefined();
   });
 
   it("refuses to respond once its signal is aborted, typed as a cancellation", async () => {
@@ -631,6 +673,39 @@ describe("GoogleGeminiAthenaProvider", () => {
       // totals stay repeatable as supplied context.
       expect(systemPrompt).toContain("Repeat a tagged number, date, or status only as shown with its claim tag");
       expect(systemPrompt).toContain("never upgrade an 'unverified' or 'stale' claim to a certain statement");
+    });
+
+    it("renders an admitted document passage with its citation and claim tag, and omits a passage with no claim (AIE-011, #1280 thread 3)", async () => {
+      // A superseded revision yields no fact claim (readDocumentRow
+      // rejects it), so the shared admission decision must keep it out
+      // of the model prompt too — while the admitted OSHA passage
+      // renders with its citation and verified tag.
+      const superseded = {
+        ...OSHA_SCAFFOLD_PASSAGE,
+        passageId: "10000000-0000-4000-8000-000000000099",
+        revisionId: "10000000-0000-4000-8000-000000000299",
+        publicationState: "superseded" as const,
+        bodyText:
+          "each employee on a ladder more than 6 feet above a lower level shall be protected from falling to that lower level",
+      };
+      const context = makeContext({
+        knowledgeEngine: makeSection({
+          sensitivity: "public",
+          source: { providerId: "tradeos.athena.context.knowledge-engine", providerVersion: "1.0.0" },
+          data: { documents: [OSHA_SCAFFOLD_PASSAGE, superseded] },
+        }),
+      });
+
+      const { userText, claims } = await draftWithClaims(context, "How much does a scaffold cost in Vigo County, IN?");
+
+      expect(claims).toHaveLength(1);
+      expect(claims[0]?.state).toBe("verified");
+      expect(userText).toContain(
+        "OSHA 1926.451(g)(1) — each employee on a scaffold more than 10 feet above a lower level shall be protected from falling to that lower level"
+      );
+      expect(userText).toContain("[source: Occupational Safety and Health Administration, 1926.451(g)(1)]");
+      expect(userText).toContain("[claim: verified]");
+      expect(userText).not.toContain("ladder more than 6 feet");
     });
 
     it.each([

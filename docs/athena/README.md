@@ -41,6 +41,10 @@ of those capabilities remain subject to Athena feature flags and deployment
 controls; repository merge state does not by itself mean Athena is enabled in
 production.
 
+## Athena organization draft policy
+
+Workspace administrators can pause model-backed drafts under Settings → Athena → Organization policy. A pause applies to the next draft attempt. The read uses a short organization-scoped database session before the provider call. Deployment configuration and the daily spend guard still apply.
+
 ## Athena deployment configuration
 
 The deployment configuration resolver in `app/modules/athena-kernel/configuration.ts` defines a versioned, server-only snapshot. It reports whether deployment configuration permits real or fake model drafts and uses the same flag and spend-cap parsers as the live kernel.
@@ -143,8 +147,9 @@ Chat presents Truth Protocol warnings under **Evidence notes**. Warnings about
 request handling, such as a budget pause or a provider fallback, appear under
 **Request notices**. Both use the kernel’s existing safe summaries.
 
-Chat recognizes “Price check on …” and searches the named subject through
-Knowledge Engine and the existing authorized Costbook provider.
+Chat recognizes “Price check on …” and “What’s … running these days?” and
+searches the named subject through Knowledge Engine and the existing authorized
+Costbook provider.
 
 **Claims checked in this draft** shows verified, unverified, and stale counts for
 distinct claims the Truth Protocol matched at delivery. Chat omits the section
@@ -320,6 +325,9 @@ Spend is read from the generation-run ledger (`AthenaGenerationRun`, status
 `succeeded` or `failed` with non-null `estimatedUsd`) for the current UTC
 calendar day, per organization — the ledger is written unconditionally, unlike
 telemetry cost rows, which require the telemetry and cost-tracking flags.
+
+Gemini usage accounting uses the reported candidate and thinking counts when available and falls back to a consistent aggregate when they are absent. The same estimate feeds usage reporting and the daily spend guard. See the [Gemini API usage fields](https://ai.google.dev/api/generate-content#UsageMetadata).
+
 The read goes through `public.athena_org_daily_spend_usd` (migration
 `20261127050000_add_athena_org_daily_spend`), a read-only STABLE SECURITY
 DEFINER function: the generation-runs SELECT policy is actor-scoped, so a
@@ -342,15 +350,17 @@ unchanged. Note: the alert evaluation pipeline is currently unscheduled (no
 workflow or cron runs `run-athena-observability-alerts.ts`), so the in-request
 telemetry span is the live cap-trip signal until that pipeline is scheduled. The
 cap check runs inside `produceDraftResponse` before every provider attempt.
-Provider and request timeouts are terminal (`retryable: false`), so the kernel
-no longer invites a retry after a timeout — a manual re-send by the user still
-re-checks the cap before any new provider attempt and can never double-spend
-past it. Concurrent in-flight calls can overshoot the cap by
-~$0.002 each — the cap is a budget guard, not a real-time ledger. CI, unit
-tests, preview smoke checks, and evidence workflows reach no real provider spend
-(no workflow sets `GEMINI_API_KEY` or `ATHENA_PROVIDER_MODE`; the provider
-resolves to `disabled` in CI), and staging acceptance (S071/S069) deliberately
-keeps the real provider for its single live draft re-check, bounded by the cap.
+Provider and request timeouts are terminal (`retryable: false`). A manual
+resend checks the recorded total again before calling Gemini. A timed-out call
+may have incurred charges whose usage Athena did not receive. Concurrent calls
+can also pass the check before their usage reaches the ledger. The threshold
+therefore stops new calls once recorded estimates reach it. A hard spending
+limit would require atomic admission and accounting for unknown usage. CI,
+unit tests, preview smoke checks, and evidence workflows incur no real
+provider spend (no workflow sets `GEMINI_API_KEY` or `ATHENA_PROVIDER_MODE`;
+the provider resolves to `disabled` in CI). The single live draft in staging
+acceptance (S071/S069) checks the recorded threshold before calling Gemini.
+
 ## Patched tool input validation
 
 Athena tool inputs now use the API’s patched Zod 4 runtime. UUID-shaped inputs preserve their former accepted shapes through `z.guid()`; malformed IDs remain invalid. Explicit record schemas retain plugin metadata/action dictionary semantics. Tool permissions, confirmation policy, idempotency, audit and domain ownership remain unchanged. See `docs/architecture/API_VALIDATION_RUNTIME_UPGRADE.md` for dependency versions, verification and rollback.
@@ -379,6 +389,22 @@ change does not turn an approval state into success or resubmit restricted
 actions. Action-engine dispatch is required for receipt guarantees; calling
 the service or tool handler directly does not provide deduplication.
 
+## Estimator update-estimate preserves the proposed unit (2026-12-09)
+
+The `tradeos.athena.tools.estimator.update-estimate` tool is v1.1.0 (additive,
+from v1.0.0; draft PR #1363), fixing a silent unit flip found in the Dec 9
+staging walkthrough: Athena proposed a labor line as 1 HR and the estimate
+saved it as 1 EA with no notice, because the tool had no way to carry a unit
+or a rate. Its `lineItem` input now accepts optional `unitOfMeasure`
+(trimmed, 1–40 chars) and `unitCost` (≥ 0), passed through to
+`EstimateEngineService.addLineItemAndRecalculate`, so a custom line is saved
+in the proposed unit; catalog lines are still priced in the target's unit,
+and the result summary reports the saved unit and flags a requested-vs-saved
+difference instead of hiding the override. No permission change
+(`billing.write`, low risk, `draft_only`); no new REST route; no engine or
+schema change. Regression coverage: two new cases in
+`app/tests/athena-tools.estimator.update-estimate.contracts.test.ts`.
+
 ## Codes & Permits source research (proposed, 2026-11-08)
 
 The Costbook domain exposes a new static, read-only `tradeos.athena.tools.costbook.code.references` capability through the existing production Athena tool registry. Input: required two-letter state, optional county, `signage|permits|electrical|structural|right-of-way` topic and search text. Output contains official source citations, source/review dates, jurisdiction, a required verification action and `applicability:"unverified"`. Permission is `costbook.read`, risk low, no confirmation, no persistence, no external calls, no estimate/permit/price mutation. An omitted county gets a separate warning that local sources were excluded; an explicitly selected county with no indexed local sources gets a distinct warning based on unfiltered county coverage. **Not a legal compliance decision or automatically current code.** The branch is draft/unreleased; see `docs/architecture/COSTBOOK_CODES_PERMITS_PILOT.md`.
@@ -403,10 +429,12 @@ the vendored Knowledge Engine snapshot, per-clause scope parsing
 (`scopeItems`), assembly matching (`KnowledgeRuntimeService.matchScope`), the
 estimate formulas, and the stated-total path (`parseScopeItemsForStatedTotal`,
 the pure `buildStatedTotal` variance core, and the Truth Protocol
-owner-stated review gate) — and prints the aggregate plus a per-case
-breakdown. No network, no live model calls, no randomness. The suite also
-runs inside the full backend suite (`npm test`), so CI covers it the same
-way it runs locally.
+owner-stated review gate) — and the AIE-011 document seams (the pure
+document search over the shared fixture corpus, and the Truth Protocol
+document-assertion scan on the §5 worked case) — and prints the aggregate
+plus a per-case breakdown. No network, no live model calls, no randomness.
+The suite also runs inside the full backend suite (`npm test`), so CI
+covers it the same way it runs locally.
 
 Metric definitions (`app/modules/athena-eval/scorer.ts`, `runner.ts`):
 
@@ -431,6 +459,18 @@ Metric definitions (`app/modules/athena-eval/scorer.ts`, `runner.ts`):
   is exact-match-first after round2 (Truth Protocol policy).
 - Aggregate = (retrieval micro-F1 + estimate accuracy) / 2 — equal weight
   to finding the right records and pricing the right lines.
+- Documents (AIE-011) are a separate section with their own micro-F1
+  (judged the same way, against the shared fixture corpus through the
+  pure document search path) and their own floor, 1.0. Document
+  precision/recall are reported separately from Costbook results and
+  never enter the aggregate — but the overall verdict requires the
+  document floor to hold. The §5 worked case runs as a
+  `document-truth-protocol` estimate case (DOC-TP-001): the admitted
+  OSHA rule renders, the unsupported permit sentence is withheld.
+  Known gap, measured not hidden: paraphrases whose terms do not
+  appear verbatim fail under AND term matching (e.g. "workers" for
+  "employee") — the AIE-010 decision (synonym/alias map first), not a
+  case this eval pretends to cover.
 
 Uncertainty intervals and sample sizes (AIE-032): every aggregate rate in
 the report carries its sample size `n` and a 95% Wilson score interval
@@ -454,10 +494,11 @@ never from a model judge, and no live-model scoring is involved.
 - n = 0 carries no information: the interval spans [0, 1] while the point
   rate keeps the vacuous-1 convention, so a vacuous 1 never reads as
   certain. The same small-n honesty applies to the baseline itself: with
-  only 14 judged retrieval outcomes and 16 estimate cases, the intervals
+  only 14 judged retrieval outcomes and 17 estimate cases, the intervals
   are wide — precision/recall 1.0 (n=14) is 95% CI [0.7847, 1.0000] and
-  accuracy 1.0 (n=16) is 95% CI [0.8064, 1.0000], so the aggregate
-  1.0 carries a derived range of [0.7955, 1.0000]. Do not quote a
+  accuracy 1.0 (n=17) is 95% CI [0.8157, 1.0000], so the aggregate
+  1.0 carries a derived range of [0.8002, 1.0000]. Document precision/
+  recall 1.0 (n=9) is 95% CI [0.7008, 1.0000]. Do not quote a
   point rate from this eval without its n and interval.
 
 Regression floors (set Dec 2, 2026 from the baseline measured on origin/main
@@ -474,6 +515,9 @@ Floors raised Dec 4, 2026 to retrieval micro-F1 1.0, estimate accuracy
 for most" — Forge's recommendation was to raise, since the evals measured
 1.0 across the board: retrieval 1.0, estimate accuracy 1.0, aggregate
 1.0, routing 40/40).
+Measured Dec 4, 2026 after AIE-011 landed: estimate accuracy 1.0
+(17/17 — plus DOC-TP-001, the §5 worked case), document micro-F1 1.0
+(9 judged TPs, 0 FP, 0 FN), aggregate 1.0.
 Any later run below a floor fails: the eval is a regression gate, not a
 vibe check. Raising or lowering a floor requires recording the new numbers
 here with the reason. The floors are duplicated in the test file and in
@@ -538,6 +582,12 @@ The full budget table, sources, and measured values live in Volume 12.
 ### Jobsite photos and dictation
 
 The shared Today, job, and Athena composers support one photo with a local preview and browser dictation into the editable draft. Send requires an explicit tap. An unanswered photo defaults to a request to describe visible conditions. Photo requests are draft-only and require Gemini. Dictation uses the browser’s speech service and submits the edited text through the ordinary chat contract.
+
+## Monthly spend guard
+
+The optional `ATHENA_MONTHLY_SPEND_CAP_USD` environment setting is owned by deployment operators. Its default is unset. Gemini’s draft path reads the organization-scoped recorded cost ledger for the UTC calendar month after the daily check passes. Zero or invalid nonempty values fail closed for real drafts. The legacy `OrganizationSettings.settingsJson.aiMonthlyBudget` value remains compatible storage. Token reporting, provider pricing, and approval rules keep their existing consumers. Concurrent requests can pass both ledger checks before recording usage. The monthly total covers retained generation rows. Shorter generation retention can remove usage before the month ends.
+
+The owner/admin Models & Cost panel displays recorded monthly estimates and the configured trigger.
 
 ## Source review status
 

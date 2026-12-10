@@ -278,3 +278,22 @@ test("Athena Models shows the current UTC spend guard separately from history", 
   assert.match(page, /Daily spend status unavailable/);
   assert.match(page, /In-flight requests may add spend/);
 });
+
+test("only workspace managers see the revisioned Athena organization policy control", async () => {
+  const consoleSource = await readSource("./settings-console.tsx");
+  const form = await readSource("./athena-organization-policy.tsx");
+
+  assert.match(consoleSource, /selectedSection\.id === "ai" && initialWorkspaceData\.canManageWorkspace[\s\S]*?<AthenaOrganizationPolicy\s*\/>/);
+  assert.match(form, /"\/api\/v1\/athena\/organization-policy"/);
+  assert.match(form, /expectedRevision: policy\.revision/);
+  assert.match(form, /error\.status === 409/);
+  assert.match(form, /role="alert"/);
+});
+
+test("Athena Models loads monthly estimates independently from historical metrics", async () => {
+  const page = await readSource("../../app/(app)/athena/models/page.tsx");
+  assert.match(page, /<Suspense[\s\S]*?<MonthlySpendPanel token=\{token\}/);
+  assert.match(page, /getAthenaMonthlySpend\(token\)\.catch\(\(\) => null\)/);
+  assert.match(page, /Estimated spend this month/);
+  assert.match(page, /Monthly spending limit is unconfigured/);
+});

@@ -1,5 +1,5 @@
 import { classifyAthenaIntent } from "../modules/athena-router/classifier";
-import { parseCodeReferenceQuery } from "../modules/athena-router/codeReferences";
+import { deriveDocumentSearchQuery, parseCodeReferenceQuery } from "../modules/athena-router/codeReferences";
 import { routeAthenaRequest } from "../modules/athena-router/router";
 import type { AthenaRoutingStrategy } from "../modules/athena-router/types";
 
@@ -56,7 +56,12 @@ describe("classifyAthenaIntent", () => {
     }
   });
 
-  it.each(["Price check on 2x4s", "Please price check on copper pipe?"])("routes %s through existing sourcing context", (message) => {
+  it.each([
+    "Price check on 2x4s",
+    "Please price check on copper pipe?",
+    "What's drywall running these days?",
+    "What is copper pipe running these days?",
+  ])("routes %s through existing sourcing context", (message) => {
     expect(classifyAthenaIntent(message)).toMatchObject({
       intent: "knowledge_lookup",
       riskHint: "low",
@@ -66,7 +71,29 @@ describe("classifyAthenaIntent", () => {
 
   it("does not treat an empty price check or a mixed write as a read", () => {
     expect(classifyAthenaIntent("Price check on?").intent).toBe("draft_response");
+    expect(classifyAthenaIntent("What's running these days?").intent).toBe("draft_response");
+    expect(classifyAthenaIntent("What's drywall running these days? Cancel the order.").intent).toBe("mutate_business_record");
     expect(classifyAthenaIntent("Price check on 2x4s and cancel my order").intent).toBe("mutate_business_record");
+  });
+
+  it.each([
+    "What is the cost of drywall, and what markup do I prefer?",
+    "How much does a new roof cost? Remember I prefer GAF shingles.",
+    "What is the cost of drywall using my preferences?",
+  ])("keeps knowledge and costbook and includes explicitly requested preferences for %s", (message) => {
+    expect(classifyAthenaIntent(message)).toMatchObject({
+      intent: "knowledge_lookup",
+      riskHint: "low",
+      requestedContextIntents: ["knowledge_lookup", "costbook_lookup", "memory_preferences"],
+    });
+  });
+
+  it.each([
+    "What is the cost of drywall?",
+    "What is the cost of drywall? Remember to check stock.",
+    "What is the cost of drywall? Send my preferences to the customer.",
+  ])("does not add memory context to pricing query %s", (message) => {
+    expect(classifyAthenaIntent(message).requestedContextIntents).toEqual(["knowledge_lookup", "costbook_lookup"]);
   });
 
   it("classifies estimate questions as knowledge_lookup with estimate and costbook intents (AIE-002)", () => {
@@ -258,5 +285,39 @@ describe("parseCodeReferenceQuery", () => {
     // No location at all, and a county with no state.
     expect(parseCodeReferenceQuery("Do I need a permit?")).toBeNull();
     expect(parseCodeReferenceQuery("Vigo County")).toBeNull();
+  });
+});
+
+describe("deriveDocumentSearchQuery", () => {
+  it("removes the parsed location so a federal passage is not rejected for missing it", () => {
+    // CodeRabbit round on PR #1280, thread 1 of 8: the federal
+    // scaffold passage never mentions Vigo, so "vigo" and "county"
+    // must not ride along as search terms.
+    expect(deriveDocumentSearchQuery("How much does a scaffold cost in Vigo County, IN?")).toBe(
+      "How much does a scaffold cost"
+    );
+    expect(deriveDocumentSearchQuery("What permits do I need in Vigo County, IN?")).toBe(
+      "What permits do I need"
+    );
+  });
+
+  it("removes a mid-message location and keeps the rest of the question", () => {
+    expect(deriveDocumentSearchQuery("What permits do I need in Texas for electrical work?")).toBe(
+      "What permits do I need electrical work?"
+    );
+    expect(deriveDocumentSearchQuery("Do I need a permit for electrical work in Indiana?")).toBe(
+      "Do I need a permit electrical work"
+    );
+  });
+
+  it("returns the message unchanged when no location parses", () => {
+    expect(deriveDocumentSearchQuery("scaffold fall protection")).toBe("scaffold fall protection");
+    expect(deriveDocumentSearchQuery("Do I need a permit?")).toBe("Do I need a permit?");
+    expect(deriveDocumentSearchQuery("Vigo County")).toBe("Vigo County");
+  });
+
+  it("returns a bare location reply unchanged — stripping it would leave nothing to search", () => {
+    expect(deriveDocumentSearchQuery("Vigo County, IN")).toBe("Vigo County, IN");
+    expect(deriveDocumentSearchQuery("Texas")).toBe("Texas");
   });
 });

@@ -1,3 +1,4 @@
+import { routeAthenaRequest } from "../modules/athena-router/router";
 import { assertValidProviderDefinition, createAthenaContextRegistry } from "../modules/athena-context-engine/registry";
 import { assertValidContextProviderFetchResult } from "../modules/athena-context-engine/resultValidation";
 import { assembleAthenaContext } from "../modules/athena-context-engine/assembler";
@@ -81,6 +82,44 @@ describe("memory context provider", () => {
 
     expect(result.sections.memory).toBeUndefined();
     expect(result.audit).toEqual([expect.objectContaining({ section: "memory", reasonCode: "not_activated" })]);
+  });
+
+  it("assembles only the actor's own memory for a mixed pricing and preference request", async () => {
+    const memoryService = await seededMemoryService("org-1", "user-1");
+    for (const [orgId, userId, value] of [
+      ["org-1", "user-2", "peer preference"],
+      ["org-2", "user-1", "other workspace preference"],
+    ]) {
+      await memoryService.remember({
+        orgId,
+        actor: { orgId, userId, role: "owner" },
+        scope: "user",
+        subjectId: userId,
+        kind: "preference.response_style",
+        value,
+        source: { kind: "user_message", trusted: true },
+      });
+    }
+    const registry = createAthenaContextRegistry();
+    registry.register(createMemoryContextProvider({}, memoryService));
+    const query = "What is the cost of drywall, and what markup do I prefer?";
+    const { decision } = routeAthenaRequest(query);
+
+    const result = await assembleAthenaContext(registry, {
+      orgId: "org-1",
+      actor: { userId: "user-1", role: "owner" },
+      permissions: [],
+      selectedScope: {},
+      featureFlags: [],
+      requestedIntents: decision.requestedContextIntents,
+      explicitSections: [],
+      query,
+    });
+
+    expect(result.sections.memory?.status).toBe("available");
+    expect(result.sections.memory?.data).toMatchObject({
+      preferences: [expect.objectContaining({ value: "concise" })],
+    });
   });
 
   it("activates and surfaces memory in the assembled context when the requested intent matches", async () => {

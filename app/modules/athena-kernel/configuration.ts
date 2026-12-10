@@ -69,6 +69,20 @@ export function parseDailySpendCapUsd(env: NodeJS.ProcessEnv = process.env): num
   return parsed;
 }
 
+export type AthenaMonthlySpendConfiguration =
+  | { state: "unconfigured" }
+  | { state: "invalid" }
+  | { state: "configured"; capUsd: number };
+
+function resolveMonthlySpend(env: NodeJS.ProcessEnv): AthenaMonthlySpendConfiguration {
+  const raw = env.ATHENA_MONTHLY_SPEND_CAP_USD?.trim();
+  if (!raw) return { state: "unconfigured" };
+
+  const capUsd = Number(raw);
+  if (!/^\d+(?:\.\d+)?$/.test(raw) || !Number.isFinite(capUsd)) return { state: "invalid" };
+  return { state: "configured", capUsd };
+}
+
 export const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 export function resolveGeminiModel(env: NodeJS.ProcessEnv): string {
@@ -96,7 +110,7 @@ export function resolveAthenaProviderConfiguration(env: NodeJS.ProcessEnv): Athe
 }
 
 export type AthenaDraftCapability =
-  | { state: "restricted"; reason: "kernel-disabled" | "drafts-disabled" | "daily-spend-disabled" }
+  | { state: "restricted"; reason: "kernel-disabled" | "drafts-disabled" | "daily-spend-disabled" | "monthly-spend-disabled" }
   | { state: "unavailable"; reason: "provider-disabled" }
   | { state: "unconfigured"; reason: "provider-credentials-missing" }
   | { state: "effective"; provider: "fake" | "google" };
@@ -105,6 +119,7 @@ export interface AthenaDeploymentConfiguration {
   version: 1;
   flags: AthenaFeatureFlags;
   dailySpendCapUsd: number;
+  monthlySpend: AthenaMonthlySpendConfiguration;
   provider: AthenaProviderConfiguration;
   draftCapability: AthenaDraftCapability;
 }
@@ -114,19 +129,22 @@ export interface AthenaDeploymentConfiguration {
 export function resolveAthenaConfiguration(env: NodeJS.ProcessEnv = process.env): AthenaDeploymentConfiguration {
   const flags = getAthenaFlags(env);
   const dailySpendCapUsd = parseDailySpendCapUsd(env);
+  const monthlySpend = resolveMonthlySpend(env);
   const provider = resolveAthenaProviderConfiguration(env);
   return {
     version: 1,
     flags,
     dailySpendCapUsd,
+    monthlySpend,
     provider,
-    draftCapability: resolveDraftCapability(flags, dailySpendCapUsd, provider),
+    draftCapability: resolveDraftCapability(flags, dailySpendCapUsd, monthlySpend, provider),
   };
 }
 
 function resolveDraftCapability(
   flags: AthenaFeatureFlags,
   dailySpendCapUsd: number,
+  monthlySpend: AthenaMonthlySpendConfiguration,
   provider: AthenaProviderConfiguration,
 ): AthenaDraftCapability {
   if (!flags.kernelEnabled) return { state: "restricted", reason: "kernel-disabled" };
@@ -138,6 +156,10 @@ function resolveDraftCapability(
   }
   if (provider.mode === "google" && dailySpendCapUsd === 0) {
     return { state: "restricted", reason: "daily-spend-disabled" };
+  }
+  if (provider.mode === "google" &&
+      (monthlySpend.state === "invalid" || (monthlySpend.state === "configured" && monthlySpend.capUsd === 0))) {
+    return { state: "restricted", reason: "monthly-spend-disabled" };
   }
   return { state: "effective", provider: provider.mode };
 }
