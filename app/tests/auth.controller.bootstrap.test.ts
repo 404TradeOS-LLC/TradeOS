@@ -18,7 +18,7 @@ const mockPrisma = {
   $transaction: jest.fn((callback: (tx: typeof mockTransactionClient) => unknown) => callback(mockTransactionClient)),
 };
 
-jest.mock("../db/client", () => ({ prisma: mockPrisma, basePrisma: mockPrisma }));
+jest.mock("../db/client", () => ({ prisma: mockPrisma, basePrisma: mockPrisma, getAuthClient: jest.fn(() => mockPrisma) }));
 
 import { signAuthToken } from "../backend/auth/jwt";
 import { authController } from "../backend/controllers/auth.controller";

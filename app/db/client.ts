@@ -7,6 +7,7 @@ import { resolveRuntimeDatabaseUrl } from "./runtimeDatabaseUrl";
 const globalForPrisma = global as unknown as {
   prisma?: PrismaClient;
   abcTokenRotationPrisma?: PrismaClient;
+  authPrisma?: PrismaClient;
 };
 
 const runtimeDatabaseUrl = resolveRuntimeDatabaseUrl(process.env.DATABASE_URL);
@@ -30,6 +31,38 @@ export function getSupplierTokenRotationClient(): PrismaClient {
     );
   }
   return globalForPrisma.abcTokenRotationPrisma;
+}
+
+/**
+ * A separate, lazy, bounded Prisma pool exclusively for the auth
+ * service's self-contained transactions (login, refresh, membership
+ * listing, workspace selection, password reset, invite acceptance,
+ * bootstrap, session issuance — issue #1358). Those routes run outside
+ * `databaseSession` by design and open their own transactions, but
+ * they shared basePrisma's sole Vercel pool connection
+ * (`connection_limit=1`): while any other request held that
+ * connection for its whole request-scoped transaction, the auth
+ * transaction could not start within its acquisition wait (no
+ * options were configured, so Prisma's 2 s default applied) and
+ * Prisma threw "Unable to start a transaction in the given time"
+ * (GET /api/v1/auth/memberships 500s, Nov 25 and Dec 4 2026). Giving
+ * auth its own connection removes that starvation without raising the
+ * shared pool limit, and the service routes its transactions through
+ * `authTransaction` with the repo-standard 15 s acquisition wait.
+ * Same restricted DATABASE_URL and transaction-
+ * pooler configuration as basePrisma — no new credentials, no new
+ * environment variable. Follows the getSupplierTokenRotationClient
+ * precedent above. Callers that run inside the request transaction
+ * (logout, invite creation, TOTP status) stay on basePrisma / the
+ * request-scoped proxy.
+ */
+export function getAuthClient(): PrismaClient {
+  if (!globalForPrisma.authPrisma) {
+    globalForPrisma.authPrisma = new PrismaClient(
+      runtimeDatabaseUrl ? { datasources: { db: { url: runtimeDatabaseUrl } } } : undefined,
+    );
+  }
+  return globalForPrisma.authPrisma;
 }
 
 // Existing services import this object once. The proxy transparently routes

@@ -42,6 +42,14 @@ const mockBasePrisma = {
   $transaction: jest.fn((callback: (tx: typeof mockTransactionClient) => unknown) => callback(mockTransactionClient)),
 };
 
+// Dedicated auth pool (#1358): the auth service's self-contained
+// transactions must run here, not on basePrisma's single-connection
+// request pool. The two mocks are distinct objects so the regression
+// test below can prove which pool each method uses.
+const mockAuthPrisma = {
+  $transaction: jest.fn((callback: (tx: typeof mockTransactionClient) => unknown) => callback(mockTransactionClient)),
+};
+
 const mockPrisma = {
   organizationInvite: {
     create: jest.fn(),
@@ -57,7 +65,7 @@ const mockSendTeamInvite = jest.fn().mockResolvedValue({ sent: true });
 const mockRecordOutbound = jest.fn().mockResolvedValue({ created: true });
 const mockScheduleEmailInBackground = jest.fn((send: () => Promise<void>) => setImmediate(() => void send()));
 
-jest.mock("../db/client", () => ({ basePrisma: mockBasePrisma, prisma: mockPrisma }));
+jest.mock("../db/client", () => ({ basePrisma: mockBasePrisma, getAuthClient: jest.fn(() => mockAuthPrisma), prisma: mockPrisma }));
 jest.mock("../modules/email/service", () => ({
   emailService: {
     sendPasswordReset: mockSendPasswordReset,
@@ -84,6 +92,9 @@ describe("AuthService", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockBasePrisma.$transaction.mockImplementation((callback: (tx: typeof mockTransactionClient) => unknown) =>
+      callback(mockTransactionClient)
+    );
+    mockAuthPrisma.$transaction.mockImplementation((callback: (tx: typeof mockTransactionClient) => unknown) =>
       callback(mockTransactionClient)
     );
     mockTransactionClient.userTotpCredential.findUnique.mockResolvedValue(null);
@@ -721,6 +732,43 @@ describe("AuthService", () => {
     mockTransactionClient.organizationMembership.findMany.mockResolvedValue([]);
 
     await expect(new AuthService().listMemberships("user-1")).resolves.toEqual([]);
+  });
+
+  it("runs membership listing on the dedicated auth client, not the shared request pool (#1358)", async () => {
+    // Regression: GET /api/v1/auth/memberships 500d with "Unable to start
+    // a transaction in the given time" because listMemberships opened its
+    // transaction on basePrisma, whose single Vercel pool connection was
+    // held by another request's request-scoped transaction. The auth
+    // service's self-contained transactions must use getAuthClient().
+    mockTransactionClient.organizationMembership.findMany.mockResolvedValue([
+      { orgId: "org-1", role: "owner", createdAt: new Date("2026-01-01T00:00:00Z") },
+    ]);
+    mockTransactionClient.organization.findUnique.mockResolvedValue({ id: "org-1", name: "My Workspace" });
+
+    await new AuthService().listMemberships("user-1");
+
+    expect(mockAuthPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mockBasePrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("runs login on the dedicated auth client, not the shared request pool (#1358)", async () => {
+    const passwordHash = await hashPassword("correct-password");
+    mockTransactionClient.appUser.findUnique.mockResolvedValue({
+      id: "user-1",
+      authSubject: "local:abc",
+      email: "owner@example.com",
+      fullName: "Owner Person",
+      isActive: true,
+      passwordHash,
+    });
+    mockTransactionClient.organizationMembership.findFirst.mockResolvedValue({ id: "membership-1", orgId: "org-1", role: "owner" });
+    mockTransactionClient.organization.findUnique.mockResolvedValue({ id: "org-1", name: "Acme Co" });
+
+    await new AuthService().login({ email: "owner@example.com", password: "correct-password" });
+
+    // login + issueSession both run on the auth client.
+    expect(mockAuthPrisma.$transaction).toHaveBeenCalledTimes(2);
+    expect(mockBasePrisma.$transaction).not.toHaveBeenCalled();
   });
 
   it("selects a workspace and issues a session bound to the selected membership", async () => {

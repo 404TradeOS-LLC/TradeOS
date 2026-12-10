@@ -18,7 +18,7 @@ jest.mock("../db/client", () => {
       const result = await query(args); await mockAfterTokenRead(); return result;
     } },
   } });
-  return { basePrisma: extended, prisma: extended };
+  return { basePrisma: extended, prisma: extended, getAuthClient: () => extended };
 });
 
 import { basePrisma } from "../db/client";
