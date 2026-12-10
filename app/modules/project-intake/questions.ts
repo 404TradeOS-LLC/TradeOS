@@ -24,6 +24,46 @@ const hasUnitCount = (scope: string, unit: string): boolean =>
   new RegExp(`\\d+[^.]*\\b${unit}`, "i").test(scope) ||
   new RegExp(`\\b(one|two|three|four|five|six|seven|eight|nine|ten)\\b[^.]*\\b${unit}`, "i").test(scope);
 
+// ── Punch-list quantity detection ─────────────────────────────────────────
+// A numbered-list marker ("1.", "2)") is list formatting, never a work
+// quantity — strip it before any quantity check, so a numbered list with
+// no per-item amounts does not mark quantities answered. A number then
+// counts only as a work quantity when it sits next to a unit/count word
+// ("2 hours", "600 sq ft", "4-ft cabinet", "11 windows") or a dimension
+// pair ("8x8"). A bare digit with no unit ("Condo #3") is an identifier,
+// not a quantity; a number word must be a whole word ("one" in "done"
+// is not a count).
+const QUANTITY_UNIT_WORDS = [
+  "hours?", "hrs?", "minutes?", "mins?",
+  "sq\\.?\\s*ft", "square\\s*feet", "sf", "lf", "linear\\s*(?:feet|ft)",
+  "ft", "feet", "inch(?:es)?", "yd", "yard(?:s)?", "sq", "squares?",
+  "ea", "each", "gallons?", "quarts?", "coats?", "tubes?", "boxes?",
+  "sheets?", "rolls?", "bags?", "cans?", "pieces?", "items?",
+  "windows?", "doors?", "cabinets?", "rooms?", "switch(?:es)?",
+  "outlets?", "fixtures?", "lights?", "faucets?", "toilets?", "sinks?",
+  "vents?", "steps?", "posts?", "panels?", "boards?", "sets?", "pairs?",
+  "openings?", "circuits?",
+].join("|");
+const NUMBER_WORDS = "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve";
+
+const hasWorkQuantity = (scope: string): boolean => {
+  const withoutMarkers = scope.replace(/\b\d+[.)](?=\s|$)/g, " ");
+  // Dimension pair: 8x8, 12 x 16.
+  if (/\b\d+\s*x\s*\d+\b/.test(withoutMarkers)) return true;
+  // Digit + optional hyphen + unit word ("2 hours", "3.875 hrs").
+  if (new RegExp(`\\b\\d+(?:\\.\\d+)?\\s*-?\\s*(?:${QUANTITY_UNIT_WORDS})\\b`).test(withoutMarkers)) return true;
+  // Spelled-out number, with at most two filler words before the unit
+  // ("five labor hours", "two punch list items").
+  if (
+    new RegExp(`\\b(?:${NUMBER_WORDS})\\b(?:\\s+\\w+){0,2}\\s+(?:${QUANTITY_UNIT_WORDS})\\b`).test(
+      withoutMarkers
+    )
+  ) {
+    return true;
+  }
+  return false;
+};
+
 // ── Per-trade field definitions ─────────────────────────────────────────────
 
 const TRADE_FIELDS: Record<Trade, FieldCheck[]> = {
@@ -212,10 +252,19 @@ const UNRECOGNIZED_TRADE_FIELD: FieldCheck = {
 // missing, although the project type was known). These fields ask about
 // the list itself instead.
 const PUNCH_LIST_FIELDS: FieldCheck[] = [
-  { field: "punch-list items", question: "Are all punch-list items listed, or are there more items to add?", reason: "A punch list is only complete when every item is named.", importance: "Critical", isAnswered: (s) => /\d+[.)]\s+\S/.test(s) },
-  { field: "item quantities", question: "Are quantities or measurements given for each punch-list item?", reason: "Per-item quantities drive the per-line pricing.", importance: "Recommended", isAnswered: (s) => /\d/.test(s) || mentions(s, "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve") },
-  { field: "owner-supplied materials", question: "Which materials are owner-supplied versus contractor-supplied?", reason: "Owner-supplied items must not be priced as contractor materials.", importance: "Recommended", isAnswered: (s) => mentions(s, "owner-supplied", "owner supplied", "supplied by owner", "owner provides") },
-  { field: "exclusions", question: "Are there items explicitly excluded from this punch list?", reason: "Stated exclusions keep the estimate from pricing work the owner does not want.", importance: "Optional", isAnswered: (s) => mentions(s, "not included", "excluding", "excluded") },
+  { field: "punch-list items", question: "Are all punch-list items listed, or are there more items to add?", reason: "A punch list is only complete when every item is named.", importance: "Critical", isAnswered: (s) =>
+    // A numbered list, an explicit completeness statement ("All items
+    // listed"), or a nonnumeric enumeration (a bullet list) all name the
+    // items — none of them requires numeric markers.
+    /\d+[.)]\s+\S/.test(s) ||
+    /\ball items listed\b/.test(s) ||
+    /\bcomplete (?:punch[- ]?list|list)\b/.test(s) ||
+    /\blist is complete\b/.test(s) ||
+    /\bno (?:more|further|additional) items\b/.test(s) ||
+    /(?:^|\n)\s*[-•*–]\s+\S/.test(s) },
+  { field: "item quantities", question: "Are quantities or measurements given for each punch-list item?", reason: "Per-item quantities drive the per-line pricing.", importance: "Recommended", isAnswered: hasWorkQuantity },
+  { field: "owner-supplied materials", question: "Which materials are owner-supplied versus contractor-supplied?", reason: "Owner-supplied items must not be priced as contractor materials.", importance: "Recommended", isAnswered: (s) => mentions(s, "owner-supplied", "owner supplied", "supplied by owner", "owner provides", "contractor-supplied", "contractor supplied", "supplied by contractor", "contractor provides") },
+  { field: "exclusions", question: "Are there items explicitly excluded from this punch list?", reason: "Stated exclusions keep the estimate from pricing work the owner does not want.", importance: "Optional", isAnswered: (s) => mentions(s, "not included", "excluding", "excluded", "no exclusions", "no exclusion", "none excluded", "nothing excluded") },
   { field: "site access", question: "Is site access arranged for the punch-list visit?", reason: "Access determines whether the work can be scheduled.", importance: "Optional", isAnswered: (s) => /\b(access|key|lockbox|occupied|vacant)\b/.test(s) },
 ];
 

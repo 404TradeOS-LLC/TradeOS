@@ -294,6 +294,63 @@ describe("buildProjectIntake", () => {
     });
   });
 
+  // ── Punch-list questions (CodeRabbit #1371, 09:33 review) ─────────────
+  describe("Punch-list follow-up questions accept answered fields.", () => {
+    it("accepts a bullet list plus an explicit completeness statement (thread: completeness)", () => {
+      const result = buildProjectIntake(
+        "Final punch list:\n- Touch up paint: 2 hours\n- Repair drywall: 3 hours\nAll items listed"
+      );
+      expect(result.projectType).toBe("Punch List / Final Cleanup");
+      expect(result.missingInformation.map((item) => item.field)).not.toContain("punch-list items");
+      // Sourcing and site access are still genuinely open; exclusions too.
+      expect(result.confidenceScore.score).toBe(86);
+    });
+
+    it("does not treat list numbering as a work quantity (thread: quantities)", () => {
+      const result = buildProjectIntake("Final punch list: 1. Touch up paint. 2. Repair drywall.");
+      expect(result.missingInformation.map((item) => item.field)).toContain("item quantities");
+      expect(result.confidenceScore.score).toBe(78);
+    });
+
+    it("still accepts explicit counts and measurements as quantities (thread: quantities guard)", () => {
+      const result = buildProjectIntake(
+        "Final punch list: 1. Touch up paint: 2 hours. 2. Repair drywall: 3 hours."
+      );
+      expect(result.missingInformation.map((item) => item.field)).not.toContain("item quantities");
+      expect(result.confidenceScore.score).toBe(86);
+    });
+
+    it("does not accept 'one' inside 'done' as a quantity word (thread: quantities guard)", () => {
+      const result = buildProjectIntake(
+        "Final punch list: 1. Touch up paint — already done. 2. Repair drywall."
+      );
+      expect(result.missingInformation.map((item) => item.field)).toContain("item quantities");
+    });
+
+    it("accepts contractor-supplied materials as answered sourcing (thread: sourcing)", () => {
+      const result = buildProjectIntake(
+        "Final punch list: 1. Touch up paint: 2 hours. 2. Repair drywall: 3 hours. All materials contractor-supplied."
+      );
+      expect(result.missingInformation.map((item) => item.field)).not.toContain("owner-supplied materials");
+      expect(result.confidenceScore.score).toBe(94);
+    });
+
+    it("accepts 'No exclusions' as an answered exclusions field (thread: exclusions)", () => {
+      const result = buildProjectIntake(
+        "Final punch list: 1. Touch up paint: 2 hours. 2. Repair drywall: 3 hours. No exclusions."
+      );
+      expect(result.missingInformation.map((item) => item.field)).not.toContain("exclusions");
+      expect(result.confidenceScore.score).toBe(89);
+    });
+
+    it("still accepts 'No work excluded' as an answered exclusions field (thread: exclusions guard)", () => {
+      const result = buildProjectIntake(
+        "Final punch list: 1. Touch up paint: 2 hours. 2. Repair drywall: 3 hours. No work excluded."
+      );
+      expect(result.missingInformation.map((item) => item.field)).not.toContain("exclusions");
+    });
+  });
+
   describe("A genuinely unrecognized scope still asks what type of project this is.", () => {
     const result = buildProjectIntake("asdf qwer zxcv");
 
