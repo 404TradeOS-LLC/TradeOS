@@ -34,17 +34,40 @@ const PUNCH_LIST_SIGNALS = [
  * punch-list signal and names work in at least two distinct trades. A
  * single-trade scope that happens to mention a touch-up ("touch up the
  * bathroom paint") stays single-trade — the multi-trade requirement is
- * what separates a punch list from one trade's finish work.
+ * what separates a punch list from one trade's finish work. A room name
+ * is not a work activity: "bathroom" names where the painting happens,
+ * not a second trade, so a trade counts only when the scope matches one
+ * of its non-room keywords.
  */
 export function isPunchListScope(scope: string): boolean {
   const normalized = scope.toLowerCase();
   if (!PUNCH_LIST_SIGNALS.some((signal) => normalized.includes(signal))) return false;
   const trades = new Set<Trade>();
   for (const rule of TRADE_RULES) {
-    if (rule.keywords.some((keyword) => normalized.includes(keyword))) trades.add(rule.trade);
+    if (
+      rule.keywords.some(
+        (keyword) => !ROOM_ONLY_KEYWORDS.has(keyword) && normalized.includes(keyword)
+      )
+    ) {
+      trades.add(rule.trade);
+    }
   }
   return trades.size >= 2;
 }
+
+// Trade-rule keywords that name a room and no work: "bathroom", "kitchen",
+// "garage" and their variants. "Kitchen remodel" and "bath remodel" are
+// NOT in this set — they name work, so they still count.
+const ROOM_ONLY_KEYWORDS = new Set([
+  "bathroom",
+  "master bath",
+  "kitchen",
+  "garage",
+  "attached garage",
+  "detached garage",
+  "garage bay",
+  "car garage",
+]);
 
 // Ordered by trade name only for readability — matching itself is score-based, not order-based,
 // so overlapping vocabulary (e.g. "replace" appearing under multiple trades) can't cause an

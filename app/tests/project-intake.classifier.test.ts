@@ -1,4 +1,4 @@
-import { classifyScope } from "../modules/project-intake/classifier";
+import { classifyScope, isPunchListScope } from "../modules/project-intake/classifier";
 
 describe("classifyScope", () => {
   it("keeps a multiword keyword intact when splitting clauses (Codex P2, #1265)", () => {
@@ -31,5 +31,24 @@ describe("classifyScope", () => {
 
   it("keeps a single-trade touch-up scope single-trade", () => {
     expect(classifyScope("Touch up the living room paint.").trade).toBe("Painting");
+  });
+});
+
+describe("isPunchListScope (CodeRabbit #1371 thread 7)", () => {
+  it("does not count a room name as a second work trade", () => {
+    // "bathroom" names where the painting happens, not a second trade.
+    expect(isPunchListScope("Touch up the bathroom paint.")).toBe(false);
+    expect(isPunchListScope("Touch up the garage paint.")).toBe(false);
+    expect(classifyScope("Touch up the bathroom paint.").projectType).not.toBe(
+      "Punch List / Final Cleanup"
+    );
+  });
+
+  it("still counts distinct work activities across trades", () => {
+    expect(
+      isPunchListScope(
+        "Final Punch List & Cleanup\nBathtub deep cleaning. Cabinet painting: one 4-ft. cabinet."
+      )
+    ).toBe(true);
   });
 });
