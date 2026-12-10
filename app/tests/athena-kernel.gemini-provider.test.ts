@@ -393,7 +393,7 @@ describe("GoogleGeminiAthenaProvider", () => {
     expect(caught).toBeInstanceOf(AthenaKernelError);
     expect(caught).toMatchObject({ code: "athena_provider_empty_response", inputTokens: 2900, outputTokens: 350, model: GEMINI_DEFAULT_MODEL });
     // (2900 x $0.30 + 350 x $2.50) / 1M = $0.001745.
-    expect((caught as AthenaKernelError).estimatedUsd).toBeCloseTo(0.001745);
+    expect((caught as AthenaKernelError).estimatedUsd).toBeCloseTo(0.001745, 9);
   });
 
   it("uses reported aggregate usage when a blocked prompt has no output breakdown", async () => {
@@ -422,7 +422,7 @@ describe("GoogleGeminiAthenaProvider", () => {
       message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000),
     });
     expect(result.outputTokens).toBe(350);
-    expect(result.estimatedUsd).toBeCloseTo(0.001745);
+    expect(result.estimatedUsd).toBeCloseTo(0.001745, 9);
   });
 
   it("keeps cost unknown when the aggregate is lower than the prompt count", async () => {
