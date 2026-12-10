@@ -1,5 +1,5 @@
 import { classifyAthenaIntent } from "../modules/athena-router/classifier";
-import { parseCodeReferenceQuery } from "../modules/athena-router/codeReferences";
+import { deriveDocumentSearchQuery, parseCodeReferenceQuery } from "../modules/athena-router/codeReferences";
 import { routeAthenaRequest } from "../modules/athena-router/router";
 import type { AthenaRoutingStrategy } from "../modules/athena-router/types";
 
@@ -285,5 +285,39 @@ describe("parseCodeReferenceQuery", () => {
     // No location at all, and a county with no state.
     expect(parseCodeReferenceQuery("Do I need a permit?")).toBeNull();
     expect(parseCodeReferenceQuery("Vigo County")).toBeNull();
+  });
+});
+
+describe("deriveDocumentSearchQuery", () => {
+  it("removes the parsed location so a federal passage is not rejected for missing it", () => {
+    // CodeRabbit round on PR #1280, thread 1 of 8: the federal
+    // scaffold passage never mentions Vigo, so "vigo" and "county"
+    // must not ride along as search terms.
+    expect(deriveDocumentSearchQuery("How much does a scaffold cost in Vigo County, IN?")).toBe(
+      "How much does a scaffold cost"
+    );
+    expect(deriveDocumentSearchQuery("What permits do I need in Vigo County, IN?")).toBe(
+      "What permits do I need"
+    );
+  });
+
+  it("removes a mid-message location and keeps the rest of the question", () => {
+    expect(deriveDocumentSearchQuery("What permits do I need in Texas for electrical work?")).toBe(
+      "What permits do I need electrical work?"
+    );
+    expect(deriveDocumentSearchQuery("Do I need a permit for electrical work in Indiana?")).toBe(
+      "Do I need a permit electrical work"
+    );
+  });
+
+  it("returns the message unchanged when no location parses", () => {
+    expect(deriveDocumentSearchQuery("scaffold fall protection")).toBe("scaffold fall protection");
+    expect(deriveDocumentSearchQuery("Do I need a permit?")).toBe("Do I need a permit?");
+    expect(deriveDocumentSearchQuery("Vigo County")).toBe("Vigo County");
+  });
+
+  it("returns a bare location reply unchanged — stripping it would leave nothing to search", () => {
+    expect(deriveDocumentSearchQuery("Vigo County, IN")).toBe("Vigo County, IN");
+    expect(deriveDocumentSearchQuery("Texas")).toBe("Texas");
   });
 });

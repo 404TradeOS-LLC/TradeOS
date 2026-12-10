@@ -1,5 +1,6 @@
 import { ATHENA_CONTEXT_BUDGET, ATHENA_PROVIDER_AGGREGATE_BUDGET } from "../athena-context-engine/budget";
 import { formatClaimTag } from "./claims";
+import { DOCUMENT_FACT_MAX_BODY_LENGTH } from "../knowledge-runtime/documentSearch";
 import { resolveAthenaProviderConfiguration, resolveGeminiModel } from "./configuration";
 import { AthenaKernelError, athenaCancellationError, athenaProviderError, athenaServiceError, athenaTimeoutError } from "./errors";
 import type { AthenaAIContext, AthenaClaim, AthenaProviderSection } from "./types";
@@ -308,6 +309,41 @@ function renderKnowledgeSection(data: unknown, claims?: Map<string, AthenaClaim>
     const header = `${name}${type ? ` [${type}]` : ""}${category ? ` (${category}${trade ? `, ${trade}` : ""})` : ""}`;
     const pricing = price ? ` — ${price}${unit ? ` per ${unit}` : ""}` : unit ? ` — per ${unit}` : "";
     lines.push(`- ${header}${description ? `: ${description}` : ""}${pricing}${provenance ? ` [provenance: ${provenance}]` : ""}${tag ? ` ${tag}` : ""}`);
+  }
+  // AIE-011 (CodeRabbit round 5, #1280 thread 3): admitted document
+  // passages render here, with their citation and claim tag — the
+  // model previously never saw the passage or its citation even
+  // though the verifier received a fact claim for it. Rendering and
+  // claims share one admission decision: when the claim set is
+  // present (the provider's second pass), only rows with a claim
+  // render, so a row the builder skipped (unquotable, expired,
+  // wrong jurisdiction) never reaches the model as evidence. The
+  // measurement pass runs without claims, so it renders every
+  // provider-admitted row — measured bytes are then an upper bound
+  // on the tagged rendering, and the admitted set cannot change
+  // between passes. The phrase is normalized exactly as
+  // `readDocumentRow` (claims.ts) normalizes it, so the model sees
+  // the phrase the claim carries.
+  for (const entry of asArray(data.documents)) {
+    if (!isRecord(entry)) continue;
+    const passageId = asText(entry.passageId);
+    if (!passageId) continue;
+    const phrase = asText(entry.bodyText)?.replace(/\s+/g, " ").trim();
+    if (!phrase || phrase.length > DOCUMENT_FACT_MAX_BODY_LENGTH) continue;
+    const tag = claims ? claimTagFor(claims, passageId) : undefined;
+    if (claims && !tag) continue;
+    // Same source identity as the claim builder
+    // (`documentSubjectForPassage`, claims.ts): title head before
+    // " — ", else publisher + locator.
+    const titleHead = asText(entry.title)?.split(" — ")[0]?.trim();
+    const locator = asText(entry.sourceLocator);
+    const publisher = asText(entry.publisher);
+    const subject = titleHead || (publisher && locator ? `${publisher} ${locator}` : undefined);
+    if (!subject) continue;
+    const edition = asText(entry.edition);
+    const citationParts = [publisher, locator, edition].filter(Boolean);
+    const citation = citationParts.length > 0 ? ` [source: ${citationParts.join(", ")}]` : "";
+    lines.push(`- ${subject} — ${phrase}${citation}${tag ? ` ${tag}` : ""}`);
   }
   if (lines.length === 0) {
     const stats = isRecord(data.stats) ? data.stats : undefined;

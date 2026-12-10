@@ -50,6 +50,21 @@ select format('revoke all privileges on table public.team_time_location_stops fr
 where to_regclass('public.team_time_location_stops') is not null
 \gexec
 
+-- AIE-011 §2 (CodeRabbit round on PR #1280): the runtime role must
+-- have no effective DML on `knowledge_document_passage` on EVERY
+-- provisioning run. The broad grant above re-grants it, and the
+-- importer-only revoke below used to be skipped on a runtime-only
+-- re-run (a normal deployment), silently restoring runtime writes.
+-- This unconditional revoke runs whether or not the importer
+-- variables are passed, so a deployment re-run can never re-grant
+-- runtime writes. Default privileges still cannot be scoped to one
+-- table: if the passage table is ever dropped and recreated, the
+-- broad default-privileges grant re-applies — re-run this script
+-- with the importer variables after any such migration.
+select format('revoke insert, update, delete on table public.knowledge_document_passage from %I', :'role_name')
+where exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'knowledge_document_passage')
+\gexec
+
 grant usage, select on all sequences in schema public to :"role_name";
 grant execute on all functions in schema public to :"role_name";
 
@@ -112,3 +127,76 @@ select format(
 )
 where to_regprocedure('tradeos_private.consume_abc_oauth_state(text,text)') is not null
 \gexec
+
+-- AIE-011 §2 (CodeRabbit round on PR #1280): separate database roles
+-- for the document runtime and the document importer. The runtime
+-- role must have no effective mutation grants on
+-- `knowledge_document_passage` — the RLS ingestion-flag policies
+-- alone do not establish that, because the runtime role can set the
+-- flag itself. The grant is the effective boundary: a role without
+-- a DML grant cannot write even with the flag set, while the flag
+-- policies stay as defense in depth.
+--
+-- This block runs ONLY when the script is invoked with the importer
+-- role variables. A plain re-run without them skips it entirely, so
+-- re-provisioning the runtime role alone never breaks the importer
+-- before its role exists. Operator step — one invocation, no gap
+-- (the importer role is created and granted in the same run; the
+-- runtime DML revoke above runs on every invocation), then set
+-- KNOWLEDGE_IMPORTER_DATABASE_URL for the operator running
+-- scripts/import-documents.ts:
+--   psql "$DATABASE_ADMIN_URL" -v ON_ERROR_STOP=1 \
+--     -v role_name="tradeos_app" -v role_password="..." \
+--     -v importer_role_name="tradeos_importer" \
+--     -v importer_role_password="..." \
+--     -f app/scripts/sql/provision-app-role.sql
+-- Both importer variables must be passed together; the script fails
+-- loudly if the password is missing rather than creating a role
+-- with no usable password. Passwords come from the secret manager /
+-- CI variable store, never from this file.
+--
+-- The importer role gets SELECT/INSERT/UPDATE (no DELETE) on the
+-- passage table only — withdrawals update `publication_state`, they
+-- never delete — and no grants on any other table. The runtime role
+-- keeps SELECT on the passage table (its reads go through the
+-- approved/published RLS policy) and loses INSERT/UPDATE/DELETE on
+-- it. Neither role is a member of the other, and the importer role
+-- has no BYPASSRLS attribute, so the ingestion-flag policies still
+-- gate its writes.
+--
+-- Limitation, recorded: the `ALTER DEFAULT PRIVILEGES` grant above
+-- covers future tables, and default privileges cannot be scoped to
+-- one table — if `knowledge_document_passage` is ever dropped and
+-- recreated, the broad grant would re-apply to it. The unconditional
+-- revoke above runs on every invocation of this script, so re-run
+-- it after any such migration to re-apply the revoke.
+--
+-- The ingestion SELECT policy is also bound to the importer role
+-- here, where its name is known (the migration cannot name it): the
+-- migration's flag-only policy is permissive, and permissive
+-- policies combine with OR, so it would otherwise let any session
+-- that sets the flag — including the runtime role — read pending and
+-- withdrawn rows. After this runs once, the binding persists across
+-- runtime-only re-runs; the runtime role keeps only the approved
+-- current/superseded SELECT policy. Until importer provisioning
+-- runs once, the migration's permissive policy stands — provision
+-- the importer role before relying on this boundary.
+\if :{?importer_role_name}
+select format('alter role %I with login password %L', :'importer_role_name', :'importer_role_password')
+where exists (select 1 from pg_roles where rolname = :'importer_role_name')
+union all
+select format('create role %I login password %L nosuperuser nocreatedb nocreaterole noinherit', :'importer_role_name', :'importer_role_password')
+where not exists (select 1 from pg_roles where rolname = :'importer_role_name')
+\gexec
+
+select format('grant usage on schema public to %I', :'importer_role_name')
+\gexec
+
+select format('grant select, insert, update on table public.knowledge_document_passage to %I', :'importer_role_name')
+where exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'knowledge_document_passage')
+\gexec
+
+select format('alter policy knowledge_document_passage_ingest_select_policy on public.knowledge_document_passage to %I', :'importer_role_name')
+where exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'knowledge_document_passage' and policyname = 'knowledge_document_passage_ingest_select_policy')
+\gexec
+\endif

@@ -1,4 +1,5 @@
 import {
+  EVAL_DOCUMENT_CASES,
   EVAL_ESTIMATE_CASES,
   EVAL_RETRIEVAL_CASES,
   EVAL_ROUTING_CASES,
@@ -188,14 +189,19 @@ describe("AIE-031 eval fixtures", () => {
     expect(EVAL_RETRIEVAL_CASES.filter((c) => c.corpus === "reference-assemblies")).toHaveLength(1);
   });
 
-  test("estimate cases cover scope-parse, assembly-match, line-total, and stated-total", () => {
-    expect(EVAL_ESTIMATE_CASES).toHaveLength(16);
+  test("estimate cases cover scope-parse, assembly-match, line-total, stated-total, and document truth-protocol", () => {
+    expect(EVAL_ESTIMATE_CASES).toHaveLength(17);
     expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "scope-parse")).toHaveLength(2);
     expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "assembly-match")).toHaveLength(3);
     expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "line-total")).toHaveLength(3);
     expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "stated-total-parse")).toHaveLength(1);
     expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "stated-total-variance")).toHaveLength(4);
     expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "stated-total-truth-protocol")).toHaveLength(3);
+    expect(EVAL_ESTIMATE_CASES.filter((c) => c.kind === "document-truth-protocol")).toHaveLength(1);
+  });
+
+  test("document retrieval cases cover the shared fixture corpus (AIE-011)", () => {
+    expect(EVAL_DOCUMENT_CASES).toHaveLength(11);
   });
 
   test("routing cases cover every router intent", () => {
@@ -252,6 +258,7 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     console.log(formatEvalReport(report));
 
     expect(report.retrieval.cases).toHaveLength(EVAL_RETRIEVAL_CASES.length);
+    expect(report.documents.cases).toHaveLength(EVAL_DOCUMENT_CASES.length);
     expect(report.estimates.cases).toHaveLength(EVAL_ESTIMATE_CASES.length);
     expect(report.routing.cases).toHaveLength(EVAL_ROUTING_CASES.length);
     expect(Number.isFinite(report.aggregate)).toBe(true);
@@ -266,6 +273,7 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     }
 
     expect(report.retrieval.micro.f1).toBeGreaterThanOrEqual(BASELINE_RETRIEVAL_F1_FLOOR);
+    expect(report.documents.micro.f1).toBe(1);
     expect(report.estimates.accuracy).toBeGreaterThanOrEqual(BASELINE_ESTIMATE_ACCURACY_FLOOR);
     expect(report.aggregate).toBeGreaterThanOrEqual(BASELINE_AGGREGATE_FLOOR);
     expect(report.routing.intentAccuracyReport.rate).toBeGreaterThanOrEqual(BASELINE_ROUTING_ACCURACY_FLOOR);
@@ -273,10 +281,13 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
 
     // AIE-032: every aggregate rate carries its sample size and a 95%
     // Wilson interval. Baseline: 14 judged TPs, 0 FP, 0 FN (precision and
-    // recall both 14/14); estimate accuracy 16/16 (8 original — AM-003
+    // recall both 14/14); estimate accuracy 17/17 (8 original — AM-003
     // fixed Dec 2, 2026, the mixed window + roof-flashing scope now
     // resolves to Windows with a window assembly in the top 5 — plus 8
-    // stated-total ST-001–ST-008, fix-list item 17 part 2).
+    // stated-total ST-001–ST-008, fix-list item 17 part 2, plus the
+    // AIE-011 document truth-protocol case DOC-TP-001); document
+    // retrieval 9 judged TPs, 0 FP, 0 FN (precision and recall both
+    // 9/9) in the separate documents section.
     expect(report.retrieval.micro.precisionReport).toEqual({
       rate: 1,
       n: 14,
@@ -289,14 +300,26 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
     });
     expect(report.retrieval.micro.f1Interval.lower).toBeCloseTo(0.784683, 6);
     expect(report.retrieval.micro.f1Interval.upper).toBe(1);
+    expect(report.documents.micro.precisionReport).toEqual({
+      rate: 1,
+      n: 9,
+      interval: { lower: expect.closeTo(0.700847, 6), upper: 1 },
+    });
+    expect(report.documents.micro.recallReport).toEqual({
+      rate: 1,
+      n: 9,
+      interval: { lower: expect.closeTo(0.700847, 6), upper: 1 },
+    });
+    expect(report.documents.micro.f1Interval.lower).toBeCloseTo(0.700847, 6);
+    expect(report.documents.micro.f1Interval.upper).toBe(1);
     expect(report.estimates.accuracyReport).toEqual({
       rate: 1,
-      n: 16,
-      interval: { lower: expect.closeTo(0.806387, 6), upper: 1 },
+      n: 17,
+      interval: { lower: expect.closeTo(0.815676, 6), upper: 1 },
     });
     // The aggregate interval is the mean of the F1 and accuracy interval
     // endpoints (derived, not a direct binomial interval).
-    expect(report.aggregateInterval.lower).toBeCloseTo((0.784683 + 0.806387) / 2, 5);
+    expect(report.aggregateInterval.lower).toBeCloseTo((0.784683 + 0.815676) / 2, 5);
     expect(report.aggregateInterval.upper).toBe(1);
     expect(report.aggregateInterval.lower).toBeLessThanOrEqual(report.aggregate);
     expect(report.aggregate).toBeLessThanOrEqual(report.aggregateInterval.upper);
@@ -351,13 +374,16 @@ describe("AIE-031 eval baseline (full run, deterministic)", () => {
   test("printed report shows sample sizes and 95% intervals next to every rate", () => {
     const text = formatEvalReport(runAthenaEval());
     expect(text).toContain("n=14");
-    expect(text).toContain("n=16");
     expect(text).toContain("n=42");
+    expect(text).toContain("n=9");
+    expect(text).toContain("n=17");
     expect(text).toContain("95% CI");
     expect(text).toContain("[0.7847, 1.0000]");
-    expect(text).toContain("[0.8064, 1.0000]");
     expect(text).toContain("[0.9162, 1.0000]");
+    expect(text).toContain("[0.7008, 1.0000]");
+    expect(text).toContain("[0.8157, 1.0000]");
     expect(text).toContain("Routing (AIE-019");
+    expect(text).toContain("Documents (AIE-011");
     // Derived ranges (F1, aggregate) propagate component 95% endpoints, so
     // their joint coverage is only bounded below (Bonferroni) — they must
     // never be labelled a 95% CI.
@@ -375,7 +401,7 @@ describe("AIE-031 eval report verdict (provenance)", () => {
   // accuracy 1.0 / aggregate 1.0 since the Dec 4, 2026 floor raise) —
   // `evalReportPasses` compares against the module floor constants, so
   // this fixture must track the floors: a report below them fails.
-  const floors = { f1: 1, accuracy: 1, aggregate: 1, routingAccuracy: 1 };
+  const floors = { f1: 1, accuracy: 1, aggregate: 1, routingAccuracy: 1, documentsF1: 1 };
 
   test("passes when every floor holds and every case's provenance holds", () => {
     expect(evalReportPasses({ ...floors, provenanceOk: [true, true] })).toBe(true);
@@ -391,5 +417,9 @@ describe("AIE-031 eval report verdict (provenance)", () => {
 
   test("fails when routing intent accuracy falls below its floor", () => {
     expect(evalReportPasses({ ...floors, routingAccuracy: 15 / 16, provenanceOk: [true, true] })).toBe(false);
+  });
+
+  test("fails when document retrieval F1 falls below its floor", () => {
+    expect(evalReportPasses({ ...floors, documentsF1: 8 / 9, provenanceOk: [true, true] })).toBe(false);
   });
 });

@@ -20,6 +20,7 @@ import { assertValidAthenaPlan } from "../athena-planner/resultValidation";
 import type { AthenaPlanCandidateTool } from "../athena-planner/types";
 import { evaluateAthenaPermission } from "../athena-permissions/policy";
 import { parseCodeReferenceQuery } from "../athena-router/codeReferences";
+import { jurisdictionKeysForLocation } from "../knowledge-runtime/documentSearch";
 import { routeAthenaRequest, toAthenaRouterResult } from "../athena-router/router";
 import { buildAthenaSecurityAuditMetadata } from "../athena-security/audit";
 import { evaluateAthenaSecurityRisk } from "../athena-security/riskEngine";
@@ -472,6 +473,16 @@ export class AthenaKernelService {
           sections: Object.fromEntries(admitted.map((entry) => [entry.key, entry.section])),
           orgId: actor.orgId,
           userFacts: extractUserSuppliedFacts(message, input.requestId),
+          // AIE-011 jurisdiction (CodeRabbit round on PR #1280): the
+          // claim builder re-checks applicability against the same
+          // location the provider searched under, so a passage from
+          // another jurisdiction cannot become a fact claim even if a
+          // section assembled outside the provider carried it. Only
+          // code-reference turns have a parsed location; other turns
+          // stay unscoped.
+          ...(codeQuery
+            ? { jurisdictions: jurisdictionKeysForLocation(codeQuery.state, codeQuery.county) }
+            : {}),
         });
         // AIE-020 (C013) — the claim set is serialized on the kernel result,
         // so it is validated here, before it reaches the client or Gate 2.

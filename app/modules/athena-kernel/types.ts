@@ -127,6 +127,7 @@ export type EvidenceKind =
   | "org-record"           // contractor's own org-scoped row (Costbook, estimate, customer, job)
   | "knowledge-reference"  // shared vendored KE data (#1236 fallback); orgId is always null
   | "reviewed-registry"    // AIE-006 reviewed Costbook references / source-authority registry
+  | "document"             // AIE-011 admitted document passage; orgId is always null
   | "org-memory"           // Athena memory preference/fact, confidence-gated by writePolicy
   | "user-supplied"        // fact the contractor stated in their own request message
   | "owner-stated"         // contractor-stated amount on the stated-total path (fix-list item 17, part 2): the price's evidence is the contractor's statement, never a supplier price

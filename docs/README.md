@@ -531,7 +531,7 @@ The protected `.github/workflows/backfill-abc-materials.yml` operator workflow n
 
 ## Required app build memory
 
-The Verify repository workflow runs the app build with a 4 GiB Node heap limit. Changes to the workflow exercise both app and web jobs. The required integration and dependency audit checks still run.
+The Verify repository workflow runs the app build, the app typecheck step, and the integration-test step with a 4 GiB Node heap limit. Changes to the workflow exercise both app and web jobs. The required integration and dependency audit checks still run.
 
 ## Required integration context execution — 2026-10-13
 

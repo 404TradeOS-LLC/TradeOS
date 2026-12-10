@@ -68,6 +68,38 @@ export function parseCodeReferenceQuery(message: string): { state: string; count
   return null;
 }
 
+/**
+ * AIE-011 (CodeRabbit round on PR #1280): the document search terms
+ * for a question, with the parsed location removed. "How much does a
+ * scaffold cost in Vigo County, IN?" must not send "vigo" and
+ * "county" as search terms: the federal scaffold passage is admitted
+ * by the jurisdiction filter (US governs Vigo County) but the scorer
+ * rejects it because the passage never mentions Vigo — AND semantics
+ * on both the Postgres candidate fetch and the in-process scorer.
+ * The location stays in the jurisdiction filter, and the original
+ * message still goes to generation. When no location parses — or
+ * stripping it would leave nothing (a bare location reply such as
+ * "Vigo County, IN") — the message is returned unchanged, so that
+ * path keeps today's behavior. Mirrors parseCodeReferenceQuery's
+ * segment walk: the first segment that resolves to a real state is
+ * the location.
+ */
+export function deriveDocumentSearchQuery(message: string): string {
+  const segments = message.trim().split(/\b(?:in|for)\s+/i);
+  for (let i = 1; i < segments.length; i++) {
+    const location = LOCATION_SUFFIX.exec(segments[i]);
+    if (!location) continue;
+    const [, , rawState] = location;
+    if (!resolveStateCode(rawState.trim())) continue;
+    const stripped = [...segments.slice(0, i), ...segments.slice(i + 1)]
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return stripped.length > 0 ? stripped : message.trim();
+  }
+  return message.trim();
+}
+
 // State codes are uppercase in US_STATES; accept "tx" as well as "TX".
 // The full-name lookup stays case-insensitive ("texas" -> "TX").
 function resolveStateCode(rawState: string): string | undefined {

@@ -31,7 +31,7 @@ const EVIDENCE_ALLOWED_KEYS = new Set<string>([
 const CLAIM_REQUIRED_KEYS = ["id", "kind", "subjectId", "field", "value", "evidence", "state", "derivedAt"] as const;
 const CLAIM_ALLOWED_KEYS = new Set<string>([...CLAIM_REQUIRED_KEYS, "reason", "inputClaimIds", "supersededBy"]);
 
-const VALID_EVIDENCE_KINDS = new Set(["org-record", "knowledge-reference", "reviewed-registry", "org-memory", "user-supplied", "owner-stated", "derived"]);
+const VALID_EVIDENCE_KINDS = new Set(["org-record", "knowledge-reference", "reviewed-registry", "document", "org-memory", "user-supplied", "owner-stated", "derived"]);
 const VALID_CLAIM_KINDS = new Set(["amount", "measurement", "date", "status", "fact"]);
 const VALID_CLAIM_STATES = new Set(["verified", "unverified", "stale", "conflicting", "unknown"]);
 const VALID_PROVENANCE_STATUSES = new Set(["documented", "unverified-legacy", "placeholder"]);
