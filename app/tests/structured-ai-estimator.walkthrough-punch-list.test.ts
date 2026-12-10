@@ -307,3 +307,69 @@ describe("StructuredAIEstimatorService walkthrough punch list (Dec 9)", () => {
     }
   });
 });
+
+describe("repeated cost-item matches keep separate clause identities (CodeRabbit #1371 thread 5)", () => {
+  // Two window clauses match the same corpus record; the garage clause
+  // also says "No window replacement" (thread 6: the exclusion names
+  // window replacement, so window cleaning must stay available).
+  const REPEATED_WINDOW_SCOPE = [
+    "Final Punch List & Cleanup",
+    "1. Wash 11 accessible windows inside and out.",
+    "2. Wash 2 windows in the garage, inside and out. No window replacement.",
+    "3. Paint touch-ups: spot-touch up existing wall and trim paint.",
+  ].join("\n");
+
+  async function generateRepeatedDraft() {
+    return new StructuredAIEstimatorService().generateDraft({
+      estimateId: "estimate-1",
+      orgId: "org-1",
+      scopeOfWork: REPEATED_WINDOW_SCOPE,
+    });
+  }
+
+  it("drafts two window lines with distinct clause-scoped ids and clause-local quantities", async () => {
+    const result = await generateRepeatedDraft();
+    const windowLines = result.lineItems.filter(
+      (line) => line.description === "Window Cleaning - Inside and Out, Per Window"
+    );
+    expect(windowLines).toHaveLength(2);
+    expect(windowLines[0]?.quantity).toBe(11);
+    expect(windowLines[1]?.quantity).toBe(2);
+    expect(windowLines[0]?.draftLineItemId).not.toBe(windowLines[1]?.draftLineItemId);
+    for (const line of windowLines) {
+      expect(line.draftLineItemId).toMatch(/:clause-\d+$/);
+      expect(line.unitCost).toBe(15);
+      expect(line.targetId).toBeNull();
+    }
+  });
+
+  it("applies both repeated lines at their server-derived prices", async () => {
+    const draft = await generateRepeatedDraft();
+    const windowLines = draft.lineItems.filter(
+      (line) => line.description === "Window Cleaning - Inside and Out, Per Window"
+    );
+
+    const result = await new StructuredAIEstimatorService().applyReviewedDraft({
+      estimateId: "estimate-1",
+      orgId: "org-1",
+      lineItems: windowLines.map((line) => ({
+        draftLineItemId: line.draftLineItemId,
+        status: "accepted" as const,
+        quantity: line.quantity,
+        description: line.description,
+      })),
+    });
+
+    expect(result.applied).toHaveLength(2);
+    expect(result.skipped).toHaveLength(0);
+    expect(mockEstimateEngine.addLineItem).toHaveBeenCalledTimes(2);
+    expect(mockEstimateEngine.addLineItem).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ quantity: 11, unitCost: 15 })
+    );
+    expect(mockEstimateEngine.addLineItem).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ quantity: 2, unitCost: 15 })
+    );
+  });
+});

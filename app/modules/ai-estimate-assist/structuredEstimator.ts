@@ -128,13 +128,15 @@ export class StructuredAIEstimatorService {
     // keeps the whole-scope ranking, with exclusions applied.
     const candidateResults = (punchList
       ? this.selectPunchListCandidates(wholeScopeCandidates, scopeItems, exclusions)
-      : wholeScopeCandidates.filter((candidate) => !isExcludedCandidate(candidate.name, exclusions))
+      : wholeScopeCandidates
+          .filter((candidate) => !isExcludedCandidate(candidate.name, exclusions))
+          .map((candidate) => ({ candidate, clause: null as ScopeItem | null }))
     ).slice(0, punchList ? Math.min(Math.max(DEFAULT_DRAFT_LIMIT, scopeItems.length), MAX_PUNCH_LIST_CANDIDATES) : (input.limit ?? DEFAULT_DRAFT_LIMIT));
 
     const scopeLines = scopeItems.map((item) => toScopeDraftLineItem(item));
     const lineItems: StructuredEstimateDraftLineItem[] = [...scopeLines];
-    for (const candidate of candidateResults) {
-      const lineItem = await this.toDraftLineItem(candidate, parsedScope, scopeItems, input.estimateId, input.orgId);
+    for (const { candidate, clause } of candidateResults) {
+      const lineItem = await this.toDraftLineItem(candidate, parsedScope, scopeItems, input.estimateId, input.orgId, clause);
       lineItems.push(lineItem);
     }
 
@@ -726,8 +728,8 @@ export class StructuredAIEstimatorService {
     wholeScopeCandidates: KnowledgeCandidate[],
     scopeItems: ScopeItem[],
     exclusions: ScopeExclusion[]
-  ): KnowledgeCandidate[] {
-    const perClause: KnowledgeCandidate[] = [];
+  ): Array<{ candidate: KnowledgeCandidate; clause: ScopeItem | null }> {
+    const perClause: Array<{ candidate: KnowledgeCandidate; clause: ScopeItem }> = [];
     const coveredClauses = new Set<number>();
     for (const item of scopeItems) {
       let top: KnowledgeCandidate | undefined;
@@ -739,11 +741,15 @@ export class StructuredAIEstimatorService {
       if (!top || top.confidence < PER_CLAUSE_MIN_CONFIDENCE) continue;
       if (isExcludedCandidate(top.name, exclusions)) continue;
       if (isWholeSetCandidate(top.name, item)) continue;
-      perClause.push(top);
+      // The winner keeps its clause: two clauses matching the same corpus
+      // record (an eighth item repeating Crowell's eleven-window service)
+      // are two draft lines with clause-local quantities, not one shared
+      // id that apply would collapse into a single saved line.
+      perClause.push({ candidate: top, clause: item });
       coveredClauses.add(item.index);
     }
 
-    const seen = new Set(perClause.map((candidate) => candidate.id));
+    const seen = new Set(perClause.map((entry) => entry.candidate.id));
     const survivors = wholeScopeCandidates.filter((candidate) => {
       if (seen.has(candidate.id)) return false;
       if (candidate.type === "assembly") return false;
@@ -757,7 +763,9 @@ export class StructuredAIEstimatorService {
 
     return [
       ...perClause,
-      ...survivors.sort((a, b) => b.confidence - a.confidence || a.name.localeCompare(b.name)),
+      ...survivors
+        .sort((a, b) => b.confidence - a.confidence || a.name.localeCompare(b.name))
+        .map((candidate) => ({ candidate, clause: null as ScopeItem | null })),
     ];
   }
 
@@ -766,7 +774,9 @@ export class StructuredAIEstimatorService {
     parsedScope: ParsedContractorScope,
     scopeItems: ScopeItem[],
     estimateId: string,
-    orgId: string
+    orgId: string,
+    /** The clause this candidate was matched for (punch-list per-clause winners only). */
+    attachedItem: ScopeItem | null = null
   ): Promise<StructuredEstimateDraftLineItem> {
     const targetResolution = await this.resolveTarget(candidate.type, candidate.id, candidate.name, candidate.unitOfMeasure, orgId);
     const target = targetResolution.target;
@@ -774,10 +784,27 @@ export class StructuredAIEstimatorService {
     // Beta item #4: a candidate may only draw a quantity from a scope
     // clause it attaches to. Unattached candidates default to 1 — the
     // scope-global first match (e.g. a patio's 64 SF stamped on a kitchen
-    // package) is never carried across items.
-    const quantityResolution = resolveCandidateQuantity(parsedScope.quantities, scopeItems, candidate.name, unitOfMeasure);
+    // package) is never carried across items. A per-clause winner draws
+    // from its own clause, never from the best-matching clause: two
+    // clauses matching the same record keep their own quantities.
+    const quantityResolution = resolveCandidateQuantity(
+      parsedScope.quantities,
+      scopeItems,
+      candidate.name,
+      unitOfMeasure,
+      attachedItem ?? undefined
+    );
     const quantity = quantityResolution.quantity;
     const reviewWarnings: string[] = [];
+
+    // A per-clause winner's draft id carries its clause: two clauses
+    // matching the same corpus record are two draft lines, each editable
+    // and appliable on its own. Without the suffix both entries shared
+    // one id, the UI edited both by that id, and apply skipped the second
+    // as a duplicate — the draft showed both costs but only one saved.
+    const draftLineItemId = attachedItem
+      ? `${candidate.type}-${candidate.id}:clause-${attachedItem.index}`
+      : `${candidate.type}-${candidate.id}`;
 
     // P0 (Dec 9 walkthrough): an unresolved candidate that still carries
     // a corpus price lands as a PRICED custom line instead of stalling on
@@ -818,13 +845,13 @@ export class StructuredAIEstimatorService {
     const unitCost = costBreakdown?.totalUnitCost ?? 0;
 
     return {
-      draftLineItemId: `${candidate.type}-${candidate.id}`,
+      draftLineItemId,
       source: "knowledge-runtime",
       reviewToken: target
         ? buildReviewToken({
             estimateId,
             orgId,
-            draftLineItemId: `${candidate.type}-${candidate.id}`,
+            draftLineItemId,
             targetKind: target.kind,
             targetId: target.id,
           })
@@ -1082,9 +1109,13 @@ function findStronglyAttachedScopeItem(candidateName: string, scopeItems: ScopeI
  * payload. Assemblies carry no corpus unit cost, so they never qualify.
  */
 function findReferenceCostItemPrice(draftLineItemId: string): { unitCost: number; unitOfMeasure: string; name: string } | null {
-  const corpusId = draftLineItemId.startsWith("costItem-")
-    ? draftLineItemId.slice("costItem-".length)
-    : draftLineItemId;
+  // A punch-list per-clause draft id carries its clause
+  // ("costItem-<uuid>:clause-3"); the corpus record is named by the part
+  // before the suffix.
+  const baseId = draftLineItemId.split(":clause-")[0];
+  const corpusId = baseId.startsWith("costItem-")
+    ? baseId.slice("costItem-".length)
+    : baseId;
   if (!corpusId || corpusId.startsWith("scope-item-")) return null;
   const record = getKnowledgeRepositorySnapshot().costItems.find((item) => item.id === corpusId);
   if (!record) return null;

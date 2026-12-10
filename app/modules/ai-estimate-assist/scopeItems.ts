@@ -606,9 +606,16 @@ export function resolveCandidateQuantity(
   parsedQuantities: ParsedScopeQuantity[],
   scopeItems: ScopeItem[],
   candidateName: string,
-  unitOfMeasure: string
+  unitOfMeasure: string,
+  /**
+   * The clause the candidate was matched for (punch-list per-clause
+   * winners): the quantity comes from this clause, never from the
+   * best-matching clause, so two clauses matching the same record keep
+   * their own quantities.
+   */
+  attachedOverride?: ScopeItem
 ): { quantity: number; attributed: boolean } {
-  const attached = findAttachedScopeItem(candidateName, scopeItems);
+  const attached = attachedOverride ?? findAttachedScopeItem(candidateName, scopeItems);
   if (!attached) return { quantity: 1, attributed: false };
   const fromClause = findQuantityForUnit(attached.quantities, unitOfMeasure);
   if (fromClause !== null) return { quantity: fromClause, attributed: true };
