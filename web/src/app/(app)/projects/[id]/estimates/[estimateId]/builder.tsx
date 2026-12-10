@@ -1004,6 +1004,23 @@ function EstimateFinalizationError({ message }: { message: string }) {
  * serialize on the estimate row lock, so two overlapping saves are
  * safe.
  *
+ * Dec 9 2026 staging walkthrough (P1): ticking both boxes together
+ * still lost the first checkbox, even with the independent saves —
+ * each box had to be ticked separately with a wait. The independent
+ * mutations and the sequence-guarded refresh were verified sound, so
+ * the remaining failure was a transient save failure being terminal:
+ * the two PATCHes run as concurrent transactions against a backend
+ * pool with connection_limit=1, so one can fail with a transient
+ * 5xx while the other succeeds, and a mutation with no retry left
+ * that box unchecked. Worse, the shared error state was cleared by
+ * the other box's success, so the failed box looked silently
+ * unsaved — no error, no tick. Each save now retries once on a
+ * transient failure (5xx or no HTTP status, i.e. the request never
+ * reached the backend) and carries its own per-item error, so one
+ * box's success can never clear — or hide — the other's failure.
+ * 4xx failures never retry: a validation or not-a-draft rejection
+ * would fail again unchanged.
+ *
  * Shipped items only. Figma item 01 (reconcile the $1,670 difference)
  * depends on DES-10-F4 (no imported-draft concept exists). Item 02
  * (review the footing assumption) is the `FootingAssumptionReview`
@@ -1141,6 +1158,20 @@ function FootingAssumptionReview({
   );
 }
 
+/**
+ * Retryable checklist-save failure: a 5xx, or no HTTP status at all
+ * (the request never reached the backend — network failure). 4xx
+ * responses never retry: validation, auth, and not-a-draft
+ * rejections would fail again unchanged. ClientApiError carries the
+ * status; a bare network TypeError carries none.
+ */
+function isRetryableChecklistSaveError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const status = (error as { status?: unknown }).status;
+  if (status === undefined) return true;
+  return typeof status === "number" && status >= 500;
+}
+
 function EstimateReviewChecklist({
   estimateId,
   exclusionsReviewedAt,
@@ -1151,7 +1182,11 @@ function EstimateReviewChecklist({
   priceSourcesReviewedAt: string | null;
 }) {
   const queryClient = useQueryClient();
-  const [error, setError] = useState<string | null>(null);
+  // Per-item errors (Dec 9 2026 walkthrough): a shared error was
+  // cleared by the other box's success, so a failed save could look
+  // silently unsaved. Each box owns its failure message.
+  const [exclusionsError, setExclusionsError] = useState<string | null>(null);
+  const [priceSourcesError, setPriceSourcesError] = useState<string | null>(null);
   const exclusionsId = useId();
   const priceSourcesId = useId();
 
@@ -1160,24 +1195,38 @@ function EstimateReviewChecklist({
   // the post-mutation refresh call stays a single site; the mutations
   // themselves stay per-field so one box's pending save never disables
   // the other (beta item #13).
-  const onSaveSuccess = () => {
-    setError(null);
+  const onExclusionsSaveSuccess = () => {
+    setExclusionsError(null);
     // Same browser-cache bypass as the builder's invalidate(): the
     // checklist PATCH must be followed by a fresh read, not the
     // HTTP-cached pre-save estimate.
     void refreshEstimateQuery(queryClient, estimateId).catch(() => undefined);
   };
-  const onSaveError = (err: unknown) =>
-    setError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again.");
+  const onPriceSourcesSaveSuccess = () => {
+    setPriceSourcesError(null);
+    void refreshEstimateQuery(queryClient, estimateId).catch(() => undefined);
+  };
+  const onExclusionsSaveError = (err: unknown) =>
+    setExclusionsError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again.");
+  const onPriceSourcesSaveError = (err: unknown) =>
+    setPriceSourcesError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again.");
 
+  // One bounded retry on a transient failure (Dec 9 2026 walkthrough):
+  // the two PATCHes run as concurrent transactions against a backend
+  // pool with connection_limit=1, so one can fail with a transient
+  // 5xx while the other succeeds. Without a retry that box stayed
+  // unchecked until the user noticed and re-tapped. The PATCH only
+  // sets its own field, so a retried save is idempotent.
   const saveExclusions = useMutation({
     mutationFn: (reviewed: boolean) =>
       clientFetch(`/estimates/${estimateId}`, {
         method: "PATCH",
         body: JSON.stringify({ exclusionsReviewed: reviewed }),
       }),
-    onSuccess: onSaveSuccess,
-    onError: onSaveError,
+    onSuccess: onExclusionsSaveSuccess,
+    onError: onExclusionsSaveError,
+    retry: (failureCount, error) => failureCount < 1 && isRetryableChecklistSaveError(error),
+    retryDelay: 500,
   });
 
   const savePriceSources = useMutation({
@@ -1186,8 +1235,10 @@ function EstimateReviewChecklist({
         method: "PATCH",
         body: JSON.stringify({ priceSourcesReviewed: reviewed }),
       }),
-    onSuccess: onSaveSuccess,
-    onError: onSaveError,
+    onSuccess: onPriceSourcesSaveSuccess,
+    onError: onPriceSourcesSaveError,
+    retry: (failureCount, error) => failureCount < 1 && isRetryableChecklistSaveError(error),
+    retryDelay: 500,
   });
 
   const complete = exclusionsReviewedAt != null && priceSourcesReviewedAt != null;
@@ -1211,6 +1262,7 @@ function EstimateReviewChecklist({
             <Label htmlFor={exclusionsId} className="text-sm font-medium">Exclusions reviewed</Label>
             <p className="mt-0.5 text-xs text-muted-foreground">Confirm the exclusions that will appear on the customer proposal have been reviewed. Exclusions are entered on the proposal form after finalizing.</p>
             {saveExclusions.isPending ? <p role="status" className="mt-0.5 text-xs text-muted-foreground">Saving…</p> : null}
+            {exclusionsError ? <p role="alert" className="mt-0.5 text-xs text-destructive">{exclusionsError}</p> : null}
           </div>
         </div>
         <div className="flex items-start gap-3">
@@ -1225,11 +1277,11 @@ function EstimateReviewChecklist({
             <Label htmlFor={priceSourcesId} className="text-sm font-medium">Price sources reviewed</Label>
             <p className="mt-0.5 text-xs text-muted-foreground">Confirm each line&apos;s Costbook price source was reviewed in Items before adding.</p>
             {savePriceSources.isPending ? <p role="status" className="mt-0.5 text-xs text-muted-foreground">Saving…</p> : null}
+            {priceSourcesError ? <p role="alert" className="mt-0.5 text-xs text-destructive">{priceSourcesError}</p> : null}
           </div>
         </div>
       </div>
       {complete ? <p className="text-xs text-muted-foreground">Checklist complete — Finalize estimate is available.</p> : null}
-      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
     </section>
   );
 }
