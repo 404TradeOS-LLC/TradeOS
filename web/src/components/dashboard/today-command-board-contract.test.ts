@@ -139,3 +139,15 @@ test("responsive theme and reduced-motion contracts cover the command center", a
   assert.match(css, /var\(--primary\)/);
   assert.match(css, /100dvh/);
 });
+test("lockout screen is not a dead end: it offers sign-in as a different user via sign-out", async () => {
+  const ui = await read("./today-access-state.tsx");
+  // 2026-12-09 staging walkthrough: arriving signed in as the deactivated
+  // S052 test account showed only "Retry Today" — no way into the app.
+  // The lockout itself must stay intact (the deactivated account stays
+  // locked out); the escape is the existing sign-out action, which clears
+  // the session and routes to /login.
+  assert.match(ui, /Workspace access unavailable/);
+  assert.match(ui, /Sign in as a different user/);
+  assert.match(ui, /logoutAction/);
+  assert.match(ui, /<form action=\{logoutAction\}>/);
+});
