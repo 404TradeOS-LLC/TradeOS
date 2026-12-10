@@ -251,6 +251,13 @@ function toNullableDecimal(value: string): Prisma.Decimal | null {
   if (!Number.isFinite(parsed)) {
     throw new ApiError(400, `Expected a numeric value but received "${value}"`);
   }
+  // Labor rate and markup percent are the only callers, and neither may be
+  // negative: a negative default would otherwise flow straight into
+  // estimate pricing (the estimate engine treats stored negatives as
+  // unset, but the save is where the bad value must be stopped).
+  if (parsed < 0) {
+    throw new ApiError(400, `Expected a non-negative value but received "${value}"`);
+  }
   return new Prisma.Decimal(parsed);
 }
 

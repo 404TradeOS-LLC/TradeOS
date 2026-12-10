@@ -41,6 +41,27 @@ export interface EstimateEventRef {
   id: string;
 }
 
+/**
+ * Units the org default labor rate (a per-hour rate, Settings > Pricing)
+ * may price. A custom labor line measured in any other unit (SF, DAY, EA,
+ * …) has no production-rate conversion for that rate, so the default must
+ * not be applied to it — the line needs an explicit per-unit cost.
+ * Kept to the spellings the repo itself uses ("HR" in the costbook and
+ * estimate tests; "hour"/"hours" via the shared unit synonyms). "HRS" is
+ * deliberately not included: it is not a repo spelling, and an unknown
+ * unit fails closed to the explicit-cost path.
+ */
+export function isHourlyUnitOfMeasure(unitOfMeasure: string): boolean {
+  return ["hr", "hour", "hours"].includes(unitOfMeasure.trim().toLowerCase());
+}
+
+/** A stored pricing default is usable only as a finite, non-negative number. */
+function toValidPricingDefault(value: unknown): number | null {
+  if (value == null) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
 export class EstimateEngineService {
   private readonly costDatabase = new CostDatabaseService();
   private readonly assembliesDatabase = new AssembliesDatabaseService();
@@ -421,12 +442,20 @@ export class EstimateEngineService {
         // stays individually editable afterwards — the default is a
         // starting point, not a lock. Non-labor lines still require an
         // explicit unit cost; there is no org default for them.
+        //
+        // The default is a per-hour rate, so it only applies to hourly
+        // units. A labor line measured in SF, DAY, EA, or any other unit
+        // needs an explicit per-unit cost — applying $40/hr as $40/SF
+        // would silently invent a price with no production-rate basis.
         if (costType !== "labor") {
           throw new ApiError(400, "Custom estimate lines require description, unit of measure, and unit cost");
         }
+        if (!isHourlyUnitOfMeasure(unitOfMeasure)) {
+          throw new ApiError(400, "Custom labor lines with a non-hourly unit require an explicit unit cost; the default labor rate in Settings > Pricing is per hour");
+        }
         const defaults = await this.getOrganizationPricingDefaults(input.orgId);
         if (defaults.defaultLaborRate == null) {
-          throw new ApiError(400, "Custom labor lines require a unit cost or a default labor rate in Settings > Pricing");
+          throw new ApiError(400, "Custom labor lines require a unit cost or a valid default labor rate in Settings > Pricing");
         }
         unitCost = defaults.defaultLaborRate;
       }
@@ -671,6 +700,12 @@ export class EstimateEngineService {
    * service). Read-only; returns nulls when the org has not configured
    * them. The region default lives only in the settings JSON snapshot and
    * has no line-level consumer, so it is intentionally not resolved here.
+   *
+   * A stored value that is not a finite, non-negative number is treated
+   * as unset, never applied: the settings save path rejects negatives,
+   * but a legacy row could still hold one, and a negative rate or markup
+   * must never flow into estimate pricing. Callers already handle null
+   * as "no default configured".
    */
   private async getOrganizationPricingDefaults(orgId: string): Promise<{ defaultLaborRate: number | null; defaultMarkupPercent: number | null }> {
     const org = await prisma.organization.findUnique({
@@ -678,8 +713,8 @@ export class EstimateEngineService {
       select: { defaultLaborRate: true, defaultMarkupPercent: true },
     });
     return {
-      defaultLaborRate: org?.defaultLaborRate != null ? Number(org.defaultLaborRate) : null,
-      defaultMarkupPercent: org?.defaultMarkupPercent != null ? Number(org.defaultMarkupPercent) : null,
+      defaultLaborRate: toValidPricingDefault(org?.defaultLaborRate),
+      defaultMarkupPercent: toValidPricingDefault(org?.defaultMarkupPercent),
     };
   }
 

@@ -31,6 +31,7 @@ import { PriceDelta } from "@/components/motion/price-delta";
 import { nextRecalculationSnapshot, toMinorUnits } from "@/lib/motion/price-delta";
 import type { RecalculationSnapshot } from "@/lib/motion/price-delta";
 import { groupSavedDirectCosts } from "@/lib/estimate-direct-costs";
+import { isHourlyUnitOfMeasure } from "@/lib/estimate-units";
 import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
@@ -1523,11 +1524,16 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   const defaultLaborRate = pricingDefaults?.laborRate.trim() ?? "";
   const defaultLaborRateAppliedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (custom.costType !== "labor" || custom.unitCost !== "" || !defaultLaborRate) return;
+    // The default is a per-hour rate: only prefill it for an hourly unit.
+    // A labor line measured in SF, DAY, EA, or any other unit keeps a
+    // blank cost so the contractor enters an explicit per-unit cost —
+    // prefilling $40/hr as $40/SF would silently invent a price, and the
+    // backend rejects the default for non-hourly units.
+    if (custom.costType !== "labor" || custom.unitCost !== "" || !defaultLaborRate || !isHourlyUnitOfMeasure(custom.unitOfMeasure)) return;
     if (defaultLaborRateAppliedRef.current === defaultLaborRate) return;
     defaultLaborRateAppliedRef.current = defaultLaborRate;
-    setCustom((prev) => (prev.costType === "labor" && prev.unitCost === "" ? { ...prev, unitCost: defaultLaborRate } : prev));
-  }, [custom.costType, custom.unitCost, defaultLaborRate]);
+    setCustom((prev) => (prev.costType === "labor" && prev.unitCost === "" && isHourlyUnitOfMeasure(prev.unitOfMeasure) ? { ...prev, unitCost: defaultLaborRate } : prev));
+  }, [custom.costType, custom.unitCost, custom.unitOfMeasure, defaultLaborRate]);
 
   useEffect(() => {
     const timeout = setTimeout(() => setDebouncedQuery(query), 300);
@@ -1654,7 +1660,12 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   // surfacing on submit.
   const quantityInvalid = quantity !== "" && (!Number.isFinite(Number(quantity)) || Number(quantity) <= 0);
   const customQuantityInvalid = custom.quantity !== "" && (!Number.isFinite(Number(custom.quantity)) || Number(custom.quantity) <= 0);
-  const customUnitCostMissing = !custom.unitCost.trim() && custom.costType !== "labor";
+  // A labor line may omit the unit cost only when its unit is hourly —
+  // the per-hour default cannot price an SF/DAY/EA line, so that case
+  // still counts as missing and keeps Add disabled until a cost is
+  // entered (the backend rejects the default for non-hourly units).
+  const customUnitIsHourly = isHourlyUnitOfMeasure(custom.unitOfMeasure);
+  const customUnitCostMissing = !custom.unitCost.trim() && (custom.costType !== "labor" || !customUnitIsHourly);
   const customUnitCostInvalid = custom.unitCost !== "" && (!Number.isFinite(Number(custom.unitCost)) || Number(custom.unitCost) < 0);
   // Walkthrough P2 (Dec 9, 2026): a labor line may omit the unit cost, so
   // the cost gate no longer keeps Add disabled on a fresh (empty) form —
@@ -2183,11 +2194,11 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
               onChange={(e) => setCustom({ ...custom, unitCost: e.target.value })}
             />
             <p id="custom-unit-cost-help" className="mt-1 text-xs text-muted-foreground">
-              {custom.costType === "labor" && defaultLaborRate && custom.unitCost === defaultLaborRate
+              {custom.costType === "labor" && customUnitIsHourly && defaultLaborRate && custom.unitCost === defaultLaborRate
                 ? "Prefilled with your default labor rate from Settings > Pricing. Edit as needed."
-                : custom.costType === "labor" && !custom.unitCost.trim() && defaultLaborRate
+                : custom.costType === "labor" && customUnitIsHourly && !custom.unitCost.trim() && defaultLaborRate
                   ? `Leave blank to use your default labor rate ($${defaultLaborRate}/hr) from Settings > Pricing.`
-                  : custom.costType === "labor" && !custom.unitCost.trim()
+                  : custom.costType === "labor" && customUnitIsHourly && !custom.unitCost.trim()
                     ? "Enter a unit cost, or set a default labor rate in Settings > Pricing."
                     : "Enter a unit cost. Use 0 only when this item intentionally has no cost."}
             </p>
@@ -2227,9 +2238,11 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
     // Walkthrough P2 (Dec 9, 2026): a custom labor line may omit the unit
     // cost — the backend resolves the org's default labor rate from
     // Settings > Pricing. Omit the field entirely so the backend default
-    // path (not a 0) applies; non-labor lines still require a rate.
+    // path (not a 0) applies; non-labor lines still require a rate, as do
+    // labor lines whose unit is not hourly (the per-hour default cannot
+    // price them).
     const unitCost = custom.unitCost.trim() ? Number(custom.unitCost) : undefined;
-    if (!custom.description.trim() || !custom.unitOfMeasure.trim() || (unitCost === undefined && custom.costType !== "labor") || !Number.isFinite(qty) || qty <= 0 || (unitCost !== undefined && (!Number.isFinite(unitCost) || unitCost < 0))) {
+    if (!custom.description.trim() || !custom.unitOfMeasure.trim() || (unitCost === undefined && (custom.costType !== "labor" || !isHourlyUnitOfMeasure(custom.unitOfMeasure))) || !Number.isFinite(qty) || qty <= 0 || (unitCost !== undefined && (!Number.isFinite(unitCost) || unitCost < 0))) {
       setError("Custom lines need a description, unit, positive quantity, and non-negative unit cost.");
       return;
     }

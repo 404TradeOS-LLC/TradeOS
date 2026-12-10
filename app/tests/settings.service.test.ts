@@ -233,6 +233,28 @@ describe("OrganizationSettingsService", () => {
       expect(mockPrisma.organization.update).not.toHaveBeenCalled();
     });
 
+    it("rejects a negative laborRate or markupPercent with a 400 ApiError instead of writing bad data", async () => {
+      mockPrisma.organization.findUnique.mockResolvedValue({ id: "org-1" });
+
+      const laborPromise = new OrganizationSettingsService().updateSettings(
+        "org-1",
+        buildInput({ laborRate: "-40" }),
+        ownerAuth
+      );
+      await expect(laborPromise).rejects.toThrow(ApiError);
+      await expect(laborPromise).rejects.toThrow('Expected a non-negative value but received "-40"');
+
+      const markupPromise = new OrganizationSettingsService().updateSettings(
+        "org-1",
+        buildInput({ markupPercent: "-150" }),
+        ownerAuth
+      );
+      await expect(markupPromise).rejects.toThrow(ApiError);
+      await expect(markupPromise).rejects.toThrow('Expected a non-negative value but received "-150"');
+
+      expect(mockPrisma.organization.update).not.toHaveBeenCalled();
+    });
+
     it("throws a 404 ApiError when the organization does not exist", async () => {
       mockPrisma.organization.findUnique.mockResolvedValue(null);
       const input = buildInput();
