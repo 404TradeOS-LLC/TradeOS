@@ -105,6 +105,16 @@ for (const width of [390,768,1024,1440]) {
     await expect(page.locator('output')).toHaveText('1');await expect(description).toHaveValue('');await expect(cost).toHaveValue('');await expect(add).toBeDisabled();
     await expect(custom.getByLabel('Cost type',{exact:true})).toHaveValue('labor');
     await expect(custom.getByLabel('Taxable',{exact:true})).not.toBeChecked();
+    // Pricing defaults (walkthrough P2, Dec 9, 2026): a labor line may omit
+    // the unit cost — with a description filled, Add stays enabled on a
+    // blank rate and the request omits unitCost so the backend resolves the
+    // org default labor rate. The empty-description form above stays disabled.
+    await description.fill('Labor only');
+    await expect(add).toBeEnabled();
+    await add.click();
+    expect(await page.evaluate(()=> (window as unknown as {request:unknown}).request)).toEqual({url:'/estimates/synthetic-estimate/line-items',payload:{description:'Labor only',unitOfMeasure:'EA',quantity:1,section:'Reconstruction / Finish',costType:'labor',taxable:false}});
+    await page.evaluate(()=> (window as unknown as {finish():void}).finish());
+    await expect(page.locator('output')).toHaveText('2');await expect(description).toHaveValue('');await expect(add).toBeDisabled();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }

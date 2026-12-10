@@ -1656,6 +1656,12 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   const customQuantityInvalid = custom.quantity !== "" && (!Number.isFinite(Number(custom.quantity)) || Number(custom.quantity) <= 0);
   const customUnitCostMissing = !custom.unitCost.trim() && custom.costType !== "labor";
   const customUnitCostInvalid = custom.unitCost !== "" && (!Number.isFinite(Number(custom.unitCost)) || Number(custom.unitCost) < 0);
+  // Walkthrough P2 (Dec 9, 2026): a labor line may omit the unit cost, so
+  // the cost gate no longer keeps Add disabled on a fresh (empty) form —
+  // the description is now what holds it disabled until the line is
+  // submittable. The submit guard in addCustomLineItem requires a
+  // description too, so this keeps the button state matching it.
+  const customDescriptionMissing = !custom.description.trim();
 
   useEffect(() => {
     if (entryMode === "catalog") searchInputRef.current?.focus();
@@ -2191,7 +2197,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
               </p>
             ) : null}
           </div>
-          <Button className="h-11 lg:mt-[26px]" type="button" variant="secondary" onClick={() => addCustomLineItem()} disabled={customAdd.isPending || customUnitCostMissing || customQuantityInvalid || customUnitCostInvalid}>
+          <Button className="h-11 lg:mt-[26px]" type="button" variant="secondary" onClick={() => addCustomLineItem()} disabled={customAdd.isPending || customDescriptionMissing || customUnitCostMissing || customQuantityInvalid || customUnitCostInvalid}>
             {customAdd.isPending ? "Adding…" : "Add custom"}
           </Button>
           <div className="space-y-1.5">
