@@ -121,6 +121,7 @@ Pricing snapshot invariant:
 - a newly added CostItem or Assembly line captures the current Costbook cost at creation time
 - duplication/versioning preserves the persisted source and pricing snapshot values
 - the estimate detail read additionally attaches a display-only per-line `priceReadiness` signal (DES-10-F3) derived from the backing material's last price update; it changes no state, transition, or price
+- a priced-custom line applied from reference data (AI estimator P0) persists its reference identity — corpus id and provenance status — in its `ai-estimator:reference:v1:` sourceKey, and the detail read reports it as `priceReadiness: "unverified"` (needs review) rather than `null`, without repricing the saved snapshot
 - a stated-total estimate (`pricingBasis: "stated-total"`, fix-list item 17 part 2) is created by `EstimateEngineService.createStatedTotal` from a contractor-stated total: scope lines from the project's `simpleScope` or pasted scope text, priced from the contractor's per-line hours/amounts, variance $0 enforced before any write (a refused creation writes nothing). Its lines are owner-stated labor lines with null catalog refs. Draft only; no sending, invoicing, or payments from this path
 
 Implementation notes:
