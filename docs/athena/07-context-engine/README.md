@@ -380,6 +380,18 @@ change does not turn an approval state into success or resubmit restricted
 actions. Action-engine dispatch is required for receipt guarantees; calling
 the service or tool handler directly does not provide deduplication.
 
+## Estimator update-estimate result reports the saved unit (2026-12-09)
+
+The `tradeos.athena.tools.estimator.update-estimate` tool is v1.1.0 (additive,
+from v1.0.0; draft PR #1363). Its result summary now reports the saved unit
+and flags a requested-vs-saved difference for catalog lines, so the context
+assembled from the tool result carries the unit actually saved instead of the
+unit Athena proposed — the Dec 9 staging walkthrough's 1 HR → 1 EA flip was
+invisible to the model precisely because the old summary never mentioned the
+unit. The new optional inputs (`unitOfMeasure`, trimmed 1–40 chars; `unitCost`,
+≥ 0) are tool arguments, not context: no provider registration, projection,
+or context policy changes.
+
 ## Draft-refusal routing (2026-11-25)
 
 The `dispatch_overview` intent now also matches the read-only phrases "my

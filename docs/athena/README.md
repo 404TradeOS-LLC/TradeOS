@@ -382,6 +382,22 @@ change does not turn an approval state into success or resubmit restricted
 actions. Action-engine dispatch is required for receipt guarantees; calling
 the service or tool handler directly does not provide deduplication.
 
+## Estimator update-estimate preserves the proposed unit (2026-12-09)
+
+The `tradeos.athena.tools.estimator.update-estimate` tool is v1.1.0 (additive,
+from v1.0.0; draft PR #1363), fixing a silent unit flip found in the Dec 9
+staging walkthrough: Athena proposed a labor line as 1 HR and the estimate
+saved it as 1 EA with no notice, because the tool had no way to carry a unit
+or a rate. Its `lineItem` input now accepts optional `unitOfMeasure`
+(trimmed, 1–40 chars) and `unitCost` (≥ 0), passed through to
+`EstimateEngineService.addLineItemAndRecalculate`, so a custom line is saved
+in the proposed unit; catalog lines are still priced in the target's unit,
+and the result summary reports the saved unit and flags a requested-vs-saved
+difference instead of hiding the override. No permission change
+(`billing.write`, low risk, `draft_only`); no new REST route; no engine or
+schema change. Regression coverage: two new cases in
+`app/tests/athena-tools.estimator.update-estimate.contracts.test.ts`.
+
 ## Codes & Permits source research (proposed, 2026-11-08)
 
 The Costbook domain exposes a new static, read-only `tradeos.athena.tools.costbook.code.references` capability through the existing production Athena tool registry. Input: required two-letter state, optional county, `signage|permits|electrical|structural|right-of-way` topic and search text. Output contains official source citations, source/review dates, jurisdiction, a required verification action and `applicability:"unverified"`. Permission is `costbook.read`, risk low, no confirmation, no persistence, no external calls, no estimate/permit/price mutation. An omitted county gets a separate warning that local sources were excluded; an explicitly selected county with no indexed local sources gets a distinct warning based on unfiltered county coverage. **Not a legal compliance decision or automatically current code.** The branch is draft/unreleased; see `docs/architecture/COSTBOOK_CODES_PERMITS_PILOT.md`.
