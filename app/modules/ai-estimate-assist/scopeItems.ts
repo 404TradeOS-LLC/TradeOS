@@ -105,6 +105,21 @@ interface SplitScopeClause {
 }
 
 /**
+ * A digit or a spelled-out number — the quantity signal the clause
+ * parser itself uses to decide a fragment is work rather than an
+ * exclusion-only note ("No window replacement" carries none; "No-slip
+ * flooring install 200 SF" does).
+ */
+function hasQuantityToken(text: string): boolean {
+  return (
+    /\d/.test(text) ||
+    /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b/i.test(
+      text
+    )
+  );
+}
+
+/**
  * Numbered-list-aware clause splitting (see parseScopeItems). An
  * exclusion-only fragment ("no refinishing.", "no full-wall repainting.")
  * split off by a semicolon is not its own item — it is glued back onto
@@ -124,16 +139,27 @@ function splitScopeClauses(scopeOfWork: string): SplitScopeClause[] {
   const appendOrPush = (text: string, numbered: boolean): void => {
     const trimmed = text.trim();
     if (!trimmed) return;
-    if (!numbered && /^(no|not|excluding)\b/i.test(trimmed)) {
+    // An exclusion-only fragment is never a work line of its own,
+    // numbered or not: "2. No window replacement." must not become a
+    // 1 EA scope line. Glue it onto the previous clause only when that
+    // clause survives parsing (numbered, or carrying its own quantity);
+    // a quantity-less unnumbered clause before the first numbered item
+    // is a title and is dropped, so gluing onto it would lose the
+    // exclusion — carry it to the next clause instead. A fragment that
+    // carries its own quantity is work, not an exclusion, even when it
+    // opens with "No" ("No-slip flooring install 200 SF").
+    // Appended exclusions are joined with "; " (not a space) so the
+    // exclusion pattern captures each one as its own concept.
+    if (/^(no|not|excluding)\b/i.test(trimmed) && (!numbered || !hasQuantityToken(trimmed))) {
       const previous = clauses[clauses.length - 1];
-      if (previous) {
-        previous.text = `${previous.text} ${trimmed}`;
+      if (previous && (previous.numbered || hasQuantityToken(previous.text))) {
+        previous.text = `${previous.text}; ${trimmed}`;
         return;
       }
       pendingExclusion = pendingExclusion ? `${pendingExclusion}; ${trimmed}` : trimmed;
       return;
     }
-    clauses.push({ text: pendingExclusion ? `${trimmed} ${pendingExclusion}` : trimmed, numbered });
+    clauses.push({ text: pendingExclusion ? `${trimmed}; ${pendingExclusion}` : trimmed, numbered });
     pendingExclusion = "";
   };
   const push = (text: string, numbered: boolean) => {
@@ -321,8 +347,13 @@ function extractClauseQuantities(clause: string): ParsedScopeQuantity[] {
     // "five labor hours" is 5 HR, "three square feet" is 3 SF — and it
     // is not also an EA count ("five labor hours" is five hours, not five
     // items). A word number with no unit phrase ("five windows") still
-    // becomes an EA count, as before.
-    const unit = findWordNumberUnit(remainder.slice(match.index + match[0].length));
+    // becomes an EA count, as before. The unit must live in the number's
+    // own sentence: "Wash two windows. Hours of work TBD." is 2 EA, not
+    // 2 HR — the period ends the lookahead, so the next sentence's
+    // "Hours" can never become the number's unit.
+    const tail = remainder.slice(match.index + match[0].length);
+    const sentenceTail = tail.split(/[.!?;]/)[0] ?? "";
+    const unit = findWordNumberUnit(sentenceTail);
     if (unit) {
       quantities.push({
         type: unit === "HR" ? "hours" : unit === "SF" ? "area" : unit === "LF" ? "length" : unit === "CY" ? "volume" : "squares",
@@ -339,12 +370,13 @@ function extractClauseQuantities(clause: string): ParsedScopeQuantity[] {
 }
 
 // Limit/exclusion qualifier spans whose quantities must never become the
-// work quantity: an explicit cap ("no more than 3 hours") or excluded work
-// ("excluding 2 hours of touch-up"). "Up to five labor hours" is NOT
-// blanked — it states the work amount itself, and the Crowell touch-up
-// line prices from it.
+// work quantity: an explicit cap ("no more than 3 hours", "not to
+// exceed 3 hours") or excluded work ("excluding 2 hours of touch-up").
+// "Up to five labor hours" is NOT blanked — it states the work amount
+// itself, and the Crowell touch-up line prices from it.
 const LIMIT_QUALIFIER_PATTERNS: RegExp[] = [
   /\b(?:no|not)\s+more\s+than\b[^,.;]*/gi,
+  /\bnot\s+to\s+exceed\b[^,.;]*/gi,
   /\bexcluding\b[^,.;]*/gi,
 ];
 

@@ -433,3 +433,53 @@ describe("scope parsing — CodeRabbit #1371 threads 1, 2, 3, 6", () => {
     expect(exclusions[0]?.concepts).toEqual([["window", "replacement"]]);
   });
 });
+
+describe("scope parsing — CodeRabbit #1371 second review", () => {
+  it("does not turn a numbered exclusion-only clause into a work line", () => {
+    const items = parseScopeItems("1. Wash 2 windows\n2. No window replacement.");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.quantity).toBe(2);
+    expect(items[0]?.unit).toBe("EA");
+    const exclusions = extractScopeExclusions(items);
+    expect(exclusions).toHaveLength(1);
+    expect(exclusions[0]?.concepts).toEqual([["window", "replacement"]]);
+  });
+
+  it("still keeps a quantity-less numbered work item at 1 EA (numbered-exclusion guard)", () => {
+    const items = parseScopeItems("1. Wash 2 windows\n2. Final detail cleaning");
+    expect(items).toHaveLength(2);
+    expect(items[1]?.quantity).toBe(1);
+    expect(items[1]?.unit).toBe("EA");
+  });
+
+  it("carries an exclusion past a discarded title to the next work clause", () => {
+    const items = parseScopeItems("Final Punch List & Cleanup\nNo window replacement\n1. Wash 11 windows\n2. Paint 200 SF");
+    expect(items).toHaveLength(2);
+    const exclusions = extractScopeExclusions(items);
+    expect(exclusions).toHaveLength(1);
+    expect(exclusions[0]?.concepts).toEqual([["window", "replacement"]]);
+  });
+
+  it("keeps appended exclusions as separate concepts", () => {
+    const items = parseScopeItems("1. Wash 11 windows; no waxing; no window replacement");
+    const exclusions = extractScopeExclusions(items);
+    expect(exclusions).toHaveLength(2);
+    expect(exclusions[0]?.concepts).toEqual([["waxing"]]);
+    expect(exclusions[1]?.concepts).toEqual([["window", "replacement"]]);
+  });
+
+  it("does not let a unit lookahead cross a sentence boundary", () => {
+    const items = parseScopeItems("1. Wash two windows. Hours of work TBD.");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.quantity).toBe(2);
+    expect(items[0]?.unit).toBe("EA");
+  });
+
+  it("blanks a 'not to exceed' cap instead of taking it as the work quantity", () => {
+    const items = parseScopeItems("1. Install 2 switches, not to exceed 3 hours");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.quantity).toBe(2);
+    expect(items[0]?.unit).toBe("EA");
+    expect(extractScopeExclusions(items)).toHaveLength(0);
+  });
+});
