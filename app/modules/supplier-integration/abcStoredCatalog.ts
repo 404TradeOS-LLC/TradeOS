@@ -31,8 +31,11 @@ import { getCurrentDatabaseSessionActor, getRequestDatabaseClient, runInDatabase
  *
  * Sleep/wake: one 8 s deadline covers the whole Layerbase phase of a
  * catalog request (up to 6 s to connect, the remainder shared by the
- * count + page statements — never a fresh timeout per statement). The
- * eligibility and price-enrichment Supabase work runs in separate short
+ * count + page statements — never a fresh timeout per statement).
+ * BEGIN/COMMIT are raced against the same remaining budget, so a
+ * stalled transaction-control statement cannot hold the sole catalog
+ * connection past the deadline either. The eligibility and
+ * price-enrichment Supabase work runs in separate short
  * org-scoped sessions outside that deadline. On timeout or outage
  * the service throws AbcStoredCatalogUnavailableError (retryable) — never
  * a successful empty page. If the catalog answers but the Supabase
@@ -679,7 +682,10 @@ export class AbcStoredCatalogService {
    * one absolute deadline. COUNT + page SELECT share a REPEATABLE READ,
    * READ ONLY snapshot, and the remaining budget is recomputed before
    * every statement — the two statements never each receive a fresh
-   * timeout. The client is released before any Supabase query runs: no
+   * timeout. BEGIN and COMMIT are raced against the remaining budget
+   * too: the pool's per-statement query_timeout alone would let a
+   * stalled BEGIN hold the sole catalog connection past the deadline.
+   * The client is released before any Supabase query runs: no
    * transaction is ever held open across the two databases. If the
    * rollback cannot be confirmed, the connection is discarded instead
    * of returning a possibly mid-transaction client to the pool.
@@ -705,9 +711,38 @@ export class AbcStoredCatalogService {
         throw new AbcStoredCatalogUnavailableError("budget exhausted before query");
       }
       try {
+        // Transaction-control statements run outside the per-statement
+        // budget: the pool's 8 s query_timeout is only a backstop, so
+        // after a slow connect a stalled BEGIN could hold the sole
+        // catalog connection ~14 s. Race each against the remaining
+        // request budget; on expiry the client is discarded by the
+        // catch below (an unconfirmed transaction is never plain-
+        // released back to the pool).
+        const runWithinRemainingBudget = async (text: string, remainingMs: number): Promise<void> => {
+          if (!Number.isSafeInteger(remainingMs) || remainingMs < MIN_QUERY_BUDGET_MS) {
+            throw new AbcStoredCatalogUnavailableError("catalog request budget exhausted");
+          }
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              client.query(text),
+              new Promise<never>((_resolve, reject) => {
+                timer = setTimeout(
+                  () => reject(new AbcStoredCatalogUnavailableError("catalog request budget exhausted")),
+                  remainingMs,
+                );
+                timer.unref?.();
+              }),
+            ]);
+          } finally {
+            if (timer !== undefined) clearTimeout(timer);
+          }
+        };
         // One snapshot for the whole read: COUNT + page SELECT see the
         // same catalog state even if a commit lands between them.
-        await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        // `remaining` was computed immediately above with no await in
+        // between, so it is the budget left at BEGIN.
+        await runWithinRemainingBudget("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", remaining);
         const budgetedQuery = async <R>(text: string, values?: unknown[]): Promise<{ rows: R[] }> => {
           const remainingMs = deadline - this.now();
           if (!Number.isSafeInteger(remainingMs) || remainingMs < MIN_QUERY_BUDGET_MS) {
@@ -718,11 +753,11 @@ export class AbcStoredCatalogService {
         };
         const scopedClient = { query: budgetedQuery } as unknown as PoolClient;
         const result = await run(scopedClient);
-        await client.query("COMMIT");
-        // COMMIT runs under the last SET LOCAL timeout, so it can stall
-        // past the deadline after the page was read. The transaction is
-        // read-only, so failing here discards only the result already
-        // read — and keeps every successful return inside the budget.
+        await runWithinRemainingBudget("COMMIT", deadline - this.now());
+        // COMMIT is bounded by the race above, so this check is only a
+        // belt-and-braces guard: the transaction is read-only, so
+        // failing here discards only the result already read — and
+        // keeps every successful return inside the budget.
         if (this.now() >= deadline) {
           throw new AbcStoredCatalogUnavailableError("catalog request budget exhausted");
         }
@@ -784,8 +819,16 @@ export class AbcStoredCatalogService {
         // forces a sequential scan. The similarity() filter stays so the
         // strict cutoff is preserved: `%` at the session threshold is
         // `>=`, the filter keeps `>`.
+        // The haystack MUST be parenthesized before `%`: `%` binds
+        // tighter than `||`, so without parens the operator applies
+        // only to the last coalesce() and its boolean result is
+        // concatenated onto the preceding text — the whole condition
+        // then fails with a SQL type error and every default text
+        // search returns catalog-unavailable. Parentheses do not
+        // change the indexed expression, so the GIN index still serves
+        // this arm.
         conditions.push(
-          `(${SEARCH_HAYSTACK} % ${placeholder} AND similarity(${SEARCH_HAYSTACK}, ${placeholder}) > ${SEARCH_SIMILARITY_THRESHOLD} OR item_number = ${placeholder})`,
+          `((${SEARCH_HAYSTACK}) % ${placeholder} AND similarity(${SEARCH_HAYSTACK}, ${placeholder}) > ${SEARCH_SIMILARITY_THRESHOLD} OR item_number = ${placeholder})`,
         );
       }
     }
@@ -952,7 +995,10 @@ export class AbcStoredCatalogService {
         if (!product) return item;
         const observation = latestByProduct.get(product.id);
         if (!observation || observation.priceStatus !== "priced") return item;
-        const price = observation.effectivePrice ?? observation.regularPrice ?? observation.salePrice ?? observation.normalizedUnitPrice;
+        // Same precedence as the Costbook resolver
+        // (app/modules/costbook/pricing.ts): an observed sale price
+        // beats the regular price when no effective price exists.
+        const price = observation.effectivePrice ?? observation.salePrice ?? observation.regularPrice ?? observation.normalizedUnitPrice;
         if (price === null) return item;
         // A normalized-unit fallback names the unit it describes: when no
         // explicit effective/regular/sale price exists, label the price

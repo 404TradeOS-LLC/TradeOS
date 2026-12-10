@@ -219,6 +219,14 @@ describe("stored catalog reads (fake pool)", () => {
     // similarity() filter keeps the strict cutoff. The threshold is set
     // in the same transaction before the count runs.
     expect(select?.text).toContain(" % $1 AND similarity(");
+    // The haystack must be parenthesized before `%`: `%` binds tighter
+    // than `||`, so an unparenthesized haystack applies the trigram
+    // operator only to the last coalesce() and the boolean result is
+    // concatenated onto the preceding text — the whole condition then
+    // fails with a SQL type error and every default text search
+    // returns catalog-unavailable (verified against PostgreSQL 16 +
+    // pg_trgm before this fix).
+    expect(select?.text).toContain("coalesce(family_name, '')) % $1 AND similarity(");
     expect(select?.text).toContain("item_number = $1");
     expect(select?.text).toContain("ORDER BY (item_number = $1) DESC");
     expect(select?.values).toEqual(["shingle", 10, 10]);
@@ -399,23 +407,52 @@ describe("stored catalog reads (fake pool)", () => {
     expect(client.release).toHaveBeenCalled();
   });
 
-  it("fails closed when COMMIT stalls past the deadline", async () => {
-    // now() calls: deadline, pre-query check, threshold budget, COUNT
-    // budget, page budget, post-COMMIT check. The first five stay inside
-    // the 8 s budget; the post-COMMIT call is past it, so the
-    // already-read page is discarded.
-    const stamps = [1_000_000, 1_001_000, 1_002_000, 1_003_000, 1_004_000, 1_009_000];
+  it("discards the connection when COMMIT stalls past the remaining budget", async () => {
+    // COMMIT is raced against the remaining request budget (not the
+    // pool's 8 s query_timeout): the page is read with 300 ms of
+    // budget left and COMMIT never resolves, so the race rejects
+    // after 300 ms and the unconfirmed client is discarded instead
+    // of holding the sole catalog connection until the pool timeout.
+    const stamps = [1_000_000, 1_001_000, 1_002_000, 1_003_000, 1_004_000, 1_007_700, 1_008_000];
     let calls = 0;
-    const now = () => stamps[calls++] ?? 1_009_000;
+    const now = () => stamps[calls++] ?? 1_008_000;
     const { pool, client } = fakePool((text) => {
       if (text.startsWith("SELECT COUNT")) return { rows: [{ count: "1" }] };
       if (text.includes("FROM public.abc_catalog_items")) return { rows: [itemRow("0654210")] };
+      if (text === "COMMIT") return new Promise<never>(() => undefined) as unknown as { rows: Record<string, unknown>[] };
       return { rows: [] };
     });
     const service = serviceWith(pool, fakeStore(), ENABLED_ENV, now);
+    const started = Date.now();
     await expect(service.search("org-1", { pageNumber: 1, itemsPerPage: 25 })).rejects.toBeInstanceOf(AbcStoredCatalogUnavailableError);
+    // Bounded by the 300 ms remaining budget, not the pool's 8 s timeout.
+    expect(Date.now() - started).toBeLessThan(5000);
     expect(client.query).toHaveBeenCalledWith("COMMIT");
-    expect(client.release).toHaveBeenCalled();
+    expect(client.release).toHaveBeenCalledWith(expect.any(Error));
+  });
+
+  it("discards the connection when BEGIN stalls past the remaining budget", async () => {
+    // BEGIN is raced against the remaining request budget (not the
+    // pool's 8 s query_timeout): after a slow connect only 300 ms of
+    // budget is left and BEGIN never resolves, so the race rejects
+    // after 300 ms and the client is discarded instead of holding the
+    // sole catalog connection until the pool timeout. No catalog
+    // statement is ever sent.
+    const stamps = [1_000_000, 1_007_700, 1_008_000];
+    let calls = 0;
+    const now = () => stamps[calls++] ?? 1_008_000;
+    const { pool, client } = fakePool((text) => {
+      if (text.startsWith("BEGIN")) return new Promise<never>(() => undefined) as unknown as { rows: Record<string, unknown>[] };
+      return { rows: [] };
+    });
+    const service = serviceWith(pool, fakeStore(), ENABLED_ENV, now);
+    const started = Date.now();
+    await expect(service.search("org-1", { pageNumber: 1, itemsPerPage: 25 })).rejects.toBeInstanceOf(AbcStoredCatalogUnavailableError);
+    // Bounded by the 300 ms remaining budget, not the pool's 8 s timeout.
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(client.query).toHaveBeenCalledWith("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    expect(client.query).toHaveBeenCalledTimes(1);
+    expect(client.release).toHaveBeenCalledWith(expect.any(Error));
   });
 
   it("discards the connection when ROLLBACK stalls past the remaining budget", async () => {
@@ -520,6 +557,37 @@ describe("application-level price join", () => {
     });
     // Leading zeros are preserved: the exact opaque item number is the join key.
     expect(enriched.items[0].itemNumber).toBe("0654210");
+  });
+
+  it("prefers the observed sale price over the regular price when no effective price exists", async () => {
+    // Same precedence as the Costbook resolver
+    // (app/modules/costbook/pricing.ts): effectivePrice ?? salePrice ??
+    // regularPrice. A sale of 80 against a regular 100 must surface 80,
+    // not 100.
+    const { pool } = fakePool(countHandler(1));
+    const store = fakeStore({
+      findProductsBySku: jest.fn(async () => [{ id: "product-1", sku: "0654210", purchaseUnit: "BD" }]),
+      findLatestObservations: jest.fn(async () => [{
+        supplierProductId: "product-1",
+        priceStatus: "priced",
+        regularPrice: 100,
+        salePrice: 80,
+        rebatePrice: null,
+        effectivePrice: null,
+        normalizedUnitPrice: 100,
+        normalizedUnit: "BD",
+        purchaseUnit: "BD",
+        observedAt: new Date("2026-12-01T00:00:00.000Z"),
+        sourceUrl: null,
+        sourceFile: "abc-47802.csv",
+        currency: "USD",
+        sourceConfidence: "high",
+      }]),
+    });
+    const service = serviceWith(pool, store);
+    const enriched = await service.enrichItems("org-1", ["supplier-1"], items());
+    expect(enriched.items[0].priceStatus).toBe("priced");
+    expect(enriched.items[0].pricing?.price).toBe(80);
   });
 
   it("leaves an unmapped item unpriced", async () => {
