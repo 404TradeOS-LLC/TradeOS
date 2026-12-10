@@ -117,34 +117,41 @@ const EXPECTED_KNOWLEDGE_LINES = [
   { name: "Garage Door Wall Switch Install and Remote Sync", quantity: 1, unit: "EA", unitCost: 40 },
 ] as const;
 
-describe("StructuredAIEstimatorService walkthrough punch list (Dec 9)", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    resetKnowledgeRepositoryCache();
-    process.env.NODE_ENV = originalNodeEnv;
-    process.env.AI_ESTIMATOR_REVIEW_TOKEN_SECRET = reviewTokenSecret;
-    delete process.env.AUTH_JWT_SECRET;
-    delete process.env.AI_ESTIMATOR_REVIEW_TOKEN_TTL_MS;
-    mockPrisma.estimate.findFirst.mockResolvedValue({
-      id: "estimate-1",
-      orgId: "org-1",
-      projectId: "project-1",
-      status: "draft",
-      project: { simpleScope: null },
-    });
-    mockPrisma.estimateLineItem.findFirst.mockResolvedValue(null);
-    mockPrisma.$executeRaw.mockResolvedValue(1);
-    mockActivityService.record.mockResolvedValue({ id: "activity-1" });
-    // Fresh org: no org cost item or assembly resolves by id or name.
-    mockCostDatabase.getById.mockRejectedValue(new Error("not app-owned"));
-    mockCostDatabase.search.mockResolvedValue([]);
-    mockAssembliesDatabase.getById.mockRejectedValue(new Error("not app-owned"));
-    mockAssembliesDatabase.search.mockResolvedValue([]);
-    mockEstimateEngine.addLineItem.mockImplementation(async (input: { description: string }) => ({
-      id: `line-${input.description.slice(0, 8)}`,
-    }));
+// File-level fixture setup (CodeRabbit #1371, 09:33 review): the
+// repeated-match suite below used to depend on this describe's beforeEach
+// having run, so running only `--testNamePattern 'repeated cost-item
+// matches'` failed with "Estimate estimate-1 not found". Every describe
+// in this file now gets the same fresh fixtures from this hook.
+function resetWalkthroughFixtures() {
+  jest.clearAllMocks();
+  resetKnowledgeRepositoryCache();
+  process.env.NODE_ENV = originalNodeEnv;
+  process.env.AI_ESTIMATOR_REVIEW_TOKEN_SECRET = reviewTokenSecret;
+  delete process.env.AUTH_JWT_SECRET;
+  delete process.env.AI_ESTIMATOR_REVIEW_TOKEN_TTL_MS;
+  mockPrisma.estimate.findFirst.mockResolvedValue({
+    id: "estimate-1",
+    orgId: "org-1",
+    projectId: "project-1",
+    status: "draft",
+    project: { simpleScope: null },
   });
+  mockPrisma.estimateLineItem.findFirst.mockResolvedValue(null);
+  mockPrisma.$executeRaw.mockResolvedValue(1);
+  mockActivityService.record.mockResolvedValue({ id: "activity-1" });
+  // Fresh org: no org cost item or assembly resolves by id or name.
+  mockCostDatabase.getById.mockRejectedValue(new Error("not app-owned"));
+  mockCostDatabase.search.mockResolvedValue([]);
+  mockAssembliesDatabase.getById.mockRejectedValue(new Error("not app-owned"));
+  mockAssembliesDatabase.search.mockResolvedValue([]);
+  mockEstimateEngine.addLineItem.mockImplementation(async (input: { description: string }) => ({
+    id: `line-${input.description.slice(0, 8)}`,
+  }));
+}
 
+beforeEach(resetWalkthroughFixtures);
+
+describe("StructuredAIEstimatorService walkthrough punch list (Dec 9)", () => {
   afterEach(() => {
     process.env.NODE_ENV = originalNodeEnv;
   });
