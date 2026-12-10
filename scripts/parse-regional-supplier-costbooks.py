@@ -156,6 +156,21 @@ def parse_workbook(source_name: str, workbook_bytes: bytes) -> dict[str, Any]:
         status = STATUS_MAP.get(raw_status)
         if status is None:
             raise ValueError(f"{source_name}: unsupported price_status {raw_status!r}")
+        if status == "priced" and all(
+            number(cell(row, name)) is None
+            for name in (
+                "regular_price",
+                "sale_price",
+                "effective_purchase_price",
+                "effective_price",
+                "normalized_unit_price",
+            )
+        ):
+            # A rebate is a discount, never a purchase price: a workbook row
+            # marked priced with only a rebate would fail the importer's
+            # priced-observation rule (400 for the whole batch), so stage it
+            # for review instead of claiming a price (#1331).
+            status = "needs-review"
         observation_rows.append({
             "observationKey": key,
             "supplierProductKey": product_key,

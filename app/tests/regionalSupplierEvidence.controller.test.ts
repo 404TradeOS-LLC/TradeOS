@@ -1,5 +1,9 @@
+import express from "express";
 import fs from "node:fs";
 import path from "node:path";
+import request from "supertest";
+import { errorHandler } from "../backend/middleware/errorHandler";
+import { costbookRouter } from "../backend/routes/costbook.routes";
 
 describe("regional supplier evidence API contract", () => {
   const controller = fs.readFileSync(
@@ -51,5 +55,55 @@ describe("regional supplier evidence API contract", () => {
   it("passes authenticated org scope instead of accepting orgId from the body", () => {
     expect(controller).toContain("orgId: auth.orgId");
     expect(controller).not.toContain("orgId: regionalSupplierEvidenceImportSchema");
+  });
+});
+
+/**
+ * Batch-level import contract (#1331, Api And Schema Safety): a rebate is a
+ * discount, never a purchase price, so one rebate-only `priced` row rejects
+ * the whole batch with 400 — before any row is ingested. The auth stub stands
+ * in for requireAuth (manager role); the real Zod schema and central
+ * errorHandler run for real.
+ */
+describe("regional supplier evidence import endpoint (#1331)", () => {
+  function createApp() {
+    const app = express();
+    app.use(express.json());
+    app.use((_req, _res, next) => {
+      (_req as unknown as { auth: unknown }).auth = {
+        userId: "user-1",
+        orgId: "org-1",
+        role: "admin",
+      };
+      next();
+    });
+    app.use("/api/v1/costbook", costbookRouter);
+    app.use(errorHandler);
+    return app;
+  }
+
+  const validProduct = { supplierProductKey: "PROD-1", name: "Test Widget" };
+
+  it("returns 400 for a batch with one rebate-only priced row", async () => {
+    const response = await request(createApp())
+      .post("/api/v1/costbook/supplier-evidence/import")
+      .send({
+        supplierId: "11111111-1111-4111-8111-111111111111",
+        products: [validProduct],
+        observations: [
+          {
+            observationKey: "OBS-1",
+            supplierProductKey: "PROD-1",
+            observedAt: "2026-12-01T00:00:00.000Z",
+            priceStatus: "priced",
+            rebatePrice: 5,
+          },
+        ],
+      });
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBe("Validation failed");
+    expect(JSON.stringify(response.body.details)).toContain(
+      "Priced observations require at least one price value",
+    );
   });
 });
