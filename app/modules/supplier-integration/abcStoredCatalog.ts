@@ -454,9 +454,19 @@ export class PrismaStoredCatalogPricingStore implements StoredCatalogPricingStor
   }
 
   async findProductsBySku(orgId: string, supplierIds: string[], skus: string[]) {
+    // The supplier IDs were captured at the eligibility check, before
+    // the Layerbase wait. Re-check the supplier's CURRENT integration
+    // key here: if an org manager changed its only ABC supplier to
+    // another integration mid-wait, the captured IDs alone would still
+    // attach that supplier's prices to the catalog item.
     const rows = await withOrgSession((tx) =>
       tx.supplierProduct.findMany({
-        where: { orgId, supplierId: { in: supplierIds }, sku: { in: skus } },
+        where: {
+          orgId,
+          supplierId: { in: supplierIds },
+          supplier: { apiIntegrationKey: "ABC_SUPPLY" },
+          sku: { in: skus },
+        },
         select: { id: true, sku: true, purchaseUnit: true },
       }),
     );
@@ -473,7 +483,13 @@ export class PrismaStoredCatalogPricingStore implements StoredCatalogPricingStor
     // session), and product IDs are bound as parameters. Bound IDs are
     // cast to uuid: Prisma sends string parameters as text and Postgres
     // rejects `uuid = text`, which would fail every priced read closed
-    // as pricing-unavailable (PR #1331, CodeRabbit re-review).
+    // as pricing-unavailable (PR #1331, CodeRabbit re-review). The
+    // final `id DESC` tie-breaker is documented and unique: a regional
+    // import can insert two observations for the same product with
+    // identical observed_at and created_at in one transaction, so
+    // without it DISTINCT ON could pick either row and the price would
+    // be undefined for that batch. Timestamp precedence is preserved —
+    // the id tie-breaker applies only when both timestamps tie.
     const rows = await withOrgSession((tx) =>
       tx.$queryRaw<
         Array<{
@@ -511,7 +527,7 @@ export class PrismaStoredCatalogPricingStore implements StoredCatalogPricingStor
         FROM supplier_price_observations
         WHERE org_id = ${orgId}::uuid
           AND supplier_product_id IN (${Prisma.join(productIds.map((productId) => Prisma.sql`${productId}::uuid`))})
-        ORDER BY supplier_product_id, observed_at DESC, created_at DESC
+        ORDER BY supplier_product_id, observed_at DESC, created_at DESC, id DESC
       `),
     );
     return rows.map((row) => ({
@@ -539,6 +555,29 @@ export interface AbcStoredCatalogServiceDeps {
   pool?: Pool | null;
   pricingStore?: StoredCatalogPricingStore;
   now?: () => number;
+}
+
+/**
+ * Transient connection failures: the store could not be reached, or the
+ * connection died mid-request. These are retryable outages, not
+ * application errors — the eligibility gate and the Layerbase path both
+ * map them to a retryable 503. Anything else (auth, validation, a
+ * missing session actor) keeps its own error so a server bug is never
+ * masked as an outage.
+ */
+function isTransientConnectionError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === "57014") return true;
+  if (typeof code === "string" && /^(ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|ECONNRESET)$/.test(code)) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : "";
+  if (/timeout acquiring a client/i.test(message)) return true;
+  if (/connection terminated|connection ended/i.test(message)) return true;
+  // Prisma cannot-reach-server / timeout failures (P1001/P1002).
+  if (typeof code === "string" && /^P100[12]$/.test(code)) return true;
+  if (/can't reach database server/i.test(message)) return true;
+  return false;
 }
 
 type PoolLike = Pick<Pool, "connect" | "on" | "end">;
@@ -603,7 +642,20 @@ export class AbcStoredCatalogService {
    * requests are denied at the API boundary, never served unpriced.
    */
   private async assertAbcCustomerEligible(orgId: string): Promise<string[]> {
-    const supplierIds = await this.pricingStore.findAbcSupplierIds(orgId);
+    let supplierIds: string[];
+    try {
+      supplierIds = await this.pricingStore.findAbcSupplierIds(orgId);
+    } catch (error) {
+      // A transient eligibility-store outage is a retryable 503, like a
+      // Layerbase outage later in the request — not a generic 500. A
+      // successful lookup that returns no ABC suppliers still denies
+      // with 403 below, and a non-connection store failure rethrows so
+      // a server bug is never masked as an outage.
+      if (isTransientConnectionError(error)) {
+        throw new AbcStoredCatalogUnavailableError("eligibility store connection failed");
+      }
+      throw error;
+    }
     if (supplierIds.length === 0) throw new AbcCustomerEligibilityError();
     return supplierIds;
   }
@@ -612,17 +664,14 @@ export class AbcStoredCatalogService {
     if (error instanceof AbcStoredCatalogUnavailableError) return error;
     const code = (error as { code?: unknown } | null)?.code;
     if (code === "57014") return new AbcStoredCatalogUnavailableError("query timed out");
-    if (typeof code === "string" && /^(ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|ECONNRESET)$/.test(code)) {
-      return new AbcStoredCatalogUnavailableError("connection failed");
+    if (!isTransientConnectionError(error)) {
+      return new AbcStoredCatalogUnavailableError("request failed");
     }
     const message = error instanceof Error ? error.message : "";
     if (/timeout acquiring a client/i.test(message)) {
       return new AbcStoredCatalogUnavailableError("connection timed out");
     }
-    if (/connection terminated|connection ended/i.test(message)) {
-      return new AbcStoredCatalogUnavailableError("connection failed");
-    }
-    return new AbcStoredCatalogUnavailableError("request failed");
+    return new AbcStoredCatalogUnavailableError("connection failed");
   }
 
   /**
@@ -632,9 +681,8 @@ export class AbcStoredCatalogService {
    * every statement — the two statements never each receive a fresh
    * timeout. The client is released before any Supabase query runs: no
    * transaction is ever held open across the two databases. If the
-   * deadline expires and the rollback cannot be confirmed, the connection
-   * is discarded instead of returning a possibly mid-transaction client
-   * to the pool.
+   * rollback cannot be confirmed, the connection is discarded instead
+   * of returning a possibly mid-transaction client to the pool.
    */
   private async withCatalogConnection<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
     const deadline = this.now() + STORED_CATALOG_REQUEST_BUDGET_MS;
@@ -704,8 +752,14 @@ export class AbcStoredCatalogService {
             if (rollbackTimer !== undefined) clearTimeout(rollbackTimer);
           }
         }
-        if (!rollbackConfirmed && this.now() >= deadline) {
-          release(new AbcStoredCatalogUnavailableError("catalog request budget exhausted; rollback unconfirmed"));
+        // Discard the client whenever rollback cannot be confirmed —
+        // even when time remains. The deadline-expiry safeguard does
+        // not cover this branch: a ROLLBACK that rejects (or is skipped
+        // once the budget is gone) with budget left would otherwise
+        // plain-release a possibly mid-transaction client back to the
+        // pool. Plain release is only for a confirmed rollback.
+        if (!rollbackConfirmed) {
+          release(new AbcStoredCatalogUnavailableError("rollback unconfirmed; discarding client"));
         }
         throw this.toUnavailable(error);
       }

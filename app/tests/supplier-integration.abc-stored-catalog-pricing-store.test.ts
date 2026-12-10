@@ -76,8 +76,18 @@ describe("PrismaStoredCatalogPricingStore", () => {
       store.findProductsBySku("org-1", ["supplier-1"], ["0654210"]),
     );
     expect(products).toEqual([{ id: "product-1", sku: "0654210", purchaseUnit: "BD" }]);
+    // The supplier IDs were captured at the eligibility check, before the
+    // Layerbase wait; the product query re-checks the supplier's CURRENT
+    // integration key, so an org manager changing its only ABC supplier
+    // to another integration mid-wait cannot attach that supplier's
+    // prices to the catalog item.
     expect(mockedClient.prisma.supplierProduct.findMany).toHaveBeenCalledWith({
-      where: { orgId: "org-1", supplierId: { in: ["supplier-1"] }, sku: { in: ["0654210"] } },
+      where: {
+        orgId: "org-1",
+        supplierId: { in: ["supplier-1"] },
+        supplier: { apiIntegrationKey: "ABC_SUPPLY" },
+        sku: { in: ["0654210"] },
+      },
       select: { id: true, sku: true, purchaseUnit: true },
     });
   });
@@ -137,7 +147,13 @@ describe("PrismaStoredCatalogPricingStore", () => {
     expect(distinctOnCall).toBeDefined();
     const [sql] = distinctOnCall as [{ sql: string; values: unknown[] }];
     expect(sql.sql).toContain("DISTINCT ON (supplier_product_id)");
-    expect(sql.sql).toContain("ORDER BY supplier_product_id, observed_at DESC, created_at DESC");
+    // The final `id DESC` tie-breaker is documented and unique: a
+    // regional import can insert two observations for the same product
+    // with identical observed_at and created_at in one transaction, so
+    // without it DISTINCT ON could pick either row and the price would
+    // be undefined for that batch. Timestamp precedence is preserved —
+    // the id tie-breaker applies only when both timestamps tie.
+    expect(sql.sql).toContain("ORDER BY supplier_product_id, observed_at DESC, created_at DESC, id DESC");
     // Raw SQL does not apply Prisma's @@map: the query must name the
     // physical table supplier_price_observations, not the quoted model
     // name "SupplierPriceObservation" (schema.prisma @@map), which does
@@ -147,9 +163,14 @@ describe("PrismaStoredCatalogPricingStore", () => {
     expect(sql.sql).not.toContain('"SupplierPriceObservation"');
     // Bound IDs are cast to uuid: Prisma binds string parameters as
     // text and Postgres rejects `uuid = text` — without the cast every
-    // priced read fails closed as pricing-unavailable.
-    expect(sql.sql).toContain("::uuid");
-    expect(sql.values).toEqual(expect.arrayContaining(["org-1", "product-1", "product-2"]));
+    // priced read fails closed as pricing-unavailable. Assert the cast
+    // on the org predicate AND on every product ID placeholder, in
+    // placeholder order: a product-side regression that kept only the
+    // org cast would still pass a bare `::uuid` presence check.
+    // (Prisma.sql renders placeholders as `?`, not `$n`.)
+    expect(sql.sql).toContain("org_id = ?::uuid");
+    expect(sql.sql).toContain("supplier_product_id IN (?::uuid,?::uuid)");
+    expect(sql.values).toEqual(["org-1", "product-1", "product-2"]);
     expect(observations).toHaveLength(2);
     expect(observations[0].supplierProductId).toBe("product-1");
     expect(observations[0].normalizedUnit).toBe("BD");
