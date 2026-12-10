@@ -34,6 +34,42 @@ function serviceAddressLabel(address: ServiceAddress) {
   return address.isPrimary ? `${label} · Primary` : label;
 }
 
+// Staged save copy: the client cannot see inside the server action, so the
+// stages are elapsed-time bands, not claimed backend steps.
+function saveProgressMessage(elapsedSeconds: number): string {
+  if (elapsedSeconds >= 20) {
+    return "Still saving — this is taking longer than usual. Please keep waiting; the project will open when the save finishes.";
+  }
+  if (elapsedSeconds >= 8) {
+    return "Still saving…";
+  }
+  return "Creating project…";
+}
+
+// Walkthrough finding (Dec 9, 2026): project creation hung on a bare
+// "Saving…" for ~40s with no progress detail. The server action is a black
+// box to this client — one or two sequential cross-service backend calls
+// (project create, then an estimate create for the estimate intent) behind
+// a cold-startable serverless backend — so the form cannot report which
+// step it is on. It reports what it does know: elapsed time, with staged
+// copy once the save runs long. Mounted only while pending, so the timer
+// starts at 0 on every save and unmounts when the save settles.
+function SaveProgress() {
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  useEffect(() => {
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <p role="status" className="rounded-lg border border-info/25 bg-info/5 px-3 py-2 text-sm text-muted-foreground">
+      {saveProgressMessage(elapsedSeconds)} {elapsedSeconds}s
+    </p>
+  );
+}
+
 export function NewProjectForm({
   customers,
   defaultCustomerId,
@@ -227,6 +263,8 @@ export function NewProjectForm({
                 {isPending ? "Saving…" : createIntent === "estimate" ? "Create & start estimate" : createIntent === "task" ? "Create & add task" : "Create project"}
               </Button>
             )}
+
+            {isPending ? <SaveProgress /> : null}
 
             {customerContext ? (
               <p className="text-xs text-muted-foreground">
