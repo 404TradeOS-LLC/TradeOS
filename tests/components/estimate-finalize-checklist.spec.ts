@@ -66,6 +66,17 @@ test.beforeAll(async () => {
       if(url.startsWith('/estimates/')&&options?.method==='PATCH'){
         const body=JSON.parse(options.body);
         window.checklistRequests.push(body);
+        // Dec 9 2026 walkthrough regression hook: fail the next
+        // checklist PATCH once with a transient 500 (the staging
+        // single-connection pool contention), so the test proves the
+        // save retries and still lands instead of leaving the box
+        // unchecked. The retry re-issues the same PATCH body.
+        if(window.failNextChecklistSave){
+          window.failNextChecklistSave=false;
+          const err=new Error('Request failed');
+          err.status=500;
+          return Promise.reject(err);
+        }
         return new Promise((resolve)=>{
           window.checklistPending.push({body,resolve});
         });
@@ -88,6 +99,7 @@ test.beforeAll(async () => {
     window.reviewServer={exclusionsReviewedAt:null,priceSourcesReviewedAt:null};
     window.checklistRequests=[];
     window.checklistPending=[];
+    window.failNextChecklistSave=false;
     window.estimateState=()=>({id:'fixture-estimate',projectId:'fixture-project',version:1,status:'draft',
       subtotalCost:0,costAfterOverhead:0,preTaxTotalPrice:0,totalPrice:0,
       overheadPct:0,profitPct:0,taxPct:0,taxAmount:0,targetMarginPct:null,createdAt:null,
@@ -177,6 +189,75 @@ test('390px phone: ticking both finalize boxes saves both without a reload', asy
   await expect(exclusions).toBeChecked();
   await page.evaluate(() => window.finishChecklistSave());
   await expect(priceSources).toBeChecked();
+  await expect(page.getByText('Checklist complete — Finalize estimate is available.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Finalize estimate' })).toBeEnabled();
+});
+
+test('390px phone: a transient 500 on the first box retries and both boxes save', async ({ page }) => {
+  // Dec 9 2026 staging walkthrough (P1): ticking both boxes together
+  // lost the first checkbox — each had to be ticked separately with a
+  // wait. The independent per-field saves (beta item #13) and the
+  // sequence-guarded refresh were verified sound, so the remaining
+  // failure was a transient save failure being terminal: the two
+  // PATCHes run as concurrent transactions against a backend pool
+  // with connection_limit=1, so one can fail with a transient 5xx
+  // while the other succeeds, and a mutation with no retry left that
+  // box unchecked — with the shared error cleared by the other box's
+  // success, so the failure looked silent. Each save now retries
+  // once on a transient failure and carries its own error.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') console.log('PAGE CONSOLE ERROR:', msg.text());
+  });
+  page.on('pageerror', (err) => console.log('PAGE ERROR:', (err as Error).message));
+  page.on('requestfailed', (req) => console.log('REQUEST FAILED:', req.url(), req.failure()?.errorText));
+  await page.setContent('<main id="root" style="padding:16px"></main>');
+  await page.addStyleTag({ content: css });
+  await page.addScriptTag({ content: bundle });
+
+  await page.getByRole('button', { name: 'Step 4 of 4: Review' }).click();
+  await expect(page.getByText('Before finalizing', { exact: true })).toBeVisible();
+
+  const exclusions = page.getByRole('checkbox', { name: 'Exclusions reviewed' });
+  const priceSources = page.getByRole('checkbox', { name: 'Price sources reviewed' });
+  await expect(exclusions).not.toBeChecked();
+  await expect(priceSources).not.toBeChecked();
+
+  // Fail the next checklist PATCH once with a transient 500, then
+  // tick the first box: its first attempt fails, the bounded retry
+  // re-issues the same save, and the box still lands without a
+  // re-tap. Before the fix the failed save was terminal — no retry,
+  // no tick — so this assertion fails.
+  await page.evaluate(() => { window.failNextChecklistSave = true; });
+  await exclusions.click();
+  await expect.poll(() => page.evaluate(() => window.checklistRequests.length)).toBe(1);
+  expect(await page.evaluate(() => window.checklistRequests[0])).toEqual({ exclusionsReviewed: true });
+  await expect.poll(() => page.evaluate(() => window.checklistRequests.length)).toBe(2);
+  expect(await page.evaluate(() => window.checklistRequests[1])).toEqual({ exclusionsReviewed: true });
+
+  // Tick the second box while the retried first save is still
+  // pending: it must fire its own PATCH immediately and
+  // independently, exactly as in the beta-item-#13 test.
+  await page.waitForTimeout(150);
+  await expect(priceSources).toBeEnabled();
+  await priceSources.click({ force: true });
+  await expect.poll(() => page.evaluate(() => window.checklistRequests.length)).toBe(3);
+  expect(await page.evaluate(() => window.checklistRequests[2])).toEqual({ priceSourcesReviewed: true });
+
+  // Finish both saves. The transient failure never surfaces as an
+  // error (the retry succeeded before onError could fire), both
+  // ticks show as saved, and Finalize unlocks — no reload, no re-tap.
+  // No checklist error may surface: the transient failure was
+  // retried before onError could fire. (The synthetic harness leaves
+  // the scope-check query errored, so assert the checklist's own
+  // error text, not a page-wide alert count.)
+  await expect(page.getByText('Unable to save the review checklist. Try again.')).toHaveCount(0);
+  await page.evaluate(() => window.finishChecklistSave());
+  await expect(exclusions).toBeChecked();
+  await page.evaluate(() => window.finishChecklistSave());
+  await expect(priceSources).toBeChecked();
+  await expect(page.getByText('Unable to save the review checklist. Try again.')).toHaveCount(0);
   await expect(page.getByText('Checklist complete — Finalize estimate is available.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Finalize estimate' })).toBeEnabled();
 });
