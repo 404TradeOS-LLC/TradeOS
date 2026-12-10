@@ -1,4 +1,5 @@
 import { buildProjectIntake } from "../project-intake/service";
+import { PUNCH_LIST_PROJECT_TYPE } from "../project-intake/classifier";
 import { containsSubsequence, getKnowledgeRepositorySnapshot, searchKnowledgeRecords, tokenizeToWords } from "./repository";
 import { DeterministicMatchInput, ScopeMatchResult } from "./types";
 import { findNumberUnitMatches, QuantityUnitAlternative } from "../shared/quantityText";
@@ -32,7 +33,7 @@ export function matchScopeDeterministically(input: DeterministicMatchInput): Sco
 
   const assemblyCandidates = searchKnowledgeRecords(repository.assemblies, scopeText, 15);
   const costItemCandidates = searchKnowledgeRecords(repository.costItems, scopeText, 15);
-  const detectedTrade = resolveDetectedTrade(intake.trade, assemblyCandidates, costItemCandidates);
+  const detectedTrade = resolveDetectedTrade(intake.trade, intake.projectType, assemblyCandidates, costItemCandidates);
   const matchedAssemblies = rerankByTradeAndScope(assemblyCandidates, detectedTrade, scopeText, limit);
   const matchedCostItems = rerankByTradeAndScope(costItemCandidates, detectedTrade, scopeText, limit);
   const missingInformation = intake.missingInformation.map((item) => item.field);
@@ -58,11 +59,21 @@ export function matchScopeDeterministically(input: DeterministicMatchInput): Sco
 
 function resolveDetectedTrade(
   intakeTrade: string | null,
+  intakeProjectType: string,
   assemblies: ScopeMatchResult["matchedAssemblies"],
   costItems: ScopeMatchResult["matchedCostItems"]
 ) {
   if (intakeTrade) {
     return intakeTrade;
+  }
+
+  // A multi-trade punch list has no single trade by design: falling back
+  // to the first candidate's trade would re-crown one trade (and the
+  // +30 rerank boost would again bury the other trades' candidates — the
+  // Dec 9 walkthrough failure). Null keeps ranking on scope relevance
+  // alone, so each described item competes on its own match.
+  if (intakeProjectType === PUNCH_LIST_PROJECT_TYPE) {
+    return null;
   }
 
   const bestTrade =

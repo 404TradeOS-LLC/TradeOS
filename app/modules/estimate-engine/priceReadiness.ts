@@ -2,6 +2,7 @@ import { prisma } from "../../db/client";
 import { priceFreshness, type PriceEvidenceTier, type PriceFreshnessState } from "../costbook/priceResolver";
 import type { EstimateLineItemDTO, LinePriceReadiness } from "./types";
 import { isOwnerStatedSourceKey } from "./statedTotal";
+import { isReferencePricedSourceKey } from "./referencePrice";
 
 /**
  * Price-readiness signals for the estimate Price stage (DES-10-F3).
@@ -18,7 +19,12 @@ import { isOwnerStatedSourceKey } from "./statedTotal";
  *   Costbook cost, so a priced component behind the zero means the price
  *   was recorded deliberately.
  * - `unverified` — a material price backs the line but no `lastPriceUpdate`
- *   was ever recorded for it, so recency cannot be verified.
+ *   was ever recorded for it, so recency cannot be verified. A
+ *   priced-custom line applied from reference data also reports
+ *   `unverified`: its price traces to a known reference record, not to a
+ *   dated supplier price, so it needs review rather than reading as "no
+ *   supplier evidence" — the sourceKey names the record and its trust
+ *   state.
  * - `warn` / `refresh` / `reject` — the worst freshness tier across the
  *   line's backing materials, via the shared `priceFreshness()` tiers.
  * - `current` — every backing material price is inside the current tier.
@@ -52,6 +58,14 @@ export interface LinePriceEvidence {
    */
   hasPricedComponent: boolean;
   /**
+   * True when the line is a priced-custom line applied from reference
+   * data (its sourceKey carries the reference prefix). The price traces
+   * to a known reference record — documented or unverified — not to a
+   * dated supplier price, so it reports "unverified" (needs review)
+   * rather than null ("no supplier evidence").
+   */
+  referencePriced?: boolean;
+  /**
    * Last supplier-price update per material backing the line. Empty when
    * no material price backs the line; a null entry means the material has
    * a price but no recorded update date.
@@ -67,6 +81,10 @@ export function deriveLinePriceReadiness(
   // supplier — no supplier-price signal applies, and the line must never
   // read as "missing" or "no supplier evidence" for being one.
   if (evidence.ownerStated) return "owner-stated";
+  // Reference-priced second: the price traces to a known reference record,
+  // not to a dated supplier price — it needs review, but the source is
+  // known, so it must never read as "no supplier evidence" either.
+  if (evidence.referencePriced) return "unverified";
   const hasPrice = Number.isFinite(evidence.unitCost) && evidence.unitCost > 0;
   if (!hasPrice && !evidence.hasPricedComponent) return "missing";
   if (evidence.materialPriceDates.length === 0) return null;
@@ -233,7 +251,15 @@ export async function attachLinePriceReadiness(
         materialPriceDates: source.materialPriceDates,
       };
     } else {
-      evidence = { unitCost: line.unitCost, ownerStated, hasPricedComponent: false, materialPriceDates: [] };
+      evidence = {
+        unitCost: line.unitCost,
+        ownerStated,
+        hasPricedComponent: false,
+        // A priced-custom line's price traces to its reference record;
+        // the sourceKey names that record and its trust state.
+        referencePriced: isReferencePricedSourceKey(line.sourceKey),
+        materialPriceDates: [],
+      };
     }
     return { ...line, priceReadiness: deriveLinePriceReadiness(evidence, now) };
   });
