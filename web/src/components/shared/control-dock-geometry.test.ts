@@ -88,3 +88,28 @@ test("fixed and sheet content clear the dock by the clearance token", () => {
     "bottom-sheet.tsx must pad scrollable sheet content by var(--control-dock-clearance)",
   );
 });
+
+test("Control Dock hides exactly where the header Primary nav appears", () => {
+  const appNav = read("components/shared/app-nav.tsx");
+  const dock = appNav.match(
+    /<nav[^>]*aria-label="404TradeOS Control Dock"[^>]*>/s,
+  );
+  assert.ok(dock, "app-nav.tsx must render the Control Dock nav");
+  const dockClass = dock[0].match(/className="([^"]+)"/);
+  assert.ok(dockClass, "Control Dock nav must carry a className");
+  // Walkthrough P3 (Dec 9, 2026): the dock rendered at 1920px desktop
+  // width. It hides at min-[1900px] — exactly where the header Primary
+  // nav appears — and not at md: the dock is the only primary navigation
+  // below 1900px, so hiding it at md would strand 768–1899px widths
+  // with no primary navigation at all.
+  assert.ok(
+    dockClass[1].includes("min-[1900px]:hidden"),
+    `Control Dock must hide at min-[1900px], got: ${dockClass[1]}`,
+  );
+  const primary = appNav.match(/<nav[^>]*aria-label="Primary"[^>]*>/s);
+  assert.ok(primary, "app-nav.tsx must render the header Primary nav");
+  assert.ok(
+    primary[0].includes("min-[1900px]:flex"),
+    "header Primary nav must appear at min-[1900px], the same width the dock hides",
+  );
+});

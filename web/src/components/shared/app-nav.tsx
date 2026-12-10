@@ -108,6 +108,11 @@ const CREATE_OPTIONS: Array<{
 
 // The 404TradeOS Control Dock keeps five thumb-reachable slots on mobile:
 // Today, Dispatch, Create, Work, and More (everything else, unchanged routes).
+// It is the only primary navigation below 1900px — the header Primary nav
+// only renders at min-[1900px] — so the dock hides exactly there
+// (min-[1900px]:hidden on the <nav> below), never at md: hiding it at md
+// would strand 768–1899px widths with no primary navigation at all.
+// Walkthrough P3 (Dec 9, 2026): the dock rendered at 1920px desktop width.
 const DOCK_LEFT_LINKS: NavLink[] = [
   { href: "/dashboard", label: "Today", shortLabel: "Today", icon: LayoutGrid },
   { href: "/dispatch", label: "Dispatch", shortLabel: "Dispatch", icon: CalendarDays },
@@ -476,7 +481,7 @@ export function AppNav({
 
     <nav
       aria-label="404TradeOS Control Dock"
-      className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]"
+      className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] min-[1900px]:hidden"
     >
       <div className="flex items-center gap-1 rounded-2xl border border-border/70 bg-card/95 p-1.5 shadow-(--elev-3) backdrop-blur-xl supports-[backdrop-filter]:bg-card/85">
         {DOCK_LEFT_LINKS.map((link) => (
