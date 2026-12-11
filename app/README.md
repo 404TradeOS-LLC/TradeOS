@@ -165,7 +165,7 @@ Current limitation: the active web assist surface still uses the older reviewabl
 
 Supplier records and supplier price-update review queues are implemented. Supplier-fed price changes are staged for review rather than applied automatically.
 
-The actual live feed fetcher is still a stub returning no quotes. Operators can configure either the in-process scheduler or an external cron path using `SUPPLIER_PRICE_SYNC_JOBS`, but each target must be listed explicitly with org, user, and supplier IDs.
+The tenant live feed fetcher routes only the ABC Supply sandbox supplier and operator-configured HTTPS endpoints; other suppliers return no quotes until wired. Operators can configure either the in-process scheduler or an external cron path using `SUPPLIER_PRICE_SYNC_JOBS`, but each target must be listed explicitly with org, user, and supplier IDs. Separately, the Terre Haute 47802 retail baseline has a review-first refresh fetcher (`modules/costbook/supplierPriceRefresh.ts`, Jones & Sons wired; store/account sources return structured blocked errors) driven by `npm run costbook:refresh-47802` — see `../docs/operations/f3-supplier-price-refresh-runbook.md`.
 
 ## Testing
 

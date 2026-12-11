@@ -1,0 +1,141 @@
+# F3 Supplier Price Refresh Runbook — Terre Haute 47802 Baseline
+
+Status: current. Owner decision 2026-12-11: accept the 47802 baseline
+lapse, label stale, fix the refresh path so it never depends on manual
+workbook passes again.
+
+## What this covers
+
+The checked-in retail-tier baseline
+`app/modules/costbook/supplierPrices47802.ts` (3,188 observations, 6
+suppliers) and its refresh into fresh observations. The baseline was
+built from one-time supplier workbook pulls (PR #682, observed
+2026-09-13/14). Workbook identifiers rotted within one freshness
+window; this runbook is the durable replacement procedure.
+
+## Freshness and labelling rules (non-negotiable)
+
+- **90-day window** for supplier-influenced material prices (AIE-003
+  D1, founder decision 2026-12-02). Labor rates: 12 months.
+- **Stale is labelled, never silent** (AIE-003 D2; §12 Q2 2026-12-06:
+  stale prices flow through labelled after review). An aged-out retail
+  observation resolves only as a stale-labelled fallback
+  (`freshness: "reject"`, `confidence: "STALE"`, warning
+  "Stale price — unverified reference data, confirm before quoting")
+  when no fresher evidence exists — see
+  `app/modules/costbook/priceResolver.ts` (`STALE_RETAIL_PRICE_LABEL`)
+  and the gap-path stale query in
+  `CostbookPricingService.resolveCanonicalPrice`.
+- **Never stamp a fresh `observedAt` on an unverified price.** A row
+  that cannot be re-verified keeps its old date and ages out honestly.
+- **Never substitute sandbox/account-foreign prices** (ABC sandbox
+  prices are not Terre Haute branch prices).
+- A stale-labelled price must not enter a customer-facing estimate
+  draft without review (D2).
+
+## Lapse calendar mechanics
+
+- Each row lapses 90 days after its `observedAt`. Compute the next
+  lapse date per supplier before every refresh cycle; start the
+  refresh **at least 14 days before** the earliest lapse in the batch
+  (store-scoped sources need a live session or a quote round-trip).
+- Refresh cadence: **every 60 days** for the full baseline, so no
+  batch is ever inside its final 30 days unrefreshed. Jones & Sons
+  (fetcher-wired) can run monthly at near-zero cost.
+- Current state at adoption (2026-12-11): 224 Jones & Sons rows
+  refreshed 2026-12-11 (PR #1382); 2,257 rows observed 2026-09-13
+  lapse 2026-12-12 (Menards 792, Lowe's 701, Home Depot 683, Niehaus
+  81); 707 rows observed 2026-09-14 lapse 2026-12-13 (ABC Supply 584,
+  Jones & Sons 123). Lapsed rows remain resolvable stale-labelled.
+
+## Refresh procedure
+
+1. Run the fetcher report (review-first; it never writes the corpus):
+
+   ```bash
+   cd app
+   npm run costbook:refresh-47802 -- --supplier JONES_AND_SONS --limit 347
+   ```
+
+   Outcomes per row: `verified` (exact product/variant match with
+   Terre Haute provenance — explicit Terre Haute variant or uniform
+   price with no branch spread), `blocked` (source cannot be refreshed
+   from accessible pages; structured code + reason, no quote
+   fabricated), `unverifiable` (reachable source, unproven row —
+   identifier/title/variant problem; joins the worklist below).
+2. Apply **only `verified` rows** to `supplierPrices47802.ts` in a PR:
+   new price, fresh `observedAt`, exact product `sourceUrl`. Update
+   the corpus header counts/dates and the provenance test in the same
+   PR. Blocked/unverifiable rows are untouched.
+3. For blocked suppliers, use the per-supplier fallback below
+   (store-set live session or branch quote/price list), applying the
+   same exact-match + provenance bar before any row is updated.
+4. Validation: focused Jest for `costbook-supplier-prices-47802`,
+   `costbook-supplier-prices-47802-seed`,
+   `costbook-supplier-price-refresh`, `costbook-price-resolver`,
+   `costbook-pricing`; then return to the repo root (`cd ..` — step 1
+   leaves the shell in `app/`) and run `npm run docs:check`, which
+   exists only in the root `package.json`.
+
+## Per-supplier source, provenance, and fallback
+
+| Supplier | Rows | Refresh source | Provenance requirement | Fallback when blocked |
+| --- | ---: | --- | --- | --- |
+| Jones & Sons | 347 | Wired fetcher: Shopify product JSON (`supplierPriceRefresh.ts`) | Exact title match; Terre Haute variant, or uniform price with no branch spread | Branch quote for aggregates with no Terre Haute variant (11 rows at adoption) |
+| Lowe's | 701 | Store-set live session, Terre Haute #0215 | Store-scoped price on exact product/variant/package page | Branch quote / price list |
+| Home Depot | 683 | Store-set live session, Terre Haute store | Store-scoped price on exact product/variant/package page | Branch quote / price list |
+| Menards | 792 | Store-set live session, Terre Haute South | Page price alone is **not** provenance — store must be established | Branch quote / price list |
+| Niehaus | 81 | Live-browser session (automated fetch gets 403) | Terre Haute price on exact product page | Current quote / price list |
+| ABC Supply | 584 | Branch #579 account pricing, or production API after approval (#719) | Account/branch/ship-to price; sandbox never substitutes | Branch quote |
+
+Normalized prices: when a source price is a package price, recompute
+the normalized unit price through the workbook package conversion
+(purchase unit + package quantity) and record both. If the conversion
+cannot be proven for a row, the row is unverifiable — do not guess a
+package quantity.
+
+## Identifier-rot audit (2026-12-11)
+
+Corpus identifier census (all 3,188 rows) plus the F3 refresh lane's
+live sampling the same day:
+
+| Supplier | Rows | Distinct source URLs | Empty SKU | Live sample result |
+| --- | ---: | ---: | ---: | --- |
+| Menards | 792 | **29** | 0 | 77 exact-looking URLs point at a different product's page (39 lumber rows → the 2×4×8 page); most remaining URLs are category pages whose SKUs return no product page. 4 exact-SKU prices observed, held back for missing store provenance. |
+| Lowe's | 701 | 701 | 0 | Top-100 sample: 9/10 URLs 404, 1 wrong product, no purchase price stated. 0/199 Top-100 rows verified across Lowe's + Home Depot. |
+| Home Depot | 683 | 683 | 0 | Sample: 15/20 URLs 404, 3 wrong product/variant, 2 exact pages with no price stated. |
+| ABC Supply | 584 | 141 | 398 | Public pages state no prices; 0/100 Top-100 verified. Category-page URLs, not product identifiers. |
+| Jones & Sons | 347 | 63 | 347 | Only bulk-refreshable source: 224/347 refreshed 2026-12-11. 299 rows carry collection-page URLs, 45 product-page URLs, 3 other. Remaining 123: 71 beyond collection first pages/not listed, 20 bagged-materials titles with no exposed price, 11 with no Terre Haute variant, rest placeholder/404/package mismatch. |
+| Niehaus | 81 | 18 | 0 | Exact pages return 403 to automated fetch; 0/81. 69 rows carry category-page URLs. |
+
+### Corrected-identifier worklist (priority order)
+
+1. **Menards (792 rows, 29 URLs):** rebuild identifiers from scratch
+   in a Terre Haute South store-set session; the workbook URL column
+   is not a usable starting point. The 4 prices observed 2026-12-11
+   (drywall $14.98, 2×4×8 $4.15, concrete mix $4.85, drywall screws
+   $15.98) become usable once store provenance is established.
+2. **Lowe's (701) + Home Depot (683):** re-resolve each SKU to a live
+   product page in a store-set session; expect most workbook URLs to
+   be replaced, not repaired.
+3. **Jones & Sons (123 remaining):** correct collection-page URLs to
+   product-page URLs so the wired fetcher can verify them; branch
+   quote for the 11 no-Terre-Haute-variant aggregates.
+4. **Niehaus (81):** replace 69 category URLs with product URLs via
+   live browser, or supersede with a dated price list.
+5. **ABC Supply (584, 398 empty SKU):** identifiers only become
+   refreshable with branch account pricing or production API access
+   (#719); until then these rows refresh by branch quote only.
+
+## Known limitations / follow-ups
+
+- The tenant supplier-feed fetcher
+  (`app/modules/supplier-integration/feed.ts`) still routes only the
+  ABC sandbox supplier and operator-configured endpoints; wiring the
+  47802 refresh fetcher into scheduled sync (with material mapping +
+  review queue) is a scoped follow-up, not done here.
+- Store-scoped sources (Lowe's/Home Depot/Menards) need either a
+  store-set live-browser lane or supplier quotes; no automated path
+  with provenance exists today, and none should be faked.
+- Carter and Grainger have zero baseline rows; adding them is new
+  corpus work, not refresh.

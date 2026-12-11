@@ -33,7 +33,8 @@
     "lint": "tsc --noEmit",
     "beta:evidence": "node scripts/beta-evidence/run.mjs",
     "costbook:activate-abc-material": "ts-node scripts/activate-abc-supply-material.ts",
-    "costbook:generate-abc-activation-batch": "ts-node scripts/generate-abc-activation-batch.ts"
+    "costbook:generate-abc-activation-batch": "ts-node scripts/generate-abc-activation-batch.ts",
+    "costbook:refresh-47802": "ts-node scripts/refresh-supplier-prices-47802.ts"
   },
   "prisma": {
     "seed": "ts-node db/seed/seed.ts"
