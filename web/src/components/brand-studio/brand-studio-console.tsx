@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import type { ChangeEvent, DragEvent } from "react";
 import { revalidateOrgDataCache } from "@/app/actions/data-cache";
 import { removeSettingsAssetAction, uploadSettingsAssetAction } from "@/app/actions/settings";
@@ -907,6 +907,7 @@ function ColorField({
   onChange: (value: string) => void;
 }) {
   const invalid = value.trim() !== "" && normalizeHexColor(value) === null;
+  const errorId = useId();
   return (
     <div className="space-y-2">
       <Label>{label}</Label>
@@ -917,10 +918,12 @@ function ColorField({
           onChange={(event) => onChange(event.target.value)}
           placeholder="#112233 (optional)"
           aria-invalid={invalid}
+          aria-describedby={invalid ? errorId : undefined}
+          aria-errormessage={invalid ? errorId : undefined}
         />
       </div>
       {invalid ? (
-        <p className="text-sm text-destructive">
+        <p id={errorId} className="text-sm text-destructive">
           {label} must be a valid hex color (for example #112233), or left blank.
         </p>
       ) : null}
