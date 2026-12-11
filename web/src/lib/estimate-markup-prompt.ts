@@ -40,3 +40,47 @@ export function markupPromptState(input: MarkupPromptInput): MarkupPromptState {
     suggestedMarkupPct,
   };
 }
+
+/**
+ * Pricing editor synchronization (PR #1400 review repair).
+ *
+ * The Price step's editor initializes its mode/percentage from the
+ * estimate once and stays mounted while its stage is hidden, so a
+ * pricing change made outside the editor — the markup prompt's one-tap
+ * Apply — left the editor showing the stale 0%, and pressing Apply
+ * there silently removed the markup just accepted. The editor adopts
+ * a changed server pricing state only when it still matches the last
+ * server state it saw (no unsaved divergence to clobber).
+ */
+export type PricingMode = "markup" | "targetMargin";
+
+export interface PricingEditorState {
+  mode: PricingMode;
+  value: string;
+}
+
+export function serverPricingState(
+  profitPct: number | null | undefined,
+  targetMarginPct: number | null | undefined,
+): PricingEditorState {
+  return {
+    mode: targetMarginPct != null ? "targetMargin" : "markup",
+    value: String(targetMarginPct ?? profitPct ?? 0),
+  };
+}
+
+function samePricingState(a: PricingEditorState, b: PricingEditorState): boolean {
+  return a.mode === b.mode && a.value === b.value;
+}
+
+export function syncPricingEditorState(
+  editor: PricingEditorState,
+  lastServer: PricingEditorState,
+  server: PricingEditorState,
+): { editor: PricingEditorState; lastServer: PricingEditorState } {
+  if (samePricingState(server, lastServer)) return { editor, lastServer };
+  return {
+    editor: samePricingState(editor, lastServer) ? server : editor,
+    lastServer: server,
+  };
+}

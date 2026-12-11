@@ -19,11 +19,11 @@ test("pricing mutations capture the pre-write total before the mutation runs", a
   // the write runs: a refresh landing between the write and onSuccess must
   // not replace the baseline with the new total.
   const captures = builder.match(/onMutate: \(\) => \(\{\s*previousTotalMinor:/g) ?? [];
-  assert.equal(captures.length, 6, "remove, add, custom add, edit, pricing mode, overhead/tax");
+  assert.equal(captures.length, 7, "markup prompt apply, remove, add, custom add, edit, pricing mode, overhead/tax");
 
   // Each onSuccess threads the captured total into the snapshot call.
   const threaded = builder.match(/(invalidate|onAdded|onUpdated)\("[^"]+", context\?\.previousTotalMinor\)/g) ?? [];
-  assert.equal(threaded.length, 6);
+  assert.equal(threaded.length, 7);
 
   // The captured total reaches each editor through its callback signature
   // and the currentTotalMinor prop.

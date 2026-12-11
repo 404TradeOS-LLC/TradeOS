@@ -35,7 +35,7 @@ import { isHourlyUnitOfMeasure } from "@/lib/estimate-units";
 import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
-import { markupPromptState } from "@/lib/estimate-markup-prompt";
+import { markupPromptState, serverPricingState, syncPricingEditorState, type PricingMode } from "@/lib/estimate-markup-prompt";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
 import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
 
@@ -299,6 +299,23 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
 
   const isDraft = estimate.status === "draft";
 
+  // Markup prompt "Set markup" navigation must honor the same
+  // dirty-scope guard as the stage nav (EstimateStageFlow.goToStage):
+  // leaving Scope with unsaved edits saves first, and a failed save
+  // keeps the contractor on Scope instead of stranding the edit and
+  // silently disabling Finalize.
+  const goToPriceStage = async () => {
+    if (activeStage === "price" || saveScope.isPending || clarificationBusy) return;
+    if (activeStage === "scope" && isDraft && scopeDraft.trim() !== persistedScope.trim()) {
+      try {
+        await saveScope.mutateAsync(scopeDraft.trim());
+      } catch {
+        return;
+      }
+    }
+    setActiveStage("price");
+  };
+
   // DES-10-F5 identity header (existing data only): the customer name comes
   // from the project record's customer, and the job description is the saved
   // project scope with the project job type as fallback. Either line renders
@@ -408,7 +425,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
                 {applySuggestedMarkup.isPending ? "Applying…" : `Apply ${formatPercent(prompt.suggestedMarkupPct)} markup`}
               </Button>
             ) : (
-              <Button type="button" variant="outline" className="min-h-11" onClick={() => setActiveStage("price")}>
+              <Button type="button" variant="outline" className="min-h-11" onClick={() => void goToPriceStage()}>
                 Set markup
               </Button>
             )}
@@ -2749,8 +2766,24 @@ function PricingPanel({
   isDraft: boolean;
   onUpdated: (reason?: string, previousTotalMinor?: number | null) => void;
 }) {
-  const [mode, setMode] = useState<"markup" | "targetMargin">(estimate.targetMarginPct != null ? "targetMargin" : "markup");
-  const [value, setValue] = useState(String(estimate.targetMarginPct ?? estimate.profitPct ?? 0));
+  const [mode, setMode] = useState<PricingMode>(() => serverPricingState(estimate.profitPct, estimate.targetMarginPct).mode);
+  const [value, setValue] = useState(() => serverPricingState(estimate.profitPct, estimate.targetMarginPct).value);
+  // This panel stays mounted while its stage is hidden, so a pricing
+  // change made outside it (the markup prompt's one-tap Apply) must
+  // resynchronize the editor — otherwise it still shows the stale 0%
+  // and pressing Apply silently removes the markup just accepted.
+  // Adopt the new server state only when the editor has no unsaved
+  // divergence from the last server state it saw.
+  const [lastServerPricing, setLastServerPricing] = useState(() =>
+    serverPricingState(estimate.profitPct, estimate.targetMarginPct),
+  );
+  const serverPricing = serverPricingState(estimate.profitPct, estimate.targetMarginPct);
+  if (serverPricing.mode !== lastServerPricing.mode || serverPricing.value !== lastServerPricing.value) {
+    const synced = syncPricingEditorState({ mode, value }, lastServerPricing, serverPricing);
+    if (synced.editor.mode !== mode) setMode(synced.editor.mode);
+    if (synced.editor.value !== value) setValue(synced.editor.value);
+    setLastServerPricing(synced.lastServer);
+  }
   const [overhead, setOverhead] = useState(String(estimate.overheadPct ?? 0));
   const [tax, setTax] = useState(String(estimate.taxPct ?? 0));
   const [error, setError] = useState<string | null>(null);

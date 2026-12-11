@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { markupPromptState, parseOrgDefaultMarkupPct } from "./estimate-markup-prompt.ts";
+import {
+  markupPromptState,
+  parseOrgDefaultMarkupPct,
+  serverPricingState,
+  syncPricingEditorState,
+} from "./estimate-markup-prompt.ts";
 
 test("new draft at 0% markup prompts, offering the org default one-tap", () => {
   const state = markupPromptState({
@@ -76,4 +81,38 @@ test("parseOrgDefaultMarkupPct accepts numeric and decimal values", () => {
   assert.equal(parseOrgDefaultMarkupPct(15), 15);
   assert.equal(parseOrgDefaultMarkupPct("12.5"), 12.5);
   assert.equal(parseOrgDefaultMarkupPct(" 20 "), 20);
+});
+
+test("pricing editor adopts markup applied outside it (prompt one-tap)", () => {
+  const lastServer = serverPricingState(0, null);
+  const synced = syncPricingEditorState(
+    { mode: "markup", value: "0" },
+    lastServer,
+    serverPricingState(18, null),
+  );
+  assert.deepEqual(synced.editor, { mode: "markup", value: "18" });
+  assert.deepEqual(synced.lastServer, { mode: "markup", value: "18" });
+});
+
+test("pricing editor keeps unsaved edits when the server state changes", () => {
+  const synced = syncPricingEditorState(
+    { mode: "markup", value: "25" },
+    serverPricingState(0, null),
+    serverPricingState(18, null),
+  );
+  assert.deepEqual(synced.editor, { mode: "markup", value: "25" });
+  assert.deepEqual(synced.lastServer, { mode: "markup", value: "18" });
+});
+
+test("pricing editor sync is a no-op when the server state is unchanged", () => {
+  const editor = { mode: "markup", value: "25" } as const;
+  const lastServer = serverPricingState(0, null);
+  const synced = syncPricingEditorState(editor, lastServer, serverPricingState(0, null));
+  assert.equal(synced.editor, editor);
+  assert.equal(synced.lastServer, lastServer);
+});
+
+test("serverPricingState prefers target margin when set", () => {
+  assert.deepEqual(serverPricingState(0, 25), { mode: "targetMargin", value: "25" });
+  assert.deepEqual(serverPricingState(null, null), { mode: "markup", value: "0" });
 });
