@@ -173,3 +173,19 @@ test("proxy route caches only the allowlisted GETs and never a mutation or auth 
   assert.doesNotMatch(allowlist, /athena", "approvals/);
   assert.doesNotMatch(allowlist, /schedule", "conflicts/);
 });
+
+test("week board spans multi-day jobs and renders dated tasks (#1396)", async () => {
+  const page = await readSource("../../app/(app)/dispatch/page.tsx");
+  const board = await readSource("./schedule-board.tsx");
+
+  assert.match(page, /listOrganizationProjectTasks\(token, \{/);
+  // Date-only due window: visible local dates in stored UTC-midnight form,
+  // not the instant range bounds (which drop first-day tasks west of UTC).
+  assert.match(page, /taskDueWindow\(range\.start, range\.end, dispatchSummary\.timezone\.value\)/);
+  assert.match(page, /dueFrom: dueWindow\.dueFrom/);
+  assert.match(page, /datedTasks=\{datedTasks\}/);
+  assert.match(board, /groupWeekEntries\(scheduledJobs, datedTasks, timezone, rangeStart, rangeEnd\)/);
+  assert.match(board, /Multi-day · Day/);
+  assert.match(board, /continues into next week/);
+  assert.match(board, /ScheduleTaskCard/);
+});

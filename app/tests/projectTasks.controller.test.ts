@@ -98,6 +98,36 @@ describe("projectTasksController.listByOrganization", () => {
     });
   });
 
+  it("passes the due-date window through for calendar surfaces (#1396)", async () => {
+    listByOrganization.mockResolvedValue([]);
+
+    const req = {
+      orgId: "org-1",
+      query: {
+        limit: "50",
+        dueFrom: "2026-12-21T05:00:00.000Z",
+        dueTo: "2026-12-28T04:59:59.999Z",
+      },
+      auth: {
+        userId: "user-1",
+        orgId: "org-1",
+        role: "dispatcher",
+        canonicalRole: "dispatcher",
+      },
+    } as unknown as Request;
+    const res = { json: jest.fn() } as unknown as Response;
+
+    await projectTasksController.listByOrganization(req, res);
+
+    expect(listByOrganization).toHaveBeenCalledWith({
+      orgId: "org-1",
+      limit: 50,
+      includeCompleted: undefined,
+      dueFrom: new Date("2026-12-21T05:00:00.000Z"),
+      dueTo: new Date("2026-12-28T04:59:59.999Z"),
+    });
+  });
+
   it("records a task activity event after an update", async () => {
     getById.mockResolvedValueOnce({
       id: "task-1",

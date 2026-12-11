@@ -13,11 +13,14 @@ import {
   getOrganizationSettings,
   listActivityEvents,
   listJobsForDispatch,
+  listOrganizationProjectTasks,
   toInclusiveEndBoundary,
   type DispatchJob,
   type DispatchJobListParams,
   type DispatchSummary,
+  type OrganizationProjectTask,
 } from "@/lib/api";
+import { taskDueWindow } from "@/lib/dispatch-schedule";
 import { getSessionToken } from "@/lib/session";
 import { canCaptureSiteVisit } from "@/lib/site-visit-continuity";
 
@@ -79,6 +82,8 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
 
   let scheduledJobs: DispatchJob[] = [];
   let scheduledTotal = 0;
+  let datedTasks: OrganizationProjectTask[] = [];
+  let boardRange: { start: string; end: string } | null = null;
   let unscheduledJobs: DispatchJob[] = [];
   let unscheduledTotal = 0;
 
@@ -93,6 +98,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
 
       if (scheduleMode) {
         const range = scheduleMode === "day" ? dispatchSummary.todayRangeUtc : dispatchSummary.weekRangeUtc;
+        boardRange = range;
         const scheduledTo = toInclusiveEndBoundary(range.end);
         const [scheduledResult, unscheduledResult] = await Promise.all([
           listJobsForDispatch(token, {
@@ -110,6 +116,25 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
 
         scheduledJobs = scheduledResult.items;
         scheduledTotal = scheduledResult.total;
+        if (scheduleMode === "week") {
+          // Dated tasks belong on the week calendar (#1396). A task-feed
+          // failure must not blank the whole board, so it degrades to
+          // jobs-only rather than failing the page.
+          try {
+            // Task due dates are date-only values stored at UTC midnight,
+            // so the query window must be the visible local dates in that
+            // representation — the instant bounds would exclude tasks due
+            // on the first visible date west of UTC.
+            const dueWindow = taskDueWindow(range.start, range.end, dispatchSummary.timezone.value);
+            datedTasks = await listOrganizationProjectTasks(token, {
+              limit: 50,
+              dueFrom: dueWindow.dueFrom,
+              dueTo: dueWindow.dueTo,
+            });
+          } catch {
+            datedTasks = [];
+          }
+        }
         unscheduledJobs = unscheduledResult.items;
         unscheduledTotal = unscheduledResult.total;
       } else {
@@ -187,6 +212,9 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
           mode={scheduleMode}
           scheduledJobs={scheduledJobs}
           scheduledTotal={scheduledTotal}
+          datedTasks={datedTasks}
+          rangeStart={boardRange?.start}
+          rangeEnd={boardRange?.end}
           unscheduledJobs={unscheduledJobs}
           unscheduledTotal={unscheduledTotal}
           timezone={summary.timezone.value}

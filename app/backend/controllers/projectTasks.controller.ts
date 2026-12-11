@@ -12,6 +12,8 @@ const service = new ProjectTasksService();
 
 const listQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).optional(),
+  dueFrom: z.string().datetime().optional(),
+  dueTo: z.string().datetime().optional(),
   includeCompleted: z
     .enum(["true", "false"])
     .optional()
@@ -81,6 +83,8 @@ export const projectTasksController = {
         orgId: requireOrgId(req),
         limit: query.limit,
         includeCompleted: query.includeCompleted,
+        dueFrom: query.dueFrom ? new Date(query.dueFrom) : undefined,
+        dueTo: query.dueTo ? new Date(query.dueTo) : undefined,
       })
     );
   },

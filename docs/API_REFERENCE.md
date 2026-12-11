@@ -1155,6 +1155,7 @@ Project task routes under `/api/v1/projects`:
 
 - `limit` — optional integer, `1..50`, default service cap `24`
 - `includeCompleted` — optional boolean string (`true` or `false`); when omitted, completed tasks are excluded
+- `dueFrom` / `dueTo` — optional ISO datetimes bounding an inclusive due-date window (#1396); undated tasks never match a bounded window. The Dispatch week calendar uses this to fetch tasks due inside the visible week without the bounded "next N open tasks" feed crowding them out.
 
 `PATCH /api/v1/projects/:id/tasks/:taskId/status` is the status-only guarded route used by Today. It requires exactly `status` and `expectedUpdatedAt`, rejects unrelated fields, and reuses the same permissions, scoped mutation and transactional audit path. An older backend without this route returns 404 without a write; the client never falls back to an unguarded endpoint.
 
@@ -1343,6 +1344,8 @@ Estimate line-item writes allocate the next persisted `sortOrder` within an esti
 The dispatcher API contract remains additive over `/api/v1/jobs`: list/summary reads plus existing schedule, reschedule, assignment, conflict, and lifecycle routes. The web workspace uses the authenticated `/api/proxy/*` bridge for mutations, so bearer tokens remain server-side. Assignment summaries include an optional assignment identifier for safe unassignment.
 
 ## S033 ready-to-invoice handoff
+
+`GET /api/v1/jobs` schedule-range filters (`scheduledFrom`/`scheduledTo`) use overlap semantics (#1396): a job is returned when it starts no later than `scheduledTo` and either starts at/after `scheduledFrom` or ends after it, so a multi-day job that began before the window but is still running inside it is included. A job ending exactly at `scheduledFrom` does not overlap.
 
 `GET /api/v1/jobs?readyForInvoice=false` selects completed jobs that have not
 received the separate invoice-readiness acknowledgement; `true` selects rows

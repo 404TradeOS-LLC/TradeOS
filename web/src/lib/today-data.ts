@@ -174,6 +174,12 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
   }, (jobs) => {
     for (const job of jobs) {
       if (["completed", "cancelled"].includes(job.status) || job.archivedAt) continue;
+      // The jobs endpoint's scheduledFrom uses overlap semantics (#1396),
+      // so an already-started multi-day job is returned here too. Upcoming
+      // means future-start only: enforce the original lower bound (start
+      // of tomorrow) explicitly so ongoing work is not relisted as
+      // "Coming up" and cannot crowd out genuine future commitments.
+      if (!job.scheduledStart || Date.parse(job.scheduledStart) < Date.parse(summary.todayRangeUtc.end)) continue;
       upcoming.push({ id: `upcoming-${job.id}`, title: job.title,
         context: [job.jobNumber, job.project?.name, job.customer?.name].filter(Boolean).join(" · "),
         kind: "job", start: job.scheduledStart, end: job.scheduledEnd,
