@@ -73,9 +73,22 @@ function isActivated(provider: AthenaContextProviderDefinition<unknown>, request
 
   switch (provider.activation) {
     case "eager_minimal": return true;
-    case "lazy_intent": return provider.allowedIntents.some((intent) => request.requestedIntents.includes(intent));
+    case "lazy_intent": return provider.allowedIntents.some((intent) => request.requestedIntents.includes(intent) || (request.enrichmentIntents ?? []).includes(intent));
     case "explicit_only": return request.explicitSections.includes(provider.section);
   }
+}
+
+// DES-4 D3 review (Codex P2, PR #1384): a provider activated only by a
+// scope-derived enrichment intent (never by a user-requested intent, an
+// explicit section, or eager activation) is enrichment. Enrichment
+// providers are admitted after every requested provider — registry
+// priority order is preserved within each tier — so attaching a job
+// scope to a price question cannot push the requested Knowledge
+// Engine section out of the aggregate provider budget.
+function isEnrichmentOnly(provider: AthenaContextProviderDefinition<unknown>, request: AthenaContextAssemblyRequest): boolean {
+  if (provider.activation !== "lazy_intent") return false;
+  if (provider.allowedIntents.some((intent) => request.requestedIntents.includes(intent))) return false;
+  return provider.allowedIntents.some((intent) => (request.enrichmentIntents ?? []).includes(intent));
 }
 
 function estimateBytes(value: unknown): number {
@@ -169,8 +182,15 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
   ): boolean => {
     const sectionBytes = estimateBytes(section);
     const sectionEstimatedTokens = Math.ceil(sectionBytes / 4);
+    // DES-4 D3 review (Codex P2, PR #1384): an empty section
+    // (itemCount 0 — e.g. estimates with no scoped estimate/project,
+    // or customers suppressed for a record-scoped turn) carries no
+    // facts, so it must not consume one of the aggregate provider
+    // slots and evict a later provider that has data. Byte/token
+    // budgets still apply to it.
+    const consumesProviderSlot = itemCount > 0;
     if (
-      providerCount + 1 > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxProviderCount
+      (consumesProviderSlot && providerCount + 1 > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxProviderCount)
       || aggregateBytes + sectionBytes > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxBytes
       || aggregateEstimatedTokens + sectionEstimatedTokens > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxEstimatedTokens
     ) {
@@ -183,7 +203,7 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
     if (itemCount > 0 && section.data != null) {
       contextUsed.push({ providerId: provider.id, label: provider.name, itemCount });
     }
-    providerCount += 1;
+    if (consumesProviderSlot) providerCount += 1;
     aggregateBytes += sectionBytes;
     aggregateEstimatedTokens += sectionEstimatedTokens;
     return true;
@@ -280,7 +300,7 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
     cacheKey: string | undefined,
   ): Promise<AthenaContextProviderSnapshot | null> => {
     if (!hasDocuments(snapshot.section.data)) return null;
-    if (providerCount + 1 > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxProviderCount) return null;
+    if (snapshot.itemCount > 0 && providerCount + 1 > ATHENA_PROVIDER_AGGREGATE_BUDGET.maxProviderCount) return null;
     const retriedAt = new Date();
     const retried = await fetchProviderSection(provider, true, retriedAt, cacheKey);
     if (retried.kind !== "ok") return null;
@@ -295,7 +315,13 @@ export async function assembleAthenaContext(registry: AthenaContextRegistry, req
     return retriedSnapshot;
   };
 
-  for (const provider of registry.list()) {
+  // Requested providers first (registry priority order), then
+  // enrichment-only providers (same order). Array.prototype.sort is
+  // stable, so priority order survives within each tier.
+  const orderedProviders = [...registry.list()].sort(
+    (left, right) => Number(isEnrichmentOnly(left, request)) - Number(isEnrichmentOnly(right, request))
+  );
+  for (const provider of orderedProviders) {
     if (stoppedByCriticalFailure) {
       audit.push({ section: provider.section, providerId: provider.id, version: provider.version, reasonCode: "stopped_by_critical_failure" });
       continue;

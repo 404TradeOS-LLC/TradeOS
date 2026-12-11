@@ -64,6 +64,23 @@ export function createCustomerProvider(
         };
       }
 
+      // DES-4 D3 review (Codex P2, PR #1384): a turn scoped to a
+      // specific record (job/estimate/project/invoice) that carries no
+      // customerId must not fall back to the org customer directory —
+      // that put the first ten customers' names/emails/phones into the
+      // model context for a question about one selected record. The
+      // scoped record's own providers carry its facts; without an exact
+      // customer scope there is no customer context to add. The
+      // directory fallback remains only for unscoped requests, where
+      // the user actually asked about customers/dispatch generally.
+      if (input.selectedScope.jobId || input.selectedScope.estimateId || input.selectedScope.projectId || input.selectedScope.invoiceId) {
+        return {
+          data: { customers: [], total: 0 },
+          itemCount: 0,
+          omittedFields: ["customers.directory", "notes", "billingAddress", "serviceAddresses", "equipmentAssets"],
+        };
+      }
+
       const customers = await crmService.listCustomers(input.orgId, { limit: CUSTOMER_PAGE_SIZE });
       return {
         data: {

@@ -357,6 +357,86 @@ describe("athena context assembler", () => {
     });
   });
 
+  // DES-4 D3 review (Codex P2, PR #1384): scope-derived enrichment
+  // must not evict user-requested context from the provider budget,
+  // and an empty section must not consume a provider slot.
+  describe("enrichment intents and empty sections (DES-4 D3)", () => {
+    const lazyProvider = (section: "customers" | "estimates" | "dispatch" | "costbook" | "knowledgeEngine", priority: number, allowedIntents: string[], itemCount = 1) =>
+      createTestContextProvider({
+        id: `tradeos.athena.context.fixture.${section === "knowledgeEngine" ? "knowledge-engine" : section}`,
+        section,
+        priority,
+        activation: "lazy_intent",
+        allowedIntents,
+        itemCount,
+      });
+
+    it("admits requested providers before enrichment-only providers, preserving requested knowledge context", async () => {
+      const registry = createAthenaContextRegistry();
+      // Live-registry priorities: customers 75, estimates 72,
+      // dispatch 70, costbook 68, knowledge 60; budget admits 4.
+      registry.register(lazyProvider("customers", 75, ["dispatch_overview"]));
+      registry.register(lazyProvider("estimates", 72, ["costbook_lookup"]));
+      registry.register(lazyProvider("dispatch", 70, ["dispatch_overview"]));
+      registry.register(lazyProvider("costbook", 68, ["costbook_lookup"]));
+      registry.register(lazyProvider("knowledgeEngine", 60, ["knowledge_lookup"]));
+
+      const outcome = await assembleAthenaContext(
+        registry,
+        buildRequest({
+          requestedIntents: ["knowledge_lookup", "costbook_lookup"],
+          enrichmentIntents: ["dispatch_overview"],
+          selectedScope: { jobId: "job-1", projectId: "project-1" },
+        })
+      );
+
+      expect(outcome.sections.knowledgeEngine?.status).toBe("available");
+      expect(outcome.sections.costbook?.status).toBe("available");
+      expect(outcome.sections.estimates?.status).toBe("available");
+      // Enrichment fills the remaining slot by priority; the second
+      // enrichment provider is the one omitted, never a requested one.
+      expect(outcome.sections.customers?.status).toBe("available");
+      expect(outcome.sections.dispatch?.status).toBe("omitted");
+      expect(outcome.contextUsed.map((entry) => entry.providerId)).toContain("tradeos.athena.context.fixture.knowledge-engine");
+    });
+
+    it("does not let an empty section consume a provider slot", async () => {
+      const registry = createAthenaContextRegistry();
+      registry.register(lazyProvider("customers", 75, ["dispatch_overview"], 0));
+      registry.register(lazyProvider("estimates", 72, ["costbook_lookup"]));
+      registry.register(lazyProvider("dispatch", 70, ["dispatch_overview"]));
+      registry.register(lazyProvider("costbook", 68, ["costbook_lookup"]));
+      registry.register(lazyProvider("knowledgeEngine", 60, ["knowledge_lookup"]));
+
+      const outcome = await assembleAthenaContext(
+        registry,
+        buildRequest({
+          requestedIntents: ["knowledge_lookup", "costbook_lookup"],
+          enrichmentIntents: ["dispatch_overview"],
+          selectedScope: { jobId: "job-1", projectId: "project-1" },
+        })
+      );
+
+      expect(outcome.sections.customers?.status).toBe("available");
+      expect(outcome.sections.dispatch?.status).toBe("available");
+      expect(outcome.sections.knowledgeEngine?.status).toBe("available");
+      expect(outcome.contextUsed).toHaveLength(4);
+      expect(outcome.contextUsed.map((entry) => entry.providerId)).not.toContain("tradeos.athena.context.fixture.customers");
+    });
+
+    it("activates a lazy provider from an enrichment intent alone", async () => {
+      const registry = createAthenaContextRegistry();
+      registry.register(lazyProvider("dispatch", 70, ["dispatch_overview"]));
+
+      const outcome = await assembleAthenaContext(
+        registry,
+        buildRequest({ requestedIntents: [], enrichmentIntents: ["dispatch_overview"], selectedScope: { jobId: "job-1" } })
+      );
+
+      expect(outcome.sections.dispatch?.status).toBe("available");
+    });
+  });
+
   describe("tenant stamping (AIE-002)", () => {
     it("stamps available and denied sections with the requesting orgId", async () => {
       const registry = createAthenaContextRegistry();
