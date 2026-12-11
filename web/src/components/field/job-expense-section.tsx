@@ -16,13 +16,18 @@ export function JobExpenseSection({
   summary,
   loadError,
   defaultIncurredOn,
+  returnProjectId,
 }: {
   jobId: string;
   expenses: JobExpense[];
   summary: JobCostSummary | null;
   loadError: string | null;
   defaultIncurredOn: string;
+  // Set when mounted from the project workspace so add/edit/void return
+  // there instead of the Field page.
+  returnProjectId?: string;
 }) {
+  const headingId = `job-costs-heading-${jobId}`;
   // Only server-authoritative summaries may produce financial totals.
   // An empty or failed expense read must never be interpreted as zero costs.
   const actualCents = summary?.actualCents ?? null;
@@ -31,10 +36,10 @@ export function JobExpenseSection({
   const varianceCents = summary?.varianceCents ?? null;
 
   return (
-    <section className="grid gap-4 rounded-2xl border border-border/70 bg-card p-4 sm:p-5" aria-labelledby="job-costs-heading">
+    <section className="grid gap-4 rounded-2xl border border-border/70 bg-card p-4 sm:p-5" aria-labelledby={headingId}>
       <div>
-        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Job costs</p>
-        <h3 id="job-costs-heading" className="mt-1 font-heading text-lg font-medium">
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Expenses · Job costs</p>
+        <h3 id={headingId} className="mt-1 font-heading text-lg font-medium">
           Actual costs
         </h3>
         <p className="mt-1 text-sm text-muted-foreground">Record actual business costs separately from materials paid for by your customer.</p>
@@ -99,7 +104,7 @@ export function JobExpenseSection({
                   Download receipt: {expense.receiptFileName}
                 </a>
               ) : null}
-              <JobExpenseRowActions expense={expense} />
+              <JobExpenseRowActions expense={expense} returnProjectId={returnProjectId} />
             </li>
           ))}
         </ul>
@@ -108,7 +113,7 @@ export function JobExpenseSection({
       )}
 
       <div className="border-t border-border/70 pt-4">
-        <JobExpenseForm jobId={jobId} defaultIncurredOn={defaultIncurredOn} idempotencyKey={randomUUID()} />
+        <JobExpenseForm jobId={jobId} defaultIncurredOn={defaultIncurredOn} idempotencyKey={randomUUID()} returnProjectId={returnProjectId} />
       </div>
     </section>
   );

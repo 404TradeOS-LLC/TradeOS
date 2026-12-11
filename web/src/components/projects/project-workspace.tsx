@@ -5,7 +5,8 @@ import type { ReactNode } from "react";
 import { createEstimateAction, deleteProjectTaskAction, duplicateEstimateAction, rejectChangeOrderAction, updateProjectStatusAction, updateProjectTaskStatusAction, approveChangeOrderAction } from "@/app/actions/projects";
 import { ChangeOrderLineItemForm, ChangeOrderCreateForm } from "@/components/projects/change-order-forms";
 import { CloseoutStartForm, DeleteWarrantyForm, MarkCloseoutReadyForm, PunchItemCreateForm, PunchItemTransitionForm, RecordCloseoutHandoffForm, WarrantyCreateForm } from "@/components/projects/closeout-forms";
-import type { ProjectCloseoutData } from "@/components/projects/workspace-types";
+import type { ProjectCloseoutData, ProjectJobExpensesData } from "@/components/projects/workspace-types";
+import { JobExpenseSection } from "@/components/field/job-expense-section";
 import { ProjectDocumentUpload } from "@/components/projects/project-document-upload";
 import { ProjectPhotoPanel } from "@/components/projects/project-photo-panel";
 import { ProjectStatusTimeline } from "@/components/projects/project-status-timeline";
@@ -56,6 +57,9 @@ interface ProjectWorkspaceProps {
   canAssignTaskIdentity?: boolean;
   taskMembers?: Array<{ userId: string; fullName: string | null; email: string; status: string }>;
   closeoutData?: ProjectCloseoutData | null;
+  // Per-job expense data for the Expenses tab (null on other tabs).
+  jobExpensesData?: ProjectJobExpensesData[] | null;
+  expenseDefaultIncurredOn?: string;
   // DES-10 status check: when true, the proposals tab renders the
   // recovery-guidance card above the loaded list for the attempt's
   // estimate (null = intake-only attempt).
@@ -84,6 +88,8 @@ export async function ProjectWorkspace({
   taskMembers = [],
   canAssignTaskIdentity = false,
   closeoutData = null,
+  jobExpensesData = null,
+  expenseDefaultIncurredOn = "",
   statusCheck = false,
   statusCheckEstimateId = null,
   statusCheckKey = null,
@@ -185,6 +191,9 @@ export async function ProjectWorkspace({
                             Capture site visit
                           </Link>
                         ) : null}
+                        <Link href={`/projects/${project.id}?tab=expenses`} className={buttonVariants({ variant: "outline", size: "sm" })}>
+                          Expenses
+                        </Link>
                         {fieldHref ? (
                           <Link href={fieldHref} className={buttonVariants({ variant: "outline", size: "sm" })}>
                             Open field job
@@ -365,6 +374,53 @@ export async function ProjectWorkspace({
             badge: getInvoiceDisplayStatus(invoice),
           }))}
         />
+      );
+    case "expenses":
+      return (
+        <div className="grid gap-6">
+          <div>
+            <h2 className="font-heading text-xl font-medium">Expenses</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Actual job costs for this project — the same expenses and totals as the Field page, without leaving the project.
+            </p>
+          </div>
+          {jobs.length === 0 ? (
+            <EmptyState
+              title="No job yet"
+              description="Expenses are recorded against a job. Create a job for this project, then record materials, labor, and other actual costs here."
+              action={
+                ["owner", "admin", "dispatcher"].includes(currentRole) ? (
+                  <Link href={`/projects/${project.id}/jobs/new`} className={buttonVariants()}>
+                    Create job
+                  </Link>
+                ) : undefined
+              }
+            />
+          ) : (
+            jobs.map((job) => {
+              const data = jobExpensesData?.find((entry) => entry.jobId === job.id);
+              return (
+                <div key={job.id} className="grid gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h3 className="font-medium text-foreground">
+                      {job.title}{" "}
+                      <span className="font-mono text-xs tabular-nums text-muted-foreground">#{job.jobNumber}</span>
+                    </h3>
+                    <StatusBadge status={job.status} />
+                  </div>
+                  <JobExpenseSection
+                    jobId={job.id}
+                    expenses={data?.expenses ?? []}
+                    summary={data?.summary ?? null}
+                    loadError={data ? data.loadError : "Job costs couldn't load."}
+                    defaultIncurredOn={expenseDefaultIncurredOn}
+                    returnProjectId={project.id}
+                  />
+                </div>
+              );
+            })
+          )}
+        </div>
       );
     case "photos":
       return (

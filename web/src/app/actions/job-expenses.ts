@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { apiFetch, ApiClientError, type JobExpense } from "@/lib/api";
-import { dollarsToCents } from "@/lib/job-expenses";
+import { dollarsToCents, expenseReturnPath } from "@/lib/job-expenses";
 import {
   buildExpenseReceiptPath, EXPENSE_RECEIPT_BUCKET,
   MAX_EXPENSE_RECEIPT_BYTES, validateExpenseReceiptBytes,
@@ -49,9 +49,15 @@ function validateExpenseForm(formData: FormData) {
   };
 }
 
-function updatedJob(jobId: string): never {
-  revalidatePath("/field");
-  redirect(`/field?job=${encodeURIComponent(jobId)}&updated=1`);
+function updatedJob(jobId: string, returnProjectId: string | null): never {
+  const target = expenseReturnPath(jobId, returnProjectId);
+  revalidatePath(target.split("?")[0]);
+  redirect(target);
+}
+
+function returnProjectIdFrom(formData: FormData): string | null {
+  const value = String(formData.get("returnProjectId") ?? "").trim();
+  return UUID.test(value) ? value : null;
 }
 
 export async function addJobExpenseAction(_previous: JobExpenseActionState, formData: FormData): Promise<JobExpenseActionState> {
@@ -121,7 +127,7 @@ export async function addJobExpenseAction(_previous: JobExpenseActionState, form
       return { error: "Expense saved; receipt confirmation is uncertain. Retry this form to check and finish attaching the receipt." };
     }
   }
-  updatedJob(values.jobId);
+  updatedJob(values.jobId, returnProjectIdFrom(formData));
 }
 
 export async function updateJobExpenseAction(_previous: JobExpenseActionState, formData: FormData): Promise<JobExpenseActionState> {
@@ -142,7 +148,7 @@ export async function updateJobExpenseAction(_previous: JobExpenseActionState, f
   } catch (error) {
     return { error: error instanceof ApiClientError ? error.message : "Unable to update expense." };
   }
-  updatedJob(values.jobId);
+  updatedJob(values.jobId, returnProjectIdFrom(formData));
 }
 
 export async function voidJobExpenseAction(_previous: JobExpenseActionState, formData: FormData): Promise<JobExpenseActionState> {
@@ -160,5 +166,5 @@ export async function voidJobExpenseAction(_previous: JobExpenseActionState, for
   } catch (error) {
     return { error: error instanceof ApiClientError ? error.message : "Unable to void expense." };
   }
-  updatedJob(jobId);
+  updatedJob(jobId, returnProjectIdFrom(formData));
 }
