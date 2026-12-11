@@ -51,6 +51,9 @@ export interface ListProjectTasksInput {
   orgId: string;
   limit?: number;
   includeCompleted?: boolean;
+  /** Inclusive due-date window (#1396 Dispatch week calendar). Undated tasks never match a bounded window. */
+  dueFrom?: Date;
+  dueTo?: Date;
 }
 
 export interface ProjectTaskListItemDTO extends ProjectTaskDTO {

@@ -1,15 +1,130 @@
 "use client";
 
 import { useActionState } from "react";
-import { Camera, ChevronDown, ClipboardPenLine, Ruler } from "lucide-react";
-import { createSiteVisitAction } from "@/app/actions/projects";
+import { CalendarClock, Camera, ChevronDown, ClipboardPenLine, Ruler } from "lucide-react";
+import { createSiteVisitAction, rescheduleSiteVisitAction, scheduleSiteVisitAction } from "@/app/actions/projects";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StickyTaskAction } from "@/components/shared/sticky-task-action";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Button } from "@/components/ui/button";
+import { formatScheduleInZone } from "@/lib/document-workflow";
+import { toZonedDateTimeLocalValue } from "@/lib/site-visit-scheduling";
+import type { SiteVisit } from "@/lib/api";
 
-export function SiteVisitForm({ projectId, jobId = null }: { projectId: string; jobId?: string | null }) {
+
+export function ScheduleSiteVisitCard({
+  projectId,
+  jobId = null,
+  timeZone,
+}: {
+  projectId: string;
+  jobId?: string | null;
+  timeZone: string;
+}) {
+  const [state, formAction, isPending] = useActionState(scheduleSiteVisitAction, undefined);
+  return (
+    <Card className="border-primary/25 bg-primary/5">
+      <CardHeader className="border-b border-border/60">
+        <div className="flex items-start gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <CalendarClock className="size-5" aria-hidden="true" />
+          </div>
+          <div>
+            <CardTitle>Schedule site visit</CardTitle>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Pick the future date and time in the organization timezone ({timeZone}). Scheduling does not mark the visit captured.
+            </p>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="pt-5">
+        <form action={formAction} className="grid gap-4">
+          <input type="hidden" name="projectId" value={projectId} />
+          {jobId ? <input type="hidden" name="jobId" value={jobId} /> : null}
+          <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="scheduledAt">Visit date and time</Label>
+              <Input id="scheduledAt" name="scheduledAt" type="datetime-local" step={60} required className="min-h-11" />
+              <p className="text-xs text-muted-foreground">Shown and saved in {timeZone}.</p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="scheduleNotes">Prep notes (optional)</Label>
+              <Textarea id="scheduleNotes" name="notes" rows={3} placeholder="Access, gate code, who will be home, what to measure." />
+            </div>
+          </div>
+          {state?.error ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{state.error}</p> : null}
+          <Button type="submit" disabled={isPending} className="min-h-11 w-full sm:w-auto sm:justify-self-start">
+            {isPending ? "Scheduling…" : "Schedule Visit"}
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
+export function RescheduleSiteVisitForm({
+  projectId,
+  visit,
+  timeZone,
+  returnTo = "workspace",
+  jobId = null,
+}: {
+  projectId: string;
+  visit: SiteVisit;
+  timeZone: string;
+  returnTo?: "workspace" | "intake";
+  jobId?: string | null;
+}) {
+  const [state, formAction, isPending] = useActionState(rescheduleSiteVisitAction, undefined);
+  if (!visit.scheduledAt) return null;
+  return (
+    <form action={formAction} className="grid gap-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
+      <input type="hidden" name="projectId" value={projectId} />
+      <input type="hidden" name="siteVisitId" value={visit.id} />
+      <input type="hidden" name="returnTo" value={returnTo} />
+      {jobId ? <input type="hidden" name="jobId" value={jobId} /> : null}
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Scheduled site visit</p>
+        <p className="mt-1 text-sm font-medium text-foreground">
+          {formatScheduleInZone(visit.scheduledAt, timeZone)} ({timeZone})
+        </p>
+        {visit.notes ? <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{visit.notes}</p> : null}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor={`reschedule-${visit.id}`}>Reschedule to</Label>
+          <Input
+            id={`reschedule-${visit.id}`}
+            name="scheduledAt"
+            type="datetime-local"
+            step={60}
+            required
+            defaultValue={toZonedDateTimeLocalValue(visit.scheduledAt, timeZone)}
+            className="min-h-11"
+          />
+        </div>
+        <Button type="submit" variant="outline" disabled={isPending} className="min-h-11">
+          {isPending ? "Rescheduling…" : "Reschedule"}
+        </Button>
+      </div>
+      {state?.error ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{state.error}</p> : null}
+    </form>
+  );
+}
+
+export function SiteVisitForm({
+  projectId,
+  jobId = null,
+  timeZone,
+  scheduledVisit = null,
+}: {
+  projectId: string;
+  jobId?: string | null;
+  timeZone: string;
+  scheduledVisit?: SiteVisit | null;
+}) {
   const [state, formAction, isPending] = useActionState(createSiteVisitAction, undefined);
 
   return (
@@ -32,6 +147,13 @@ export function SiteVisitForm({ projectId, jobId = null }: { projectId: string; 
         <form action={formAction} className="flex flex-col gap-5">
           <input type="hidden" name="projectId" value={projectId} />
           {jobId ? <input type="hidden" name="jobId" value={jobId} /> : null}
+          {scheduledVisit ? <input type="hidden" name="scheduledVisitId" value={scheduledVisit.id} /> : null}
+          {scheduledVisit?.scheduledAt ? (
+            <p className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-sm text-foreground">
+              Capturing the visit scheduled for {formatScheduleInZone(scheduledVisit.scheduledAt, timeZone)} ({timeZone}).
+              Finishing this form completes that scheduled record instead of creating a duplicate.
+            </p>
+          ) : null}
 
           <section className="grid gap-4" aria-labelledby="site-visit-quick-capture">
             <div>
@@ -92,12 +214,12 @@ export function SiteVisitForm({ projectId, jobId = null }: { projectId: string; 
             <div className="grid gap-5 border-t border-border/70 p-4">
               <div className="grid gap-4 md:grid-cols-3">
                 <div className="flex flex-col gap-2">
-                  <Label htmlFor="arrivalAt">Arrival</Label>
-                  <Input id="arrivalAt" name="arrivalAt" type="datetime-local" />
+                  <Label htmlFor="arrivalAt">Arrival ({timeZone})</Label>
+                  <Input id="arrivalAt" name="arrivalAt" type="datetime-local" step={60} className="min-h-11" />
                 </div>
                 <div className="flex flex-col gap-2">
-                  <Label htmlFor="departureAt">Departure</Label>
-                  <Input id="departureAt" name="departureAt" type="datetime-local" />
+                  <Label htmlFor="departureAt">Departure ({timeZone})</Label>
+                  <Input id="departureAt" name="departureAt" type="datetime-local" step={60} className="min-h-11" />
                 </div>
                 <div className="flex flex-col gap-2">
                   <Label htmlFor="gps">GPS coordinates</Label>

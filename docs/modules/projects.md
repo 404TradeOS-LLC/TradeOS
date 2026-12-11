@@ -47,7 +47,7 @@ Operational relationship:
 
 Task route details:
 
-- `GET /api/v1/projects/tasks` returns an org-scoped task list with project/customer/job context for dashboard and operational queue surfaces; it reuses `app/modules/project-tasks/service.ts` and the existing request auth + org/RLS middleware path rather than creating a dashboard-only task store
+- `GET /api/v1/projects/tasks` returns an org-scoped task list with project/customer/job context for dashboard and operational queue surfaces; it reuses `app/modules/project-tasks/service.ts` and the existing request auth + org/RLS middleware path rather than creating a dashboard-only task store; optional `dueFrom`/`dueTo` bounds return only tasks due inside that inclusive window (#1396 Dispatch week calendar), undated tasks excluded
 - `GET /api/v1/projects/:id/tasks` remains the per-project task list for the project workspace
 - nested task update/delete routes require the task's persisted `projectId` to match the route `:id`; a replacement `jobId` on task update must resolve to an active job in the authenticated organization and that same project, otherwise the request returns 404 before mutation
 
@@ -71,9 +71,11 @@ Proposal workflow side effects are deliberately mapped to the project lifecycle:
 The default Project detail route has a bounded Project-backed Lead presentation for the two approved pre-estimate states:
 
 - **New Lead** — no Estimate/Site Visit and no downstream Proposal/Contract/Job.
-- **Ready to Estimate** — a Site Visit exists, no Estimate exists, and no downstream Proposal/Contract/Job exists.
+- **Ready to Estimate** — a captured Site Visit exists (a future schedule-only visit does not count), no Estimate exists, and no downstream Proposal/Contract/Job exists.
 
 These states do not create a separate Lead model or qualification field. Once an Estimate exists, normal Project workspace presentation resumes.
+
+A future Site Visit can be scheduled and rescheduled from intake or the Project Site Visits tab in the organization timezone; scheduling alone does not advance the lead or fabricate intake analysis, and capture completes the scheduled record.
 
 `/projects/[id]/intake` is the field capture surface for the current Site Visit contract. Photos, measurements, and notes are the primary mobile inputs; secondary timing/location/transcript/customer/material/safety/verification fields are progressively disclosed. Saving continues through the existing Site Visit action and intake-analysis backend path. That path derives trade, project type, and category from the scope text via `classifyScope` (`app/modules/project-intake/classifier.ts`); since the AM-003 fix (Dec 2, 2026) a near-tie breaks by lead work — when the keyword-count winner leads the first-mentioned trade by at most one hit, the scope's own ordering decides, so "Install new windows and repair roof flashing." resolves to Windows, not Roofing; a clear winner (margin > 1) still wins outright. Since the Dec 9, 2026 walkthrough fix, a scope carrying a punch-list signal ("punch list", "final cleanup", "detail cleaning", "touch-up") across at least two trades classifies as `Punch List / Final Cleanup` with no single trade — a room name alone ("bathroom", "kitchen", "garage") never counts as a second trade, only work the scope actually names does — the Crowell Condo #3 scope previously crowned "Bathroom Remodel" (staging) / "Painting" (current main), which then biased the whole suggestion pipeline toward one trade's records; a single-trade scope mentioning a touch-up still resolves to that trade. Confidence for a punch-list detection is scored for the detection itself (`calculatePunchListConfidence`, same penalty weights as the trade path), not the no-trade fallback of 5; missing information and follow-up questions likewise use punch-list fields (items enumerated, per-item quantities, owner-supplied materials, exclusions, site access) instead of the unrecognized-trade "project type" question.
 

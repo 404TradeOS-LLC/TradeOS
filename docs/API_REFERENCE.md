@@ -1155,12 +1155,19 @@ Project task routes under `/api/v1/projects`:
 
 - `limit` — optional integer, `1..50`, default service cap `24`
 - `includeCompleted` — optional boolean string (`true` or `false`); when omitted, completed tasks are excluded
+- `dueFrom` / `dueTo` — optional ISO datetimes bounding an inclusive due-date window (#1396); undated tasks never match a bounded window. The Dispatch week calendar uses this to fetch tasks due inside the visible week without the bounded "next N open tasks" feed crowding them out.
 
 `PATCH /api/v1/projects/:id/tasks/:taskId/status` is the status-only guarded route used by Today. It requires exactly `status` and `expectedUpdatedAt`, rejects unrelated fields, and reuses the same permissions, scoped mutation and transactional audit path. An older backend without this route returns 404 without a write; the client never falls back to an unguarded endpoint.
 
 `PATCH /api/v1/projects/:id/tasks/:taskId` accepts optional `expectedUpdatedAt` (ISO UTC datetime) for optimistic concurrency. Today sends the source task's `updatedAt` with status-only changes. The server compares the revision in the atomic update predicate and returns HTTP 409 if the task changed, including a race after the initial read. No task/activity change commits for a rejected save. Updates advance the revision even within the same millisecond. Existing callers that omit the revision retain their previous behavior; guarded saves do not broaden `crm.write`, organization membership or forced RLS. Refresh the source before retrying a conflict.
 
 For nested task mutations, the route parent is authoritative: `PATCH` and `DELETE /api/v1/projects/:id/tasks/:taskId` reject a task whose stored `projectId` does not match `:id` before mutation or activity writes. When `PATCH` changes `jobId`, the replacement job must be active, belong to the authenticated organization, and belong to that same project; a cross-project job is rejected before the task update.
+
+Site-visit routes under `/api/v1/projects`:
+
+- `POST /api/v1/projects/:id/site-visits` accepts optional `scheduledAt` (ISO UTC datetime) alongside the existing capture fields. A `scheduledAt` with no explicit completion and no arrival/departure, transcript, or measurements creates a schedule-only visit (`capturedAt` null): it records `site_visit.scheduled`, does not advance the lead or set job type, and does not fabricate intake analysis. Capture evidence keeps the existing intake behavior.
+- `PATCH /api/v1/projects/:id/site-visits/:siteVisitId` accepts `scheduledAt` as an ISO UTC datetime to reschedule or `null` to clear it, and `complete: true` for an explicit Finish Visit submission — notes/photos only completes the visit (server stamps `capturedAt`, runs intake, advances the lead, emits the captured milestone) even before the scheduled time. Without `complete` or capture evidence, prep-notes edits and reschedules leave the visit pending, including after its scheduled time passes; completion is persisted state, never inferred from the clock. The visit must belong to both the route Project and authenticated organization. Schedule-only updates do not replace intake analysis, and proposal draft context reads only captured visits (`capturedAt` not null). Arrival/departure, when both present, must be ordered.
+- The web scheduling actions interpret `datetime-local` values as organization-timezone wall time, reject impossible or DST-gap values without mutating the entered year/date, and require scheduled visits to be in the future.
 
 Project lifecycle behavior:
 
@@ -1343,6 +1350,8 @@ Estimate line-item writes allocate the next persisted `sortOrder` within an esti
 The dispatcher API contract remains additive over `/api/v1/jobs`: list/summary reads plus existing schedule, reschedule, assignment, conflict, and lifecycle routes. The web workspace uses the authenticated `/api/proxy/*` bridge for mutations, so bearer tokens remain server-side. Assignment summaries include an optional assignment identifier for safe unassignment.
 
 ## S033 ready-to-invoice handoff
+
+`GET /api/v1/jobs` schedule-range filters (`scheduledFrom`/`scheduledTo`) use overlap semantics (#1396): a job is returned when it starts no later than `scheduledTo` and either starts at/after `scheduledFrom` or ends after it, so a multi-day job that began before the window but is still running inside it is included. A job ending exactly at `scheduledFrom` does not overlap.
 
 `GET /api/v1/jobs?readyForInvoice=false` selects completed jobs that have not
 received the separate invoice-readiness acknowledgement; `true` selects rows

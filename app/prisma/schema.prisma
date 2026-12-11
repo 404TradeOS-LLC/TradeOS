@@ -1406,6 +1406,8 @@ model SiteVisit {
   id               String   @id @default(uuid())
   projectId        String   @map("project_id")
   jobId            String?  @map("job_id")
+  scheduledAt      DateTime? @map("scheduled_at") @db.Timestamptz(6)
+  capturedAt       DateTime? @map("captured_at") @db.Timestamptz(6)
   transcript       String?
   notes            String?
   detailsJson      Json?    @map("details_json")
@@ -1421,6 +1423,7 @@ model SiteVisit {
   job     Job?    @relation(fields: [jobId], references: [id], onDelete: SetNull)
 
   @@index([projectId, createdAt])
+  @@index([projectId, scheduledAt])
   @@index([jobId, createdAt])
   @@map("site_visits")
 }

@@ -37,6 +37,9 @@ import { projectStatuses, getStatusLabel, canTransitionProjectStatus } from "@/d
 import { getProjectFieldJobHref } from "@/lib/field-workspace";
 import { buildProjectFileAccessUrl } from "@/lib/project-file-access";
 import { buildSiteVisitCaptureHref, canCaptureSiteVisit } from "@/lib/site-visit-continuity";
+import { isCapturedSiteVisit, latestCapturedSiteVisit, nextScheduledSiteVisit } from "@/lib/site-visit-scheduling";
+import { RescheduleSiteVisitForm, ScheduleSiteVisitCard } from "@/components/projects/site-visit-form";
+import { formatScheduleInZone } from "@/lib/document-workflow";
 
 type DetailedChangeOrder = ChangeOrder & { lineItems: ChangeOrderLineItem[] };
 
@@ -54,6 +57,7 @@ interface ProjectWorkspaceProps {
   tasks: ProjectTask[];
   jobs?: JobSummary[];
   currentRole: string;
+  timeZone: string;
   canAssignTaskIdentity?: boolean;
   taskMembers?: Array<{ userId: string; fullName: string | null; email: string; status: string }>;
   closeoutData?: ProjectCloseoutData | null;
@@ -85,6 +89,7 @@ export async function ProjectWorkspace({
   tasks,
   jobs = [],
   currentRole,
+  timeZone,
   taskMembers = [],
   canAssignTaskIdentity = false,
   closeoutData = null,
@@ -96,7 +101,8 @@ export async function ProjectWorkspace({
 }: ProjectWorkspaceProps) {
   const activity = buildProjectActivity({ ...project, customer, estimates, siteVisits, projectFiles, proposals, invoices, contracts, changeOrders, tasks });
   const notifications = buildProjectNotifications({ ...project, proposals, contracts, invoices });
-  const latestVisit = siteVisits[0] ?? null;
+  const latestVisit = latestCapturedSiteVisit(siteVisits);
+  const scheduledVisit = nextScheduledSiteVisit(siteVisits);
   const photoCount = projectFiles.filter((file) => file.fileType === "photo").length;
   const nonPhotoFiles = projectFiles.filter((file) => file.fileType !== "photo");
   const openTasks = tasks.filter((task) => task.status !== "completed");
@@ -482,16 +488,19 @@ export async function ProjectWorkspace({
               <CardTitle>Site visit module</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-wrap items-center justify-between gap-4">
-              <div className="text-sm text-muted-foreground">Capture arrival, departure, measurements, customer notes, punch items, and photos from the field.</div>
+              <div className="text-sm text-muted-foreground">Schedule the visit, reschedule it if plans change, then capture arrival, departure, measurements, customer notes, punch items, and photos from the field.</div>
               <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
                 Open intake workspace
               </Link>
             </CardContent>
           </Card>
+          {hasPermission(currentRole, "crm.write") && !scheduledVisit ? (
+            <ScheduleSiteVisitCard projectId={project.id} timeZone={timeZone} />
+          ) : null}
           {siteVisits.length === 0 ? (
             <EmptyState
               title="No site visits saved yet"
-              description="Capture the first intake so measurements, photos, and field notes are available before the estimate is finalized."
+              description="Schedule the first visit, then capture intake so measurements, photos, and field notes are available before the estimate is finalized."
               action={
                 <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
                   Open intake workspace
@@ -505,11 +514,15 @@ export async function ProjectWorkspace({
                 <Card key={visit.id} className="border-border/70">
                   <CardHeader>
                     <CardTitle className="flex flex-wrap items-center justify-between gap-3">
-                      <span>Visit recorded {formatDateTime(visit.createdAt)}</span>
+                      <span>{visit.scheduledAt && !isCapturedSiteVisit(visit) ? `Visit scheduled ${formatScheduleInZone(visit.scheduledAt, timeZone)}` : `Visit recorded ${formatDateTime(visit.createdAt)}`}</span>
                       <StatusBadge status={project.status} />
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="grid gap-4 lg:grid-cols-2">
+                  <CardContent className="grid gap-4">
+                    {visit.scheduledAt && !isCapturedSiteVisit(visit) && hasPermission(currentRole, "crm.write") ? (
+                      <RescheduleSiteVisitForm projectId={project.id} visit={visit} timeZone={timeZone} />
+                    ) : null}
+                    <div className="grid gap-4 lg:grid-cols-2">
                     <InfoPairs
                       pairs={[
                         {
@@ -520,6 +533,7 @@ export async function ProjectWorkspace({
                               ? "Linked Job unavailable"
                               : "Project-only visit",
                         },
+                        { label: "Scheduled", value: visit.scheduledAt ? `${formatScheduleInZone(visit.scheduledAt, timeZone)} (${timeZone})` : "Not scheduled" },
                         { label: "Arrival", value: formatDateTime(visit.detailsJson?.arrivalAt ?? null) },
                         { label: "Departure", value: formatDateTime(visit.detailsJson?.departureAt ?? null) },
                         { label: "Confidence", value: visit.confidenceScore != null ? `${visit.confidenceScore}%` : "Not scored" },
@@ -533,6 +547,7 @@ export async function ProjectWorkspace({
                         { label: "Punch list", value: joinList(visit.detailsJson?.punchList) },
                       ]}
                     />
+                    </div>
                   </CardContent>
                 </Card>
               );

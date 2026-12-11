@@ -31,6 +31,7 @@ test.beforeAll(async () => {
     import {Badge} from '@/components/ui/badge';
     import {cn} from '@/lib/utils';
     import {canAddReviewedEstimateCatalogItem} from '@/lib/estimate-catalog-review';
+    import {lineIntentFingerprint,resolveLineIntent} from '@/lib/estimate-builder-save-state';
     import {isHourlyUnitOfMeasure} from '@/lib/estimate-units';
     const costTypes=['labor','material','equipment','disposal','subcontractor','other'];
     const clientFetch=(url,options)=>new Promise((resolve,reject)=>{
@@ -60,7 +61,11 @@ test.afterAll(() => { if (directory) rmSync(directory, {recursive:true,force:tru
 for (const width of [390,768,1024,1440]) {
   test(`custom targets, keyboard order and request recovery at ${width}px`, async ({page}) => {
     await page.setViewportSize({width,height:900});
-    await page.setContent('<main id="root" style="padding:16px;max-width:1100px;margin:auto"></main>');
+    // Secure context (like catalog-item-controls): the custom add mints
+    // its idempotency sourceKey with crypto.randomUUID (#1392), which
+    // about:blank does not provide.
+    await page.route('https://tradeos-fixture.test/', route=>route.fulfill({contentType:'text/html',body:'<main id="root" style="padding:16px;max-width:1100px;margin:auto"></main>'}));
+    await page.goto('https://tradeos-fixture.test/');
     await page.addStyleTag({content:css});
     await page.addScriptTag({content:bundle});
     await page.getByRole('button',{name:'Custom item',exact:true}).click();
@@ -96,12 +101,15 @@ for (const width of [390,768,1024,1440]) {
     await qty.fill('1');await cost.fill('-1');await expect(cost).toHaveAttribute('aria-invalid','true');await expect(add).toBeDisabled();
     await cost.fill('0');await add.click();
     await expect(page.getByRole('button',{name:'Adding…'})).toBeDisabled();await expect(description).toBeEnabled();
+    const firstSourceKey=await page.evaluate(()=> (window as unknown as {request:{payload:{sourceKey:string}}}).request.payload.sourceKey);
+    expect(firstSourceKey).toMatch(/^builder:/);
     await page.evaluate(()=> (window as unknown as {fail():void}).fail());
     await expect(page.getByRole('alert')).toHaveText('Synthetic request failure');
     await expect(description).toHaveValue('Debris handling');await expect(cost).toHaveValue('0');
     await page.screenshot({path:test.info().outputPath('custom-item-failure-'+width+'.png'),fullPage:true});
     await add.click();
-    expect(await page.evaluate(()=> (window as unknown as {request:unknown}).request)).toEqual({url:'/estimates/synthetic-estimate/line-items',payload:{description:'Debris handling',unitOfMeasure:'EA',quantity:1,unitCost:0,section:'Reconstruction / Finish',costType:'material',taxable:true}});
+    // Retry of the same intent reuses its idempotency sourceKey (#1392).
+    expect(await page.evaluate(()=> (window as unknown as {request:unknown}).request)).toEqual({url:'/estimates/synthetic-estimate/line-items',payload:{description:'Debris handling',unitOfMeasure:'EA',quantity:1,unitCost:0,section:'Reconstruction / Finish',costType:'material',taxable:true,sourceKey:firstSourceKey}});
     await page.evaluate(()=> (window as unknown as {finish():void}).finish());
     await expect(page.locator('output')).toHaveText('1');await expect(description).toHaveValue('');await expect(cost).toHaveValue('');await expect(add).toBeDisabled();
     await expect(custom.getByLabel('Cost type',{exact:true})).toHaveValue('labor');
@@ -118,7 +126,10 @@ for (const width of [390,768,1024,1440]) {
     await custom.getByLabel('Unit',{exact:true}).fill('HR');
     await expect(add).toBeEnabled();
     await add.click();
-    expect(await page.evaluate(()=> (window as unknown as {request:unknown}).request)).toEqual({url:'/estimates/synthetic-estimate/line-items',payload:{description:'Labor only',unitOfMeasure:'HR',quantity:1,section:'Reconstruction / Finish',costType:'labor',taxable:false}});
+    const laborRequest=await page.evaluate(()=> (window as unknown as {request:{url:string,payload:Record<string,unknown>}}).request);
+    expect(laborRequest.url).toBe('/estimates/synthetic-estimate/line-items');
+    expect(laborRequest.payload).toEqual({description:'Labor only',unitOfMeasure:'HR',quantity:1,section:'Reconstruction / Finish',costType:'labor',taxable:false,sourceKey:expect.stringMatching(/^builder:/)});
+    expect(laborRequest.payload.sourceKey).not.toBe(firstSourceKey);
     await page.evaluate(()=> (window as unknown as {finish():void}).finish());
     await expect(page.locator('output')).toHaveText('2');await expect(description).toHaveValue('');await expect(add).toBeDisabled();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

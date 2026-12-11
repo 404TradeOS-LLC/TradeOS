@@ -26,6 +26,7 @@ import {
   toInclusiveEndBoundary,
   type DispatchJob,
 } from "@/lib/api";
+import { isCapturedSiteVisit } from "@/lib/site-visit-scheduling";
 import {
   formatCurrency,
   formatDate,
@@ -119,8 +120,8 @@ function buildCustomerActivity(projects: CustomerProjectDetail[]): CustomerActiv
     for (const siteVisit of project.siteVisits) {
       items.push({
         id: `site-visit-${siteVisit.id}`,
-        occurredAt: siteVisit.createdAt,
-        title: "Site Visit captured",
+        occurredAt: isCapturedSiteVisit(siteVisit) ? siteVisit.createdAt : siteVisit.scheduledAt ?? siteVisit.createdAt,
+        title: isCapturedSiteVisit(siteVisit) ? "Site Visit captured" : "Site Visit scheduled",
         description: project.name,
         href: `/projects/${project.id}/intake`,
       });

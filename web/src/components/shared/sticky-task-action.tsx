@@ -24,12 +24,16 @@ interface StickyTaskActionProps {
  *
  * One dominant mobile action above the Control Dock with safe-area clearance
  * (`.stitch/DESIGN.md` §10–11): the shell sticks to
- * `bottom-[var(--control-dock-height)]` — the measured dock height from
- * globals.css, plus the device safe area — and renders one full-width primary Button
+ * `bottom-[var(--control-dock-clearance)]` — the measured dock height from
+ * globals.css plus 0.75rem of breathing room and the device safe area
+ * (parking at the bare dock height left only ~3.5px between bar and dock
+ * pill, Dec 11 2026 #1393) — and renders one full-width primary Button
  * (`min-h-11`, the 44px touch target) with an optional supporting hint below
- * it. At `md` and above the shell goes static and unstyled and the button
- * shrinks to its natural width (the dock itself is fixed at every width,
- * so the wide-screen composer must clear it too — see athena-workspace).
+ * it. The shell stays sticky at every width where the Control Dock is
+ * visible and goes static only at min-[1900px], where the dock hides and
+ * the header Primary nav appears; going static at `md` left the in-flow
+ * button sliding under the still-fixed dock at tablet widths, where the
+ * dock intercepted its taps. The button shrinks to natural width at `md`.
  *
  * Use only when one bottom action materially advances the current mobile
  * task (Save Expense, Approve Change, Record Payment, Use in Estimate,
@@ -58,7 +62,7 @@ export function StickyTaskAction({
   return (
     <div
       className={cn(
-        "sticky bottom-[var(--control-dock-height)] z-10 border-t border-border/70 bg-card/95 pt-4 backdrop-blur md:static md:z-auto md:border-0 md:bg-transparent md:pt-0 md:backdrop-blur-none",
+        "sticky bottom-[var(--control-dock-clearance)] z-10 border-t border-border/70 bg-card/95 pt-4 pb-3 backdrop-blur min-[1900px]:static min-[1900px]:z-auto min-[1900px]:border-0 min-[1900px]:bg-transparent min-[1900px]:pt-0 min-[1900px]:pb-0 min-[1900px]:backdrop-blur-none",
         className,
       )}
     >

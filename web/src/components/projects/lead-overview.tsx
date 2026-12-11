@@ -5,7 +5,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Customer, Estimate, Project, ProjectFile, SiteVisit } from "@/lib/api";
-import { formatDateTime } from "@/lib/document-workflow";
+import { formatDateTime, formatScheduleInZone } from "@/lib/document-workflow";
+import { latestCapturedSiteVisit, nextScheduledSiteVisit } from "@/lib/site-visit-scheduling";
 import { cn } from "@/lib/utils";
 
 interface LeadOverviewProps {
@@ -15,6 +16,7 @@ interface LeadOverviewProps {
   siteVisits: SiteVisit[];
   projectFiles: ProjectFile[];
   canEditProject: boolean;
+  timeZone: string;
 }
 
 function truthyEntries(value: Record<string, unknown> | null) {
@@ -48,8 +50,9 @@ function ProgressStep({ label, complete, active }: { label: string; complete?: b
   );
 }
 
-export function LeadOverview({ project, customer, estimates, siteVisits, projectFiles, canEditProject }: LeadOverviewProps) {
-  const latestVisit = siteVisits[0] ?? null;
+export function LeadOverview({ project, customer, estimates, siteVisits, projectFiles, canEditProject, timeZone }: LeadOverviewProps) {
+  const latestVisit = latestCapturedSiteVisit(siteVisits);
+  const scheduledVisit = nextScheduledSiteVisit(siteVisits);
   const readyToEstimate = Boolean(latestVisit && estimates.length === 0);
   const photoCount = projectFiles.filter((file) => file.fileType === "photo").length;
   const measurements = truthyEntries(latestVisit?.measurementsJson ?? null).map(([key, value]) => formatMeasurement(key, value));
@@ -96,14 +99,23 @@ export function LeadOverview({ project, customer, estimates, siteVisits, project
                 Email
               </a>
             ) : null}
-            {readyToEstimate ? (
+            {scheduledVisit?.scheduledAt && !readyToEstimate ? (
+        <section className="rounded-2xl border border-primary/25 bg-primary/5 p-4 sm:p-5">
+          <p className="font-medium text-foreground">Site visit scheduled</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {formatScheduleInZone(scheduledVisit.scheduledAt, timeZone)} ({timeZone}). Capture it from the intake workspace after the visit.
+          </p>
+        </section>
+      ) : null}
+
+      {readyToEstimate ? (
               <form action={createEstimateAction}>
                 <input type="hidden" name="projectId" value={project.id} />
                 <Button type="submit">Create Estimate</Button>
               </form>
             ) : (
               <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
-                Start Site Visit
+                {scheduledVisit ? "Open Scheduled Visit" : "Schedule Site Visit"}
               </Link>
             )}
           </div>
@@ -151,7 +163,7 @@ export function LeadOverview({ project, customer, estimates, siteVisits, project
       ) : (
         <section className="rounded-2xl border border-primary/25 bg-primary/5 p-4 sm:p-5">
           <p className="font-medium text-foreground">New inquiry</p>
-          <p className="mt-1 text-sm text-muted-foreground">Capture the jobsite conditions and estimate-impacting unknowns before pricing.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Schedule the visit, then capture jobsite conditions and estimate-impacting unknowns before pricing.</p>
         </section>
       )}
 

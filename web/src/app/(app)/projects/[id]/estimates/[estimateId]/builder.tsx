@@ -34,6 +34,7 @@ import { groupSavedDirectCosts } from "@/lib/estimate-direct-costs";
 import { isHourlyUnitOfMeasure } from "@/lib/estimate-units";
 import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
+import { applyChecklistAttestation, applyChecklistValue, lineIntentFingerprint, mergeChecklistFieldsWrittenSince, resolveLineIntent, type ChecklistField, type LineIntent } from "@/lib/estimate-builder-save-state";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
 import { markupPromptState, serverPricingState, syncPricingEditorState, type PricingMode } from "@/lib/estimate-markup-prompt";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
@@ -92,8 +93,8 @@ interface AssemblyPreviewData {
   total: number;
 }
 
-// Post-mutation estimate refresh, shared by EstimateBuilder and
-// ReviewReadinessChecklist. Estimate detail is mutable money/lines data
+// Post-mutation estimate refresh for EstimateBuilder mutations.
+// Estimate detail is mutable money/lines data
 // and the proxy never browser-caches GET /estimates/{id} (a 30 s cache
 // on this read returned pre-edit lines to the staging beta-evidence
 // script while the UI showed the fresh ones, Dec 4 2026) — but a
@@ -116,12 +117,38 @@ interface AssemblyPreviewData {
 // the newer total.
 const estimateRefreshSequences = new Map<string, number>();
 
+// Checklist writes coordinate with the refresh sequencing above: each
+// optimistic tick, PATCH confirmation, and rollback stamps its field,
+// and a refresh that started before the stamp overlays the current
+// cache value for that field instead of replacing it with its older
+// GET payload (which read `null` before the PATCH landed). Without
+// this, a line-add/pricing refresh in flight during a checklist save
+// left the saved box unchecked and Finalize disabled until a reload.
+const estimateChecklistWriteStamps = new Map<string, Partial<Record<ChecklistField, number>>>();
+let estimateChecklistWriteCounter = 0;
+
+function recordChecklistWrite(estimateId: string, field: ChecklistField) {
+  const stamps = estimateChecklistWriteStamps.get(estimateId) ?? {};
+  stamps[field] = ++estimateChecklistWriteCounter;
+  estimateChecklistWriteStamps.set(estimateId, stamps);
+}
+
 async function refreshEstimateQuery(queryClient: QueryClient, estimateId: string) {
   const sequence = (estimateRefreshSequences.get(estimateId) ?? 0) + 1;
   estimateRefreshSequences.set(estimateId, sequence);
+  const checklistStampsAtStart = { ...estimateChecklistWriteStamps.get(estimateId) };
   await queryClient.cancelQueries({ queryKey: ["estimate", estimateId], exact: true });
-  const fresh = await clientFetch<EstimateDetail>(`/estimates/${estimateId}`, { cache: "no-store" });
+  const fetched = await clientFetch<EstimateDetail>(`/estimates/${estimateId}`, { cache: "no-store" });
   if (estimateRefreshSequences.get(estimateId) !== sequence) return;
+  const stampsNow = estimateChecklistWriteStamps.get(estimateId) ?? {};
+  const fieldsWrittenSince = (Object.keys(stampsNow) as ChecklistField[]).filter(
+    (field) => stampsNow[field] !== checklistStampsAtStart[field],
+  );
+  const fresh = mergeChecklistFieldsWrittenSince(
+    fetched,
+    queryClient.getQueryData<EstimateDetail>(["estimate", estimateId]),
+    fieldsWrittenSince,
+  );
   queryClient.setQueryData(["estimate", estimateId], fresh);
 }
 
@@ -1093,10 +1120,14 @@ function EstimateFinalizationError({ message }: { message: string }) {
  * finalizing a $0 estimate, so the checklist attestation is the gate,
  * not the line count. The checked state is server state: each toggle
  * PATCHes the estimate through the existing draft-update path
- * (`exclusionsReviewed` / `priceSourcesReviewed`) and the query
- * refetch renders the persisted value, so a completed checklist
- * survives a reload. A failed save leaves the checkbox at the server
- * value — never an optimistic checked state.
+ * (`exclusionsReviewed` / `priceSourcesReviewed`), so a completed
+ * checklist survives a reload. Since issue #1392 (Dec 11 2026) the
+ * tick also writes into the query cache optimistically, per field,
+ * so the box and the Finalize gate reflect the tap immediately; the
+ * PATCH response confirms the stored timestamp and a failed save
+ * rolls that field back to the server value. The backend finalize
+ * transition still enforces both attestations, so an optimistic tick
+ * can never finalize an unreviewed estimate.
  *
  * Each attestation saves independently (beta item #13, Dec 1 2026):
  * the two boxes used to share one mutation and both were disabled
@@ -1297,56 +1328,63 @@ function EstimateReviewChecklist({
   const exclusionsId = useId();
   const priceSourcesId = useId();
 
-  // Shared save outcome: both mutations confirm through the same
-  // server-confirmed refresh (see refreshEstimateQuery). Shared here so
-  // the post-mutation refresh call stays a single site; the mutations
-  // themselves stay per-field so one box's pending save never disables
-  // the other (beta item #13).
-  const onExclusionsSaveSuccess = () => {
-    setExclusionsError(null);
-    // Same browser-cache bypass as the builder's invalidate(): the
-    // checklist PATCH must be followed by a fresh read, not the
-    // HTTP-cached pre-save estimate.
-    void refreshEstimateQuery(queryClient, estimateId).catch(() => undefined);
-  };
-  const onPriceSourcesSaveSuccess = () => {
-    setPriceSourcesError(null);
-    void refreshEstimateQuery(queryClient, estimateId).catch(() => undefined);
-  };
-  const onExclusionsSaveError = (err: unknown) =>
-    setExclusionsError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again.");
-  const onPriceSourcesSaveError = (err: unknown) =>
-    setPriceSourcesError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again.");
-
-  // One bounded retry on a transient failure (Dec 9 2026 walkthrough):
-  // the two PATCHes run as concurrent transactions against a backend
-  // pool with connection_limit=1, so one can fail with a transient
-  // 5xx while the other succeeds. Without a retry that box stayed
-  // unchecked until the user noticed and re-tapped. The PATCH only
-  // sets its own field, so a retried save is idempotent.
-  const saveExclusions = useMutation({
+  // Optimistic per-field save state (issue #1392, Dec 11 2026): the
+  // tick writes into the estimate query cache immediately, so the box
+  // and the Finalize gate reflect the tap without waiting on the
+  // PATCH plus a follow-up GET (the old flow left the box unchecked
+  // and Finalize blocked on slow saves, and a failed refresh showed
+  // the saved tick only after a reload). Each mutation touches only
+  // its own field: the PATCH response confirms that field's stored
+  // timestamp, and a failed save rolls that field back without
+  // disturbing the other box. No refresh GET follows the PATCH — the
+  // response already carries the confirmed value, and a stale refresh
+  // landing late could only revert the other box's tick. Each cache
+  // write stamps its field (recordChecklistWrite) so a refresh already
+  // in flight overlays the newer attestation instead of clobbering it
+  // with its older GET payload. The server
+  // finalize gate is unchanged and authoritative.
+  const checklistMutation = (field: ChecklistField, bodyKey: "exclusionsReviewed" | "priceSourcesReviewed", setError: (message: string | null) => void) => ({
     mutationFn: (reviewed: boolean) =>
-      clientFetch(`/estimates/${estimateId}`, {
+      clientFetch<Estimate>(`/estimates/${estimateId}`, {
         method: "PATCH",
-        body: JSON.stringify({ exclusionsReviewed: reviewed }),
+        body: JSON.stringify({ [bodyKey]: reviewed }),
       }),
-    onSuccess: onExclusionsSaveSuccess,
-    onError: onExclusionsSaveError,
-    retry: (failureCount, error) => failureCount < 1 && isRetryableChecklistSaveError(error),
+    onMutate: async (reviewed: boolean) => {
+      await queryClient.cancelQueries({ queryKey: ["estimate", estimateId], exact: true });
+      const previous = queryClient.getQueryData<EstimateDetail>(["estimate", estimateId])?.[field] ?? null;
+      recordChecklistWrite(estimateId, field);
+      queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (old) =>
+        applyChecklistAttestation(old, field, reviewed, new Date().toISOString()),
+      );
+      return { previous };
+    },
+    onSuccess: (saved: Estimate) => {
+      setError(null);
+      recordChecklistWrite(estimateId, field);
+      queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (old) =>
+        applyChecklistValue(old, field, saved[field]),
+      );
+    },
+    onError: (err: unknown, _reviewed: boolean, context: { previous: string | null } | undefined) => {
+      recordChecklistWrite(estimateId, field);
+      queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (old) =>
+        applyChecklistValue(old, field, context?.previous ?? null),
+      );
+      setError(err instanceof Error ? err.message : "Unable to save the review checklist. Try again.");
+    },
+    // One bounded retry on a transient failure (Dec 9 2026
+    // walkthrough): the two PATCHes run as concurrent transactions
+    // against a backend pool with connection_limit=1, so one can fail
+    // with a transient 5xx while the other succeeds. The PATCH only
+    // sets its own field, so a retried save is idempotent; the
+    // optimistic tick stays visible across the retry and rolls back
+    // only if the retry also fails.
+    retry: (failureCount: number, error: unknown) => failureCount < 1 && isRetryableChecklistSaveError(error),
     retryDelay: 500,
   });
 
-  const savePriceSources = useMutation({
-    mutationFn: (reviewed: boolean) =>
-      clientFetch(`/estimates/${estimateId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ priceSourcesReviewed: reviewed }),
-      }),
-    onSuccess: onPriceSourcesSaveSuccess,
-    onError: onPriceSourcesSaveError,
-    retry: (failureCount, error) => failureCount < 1 && isRetryableChecklistSaveError(error),
-    retryDelay: 500,
-  });
+  const saveExclusions = useMutation(checklistMutation("exclusionsReviewedAt", "exclusionsReviewed", setExclusionsError));
+  const savePriceSources = useMutation(checklistMutation("priceSourcesReviewedAt", "priceSourcesReviewed", setPriceSourcesError));
 
   const complete = exclusionsReviewedAt != null && priceSourcesReviewedAt != null;
 
@@ -1628,6 +1666,18 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   });
   const defaultLaborRate = pricingDefaults?.laborRate.trim() ?? "";
   const defaultLaborRateAppliedRef = useRef<string | null>(null);
+  // Line-add idempotency (issue #1392): one intent keeps one sourceKey
+  // across double-clicks and retries until it succeeds, so the
+  // backend (estimateId, sourceKey) dedupe can actually engage — the
+  // catalog add used to mint a fresh key per click and the custom add
+  // sent none, so a slow save plus a second tap duplicated the line.
+  // The in-flight refs guard synchronously, before isPending state
+  // re-renders the button disabled. Intents clear on success so an
+  // identical intentional add afterwards is a new line.
+  const catalogLineIntentRef = useRef<LineIntent | null>(null);
+  const catalogLineAddInFlightRef = useRef(false);
+  const customLineIntentRef = useRef<LineIntent | null>(null);
+  const customLineAddInFlightRef = useRef(false);
   useEffect(() => {
     // The default is a per-hour rate: only prefill it for an hourly unit.
     // A labor line measured in SF, DAY, EA, or any other unit keeps a
@@ -1801,6 +1851,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   }, [active]);
 
   const commitLineItem = (item?: PickerResult | null) => {
+    if (catalogLineAddInFlightRef.current) return;
     const target = item ?? selected;
     if (!target) {
       setError("Pick a result from the list first.");
@@ -1823,7 +1874,14 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
       setError("Review the selected item's current Costbook cost before adding.");
       return;
     }
-    addLineItem.mutate({ item: target, quantity: qty, section, costType: costType || undefined, taxable, sourceKey: `builder:${crypto.randomUUID()}` });
+    const intent = resolveLineIntent(
+      catalogLineIntentRef.current,
+      lineIntentFingerprint(["catalog", target.kind, target.id, qty, section, costType || null, taxable]),
+      () => `builder:${crypto.randomUUID()}`,
+    );
+    catalogLineIntentRef.current = intent;
+    catalogLineAddInFlightRef.current = true;
+    addLineItem.mutate({ item: target, quantity: qty, section, costType: costType || undefined, taxable, sourceKey: intent.sourceKey });
   };
 
   const addLineItem = useMutation({
@@ -1846,6 +1904,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
     // lands before onSuccess would otherwise snapshot the new total.
     onMutate: () => ({ previousTotalMinor: currentTotalMinor }),
     onSuccess: (_data, _variables, context) => {
+      catalogLineIntentRef.current = null;
       setSelected(null);
       setQuery("");
       setQuantity("1");
@@ -1859,6 +1918,10 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
       onAdded("Line item added", context?.previousTotalMinor);
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Failed to add line item"),
+    // The intent survives an error so a retry of the same payload
+    // reuses its sourceKey and the backend dedupes a save that
+    // actually landed; only the in-flight guard releases.
+    onSettled: () => { catalogLineAddInFlightRef.current = false; },
   });
 
   const previewUnitCost = selected?.kind === "costItem"
@@ -1872,17 +1935,19 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   });
 
   const customAdd = useMutation({
-    mutationFn: (payload: { description: string; unitOfMeasure: string; quantity: number; unitCost?: number; section: string; costType: LineItem["costType"]; taxable: boolean }) => clientFetch(`/estimates/${estimateId}/line-items`, { method: "POST", body: JSON.stringify(payload) }),
+    mutationFn: (payload: { description: string; unitOfMeasure: string; quantity: number; unitCost?: number; section: string; costType: LineItem["costType"]; taxable: boolean; sourceKey: string }) => clientFetch(`/estimates/${estimateId}/line-items`, { method: "POST", body: JSON.stringify(payload) }),
     // Capture the pre-write total before the add runs: a refresh that
     // lands before onSuccess would otherwise snapshot the new total.
     onMutate: () => ({ previousTotalMinor: currentTotalMinor }),
     onSuccess: (_data, _variables, context) => {
+      customLineIntentRef.current = null;
       defaultLaborRateAppliedRef.current = null;
       setCustom({ description: "", unitOfMeasure: "EA", unitCost: "", quantity: "1", section: "Reconstruction / Finish", costType: "labor", taxable: false });
       setError(null);
       onAdded("Custom line item added", context?.previousTotalMinor);
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Failed to add custom line item"),
+    onSettled: () => { customLineAddInFlightRef.current = false; },
   });
 
   const openCatalog = (kind: typeof catalogKind) => {
@@ -2339,6 +2404,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   );
 
   function addCustomLineItem() {
+    if (customLineAddInFlightRef.current) return;
     const qty = Number(custom.quantity);
     // Walkthrough P2 (Dec 9, 2026): a custom labor line may omit the unit
     // cost — the backend resolves the org's default labor rate from
@@ -2351,7 +2417,15 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
       setError("Custom lines need a description, unit, positive quantity, and non-negative unit cost.");
       return;
     }
-    customAdd.mutate({ description: custom.description.trim(), unitOfMeasure: custom.unitOfMeasure.trim(), quantity: qty, ...(unitCost !== undefined ? { unitCost } : {}), section: custom.section.trim() || "General", costType: custom.costType, taxable: custom.taxable });
+    const payload = { description: custom.description.trim(), unitOfMeasure: custom.unitOfMeasure.trim(), quantity: qty, ...(unitCost !== undefined ? { unitCost } : {}), section: custom.section.trim() || "General", costType: custom.costType, taxable: custom.taxable };
+    const intent = resolveLineIntent(
+      customLineIntentRef.current,
+      lineIntentFingerprint(["custom", payload.description, payload.unitOfMeasure, payload.quantity, payload.unitCost ?? null, payload.section, payload.costType, payload.taxable]),
+      () => `builder:${crypto.randomUUID()}`,
+    );
+    customLineIntentRef.current = intent;
+    customLineAddInFlightRef.current = true;
+    customAdd.mutate({ ...payload, sourceKey: intent.sourceKey });
   }
 
 }

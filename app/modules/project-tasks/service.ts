@@ -104,10 +104,23 @@ export class ProjectTasksService {
 
   async listByOrganization(input: ListProjectTasksInput): Promise<ProjectTaskListItemDTO[]> {
     const limit = input.limit ? Math.max(1, Math.min(input.limit, 50)) : DEFAULT_ORGANIZATION_TASK_LIMIT;
+    // Optional inclusive due-date window for calendar surfaces (#1396).
+    // Without it the bounded feed is "next N open tasks", which can crowd
+    // out tasks due inside a specific week.
+    const dueWindow =
+      input.dueFrom || input.dueTo
+        ? {
+            dueDate: {
+              ...(input.dueFrom ? { gte: input.dueFrom } : {}),
+              ...(input.dueTo ? { lte: input.dueTo } : {}),
+            },
+          }
+        : {};
     const openRows = await this.db.projectTask.findMany({
       where: {
         project: { orgId: input.orgId },
         status: { not: "completed" },
+        ...dueWindow,
       },
       include: sharedInclude,
       orderBy: [{ dueDate: "asc" }, { updatedAt: "desc" }, { createdAt: "desc" }],
@@ -120,6 +133,7 @@ export class ProjectTasksService {
             where: {
               project: { orgId: input.orgId },
               status: "completed",
+              ...dueWindow,
             },
             include: sharedInclude,
             orderBy: [{ dueDate: "asc" }, { updatedAt: "desc" }, { createdAt: "desc" }],
