@@ -20,6 +20,16 @@ describe("classifyPdfLogoUrl", () => {
     expect(classifyPdfLogoUrl(orgId, `/api/brand-assets/${otherOrg}/logoUrl`, origin)).toEqual({ kind: "other" });
   });
 
+  it("recognizes the org-owned proxy URL with a query string (cache-buster) and still rejects other orgs", () => {
+    expect(classifyPdfLogoUrl(orgId, `/api/brand-assets/${orgId}/logoUrl?v=1`, origin)).toEqual({ kind: "proxy" });
+    expect(classifyPdfLogoUrl(orgId, `/api/brand-assets/${orgId}/logoUrl?v=1`, null)).toEqual({ kind: "proxy" });
+    expect(classifyPdfLogoUrl(orgId, `/api/brand-assets/${otherOrg}/logoUrl?v=1`, origin)).toEqual({ kind: "other" });
+    // An absolute URL on any host with the proxy path is not the app's proxy.
+    expect(classifyPdfLogoUrl(orgId, `https://cdn.example.com/api/brand-assets/${orgId}/logoUrl`, origin)).toEqual({
+      kind: "other",
+    });
+  });
+
   it("recognizes direct owned-storage URLs in public and authenticated forms", () => {
     for (const form of ["public", "authenticated"]) {
       expect(

@@ -44,13 +44,19 @@ expire in ~3 minutes).
 3. Paste the org's own Supabase storage URL for the uploaded object and save.
    Re-download the PDFs: the logo renders again (derived-reference check).
 4. Clear the logo and save. Re-download the PDFs: company-name fallback only.
-5. Sign in as the foreign org admin and repeat check 1's download against org
-   A's documents: no logo, no cross-tenant leak (foreign org sees its own
-   branding or the company-name fallback, never org A's logo).
+5. Sign in as the foreign org admin and request org A's invoice, proposal,
+   and contract PDFs: expect access denial (404, no PDF body) on each —
+   the scoped lookup rejects another org's documents before rendering, so
+   there is no fallback PDF to inspect here. Cross-tenant logo leakage is
+   covered separately: the foreign org's own documents must show only its
+   own branding (or the company-name fallback), never org A's logo.
 6. Set `showPoweredByTradeOS` off in Brand Studio document settings and
    re-download an invoice: no "Powered by TradeOS" footer; company name
    still present.
-7. Backfill dry run (operator, staging DB shell):
+7. Backfill dry run (operator, from an application shell configured for
+   staging — not a database SQL shell — with the working directory
+   `app/`, since the script lives at `app/scripts/` and `ts-node` is
+   declared in `app/package.json`):
    `npx ts-node scripts/backfill-pdf-logo-references.ts --org-id <uuid> --user-id <uuid>`
    — confirm the summary counts match the org's logo state before any
    `--apply` run.

@@ -69,7 +69,19 @@ export function classifyPdfLogoUrl(
 ): PdfLogoReferenceClassification {
   const trimmed = typeof logoUrl === "string" ? logoUrl.trim() : "";
   if (!trimmed || !orgId) return { kind: "other" };
-  if (trimmed === `/api/brand-assets/${orgId}/logoUrl`) return { kind: "proxy" };
+  // The org-owned proxy URL, with an optional query string (e.g. a
+  // cache-buster the console appends). The proxy ignores the query, so
+  // only the pathname identifies the slot. Only the relative form the app
+  // itself writes matches — an absolute URL on any host with this path is
+  // not the app's proxy and must not keep a slot alive.
+  const proxyPath = `/api/brand-assets/${orgId}/logoUrl`;
+  if (trimmed.startsWith("/")) {
+    try {
+      if (new URL(trimmed, "http://localhost").pathname === proxyPath) return { kind: "proxy" };
+    } catch {
+      // Not a parseable path — falls through to "other" below.
+    }
+  }
   if (!supabaseOrigin) return { kind: "other" };
 
   let parsed: URL;

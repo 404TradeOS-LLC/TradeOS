@@ -18,13 +18,18 @@ import {
  * Precedence matches `BrandStudioService.getPreview`: the profile logoUrl
  * is the current logo; only when it is empty does the newest logo-type
  * BrandAsset supply it. A profile logoUrl that is an external URL (or an
- * unverifiable storage object) is skipped, never fetched — external-URL
- * logos do not render in PDFs until they are re-uploaded.
+ * unverifiable storage object) is skipped for derivation — external-URL
+ * logos do not render in PDFs until they are re-uploaded — but a stale
+ * slot left behind by an earlier save is still cleared in --apply mode,
+ * because the reconciliation invariant is that the slot must match the
+ * logo the profile currently shows. Every write is guarded by a re-read
+ * of the candidate immediately before it: if the profile logo changed
+ * while the run was verifying storage, the write is skipped, so a
+ * concurrent Settings save cannot be undone by this run (the residual
+ * window between the re-read and the write is a single read+write pair).
  *
  * Dry-run by default; pass --apply to write. Idempotent: a row that
  * already matches the derived reference is reported, not rewritten.
- * Never deletes a row this run did not derive (a proxy-URL logo with a
- * missing row is reported as needsManual — the operator re-uploads it).
  */
 export interface CliArgs {
   orgId: string;
@@ -88,6 +93,23 @@ export interface BackfillSummary {
   needsManual: number;
   skippedExternal: number;
   skippedUnverified: number;
+  cleared: number;
+}
+
+async function readLogoCandidate(orgId: string): Promise<{ url: string; source: "profile" | "asset" } | null> {
+  const profile = await prisma.brandProfile.findUnique({
+    where: { organizationId: orgId },
+    select: { logoUrl: true },
+  });
+  const profileLogoUrl = profile?.logoUrl?.trim() || null;
+  if (profileLogoUrl) return { url: profileLogoUrl, source: "profile" };
+  const asset = await prisma.brandAsset.findFirst({
+    where: { organizationId: orgId, type: { in: ["logo", "primary-logo"] } },
+    orderBy: { createdAt: "desc" },
+    select: { url: true },
+  });
+  if (asset?.url?.trim()) return { url: asset.url.trim(), source: "asset" };
+  return null;
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
@@ -101,6 +123,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     needsManual: 0,
     skippedExternal: 0,
     skippedUnverified: 0,
+    cleared: 0,
   };
 
   await runWithBackgroundDatabaseSession(
@@ -109,33 +132,22 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     async (actor) => {
       requireSettingsManage(actor);
 
-      const profile = await prisma.brandProfile.findUnique({
-        where: { organizationId: args.orgId },
-        select: { logoUrl: true },
-      });
-      const profileLogoUrl = profile?.logoUrl?.trim() || null;
-
-      let candidateUrl: string | null = null;
-      let candidateSource: "profile" | "asset" | null = null;
-      if (profileLogoUrl) {
-        candidateUrl = profileLogoUrl;
-        candidateSource = "profile";
-      } else {
-        const asset = await prisma.brandAsset.findFirst({
-          where: { organizationId: args.orgId, type: { in: ["logo", "primary-logo"] } },
-          orderBy: { createdAt: "desc" },
-          select: { url: true },
-        });
-        if (asset?.url?.trim()) {
-          candidateUrl = asset.url.trim();
-          candidateSource = "asset";
-        }
-      }
-      if (!candidateUrl || !candidateSource) {
+      const candidate = await readLogoCandidate(args.orgId);
+      if (!candidate) {
         console.log(JSON.stringify({ ...summary, note: "no logo candidate" }));
         return;
       }
+      const candidateUrl = candidate.url;
+      const candidateSource = candidate.source;
       summary.scanned = 1;
+
+      // Re-read guard: only write while the candidate this run planned
+      // against is still the org's current logo. Returns true when the
+      // candidate is unchanged and the write may proceed.
+      const candidateStillCurrent = async (): Promise<boolean> => {
+        const current = await readLogoCandidate(args.orgId);
+        return current !== null && current.url === candidateUrl && current.source === candidateSource;
+      };
 
       const plan: PdfLogoReferencePlan = await planPdfLogoReference(args.orgId, candidateUrl);
       if (plan.action === "keep") {
@@ -152,9 +164,19 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         // planPdfLogoReference clears only for external/default/empty or
         // unverifiable storage objects. Distinguish the two for the report:
         // an unverifiable storage URL is a fixable data problem, an
-        // external URL is expected non-rendering behavior.
+        // external URL is expected non-rendering behavior. Either way the
+        // invariant is enforced: a slot left by an earlier save is cleared
+        // so the PDF stops rendering a logo the profile no longer shows.
         if (candidateUrl.includes("/storage/v1/object/")) summary.skippedUnverified = 1;
         else summary.skippedExternal = 1;
+        if (!(await candidateStillCurrent())) {
+          console.log(JSON.stringify({ ...summary, source: candidateSource, note: "profile logo changed during backfill; skipping write" }));
+          return;
+        }
+        if (args.apply) {
+          await applyPdfLogoReferencePlan(prisma, args.orgId, plan);
+        }
+        summary.cleared = 1;
         console.log(JSON.stringify({ ...summary, source: candidateSource }));
         return;
       }
@@ -171,6 +193,10 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       if (matches) {
         summary.alreadyCurrent = 1;
         console.log(JSON.stringify({ ...summary, source: candidateSource }));
+        return;
+      }
+      if (!(await candidateStillCurrent())) {
+        console.log(JSON.stringify({ ...summary, source: candidateSource, note: "profile logo changed during backfill; skipping write" }));
         return;
       }
       if (args.apply) {
