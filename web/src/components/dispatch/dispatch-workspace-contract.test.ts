@@ -45,7 +45,16 @@ test("dispatcher actions preserve security and conflict boundaries in the client
   assert.match(actions, /overrideReason/);
   assert.match(actions, /assignmentId \?\?/);
   assert.match(actions, /disabled=\{!technician\.assignmentId/);
-  assert.match(actions, /UUID from organization membership/);
+  // Crew assignment is a member picker over the existing task-assignees
+  // members list, not a raw UUID input; owner/admin are assignable crew.
+  assert.match(actions, /Crew member/);
+  assert.match(actions, /"\/projects\/" \+ job\.project\.id \+ "\/task-assignees"/);
+  assert.match(actions, /ASSIGNABLE_CREW_ROLES = new Set\(\["technician", "owner", "admin"\]\)/);
+  assert.doesNotMatch(actions, /UUID from organization membership/);
+  // The crew list refetches on every panel open — a cached list would hide
+  // members added in Settings while the panel was closed.
+  assert.match(actions, /Refetch on every open/);
+  assert.doesNotMatch(actions, /crewMembers !== null/);
 });
 
 test("dispatch observability uses existing scoped summary and activity contracts", async () => {

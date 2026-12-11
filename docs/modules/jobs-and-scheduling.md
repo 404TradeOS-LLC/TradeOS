@@ -62,6 +62,8 @@ Important job-specific rules:
 - manager roles are `owner`, `admin`, and `dispatcher`
 - technician field access is scoped to active assignments
 - assignment accept/decline enforces the field-worker role boundary (`technician`/`owner`/`admin`/`dispatcher`); other roles fail with 403
+- crew-assignment eligibility (assignable roles, office-only roles, membership and duplicate-assignment conflicts) follows the canonical policy in [RBAC_MATRIX.md](../RBAC_MATRIX.md) and [WORKFLOW_LIFECYCLES.md](../WORKFLOW_LIFECYCLES.md) — not restated here
+- the Dispatch "Assign crew" control is a member picker over the existing `GET /api/v1/projects/:id/task-assignees` members list (additive `role` field, already-assigned members excluded, list refetched on every panel open); the raw member-ID input remains only as a fallback when the crew list cannot load
 - schedule conflict overrides are owner/admin only
 - dispatcher workflows are in scope today; only advanced optimization and route-planning features remain deferred
 
@@ -210,7 +212,7 @@ scoping, activity attribution, and idempotent repeat behavior remain enforced by
 
 ## S030 dispatcher verification (active)
 
-The `/dispatch` workspace now exposes the existing organization-scoped assignment, schedule/reschedule, conflict-check, and named lifecycle endpoints through a same-origin authenticated client proxy. Active assignments exclude both removed and declined rows in application predicates and detail/list includes, matching technician visibility policy. Job creation also requires assigned users to hold the canonical `technician` membership role; no new status, role, permission, migration, or RLS policy was introduced.
+The `/dispatch` workspace now exposes the existing organization-scoped assignment, schedule/reschedule, conflict-check, and named lifecycle endpoints through a same-origin authenticated client proxy. Active assignments exclude both removed and declined rows in application predicates and detail/list includes, matching technician visibility policy. Job creation applies the same assignable-crew rule as Dispatch assignment (see the canonical policy linked above — superseding the earlier technician-only requirement); no new status, role, permission, migration, or RLS policy was introduced.
 
 ## Identifier validation compatibility
 

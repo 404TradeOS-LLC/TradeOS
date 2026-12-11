@@ -136,7 +136,8 @@ rules, 404/409 outcomes, and Job status rules — lives in the
 [RBAC matrix](../RBAC_MATRIX.md#personal-field-task-ownership-and-status-updates-2026-10-27)
 and [workflow lifecycles](../WORKFLOW_LIFECYCLES.md#personal-field-task-ownership-and-status-updates-2026-10-27).
 Projects-specific: the scoped `GET /api/v1/projects/:id/task-assignees`
-returns only permitted active-member choices and a server-derived capability,
+returns only permitted active-member choices (with additive membership `role`,
+also reused by the Dispatch crew picker) and a server-derived capability,
 and the Project Tasks assignment form drives explicit assignment through the
 existing guarded generic PATCH.
 
