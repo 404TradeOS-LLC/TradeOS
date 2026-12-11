@@ -11,8 +11,11 @@ import type {
   Project,
   ProposalQueueItem,
 } from "@/lib/api";
-
-type PipelineStage = "lead" | "ready" | "estimating" | "proposal" | "awarded";
+import {
+  buildPipelineLanes,
+  newestProposalByProject,
+  PIPELINE_STAGES,
+} from "./crm-pipeline-model";
 
 interface CrmOverviewProps {
   projects: Project[];
@@ -23,44 +26,8 @@ interface CrmOverviewProps {
   sourceErrors: string[];
 }
 
-const PIPELINE: Array<{ id: PipelineStage; label: string; helper: string }> = [
-  { id: "lead", label: "Lead", helper: "Project = lead" },
-  { id: "ready", label: "Ready to Estimate", helper: "Site visit captured" },
-  { id: "estimating", label: "Estimating", helper: "Project = estimating" },
-  { id: "proposal", label: "Proposal Sent", helper: "Proposal = sent / viewed" },
-  { id: "awarded", label: "Awarded", helper: "Project = awarded" },
-];
-
-function newestProposalByProject(proposals: ProposalQueueItem[]) {
-  const map = new Map<string, ProposalQueueItem>();
-  for (const proposal of [...proposals].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
-    if (!map.has(proposal.projectId)) map.set(proposal.projectId, proposal);
-  }
-  return map;
-}
-
 function customerMap(customers: Customer[]) {
   return new Map(customers.map((customer) => [customer.id, customer]));
-}
-
-function pipelineStageFor(
-  project: Project,
-  proposal: ProposalQueueItem | undefined,
-  siteVisitProjectIds: Set<string>
-): PipelineStage | null {
-  if (project.status === "awarded") return "awarded";
-  if (proposal && (proposal.status === "sent" || proposal.status === "viewed")) return "proposal";
-
-  if (project.status === "lead") {
-    return siteVisitProjectIds.has(project.id) ? "ready" : "lead";
-  }
-
-  if (project.status === "estimating") {
-    const proposalExists = Boolean(proposal);
-    return siteVisitProjectIds.has(project.id) && !proposalExists ? "ready" : "estimating";
-  }
-
-  return null;
 }
 
 function dueLabel(task: OrganizationProjectTask) {
@@ -121,11 +88,7 @@ export function CrmOverview({
   const proposalsByProject = newestProposalByProject(proposals);
   const siteVisitProjectIds = new Set(siteVisitEvents.map((event) => event.entityId));
 
-  const lanes = new Map<PipelineStage, Project[]>(PIPELINE.map((stage) => [stage.id, []]));
-  for (const project of projects) {
-    const stage = pipelineStageFor(project, proposalsByProject.get(project.id), siteVisitProjectIds);
-    if (stage) lanes.get(stage)?.push(project);
-  }
+  const lanes = buildPipelineLanes(projects, proposals, siteVisitProjectIds);
 
   const visibleFollowUps = [...followUps]
     .filter((task) => task.status !== "completed" && !task.completedAt)
@@ -229,13 +192,15 @@ export function CrmOverview({
             <h2 id="pipeline-heading" className="mt-1 font-heading text-xl font-semibold">Pre-job work, derived from canonical records</h2>
             <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
               No parallel CRM stage is stored. Lanes come from Project status, Site Visit activity, and Proposal status.
+              Counts cover Lead, Estimating, and Awarded projects — every such project is in exactly one lane.
+              Active, On hold, Completed, and Archived work lives in Projects and Dispatch.
             </p>
           </div>
           <Link href="/projects/new" className={buttonVariants({ variant: "outline", size: "sm" })}>New lead</Link>
         </div>
 
         <div className="mt-4 hidden grid-cols-5 gap-3 xl:grid">
-          {PIPELINE.map((stage) => {
+          {PIPELINE_STAGES.map((stage) => {
             const stageProjects = lanes.get(stage.id) ?? [];
             return (
               <section key={stage.id} className="min-w-0 rounded-xl bg-muted/30 p-3">
@@ -278,7 +243,7 @@ export function CrmOverview({
         </div>
 
         <div className="mt-4 grid gap-2 xl:hidden">
-          {PIPELINE.map((stage) => {
+          {PIPELINE_STAGES.map((stage) => {
             const stageProjects = lanes.get(stage.id) ?? [];
             return (
               <details key={stage.id} className="rounded-xl border border-border/70 bg-background/70 px-3 py-2">
