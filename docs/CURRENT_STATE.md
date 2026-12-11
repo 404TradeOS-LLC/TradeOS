@@ -101,6 +101,10 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Field page settings test mock covers pdf-logo-reference (2026-12-11, branch `fix/field-settings-mock-pdf-logo`)
+
+#1377 added a `../documents/pdf-logo-reference` import to the settings service; the field page test (`web/src/app/(app)/field/page.test.ts`) executes that service with a strict require mock, so web unit tests failed on main with "Unexpected settings import". The mock now stubs `planPdfLogoReference` / `applyPdfLogoReferencePlan` to throw if called (`getSettings` never calls them). Test-only change; no behavior change. Validation: focused field page suite 7/7, eslint clean on the file.
+
 ## Developer panel environment label — staging walkthrough fix (2026-12-09, branch `fix/walkthrough-dev-panel-env`)
 
 Settings > Developer showed "Production" on the staging host. Root cause: the label came from `process.env.NODE_ENV`, which Next.js sets to `"production"` for every Vercel deployment (production, staging, preview), so staging was indistinguishable from production. New `resolveDisplayEnvironment` (`web/src/lib/runtime-environment.ts`) derives the label from `VERCEL_ENV` instead — `production` → "Production", `preview` off the `staging` branch (and not retargeted at production, mirroring the `staging-runtime-identity.ts` gate) → "Staging", other previews → "Preview", `development` → "Development" — with a `NODE_ENV` fallback outside Vercel and unknown `VERCEL_ENV` values falling back instead of claiming an environment. The Settings page (`web/src/app/(app)/settings/page.tsx`) passes the resolved label as `developerMeta.environment`; the Developer panel description now reads "Deployment environment for this build." Validation: new `web/src/lib/runtime-environment.test.ts` (7 tests, including the staging regression), full web suite 1320/1320, lint clean, `next build` pass, `docs:check` PASS, `docs:test` 63/63. Staging visual check owed after merge + promotion: the panel reads "Staging" on the staging host and "Production" on production.

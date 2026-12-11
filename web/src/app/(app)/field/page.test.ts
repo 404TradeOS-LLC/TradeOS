@@ -167,6 +167,10 @@ test("legacy viewer is canonicalized to technician before the Field page receive
         isLegacyRole: (value: string) => value === "viewer" || value === "estimator",
         normalizeRole,
       };
+      if (specifier === "../documents/pdf-logo-reference") return {
+        planPdfLogoReference: async () => { throw new Error("Unexpected logo reference plan"); },
+        applyPdfLogoReferencePlan: async () => { throw new Error("Unexpected logo reference apply"); },
+      };
       if (specifier === "@prisma/client") return { Prisma: {} };
       throw new Error(`Unexpected settings import: ${specifier}`);
     },
