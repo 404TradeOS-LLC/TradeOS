@@ -1564,7 +1564,21 @@ function buildJobWhere(filters: JobListFilters, now: Date): Prisma.JobWhereInput
   // filters are active together.
   const conditions: Prisma.JobWhereInput[] = [];
 
-  if (filters.scheduledFrom) conditions.push({ scheduledStart: { gte: filters.scheduledFrom } });
+  // Schedule-range filters use overlap semantics (#1396): a multi-day job
+  // that starts before the window but is still running inside it must be
+  // returned (Dispatch week view spans it across its occupied days, and
+  // "today" surfaces must show in-progress multi-day work). A job overlaps
+  // [scheduledFrom, scheduledTo] when it starts no later than scheduledTo
+  // and either starts at/after scheduledFrom or ends after it. A job ending
+  // exactly at scheduledFrom does not occupy the window.
+  if (filters.scheduledFrom) {
+    conditions.push({
+      OR: [
+        { scheduledStart: { gte: filters.scheduledFrom } },
+        { scheduledEnd: { gt: filters.scheduledFrom } },
+      ],
+    });
+  }
   if (filters.scheduledTo) conditions.push({ scheduledStart: { lte: filters.scheduledTo } });
 
   if (filters.technicianId) {

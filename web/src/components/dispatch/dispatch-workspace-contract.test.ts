@@ -173,3 +173,16 @@ test("proxy route caches only the allowlisted GETs and never a mutation or auth 
   assert.doesNotMatch(allowlist, /athena", "approvals/);
   assert.doesNotMatch(allowlist, /schedule", "conflicts/);
 });
+
+test("week board spans multi-day jobs and renders dated tasks (#1396)", async () => {
+  const page = await readSource("../../app/(app)/dispatch/page.tsx");
+  const board = await readSource("./schedule-board.tsx");
+
+  assert.match(page, /listOrganizationProjectTasks\(token, \{/);
+  assert.match(page, /dueFrom: range\.start/);
+  assert.match(page, /datedTasks=\{datedTasks\}/);
+  assert.match(board, /groupWeekEntries\(scheduledJobs, datedTasks, timezone, rangeStart, rangeEnd\)/);
+  assert.match(board, /Multi-day · Day/);
+  assert.match(board, /continues into next week/);
+  assert.match(board, /ScheduleTaskCard/);
+});

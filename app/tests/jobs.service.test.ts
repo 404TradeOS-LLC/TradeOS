@@ -1082,6 +1082,31 @@ describe("JobsService", () => {
       expect(andConditions(findManyWhere)).toContainEqual({ readyForInvoiceAt: null });
     });
 
+    it("uses overlap semantics for the schedule range so multi-day jobs spanning into the window are returned (#1396)", async () => {
+      const service = new JobsService(mockDb as never);
+      const scheduledFrom = new Date("2026-12-21T05:00:00.000Z");
+      const scheduledTo = new Date("2026-12-28T04:59:59.999Z");
+
+      await service.list({
+        orgId: "org-1",
+        auth: { userId: "dispatcher-1", orgId: "org-1", role: "dispatcher" },
+        scheduledFrom,
+        scheduledTo,
+      });
+
+      const findManyWhere = mockDb.job.findMany.mock.calls[0][0].where;
+      // Starts inside the window OR ends after its start (started earlier,
+      // still running) — not merely scheduledStart >= scheduledFrom.
+      expect(andConditions(findManyWhere)).toContainEqual({
+        OR: [{ scheduledStart: { gte: scheduledFrom } }, { scheduledEnd: { gt: scheduledFrom } }],
+      });
+      expect(andConditions(findManyWhere)).toContainEqual({ scheduledStart: { lte: scheduledTo } });
+      const countWhere = mockDb.job.count.mock.calls[0][0].where;
+      expect(andConditions(countWhere)).toContainEqual({
+        OR: [{ scheduledStart: { gte: scheduledFrom } }, { scheduledEnd: { gt: scheduledFrom } }],
+      });
+    });
+
     it("does not add a needsAttention filter when omitted or explicitly false", async () => {
       const service = new JobsService(mockDb as never);
 

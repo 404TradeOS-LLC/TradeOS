@@ -1348,12 +1348,17 @@ export function listOrganizationProjectTasks(
   input: {
     limit?: number;
     includeCompleted?: boolean;
+    /** Inclusive due-date window for calendar surfaces (#1396). */
+    dueFrom?: string;
+    dueTo?: string;
     signal?: AbortSignal;
   } = {}
 ) {
   const params = new URLSearchParams();
   if (input.limit) params.set("limit", String(input.limit));
   if (input.includeCompleted !== undefined) params.set("includeCompleted", String(input.includeCompleted));
+  if (input.dueFrom) params.set("dueFrom", input.dueFrom);
+  if (input.dueTo) params.set("dueTo", input.dueTo);
 
   const suffix = params.size > 0 ? `?${params.toString()}` : "";
   return apiFetch<OrganizationProjectTask[]>(`/api/v1/projects/tasks${suffix}`, { token, signal: input.signal }).then((tasks) =>
@@ -2008,8 +2013,9 @@ export function getDispatchSummary(token: string, options: { signal?: AbortSigna
 // `end` as an EXCLUSIVE upper bound (the start of the next day/window),
 // matching how JobsService.getDispatchSummary itself queries
 // `scheduledStart: { lt: todayEnd }`. But GET /api/v1/jobs's `scheduledTo`
-// filter (buildJobWhere's `scheduledStart: { lte: filters.scheduledTo }`) is
-// INCLUSIVE. Passing the exclusive boundary straight through would let a job
+// filter is INCLUSIVE (overlap semantics since #1396: a job is returned
+// when it starts no later than scheduledTo and overlaps scheduledFrom).
+// Passing the exclusive boundary straight through would let a job
 // scheduled at exactly local midnight of the next day slip into "today"/"this
 // week". Subtract 1ms to convert the exclusive boundary into the inclusive
 // one this endpoint actually expects. Shared by any caller that turns a

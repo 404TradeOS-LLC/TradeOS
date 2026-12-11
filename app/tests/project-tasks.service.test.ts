@@ -314,6 +314,47 @@ describe("ProjectTasksService", () => {
   });
 });
 
+describe("ProjectTasksService due-date window (#1396)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("bounds both open and completed queries to the due window when provided", async () => {
+    mockPrisma.projectTask.findMany.mockResolvedValue([]);
+    const dueFrom = new Date("2026-12-21T05:00:00.000Z");
+    const dueTo = new Date("2026-12-28T04:59:59.999Z");
+
+    await new ProjectTasksService().listByOrganization({
+      orgId: "org-1",
+      includeCompleted: true,
+      limit: 50,
+      dueFrom,
+      dueTo,
+    });
+
+    expect(mockPrisma.projectTask.findMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: {
+          project: { orgId: "org-1" },
+          status: { not: "completed" },
+          dueDate: { gte: dueFrom, lte: dueTo },
+        },
+      })
+    );
+    expect(mockPrisma.projectTask.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: {
+          project: { orgId: "org-1" },
+          status: "completed",
+          dueDate: { gte: dueFrom, lte: dueTo },
+        },
+      })
+    );
+  });
+});
+
 describe("ProjectTask revision preconditions", () => {
   const revision = new Date("2026-10-26T12:00:00.000Z");
   const existing = { id: "task-1", projectId: "project-1", jobId: null, title: "Inspect flashing", status: "todo", assignedTo: null, dueDate: null, priority: "high", notes: null, completedAt: null, createdAt: revision, updatedAt: revision };
