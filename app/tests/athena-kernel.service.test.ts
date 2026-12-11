@@ -332,6 +332,21 @@ describe("AthenaKernelService", () => {
     expect(executions.get(result.executionId)?.roundTrips).toBe(1);
   });
 
+  it.each(["true", "false"])("denies unsupported estimate line removal with the router flag set to %s", async (routerEnabled) => {
+    const provider: AthenaProviderAdapter = { generateDraft: jest.fn() };
+    const result = await new AthenaKernelService().handleRequest({
+      request: { message: "Take the patio line off the estimate", requestSource: "http" },
+      actor: actor(),
+      requestId: "req-estimate-line-removal",
+      env: { ...baseEnv, ATHENA_ROUTER_PLANNER_ENABLED: routerEnabled, ATHENA_DRAFT_RESPONSES_ENABLED: "true" },
+      provider,
+    });
+
+    expect(result.state).toBe("denied");
+    expect(result.contextUsed).toEqual([]);
+    expect(provider.generateDraft).not.toHaveBeenCalled();
+  });
+
   it("rejects an empty message as a validation failure", async () => {
     const service = new AthenaKernelService();
     const result = await service.handleRequest({

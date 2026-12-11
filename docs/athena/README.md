@@ -151,6 +151,10 @@ Chat recognizes “Price check on …” and “What’s … running these days?
 searches the named subject through Knowledge Engine and the existing authorized
 Costbook provider.
 
+Chat recognizes a direct “Take the … line off the estimate” request as an
+estimate change and declines unsupported execution. Use the estimate workspace
+to edit the line.
+
 **Claims checked in this draft** shows verified, unverified, and stale counts for
 distinct claims the Truth Protocol matched at delivery. Chat omits the section
 when the draft was refused or no claims matched. Claim-level source attribution

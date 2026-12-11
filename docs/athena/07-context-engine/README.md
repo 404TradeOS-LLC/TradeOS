@@ -169,6 +169,10 @@ For “Price check on …” and “What’s … running these days?”, Knowled
 and Costbook search the named subject while the assembly keeps the original
 query.
 
+Direct estimate-line removal requests use the change route with no read-context
+intents. Questions about a proposed removal can still request estimate and
+Costbook context.
+
 The kernel threads the user's message through as the assembly query
 (`AthenaContextAssemblyRequest.query`, included in the provider cache key so
 one question never reuses another question's rows). The knowledge provider
