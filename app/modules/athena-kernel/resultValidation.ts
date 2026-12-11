@@ -29,7 +29,7 @@ const EVIDENCE_ALLOWED_KEYS = new Set<string>([
 ]);
 
 const CLAIM_REQUIRED_KEYS = ["id", "kind", "subjectId", "field", "value", "evidence", "state", "derivedAt"] as const;
-const CLAIM_ALLOWED_KEYS = new Set<string>([...CLAIM_REQUIRED_KEYS, "reason", "inputClaimIds", "supersededBy"]);
+const CLAIM_ALLOWED_KEYS = new Set<string>([...CLAIM_REQUIRED_KEYS, "reason", "subjectAliases", "inputClaimIds", "supersededBy"]);
 
 const VALID_EVIDENCE_KINDS = new Set(["org-record", "knowledge-reference", "reviewed-registry", "document", "org-memory", "user-supplied", "owner-stated", "derived"]);
 const VALID_CLAIM_KINDS = new Set(["amount", "measurement", "date", "status", "fact"]);
@@ -154,6 +154,12 @@ export function assertValidAthenaClaim(value: unknown): asserts value is AthenaC
   }
   if (!isIsoDateString(candidate.derivedAt)) {
     throw new Error("AthenaClaim.derivedAt must be an ISO date string");
+  }
+  if (
+    candidate.subjectAliases !== undefined &&
+    (!Array.isArray(candidate.subjectAliases) || candidate.subjectAliases.some((entry) => !isNonEmptyString(entry)))
+  ) {
+    throw new Error("AthenaClaim.subjectAliases must be an array of non-empty strings when present");
   }
   if (
     candidate.inputClaimIds !== undefined &&

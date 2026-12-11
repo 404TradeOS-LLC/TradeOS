@@ -539,6 +539,7 @@ export interface AthenaClaim {
   state: ClaimState;           // derived, never asserted by the model
   reason?: string;             // one-phrase reason for the state; absent on `verified` claims
   derivedAt: string;           // ISO; when the state was computed
+  subjectAliases?: string[];   // other rendered names for the same subject Gate 2 binds by
   inputClaimIds?: string[];    // for a derived claim: the input claim ids it was computed from
   supersededBy?: string;       // claim id, when a conflicting claim was resolved
 }
@@ -548,7 +549,7 @@ Required: `id`, `kind`, `subjectId`, `field`, `value`, `evidence` (non-empty),
 `state`, `derivedAt`; on each evidence source, `kind`, `providerId`,
 `providerVersion`, `sourceId`, `fetchedAt` (ISO), `provenanceStatus`, and
 `orgId` (string, or `null` for shared reference data). Optional: `reason`,
-`inputClaimIds`, `supersededBy` on the claim; `sourceVersion`, `sourceHash`,
+`subjectAliases`, `inputClaimIds`, `supersededBy` on the claim; `sourceVersion`, `sourceHash`,
 `ttlMs`, `expiresAt`, `asOfDate` on the evidence source. Validation:
 `assertValidAthenaClaim` / `assertValidEvidenceSource`
 (`app/modules/athena-kernel/resultValidation.ts`) reject undocumented keys,
