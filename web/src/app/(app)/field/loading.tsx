@@ -1,6 +1,6 @@
 export default function FieldLoading() {
   return (
-    <div role="status" aria-live="polite" aria-busy="true" className="mx-auto grid w-full max-w-4xl gap-4 pb-28 sm:gap-5 2xl:pb-6" aria-label="Loading your field day">
+    <div role="status" aria-live="polite" aria-busy="true" className="mx-auto grid w-full max-w-4xl gap-4 pb-28 sm:gap-5 min-[1900px]:pb-6" aria-label="Loading your field day">
       <span className="sr-only">Loading field view</span>
       <div className="h-16 animate-pulse rounded-xl bg-muted/30" />
       <div className="flex gap-2 overflow-hidden">

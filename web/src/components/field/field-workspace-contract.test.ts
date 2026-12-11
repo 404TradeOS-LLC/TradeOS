@@ -124,3 +124,15 @@ test("all field transition forms submit the displayed Job revision", async () =>
   assert.match(action, /withJobRevision\(formData.get\("expectedUpdatedAt"\)/);
   assert.match(action, /body: JSON.stringify\(payload\)/);
 });
+
+test("field transition error stays visible beside the fixed primary action below 1900px", async () => {
+  const controls = await readSource("./field-job-actions.tsx");
+  // In-flow copy only where the action shell is static (>=1900px); below
+  // that the error renders inside the fixed shell so a failed submit from
+  // the bottom of a long page cannot hide it above the viewport.
+  assert.match(controls, /renderError\("hidden min-\[1900px\]:block"\)/);
+  const fixedShell = controls.indexOf("fixed inset-x-4 bottom-[var(--control-dock-clearance)]");
+  const fixedError = controls.indexOf('renderError("mb-2 min-[1900px]:hidden")');
+  assert.ok(fixedShell >= 0, "fixed primary action shell present");
+  assert.ok(fixedError > fixedShell, "error renders inside the fixed shell, above the button");
+});

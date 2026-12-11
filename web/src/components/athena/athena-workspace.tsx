@@ -681,7 +681,7 @@ export function AthenaWorkspace({
           {/* DES-4 D4: while a Confirm Write card is open the composer drops
             its stickiness, so the card above it is never split around the
             composer with its actions under the Control Dock. */}
-          <form onSubmit={onSubmit} className={cn("border-t border-border/70 bg-card/95 p-4 sm:p-5", !compact && !pendingNote && "sticky bottom-[var(--control-dock-height)] backdrop-blur 2xl:bottom-[var(--control-dock-height)]", compact && stickyComposer && !pendingNote && "sticky bottom-0 backdrop-blur", sheetMode && "mt-auto")}>
+          <form onSubmit={onSubmit} className={cn("border-t border-border/70 bg-card/95 p-4 sm:p-5", !compact && !pendingNote && "sticky bottom-[var(--control-dock-clearance)] backdrop-blur", compact && stickyComposer && !pendingNote && "sticky bottom-0 backdrop-blur", sheetMode && "mt-auto")}>
             {compact ? (
               <>
                 <div className="flex items-start gap-3">

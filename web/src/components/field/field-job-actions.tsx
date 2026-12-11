@@ -44,13 +44,24 @@ export function FieldJobActions({ job }: { job: FieldJobDetail }) {
     return <p className="text-sm text-muted-foreground">The next field action becomes available after dispatch.</p>;
   }
 
+  // Below 1900px the primary action is fixed at the viewport bottom, so an
+  // in-flow error can sit above the viewport on a long page while the button
+  // label resets — the failure would be invisible. Render the error inside
+  // the fixed shell at those widths and keep the in-flow copy only where the
+  // shell is static (>=1900px); display:none keeps exactly one alert exposed.
+  const renderError = (visibilityClass: string) =>
+    state?.error ? (
+      <p
+        className={`${visibilityClass} rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive`}
+        role="alert"
+      >
+        {state.error}
+      </p>
+    ) : null;
+
   return (
     <div className="grid gap-3">
-      {state?.error ? (
-        <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
-          {state.error}
-        </p>
-      ) : null}
+      {primaryTransition ? renderError("hidden min-[1900px]:block") : renderError("")}
 
       {canPause ? (
         <form action={action} className="grid gap-2 rounded-xl border border-border/70 bg-background/70 p-3">
@@ -68,7 +79,8 @@ export function FieldJobActions({ job }: { job: FieldJobDetail }) {
       ) : null}
 
       {primaryTransition ? (
-        <div className="fixed inset-x-4 bottom-[var(--control-dock-clearance)] z-30 mx-auto max-w-4xl rounded-2xl border border-border/70 bg-card/95 p-2 shadow-(--elev-2) backdrop-blur-xl 2xl:static 2xl:mx-0 2xl:max-w-none 2xl:border-0 2xl:bg-transparent 2xl:p-0 2xl:shadow-none 2xl:backdrop-blur-none">
+        <div className="fixed inset-x-4 bottom-[var(--control-dock-clearance)] z-30 mx-auto max-w-4xl rounded-2xl border border-border/70 bg-card/95 p-2 shadow-(--elev-2) backdrop-blur-xl min-[1900px]:static min-[1900px]:mx-0 min-[1900px]:max-w-none min-[1900px]:border-0 min-[1900px]:bg-transparent min-[1900px]:p-0 min-[1900px]:shadow-none min-[1900px]:backdrop-blur-none">
+          {renderError("mb-2 min-[1900px]:hidden")}
           <form action={action} className="grid gap-1.5">
             <input type="hidden" name="jobId" value={job.id} />
           <input type="hidden" name="expectedUpdatedAt" value={job.updatedAt ?? ""} />

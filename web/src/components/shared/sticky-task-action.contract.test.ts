@@ -9,18 +9,23 @@ async function readSource(path: string) {
 test("StickyTaskAction sticks above the Control Dock with safe-area clearance", async () => {
   const source = await readSource("./sticky-task-action.tsx");
 
-  assert.match(source, /sticky bottom-\[var\(--control-dock-height\)\]/);
+  assert.match(source, /sticky bottom-\[var\(--control-dock-clearance\)\]/);
   assert.match(source, /z-10/);
   assert.match(source, /backdrop-blur/);
   assert.match(source, /border-t border-border\/70 bg-card\/95/);
 });
 
-test("StickyTaskAction goes static on desktop", async () => {
+test("StickyTaskAction goes static only where the dock hides", async () => {
   const source = await readSource("./sticky-task-action.tsx");
 
-  assert.match(source, /md:static/);
-  assert.match(source, /md:bg-transparent/);
-  assert.match(source, /md:border-0/);
+  // #1393 (Dec 11, 2026): the Control Dock is fixed below 1900px, so going
+  // static at md left the in-flow Continue button sliding under the dock at
+  // tablet widths, where the dock intercepted its taps. The shell stays
+  // sticky until min-[1900px] — exactly where the dock hides.
+  assert.match(source, /min-\[1900px\]:static/);
+  assert.match(source, /min-\[1900px\]:bg-transparent/);
+  assert.match(source, /min-\[1900px\]:border-0/);
+  assert.doesNotMatch(source, /md:static/);
   assert.match(source, /md:w-auto/);
 });
 
@@ -77,11 +82,11 @@ test("Athena workspace composer stays inline — StickyTaskAction does not fit (
   // scope-disclosure text — not one dominant action. StickyTaskAction
   // renders exactly one Button plus an optional hint and has no slot for
   // the input; its shell wraps only the action, while the composer sticks
-  // as a whole form; and it expresses one sticky mode (dock-height bottom,
-  // static at md+) while the composer has two (page mode above the dock at
+  // as a whole form; and it expresses one sticky mode (dock-clearance bottom,
+  // static at min-[1900px]) while the composer has two (page mode above the dock at
   // every width, sheet mode at bottom-0). Migrating would split
   // the form, change the mobile layout (full-width Send, disclosure below),
   // or gut the component with a children slot. Keep the inline composer.
-  assert.match(workspace, /sticky bottom-\[var\(--control-dock-height\)\] backdrop-blur 2xl:bottom-\[var\(--control-dock-height\)\]/);
+  assert.match(workspace, /sticky bottom-\[var\(--control-dock-clearance\)\] backdrop-blur/);
   assert.doesNotMatch(workspace, /StickyTaskAction/);
 });

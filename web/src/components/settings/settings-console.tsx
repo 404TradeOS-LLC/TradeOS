@@ -1323,7 +1323,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
         </section>
       </div>
 
-      <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2">
+      <div className="pointer-events-none fixed right-4 bottom-[var(--control-dock-clearance)] z-50 flex w-full max-w-sm flex-col gap-2 min-[1900px]:bottom-4">
         {toasts.map((toast) => (
           <Toast key={toast.id} toast={toast} />
         ))}

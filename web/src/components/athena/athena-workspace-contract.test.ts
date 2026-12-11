@@ -392,7 +392,7 @@ test("DES-4 D4: Confirm Write card is never split around the sticky composer", a
   // composer with its actions below it, partly under the Control Dock.
   // While a confirmation is open the composer yields its stickiness, so the
   // card and composer stay in flow and can never overlap.
-  assert.match(workspace, /!compact && !pendingNote && "sticky bottom-\[var\(--control-dock-height\)\]/);
+  assert.match(workspace, /!compact && !pendingNote && "sticky bottom-\[var\(--control-dock-clearance\)\]/);
   assert.match(workspace, /compact && stickyComposer && !pendingNote && "sticky bottom-0 backdrop-blur"/);
   // Opening the card brings its actions into view above the dock instead of
   // leaving them below the fold for the contractor to hunt for.
