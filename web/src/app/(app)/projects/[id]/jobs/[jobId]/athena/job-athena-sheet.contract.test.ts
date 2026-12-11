@@ -71,7 +71,7 @@ test("job Athena mobile sheet renders the Figma 289:165 chrome around the compac
   assert.match(sheet, /import \{ JobAthenaWorkspace \} from "\.\/job-athena-workspace";/);
   // Floating-card geometry: 8px side margins, below the app header, ending
   // above the Control Dock — the product bar and dock stay visible around it.
-  assert.match(sheet, /panelClassName="inset-x-2 top-28 bottom-\[var\(--control-dock-height\)\] flex max-h-none flex-col rounded-2xl border pb-4"/);
+  assert.match(sheet, /panelClassName="inset-x-2 top-28 bottom-\[var\(--control-dock-clearance\)\] flex max-h-none flex-col rounded-2xl border pb-4"/);
   // Header per the frame: "Athena" + Job scoped badge + job identity line.
   assert.match(sheet, />Athena<\/h2>/);
   assert.match(sheet, /<Badge variant="outline">Job scoped<\/Badge>/);
@@ -140,7 +140,7 @@ test("Athena workspace supports a sheet-pinned composer and the job placeholder"
   assert.match(workspace, /placeholder=\{composerPlaceholder \?\? \(selectedScope/);
   // The desktop composer is pinned above the dock at every width: the old
   // 2xl:bottom-0 parked it under the dock, which is fixed at every width.
-  assert.match(workspace, /sticky bottom-\[var\(--control-dock-height\)\] backdrop-blur 2xl:bottom-\[var\(--control-dock-height\)\]/);
+  assert.match(workspace, /sticky bottom-\[var\(--control-dock-clearance\)\] backdrop-blur 2xl:bottom-\[var\(--control-dock-clearance\)\]/);
 
   // The job wrapper passes the sheet props through and uses the frame's
   // composer copy on both presentations.
@@ -170,7 +170,7 @@ test("DES-4 D4: mobile sheet anchors the composer to the sheet bottom and keeps 
   // shorter than its scroll container. The sheet panel is a flex column and
   // the workspace chain flexes to fill it, so the composer sits at the
   // sheet bottom in the empty state and stays sticky while scrolling.
-  assert.match(sheet, /panelClassName="inset-x-2 top-28 bottom-\[var\(--control-dock-height\)\] flex max-h-none flex-col rounded-2xl border pb-4"/);
+  assert.match(sheet, /panelClassName="inset-x-2 top-28 bottom-\[var\(--control-dock-clearance\)\] flex max-h-none flex-col rounded-2xl border pb-4"/);
   assert.match(sheet, /<div className="flex flex-1 flex-col">\s*<JobAthenaWorkspace/);
   assert.match(workspace, /const sheetMode = compact && stickyComposer;/);
   assert.match(workspace, /sheetMode \? "flex flex-1 flex-col" :/);

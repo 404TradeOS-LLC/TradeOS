@@ -224,6 +224,10 @@ test("390px phone: bottom-of-page buttons clear the Control Dock", async ({
   expect(stuck.dock, "Control Dock box").not.toBeNull();
   expect(stuck.finalize, "Finalize estimate button box").not.toBeNull();
   expect(stuck.finalize!.bottom).toBeLessThanOrEqual(stuck.dock!.top + 0.5);
+  // #1393 (Dec 11, 2026): parking at the bare dock height left only ~3.5px
+  // between the sticky Continue bar and the dock pill — visually on top of
+  // the dock, taps ambiguous. The clearance token must leave real space.
+  expect(stuck.dock!.top - stuck.finalize!.bottom).toBeGreaterThanOrEqual(8);
 
   // Scrolled to the bottom: the last in-flow content (CO-1 Approve/Reject
   // pattern) and the parked action must both end up fully above the dock.
@@ -255,4 +259,41 @@ test("390px phone: bottom-of-page buttons clear the Control Dock", async ({
   );
   // No horizontal overflow at phone width.
   expect(geometry.scrollWidth).toBeLessThanOrEqual(390);
+});
+
+test("1024px tablet: sticky action stays parked above the still-fixed dock", async ({
+  page,
+}) => {
+  // #1393: StickyTaskAction used to go static at md while the Control Dock
+  // stays fixed until 1900px, so at tablet widths the in-flow Continue
+  // button slid underneath the dock mid-scroll and the dock (z-40)
+  // intercepted its taps. It must remain sticky-parked above the dock at
+  // every width where the dock is visible.
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page);
+  const dock = page.locator('nav[aria-label="404TradeOS Control Dock"]');
+  await expect(dock).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 800));
+  await page.waitForTimeout(100);
+  const geometry = await page.evaluate(() => {
+    const box = (el: Element | null) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, height: r.height };
+    };
+    const buttons = [...document.querySelectorAll("button")];
+    return {
+      viewportHeight: window.innerHeight,
+      dock: box(document.querySelector('nav[aria-label="404TradeOS Control Dock"]')),
+      finalize: box(buttons.find((b) => b.textContent?.trim() === "Finalize estimate") ?? null),
+    };
+  });
+  console.log("bottom-nav geometry @1024px mid-scroll:", JSON.stringify(geometry));
+  expect(geometry.dock, "Control Dock box").not.toBeNull();
+  expect(geometry.finalize, "Finalize estimate button box").not.toBeNull();
+  // Parked, not scrolled away: the button is inside the viewport, fully
+  // above the dock with clearance, mid-scroll.
+  expect(geometry.finalize!.bottom).toBeLessThanOrEqual(geometry.dock!.top - 8);
+  expect(geometry.finalize!.top).toBeGreaterThanOrEqual(0);
 });

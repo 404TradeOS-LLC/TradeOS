@@ -48,18 +48,27 @@ test("(app) layout clears page content by the dock-clearance token", () => {
   );
 });
 
-test("parked action bars sit above the dock by the dock-height token", () => {
+test("parked action bars sit above the dock by the clearance token", () => {
   const sticky = read("components/shared/sticky-task-action.tsx");
   const composer = read("components/athena/athena-workspace.tsx");
   const sheet = read("app/(app)/projects/[id]/jobs/[jobId]/athena/job-athena-sheet.tsx");
+  // #1393 (Dec 11, 2026): parking at the bare dock-height token left only
+  // ~3.5px between the sticky Continue bar and the dock pill at 390px, so
+  // the bar read as overlapping the dock and taps were ambiguous. Parked
+  // bars use the clearance token (dock height + 0.75rem), like the field
+  // job actions already did.
   for (const [name, source] of [
     ["sticky-task-action.tsx", sticky],
     ["athena-workspace.tsx", composer],
     ["job-athena-sheet.tsx", sheet],
   ] as const) {
     assert.ok(
-      source.includes("bottom-[var(--control-dock-height)]"),
-      `${name} must park above the dock with bottom-[var(--control-dock-height)]`,
+      source.includes("bottom-[var(--control-dock-clearance)]"),
+      `${name} must park above the dock with bottom-[var(--control-dock-clearance)]`,
+    );
+    assert.ok(
+      !source.includes("bottom-[var(--control-dock-height)]"),
+      `${name} must not park at the bare dock height (only ~3.5px of gap)`,
     );
     assert.ok(
       !source.includes("4.5rem"),
@@ -74,6 +83,18 @@ test("parked action bars sit above the dock by the dock-height token", () => {
     !composer.includes("2xl:bottom-0"),
     "athena-workspace.tsx must not park the page composer at 2xl:bottom-0 under the dock",
   );
+  // #1393: StickyTaskAction went static at md while the dock stays fixed
+  // until 1900px, so at tablet widths the in-flow Continue button slid
+  // under the dock and the dock intercepted its taps. It must stay sticky
+  // until exactly where the dock hides.
+  assert.ok(
+    sticky.includes("min-[1900px]:static"),
+    "sticky-task-action.tsx must go static only at min-[1900px], where the dock hides",
+  );
+  assert.ok(
+    !sticky.includes("md:static"),
+    "sticky-task-action.tsx must not go static at md while the dock is still fixed",
+  );
 });
 
 test("fixed and sheet content clear the dock by the clearance token", () => {
@@ -86,6 +107,22 @@ test("fixed and sheet content clear the dock by the clearance token", () => {
   assert.ok(
     sheet.includes("pb-[var(--control-dock-clearance)]"),
     "bottom-sheet.tsx must pad scrollable sheet content by var(--control-dock-clearance)",
+  );
+  // #1393: field actions went static at 2xl (1536px) while the dock stays
+  // fixed until 1900px — same intercepted-tap class as StickyTaskAction.
+  assert.ok(
+    fieldActions.includes("min-[1900px]:static"),
+    "field-job-actions.tsx must go static only at min-[1900px], where the dock hides",
+  );
+  assert.ok(
+    !fieldActions.includes("2xl:static"),
+    "field-job-actions.tsx must not go static at 2xl while the dock is still fixed",
+  );
+  // #1393: settings toasts floated at bottom-4, on top of the dock pill.
+  const settings = read("components/settings/settings-console.tsx");
+  assert.ok(
+    settings.includes("bottom-[var(--control-dock-clearance)]"),
+    "settings-console.tsx toasts must float above the dock by the clearance token",
   );
 });
 
