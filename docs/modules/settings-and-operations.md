@@ -337,6 +337,8 @@ S017 is merged and complete. Its server-only reconciliation path:
 
 The remaining limitation is operational rather than missing implementation: stale non-current objects can remain in private Storage until an authorized operator runs reconciliation. S017 intentionally did not introduce an automatic deletion scheduler or new retention policy.
 
+PDF logo reference reconciliation (issue #870): the Settings logo save (`OrganizationSettingsService.updateSettings`, `app/modules/settings/service.ts`) applies the same plan as Brand Studio's `updateProfile` in the same transaction — a verified owned-storage logo URL derives the `SettingsAssetUpload(orgId, "logoUrl")` slot, the org-owned proxy URL leaves it untouched, and any other value (external URL, another org's object, unverified object, cleared logo) deletes it. Existing in-storage logos recorded only as a URL are backfilled by `app/scripts/backfill-pdf-logo-references.ts` (dry-run by default, `--apply` to write, owner/admin only). It also clears a stale slot when the current logo is external or unverifiable, and re-reads the candidate immediately before any write so a concurrent save is not undone. The PDF loader and renderers are unchanged and resolve the org logo only through the hardened loader.
+
 ## Request-scoped transaction convention
 
 Settings uses the repository's request-scoped Prisma transaction boundary. A prior production defect caused `PATCH /api/v1/settings` to call `prisma.$transaction(...)` on the active transaction client; it was repaired by using the established `runInDatabaseTransaction()` helper, which reuses the current request transaction. Static regression coverage now guards against reintroducing that nested-transaction misuse in application modules.

@@ -346,7 +346,7 @@ since #1290, merged Dec 4, 2026).
 | 5 | "What's drywall running these days?" | Pricing lookup (RO-042) | Price ask |
 | 6 | "Price check on 2x4s" | Pricing lookup (RO-041) | Price ask |
 | 7 | "Submit a permit in IN." | Draft fallback | Start a permit filing |
-| 8 | "Take the patio line off the estimate" | knowledge_lookup/low | Remove a line (a change) |
+| 8 | "Take the patio line off the estimate" | Business-record change (RO-043) | Recognize the change request and decline unsupported execution |
 
 The math: admitting all eight as failing cases would move routing
 intent accuracy to 40/48 = 0.833 (95% CI [0.70, 0.91]), below the
@@ -363,8 +363,10 @@ moves from this list to `EVAL_ROUTING_CASES` until then.
 
 The explicit price-check alias closed gap 6 (RO-041), and the “running these
 days” wording closes gap 5 (RO-042). Both use the existing Knowledge Engine
-and Costbook intents. The benchmark measures 42/42 on intent and risk, and
-42/42 on context selection. The floor stays 1.0.
+and Costbook intents. RO-043 covers gap 8. The direct estimate-line removal
+request routes to high-risk change handling, which declines unsupported
+execution. The benchmark measures 43/43 on intent, risk, and context selection.
+The floor stays 1.0.
 
 ### Live-scoring design (next step, not run)
 

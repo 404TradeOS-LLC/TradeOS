@@ -137,6 +137,16 @@ export function repeatHeaderOnNewPages(doc: any, redraw: () => void): void {
  * content is drawn and before `doc.end()`. Requires the document to have
  * been created with `bufferPages: true`. The stamp sits in the bottom
  * margin (28 pt from the page bottom), clear of the content area.
+ *
+ * F9 §11.3: the stamp must never create a page of its own. PDFKit 0.20
+ * line-wraps `text()` against the page's bottom margin
+ * (`maxY = height - margins.bottom`): stamping at height - 28, below that
+ * line, made the wrapper open a new page for the stamp itself — and the
+ * `pageAdded` header listener redrew the brand header there — so a short
+ * invoice shipped as 2 pages (page 2 header + stamp only) while the stamp
+ * still read "PAGE 01 / 01" (the total was read before the stamp added
+ * the page). Relax the bottom margin for the stamp only, and restore it
+ * per page, so stamping cannot trigger a page break.
  */
 export function stampPageNumbers(doc: any, fonts: CopperlineFonts): void {
   const range = doc.bufferedPageRange();
@@ -144,16 +154,23 @@ export function stampPageNumbers(doc: any, fonts: CopperlineFonts): void {
   const total = range.count;
   for (let pageIndex = range.start; pageIndex < range.start + range.count; pageIndex++) {
     doc.switchToPage(pageIndex);
-    doc
-      .font(fonts.body)
-      .fontSize(8)
-      .fillColor(COPPERLINE_MUTED)
-      .text(
-        `PAGE ${String(pageIndex + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}`,
-        left,
-        doc.page.height - 28,
-        { align: "center", width: right - left },
-      );
+    const page = doc.page;
+    const previousBottomMargin = page.margins.bottom;
+    page.margins.bottom = 16;
+    try {
+      doc
+        .font(fonts.body)
+        .fontSize(8)
+        .fillColor(COPPERLINE_MUTED)
+        .text(
+          `PAGE ${String(pageIndex + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}`,
+          left,
+          doc.page.height - 28,
+          { align: "center", width: right - left },
+        );
+    } finally {
+      page.margins.bottom = previousBottomMargin;
+    }
   }
   doc.fillColor(COPPERLINE_INK);
 }

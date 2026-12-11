@@ -2,6 +2,7 @@ import { Prisma, type BrandAsset, type BrandDocumentSettings, type BrandProfile 
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { prisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
+import { applyPdfLogoReferencePlan, planPdfLogoReference } from "../documents/pdf-logo-reference";
 import {
   type BrandAssetDTO,
   type BrandDocumentSettingsDTO,
@@ -113,6 +114,14 @@ export class BrandStudioService {
     const organization = await this.getOrganizationOrThrow(orgId);
     const normalized = normalizeProfileInput(input);
 
+    // #870: keep the PDF logo slot in sync with the logo Brand Studio now
+    // shows. The file-upload flow already writes the reference; a logo set
+    // by URL must derive it when the file is the org's own storage object,
+    // or clear the slot (external/default/empty) so a PDF never renders a
+    // logo Brand Studio no longer displays. Verified before the transaction;
+    // applied inside it so the row and the profile cannot drift apart.
+    const logoPlan = await planPdfLogoReference(orgId, normalized.logoUrl);
+
     const row = await runInDatabaseTransaction(prisma, async (transaction) => {
       await transaction.organization.update({
         where: { id: orgId },
@@ -130,7 +139,7 @@ export class BrandStudioService {
         },
       });
 
-      return transaction.brandProfile.upsert({
+      const profileRow = await transaction.brandProfile.upsert({
         where: { organizationId: orgId },
         update: normalized,
         create: {
@@ -138,6 +147,8 @@ export class BrandStudioService {
           ...normalized,
         },
       });
+      await applyPdfLogoReferencePlan(transaction, orgId, logoPlan);
+      return profileRow;
     });
 
     return toBrandProfileDTO(orgId, normalized.companyDisplayName ?? organization.name, row);
@@ -182,10 +193,11 @@ export class BrandStudioService {
 
   async updateDocumentSettings(orgId: string, input: UpdateBrandDocumentSettingsInput): Promise<BrandDocumentSettingsDTO> {
     await this.getOrganizationOrThrow(orgId);
-    const normalized = normalizeDocumentSettingsInput(input);
 
     const row = await runInDatabaseTransaction(prisma, async (transaction) => {
       const profile = await ensureBrandProfile(transaction, orgId);
+      const existing = await transaction.brandDocumentSettings.findUnique({ where: { organizationId: orgId } });
+      const normalized = normalizeDocumentSettingsInput(input, existing?.showPoweredByTradeOS);
       return transaction.brandDocumentSettings.upsert({
         where: { organizationId: orgId },
         update: normalized,
@@ -396,9 +408,13 @@ function normalizeBrandAssetInput(input: CreateBrandAssetInput) {
   };
 }
 
-function normalizeDocumentSettingsInput(input: UpdateBrandDocumentSettingsInput) {
+function normalizeDocumentSettingsInput(input: UpdateBrandDocumentSettingsInput, existingShowPoweredByTradeOS?: boolean) {
   return {
-    showPoweredByTradeOS: Boolean(input.showPoweredByTradeOS),
+    // F9 §11.2: the footer defaults ON. An omitted field keeps the stored
+    // value (or ON for a first save) — a partial settings save must never
+    // silently re-hide a footer the org never opted out of. Only an
+    // explicit `false` opts out.
+    showPoweredByTradeOS: input.showPoweredByTradeOS ?? existingShowPoweredByTradeOS ?? true,
     showLicenseNumber: input.showLicenseNumber ?? true,
     showInsuranceSummary: input.showInsuranceSummary ?? true,
     showGoogleRating: Boolean(input.showGoogleRating),
@@ -457,7 +473,14 @@ function toBrandDocumentSettingsDTO(orgId: string, row: BrandDocumentSettings | 
     id: row?.id ?? null,
     organizationId: orgId,
     brandProfileId: row?.brandProfileId ?? null,
-    showPoweredByTradeOS: row?.showPoweredByTradeOS ?? false,
+    // F9 §11.2: "Powered by TradeOS" defaults ON. A settings row only
+    // exists after an org explicitly saves Brand Studio document settings
+    // (updateDocumentSettings is the sole creation path), so no row means
+    // "never chose" — the footer shows. A stored `false` is an explicit
+    // opt-out and is respected. No migration: the DB column default stays
+    // `false`; the default lives here, at the read, because the column
+    // cannot distinguish "never set" from "opted out".
+    showPoweredByTradeOS: row?.showPoweredByTradeOS ?? true,
     showLicenseNumber: row?.showLicenseNumber ?? true,
     showInsuranceSummary: row?.showInsuranceSummary ?? true,
     showGoogleRating: row?.showGoogleRating ?? false,

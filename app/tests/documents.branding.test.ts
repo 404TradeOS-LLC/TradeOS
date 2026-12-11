@@ -168,7 +168,9 @@ describe("document branding resolution", () => {
       companyName: "Preview Company",
       colors: { primary: "#0f172a", accent: "#c2410c" },
       logoUrl: null,
-      showPoweredByTradeOS: false,
+      // F9 §11.2: with no org context (and no stored opt-out) the footer
+      // defaults ON.
+      showPoweredByTradeOS: true,
     });
     expect(getProfileMock).not.toHaveBeenCalled();
     expect(getDocumentSettingsMock).not.toHaveBeenCalled();

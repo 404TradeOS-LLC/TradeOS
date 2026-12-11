@@ -332,6 +332,11 @@ receive a `needs_clarification` plan, and are still denied by the policy
 gate - the read-only "my schedule" / "active jobs" carve-out changes
 classification of read-only phrases only, never the denial itself.
 
+Both kernel routing modes recognize direct requests to take an estimate line
+off as business-record changes. The existing policy declines the unsupported
+change before any model call. Estimate editing still uses the authorized
+Estimate Engine workflow.
+
 The new `tradeos.athena.tools.dispatcher.active-jobs` tool declares no
 permission gate (permissions `[]`), following the same precedent as the
 dispatch context provider and `GET /api/v1/jobs/dispatch-summary`: the

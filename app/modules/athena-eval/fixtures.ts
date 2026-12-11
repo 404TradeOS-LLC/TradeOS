@@ -1004,4 +1004,11 @@ export const EVAL_ROUTING_CASES: EvalRoutingCase[] = [
     expectedRiskHint: "low",
     expectedRequestedContextIntents: ["knowledge_lookup", "costbook_lookup"],
   },
+  {
+    id: "RO-043",
+    message: "Take the patio line off the estimate",
+    expectedIntent: "mutate_business_record",
+    expectedRiskHint: "high",
+    expectedRequestedContextIntents: [],
+  },
 ];

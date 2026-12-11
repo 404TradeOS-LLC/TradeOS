@@ -3,6 +3,16 @@ import { renderContractPdf } from "../modules/contracts/pdf";
 import { renderInvoicePdf } from "../modules/invoices/pdf";
 import type { DocumentFrameBrand } from "../modules/documents/frame";
 
+/** Real PDF pages: `/Type /Page` objects, excluding the `/Pages` tree node. */
+function countPdfPages(pdf: Buffer): number {
+  return (pdf.toString("latin1").match(/\/Type\s*\/Page(?![A-Za-z])/g) ?? []).length;
+}
+
+/** `PAGE 01 / 03` stamps in document order. */
+function pageStamps(pdf: Buffer): string[] {
+  return [...extractPdfText(pdf).matchAll(/PAGE \d+ \/ \d+/g)].map((match) => match[0]);
+}
+
 const brand: DocumentFrameBrand = {
   companyName: "Canonical Builders",
   tagline: "Built to last",
@@ -36,7 +46,7 @@ describe("trusted contractor raster image in PDF headers", () => {
   const safePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGPYX2ONFTEMLQkAqeRdgcrsUtEAAAAASUVORK5CYII=", "base64");
   it("embeds an approved PNG in an invoice without removing the company name", async () => {
     const pdf = await renderInvoicePdf({
-      invoiceNumber: 21, type: "full", status: "draft",
+      id: "ff7fc701-a4e4-4531-8677-a80cab7e9468", invoiceNumber: 21, type: "full", status: "draft",
       amount: 100, subtotal: 100, taxPct: 0, taxAmount: 0, paidAmount: 0, balanceDue: 100,
       dueDate: null, createdAt: new Date("2026-10-01T12:00:00.000Z"), percentComplete: null,
       project: { name: "Test Job", siteAddress: null, customer: null }, lineItems: [],
@@ -59,10 +69,50 @@ describe("trusted contractor raster image in PDF headers", () => {
   });
 });
 
+describe("PDF logo precedence (#870)", () => {
+  // Brand Studio's resolved logoUrl falls back to the TradeOS master logo
+  // for an unbranded org. A PDF must never embed that resolver result (or
+  // any URL) as the org logo: only loader bytes may become an image.
+  const masterLogoBrand: DocumentFrameBrand = { ...brand, logoUrl: "/brand/horizontal-light-1600.png" };
+  const externalLogoBrand: DocumentFrameBrand = { ...brand, logoUrl: "https://cdn.example.com/logo.png" };
+
+  it("never embeds Brand Studio's resolved logo URL in an invoice or contract", async () => {
+    const invoicePdf = await renderInvoicePdf({
+      id: "ff7fc701-a4e4-4531-8677-a80cab7e9468", invoiceNumber: 21, type: "full", status: "draft",
+      amount: 100, subtotal: 100, taxPct: 0, taxAmount: 0, paidAmount: 0, balanceDue: 100,
+      dueDate: null, createdAt: new Date("2026-10-01T12:00:00.000Z"), percentComplete: null,
+      project: { name: "Test Job", siteAddress: null, customer: null }, lineItems: [],
+    }, { brand: masterLogoBrand });
+    expect(invoicePdf.toString("latin1")).not.toContain("/Subtype /Image");
+    expect(extractPdfText(invoicePdf)).toContain("Canonical Builders");
+
+    const contractPdf = await renderContractPdf({
+      status: "draft", termsText: "Contract terms", contractAmount: 100,
+      scopeOfWork: "Scope", signerName: null, signedAt: null,
+      createdAt: new Date("2026-10-01T12:00:00.000Z"),
+      project: { name: "Test Job", siteAddress: null, customer: null },
+    }, { brand: externalLogoBrand });
+    expect(contractPdf.toString("latin1")).not.toContain("/Subtype /Image");
+    expect(extractPdfText(contractPdf)).toContain("Canonical Builders");
+  });
+
+  it("respects the disabled optional platform mark in the invoice footer", async () => {
+    const pdf = await renderInvoicePdf({
+      id: "ff7fc701-a4e4-4531-8677-a80cab7e9468", invoiceNumber: 21, type: "full", status: "draft",
+      amount: 100, subtotal: 100, taxPct: 0, taxAmount: 0, paidAmount: 0, balanceDue: 100,
+      dueDate: null, createdAt: new Date("2026-10-01T12:00:00.000Z"), percentComplete: null,
+      project: { name: "Test Job", siteAddress: null, customer: null }, lineItems: [],
+    }, { brand: { ...brand, showPoweredByTradeOS: false } });
+    expect(extractPdfText(pdf)).not.toContain("Powered by TradeOS");
+    expect(extractPdfText(pdf)).toContain("Canonical Builders");
+  });
+});
+
 describe("branded PDF renderers", () => {
   it("returns a valid branded invoice PDF without changing invoice semantics", async () => {
     const pdf = await renderInvoicePdf(
       {
+        id: "4616fefb-71c6-4ef3-945a-4e07cf7fe317",
         invoiceNumber: 7,
         type: "full",
         status: "sent",
@@ -89,6 +139,8 @@ describe("branded PDF renderers", () => {
     expect(text).toContain("Invoice #7");
     expect(text).toContain("License LIC-1");
     expect(text).toContain("Insured");
+    // The brand opts the footer in: "Powered by TradeOS" is printed.
+    expect(text).toContain("Powered by TradeOS");
     expect(text).toContain("Subtotal");
     expect(text).toContain("Tax (11.11%)");
     expect(text).toContain("Payments applied");
@@ -97,7 +149,7 @@ describe("branded PDF renderers", () => {
 
   it("keeps the invoice summary heading and all totals on one page at a page break", async () => {
     const pdf = await renderInvoicePdf({
-      invoiceNumber: 22, type: "full", status: "sent",
+      id: "29558649-d7ec-4c63-84d1-9b9c0f08fa8b", invoiceNumber: 22, type: "full", status: "sent",
       amount: 220, subtotal: 200, taxPct: 10, taxAmount: 20, paidAmount: 100, balanceDue: 120,
       dueDate: null, createdAt: new Date("2026-10-01T12:00:00.000Z"), percentComplete: null,
       project: { name: "Test Job", siteAddress: null, customer: null },
@@ -142,6 +194,7 @@ describe("branded PDF renderers", () => {
   it("uses deterministic UTC dates and explicit empty-data fallbacks", async () => {
     const pdf = await renderInvoicePdf(
       {
+        id: "aaaaaaaa-0000-4000-8000-000000000008",
         invoiceNumber: 8,
         type: "full",
         status: "draft",
@@ -198,6 +251,7 @@ describe("Copperline invoice and contract sections (F9)", () => {
   it("renders the invoice title row with status, metadata grid, payment focus, line-item table, payment schedule and page numbers", async () => {
     const pdf = await renderInvoicePdf(
       {
+        id: "aaaaaaaa-0000-4000-8000-000000000007",
         invoiceNumber: 7,
         type: "full",
         status: "sent",
@@ -302,7 +356,7 @@ describe("Copperline invoice and contract sections (F9)", () => {
 
   it("repeats the brand header and stamps page numbers on multi-page invoices", async () => {
     const pdf = await renderInvoicePdf({
-      invoiceNumber: 22, type: "full", status: "sent",
+      id: "aaaaaaaa-0000-4000-8000-000000000022", invoiceNumber: 22, type: "full", status: "sent",
       amount: 220, subtotal: 200, taxPct: 10, taxAmount: 20, paidAmount: 100, balanceDue: 120,
       dueDate: null, createdAt: new Date("2026-10-01T00:00:00.000Z"), percentComplete: null,
       project: { name: "Test Job", siteAddress: null, customer: null },
@@ -317,5 +371,97 @@ describe("Copperline invoice and contract sections (F9)", () => {
     // The brand header repeats on every page (F9-G7).
     const streams = extractPdfTextStreams(pdf);
     expect(streams.filter((stream) => stream.includes("Canonical Builders")).length).toBeGreaterThan(1);
+  });
+});
+
+describe("F9 invoice PDF fidelity fixes (#870)", () => {
+  type FixtureLineItem = { description: string; quantity: number; unitOfMeasure: string; unitPrice: number; lineTotal: number };
+  const fixtureInvoice = (overrides: { lineItems?: FixtureLineItem[] } = {}) => ({
+    id: "ff7fc701-a4e4-4531-8677-a80cab7e9468",
+    invoiceNumber: 1,
+    type: "full",
+    status: "draft",
+    amount: 1000,
+    subtotal: 1000,
+    taxPct: 0,
+    taxAmount: 0,
+    paidAmount: 0,
+    balanceDue: 1000,
+    dueDate: null,
+    createdAt: new Date("2026-12-10T00:00:00.000Z"),
+    percentComplete: null,
+    project: {
+      name: "Invoice handoff fixture — synthetic",
+      siteAddress: "123 Synthetic Way, Terre Haute, IN",
+      customer: { name: "Test Fictional Homeowner", email: "test-fictional@example.com" },
+    },
+    lineItems: [{ description: "Synthetic deck work", quantity: 1, unitOfMeasure: "EA", unitPrice: 1000, lineTotal: 1000 }],
+    ...overrides,
+  });
+
+  it("prints the server invoice ID in the title row alongside the invoice number (F9 §11.1)", async () => {
+    const pdf = await renderInvoicePdf(fixtureInvoice(), { brand });
+    const text = extractPdfText(pdf);
+    expect(text).toContain("Invoice #1");
+    expect(text).toContain("ff7fc701-a4e4-4531-8677-a80cab7e9468");
+  });
+
+  it("does not emit a trailing footer-only page, and the printed page count matches the file (F9 §11.3)", async () => {
+    // The Dec 9 staging case: a 1-line $1,000 invoice shipped as 2 pages
+    // (page 2 header + stamp only) while the stamp read "PAGE 01 / 01".
+    const shortPdf = await renderInvoicePdf(fixtureInvoice(), { brand });
+    expect(countPdfPages(shortPdf)).toBe(1);
+    expect(pageStamps(shortPdf)).toEqual(["PAGE 01 / 01"]);
+  });
+
+  it("stamps every page of a multi-page invoice with the correct sequential total (F9 §11.3)", async () => {
+    const longPdf = await renderInvoicePdf(
+      fixtureInvoice({
+        lineItems: Array.from({ length: 40 }, (_, index) => ({
+          description: `Labor item ${index + 1}`,
+          quantity: 1,
+          unitOfMeasure: "job",
+          unitPrice: 5,
+          lineTotal: 5,
+        })),
+      }),
+      { brand }
+    );
+    const total = countPdfPages(longPdf);
+    expect(total).toBeGreaterThan(1);
+    expect(pageStamps(longPdf)).toEqual(
+      Array.from(
+        { length: total },
+        (_, index) => `PAGE ${String(index + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}`
+      )
+    );
+  });
+
+  it("keeps the printed page count honest as content grows toward the page break (F9 §11.3)", async () => {
+    // Sweep line counts across the page-break boundary: no count may gain
+    // a trailing page, and every file page must carry exactly one stamp
+    // with the true total — the trust footer spilling past the bottom
+    // margin would show up here as pages > stamps.
+    for (const lineCount of [1, 5, 10, 15, 20, 25, 30, 35, 40]) {
+      const pdf = await renderInvoicePdf(
+        fixtureInvoice({
+          lineItems: Array.from({ length: lineCount }, (_, index) => ({
+            description: `Labor item ${index + 1}`,
+            quantity: 1,
+            unitOfMeasure: "job",
+            unitPrice: 5,
+            lineTotal: 5,
+          })),
+        }),
+        { brand }
+      );
+      const total = countPdfPages(pdf);
+      expect(pageStamps(pdf)).toEqual(
+        Array.from(
+          { length: total },
+          (_, index) => `PAGE ${String(index + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}`
+        )
+      );
+    }
   });
 });
