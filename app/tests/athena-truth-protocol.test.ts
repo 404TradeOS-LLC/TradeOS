@@ -1832,6 +1832,30 @@ describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
     expect(fabricated.ledger.asserted).toHaveLength(0);
   });
 
+  // Same class, newline in the subject: a material name carrying an
+  // internal line break ("PVC Pipe\nSchedule 40") parsed before the
+  // parse-from-end change (split on " — "), but a `.`-based regex does
+  // not cross line terminators, so the claim went unparseable and the
+  // admitted price read as invented. Subject/tail matching must be
+  // newline-safe while keeping the greedy-from-end semantics.
+  it("admits an amount whose subject name contains a newline", () => {
+    const claim = amountClaim({
+      id: "claim-pipe-schedule-40",
+      subjectId: "subject-pipe-schedule-40",
+      value: "PVC Pipe\nSchedule 40 — $8.25 per ft",
+    });
+
+    const result = verify("PVC Pipe Schedule 40 costs $8.25 per ft.", [claim]);
+    expect(result.verdict).toBe("passed");
+    expect(result.ledger.asserted).toEqual([
+      expect.objectContaining({ field: "unitCost", value: "PVC Pipe\nSchedule 40 — $8.25 per ft" }),
+    ]);
+
+    const fabricated = verify("PVC Pipe Schedule 40 costs $9.99 per ft.", [claim]);
+    expect(fabricated.verdict).toBe("refused");
+    expect(fabricated.ledger.asserted).toHaveLength(0);
+  });
+
   it("binds the date by job number alone and the total by the word estimate", () => {
     const result = verify(
       "JOB-2026-000001 started on November 24, 2026. The estimate came to $1500.00 in total.",

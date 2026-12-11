@@ -746,9 +746,11 @@ function isSubjectlessContinuation(sentence: string): boolean {
  * name may itself contain the " — " separator (a material named
  * "Pipe — 10 ft"), and splitting on the first separator made such a
  * claim unparseable, so the gate skipped it and the model's repeat of
- * the admitted price read as invented (DES-4 leg-2 residual). */
+ * the admitted price read as invented (DES-4 leg-2 residual). Subject
+ * and tail match `[\s\S]`, not `.`: a subject name may also carry an
+ * internal newline ("PVC Pipe\nSchedule 40"), which `.` cannot cross. */
 function parseAmountClaimValue(value: string): { subjectName: string; cents: number; unit: string } | null {
-  const match = /^(.*) — (\$\s?[\d,]+(?:\.\d{1,2})?)(.*)$/.exec(value);
+  const match = /^([\s\S]*) — (\$\s?[\d,]+(?:\.\d{1,2})?)([\s\S]*)$/.exec(value);
   if (!match) return null;
   const subjectName = match[1].trim();
   if (!subjectName) return null;
