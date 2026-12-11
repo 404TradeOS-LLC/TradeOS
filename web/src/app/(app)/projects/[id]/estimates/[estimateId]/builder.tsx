@@ -179,7 +179,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
     queryKey: ["settings", "markup-default"],
     queryFn: async (): Promise<string> => {
       const response = await clientFetch<OrganizationSettingsResponse>("/settings");
-      return response.settings.markupPercent ?? "";
+      return response.settings?.markupPercent ?? "";
     },
     staleTime: 60_000,
   });
@@ -390,7 +390,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
 
       <div className="hidden grid-cols-2 gap-x-5 gap-y-3 border-y border-border/70 bg-muted/20 px-3 py-3 sm:grid-cols-3 sm:px-4 lg:grid lg:grid-cols-5" aria-label="Estimate summary">
         <SummaryValue label="Job cost" value={formatCurrency(runningTotals.subtotalCost)} />
-        <SummaryValue label="Markup" value={`${formatPercent(estimate.targetMarginPct != null ? runningTotals.markupPct : estimate.profitPct)} · ${formatCurrency(runningTotals.grossProfit)}`} />
+        <SummaryValue label="Markup" value={`${formatPercent(estimate.targetMarginPct != null ? runningTotals.markupPct : estimate.profitPct ?? 0)} · ${formatCurrency(runningTotals.grossProfit)}`} />
         <SummaryValue label="Sell price" value={formatCurrency(runningTotals.preTaxTotalPrice)} />
         <SummaryValue label="Gross profit" value={formatCurrency(runningTotals.grossProfit)} tone={runningTotals.grossProfit >= 0 ? "positive" : "negative"} />
         <SummaryValue label="Margin" value={formatPercent(runningTotals.marginPct)} tone={runningTotals.marginPct >= 0 ? "positive" : "negative"} />
@@ -949,7 +949,7 @@ function EstimateStageFlow({
                 <span className="text-muted-foreground">
                   {estimate.targetMarginPct != null
                     ? `Target margin (${formatPercent(estimate.targetMarginPct)})`
-                    : `Markup (${formatPercent(estimate.profitPct)})`}
+                    : `Markup (${formatPercent(estimate.profitPct ?? 0)})`}
                 </span>
                 <span className="font-mono tabular-nums">{formatCurrency(runningTotals.grossProfit)}</span>
               </div>
