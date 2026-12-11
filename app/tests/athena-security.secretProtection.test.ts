@@ -25,6 +25,10 @@ describe("athena-security detectSecrets()", () => {
     ["a PEM private key block", "-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAK...\n-----END RSA PRIVATE KEY-----", "pem_private_key"],
     ["a Stripe-shaped secret key", ["sk", "live", "abcdefghijklmnopqrstuvwx"].join("_"), "generic_prefixed_api_key"],
     ["a credential-bearing URL", "postgres://user:hunter2@db.internal:5432/app", "credential_bearing_url"],
+    ["a credential-bearing URL embedded in free text", "deploy with postgres://user:hunter2@db.internal/prod", "credential_bearing_url"],
+    ["a password-only URL embedded in free text", "Previous connection: redis://:example-password@cache.example/jobs", "credential_bearing_url"],
+    ["a credential-bearing URL with a query string after the host", "postgres://user:hunter2@db.internal:5432/app?sslmode=require", "credential_bearing_url"],
+    ["a credential-bearing URL with a fragment after the host", "postgres://user:hunter2@db.internal/app#section", "credential_bearing_url"],
   ])("flags %s via the matching string pattern detector", (_label, value, detectorName) => {
     const result = detectSecrets(value);
     expect(result.detected).toBe(true);
@@ -34,6 +38,16 @@ describe("athena-security detectSecrets()", () => {
   it("does not flag an ordinary UUID or plain sentence merely because it is a long string", () => {
     expect(detectSecrets("f47ac10b-58cc-4372-a567-0e02b2c3d479").detected).toBe(false);
     expect(detectSecrets("The customer prefers to be called after 3pm on weekdays.").detected).toBe(false);
+  });
+
+  it.each([
+    "See https://example.com:8080/docs and https://example.org/notes.",
+    "See https://example.com/docs/author:name@example.org.",
+    "See https://example.com?x=a:b@c",
+    "See https://example.com#x=a:b@c",
+  ])("leaves public URLs with no password unchanged", (value) => {
+    expect(detectSecrets(value)).toEqual({ detected: false, detectorNames: [] });
+    expect(redactSecrets(value).data).toBe(value);
   });
 
   it("finds a secret nested arbitrarily deep in an object/array", () => {
@@ -65,6 +79,12 @@ describe("athena-security redactSecrets()", () => {
 
   it("redacts a secret-shaped value under an innocuous key name", () => {
     const result = redactSecrets({ note: "Bearer abc123.def456-ghi" });
+    expect(result.data).toEqual({ note: "[redacted]" });
+    expect(result.redactedFieldPaths).toEqual(["note"]);
+  });
+
+  it("redacts a credential-bearing URL embedded in free text", () => {
+    const result = redactSecrets({ note: "deploy with postgres://user:hunter2@db.internal/prod" });
     expect(result.data).toEqual({ note: "[redacted]" });
     expect(result.redactedFieldPaths).toEqual(["note"]);
   });
