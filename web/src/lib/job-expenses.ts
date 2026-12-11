@@ -29,3 +29,16 @@ export const JOB_EXPENSE_CATEGORY_LABELS: Record<string, string> = {
 export function expenseCategoryLabel(category: string): string {
   return JOB_EXPENSE_CATEGORY_LABELS[category] ?? category;
 }
+
+const EXPENSE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+// Where an expense mutation returns the user. The Field page is the
+// default (its original mount point); the project workspace passes its
+// project id so office entry stays in project context. Only a UUID
+// project id is honored — never an arbitrary caller-supplied path.
+export function expenseReturnPath(jobId: string, returnProjectId?: string | null): string {
+  if (returnProjectId && EXPENSE_UUID.test(returnProjectId)) {
+    return `/projects/${returnProjectId}?tab=expenses&updated=1`;
+  }
+  return `/field?job=${encodeURIComponent(jobId)}&updated=1`;
+}

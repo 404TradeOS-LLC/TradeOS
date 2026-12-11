@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dollarsToCents, expenseCategoryLabel, formatCentsUsd } from "./job-expenses.ts";
+import { dollarsToCents, expenseCategoryLabel, expenseReturnPath, formatCentsUsd } from "./job-expenses.ts";
 
 test("dollars convert to integer cents exactly, rounding once", () => {
   assert.equal(dollarsToCents("19.99"), 1999);
@@ -23,4 +23,20 @@ test("category labels cover the estimate cost-type vocabulary", () => {
   assert.equal(expenseCategoryLabel("material"), "Materials");
   assert.equal(expenseCategoryLabel("subcontractor"), "Subcontractor");
   assert.equal(expenseCategoryLabel("unknown"), "unknown");
+});
+
+test("expense mutations return to the mounting context", () => {
+  const jobId = "11111111-1111-4111-8111-111111111111";
+  const projectId = "22222222-2222-4222-8222-222222222222";
+  // Field page mount (default) is unchanged.
+  assert.equal(expenseReturnPath(jobId), `/field?job=${jobId}&updated=1`);
+  assert.equal(expenseReturnPath(jobId, null), `/field?job=${jobId}&updated=1`);
+  // Project workspace mount returns to the project's Expenses tab.
+  assert.equal(
+    expenseReturnPath(jobId, projectId),
+    `/projects/${projectId}?tab=expenses&updated=1`,
+  );
+  // A non-UUID return target is never honored as a path.
+  assert.equal(expenseReturnPath(jobId, "https://evil.example"), `/field?job=${jobId}&updated=1`);
+  assert.equal(expenseReturnPath(jobId, "../settings"), `/field?job=${jobId}&updated=1`);
 });

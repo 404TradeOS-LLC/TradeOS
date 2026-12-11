@@ -3,12 +3,12 @@ import { ProjectHeader } from "@/components/projects/project-header";
 import { ProjectSidebar } from "@/components/projects/project-sidebar";
 import { ProjectWorkspace } from "@/components/projects/project-workspace";
 import { ProjectWorkspaceTabs, resolveProjectWorkspaceTab } from "@/components/projects/project-workspace-tabs";
-import { getProjectTaskAssignees, getOrganizationSettings, getProject, getProjectCloseout, listPunchItems, listWarranties, ApiClientError } from "@/lib/api";
+import { getProjectTaskAssignees, getOrganizationSettings, getProject, getProjectCloseout, getJobCostSummary, listJobExpenses, listPunchItems, listWarranties, ApiClientError } from "@/lib/api";
 import { buildStatusCheckUrl, isValidIdempotencyKey, PROPOSAL_STATUS_CHECK_LIST_ERROR } from "@/lib/proposal-status-check";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/shared/page-header";
-import type { ProjectCloseoutData } from "@/components/projects/workspace-types";
+import type { ProjectCloseoutData, ProjectJobExpensesData } from "@/components/projects/workspace-types";
 import { getSessionToken } from "@/lib/session";
 import Link from "next/link";
 
@@ -49,7 +49,7 @@ export default async function ProjectDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string; estimateStart?: string; statusCheck?: string; estimateId?: string; key?: string; statusError?: string }>;
+  searchParams: Promise<{ tab?: string; estimateStart?: string; statusCheck?: string; estimateId?: string; key?: string; statusError?: string; updated?: string }>;
 }) {
   const [{ id }, resolvedSearchParams] = await Promise.all([params, searchParams]);
   const token = await getSessionToken();
@@ -133,6 +133,36 @@ export default async function ProjectDetailPage({
     activeTab === "closeout"
       ? await loadProjectCloseoutData(token ?? "", id)
       : null;
+  // Expense data is loaded only for the Expenses tab, per job, and each
+  // job degrades independently (same contract as the Field page): a
+  // failed read flags the section unavailable instead of inventing a
+  // zero total, and the add form still saves. Tenant isolation is the
+  // API's job-scoped guard, unchanged from the Field mount.
+  const jobExpensesData: ProjectJobExpensesData[] | null =
+    activeTab === "expenses"
+      ? await Promise.all(
+          project.jobs.map(async (job): Promise<ProjectJobExpensesData> => {
+            try {
+              const [expenses, summary] = await Promise.all([
+                listJobExpenses(token ?? "", job.id),
+                getJobCostSummary(token ?? "", job.id),
+              ]);
+              return { jobId: job.id, expenses, summary, loadError: null };
+            } catch {
+              return { jobId: job.id, expenses: [], summary: null, loadError: "Job costs couldn't load." };
+            }
+          }),
+        )
+      : null;
+  const expenseDefaultIncurredOn = new Intl.DateTimeFormat("en-CA", {
+    timeZone: settings.settings.timezone || "UTC",
+  }).format(new Date());
+  const expenseUpdatedNotice =
+    activeTab === "expenses" && resolvedSearchParams.updated === "1" ? (
+      <p role="status" className="rounded-lg border border-success/20 bg-success/10 px-4 py-3 text-sm text-success">
+        Expense saved.
+      </p>
+    ) : null;
   // Presentation gate only; the PATCH /api/v1/projects/:id endpoint and the
   // updateProjectAction independently require crm.write and tenant scope.
   const canEditProject = ["owner", "admin", "dispatcher", "estimator"].includes(settings.currentRole);
@@ -195,6 +225,7 @@ export default async function ProjectDetailPage({
     <div className="flex flex-col gap-6">
       {estimateStartNotice}
       {statusErrorNotice}
+      {expenseUpdatedNotice}
       <ProjectHeader
         project={project}
         subtitle={project.simpleScope ?? "Move this job from estimate into full project execution."}
@@ -221,6 +252,8 @@ export default async function ProjectDetailPage({
           taskMembers={assignees.members}
           canAssignTaskIdentity={assignees.canAssign}
           closeoutData={closeoutData}
+          jobExpensesData={jobExpensesData}
+          expenseDefaultIncurredOn={expenseDefaultIncurredOn}
           statusCheck={statusCheckRequested}
           statusCheckEstimateId={statusCheckEstimateId}
           statusCheckKey={statusCheckKey}
