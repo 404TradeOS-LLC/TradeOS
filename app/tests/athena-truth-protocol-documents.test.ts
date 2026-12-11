@@ -693,23 +693,31 @@ describe("AIE-011 document-assertion scan", () => {
     expect(result.ledger.refused).toEqual([]);
   });
 
-  it("still refuses an independent invented measurement outside the quotation", () => {
+  it("withholds an independent invented measurement outside the quotation, keeping the quote", () => {
     const claims = [...oshaClaims(), measurementClaim()];
     const draft = `The scaffold is 15 feet tall.\n${OSHA_SENTENCE}`;
     const result = verifyDraftClaims(draft, claims, { now: NOW });
-    expect(result.verdict).toBe("refused");
+    // DES-4 leg-2 degrade: the invented measurement's sentence is
+    // withheld and named; the admitted quotation is delivered.
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).not.toContain("The scaffold is 15 feet tall.");
+    expect(result.text).toContain("withheld as unverified — 15 feet (no matching record)");
     expect(result.ledger.refused).toContainEqual({ value: "15 feet", reason: "no matching claim" });
     expect(result.ledger.refused).not.toContainEqual(
       expect.objectContaining({ value: "10 feet" })
     );
   });
 
-  it("still refuses the same quotation when it names no admitted source", () => {
+  it("withholds the same quotation when it names no admitted source, keeping admitted content", () => {
     const claims = [...oshaClaims(), measurementClaim()];
     const draft =
       "The scaffold is 20 feet tall.\nEach employee on a scaffold more than 10 feet above a lower level shall be protected from falling to that lower level.";
     const result = verifyDraftClaims(draft, claims, { now: NOW });
-    expect(result.verdict).toBe("refused");
+    // The unattributed quotation is withheld; the admitted scaffold
+    // measurement sentence remains, so this degrades, not refuses.
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("The scaffold is 20 feet tall.");
+    expect(result.text).not.toContain("shall be protected");
   });
 
   it("refuses a customer-estimate draft quoting a stale claim whose phrase ends in punctuation", () => {

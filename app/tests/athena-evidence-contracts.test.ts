@@ -401,10 +401,17 @@ describe("AIE-003 Slice 1 — buildClaims", () => {
       providerId: "tradeos.athena.context.dispatch",
       sourceId: "job-1042",
     });
-    // A job row carries no provenance or asOfDate, so a dated kind caps
-    // at unverified — the date is repeatable labelled, never as verified.
-    expect(claim.state).toBe("unverified");
-    expect(claim.reason).toBe("no recorded source/date");
+    // DES-4 leg-2: the job is the tenant's own record, so the date
+    // is verified-by-record — summarizing the selected job back to
+    // its owner must not read as unverified reference data. The job
+    // number and title ride as subject aliases.
+    expect(claim.state).toBe("verified");
+    expect(claim.reason).toBeUndefined();
+    expect(claim.subjectAliases).toEqual(["1042", "Roof repair"]);
+    expect(claim.evidence[0]).toMatchObject({
+      provenanceStatus: "documented",
+      orgId: ORG_ID,
+    });
   });
 
   it("a mobile field job's scheduled start produces the same date claim as the dispatch section", () => {
@@ -425,7 +432,7 @@ describe("AIE-003 Slice 1 — buildClaims", () => {
     expect(claims[0].field).toBe("scheduledStart");
     expect(claims[0].value).toBe("1042 Roof repair — 2026-12-15");
     expect(claims[0].evidence[0].providerId).toBe("tradeos.athena.context.mobile");
-    expect(claims[0].state).toBe("unverified");
+    expect(claims[0].state).toBe("verified");
   });
 
   it("a dispatch job with no scheduled start, or an unparsable one, yields no date claim", () => {
@@ -441,7 +448,7 @@ describe("AIE-003 Slice 1 — buildClaims", () => {
     });
 
     expect(claims).toHaveLength(2);
-    expect(claims.every((claim) => claim.state === "unverified")).toBe(true);
+    expect(claims.every((claim) => claim.state === "verified")).toBe(true);
   });
 
   it("a competing row with no org counterpart authorizes no claim — hidden data never asserts", () => {
@@ -769,6 +776,88 @@ describe("AIE-003 Slice 1 — buildClaims", () => {
       expect(claims.every((claim) => claim.state === "unverified")).toBe(true);
       expect(claims.every((claim) => claim.evidence[0].kind === "knowledge-reference")).toBe(true);
       expect(claims.every((claim) => claim.evidence[0].orgId === null)).toBe(true);
+    });
+  });
+
+  // DES-4 leg-2 follow-up — scoped org records are verified-by-record.
+  describe("estimates section claims (DES-4 leg-2)", () => {
+    function estimatesSection(
+      data: Record<string, unknown>,
+      overrides: Partial<AthenaProviderSection> = {}
+    ): AthenaProviderSection {
+      return {
+        status: "available",
+        freshness: baseFreshness(),
+        sensitivity: "internal",
+        source: { providerId: "tradeos.athena.context.estimates", providerVersion: "1.0.0" },
+        data,
+        omittedFields: [],
+        maxItems: 10,
+        maxBytes: 65_536,
+        orgId: ORG_ID,
+        ...overrides,
+      };
+    }
+
+    it("an estimate's rendered total and cost produce verified amount claims", () => {
+      const claims = build({
+        estimates: estimatesSection({
+          estimates: [
+            { estimateId: "est-1", projectId: "proj-1", version: 1, status: "draft", subtotalCost: 1100, totalPrice: 1500, lineItemCount: 3 },
+          ],
+          total: 1,
+        }),
+      });
+
+      expect(claims).toHaveLength(2);
+      const total = claims.find((claim) => claim.field === "totalPrice");
+      const cost = claims.find((claim) => claim.field === "subtotalCost");
+      expect(total?.value).toBe("Estimate v1 — $1500.00");
+      expect(cost?.value).toBe("Estimate v1 — $1100.00");
+      for (const claim of claims) {
+        expect(claim.kind).toBe("amount");
+        expect(claim.state).toBe("verified");
+        expect(claim.subjectAliases).toEqual(["estimate"]);
+        expect(claim.evidence[0]).toMatchObject({
+          kind: "org-record",
+          providerId: "tradeos.athena.context.estimates",
+          sourceId: "est-1",
+          provenanceStatus: "documented",
+          orgId: ORG_ID,
+        });
+        expect(() => assertValidAthenaClaim(claim)).not.toThrow();
+      }
+    });
+
+    it("a foreign-org estimates section yields no claims — tenant boundary unchanged", () => {
+      const claims = build({
+        estimates: estimatesSection(
+          {
+            estimates: [
+              { estimateId: "est-9", projectId: "proj-9", version: 1, status: "draft", subtotalCost: 10, totalPrice: 20 },
+            ],
+            total: 1,
+          },
+          { orgId: FOREIGN_ORG_ID }
+        ),
+      });
+
+      expect(claims).toEqual([]);
+    });
+
+    it("two same-version estimates with different totals never falsely conflict", () => {
+      const claims = build({
+        estimates: estimatesSection({
+          estimates: [
+            { estimateId: "est-1", projectId: "proj-1", version: 1, status: "draft", subtotalCost: 1100, totalPrice: 1500 },
+            { estimateId: "est-2", projectId: "proj-1", version: 1, status: "draft", subtotalCost: 900, totalPrice: 1200 },
+          ],
+          total: 2,
+        }),
+      });
+
+      expect(claims).toHaveLength(4);
+      expect(claims.every((claim) => claim.state === "verified")).toBe(true);
     });
   });
 

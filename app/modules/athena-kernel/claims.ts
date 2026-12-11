@@ -12,10 +12,9 @@
 // at `unverified`. Nothing here is rendered or enforced (Slices 2–3).
 //
 // Scope of Slice 1: costbook + knowledgeEngine sections, plus
-// user-supplied measurements from the request message. Estimate, customer,
-// and memory sections yield no claims yet — their rows are not priced
-// facts in the renderer allowlist, and no §9 test requires them. Derived
-// claims (AIE-018) do not exist yet either.
+// user-supplied measurements from the request message. Customer and
+// memory sections yield no claims yet — their rows carry no scanned
+// assertion kind. Derived claims (AIE-018) do not exist yet either.
 //
 // AIE-005 follow-up: dispatch + mobile sections yield `date` claims for a
 // job's rendered `scheduledStart`, and the extractor below yields
@@ -24,6 +23,17 @@
 // (AIE-006, below) builds them from reviewed registry entries, and the
 // knowledgeEngine section yields them from admitted document passages
 // (AIE-011, see `buildClaimsFromSection`).
+//
+// DES-4 leg-2 follow-up (2026-12-11): the tenant's own scoped records
+// are verified-by-record. An estimate's rendered total/cost and a job's
+// rendered scheduled start are the contractor's own data read back from
+// their org's records — not supplier prices or reference data — so
+// their claims carry documented `org-record` evidence dated at fetch
+// time and verify. Before this, the estimates section yielded no
+// claims at all and the job date capped at `unverified`, so Athena
+// summarizing the selected job back to its owner was refused as
+// "invented". Costbook/KE admission is unchanged: a catalog price
+// still needs its own provenance and date.
 //
 // Founder decisions D1/D2 — DECIDED by Billy 2026-12-02 (recorded in the
 // PR body and in docs/athena/roadmap/aie-003-evidence-contracts-design.md
@@ -737,19 +747,51 @@ function toClaim(
   sourceId: string,
   evidence: EvidenceSource[],
   now: Date,
-  priceKind: PriceKind = "material"
+  priceKind: PriceKind = "material",
+  subjectAliases?: string[]
 ): AthenaClaim {
   const { state, reason } = deriveClaimState(kind, evidence, now, priceKind);
+  const aliases = subjectAliases?.filter((alias) => alias.trim().length > 0);
   return {
     id: claimIdFor(kind, subjectId, sourceId, field, value),
     kind,
     subjectId,
     field,
     value,
+    ...(aliases && aliases.length > 0 ? { subjectAliases: aliases } : {}),
     evidence,
     state,
     reason,
     derivedAt: now.toISOString(),
+  };
+}
+
+/**
+ * Evidence for a value read from the tenant's own scoped record (an
+ * estimate total, a job's scheduled start): verified-by-record. The
+ * record itself is the source — provenance is documented by
+ * construction and the datum's date is the fetch, so D1 price
+ * staleness (a supplier-price rule) never ages the contractor's own
+ * record out from under a summary of it. The section stamp was
+ * already verified to equal the requesting org by `buildClaims`;
+ * that stamp is the tenant boundary, exactly as for dispatch rows.
+ */
+function orgRecordEvidence(
+  section: AthenaProviderSection,
+  orgId: string,
+  sourceId: string
+): EvidenceSource {
+  // The section cache TTL is not the record's expiry (the document
+  // claim precedent): a scoped record read this request does not go
+  // stale because a provider cache window closed.
+  const { ttlMs: _ttlMs, expiresAt: _expiresAt, ...base } = sectionEvidenceBase(section);
+  return {
+    ...base,
+    kind: "org-record",
+    sourceId,
+    provenanceStatus: "documented",
+    asOfDate: section.freshness.fetchedAt,
+    orgId,
   };
 }
 
@@ -1006,28 +1048,34 @@ function evidenceForRow(
  * renderer shows the date ("starts 2026-12-15…") so the gate must be able
  * to check it; a rendered-but-unclaimed date is exactly the gap Gate 2
  * exists to close. The claim value is "<subject> — <ISO date>", the same
- * subject-first form as amount claims. A job row carries no provenance or
- * `asOfDate`, so a dated kind caps at `unverified`
- * ("no recorded source/date") — repeatable labelled, never as verified.
+ * subject-first form as amount claims. DES-4 leg-2 follow-up: the job
+ * is the tenant's own record, so the claim is verified-by-record
+ * (`orgRecordEvidence`) instead of capping at `unverified` for want of
+ * catalog provenance a job row never carries. The job number and the
+ * title ride as subject aliases — a summary naming either one binds.
  * Only the rendered `scheduledStart` is claimed: `scheduledEnd` is not in
  * the renderer allowlist, so it yields no claim. The section stamp is the
  * tenant boundary here (renderer parity — the renderer renders every row
  * of an admitted section).
  */
 function pushScheduledStartClaim(
-  subjectName: string,
+  jobNumber: string | undefined,
+  title: string | undefined,
   scheduledStart: unknown,
   sourceId: string | undefined,
-  provenanceStatus: unknown,
   section: AthenaProviderSection,
   orgId: string,
   now: Date,
   out: AthenaClaim[]
 ): void {
+  const subjectName = [jobNumber, title].filter(Boolean).join(" ");
   if (!subjectName || !sourceId) return;
   const isoDate = isoDatePart(typeof scheduledStart === "string" ? scheduledStart : undefined);
   if (!isoDate) return;
-  const subjectId = hash(normalizeName(subjectName));
+  const subjectId = hash(`job|${sourceId}`);
+  const aliases = [jobNumber, title].filter(
+    (alias): alias is string => alias !== undefined && alias !== subjectName
+  );
   out.push(
     toClaim(
       "date",
@@ -1035,16 +1083,10 @@ function pushScheduledStartClaim(
       dateValue(subjectName, isoDate),
       subjectId,
       sourceId,
-      [
-        {
-          ...sectionEvidenceBase(section),
-          kind: "org-record",
-          sourceId,
-          provenanceStatus: normalizeCostDataProvenanceStatus(provenanceStatus),
-          orgId,
-        },
-      ],
-      now
+      [orgRecordEvidence(section, orgId, sourceId)],
+      now,
+      "material",
+      aliases
     )
   );
 }
@@ -1062,12 +1104,11 @@ function buildClaimsFromSection(
     if (!data) return;
     for (const entry of asArray(data.jobs)) {
       if (!isRecord(entry)) continue;
-      const subjectName = [asText(entry.jobNumber), asText(entry.title)].filter(Boolean).join(" ");
       pushScheduledStartClaim(
-        subjectName,
+        asText(entry.jobNumber),
+        asText(entry.title),
         entry.scheduledStart,
         asText(entry.jobId),
-        entry.provenanceStatus,
         section,
         orgId,
         now,
@@ -1080,18 +1121,57 @@ function buildClaimsFromSection(
     const data = isRecord(section.data) ? section.data : undefined;
     const job = data && isRecord(data.job) ? data.job : undefined;
     if (!job) return;
-    const subjectName = [asText(job.jobNumber), asText(job.title)].filter(Boolean).join(" ");
     const schedule = isRecord(job.schedule) ? job.schedule : undefined;
     pushScheduledStartClaim(
-      subjectName,
+      asText(job.jobNumber),
+      asText(job.title),
       schedule?.scheduledStart,
       asText(job.jobId),
-      job.provenanceStatus,
       section,
       orgId,
       now,
       out
     );
+    return;
+  }
+  if (key === "estimates") {
+    // DES-4 leg-2 follow-up: the renderer shows an estimate's total
+    // and cost ("Estimate v1 (draft), total $1,500.00, cost …"), so
+    // the gate must be able to check them — before this branch the
+    // estimates section yielded no claims and Athena repeating the
+    // selected estimate's own total was refused as invented. The
+    // estimate is the tenant's own record: verified-by-record
+    // (`orgRecordEvidence`), never D1 supplier-price staleness. The
+    // subject is the rendered identity ("Estimate v<version>") with
+    // "estimate" as an alias, so "the estimate total is …" binds;
+    // subject identity is per estimate id, so two same-version
+    // estimates never falsely conflict. Fields mirror the rendered
+    // labels: a bare price next to a total word asserts
+    // `totalPrice` at the gate; the cost figure asserts
+    // `subtotalCost` and matches only a no-field-signal assertion.
+    const data = isRecord(section.data) ? section.data : undefined;
+    if (!data) return;
+    for (const entry of asArray(data.estimates)) {
+      if (!isRecord(entry)) continue;
+      const estimateId = asText(entry.estimateId);
+      if (!estimateId) continue;
+      const version = asNumber(entry.version);
+      const subjectName = `Estimate v${version ?? "?"}`;
+      const subjectId = hash(`estimate|${estimateId}`);
+      const evidence = [orgRecordEvidence(section, orgId, estimateId)];
+      const totalPrice = asNumber(entry.totalPrice);
+      if (totalPrice !== undefined && totalPrice >= 0) {
+        out.push(
+          toClaim("amount", "totalPrice", amountValue(subjectName, totalPrice, undefined), subjectId, estimateId, evidence, now, "material", ["estimate"])
+        );
+      }
+      const subtotalCost = asNumber(entry.subtotalCost);
+      if (subtotalCost !== undefined && subtotalCost >= 0) {
+        out.push(
+          toClaim("amount", "subtotalCost", amountValue(subjectName, subtotalCost, undefined), subjectId, estimateId, evidence, now, "material", ["estimate"])
+        );
+      }
+    }
     return;
   }
   if (key === "costbook") {
@@ -1201,8 +1281,9 @@ function buildClaimsFromSection(
     return;
   }
   // Slice 1 covers costbook + knowledgeEngine (amounts, plus AIE-011
-  // document facts) and dispatch + mobile (scheduled-start dates,
-  // AIE-005 follow-up). Other sections yield no claims. The AIE-006
+  // document facts), dispatch + mobile (scheduled-start dates,
+  // AIE-005 follow-up), and estimates (total/cost amounts, DES-4
+  // leg-2 follow-up). Other sections yield no claims. The AIE-006
   // reviewed registry is also a `fact` source, built by
   // `buildRegistryFactClaims` (below), not by this section builder.
 }

@@ -51,6 +51,16 @@
 //   warning), and a total whose every matched amount is owner-stated
 //   passes under the same gate (the §5 derived-total rule).
 //
+//   Degrade, don't discard (DES-4 leg-2 follow-up, 2026-12-11): in
+//   contractor chat, an invented assertion no longer refuses the
+//   whole draft when admitted content remains. The sentence carrying
+//   the unadmitted value is withheld (the AIE-011 document-assertion
+//   precedent), the rest of the draft is delivered, and a note lists
+//   what was withheld as unverified. Refusal still applies when
+//   nothing admitted remains after withholding, and always in
+//   customer-estimate (D2), and for conflicting/unknown assertions —
+//   those need the contractor's decision, not a prune.
+//
 //   Reviewed-catalog exception (send-path design, §5/§8): a reviewed
 //   `unverified` / `stale` catalog amount — evidence kind `org-record`
 //   or `knowledge-reference` — passes, labelled, in a customer-facing
@@ -212,6 +222,13 @@ export interface TruthProtocolLedgerEntry {
    * never a draft sentence. Present only when non-empty.
    */
   withheldDocuments?: Array<{ subject?: string; value: string }>;
+  /**
+   * DES-4 leg-2 degrade: invented assertions whose sentences were
+   * withheld from a delivered contractor-chat draft. Parsed tokens
+   * only — never a draft sentence. Present only when non-empty;
+   * the same tokens also appear in `refused` with their reason.
+   */
+  withheldAssertions?: Array<{ subject?: string; value: string }>;
   downgraded: Array<{ claimId: string; qualifier: string }>;
   refusalCode: TruthProtocolRefusalCode | null;
   checkedAt: string;
@@ -464,6 +481,9 @@ const STATUS_PHRASES = [
 interface AmountSubject {
   /** Normalized subject name, as rendered in the claim value. */
   name: string;
+  /** Canonical index key (normalized subject name); alias keys in the
+   * subject map point at the same subject under this key. */
+  canonicalKey: string;
   claims: AthenaClaim[];
 }
 
@@ -701,6 +721,10 @@ interface InventedAssertion {
   kind: "amount" | "measurement" | "status" | "date" | "fact";
   subject?: string;
   value: string;
+  /** Where the assertion sits, so contractor-chat degrade can
+   * withhold exactly its sentence (DES-4 leg-2 follow-up). */
+  lineIndex: number;
+  sentenceIndex: number;
 }
 
 interface TotalAssertion {
@@ -1119,7 +1143,7 @@ function sentenceGroundedByFactClaim(
 /** Rebuilds the draft with withheld sentences removed. */
 function pruneWithheldSentences(
   draftLines: string[],
-  withheld: WithheldDocumentAssertion[]
+  withheld: Array<{ lineIndex: number; sentenceIndex: number }>
 ): string {
   const byLine = new Map<number, Set<number>>();
   for (const item of withheld) {
@@ -1222,9 +1246,18 @@ export function verifyDraftClaims(
     const parsed = parseAmountClaimValue(claim.value);
     if (!parsed) continue;
     const key = normalizeText(parsed.subjectName);
-    const subject = amountSubjects.get(key) ?? { name: parsed.subjectName, claims: [] };
+    const subject = amountSubjects.get(key) ?? { name: parsed.subjectName, canonicalKey: key, claims: [] };
     subject.claims.push(claim);
     amountSubjects.set(key, subject);
+    // Subject aliases (DES-4 leg-2): the same subject under its other
+    // rendered names — "estimate" for "Estimate v1". An alias never
+    // shadows another subject's canonical name.
+    for (const alias of claim.subjectAliases ?? []) {
+      const aliasKey = normalizeText(alias);
+      if (aliasKey && aliasKey !== key && !amountSubjects.has(aliasKey)) {
+        amountSubjects.set(aliasKey, subject);
+      }
+    }
     const centsKey = `${key}|${parsed.cents}`;
     const entries = amountClaimsBySubjectAndCents.get(centsKey) ?? [];
     entries.push({ claim, unit: parsed.unit, field: claim.field });
@@ -1237,7 +1270,7 @@ export function verifyDraftClaims(
   // Date subjects: admitted subject-bound date claims only. A bare-ISO
   // date claim (a date the contractor stated in their message) matches
   // by value alone and is indexed separately — it needs no subject.
-  const dateSubjects = new Map<string, { name: string; claims: AthenaClaim[] }>();
+  const dateSubjects = new Map<string, { name: string; canonicalKey: string; claims: AthenaClaim[] }>();
   const dateClaimsBySubjectAndDate = new Map<string, AthenaClaim[]>();
   const bareDateClaims = new Map<string, AthenaClaim[]>();
   for (const claim of claims) {
@@ -1252,9 +1285,17 @@ export function verifyDraftClaims(
       continue;
     }
     const key = normalizeText(parsed.subjectName);
-    const subject = dateSubjects.get(key) ?? { name: parsed.subjectName, claims: [] };
+    const subject = dateSubjects.get(key) ?? { name: parsed.subjectName, canonicalKey: key, claims: [] };
     subject.claims.push(claim);
     dateSubjects.set(key, subject);
+    // Subject aliases (DES-4 leg-2): a job number or title alone
+    // binds the job's date claim, not only "number + title" together.
+    for (const alias of claim.subjectAliases ?? []) {
+      const aliasKey = normalizeText(alias);
+      if (aliasKey && aliasKey !== key && !dateSubjects.has(aliasKey)) {
+        dateSubjects.set(aliasKey, subject);
+      }
+    }
     const dateKey = `${key}|${parsed.isoDate}`;
     const entries = dateClaimsBySubjectAndDate.get(dateKey) ?? [];
     entries.push(claim);
@@ -1306,15 +1347,31 @@ export function verifyDraftClaims(
     // the same unit when the draft asserts one (§5.2) + the same field
     // when the draft asserts one (a per-unit price asserts `unitCost`,
     // a bare price in a total context asserts `totalPrice`).
-    for (const rawSentence of splitSentences(rawLine)) {
-      const sentence = normalizeText(rawSentence);
-      const sentenceSubjects: Array<{ name: string; key: string; index: number }> = [];
+    const rawSentences = splitSentences(rawLine);
+    // Sentence index for a line offset, for the line-scanned kinds
+    // (fact/measurement/status) whose invented assertions record
+    // where they sit so degrade can withhold their sentence.
+    const sentenceIndexAt = (offset: number): number => {
+      let searchFrom = 0;
+      for (let index = 0; index < rawSentences.length; index++) {
+        const normalized = normalizeText(rawSentences[index]);
+        if (!normalized) continue;
+        const start = line.indexOf(normalized, searchFrom);
+        if (start < 0) continue;
+        if (offset < start + normalized.length) return index;
+        searchFrom = start + normalized.length;
+      }
+      return rawSentences.length - 1;
+    };
+    for (let sentenceIndex = 0; sentenceIndex < rawSentences.length; sentenceIndex++) {
+      const sentence = normalizeText(rawSentences[sentenceIndex]);
+      const sentenceSubjects: Array<{ name: string; key: string; index: number; length: number }> = [];
       for (const [key, subject] of amountSubjects) {
         let fromIndex = 0;
         for (;;) {
           const index = sentence.indexOf(key, fromIndex);
           if (index < 0) break;
-          sentenceSubjects.push({ name: subject.name, key, index });
+          sentenceSubjects.push({ name: subject.name, key: subject.canonicalKey, index, length: key.length });
           fromIndex = index + key.length;
         }
       }
@@ -1329,7 +1386,28 @@ export function verifyDraftClaims(
         const following = sentenceSubjects
           .filter((subject) => subject.index > tokenIndex)
           .sort((a, b) => a.index - b.index)[0];
-        const bound = preceding ?? following;
+        let bound = preceding ?? following;
+        if (!bound) {
+          // Sole-subject binding (DES-4 leg-2): when exactly one
+          // amount subject is admitted and it is a scoped-record
+          // claim (carries subject aliases — the selected estimate),
+          // a subject-less price in a later sentence binds to it,
+          // but only when the cents match its claim below; a
+          // mismatched price stays invented. Catalog subjects keep
+          // strict same-sentence binding: a price asserted about a
+          // different named material never validates against the
+          // one admitted material at the same cents.
+          const distinctSubjects = [...new Set(amountSubjects.values())].filter((subject) =>
+            subject.claims.some((claim) => (claim.subjectAliases ?? []).length > 0)
+          );
+          if (
+            distinctSubjects.length === 1 &&
+            parseUnitAfterMoney(sentence.slice(tokenIndex + token.length)) === "" &&
+            (amountClaimsBySubjectAndCents.get(`${distinctSubjects[0].canonicalKey}|${cents}`) ?? []).length > 0
+          ) {
+            bound = { name: distinctSubjects[0].name, key: distinctSubjects[0].canonicalKey, index: tokenIndex, length: 0 };
+          }
+        }
         if (!bound) {
           // An explicit per-unit price must require an amount claim —
           // the total exception covers subject-less totals, not unit
@@ -1337,11 +1415,11 @@ export function verifyDraftClaims(
           // per ft." must refuse with no claims).
           const assertedUnit = parseUnitAfterMoney(sentence.slice(tokenIndex + token.length));
           if (assertedUnit !== "") {
-            invented.push({ kind: "amount", value: token });
+            invented.push({ kind: "amount", value: token, lineIndex, sentenceIndex });
           } else if (TOTAL_WORD_PATTERN.test(sentence)) {
             totals.push({ kind: "total", value: formatMoneyCents(cents), line: sentence });
           } else {
-            invented.push({ kind: "amount", value: token });
+            invented.push({ kind: "amount", value: token, lineIndex, sentenceIndex });
           }
           continue;
         }
@@ -1355,7 +1433,7 @@ export function verifyDraftClaims(
         // total: $8.25" must not validate against a `unitCost` claim).
         const fieldRegion = sentence.slice(
           Math.min(bound.index, tokenIndex),
-          Math.max(tokenIndex + token.length, bound.index + bound.key.length)
+          Math.max(tokenIndex + token.length, bound.index + bound.length)
         );
         const assertedField =
           assertedUnit !== "" ? "unitCost" : TOTAL_WORD_PATTERN.test(fieldRegion) ? "totalPrice" : null;
@@ -1365,7 +1443,7 @@ export function verifyDraftClaims(
             (assertedField === null || entry.field === assertedField)
         )?.claim;
         if (!claim) {
-          invented.push({ kind: "amount", subject: bound.name, value: token });
+          invented.push({ kind: "amount", subject: bound.name, value: token, lineIndex, sentenceIndex });
           continue;
         }
         const nextSubject = sentenceSubjects
@@ -1390,15 +1468,15 @@ export function verifyDraftClaims(
     // (nearest preceding, else nearest following). A bare-ISO date claim
     // (a date the contractor stated) matches by value alone, with no
     // subject needed. A token with no matching claim is an invented date.
-    for (const rawSentence of splitSentences(rawLine)) {
-      const sentence = normalizeText(rawSentence);
-      const sentenceDateSubjects: Array<{ name: string; key: string; index: number }> = [];
+    for (let sentenceIndex = 0; sentenceIndex < rawSentences.length; sentenceIndex++) {
+      const sentence = normalizeText(rawSentences[sentenceIndex]);
+      const sentenceDateSubjects: Array<{ name: string; key: string; index: number; length: number }> = [];
       for (const [key, subject] of dateSubjects) {
         let fromIndex = 0;
         for (;;) {
           const index = sentence.indexOf(key, fromIndex);
           if (index < 0) break;
-          sentenceDateSubjects.push({ name: subject.name, key, index });
+          sentenceDateSubjects.push({ name: subject.name, key: subject.canonicalKey, index, length: key.length });
           fromIndex = index + key.length;
         }
       }
@@ -1422,9 +1500,29 @@ export function verifyDraftClaims(
         const following = sentenceDateSubjects
           .filter((subject) => subject.index > token.index)
           .sort((a, b) => a.index - b.index)[0];
-        const bound = preceding ?? following;
+        let bound = preceding ?? following;
         if (!bound) {
-          invented.push({ kind: "date", value: token.iso });
+          // Sole-subject binding (DES-4 leg-2): exactly one admitted
+          // date subject, a scoped-record claim (carries subject
+          // aliases — the selected job), binds a subject-less date
+          // in a later sentence, only on exact value match below.
+          // Any second date subject keeps strict binding: a date
+          // asserted about another job never validates against the
+          // scoped job's date at the same value.
+          const allSubjects = [...new Set(dateSubjects.values())];
+          const distinctSubjects = allSubjects.filter((subject) =>
+            subject.claims.some((claim) => (claim.subjectAliases ?? []).length > 0)
+          );
+          if (
+            allSubjects.length === 1 &&
+            distinctSubjects.length === 1 &&
+            (dateClaimsBySubjectAndDate.get(`${distinctSubjects[0].canonicalKey}|${token.iso}`) ?? []).length > 0
+          ) {
+            bound = { name: distinctSubjects[0].name, key: distinctSubjects[0].canonicalKey, index: token.index, length: 0 };
+          }
+        }
+        if (!bound) {
+          invented.push({ kind: "date", value: token.iso, lineIndex, sentenceIndex });
           continue;
         }
         const candidates = dateClaimsBySubjectAndDate.get(`${bound.key}|${token.iso}`) ?? [];
@@ -1434,14 +1532,14 @@ export function verifyDraftClaims(
         // asserts no field and matches either.
         const fieldRegion = sentence.slice(
           Math.min(bound.index, token.index),
-          Math.max(token.index + token.length, bound.index + bound.key.length)
+          Math.max(token.index + token.length, bound.index + bound.length)
         );
         const assertedField = assertedDateField(fieldRegion);
         const claim = candidates.find(
           (candidate) => assertedField === null || candidate.field === assertedField
         );
         if (!claim) {
-          invented.push({ kind: "date", subject: bound.name, value: token.iso });
+          invented.push({ kind: "date", subject: bound.name, value: token.iso, lineIndex, sentenceIndex });
           continue;
         }
         const nextSubject = sentenceDateSubjects
@@ -1540,7 +1638,7 @@ export function verifyDraftClaims(
           .sort((a, b) => a.index - b.index)[0];
         const bound = preceding ?? following;
         if (!bound) {
-          invented.push({ kind: "fact", value: phrase });
+          invented.push({ kind: "fact", value: phrase, lineIndex, sentenceIndex: sentenceIndexAt(start) });
           continue;
         }
         const claim = factPhrases.find(
@@ -1550,7 +1648,7 @@ export function verifyDraftClaims(
           // The occurrence is attributed to a subject with no
           // admitted claim for this phrase — the phrase is
           // asserted about a different admitted subject.
-          invented.push({ kind: "fact", subject: bound.name, value: phrase });
+          invented.push({ kind: "fact", subject: bound.name, value: phrase, lineIndex, sentenceIndex: sentenceIndexAt(start) });
           continue;
         }
         matchedFactSpans.push({ start, end, subjectKey: bound.key });
@@ -1613,7 +1711,7 @@ export function verifyDraftClaims(
           (candidate) => normalizeText(candidate.value) === canonical
         );
         if (!claim) {
-          invented.push({ kind: "measurement", value: match[0] });
+          invented.push({ kind: "measurement", value: match[0], lineIndex, sentenceIndex: sentenceIndexAt(matchStart) });
           continue;
         }
         matched.push({
@@ -1647,7 +1745,7 @@ export function verifyDraftClaims(
             (candidate) => normalizeText(candidate.value) === phrase
           );
           if (!claim) {
-            invented.push({ kind: "status", value: phrase });
+            invented.push({ kind: "status", value: phrase, lineIndex, sentenceIndex: sentenceIndexAt(start) });
             continue;
           }
           matched.push({
@@ -1801,8 +1899,7 @@ export function verifyDraftClaims(
     totals.length > 0 &&
     !(amountMatched.length > 0 && amountMatched.every(amountPasses));
 
-  const hasRefusal =
-    invented.length > 0 ||
+  const hardRefusal =
     conflictingMatched.length > 0 ||
     unknownMatched.length > 0 ||
     customerBlocked.length > 0 ||
@@ -1810,8 +1907,23 @@ export function verifyDraftClaims(
     // AIE-011: in customer-estimate a withheld document assertion
     // refuses the draft — the assertion never appears without review.
     // In contractor-chat it downgrades instead (handled below), so
-    // it never enters `hasRefusal` there.
+    // it never enters `hardRefusal` there.
     (destination === "customer-estimate" && withheldDocuments.length > 0);
+  // Degrade, don't discard (DES-4 leg-2 follow-up): in contractor
+  // chat, invented assertions withhold their sentences and the rest
+  // of the draft is delivered, labelled — the document-assertion
+  // precedent applied to every kind. Refusal remains when nothing
+  // admitted survives withholding, in customer-estimate (D2), and
+  // whenever a hard refusal stands (conflict/unknown need the
+  // contractor's decision, not a prune).
+  const degradedInvented =
+    destination === "contractor-chat" && invented.length > 0 && !hardRefusal ? invented : [];
+  const retainedAfterWithholding =
+    withheldDocuments.length > 0 || degradedInvented.length > 0
+      ? pruneWithheldSentences(draftLines, [...withheldDocuments, ...degradedInvented])
+      : draftText;
+  const canDegrade = degradedInvented.length > 0 && retainedAfterWithholding.trim().length > 0;
+  const hasRefusal = hardRefusal || (invented.length > 0 && !canDegrade);
   const refusalCode: TruthProtocolRefusalCode | null = hasRefusal
     ? conflictingMatched.length > 0
       ? "truth_protocol_conflict_refusal"
@@ -1863,6 +1975,14 @@ export function verifyDraftClaims(
     ...(withheldDocuments.length > 0
       ? {
           withheldDocuments: withheldDocuments.map((item) => ({
+            ...(item.subject !== undefined ? { subject: item.subject } : {}),
+            value: item.value,
+          })),
+        }
+      : {}),
+    ...(canDegrade
+      ? {
+          withheldAssertions: degradedInvented.map((item) => ({
             ...(item.subject !== undefined ? { subject: item.subject } : {}),
             value: item.value,
           })),
@@ -1929,8 +2049,7 @@ export function verifyDraftClaims(
   // statuses) are checked against their retained line; sentence-
   // bound ones (amounts, dates) against their own sentence, which
   // counts only when that sentence survives in the retained text.
-  const retainedText =
-    withheldDocuments.length > 0 ? pruneWithheldSentences(draftLines, withheldDocuments) : draftText;
+  const retainedText = retainedAfterWithholding;
   const retainedLines = retainedText.split("\n").map((line) => normalizeText(line));
   const downgradeNotes: string[] = [];
   const seenDowngrades = new Set<string>();
@@ -1958,7 +2077,7 @@ export function verifyDraftClaims(
     downgradeNotes.push(`Note: ${qualifier}.`);
   }
 
-  if (downgraded.length > 0 || withheldDocuments.length > 0) {
+  if (downgraded.length > 0 || withheldDocuments.length > 0 || canDegrade) {
     ledger.verdict = "downgraded";
     ledger.downgraded = downgraded;
     // AIE-011: withheld document assertions are listed as unverified
@@ -1971,6 +2090,21 @@ export function verifyDraftClaims(
     const documentNotes = withheldDocuments.map(
       (item) => `Note: withheld as unverified — ${documentLabel(item)} (no admitted document source; see References).`
     );
+    // DES-4 leg-2 degrade: withheld invented assertions are listed
+    // the same way — the value is named, never silently dropped,
+    // and its sentence never reaches the contractor.
+    const assertionLabel = (item: InventedAssertion): string =>
+      // A withheld fact phrase is unsupported rule text — naming it
+      // in the note would deliver the very assertion being withheld.
+      // Other kinds name the parsed value token, as refusal text does.
+      item.kind === "fact"
+        ? `${item.subject ? `${item.subject} — ` : ""}an unsupported rule assertion`
+        : `${item.subject ? `${item.subject} — ` : ""}${item.value}`;
+    const withheldNotes = canDegrade
+      ? degradedInvented.map(
+          (item) => `Note: withheld as unverified — ${assertionLabel(item)} (no matching record).`
+        )
+      : [];
     const warnings: AthenaWarning[] = [
       ...downgraded.map((entry) => {
         const item = matched.find((candidate) => candidate.claim.id === entry.claimId);
@@ -1984,9 +2118,15 @@ export function verifyDraftClaims(
         code: "truth_protocol_document_withheld",
         message: `Withheld as unverified — ${documentLabel(item)} (no admitted document source; see References).`,
       })),
+      ...(canDegrade
+        ? degradedInvented.map((item) => ({
+            code: "truth_protocol_unverified_withheld",
+            message: `Withheld as unverified — ${assertionLabel(item)} (no matching record).`,
+          }))
+        : []),
     ];
     const text = retainedText;
-    const notes = [...downgradeNotes, ...documentNotes];
+    const notes = [...downgradeNotes, ...documentNotes, ...withheldNotes];
     return {
       verdict: "downgraded",
       text: notes.length > 0 ? `${text}\n\n${notes.join("\n")}` : text,

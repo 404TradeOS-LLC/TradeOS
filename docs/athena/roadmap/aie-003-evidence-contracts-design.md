@@ -392,6 +392,17 @@ supplies claim states.
      `truth_protocol_refusal` with the claim ids checked. (Refusal, not
      silent redaction: a contractor must not receive a draft that quietly
      dropped the number they asked for.)
+     **Amendment (DES-4 leg-2 follow-up, 2026-12-11):** in contractor
+     chat, an invented assertion degrades instead of refusing the whole
+     draft when admitted content remains — its sentence is withheld and
+     the value is named in a "withheld as unverified" note (the AIE-011
+     document-assertion precedent), so nothing is silently dropped and
+     the grounded remainder is delivered. Refusal stands when nothing
+     admitted survives withholding, in `customer-estimate` (D2), and
+     for conflicting/unknown assertions. The same change admits the
+     tenant's own scoped records as verified-by-record claims (estimate
+     total/cost, job scheduled start) — before it, Athena summarizing
+     the selected job back to its owner was refused as invented.
    - **Unverified claim asserted as certain** (draft states an `unverified`
      value without its qualifier): the draft is **downgraded** — the kernel
      appends the claim's qualifier and a warning (`AthenaWarning`,

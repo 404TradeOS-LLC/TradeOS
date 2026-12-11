@@ -110,7 +110,7 @@ jest.mock("../db/client", () => ({
 }));
 
 import { verifyDraftClaims, TRUTH_PROTOCOL_DECISION_TABLE } from "../modules/athena-kernel/truthprotocol";
-import { attachClaimsToContextUsed } from "../modules/athena-kernel/claims";
+import { attachClaimsToContextUsed, buildClaims } from "../modules/athena-kernel/claims";
 import * as athenaClaims from "../modules/athena-kernel/claims";
 import type { AthenaClaim, EvidenceSource } from "../modules/athena-kernel/types";
 import { AthenaKernelService } from "../modules/athena-kernel/service";
@@ -1061,13 +1061,27 @@ describe("AIE-003 Slice 3 — verifyDraftClaims (Gate 2, exact-match-first)", ()
         amountClaim(),
       ]);
 
-      expect(result.verdict).toBe("refused");
-      expect(result.refusalCode).toBe("truth_protocol_refusal");
+      // DES-4 leg-2 degrade: the admitted Copper sentence is
+      // delivered; the invented PVC sentence is withheld and named,
+      // not delivered and not a whole-draft refusal.
+      expect(result.verdict).toBe("downgraded");
+      expect(result.refusalCode).toBeNull();
+      expect(result.text).toContain("Copper Pipe costs $8.25 per ft.");
+      expect(result.text).not.toContain("PVC Pipe costs");
+      expect(result.text).toContain("withheld as unverified");
       // The valid Copper Pipe assertion stays matched; only the PVC price
       // is refused.
       expect(result.ledger.asserted).toHaveLength(1);
       expect(result.ledger.refused).toHaveLength(1);
       expect(result.ledger.refused[0].value).toBe("$8.25");
+      expect(result.ledger.withheldAssertions).toEqual([{ value: "$8.25" }]);
+      // Customer-estimate keeps the whole-draft refusal (D2).
+      const customer = verify(
+        "Copper Pipe costs $8.25 per ft. PVC Pipe costs $8.25 per ft.",
+        [amountClaim()],
+        { destination: "customer-estimate" }
+      );
+      expect(customer.verdict).toBe("refused");
     });
 
     it("does not exempt an explicit per-unit price from the total exception", () => {
@@ -1690,5 +1704,113 @@ describe("kernel wiring — Gate 2 runs after generateDraft, Gate 3 lands on the
     // response keeps the existing empty shapes.
     expect(result.contextUsed).toEqual([]);
     expect(result.claims).toEqual([]);
+  });
+});
+
+// DES-4 leg-2 follow-up (2026-12-11): Athena summarizing the selected
+// job back to its owner was refused whole-draft because the job's own
+// estimate total and scheduled date had no admitted claims. Scoped
+// org records are now verified-by-record, and contractor-chat
+// degrades (withholds the unadmitted sentence) instead of discarding
+// a grounded draft over one unadmitted value.
+describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
+  function scopedSection(
+    providerId: string,
+    data: Record<string, unknown>
+  ): Parameters<typeof buildClaims>[0]["sections"][string] {
+    return {
+      status: "available",
+      freshness: { status: "live", fetchedAt: NOW_ISO, cacheHit: false },
+      sensitivity: "internal",
+      source: { providerId, providerVersion: "1.0.0" },
+      data,
+      omittedFields: [],
+      maxItems: 25,
+      maxBytes: 65_536,
+      orgId: "org-1",
+    } as Parameters<typeof buildClaims>[0]["sections"][string];
+  }
+
+  function scopedClaims(): AthenaClaim[] {
+    return buildClaims({
+      orgId: "org-1",
+      now: NOW,
+      sections: {
+        dispatch: scopedSection("tradeos.athena.context.dispatch", {
+          jobs: [
+            {
+              jobId: "job-1",
+              jobNumber: "JOB-2026-000001",
+              title: "Walkthrough",
+              status: "completed",
+              priority: "normal",
+              scheduledStart: "2026-11-24T09:00:00.000Z",
+              scheduledEnd: null,
+            },
+          ],
+          total: 1,
+        }),
+        estimates: scopedSection("tradeos.athena.context.estimates", {
+          estimates: [
+            { estimateId: "est-1", projectId: "proj-1", version: 1, status: "draft", subtotalCost: 1100, totalPrice: 1500 },
+          ],
+          total: 1,
+        }),
+      },
+    });
+  }
+
+  it("admits the job's own estimate total and scheduled date — the leg-2 summary passes", () => {
+    const draft =
+      "JOB-2026-000001 Walkthrough is completed. It started 2026-11-24 and the estimate total is $1,500.00.";
+    const result = verify(draft, scopedClaims());
+
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(draft);
+    expect(result.ledger.asserted.map((entry) => entry.field).sort()).toEqual([
+      "scheduledStart",
+      "totalPrice",
+    ]);
+  });
+
+  it("binds the date by job number alone and the total by the word estimate", () => {
+    const result = verify(
+      "JOB-2026-000001 started on November 24, 2026. The estimate came to $1500.00 in total.",
+      scopedClaims()
+    );
+
+    expect(result.verdict).toBe("passed");
+  });
+
+  it("withholds a fabricated price sentence and keeps the grounded summary", () => {
+    const draft =
+      "JOB-2026-000001 Walkthrough started 2026-11-24. The estimate total is $1,500.00. A second phase would run $9,999.00 per unit.";
+    const result = verify(draft, scopedClaims());
+
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("JOB-2026-000001 Walkthrough started 2026-11-24.");
+    expect(result.text).toContain("estimate total is $1,500.00");
+    expect(result.text).not.toContain("second phase");
+    expect(result.text).toContain("withheld as unverified — $9,999.00 (no matching record)");
+    expect(result.warnings.map((warning) => warning.code)).toContain(
+      "truth_protocol_unverified_withheld"
+    );
+    expect(result.ledger.withheldAssertions).toEqual([{ value: "$9,999.00" }]);
+  });
+
+  it("still refuses when nothing admitted remains after withholding", () => {
+    const result = verify("The estimate total is $9,999.00.", scopedClaims());
+
+    expect(result.verdict).toBe("refused");
+    expect(result.refusalCode).toBe("truth_protocol_refusal");
+    expect(result.text).toContain("What I couldn't verify");
+  });
+
+  it("still refuses a mixed draft in customer-estimate — degrade is contractor-chat only", () => {
+    const draft =
+      "JOB-2026-000001 Walkthrough started 2026-11-24. The estimate total is $9,999.00.";
+    const result = verify(draft, scopedClaims(), { destination: "customer-estimate" });
+
+    expect(result.verdict).toBe("refused");
   });
 });
