@@ -183,6 +183,22 @@ test("real upcoming schedule remains separate from today's work and excludes ter
 });
 
 
+test("upcoming work excludes already-started multi-day jobs returned by overlap filtering", async () => {
+  // The jobs endpoint's scheduledFrom is overlap-based (#1396): an active
+  // job that started today and runs past tomorrow's midnight comes back in
+  // the upcoming query. It is today's work, not "Coming up", and must not
+  // crowd out genuinely future commitments.
+  const ongoing = { id: "job-ongoing", title: "Ongoing remodel", jobNumber: "J0", status: "in_progress", archivedAt: null, scheduledStart: "2026-10-26T12:00:00Z", scheduledEnd: "2026-10-29T16:00:00Z", project: { id: "project-a", name: "Kitchen" }, customer: null, assignedTechnicians: [], isOverdue: false };
+  const future = { id: "job-next", title: "Future cabinet install", jobNumber: "J2", status: "scheduled", archivedAt: null, scheduledStart: "2026-10-28T12:00:00Z", scheduledEnd: "2026-10-28T16:00:00Z", project: { id: "project-a", name: "Kitchen" }, customer: null, assignedTechnicians: [], isOverdue: false };
+  const fixture = createLoader("owner", { listJobsForDispatch: async (_token, params) => {
+    const range = params as { scheduledFrom: string };
+    return range.scheduledFrom === "2026-10-27T04:00:00Z" ? { items: [ongoing, future], total: 2 } : { items: [], total: 0 };
+  } });
+  const data = await fixture.run(); assert.ok(data);
+  assert.equal(data.upcoming?.length, 1);
+  assert.equal(data.upcoming?.[0].title, "Future cabinet install");
+});
+
 test("stored midnight UTC task deadline preserves its calendar day in Indiana and positive timezones", () => {
   const task = { status: "todo", dueDate: "2026-10-26T00:00:00.000Z" };
   // Both users are on October 26 locally, despite the deadline instant being Oct 25 in Indiana.
@@ -280,7 +296,13 @@ test("an overdue-read failure leaves today's schedule usable and aggregate atten
 
 test("manager scheduled, overdue and upcoming Jobs navigate to the canonical filtered Dispatch source", async () => {
   const job = jobFixture("specific", "2026-10-26T10:00:00Z", { jobNumber: "JOB #42/A&B" });
-  const fixture = createLoader("owner", { listJobsForDispatch: async () => ({ items: [job], total: 1 }) });
+  // Upcoming is future-start only (#1396 overlap filtering): the same job
+  // starting tomorrow is what that read returns for its href assertion.
+  const upcomingJob = { ...job, scheduledStart: "2026-10-28T10:00:00Z" };
+  const fixture = createLoader("owner", { listJobsForDispatch: async (_token, params) => {
+    const range = params as { scheduledFrom?: string };
+    return { items: [range.scheduledFrom === "2026-10-27T04:00:00Z" ? upcomingJob : job], total: 1 };
+  } });
   const data = await fixture.run(); assert.ok(data);
   const destination = "/dispatch?view=all&q=JOB%20%2342%2FA%26B";
   assert.equal(data.work.find((item) => item.kind === "job")?.href, destination);

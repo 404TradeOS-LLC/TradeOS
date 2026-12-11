@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupWeekEntries, occupiedDayKeys } from "./dispatch-schedule.ts";
+import { groupWeekEntries, occupiedDayKeys, taskDueDateKey, taskDueWindow } from "./dispatch-schedule.ts";
 
 // Org timezone America/Indiana/Indianapolis is EST (UTC-5) in December.
 const TZ = "America/Indiana/Indianapolis";
@@ -124,4 +124,87 @@ test("occupiedDayKeys respects org timezone day boundaries", () => {
     "2026-12-21",
     "2026-12-22",
   ]);
+});
+
+test("date-only task due dates keep their calendar day west of UTC", () => {
+  // Stored form of a task entered as due Dec 23 (UTC midnight). In
+  // Indianapolis that instant is Dec 22 7:00 PM EST; the task must still
+  // render under Dec 23, and one due on the first visible date (Dec 21)
+  // must not be dropped.
+  const groups = groupWeekEntries(
+    [],
+    [
+      { id: "first-day", dueDate: "2026-12-21T00:00:00.000Z" },
+      { id: "entered-dec-23", dueDate: "2026-12-23T00:00:00.000Z" },
+      { id: "last-day", dueDate: "2026-12-27T00:00:00.000Z" },
+      { id: "after", dueDate: "2026-12-28T00:00:00.000Z" },
+    ],
+    TZ,
+    RANGE_START,
+    RANGE_END
+  );
+  assert.deepEqual(groups.map((g) => g.key), ["2026-12-21", "2026-12-23", "2026-12-27"]);
+  assert.equal(taskDueDateKey("2026-12-23T00:00:00.000Z"), "2026-12-23");
+  assert.equal(taskDueDateKey("not-a-date"), null);
+});
+
+test("task due window covers the visible local dates in stored date-only form", () => {
+  // First visible date Dec 21 stored as Dec 21T00:00Z precedes the
+  // Dec 21T05:00Z instant range start; the window must still include it,
+  // and include the last visible date Dec 27 while excluding Dec 28.
+  assert.deepEqual(taskDueWindow(RANGE_START, RANGE_END, TZ), {
+    dueFrom: "2026-12-21T00:00:00.000Z",
+    dueTo: "2026-12-27T23:59:59.999Z",
+  });
+});
+
+test("job longer than 62 days still occupies every visible day", () => {
+  // Oct 1 2026 -> Jan 1 2027 (93 occupied days): the Dec 21-27 window is
+  // deep inside the span and must render all seven days with uncapped
+  // day indices and total.
+  const groups = groupWeekEntries(
+    [job("long", "2026-10-01T12:00:00.000Z", "2027-01-01T22:00:00.000Z")],
+    [],
+    TZ,
+    RANGE_START,
+    RANGE_END
+  );
+  assert.deepEqual(groups.map((g) => g.key), [
+    "2026-12-21",
+    "2026-12-22",
+    "2026-12-23",
+    "2026-12-24",
+    "2026-12-25",
+    "2026-12-26",
+    "2026-12-27",
+  ]);
+  const first = groups[0].entries[0];
+  assert.equal(first.kind, "job");
+  if (first.kind === "job") {
+    assert.equal(first.dayIndex, 82);
+    assert.equal(first.totalDays, 93);
+    assert.equal(first.continuesBefore, true);
+    assert.equal(first.continuesAfter, true);
+  }
+  const last = groups[6].entries[0];
+  assert.equal(last.kind, "job");
+  if (last.kind === "job") assert.equal(last.dayIndex, 88);
+});
+
+test("occupiedDayKeys clips to the visible window before expanding", () => {
+  assert.deepEqual(
+    occupiedDayKeys("2026-10-01T12:00:00.000Z", "2027-01-01T22:00:00.000Z", TZ, {
+      firstKey: "2026-12-21",
+      lastKey: "2026-12-27",
+    }),
+    ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27"]
+  );
+  // Entirely outside the window: no expansion at all.
+  assert.deepEqual(
+    occupiedDayKeys("2026-10-01T12:00:00.000Z", "2026-10-03T22:00:00.000Z", TZ, {
+      firstKey: "2026-12-21",
+      lastKey: "2026-12-27",
+    }),
+    []
+  );
 });

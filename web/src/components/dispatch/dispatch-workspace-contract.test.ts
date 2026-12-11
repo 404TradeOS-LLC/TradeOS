@@ -179,7 +179,10 @@ test("week board spans multi-day jobs and renders dated tasks (#1396)", async ()
   const board = await readSource("./schedule-board.tsx");
 
   assert.match(page, /listOrganizationProjectTasks\(token, \{/);
-  assert.match(page, /dueFrom: range\.start/);
+  // Date-only due window: visible local dates in stored UTC-midnight form,
+  // not the instant range bounds (which drop first-day tasks west of UTC).
+  assert.match(page, /taskDueWindow\(range\.start, range\.end, dispatchSummary\.timezone\.value\)/);
+  assert.match(page, /dueFrom: dueWindow\.dueFrom/);
   assert.match(page, /datedTasks=\{datedTasks\}/);
   assert.match(board, /groupWeekEntries\(scheduledJobs, datedTasks, timezone, rangeStart, rangeEnd\)/);
   assert.match(board, /Multi-day · Day/);

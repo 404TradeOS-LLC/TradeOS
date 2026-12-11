@@ -6,7 +6,7 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import type { DispatchJob, OrganizationProjectTask } from "@/lib/api";
-import { groupWeekEntries, type JobDayEntry } from "@/lib/dispatch-schedule";
+import { dayKeyLabel, groupWeekEntries, taskDueDateKey, type JobDayEntry } from "@/lib/dispatch-schedule";
 import { formatScheduleInZone } from "@/lib/document-workflow";
 import { buildSiteVisitCaptureHref } from "@/lib/site-visit-continuity";
 import { cn } from "@/lib/utils";
@@ -160,7 +160,10 @@ function ScheduleJobCard({
   );
 }
 
-function ScheduleTaskCard({ task, timezone }: { task: OrganizationProjectTask; timezone: string }) {
+function ScheduleTaskCard({ task }: { task: OrganizationProjectTask }) {
+  // Due dates are date-only (stored UTC midnight): label the stored
+  // calendar day, never a timezone-shifted instant.
+  const dueKey = task.dueDate ? taskDueDateKey(task.dueDate) : null;
   return (
     <article className="border-b border-dashed border-border/60 py-3 last:border-b-0">
       <div className="flex items-start justify-between gap-3">
@@ -180,7 +183,7 @@ function ScheduleTaskCard({ task, timezone }: { task: OrganizationProjectTask; t
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
         <span className="text-foreground">
-          Due {task.dueDate ? formatScheduleInZone(task.dueDate, timezone) : "—"}
+          Due {dueKey ? dayKeyLabel(dueKey) : "—"}
         </span>
         {task.assignedTo ? <span className="text-muted-foreground">{task.assignedTo}</span> : null}
         <Link
@@ -335,7 +338,7 @@ export function ScheduleBoard({
                         spanEntry={entry}
                       />
                     ) : (
-                      <ScheduleTaskCard key={entry.task.id} task={entry.task} timezone={timezone} />
+                      <ScheduleTaskCard key={entry.task.id} task={entry.task} />
                     )
                   )}
                 </div>

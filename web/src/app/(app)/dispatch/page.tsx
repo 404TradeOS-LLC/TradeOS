@@ -20,6 +20,7 @@ import {
   type DispatchSummary,
   type OrganizationProjectTask,
 } from "@/lib/api";
+import { taskDueWindow } from "@/lib/dispatch-schedule";
 import { getSessionToken } from "@/lib/session";
 import { canCaptureSiteVisit } from "@/lib/site-visit-continuity";
 
@@ -120,10 +121,15 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
           // failure must not blank the whole board, so it degrades to
           // jobs-only rather than failing the page.
           try {
+            // Task due dates are date-only values stored at UTC midnight,
+            // so the query window must be the visible local dates in that
+            // representation — the instant bounds would exclude tasks due
+            // on the first visible date west of UTC.
+            const dueWindow = taskDueWindow(range.start, range.end, dispatchSummary.timezone.value);
             datedTasks = await listOrganizationProjectTasks(token, {
               limit: 50,
-              dueFrom: range.start,
-              dueTo: scheduledTo,
+              dueFrom: dueWindow.dueFrom,
+              dueTo: dueWindow.dueTo,
             });
           } catch {
             datedTasks = [];

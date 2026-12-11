@@ -84,25 +84,78 @@ export function dayKeyLabel(dayKey: string): string {
 }
 
 /**
- * Every local day a job occupies. A job ending exactly at local midnight
- * does not occupy the day that midnight starts, so the last occupied day is
- * derived from (end - 1ms). A missing/invalid end means a single-day job.
+ * Calendar date (YYYY-MM-DD) a task is due. Task due dates are date-only
+ * values stored at UTC midnight (the form serializes the date input with
+ * `new Date(dueDate).toISOString()`), so the stored UTC date IS the due
+ * day in every timezone — converting through the org timezone would shift
+ * it a day early west of UTC. Same semantics as today-model's
+ * taskDueBucket and the CRM task list's UTC formatting.
+ */
+export function taskDueDateKey(dueDate: string): string | null {
+  const parsed = new Date(dueDate);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  return parsed.toISOString().slice(0, 10);
+}
+
+/**
+ * Inclusive due-date query window matching the visible local-day range,
+ * expressed in the stored date-only (UTC-midnight) representation: tasks
+ * due on the first or last visible local date are inside the window even
+ * though their stored instant precedes the local-midnight range start.
+ */
+export function taskDueWindow(
+  rangeStartIso: string,
+  rangeEndIso: string,
+  timezone: string
+): { dueFrom: string; dueTo: string } {
+  const firstVisibleKey = localDateKey(rangeStartIso, timezone);
+  const lastVisibleKey = shiftDateKey(localDateKey(rangeEndIso, timezone), -1);
+  return {
+    dueFrom: `${firstVisibleKey}T00:00:00.000Z`,
+    dueTo: `${lastVisibleKey}T23:59:59.999Z`,
+  };
+}
+
+/**
+ * First/last local day a job occupies and its full occupied-day count. A
+ * job ending exactly at local midnight does not occupy the day that
+ * midnight starts, so the last occupied day is derived from (end - 1ms).
+ * A missing/invalid end means a single-day job. Endpoints are never
+ * capped: a >62-day job still reports its true span.
+ */
+export function jobOccupiedSpan(
+  scheduledStart: string,
+  scheduledEnd: string | null,
+  timezone: string
+): { firstKey: string; lastKey: string; totalDays: number } {
+  const firstKey = localDateKey(scheduledStart, timezone);
+  if (!scheduledEnd) return { firstKey, lastKey: firstKey, totalDays: 1 };
+  const endMs = new Date(scheduledEnd).getTime();
+  const startMs = new Date(scheduledStart).getTime();
+  if (!Number.isFinite(endMs) || endMs <= startMs) {
+    return { firstKey, lastKey: firstKey, totalDays: 1 };
+  }
+  const lastKey = localDateKey(new Date(endMs - 1).toISOString(), timezone);
+  return { firstKey, lastKey, totalDays: dayKeyDistance(firstKey, lastKey) + 1 };
+}
+
+/**
+ * Every local day a job occupies, optionally clipped to a visible window
+ * BEFORE expansion so a long-running (or corrupt far-future) job only ever
+ * materializes the days actually being rendered.
  */
 export function occupiedDayKeys(
   scheduledStart: string,
   scheduledEnd: string | null,
-  timezone: string
+  timezone: string,
+  clip?: { firstKey: string; lastKey: string }
 ): string[] {
-  const startKey = localDateKey(scheduledStart, timezone);
-  if (!scheduledEnd) return [startKey];
-  const endMs = new Date(scheduledEnd).getTime();
-  const startMs = new Date(scheduledStart).getTime();
-  if (!Number.isFinite(endMs) || endMs <= startMs) return [startKey];
-  const lastKey = localDateKey(new Date(endMs - 1).toISOString(), timezone);
-  const span = dayKeyDistance(startKey, lastKey);
-  // Safety cap: a corrupt far-future end must not explode the board.
-  const cappedSpan = Math.min(span, 61);
-  return Array.from({ length: cappedSpan + 1 }, (_, index) => shiftDateKey(startKey, index));
+  const span = jobOccupiedSpan(scheduledStart, scheduledEnd, timezone);
+  const fromKey = clip && clip.firstKey > span.firstKey ? clip.firstKey : span.firstKey;
+  const toKey = clip && clip.lastKey < span.lastKey ? clip.lastKey : span.lastKey;
+  if (fromKey > toKey) return [];
+  const count = dayKeyDistance(fromKey, toKey) + 1;
+  return Array.from({ length: count }, (_, index) => shiftDateKey(fromKey, index));
 }
 
 /**
@@ -133,26 +186,34 @@ export function groupWeekEntries<J extends SchedulableJob, T extends DatedTask>(
   );
   for (const job of sortedJobs) {
     if (!job.scheduledStart) continue;
-    const occupied = occupiedDayKeys(job.scheduledStart, job.scheduledEnd, timezone);
-    occupied.forEach((dayKey, index) => {
-      if (dayKey < firstVisibleKey || dayKey > lastVisibleKey) return;
+    // Clip the true span to the visible window before expanding, so a job
+    // running longer than the window (however long) still occupies every
+    // visible day; dayIndex/totalDays come from the uncapped endpoints.
+    const span = jobOccupiedSpan(job.scheduledStart, job.scheduledEnd, timezone);
+    const visible = occupiedDayKeys(job.scheduledStart, job.scheduledEnd, timezone, {
+      firstKey: firstVisibleKey,
+      lastKey: lastVisibleKey,
+    });
+    for (const dayKey of visible) {
       push(dayKey, {
         kind: "job",
         job,
         dayKey,
-        dayIndex: index + 1,
-        totalDays: occupied.length,
-        continuesBefore: occupied[0] < firstVisibleKey,
-        continuesAfter: occupied[occupied.length - 1] > lastVisibleKey,
+        dayIndex: dayKeyDistance(span.firstKey, dayKey) + 1,
+        totalDays: span.totalDays,
+        continuesBefore: span.firstKey < firstVisibleKey,
+        continuesAfter: span.lastKey > lastVisibleKey,
       });
-    });
+    }
   }
 
   const sortedTasks = [...tasks].sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? ""));
   for (const task of sortedTasks) {
     if (!task.dueDate) continue;
-    const dayKey = localDateKey(task.dueDate, timezone);
-    if (dayKey < firstVisibleKey || dayKey > lastVisibleKey) continue;
+    // Date-only semantics: the stored UTC date is the due day (see
+    // taskDueDateKey), never timezone-shifted.
+    const dayKey = taskDueDateKey(task.dueDate);
+    if (!dayKey || dayKey < firstVisibleKey || dayKey > lastVisibleKey) continue;
     push(dayKey, { kind: "task", task, dayKey });
   }
 
