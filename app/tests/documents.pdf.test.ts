@@ -69,6 +69,45 @@ describe("trusted contractor raster image in PDF headers", () => {
   });
 });
 
+describe("PDF logo precedence (#870)", () => {
+  // Brand Studio's resolved logoUrl falls back to the TradeOS master logo
+  // for an unbranded org. A PDF must never embed that resolver result (or
+  // any URL) as the org logo: only loader bytes may become an image.
+  const masterLogoBrand: DocumentFrameBrand = { ...brand, logoUrl: "/brand/horizontal-light-1600.png" };
+  const externalLogoBrand: DocumentFrameBrand = { ...brand, logoUrl: "https://cdn.example.com/logo.png" };
+
+  it("never embeds Brand Studio's resolved logo URL in an invoice or contract", async () => {
+    const invoicePdf = await renderInvoicePdf({
+      id: "ff7fc701-a4e4-4531-8677-a80cab7e9468", invoiceNumber: 21, type: "full", status: "draft",
+      amount: 100, subtotal: 100, taxPct: 0, taxAmount: 0, paidAmount: 0, balanceDue: 100,
+      dueDate: null, createdAt: new Date("2026-10-01T12:00:00.000Z"), percentComplete: null,
+      project: { name: "Test Job", siteAddress: null, customer: null }, lineItems: [],
+    }, { brand: masterLogoBrand });
+    expect(invoicePdf.toString("latin1")).not.toContain("/Subtype /Image");
+    expect(extractPdfText(invoicePdf)).toContain("Canonical Builders");
+
+    const contractPdf = await renderContractPdf({
+      status: "draft", termsText: "Contract terms", contractAmount: 100,
+      scopeOfWork: "Scope", signerName: null, signedAt: null,
+      createdAt: new Date("2026-10-01T12:00:00.000Z"),
+      project: { name: "Test Job", siteAddress: null, customer: null },
+    }, { brand: externalLogoBrand });
+    expect(contractPdf.toString("latin1")).not.toContain("/Subtype /Image");
+    expect(extractPdfText(contractPdf)).toContain("Canonical Builders");
+  });
+
+  it("respects the disabled optional platform mark in the invoice footer", async () => {
+    const pdf = await renderInvoicePdf({
+      id: "ff7fc701-a4e4-4531-8677-a80cab7e9468", invoiceNumber: 21, type: "full", status: "draft",
+      amount: 100, subtotal: 100, taxPct: 0, taxAmount: 0, paidAmount: 0, balanceDue: 100,
+      dueDate: null, createdAt: new Date("2026-10-01T12:00:00.000Z"), percentComplete: null,
+      project: { name: "Test Job", siteAddress: null, customer: null }, lineItems: [],
+    }, { brand: { ...brand, showPoweredByTradeOS: false } });
+    expect(extractPdfText(pdf)).not.toContain("Powered by TradeOS");
+    expect(extractPdfText(pdf)).toContain("Canonical Builders");
+  });
+});
+
 describe("branded PDF renderers", () => {
   it("returns a valid branded invoice PDF without changing invoice semantics", async () => {
     const pdf = await renderInvoicePdf(

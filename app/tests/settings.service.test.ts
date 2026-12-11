@@ -21,6 +21,7 @@ type MockPrisma = {
     findUnique: jest.Mock;
     upsert: jest.Mock;
     delete: jest.Mock;
+    deleteMany: jest.Mock;
   };
   $transaction: jest.Mock;
 };
@@ -45,6 +46,7 @@ const mockPrisma: MockPrisma = {
     findUnique: jest.fn(),
     upsert: jest.fn(),
     delete: jest.fn(),
+    deleteMany: jest.fn(),
   },
   $transaction: jest.fn(async (callback: (tx: MockPrisma) => unknown) => callback(mockPrisma)),
 };
@@ -329,6 +331,88 @@ describe("OrganizationSettingsService", () => {
         expect.objectContaining({ update: { settingsJson } })
       );
       expect(result.settings).toMatchObject(existing);
+    });
+
+    describe("PDF logo reference (#870)", () => {
+      const objectId = "33333333-3333-4333-8333-333333333333";
+      const storagePath = `organizations/org-1/brand-assets/logoUrl-${objectId}`;
+      const storageUrl = `https://example.supabase.co/storage/v1/object/authenticated/project-files/${storagePath}`;
+      const originalEnv = { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_SERVICE_ROLE_KEY };
+      const originalFetch = globalThis.fetch;
+      const fetchMock = jest.fn();
+
+      beforeEach(() => {
+        mockPrisma.organization.findUnique.mockResolvedValue({ id: "org-1" });
+        mockPrisma.organizationSettings.findUnique.mockResolvedValue({ settingsJson: {} });
+        mockPrisma.organizationSettings.upsert.mockImplementation(async ({ create }: { create: { settingsJson: unknown } }) => ({
+          updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+          settingsJson: create.settingsJson,
+        }));
+        process.env.SUPABASE_URL = "https://example.supabase.co";
+        process.env.SUPABASE_SERVICE_ROLE_KEY = "test-server-secret";
+        globalThis.fetch = fetchMock as typeof fetch;
+      });
+      afterEach(() => {
+        globalThis.fetch = originalFetch;
+        if (originalEnv.url === undefined) delete process.env.SUPABASE_URL;
+        else process.env.SUPABASE_URL = originalEnv.url;
+        if (originalEnv.key === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+        else process.env.SUPABASE_SERVICE_ROLE_KEY = originalEnv.key;
+      });
+
+      it("clears the PDF logo slot when the saved logo becomes an external URL", async () => {
+        await new OrganizationSettingsService().updateSettings(
+          "org-1",
+          buildInput({ logoUrl: "https://cdn.example.com/logo.png" }),
+          ownerAuth,
+        );
+        expect(mockPrisma.settingsAssetUpload.deleteMany).toHaveBeenCalledWith({
+          where: { orgId: "org-1", assetKey: "logoUrl" },
+        });
+        expect(mockPrisma.settingsAssetUpload.upsert).not.toHaveBeenCalled();
+      });
+
+      it("leaves the PDF logo slot untouched for the org-owned proxy URL", async () => {
+        await new OrganizationSettingsService().updateSettings(
+          "org-1",
+          buildInput({ logoUrl: "/api/brand-assets/org-1/logoUrl" }),
+          ownerAuth,
+        );
+        expect(mockPrisma.settingsAssetUpload.deleteMany).not.toHaveBeenCalled();
+        expect(mockPrisma.settingsAssetUpload.upsert).not.toHaveBeenCalled();
+      });
+
+      it("derives the PDF logo slot from a verified owned-storage URL", async () => {
+        fetchMock.mockResolvedValue(
+          new Response(JSON.stringify([{ name: storagePath, metadata: { size: 1200, mimetype: "image/png" } }]), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+        await new OrganizationSettingsService().updateSettings(
+          "org-1",
+          buildInput({ logoUrl: storageUrl }),
+          ownerAuth,
+        );
+        expect(mockPrisma.settingsAssetUpload.upsert).toHaveBeenCalledWith({
+          where: { orgId_assetKey: { orgId: "org-1", assetKey: "logoUrl" } },
+          update: {
+            storageBucket: "project-files",
+            storagePath,
+            contentType: "image/png",
+            sizeBytes: 1200,
+          },
+          create: expect.objectContaining({
+            orgId: "org-1",
+            assetKey: "logoUrl",
+            storageBucket: "project-files",
+            storagePath,
+            contentType: "image/png",
+            sizeBytes: 1200,
+          }),
+        });
+        expect(mockPrisma.settingsAssetUpload.deleteMany).not.toHaveBeenCalled();
+      });
     });
 
     // NOTE: there is no role/permission check inside updateSettings itself --

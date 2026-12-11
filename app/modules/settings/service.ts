@@ -16,6 +16,7 @@ import {
   UpdateOrganizationSettingsInput,
 } from "./types";
 import { canonicalRoles, isLegacyRole, normalizeRole } from "../../domain";
+import { applyPdfLogoReferencePlan, planPdfLogoReference } from "../documents/pdf-logo-reference";
 
 export class OrganizationSettingsService {
   private readonly adminDashboard = new AdminDashboardService();
@@ -73,6 +74,14 @@ export class OrganizationSettingsService {
     const organization = await prisma.organization.findUnique({ where: { id: orgId }, select: { id: true } });
     if (!organization) throw new ApiError(404, `Organization ${orgId} not found`);
 
+    // #870: same slot invariant as Brand Studio — the PDF logo reference
+    // must match the logo this save persists. A logo set by URL derives
+    // the reference only when the file is the org's own storage object;
+    // anything else clears the slot so a PDF never renders a logo the
+    // settings page no longer shows. Verified before the transaction;
+    // applied inside it.
+    const logoPlan = await planPdfLogoReference(orgId, emptyToNull(input.logoUrl));
+
     const row = await runInDatabaseTransaction(prisma, async (transaction) => {
       // CRM uses the same organization row as its write lock. Read the
       // settings JSON only after any concurrent writer has committed.
@@ -100,12 +109,14 @@ export class OrganizationSettingsService {
         create: { organizationId: orgId, ...mapSettingsToBrandProfile(input) },
       });
 
-      return transaction.organizationSettings.upsert({
+      const settingsRow = await transaction.organizationSettings.upsert({
         where: { orgId },
         update: { settingsJson },
         create: { orgId, settingsJson },
         select: { updatedAt: true, settingsJson: true },
       });
+      await applyPdfLogoReferencePlan(transaction, orgId, logoPlan);
+      return settingsRow;
     });
 
     const teamMembers = await this.getTeamMembers(orgId);

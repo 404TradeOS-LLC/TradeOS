@@ -2,6 +2,7 @@ import { Prisma, type BrandAsset, type BrandDocumentSettings, type BrandProfile 
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { prisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
+import { applyPdfLogoReferencePlan, planPdfLogoReference } from "../documents/pdf-logo-reference";
 import {
   type BrandAssetDTO,
   type BrandDocumentSettingsDTO,
@@ -113,6 +114,14 @@ export class BrandStudioService {
     const organization = await this.getOrganizationOrThrow(orgId);
     const normalized = normalizeProfileInput(input);
 
+    // #870: keep the PDF logo slot in sync with the logo Brand Studio now
+    // shows. The file-upload flow already writes the reference; a logo set
+    // by URL must derive it when the file is the org's own storage object,
+    // or clear the slot (external/default/empty) so a PDF never renders a
+    // logo Brand Studio no longer displays. Verified before the transaction;
+    // applied inside it so the row and the profile cannot drift apart.
+    const logoPlan = await planPdfLogoReference(orgId, normalized.logoUrl);
+
     const row = await runInDatabaseTransaction(prisma, async (transaction) => {
       await transaction.organization.update({
         where: { id: orgId },
@@ -130,7 +139,7 @@ export class BrandStudioService {
         },
       });
 
-      return transaction.brandProfile.upsert({
+      const profileRow = await transaction.brandProfile.upsert({
         where: { organizationId: orgId },
         update: normalized,
         create: {
@@ -138,6 +147,8 @@ export class BrandStudioService {
           ...normalized,
         },
       });
+      await applyPdfLogoReferencePlan(transaction, orgId, logoPlan);
+      return profileRow;
     });
 
     return toBrandProfileDTO(orgId, normalized.companyDisplayName ?? organization.name, row);
