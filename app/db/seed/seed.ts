@@ -665,6 +665,7 @@ async function seedPrimaryOrganizationData(
       projectId: project.id,
       jobId: scheduledJob.id,
       notes: "Customer asked us to check the upstairs airflow while onsite.",
+      capturedAt: new Date(),
     },
   });
 

@@ -69,11 +69,13 @@ export function RescheduleSiteVisitForm({
   visit,
   timeZone,
   returnTo = "workspace",
+  jobId = null,
 }: {
   projectId: string;
   visit: SiteVisit;
   timeZone: string;
   returnTo?: "workspace" | "intake";
+  jobId?: string | null;
 }) {
   const [state, formAction, isPending] = useActionState(rescheduleSiteVisitAction, undefined);
   if (!visit.scheduledAt) return null;
@@ -82,6 +84,7 @@ export function RescheduleSiteVisitForm({
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="siteVisitId" value={visit.id} />
       <input type="hidden" name="returnTo" value={returnTo} />
+      {jobId ? <input type="hidden" name="jobId" value={jobId} /> : null}
       <div>
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Scheduled site visit</p>
         <p className="mt-1 text-sm font-medium text-foreground">

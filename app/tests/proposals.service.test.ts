@@ -1215,6 +1215,13 @@ describe("ProposalsService", () => {
     const preview = await service.previewProjectDraft("project-1", "org-1");
 
     expect(preview.companyName).toBe("Acme Roofing");
+    // Schedule-only follow-ups (capturedAt NULL) must not replace the latest
+    // captured visit as proposal field context.
+    expect(mockPrisma.project.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      include: expect.objectContaining({
+        siteVisits: { where: { capturedAt: { not: null } }, orderBy: { createdAt: "desc" }, take: 1 },
+      }),
+    }));
     expect(preview.normalizedJobType).toBe("roofing");
     expect(preview.confidenceScore).toBe(90);
     expect(preview.aiQuestions).toContain("Will tear-off and disposal be included in the base proposal?");

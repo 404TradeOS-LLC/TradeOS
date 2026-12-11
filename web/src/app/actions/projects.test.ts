@@ -122,6 +122,15 @@ test("site visit scheduling validates future org-timezone input and reschedules 
   assert.match(schedule, /scheduledAt: parsed\.iso/);
   assert.match(reschedule, /site-visits\/\$\{siteVisitId\}/);
   assert.match(reschedule, /method: "PATCH"/);
+  // Both scheduling redirects preserve the linked Job so intake cannot
+  // silently switch the capture target to another Job's appointment.
+  assert.match(schedule, /redirect\(jobId \? \`\/projects\/\$\{projectId\}\/intake\?job=\$\{encodeURIComponent\(jobId\)\}\`/);
+  assert.match(reschedule, /const jobId = String\(formData\.get\("jobId"\) \?\? ""\)\.trim\(\)/);
+  assert.match(reschedule, /\/intake\?job=\$\{encodeURIComponent\(jobId\)\}/);
+});
+
+test("Finish Visit submits explicit completion so notes-only capture completes the visit", () => {
+  assert.match(readCreateSiteVisitActionSource(), /complete: true/);
 });
 
 test("site visit capture strictly parses arrival and departure in org timezone", () => {

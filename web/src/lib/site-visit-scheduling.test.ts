@@ -31,6 +31,7 @@ function visit(overrides: Partial<SiteVisit>): SiteVisit {
     id: "visit",
     jobId: null,
     scheduledAt: null,
+    capturedAt: null,
     transcript: null,
     notes: null,
     detailsJson: null,
@@ -52,6 +53,7 @@ test("future scheduled visit is not captured evidence and is selected as next", 
   });
   const captured = visit({
     id: "captured",
+    capturedAt: "2026-12-10T13:00:00.000Z",
     notes: "Measured the kitchen",
     confidenceScore: 80,
     createdAt: "2026-12-10T12:00:00.000Z",
@@ -59,5 +61,38 @@ test("future scheduled visit is not captured evidence and is selected as next", 
 
   assert.equal(isCapturedSiteVisit(scheduled), false);
   assert.equal(latestCapturedSiteVisit([scheduled, captured])?.id, "captured");
-  assert.equal(nextScheduledSiteVisit([captured, scheduled], Date.parse("2026-12-11T12:00:00.000Z"))?.id, "scheduled");
+  assert.equal(nextScheduledSiteVisit([captured, scheduled])?.id, "scheduled");
+});
+
+test("overdue unfinished visit stays selectable for capture and is not captured evidence", () => {
+  // Appointment time has passed (relative to the fixture's createdAt era and
+  // to any later clock): completion comes from capturedAt, not the clock.
+  const overdue = visit({
+    id: "overdue",
+    scheduledAt: "2026-12-10T15:00:00.000Z",
+    notes: "Prep notes: gate code confirmed.",
+  });
+  const later = visit({ id: "later", scheduledAt: "2026-12-20T15:00:00.000Z" });
+  const captured = visit({
+    id: "captured",
+    capturedAt: "2026-12-09T13:00:00.000Z",
+    notes: "Measured the kitchen",
+    confidenceScore: 80,
+  });
+
+  assert.equal(isCapturedSiteVisit(overdue), false);
+  assert.equal(latestCapturedSiteVisit([overdue, captured])?.id, "captured");
+  assert.equal(nextScheduledSiteVisit([later, captured, overdue])?.id, "overdue");
+});
+
+test("notes-only Finish Visit completion is captured via persisted capturedAt", () => {
+  const finishedEarly = visit({
+    id: "finished-early",
+    scheduledAt: "2027-01-15T15:00:00.000Z",
+    capturedAt: "2026-12-11T13:00:00.000Z",
+    notes: "Field notes only, no arrival/transcript/measurements.",
+  });
+
+  assert.equal(isCapturedSiteVisit(finishedEarly), true);
+  assert.equal(nextScheduledSiteVisit([finishedEarly]), null);
 });

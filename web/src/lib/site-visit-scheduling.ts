@@ -111,22 +111,32 @@ export function toZonedDateTimeLocalValue(iso: string | null | undefined, timeZo
 }
 
 export function isCapturedSiteVisit(visit: SiteVisit): boolean {
+  // Completion is persisted state (capturedAt), never the clock: an overdue
+  // appointment with prep notes is still pending until Finish Visit stamps it.
+  if (visit.capturedAt) return true;
   if (visit.detailsJson?.arrivalAt || visit.detailsJson?.departureAt || visit.transcript?.trim()) return true;
   if (visit.measurementsJson && Object.values(visit.measurementsJson).some((value) => value !== null && value !== undefined && value !== "")) {
     return true;
   }
-  // Legacy captured visits may contain only notes/photos. A future scheduled
-  // record is the one case where notes are prep notes, not capture evidence.
-  if (visit.scheduledAt && Date.parse(visit.scheduledAt) > Date.now()) return false;
-  return Boolean(visit.notes?.trim() || visit.confidenceScore != null || visit.intakeResultJson);
+  if (visit.confidenceScore != null || visit.intakeResultJson) return true;
+  // Legacy rows from an API that predates capturedAt: notes/photos-only
+  // captures have no schedule. A scheduled record's notes are prep notes
+  // until completion is persisted, however far past the appointment it is.
+  if (visit.capturedAt === undefined && !visit.scheduledAt) return Boolean(visit.notes?.trim());
+  return false;
 }
 
 export function latestCapturedSiteVisit(visits: SiteVisit[], jobId?: string | null): SiteVisit | null {
   return visits.find((visit) => isCapturedSiteVisit(visit) && (!jobId || visit.jobId === jobId)) ?? null;
 }
 
-export function nextScheduledSiteVisit(visits: SiteVisit[], now = Date.now()): SiteVisit | null {
+/**
+ * The unfinished appointment to capture next, earliest first. Overdue
+ * appointments stay selectable: arriving at or after the scheduled time must
+ * complete the scheduled record, not POST a duplicate visit.
+ */
+export function nextScheduledSiteVisit(visits: SiteVisit[]): SiteVisit | null {
   return visits
-    .filter((visit) => visit.scheduledAt && Date.parse(visit.scheduledAt) >= now && !isCapturedSiteVisit(visit))
+    .filter((visit) => visit.scheduledAt && !isCapturedSiteVisit(visit))
     .sort((left, right) => Date.parse(left.scheduledAt!) - Date.parse(right.scheduledAt!))[0] ?? null;
 }

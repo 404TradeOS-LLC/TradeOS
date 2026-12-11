@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 96,
+  "count": 97,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",

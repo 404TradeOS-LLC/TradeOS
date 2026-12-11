@@ -80,6 +80,10 @@ const siteVisitSchema = z.object({
   // Planned instant for a future visit. Distinct from detailsJson.arrivalAt
   // (when the contractor actually arrived); null clears a schedule on update.
   scheduledAt: z.string().datetime().nullable().optional(),
+  // Explicit Finish Visit submission. Distinguishes completing a visit
+  // (notes/photos only is a valid capture) from a scheduling/prep edit;
+  // the server stamps capturedAt, clients never supply the instant.
+  complete: z.boolean().optional(),
   transcript: z.string().optional(),
   notes: z.string().optional(),
   detailsJson: siteVisitDetailsSchema.optional(),
@@ -364,10 +368,13 @@ export const siteVisitsController = {
       input.transcript?.trim() ||
       (input.measurementsJson && Object.keys(input.measurementsJson).length > 0)
     );
-    // Scheduling a future visit is not capturing one: it must not advance a
-    // lead to estimating or fabricate intake analysis/confidence. Prep notes
-    // may ride along without turning the plan into field evidence.
-    const scheduleOnly = Boolean(scheduledAt && scheduledAt.getTime() > Date.now() && !hasCaptureEvidence);
+    // Scheduling a visit is not capturing one: it must not advance a lead to
+    // estimating or fabricate intake analysis/confidence. Prep notes may
+    // ride along without turning the plan into field evidence. Capture is
+    // explicit (`complete`), evidenced, or an unscheduled legacy capture
+    // create — never inferred from the scheduled time passing.
+    const captured = Boolean(input.complete || hasCaptureEvidence || !scheduledAt);
+    const scheduleOnly = !captured;
     const intakeResult = scheduleOnly
       ? null
       : buildProjectIntake(buildIntakeScopeText(project.simpleScope, input.notes, input.transcript));
@@ -377,6 +384,7 @@ export const siteVisitsController = {
         projectId: project.id,
         jobId: input.jobId,
         scheduledAt,
+        capturedAt: captured ? new Date() : null,
         transcript: input.transcript,
         notes: input.notes,
         detailsJson: toInputJson(input.detailsJson),
@@ -451,7 +459,24 @@ export const siteVisitsController = {
       mergedTranscript?.trim() ||
       (mergedMeasurements && Object.keys(mergedMeasurements).length > 0)
     );
-    const scheduleOnly = Boolean(scheduledAt && scheduledAt.getTime() > Date.now() && !hasCaptureEvidence);
+    // Persisted completion state decides pending vs captured. A scheduled
+    // visit stays pending past its appointment time until Finish Visit
+    // (`complete: true`, notes/photos only included) or capture evidence
+    // completes it; a prep-notes edit or reschedule leaves it pending.
+    // Rows predating scheduling (no scheduledAt, no capturedAt) are legacy
+    // captures and keep re-classifying on edit.
+    const existingDetails = asRecord(existing.detailsJson);
+    const hadCaptureEvidence = Boolean(
+      existingDetails?.arrivalAt ||
+      existingDetails?.departureAt ||
+      existing.transcript?.trim() ||
+      (asRecord(existing.measurementsJson) && Object.keys(asRecord(existing.measurementsJson) as object).length > 0)
+    );
+    const wasCaptured = Boolean(
+      existing.capturedAt || hadCaptureEvidence || existing.confidenceScore != null || existing.intakeResultJson || !existing.scheduledAt
+    );
+    const captured = Boolean(wasCaptured || input.complete || hasCaptureEvidence);
+    const scheduleOnly = !captured;
     const intakeResult = scheduleOnly
       ? null
       : buildProjectIntake(buildIntakeScopeText(existing.project.simpleScope, mergedNotes, mergedTranscript));
@@ -461,6 +486,7 @@ export const siteVisitsController = {
       data: {
         jobId: input.jobId ?? existing.jobId,
         scheduledAt,
+        ...(captured && !wasCaptured ? { capturedAt: new Date() } : {}),
         transcript: mergedTranscript,
         notes: mergedNotes,
         detailsJson: toInputJson(mergedDetails),
@@ -479,14 +505,7 @@ export const siteVisitsController = {
     // Completing a previously schedule-only visit is the capture moment:
     // advance the lead and emit the captured milestone CRM keys on, exactly
     // as a direct capture create does.
-    const existingDetails = asRecord(existing.detailsJson);
-    const hadCaptureEvidence = Boolean(
-      existingDetails?.arrivalAt ||
-      existingDetails?.departureAt ||
-      existing.transcript?.trim() ||
-      (asRecord(existing.measurementsJson) && Object.keys(asRecord(existing.measurementsJson) as object).length > 0)
-    );
-    const completedScheduledVisit = Boolean(existing.scheduledAt && !hadCaptureEvidence && hasCaptureEvidence && intakeResult);
+    const completedScheduledVisit = Boolean(!wasCaptured && captured && intakeResult);
     if (completedScheduledVisit && intakeResult) {
       if (!existing.project.jobType && intakeResult.trade) {
         await prisma.project.update({ where: { id: existing.projectId }, data: { jobType: intakeResult.trade, status: "estimating" } });
@@ -506,7 +525,7 @@ export const siteVisitsController = {
       });
     }
 
-    if (input.scheduledAt !== undefined) {
+    if (input.scheduledAt !== undefined && !completedScheduledVisit) {
       const auth = requireAuthContext(req);
       await activityService.record({
         orgId: requireOrgId(req),

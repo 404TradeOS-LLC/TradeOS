@@ -114,7 +114,7 @@ export default async function ProjectIntakePage({
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(300px,0.8fr)]">
         <div className="grid content-start gap-5">
           {scheduledVisit ? (
-            <RescheduleSiteVisitForm projectId={project.id} visit={scheduledVisit} timeZone={timeZone} returnTo="intake" />
+            <RescheduleSiteVisitForm projectId={project.id} visit={scheduledVisit} timeZone={timeZone} returnTo="intake" jobId={linkedJob?.id ?? scheduledVisit.jobId} />
           ) : (
             <ScheduleSiteVisitCard projectId={project.id} jobId={linkedJob?.id ?? null} timeZone={timeZone} />
           )}

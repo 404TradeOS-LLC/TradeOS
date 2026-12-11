@@ -621,6 +621,7 @@ export interface SiteVisit {
   id: string;
   jobId: string | null;
   scheduledAt: string | null;
+  capturedAt?: string | null;
   transcript: string | null;
   notes: string | null;
   detailsJson: {

@@ -211,7 +211,10 @@ export async function scheduleSiteVisitAction(_prev: FormActionState, formData: 
 
   revalidatePath(`/projects/${projectId}`);
   revalidatePath(`/projects/${projectId}/intake`);
-  redirect(`/projects/${projectId}/intake`);
+  // Preserve the linked Job: dropping it makes intake select the earliest
+  // scheduled visit project-wide, so Finish Visit could capture another
+  // Job's appointment.
+  redirect(jobId ? `/projects/${projectId}/intake?job=${encodeURIComponent(jobId)}` : `/projects/${projectId}/intake`);
 }
 
 export async function rescheduleSiteVisitAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
@@ -219,6 +222,7 @@ export async function rescheduleSiteVisitAction(_prev: FormActionState, formData
   if (!token) return { error: "Authentication is required." };
   const projectId = String(formData.get("projectId") ?? "");
   const siteVisitId = String(formData.get("siteVisitId") ?? "");
+  const jobId = String(formData.get("jobId") ?? "").trim();
   const scheduledAtLocal = String(formData.get("scheduledAt") ?? "").trim();
   const returnTo = String(formData.get("returnTo") ?? "");
   if (!projectId || !siteVisitId) return { error: "Site visit is required." };
@@ -239,7 +243,13 @@ export async function rescheduleSiteVisitAction(_prev: FormActionState, formData
 
   revalidatePath(`/projects/${projectId}`);
   revalidatePath(`/projects/${projectId}/intake`);
-  redirect(returnTo === "intake" ? `/projects/${projectId}/intake` : `/projects/${projectId}?tab=site-visits`);
+  redirect(
+    returnTo === "intake"
+      ? jobId
+        ? `/projects/${projectId}/intake?job=${encodeURIComponent(jobId)}`
+        : `/projects/${projectId}/intake`
+      : `/projects/${projectId}?tab=site-visits`
+  );
 }
 
 export async function createSiteVisitAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
@@ -317,6 +327,9 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
         token: token ?? undefined,
         body: JSON.stringify({
           jobId: jobId || undefined,
+          // Finish Visit is an explicit completion, even notes/photos only;
+          // the backend must not require optional arrival/transcript fields.
+          complete: true,
           notes: notes || undefined,
           transcript: transcript || undefined,
           detailsJson: {

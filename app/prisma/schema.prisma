@@ -1407,6 +1407,7 @@ model SiteVisit {
   projectId        String   @map("project_id")
   jobId            String?  @map("job_id")
   scheduledAt      DateTime? @map("scheduled_at") @db.Timestamptz(6)
+  capturedAt       DateTime? @map("captured_at") @db.Timestamptz(6)
   transcript       String?
   notes            String?
   detailsJson      Json?    @map("details_json")

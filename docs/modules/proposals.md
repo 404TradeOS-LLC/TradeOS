@@ -352,6 +352,10 @@ The existing staff proposal-new form shows the selected finalized Estimate's sav
 This is presentation of the existing `createFromEstimate`/`createFromProject` rules, not a new quote, repricing calculation, price approval or send action. `tests/playwright/proposal-price-basis.spec.ts` is an opt-in read-only matrix using the existing safe non-production target, `TRADEOS_PROPOSAL_PRICE_PATH` and optional `TRADEOS_PROPOSAL_PRICE_STATE`. It requires two finalized Estimates with different totals and a saved intake range; all write requests are blocked. Local four-width evidence used explicitly synthetic fixtures, not authenticated persistence.
 
 
+## Project-first draft context uses captured visits only (#1394)
+
+`previewProjectDraft` and `createFromProject` build field context from the latest **captured** site visit (`capturedAt` not null). A schedule-only follow-up appointment (prep notes, no measurements/analysis) never replaces the captured visit's notes, transcript, or measurements in the generated draft.
+
 ## Failed creation retains edits (2026-10-16)
 
 `createProposalAction` returns a validation/API error state or redirects on success. Because a returned error is a fulfilled React form action, the native uncontrolled-field reset previously discarded contractor edits. The creation form now prevents that reset; no explicit Reset control exists and successful creation still redirects. Text fields, scope/assumptions/exclusions/terms, payment fields and line-detail checkbox survive failures, and the returned error is a focused alert with submit next in keyboard order. No local storage, new request payload, validation or lifecycle policy is introduced.

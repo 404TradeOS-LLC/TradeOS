@@ -1490,7 +1490,9 @@ export class ProposalsService {
       include: {
         organization: true,
         customer: true,
-        siteVisits: { orderBy: { createdAt: "desc" }, take: 1 },
+        // Proposal context is field evidence: a schedule-only (captured_at
+        // NULL) follow-up must never replace the latest captured visit.
+        siteVisits: { where: { capturedAt: { not: null } }, orderBy: { createdAt: "desc" }, take: 1 },
       },
     });
     if (!project) throw new ApiError(404, `Project ${projectId} not found`);
