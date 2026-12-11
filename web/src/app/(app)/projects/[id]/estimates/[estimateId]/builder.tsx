@@ -35,6 +35,7 @@ import { isHourlyUnitOfMeasure } from "@/lib/estimate-units";
 import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
+import { markupPromptState } from "@/lib/estimate-markup-prompt";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
 import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
 
@@ -169,6 +170,19 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
     staleTime: 30_000,
   });
 
+  // Issue #1395 (owner decision Dec 11, 2026): new estimates start at 0%
+  // markup; the org default from Settings > Pricing is offered as a
+  // one-tap prompt value, never seeded silently. Dismissal is session
+  // state only — drafting is never blocked.
+  const [markupPromptDismissed, setMarkupPromptDismissed] = useState(false);
+  const { data: orgMarkupDefault } = useQuery({
+    queryKey: ["settings", "markup-default"],
+    queryFn: async (): Promise<string> => {
+      const response = await clientFetch<OrganizationSettingsResponse>("/settings");
+      return response.settings.markupPercent ?? "";
+    },
+    staleTime: 60_000,
+  });
   const [lastRecalculation, setLastRecalculation] = useState<RecalculationSnapshot | null>(null);
   // Mirror of lastRecalculation for the async refetch-completion check in
   // invalidate(): state alone cannot identify whether a later edit has
@@ -230,6 +244,16 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
     }
     void refreshEstimateQuery(queryClient, estimateId).catch(() => undefined);
   };
+
+  const applySuggestedMarkup = useMutation({
+    mutationFn: (markupPct: number) =>
+      clientFetch(`/estimates/${estimateId}/pricing-mode`, {
+        method: "POST",
+        body: JSON.stringify({ mode: "markup", markupPct }),
+      }),
+    onMutate: () => ({ previousTotalMinor: estimate ? toMinorUnits(estimate.totalPrice) : null }),
+    onSuccess: (_data, _variables, context) => invalidate("Markup applied", context?.previousTotalMinor),
+  });
 
   const removeLineItem = useMutation({
     mutationFn: (lineItemId: string) => clientFetch(`/estimates/${estimateId}/line-items/${lineItemId}`, { method: "DELETE" }),
@@ -347,12 +371,58 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
         </div>
       ) : null}
 
-      <div className="hidden grid-cols-2 gap-x-5 gap-y-3 border-y border-border/70 bg-muted/20 px-3 py-3 sm:grid-cols-4 sm:px-4 lg:grid" aria-label="Estimate summary">
+      <div className="hidden grid-cols-2 gap-x-5 gap-y-3 border-y border-border/70 bg-muted/20 px-3 py-3 sm:grid-cols-3 sm:px-4 lg:grid lg:grid-cols-5" aria-label="Estimate summary">
         <SummaryValue label="Job cost" value={formatCurrency(runningTotals.subtotalCost)} />
+        <SummaryValue label="Markup" value={`${formatPercent(estimate.targetMarginPct != null ? runningTotals.markupPct : estimate.profitPct)} · ${formatCurrency(runningTotals.grossProfit)}`} />
         <SummaryValue label="Sell price" value={formatCurrency(runningTotals.preTaxTotalPrice)} />
         <SummaryValue label="Gross profit" value={formatCurrency(runningTotals.grossProfit)} tone={runningTotals.grossProfit >= 0 ? "positive" : "negative"} />
         <SummaryValue label="Margin" value={formatPercent(runningTotals.marginPct)} tone={runningTotals.marginPct >= 0 ? "positive" : "negative"} />
       </div>
+
+      {(() => {
+        const prompt = markupPromptState({
+          status: estimate.status,
+          profitPct: estimate.profitPct,
+          targetMarginPct: estimate.targetMarginPct,
+          orgDefaultMarkupPercent: orgMarkupDefault,
+          dismissed: markupPromptDismissed,
+        });
+        if (!prompt.show) return null;
+        return (
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm" role="status" aria-label="Markup prompt">
+            <p className="min-w-0 flex-1">
+              <span className="font-medium">Markup is 0%.</span>{" "}
+              <span className="text-muted-foreground">
+                {prompt.suggestedMarkupPct != null
+                  ? `Apply your ${formatPercent(prompt.suggestedMarkupPct)} default from Settings > Pricing, or set markup in the Price step.`
+                  : "Set your markup in the Price step so the total includes profit."}
+              </span>
+            </p>
+            {prompt.suggestedMarkupPct != null ? (
+              <Button
+                type="button"
+                className="min-h-11"
+                onClick={() => applySuggestedMarkup.mutate(prompt.suggestedMarkupPct as number)}
+                disabled={applySuggestedMarkup.isPending}
+              >
+                {applySuggestedMarkup.isPending ? "Applying…" : `Apply ${formatPercent(prompt.suggestedMarkupPct)} markup`}
+              </Button>
+            ) : (
+              <Button type="button" variant="outline" className="min-h-11" onClick={() => setActiveStage("price")}>
+                Set markup
+              </Button>
+            )}
+            <Button type="button" variant="ghost" className="min-h-11" onClick={() => setMarkupPromptDismissed(true)} aria-label="Dismiss markup prompt">
+              Dismiss
+            </Button>
+            {applySuggestedMarkup.isError ? (
+              <p className="w-full text-sm text-destructive" role="alert">
+                {applySuggestedMarkup.error instanceof Error ? applySuggestedMarkup.error.message : "Failed to apply markup. Try again from the Price step."}
+              </p>
+            ) : null}
+          </div>
+        );
+      })()}
 
       {removeLineItem.isError ? (
         <FeedbackState
@@ -504,7 +574,7 @@ function EstimateStageFlow({
   scopeSaveSuccess: boolean;
   scopeSaveError: string | null;
   estimate: EstimateDetail;
-  runningTotals: { totalPrice: number; preTaxTotalPrice: number; taxAmount: number; marginPct: number; lineItemCount: number };
+  runningTotals: { totalPrice: number; preTaxTotalPrice: number; taxAmount: number; marginPct: number; grossProfit: number; lineItemCount: number };
   estimateId: string;
   isDraft: boolean;
   activeStage: EstimateStage;
@@ -859,6 +929,14 @@ function EstimateStageFlow({
             </div>
             <div className="border-t border-border py-4">
               <div className="flex items-center justify-between gap-4 text-sm">
+                <span className="text-muted-foreground">
+                  {estimate.targetMarginPct != null
+                    ? `Target margin (${formatPercent(estimate.targetMarginPct)})`
+                    : `Markup (${formatPercent(estimate.profitPct)})`}
+                </span>
+                <span className="font-mono tabular-nums">{formatCurrency(runningTotals.grossProfit)}</span>
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-4 text-sm">
                 <span className="text-muted-foreground">Pre-tax total</span>
                 <span className="font-mono tabular-nums">{formatCurrency(runningTotals.preTaxTotalPrice)}</span>
               </div>

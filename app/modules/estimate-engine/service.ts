@@ -80,18 +80,19 @@ export class EstimateEngineService {
       `);
     }
     const priorVersions = await prisma.estimate.count({ where: { projectId: input.projectId } });
-    // Walkthrough P2 (Dec 9, 2026): a new estimate starts with the org's
-    // default markup from Settings > Pricing when one is configured, so the
-    // contractor does not have to re-enter it per estimate. The pricing mode
-    // can still be changed afterwards via setPricingMode.
-    const pricingDefaults = input.orgId ? await this.getOrganizationPricingDefaults(input.orgId) : null;
+    // Owner decision (Billy, Dec 11, 2026, issue #1395): a new estimate
+    // starts at 0% markup. The org's default markup from Settings > Pricing
+    // is never seeded silently — the builder prompts the user to set markup
+    // explicitly, offering the org default as a one-tap value, and the
+    // pricing mode can be changed afterwards via setPricingMode. This
+    // supersedes the Dec 9 walkthrough P2 seeding behavior.
     const row = await prisma.estimate.create({
       data: {
         orgId: input.orgId,
         projectId: input.projectId,
         version: priorVersions + 1,
         overheadPct: input.overheadPct ?? 0,
-        ...(pricingDefaults?.defaultMarkupPercent != null ? { profitPct: pricingDefaults.defaultMarkupPercent } : {}),
+        profitPct: 0,
       },
     });
     const athenaEvent = await this.publishEstimateEvent(input.orgId, "EstimateStarted", row.id, `estimate:${row.id}:started:v1`, { projectId: row.projectId, version: row.version });

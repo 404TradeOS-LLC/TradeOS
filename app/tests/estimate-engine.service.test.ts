@@ -500,7 +500,7 @@ describe("EstimateEngineService", () => {
     expect(lineItem.unitCost).toBe(50);
   });
 
-  it("starts a new estimate with the org default markup percent", async () => {
+  it("starts a new estimate at 0% markup even when an org default markup is configured (issue #1395)", async () => {
     mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
     mockPrisma.estimate.count.mockResolvedValue(0);
     mockPrisma.organization.findUnique.mockResolvedValue({ defaultLaborRate: 40, defaultMarkupPercent: 15 });
@@ -511,7 +511,7 @@ describe("EstimateEngineService", () => {
       version: 1,
       status: "draft",
       overheadPct: 0,
-      profitPct: 15,
+      profitPct: 0,
       targetMarginPct: null,
       subtotalCost: 0,
       totalPrice: 0,
@@ -519,10 +519,12 @@ describe("EstimateEngineService", () => {
 
     const estimate = await new EstimateEngineService().create({ orgId: "org-1", projectId: "project-1" });
 
+    // Owner decision Dec 11, 2026: the org default is offered as a
+    // one-tap prompt value in the builder, never seeded silently.
     expect(mockPrisma.estimate.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ profitPct: 15 }) })
+      expect.objectContaining({ data: expect.objectContaining({ profitPct: 0 }) })
     );
-    expect(estimate.profitPct).toBe(15);
+    expect(estimate.profitPct).toBe(0);
   });
 
   it("starts a new estimate with zero markup when no default markup is configured", async () => {
@@ -545,7 +547,7 @@ describe("EstimateEngineService", () => {
     await new EstimateEngineService().create({ orgId: "org-1", projectId: "project-1" });
 
     expect(mockPrisma.estimate.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.not.objectContaining({ profitPct: expect.anything() }) })
+      expect.objectContaining({ data: expect.objectContaining({ profitPct: 0 }) })
     );
   });
 
@@ -568,10 +570,10 @@ describe("EstimateEngineService", () => {
 
     await new EstimateEngineService().create({ orgId: "org-1", projectId: "project-1" });
 
-    // A negative stored markup is treated as unset, never applied — a new
-    // estimate must not start with a negative selling price.
+    // A negative stored markup is never applied — a new estimate starts
+    // at 0% regardless of the stored org default (issue #1395).
     expect(mockPrisma.estimate.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.not.objectContaining({ profitPct: expect.anything() }) })
+      expect.objectContaining({ data: expect.objectContaining({ profitPct: 0 }) })
     );
   });
 
