@@ -60,6 +60,7 @@ const mockDb = {
   $executeRawUnsafe: jest.fn(),
 };
 
+import { Prisma } from "@prisma/client";
 import { JobsService } from "../modules/jobs/service";
 
 const scheduledJob = {
@@ -158,7 +159,7 @@ describe("JobsService", () => {
     mockDb.organizationSettings.findUnique.mockResolvedValue(null);
   });
 
-  it("rejects non-technician organization members in technicianIds during job creation", async () => {
+  it("rejects dispatcher organization members in technicianIds during job creation", async () => {
     mockDb.organizationMembership.findMany.mockResolvedValue([
       {
         orgId: "org-1",
@@ -181,7 +182,7 @@ describe("JobsService", () => {
         jobType: "HVAC Service",
         technicianIds: ["dispatcher-1"],
       })
-    ).rejects.toThrow("Assigned technicians must be active users in the same organization");
+    ).rejects.toThrow("has the dispatcher role and cannot be assigned as crew");
     expect(mockDb.job.create).not.toHaveBeenCalled();
   });
 
@@ -611,7 +612,7 @@ describe("JobsService", () => {
     });
   });
 
-  it("rejects assignment of non-technician memberships", async () => {
+  it("rejects assignment of dispatcher memberships with a clear role error", async () => {
     mockDb.job.findFirst.mockResolvedValue({ ...scheduledJob, description: "", priority: "medium" });
     mockDb.organizationMembership.findMany.mockResolvedValue([
       {
@@ -634,7 +635,94 @@ describe("JobsService", () => {
       })
     ).rejects.toMatchObject({
       statusCode: 409,
-      message: "User dispatcher-2 is not an active technician",
+      message:
+        "User dispatcher-2 has the dispatcher role and cannot be assigned as crew; assignable roles are technician, owner, and admin",
+    });
+  });
+
+  // Dec 11, 2026 production defect: assigning the owner's own member UUID
+  // returned HTTP 409 because only the technician role was assignable, so a
+  // solo contractor could never assign crew. Owner/admin are assignable.
+  it.each(["owner", "admin"] as const)("assigns an active %s member as crew", async (role) => {
+    mockDb.job.findFirst.mockResolvedValue({ ...scheduledJob, description: "", priority: "medium" });
+    mockDb.organizationMembership.findMany.mockResolvedValue([
+      {
+        orgId: "org-1",
+        userId: "member-1",
+        role,
+        status: "active",
+        user: { id: "member-1", email: "member@example.com", fullName: "Demo Member", isActive: true },
+      },
+    ]);
+    mockDb.jobAssignment.findFirst.mockResolvedValue(null);
+    mockDb.jobAssignment.create.mockResolvedValue({
+      id: "assignment-1",
+      orgId: "org-1",
+      jobId: "job-1",
+      userId: "member-1",
+      assignmentRole: "lead",
+      isLead: true,
+      assignedAt: new Date("2026-12-11T12:00:00.000Z"),
+      assignedById: "member-1",
+      acceptedAt: null,
+      declinedAt: null,
+      removedAt: null,
+      createdAt: new Date("2026-12-11T12:00:00.000Z"),
+      updatedAt: new Date("2026-12-11T12:00:00.000Z"),
+      user: { id: "member-1", fullName: "Demo Member", email: "member@example.com" },
+    });
+
+    const result = await new JobsService(mockDb as never).addAssignment("job-1", {
+      orgId: "org-1",
+      actor: { userId: "member-1", orgId: "org-1", role },
+      userId: "member-1",
+      assignmentRole: "lead",
+    });
+
+    expect(result).toMatchObject({ id: "assignment-1", userId: "member-1", isLead: true });
+    expect(mockDb.jobAssignment.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ userId: "member-1", assignmentRole: "lead" }) })
+    );
+  });
+
+  it("rejects assignment of a non-member with a clear error", async () => {
+    mockDb.job.findFirst.mockResolvedValue({ ...scheduledJob, description: "", priority: "medium" });
+    mockDb.organizationMembership.findMany.mockResolvedValue([]);
+
+    await expect(
+      new JobsService(mockDb as never).addAssignment("job-1", {
+        orgId: "org-1",
+        actor: { userId: "owner-1", orgId: "org-1", role: "owner" },
+        userId: "outsider-1",
+        assignmentRole: "technician",
+      })
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: "Assigned crew must be active members of this organization",
+    });
+    expect(mockDb.jobAssignment.create).not.toHaveBeenCalled();
+  });
+
+  it("pins duplicate assignment as a clear 409, not a silent second row", async () => {
+    mockDb.job.findFirst.mockResolvedValue({ ...scheduledJob, description: "", priority: "medium" });
+    mockDb.jobAssignment.findFirst.mockResolvedValue(null);
+    mockDb.jobAssignment.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+        code: "P2002",
+        clientVersion: "test",
+      })
+    );
+
+    await expect(
+      new JobsService(mockDb as never).addAssignment("job-1", {
+        orgId: "org-1",
+        actor: { userId: "dispatcher-1", orgId: "org-1", role: "dispatcher" },
+        userId: "tech-1",
+        assignmentRole: "technician",
+      })
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: "User tech-1 already has an active assignment on this job",
     });
   });
 

@@ -53,8 +53,10 @@ export class ProjectTasksService {
 
   async listAssignableMembers(orgId: string, projectId: string) {
     if (!await this.db.project.findFirst({ where: { id: projectId, orgId } })) throw new ApiError(404, "Project not found");
-    const members = await this.db.organizationMembership.findMany({ where: { orgId, status: "active", user: { isActive: true } }, select: { user: { select: { id: true, fullName: true, email: true } } }, orderBy: { userId: "asc" } });
-    return members.map(({ user }) => ({ userId: user.id, fullName: user.fullName, email: user.email, status: "active" }));
+    const members = await this.db.organizationMembership.findMany({ where: { orgId, status: "active", user: { isActive: true } }, select: { role: true, user: { select: { id: true, fullName: true, email: true } } }, orderBy: { userId: "asc" } });
+    // `role` is additive: the Dispatch crew picker reuses this existing
+    // members list and filters to assignable crew roles client-side.
+    return members.map(({ role, user }) => ({ userId: user.id, fullName: user.fullName, email: user.email, status: "active", role }));
   }
 
   async updateAssignedStatus(input: UpdateAssignedTaskStatusInput): Promise<ProjectTaskDTO> {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { DispatchJob } from "@/lib/api";
 import { withJobRevision } from "@/lib/job-revision";
@@ -13,6 +13,18 @@ type ScheduleConflictResult = {
   conflicts: unknown[];
   overrideAllowed: boolean;
 };
+
+type CrewMember = {
+  userId: string;
+  fullName: string | null;
+  email: string;
+  status: string;
+  role?: string;
+};
+
+// Mirrors ASSIGNABLE_CREW_ROLES in app/modules/jobs/service.ts: owner/admin
+// members who work the job are assignable crew, dispatcher is office-only.
+const ASSIGNABLE_CREW_ROLES = new Set(["technician", "owner", "admin"]);
 
 function toLocalInputValue(iso: string | null): string {
   if (!iso) return "";
@@ -37,9 +49,35 @@ export function DispatchJobActions({ job, canManageInvoiceReadiness }: { job: Di
   const [overrideConflict, setOverrideConflict] = useState(false);
   const [overrideReason, setOverrideReason] = useState("");
   const [confirmDispatchReversal, setConfirmDispatchReversal] = useState(false);
+  const [crewMembers, setCrewMembers] = useState<CrewMember[] | null>(null);
+  const [crewLoadError, setCrewLoadError] = useState<string | null>(job.project ? null : "Crew list unavailable for this job.");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState<string | null>(null);
+
+  // Reuse the existing project task-assignees members list (manager-gated,
+  // org-scoped) as the crew picker source instead of a raw UUID input.
+  useEffect(() => {
+    if (!open || crewMembers !== null || crewLoadError !== null) return;
+    if (!job.project) return;
+    let cancelled = false;
+    clientFetch<{ canAssign: boolean; members: CrewMember[] }>("/projects/" + job.project.id + "/task-assignees")
+      .then((result) => {
+        if (cancelled) return;
+        const assignedIds = new Set(job.assignedTechnicians.map((technician) => technician.userId));
+        setCrewMembers(
+          result.members.filter(
+            (member) => !assignedIds.has(member.userId) && (!member.role || ASSIGNABLE_CREW_ROLES.has(member.role))
+          )
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setCrewLoadError("Could not load the crew list.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, crewMembers, crewLoadError, job.project, job.assignedTechnicians]);
 
   async function run(label: string, operation: () => Promise<unknown>) {
     setBusy(label);
@@ -101,8 +139,20 @@ export function DispatchJobActions({ job, canManageInvoiceReadiness }: { job: Di
         <div className="mt-3 grid gap-3 rounded-lg border border-border/70 bg-muted/20 p-3 text-left" aria-label={"Actions for " + job.jobNumber}>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="grid gap-1 text-xs font-medium text-foreground">
-              Technician user ID
-              <input className={fieldClass} value={assignmentUserId} onChange={(event) => setAssignmentUserId(event.target.value)} placeholder="UUID from organization membership" />
+              Crew member
+              {crewLoadError ? (
+                <input className={fieldClass} value={assignmentUserId} onChange={(event) => setAssignmentUserId(event.target.value)} placeholder="Member user ID" aria-label="Crew member user ID (crew list unavailable)" />
+              ) : (
+                <select className={fieldClass} value={assignmentUserId} onChange={(event) => setAssignmentUserId(event.target.value)} disabled={crewMembers === null}>
+                  <option value="">{crewMembers === null ? "Loading crew…" : crewMembers.length === 0 ? "No assignable crew available" : "Select a crew member"}</option>
+                  {(crewMembers ?? []).map((member) => (
+                    <option key={member.userId} value={member.userId}>
+                      {(member.fullName || member.email) + (member.role ? " (" + member.role + ")" : "")}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {crewLoadError ? <span className="font-normal text-muted-foreground">{crewLoadError} Enter a member user ID instead.</span> : null}
             </label>
             <label className="grid gap-1 text-xs font-medium text-foreground">
               Assignment role
@@ -121,7 +171,7 @@ export function DispatchJobActions({ job, canManageInvoiceReadiness }: { job: Di
               className="rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
               onClick={() => run("Assigning", () => clientFetch("/jobs/" + job.id + "/assignments", { method: "POST", body: JSON.stringify({ userId: assignmentUserId.trim(), assignmentRole, isLead: assignmentRole === "lead" }) }))}
             >
-              {busy === "Assigning" ? "Assigning…" : "Assign technician"}
+              {busy === "Assigning" ? "Assigning…" : "Assign crew"}
             </button>
             {job.assignedTechnicians.map((technician) => (
               <button

@@ -2402,5 +2402,5 @@ export function reviewAthenaApproval(token: string, approvalId: string, decision
 
 
 export function getProjectTaskAssignees(token: string, projectId: string) {
-  return apiFetch<{ canAssign: boolean; members: Array<{ userId: string; fullName: string | null; email: string; status: string }> }>(`/api/v1/projects/${encodeURIComponent(projectId)}/task-assignees`, { token });
+  return apiFetch<{ canAssign: boolean; members: Array<{ userId: string; fullName: string | null; email: string; status: string; role?: string }> }>(`/api/v1/projects/${encodeURIComponent(projectId)}/task-assignees`, { token });
 }
