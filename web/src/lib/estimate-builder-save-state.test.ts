@@ -4,6 +4,7 @@ import {
   applyChecklistAttestation,
   applyChecklistValue,
   lineIntentFingerprint,
+  mergeChecklistFieldsWrittenSince,
   resolveLineIntent,
   type LineIntent,
 } from "./estimate-builder-save-state.ts";
@@ -108,4 +109,32 @@ test("fingerprints distinguish field boundaries and types", () => {
     lineIntentFingerprint(["catalog", "item-1", 1, true]),
     lineIntentFingerprint(["catalog", "item-1", 1, false]),
   );
+});
+
+// A line-add/pricing refresh still in flight when a checklist save
+// completes must not overwrite the confirmed timestamp with its older
+// GET payload (Codex P2 on PR #1405): the refresh replaces the whole
+// cache entry and cancelQueries cannot cancel its direct fetch.
+test("a stale refresh payload keeps checklist fields written since it started", () => {
+  const freshFromStaleGet = {
+    exclusionsReviewedAt: null as string | null,
+    priceSourcesReviewedAt: null as string | null,
+    totalPrice: 14000,
+  };
+  const currentCache = {
+    exclusionsReviewedAt: "2026-12-11T20:00:00.000Z" as string | null,
+    priceSourcesReviewedAt: null as string | null,
+    totalPrice: 13520,
+  };
+  const merged = mergeChecklistFieldsWrittenSince(freshFromStaleGet, currentCache, ["exclusionsReviewedAt"]);
+  // Confirmed tick survives; lines/total still come from the refresh.
+  assert.equal(merged.exclusionsReviewedAt, "2026-12-11T20:00:00.000Z");
+  assert.equal(merged.totalPrice, 14000);
+  assert.equal(merged.priceSourcesReviewedAt, null);
+});
+
+test("refresh merge is a no-op without writes since it started or a current cache", () => {
+  const fresh = { ...base, totalPrice: 14000 };
+  assert.equal(mergeChecklistFieldsWrittenSince(fresh, base, []), fresh);
+  assert.equal(mergeChecklistFieldsWrittenSince(fresh, undefined, ["exclusionsReviewedAt"]), fresh);
 });

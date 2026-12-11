@@ -31,6 +31,7 @@ test.beforeAll(async () => {
     import {Badge} from '@/components/ui/badge';
     import {cn} from '@/lib/utils';
     import {canAddReviewedEstimateCatalogItem} from '@/lib/estimate-catalog-review';
+    import {lineIntentFingerprint,resolveLineIntent} from '@/lib/estimate-builder-save-state';
     import {isHourlyUnitOfMeasure} from '@/lib/estimate-units';
     const costTypes=['labor','material','equipment','disposal','subcontractor','other'];
     const clientFetch=(url,options)=>{
@@ -120,13 +121,18 @@ for (const width of [390,768,1024,1440]) {
     expect(request.url).toBe('/estimates/synthetic-estimate/line-items');
     expect(request.payload).toMatchObject({costItemId:'fixture-1',quantity:2,section:'Synthetic demolition',costType:'disposal',taxable:true});
     expect(request.payload).not.toHaveProperty('unitCost');
+    expect(request.payload.sourceKey).toMatch(/^builder:/);
     await page.evaluate(()=> (window as unknown as {fail():void}).fail());
     await expect(page.getByRole('alert')).toHaveText('Synthetic add failure');
     await expect(search).toHaveValue('Debris handling');await expect(qty).toHaveValue('2');
     await expect(section).toHaveValue('Synthetic demolition');await expect(type).toHaveValue('disposal');await expect(taxable).toBeChecked();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     await page.screenshot({path:testInfo.outputPath(`catalog-failure-${width}.png`),fullPage:true});
-    await add.click();await page.evaluate(()=> (window as unknown as {finish():void}).finish());
+    await add.click();
+    // Retry of the same intent reuses its idempotency sourceKey (#1392).
+    const retryRequest=await page.evaluate(()=> (window as unknown as {request: {payload:Record<string,unknown>}}).request);
+    expect(retryRequest.payload.sourceKey).toBe(request.payload.sourceKey);
+    await page.evaluate(()=> (window as unknown as {finish():void}).finish());
     await expect(page.locator('output')).toHaveText('1');await expect(search).toBeFocused();
     await expect(search).toHaveValue('');await expect(section).toHaveValue('Demolition');await expect(qty).toHaveValue('1');
     await expect(type).toHaveValue('');await expect(taxable).not.toBeChecked();await expect(add).toBeDisabled();

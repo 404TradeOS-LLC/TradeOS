@@ -108,6 +108,17 @@ test("post-mutation refreshes apply only when still the latest request", async (
     /const sequence = \(estimateRefreshSequences\.get\(estimateId\) \?\? 0\) \+ 1;/,
   );
   assert.match(builder, /if \(estimateRefreshSequences\.get\(estimateId\) !== sequence\) return;/);
+
+  // Checklist writes stamp their field so a refresh already in flight
+  // overlays the newer attestation instead of clobbering the confirmed
+  // timestamp with its older GET payload (Codex P2 on PR #1405).
+  assert.match(builder, /function recordChecklistWrite\(estimateId: string, field: ChecklistField\) \{/);
+  assert.equal(
+    builder.match(/recordChecklistWrite\(estimateId, field\);/g)?.length,
+    3,
+    "optimistic tick, PATCH confirmation, and rollback each stamp the field",
+  );
+  assert.match(builder, /mergeChecklistFieldsWrittenSince\(/);
   assert.match(catalog, /const unitCostRefreshSequences = new Map<string, number>\(\);/);
   assert.match(
     catalog,

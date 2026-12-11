@@ -34,7 +34,7 @@ import { groupSavedDirectCosts } from "@/lib/estimate-direct-costs";
 import { isHourlyUnitOfMeasure } from "@/lib/estimate-units";
 import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
-import { applyChecklistAttestation, applyChecklistValue, lineIntentFingerprint, resolveLineIntent, type ChecklistField, type LineIntent } from "@/lib/estimate-builder-save-state";
+import { applyChecklistAttestation, applyChecklistValue, lineIntentFingerprint, mergeChecklistFieldsWrittenSince, resolveLineIntent, type ChecklistField, type LineIntent } from "@/lib/estimate-builder-save-state";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
 import { markupPromptState, serverPricingState, syncPricingEditorState, type PricingMode } from "@/lib/estimate-markup-prompt";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
@@ -117,12 +117,38 @@ interface AssemblyPreviewData {
 // the newer total.
 const estimateRefreshSequences = new Map<string, number>();
 
+// Checklist writes coordinate with the refresh sequencing above: each
+// optimistic tick, PATCH confirmation, and rollback stamps its field,
+// and a refresh that started before the stamp overlays the current
+// cache value for that field instead of replacing it with its older
+// GET payload (which read `null` before the PATCH landed). Without
+// this, a line-add/pricing refresh in flight during a checklist save
+// left the saved box unchecked and Finalize disabled until a reload.
+const estimateChecklistWriteStamps = new Map<string, Partial<Record<ChecklistField, number>>>();
+let estimateChecklistWriteCounter = 0;
+
+function recordChecklistWrite(estimateId: string, field: ChecklistField) {
+  const stamps = estimateChecklistWriteStamps.get(estimateId) ?? {};
+  stamps[field] = ++estimateChecklistWriteCounter;
+  estimateChecklistWriteStamps.set(estimateId, stamps);
+}
+
 async function refreshEstimateQuery(queryClient: QueryClient, estimateId: string) {
   const sequence = (estimateRefreshSequences.get(estimateId) ?? 0) + 1;
   estimateRefreshSequences.set(estimateId, sequence);
+  const checklistStampsAtStart = { ...estimateChecklistWriteStamps.get(estimateId) };
   await queryClient.cancelQueries({ queryKey: ["estimate", estimateId], exact: true });
-  const fresh = await clientFetch<EstimateDetail>(`/estimates/${estimateId}`, { cache: "no-store" });
+  const fetched = await clientFetch<EstimateDetail>(`/estimates/${estimateId}`, { cache: "no-store" });
   if (estimateRefreshSequences.get(estimateId) !== sequence) return;
+  const stampsNow = estimateChecklistWriteStamps.get(estimateId) ?? {};
+  const fieldsWrittenSince = (Object.keys(stampsNow) as ChecklistField[]).filter(
+    (field) => stampsNow[field] !== checklistStampsAtStart[field],
+  );
+  const fresh = mergeChecklistFieldsWrittenSince(
+    fetched,
+    queryClient.getQueryData<EstimateDetail>(["estimate", estimateId]),
+    fieldsWrittenSince,
+  );
   queryClient.setQueryData(["estimate", estimateId], fresh);
 }
 
@@ -1312,7 +1338,10 @@ function EstimateReviewChecklist({
   // timestamp, and a failed save rolls that field back without
   // disturbing the other box. No refresh GET follows the PATCH — the
   // response already carries the confirmed value, and a stale refresh
-  // landing late could only revert the other box's tick. The server
+  // landing late could only revert the other box's tick. Each cache
+  // write stamps its field (recordChecklistWrite) so a refresh already
+  // in flight overlays the newer attestation instead of clobbering it
+  // with its older GET payload. The server
   // finalize gate is unchanged and authoritative.
   const checklistMutation = (field: ChecklistField, bodyKey: "exclusionsReviewed" | "priceSourcesReviewed", setError: (message: string | null) => void) => ({
     mutationFn: (reviewed: boolean) =>
@@ -1323,6 +1352,7 @@ function EstimateReviewChecklist({
     onMutate: async (reviewed: boolean) => {
       await queryClient.cancelQueries({ queryKey: ["estimate", estimateId], exact: true });
       const previous = queryClient.getQueryData<EstimateDetail>(["estimate", estimateId])?.[field] ?? null;
+      recordChecklistWrite(estimateId, field);
       queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (old) =>
         applyChecklistAttestation(old, field, reviewed, new Date().toISOString()),
       );
@@ -1330,11 +1360,13 @@ function EstimateReviewChecklist({
     },
     onSuccess: (saved: Estimate) => {
       setError(null);
+      recordChecklistWrite(estimateId, field);
       queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (old) =>
         applyChecklistValue(old, field, saved[field]),
       );
     },
     onError: (err: unknown, _reviewed: boolean, context: { previous: string | null } | undefined) => {
+      recordChecklistWrite(estimateId, field);
       queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (old) =>
         applyChecklistValue(old, field, context?.previous ?? null),
       );

@@ -48,6 +48,28 @@ export function applyChecklistAttestation<T extends ChecklistState>(
   return applyChecklistValue(estimate, field, reviewed ? nowIso : null);
 }
 
+/**
+ * Overlay checklist fields written after a refresh GET started onto
+ * that refresh's payload. The refresh (line-add, pricing) fetches
+ * directly and replaces the whole cache entry, so a response read
+ * before a checklist PATCH landed would overwrite the confirmed
+ * timestamp with `null` and leave the saved box unchecked. Fields
+ * written since the refresh started keep their current cache value;
+ * everything else (lines, totals) comes from the fresh payload.
+ */
+export function mergeChecklistFieldsWrittenSince<T extends ChecklistState>(
+  fresh: T,
+  current: T | undefined,
+  fieldsWrittenSince: readonly ChecklistField[],
+): T {
+  if (!current || fieldsWrittenSince.length === 0) return fresh;
+  let merged = fresh;
+  for (const field of fieldsWrittenSince) {
+    merged = applyChecklistValue(merged, field, current[field]) ?? merged;
+  }
+  return merged;
+}
+
 export interface LineIntent {
   fingerprint: string;
   sourceKey: string;
