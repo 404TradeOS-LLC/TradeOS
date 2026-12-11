@@ -27,6 +27,8 @@ describe("athena-security detectSecrets()", () => {
     ["a credential-bearing URL", "postgres://user:hunter2@db.internal:5432/app", "credential_bearing_url"],
     ["a credential-bearing URL embedded in free text", "deploy with postgres://user:hunter2@db.internal/prod", "credential_bearing_url"],
     ["a password-only URL embedded in free text", "Previous connection: redis://:example-password@cache.example/jobs", "credential_bearing_url"],
+    ["a credential-bearing URL with a query string after the host", "postgres://user:hunter2@db.internal:5432/app?sslmode=require", "credential_bearing_url"],
+    ["a credential-bearing URL with a fragment after the host", "postgres://user:hunter2@db.internal/app#section", "credential_bearing_url"],
   ])("flags %s via the matching string pattern detector", (_label, value, detectorName) => {
     const result = detectSecrets(value);
     expect(result.detected).toBe(true);
@@ -41,6 +43,8 @@ describe("athena-security detectSecrets()", () => {
   it.each([
     "See https://example.com:8080/docs and https://example.org/notes.",
     "See https://example.com/docs/author:name@example.org.",
+    "See https://example.com?x=a:b@c",
+    "See https://example.com#x=a:b@c",
   ])("leaves public URLs with no password unchanged", (value) => {
     expect(detectSecrets(value)).toEqual({ detected: false, detectorNames: [] });
     expect(redactSecrets(value).data).toBe(value);

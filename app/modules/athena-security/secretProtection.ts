@@ -32,7 +32,10 @@ const STRING_SECRET_PATTERNS: { name: string; pattern: RegExp }[] = [
 ];
 
 function hasCredentialBearingUrl(value: string): boolean {
-  const userInfo = /[^\s/@:]*:[^\s/@]+@/y;
+  // Userinfo matching must not cross `/`, `?`, or `#`: a `:`/`@` pair in a
+  // query string or fragment (e.g. `https://example.com?x=a:b@c`) is not a
+  // username/password, only userinfo before the host is.
+  const userInfo = /[^\s/@:?#]*:[^\s/@?#]+@/y;
   // Start only at actual URL separators. Scheme and user-info scans stop at
   // each URL boundary, including when a note contains several URLs.
   for (const separator of value.matchAll(/:\/\//g)) {
