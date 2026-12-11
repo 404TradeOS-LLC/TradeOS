@@ -289,6 +289,10 @@ test("job-scoped Athena route gates by DES-4 roles and wires Confirm Write to th
   assert.match(routePage, /job\.assignedTechnicians/);
   assert.match(routePage, /technician_not_assigned/);
   assert.match(routePage, /\/field\?job=/);
+  // DES-4 D2: a job invisible to the actor (scoped API 404) must route
+  // through the designed denied redirect, not throw to the error boundary.
+  assert.match(routePage, /jobAthenaNotVisibleRedirect/);
+  assert.match(routePage, /error\.status === 404/);
   assert.match(routePage, /canReviewAthenaApprovals/);
   assert.match(routePage, /JobAthenaWorkspace/);
   assert.doesNotMatch(routePage, /getAthenaOperatorContext|getAthenaObservabilityOverview/);
