@@ -112,6 +112,26 @@ test("pricing editor sync is a no-op when the server state is unchanged", () => 
   assert.equal(synced.lastServer, lastServer);
 });
 
+test("pricing editor adopts prompt markup after saving 0.0 (numeric compare)", () => {
+  const synced = syncPricingEditorState(
+    { mode: "markup", value: "0.0" },
+    serverPricingState(0, null),
+    serverPricingState(18, null),
+  );
+  assert.deepEqual(synced.editor, { mode: "markup", value: "18" });
+});
+
+test("pricing editor keeps empty or invalid input as unsaved divergence", () => {
+  for (const value of ["", "abc"]) {
+    const synced = syncPricingEditorState(
+      { mode: "markup", value },
+      serverPricingState(0, null),
+      serverPricingState(18, null),
+    );
+    assert.equal(synced.editor.value, value);
+  }
+});
+
 test("serverPricingState prefers target margin when set", () => {
   assert.deepEqual(serverPricingState(0, 25), { mode: "targetMargin", value: "25" });
   assert.deepEqual(serverPricingState(null, null), { mode: "markup", value: "0" });

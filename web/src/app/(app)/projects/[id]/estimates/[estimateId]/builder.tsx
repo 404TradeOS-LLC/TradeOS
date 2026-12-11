@@ -247,12 +247,22 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
 
   const applySuggestedMarkup = useMutation({
     mutationFn: (markupPct: number) =>
-      clientFetch(`/estimates/${estimateId}/pricing-mode`, {
+      clientFetch<Estimate>(`/estimates/${estimateId}/pricing-mode`, {
         method: "POST",
         body: JSON.stringify({ mode: "markup", markupPct }),
       }),
     onMutate: () => ({ previousTotalMinor: estimate ? toMinorUnits(estimate.totalPrice) : null }),
-    onSuccess: (_data, _variables, context) => invalidate("Markup applied", context?.previousTotalMinor),
+    onSuccess: (updated, _variables, context) => {
+      // Reconcile the confirmed pricing response into the cache before
+      // refreshing: if the detail GET then fails, the prompt and Review
+      // must not keep showing the pre-apply 0% total while Finalize
+      // locks the saved total unseen. Line items are preserved — the
+      // pricing-mode response carries pricing fields only.
+      queryClient.setQueryData<EstimateDetail>(estimateKey, (current) =>
+        current ? { ...current, ...updated, lineItems: current.lineItems } : current,
+      );
+      invalidate("Markup applied", context?.previousTotalMinor);
+    },
   });
 
   const removeLineItem = useMutation({

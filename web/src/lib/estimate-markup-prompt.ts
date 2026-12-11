@@ -69,8 +69,19 @@ export function serverPricingState(
   };
 }
 
+function samePricingValue(a: string, b: string): boolean {
+  if (a === b) return true;
+  // Compare by numeric value, not raw text: saving "0.0" stores 0, and
+  // the editor retaining "0.0" must not read as an unsaved edit when
+  // the prompt applies markup. Empty/invalid input stays distinct.
+  if (a.trim() === "" || b.trim() === "") return false;
+  const parsedA = Number(a);
+  const parsedB = Number(b);
+  return Number.isFinite(parsedA) && Number.isFinite(parsedB) && parsedA === parsedB;
+}
+
 function samePricingState(a: PricingEditorState, b: PricingEditorState): boolean {
-  return a.mode === b.mode && a.value === b.value;
+  return a.mode === b.mode && samePricingValue(a.value, b.value);
 }
 
 export function syncPricingEditorState(
