@@ -117,6 +117,80 @@ describe("F3 supplier price refresh fetcher", () => {
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
+  it("refuses normalized-unit rows instead of labelling a package price per LF/SF", async () => {
+    // Rewall: baseline $0.42/LF for a 10-ft piece; the Shopify variant
+    // price is the whole piece ($4.20). Returning it as $4.20/LF would
+    // overstate the price 10x, and no package quantity is recorded.
+    const rewall = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productKey: "JONES-REINFORCING-REWALL-8IN",
+        productName: 'Rewall For 8" Block',
+        materialName: 'Rewall Ladder-Type Masonry Joint Reinforcement for 8" Block (10\')',
+        price: 0.42,
+        unit: "LF",
+        sourceUrl: "https://jonesandsons.com/products/rewall-for-8-block",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: 'Rewall For 8" Block',
+          variants: [{ title: "Default Title", price: 420, available: true }],
+        }),
+      }
+    );
+    expect(rewall).toMatchObject({ status: "unverifiable", code: "unit_conversion_unproven" });
+
+    // Plastic sheeting: baseline $0.03/SF for a whole 10' x 100' roll.
+    const sheeting = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productKey: "JONES-VAPOR-BARRIER-POLY-4MIL-10X100",
+        productName: "10′ x 100′ Clear Plastic Sheeting 4 Mil",
+        materialName: "Clear Polyethylene Sheeting 4 Mil (10' x 100', 1000 SF)",
+        price: 0.03,
+        unit: "SF",
+        sourceUrl: "https://jonesandsons.com/products/10-x-100-clear-plastic-sheeting-4-mil",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "10′ x 100′ Clear Plastic Sheeting 4 Mil",
+          variants: [{ title: "Default Title", price: 3000, available: true }],
+        }),
+      }
+    );
+    expect(sheeting).toMatchObject({ status: "unverifiable", code: "unit_conversion_unproven" });
+  });
+
+  it("still verifies purchase-unit rows where the variant price is the row-unit price", async () => {
+    const outcome = await refreshSupplierPrice(
+      { ...jonesRow, unit: "BAG", productName: "80 lb Concrete Mix", sourceUrl: "https://jonesandsons.com/products/80-lb-concrete-mix" },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "80 lb Concrete Mix",
+          variants: [{ title: "Default Title", price: 695, available: true }],
+        }),
+      }
+    );
+    expect(outcome).toMatchObject({ status: "verified", price: 6.95, unit: "BAG" });
+  });
+
+  it("returns invalid_response for a null product or null variant instead of throwing", async () => {
+    const nullProduct = await refreshSupplierPrice(jonesRow, {
+      now,
+      fetchFn: fetchReturning(null),
+    });
+    expect(nullProduct).toMatchObject({ status: "unverifiable", code: "invalid_response" });
+
+    const nullVariant = await refreshSupplierPrice(jonesRow, {
+      now,
+      fetchFn: fetchReturning({ title: '8" 3 Hole Block', variants: [null] }),
+    });
+    expect(nullVariant).toMatchObject({ status: "unverifiable", code: "invalid_response" });
+  });
+
   it("reports fetch failures honestly instead of fabricating a quote", async () => {
     const outcome = await refreshSupplierPrice(jonesRow, {
       now,

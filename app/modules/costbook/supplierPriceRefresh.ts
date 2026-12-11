@@ -13,7 +13,8 @@ import type { SupplierPriceObservation } from "./supplierPrices47802";
  *   No network call is made and no quote is fabricated.
  * - `unverifiable` — the source was reachable but this row could not be
  *   proven (collection-page identifier, title mismatch, branch spread,
- *   unavailable variant, fetch/parse failure). The row keeps its old
+ *   unavailable variant, normalized unit with no proven package
+ *   conversion, fetch/parse failure). The row keeps its old
  *   observation date and ages out honestly; it joins the corrected-
  *   identifier worklist in the runbook.
  *
@@ -34,6 +35,7 @@ export type RefreshUnverifiableCode =
   | "title_mismatch"
   | "branch_variant_required"
   | "variant_unavailable"
+  | "unit_conversion_unproven"
   | "fetch_failed"
   | "invalid_response";
 
@@ -102,6 +104,39 @@ export interface SupplierPriceRefreshDeps {
 const JONES_PRODUCT_HANDLE = /^https:\/\/jonesandsons\.com\/products\/([a-z0-9][a-z0-9-]*)\/?(?:[?#].*)?$/;
 const MAX_RESPONSE_BYTES = 2_000_000;
 
+/**
+ * Units where one Shopify variant is one purchase unit, so the variant
+ * price already IS the price in the row's unit (one block, one bag, one
+ * ton of aggregate, ...). Baseline rows in any other unit (LF, SF, ...)
+ * store a normalized price the workbook derived by dividing a package
+ * price by a package quantity — e.g. Rewall is a 10-ft piece priced per
+ * LF, plastic sheeting is a whole roll priced per SF. The row carries
+ * no package-quantity field, so that conversion cannot be proven here;
+ * returning the package price labelled with the normalized unit would
+ * overstate it by the package quantity. Per the runbook, such rows are
+ * unverifiable until a proven conversion is recorded — never guessed
+ * from the material name.
+ */
+const PURCHASE_UNITS = new Set([
+  "EA",
+  "EACH",
+  "BAG",
+  "BOX",
+  "CAN",
+  "GAL",
+  "GALLON",
+  "LOAD",
+  "PAIL",
+  "PALLET",
+  "ROLL",
+  "SET",
+  "TON",
+]);
+
+function isPurchaseUnit(unit: string): boolean {
+  return PURCHASE_UNITS.has(unit.trim().toUpperCase().replace(/^\$\//, ""));
+}
+
 interface JonesVariant {
   title: string;
   /** Shopify variant price, in cents. */
@@ -162,6 +197,13 @@ async function refreshJonesAndSons(
     );
   }
 
+  if (!isPurchaseUnit(row.unit)) {
+    return unverifiable(
+      "unit_conversion_unproven",
+      `Baseline price is normalized per ${row.unit}, but the Shopify variant price is for a whole package/piece and no proven package quantity is recorded for this row; refusing to label a package price as per-${row.unit}. Record the workbook package conversion before refresh.`
+    );
+  }
+
   const fetchFn = deps.fetchFn ?? fetch;
   const productUrl = `https://jonesandsons.com/products/${handle}`;
   let payload: unknown;
@@ -186,6 +228,9 @@ async function refreshJonesAndSons(
     );
   }
 
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+    return unverifiable("invalid_response", "Jones & Sons product response is not a product object.");
+  }
   const product = payload as { title?: unknown; variants?: unknown };
   if (typeof product.title !== "string" || !Array.isArray(product.variants)) {
     return unverifiable("invalid_response", "Jones & Sons product response has no title/variants.");
@@ -199,6 +244,9 @@ async function refreshJonesAndSons(
 
   const variants: JonesVariant[] = [];
   for (const raw of product.variants) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      return unverifiable("invalid_response", "Jones & Sons variant is not an object.");
+    }
     const variant = raw as { title?: unknown; price?: unknown; available?: unknown };
     if (
       typeof variant.title !== "string" ||
