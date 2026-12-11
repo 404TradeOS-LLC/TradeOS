@@ -10,6 +10,7 @@ const mockPrisma = {
   },
   siteVisit: {
     findFirst: jest.fn(),
+    findMany: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
   },
@@ -381,5 +382,93 @@ describe("siteVisitsController.update", () => {
       where: expect.objectContaining({ id: "visit-1", projectId: "project-foreign", project: { orgId: "org-2" } }),
     }));
     expect(mockPrisma.siteVisit.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("siteVisitsController.listByOrganization", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  function listReqRes(query: Record<string, string>) {
+    const { req, res } = mockReqRes("org-1", {});
+    (req as unknown as { query: Record<string, string> }).query = query;
+    return { req, res };
+  }
+
+  it("returns scheduled visits in the inclusive window, org-scoped, with project/job context (#1401)", async () => {
+    mockPrisma.siteVisit.findMany.mockResolvedValue([
+      {
+        id: "visit-1",
+        projectId: "project-1",
+        jobId: "job-1",
+        scheduledAt: new Date("2026-12-23T15:00:00.000Z"),
+        capturedAt: null,
+        project: { id: "project-1", name: "Smith Residence", status: "lead", customer: { name: "Smith" } },
+        job: { id: "job-1", title: "Deck build" },
+      },
+    ]);
+    const { req, res } = listReqRes({
+      limit: "100",
+      scheduledFrom: "2026-12-21T05:00:00.000Z",
+      scheduledTo: "2026-12-28T04:59:59.999Z",
+    });
+
+    await siteVisitsController.listByOrganization(req, res);
+
+    expect(mockPrisma.siteVisit.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          project: { orgId: "org-1" },
+          scheduledAt: {
+            not: null,
+            gte: new Date("2026-12-21T05:00:00.000Z"),
+            lte: new Date("2026-12-28T04:59:59.999Z"),
+          },
+        },
+        orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
+        take: 100,
+      })
+    );
+    expect(res.json).toHaveBeenCalledWith([
+      {
+        id: "visit-1",
+        projectId: "project-1",
+        jobId: "job-1",
+        scheduledAt: "2026-12-23T15:00:00.000Z",
+        capturedAt: null,
+        projectName: "Smith Residence",
+        projectStatus: "lead",
+        customerName: "Smith",
+        jobTitle: "Deck build",
+      },
+    ]);
+  });
+
+  it("defaults to a bounded scheduled-only feed without a window", async () => {
+    mockPrisma.siteVisit.findMany.mockResolvedValue([]);
+    const { req, res } = listReqRes({});
+
+    await siteVisitsController.listByOrganization(req, res);
+
+    expect(mockPrisma.siteVisit.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { project: { orgId: "org-1" }, scheduledAt: { not: null } },
+        take: 100,
+      })
+    );
+    expect(res.json).toHaveBeenCalledWith([]);
+  });
+
+  it("rejects an inverted scheduled window", async () => {
+    const { req, res } = listReqRes({
+      scheduledFrom: "2026-12-28T05:00:00.000Z",
+      scheduledTo: "2026-12-21T05:00:00.000Z",
+    });
+
+    await expect(siteVisitsController.listByOrganization(req, res)).rejects.toThrow(
+      "scheduledTo must be at or after scheduledFrom"
+    );
+    expect(mockPrisma.siteVisit.findMany).not.toHaveBeenCalled();
   });
 });

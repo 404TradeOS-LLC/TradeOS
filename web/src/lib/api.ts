@@ -1372,6 +1372,46 @@ export function listOrganizationProjectTasks(
   );
 }
 
+export interface OrganizationSiteVisit {
+  id: string;
+  projectId: string;
+  jobId: string | null;
+  /** Planned instant; the org feed only returns visits that have one (#1401). */
+  scheduledAt: string;
+  capturedAt: string | null;
+  projectName: string;
+  projectStatus: ProjectStatus;
+  customerName: string | null;
+  jobTitle: string | null;
+}
+
+export function listOrganizationSiteVisits(
+  token: string,
+  input: {
+    limit?: number;
+    /** Inclusive scheduled-time window for calendar surfaces (#1401). */
+    scheduledFrom?: string;
+    scheduledTo?: string;
+    signal?: AbortSignal;
+  } = {}
+) {
+  const params = new URLSearchParams();
+  if (input.limit) params.set("limit", String(input.limit));
+  if (input.scheduledFrom) params.set("scheduledFrom", input.scheduledFrom);
+  if (input.scheduledTo) params.set("scheduledTo", input.scheduledTo);
+
+  const suffix = params.size > 0 ? `?${params.toString()}` : "";
+  return apiFetch<OrganizationSiteVisit[]>(`/api/v1/projects/site-visits${suffix}`, {
+    token,
+    signal: input.signal,
+  }).then((visits) =>
+    visits.map((visit) => ({
+      ...visit,
+      projectStatus: normalizeStatus(visit.projectStatus, legacyProjectStatusMap, projectStatuses, "lead"),
+    }))
+  );
+}
+
 export function listActivityEvents(
   token: string,
   input: {

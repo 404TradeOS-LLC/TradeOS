@@ -98,6 +98,15 @@ const siteVisitSchema = z.object({
 
 const siteVisitUpdateSchema = siteVisitSchema;
 
+// Org-wide scheduled-visits feed for calendar surfaces (#1401), analogous to
+// the org task feed's dueFrom/dueTo window (#1396). Bounds are inclusive
+// instants; callers convert an exclusive range end before querying.
+const siteVisitListQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  scheduledFrom: z.string().datetime().optional(),
+  scheduledTo: z.string().datetime().optional(),
+});
+
 const projectFileSchema = z.object({
   fileType: z.string().min(1),
   fileUrl: z.string().url(),
@@ -338,6 +347,64 @@ export const projectsController = {
 };
 
 export const siteVisitsController = {
+  // Org-wide scheduled site visits for calendar surfaces (#1401), analogous
+  // to the org task feed (#1396): crm.read, org-scoped through the project
+  // relation inside the existing auth/RLS session stack, bounded limit,
+  // inclusive scheduledAt window. Only visits with a scheduled time are
+  // returned — arrival actuals are never presented as appointments.
+  // Captured visits keep their scheduled slot (like completed jobs on the
+  // board); capturedAt rides along so the UI can label them honestly.
+  async listByOrganization(req: Request, res: Response) {
+    requirePermissions(req, ["crm.read"]);
+    const query = siteVisitListQuerySchema.parse(req.query);
+    const scheduledFrom = query.scheduledFrom ? new Date(query.scheduledFrom) : undefined;
+    const scheduledTo = query.scheduledTo ? new Date(query.scheduledTo) : undefined;
+    if (scheduledFrom && scheduledTo && scheduledTo < scheduledFrom) {
+      throw new ApiError(400, "scheduledTo must be at or after scheduledFrom");
+    }
+    const visits = await prisma.siteVisit.findMany({
+      where: {
+        project: { orgId: requireOrgId(req) },
+        scheduledAt: {
+          not: null,
+          ...(scheduledFrom ? { gte: scheduledFrom } : {}),
+          ...(scheduledTo ? { lte: scheduledTo } : {}),
+        },
+      },
+      select: {
+        id: true,
+        projectId: true,
+        jobId: true,
+        scheduledAt: true,
+        capturedAt: true,
+        project: {
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            customer: { select: { name: true } },
+          },
+        },
+        job: { select: { id: true, title: true } },
+      },
+      orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
+      take: query.limit ?? 100,
+    });
+    res.json(
+      visits.map((visit) => ({
+        id: visit.id,
+        projectId: visit.projectId,
+        jobId: visit.jobId,
+        scheduledAt: visit.scheduledAt?.toISOString() ?? null,
+        capturedAt: visit.capturedAt?.toISOString() ?? null,
+        projectName: visit.project.name,
+        projectStatus: normalizeProjectStatus(visit.project.status),
+        customerName: visit.project.customer?.name ?? null,
+        jobTitle: visit.job?.title ?? null,
+      }))
+    );
+  },
+
   async listByProject(req: Request, res: Response) {
     requirePermissions(req, ["crm.read"]);
     const project = await prisma.project.findFirst({ where: { id: req.params.id, orgId: requireOrgId(req) } });

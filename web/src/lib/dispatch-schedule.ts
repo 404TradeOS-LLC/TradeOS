@@ -18,6 +18,11 @@ export interface DatedTask {
   dueDate: string | null;
 }
 
+export interface ScheduledSiteVisit {
+  id: string;
+  scheduledAt: string | null;
+}
+
 export interface JobDayEntry<J extends SchedulableJob> {
   kind: "job";
   job: J;
@@ -38,14 +43,26 @@ export interface TaskDayEntry<T extends DatedTask> {
   dayKey: string;
 }
 
-export type WeekEntry<J extends SchedulableJob, T extends DatedTask> =
-  | JobDayEntry<J>
-  | TaskDayEntry<T>;
+export interface SiteVisitDayEntry<V extends ScheduledSiteVisit> {
+  kind: "site-visit";
+  visit: V;
+  dayKey: string;
+}
 
-export interface WeekDayGroup<J extends SchedulableJob, T extends DatedTask> {
+export type WeekEntry<
+  J extends SchedulableJob,
+  T extends DatedTask,
+  V extends ScheduledSiteVisit = ScheduledSiteVisit,
+> = JobDayEntry<J> | TaskDayEntry<T> | SiteVisitDayEntry<V>;
+
+export interface WeekDayGroup<
+  J extends SchedulableJob,
+  T extends DatedTask,
+  V extends ScheduledSiteVisit = ScheduledSiteVisit,
+> {
   key: string;
   label: string;
-  entries: WeekEntry<J, T>[];
+  entries: WeekEntry<J, T, V>[];
 }
 
 /** Local calendar date (YYYY-MM-DD) of an instant in the org timezone. */
@@ -160,22 +177,29 @@ export function occupiedDayKeys(
 
 /**
  * Group jobs (expanded across every occupied day, clipped to the visible
- * range) and dated tasks into ordered local-day groups for the week board.
- * `rangeEndIso` is the exclusive range end (start of the day after the
- * window), matching DispatchSummary's weekRangeUtc contract.
+ * range), scheduled site visits, and dated tasks into ordered local-day
+ * groups for the week board. `rangeEndIso` is the exclusive range end
+ * (start of the day after the window), matching DispatchSummary's
+ * weekRangeUtc contract. Within a day, entries render jobs first, then
+ * site visits (by scheduled time), then tasks.
  */
-export function groupWeekEntries<J extends SchedulableJob, T extends DatedTask>(
+export function groupWeekEntries<
+  J extends SchedulableJob,
+  T extends DatedTask,
+  V extends ScheduledSiteVisit = ScheduledSiteVisit,
+>(
   jobs: J[],
   tasks: T[],
   timezone: string,
   rangeStartIso: string,
-  rangeEndIso: string
-): WeekDayGroup<J, T>[] {
+  rangeEndIso: string,
+  siteVisits: V[] = []
+): WeekDayGroup<J, T, V>[] {
   const firstVisibleKey = localDateKey(rangeStartIso, timezone);
   const lastVisibleKey = shiftDateKey(localDateKey(rangeEndIso, timezone), -1);
 
-  const groups = new Map<string, WeekEntry<J, T>[]>();
-  const push = (dayKey: string, entry: WeekEntry<J, T>) => {
+  const groups = new Map<string, WeekEntry<J, T, V>[]>();
+  const push = (dayKey: string, entry: WeekEntry<J, T, V>) => {
     const current = groups.get(dayKey) ?? [];
     current.push(entry);
     groups.set(dayKey, current);
@@ -205,6 +229,21 @@ export function groupWeekEntries<J extends SchedulableJob, T extends DatedTask>(
         continuesAfter: span.lastKey > lastVisibleKey,
       });
     }
+  }
+
+  const sortedVisits = [...siteVisits].sort((a, b) =>
+    (a.scheduledAt ?? "").localeCompare(b.scheduledAt ?? "")
+  );
+  for (const visit of sortedVisits) {
+    if (!visit.scheduledAt) continue;
+    // scheduledAt is a true instant (unlike date-only task due dates), so
+    // the org-local calendar day decides placement. A visit exactly at the
+    // exclusive range end lands on the first day after the window and is
+    // excluded, matching jobs/tasks boundary behavior.
+    if (!Number.isFinite(new Date(visit.scheduledAt).getTime())) continue;
+    const dayKey = localDateKey(visit.scheduledAt, timezone);
+    if (dayKey < firstVisibleKey || dayKey > lastVisibleKey) continue;
+    push(dayKey, { kind: "site-visit", visit, dayKey });
   }
 
   const sortedTasks = [...tasks].sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? ""));
