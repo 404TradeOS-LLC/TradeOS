@@ -118,7 +118,9 @@ export class CostbookPricingService {
    * (freshness "reject", confidence "STALE", D2 warning) instead of
    * silently disappearing into a price gap — the 47802 baseline lapse
    * accepted 2026-12-11 depends on this. The stale query runs only on
-   * that gap path and is bounded to the most recent observations.
+   * that gap path and is bounded to the most recent observations. A
+   * fresh refusal (multi-supplier legacy key, incompatible comparison
+   * units) is not a gap: it returns null without consulting stale rows.
    */
   async resolveCanonicalPrice(orgId: string, input: ResolveCanonicalPriceInput): Promise<ResolvedPrice | null> {
     const identity = resolveCanonicalPriceIdentity(input.canonicalMaterialKey);
@@ -160,12 +162,21 @@ export class CostbookPricingService {
       ...(take !== undefined ? { take } : {}),
       });
 
+    // "refused" (identity ambiguity / incompatible comparison units) is
+    // NOT the same as "empty" (no eligible evidence): a fresh refusal
+    // must never fall through to the stale subset, or aged-out evidence
+    // would silently override a current safeguard. Only an empty fresh
+    // result opens the stale gap path below.
+    type ResolveRowsOutcome =
+      | { status: "resolved"; price: ResolvedPrice }
+      | { status: "refused" }
+      | { status: "empty" };
     const resolveRows = (
       rows: Awaited<ReturnType<typeof loadRows>>
-    ): ResolvedPrice | null => {
+    ): ResolveRowsOutcome => {
     if (!allowCrossSupplier) {
       const supplierIds = new Set(rows.map((row) => row.supplierProduct.supplier.id));
-      if (supplierIds.size > 1) return null;
+      if (supplierIds.size > 1) return { status: "refused" };
     } else if (!input.unit) {
       const comparisonUnits = new Set(rows.flatMap((row) => {
         const normalizedPairAvailable =
@@ -181,10 +192,10 @@ export class CostbookPricingService {
             : row.purchaseUnit ?? row.supplierProduct.purchaseUnit
         )];
       }));
-      if (comparisonUnits.size > 1) return null;
+      if (comparisonUnits.size > 1) return { status: "refused" };
     }
 
-    return resolvePrice({
+    const resolved = resolvePrice({
       tenantId: orgId,
       canonicalMaterialKey,
       unit: input.unit,
@@ -236,15 +247,20 @@ export class CostbookPricingService {
         }];
       }),
     });
+    return resolved ? { status: "resolved", price: resolved } : { status: "empty" };
     };
 
     const fresh = resolveRows(await loadRows({ gte: freshnessFloor, lte: now }));
-    if (fresh) return fresh;
+    if (fresh.status === "resolved") return fresh.price;
+    // A fresh identity/unit refusal stands: stale evidence must not
+    // bypass the safeguard that current evidence just triggered.
+    if (fresh.status === "refused") return null;
 
     // Gap path only: aged-out retail-baseline evidence, most recent first,
     // bounded. resolvePrice labels it stale (D2); it never reads current.
     const staleRows = await loadRows({ lt: freshnessFloor, lte: now }, 50);
-    return resolveRows(staleRows);
+    const stale = resolveRows(staleRows);
+    return stale.status === "resolved" ? stale.price : null;
   }
   async listHistoryPage(orgId: string, filter: CostbookPriceHistoryPageFilter = {}): Promise<CostbookPriceHistoryPage> {
     const createdAt = filter.from || filter.to

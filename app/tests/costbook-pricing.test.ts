@@ -516,6 +516,175 @@ describe("CostbookPricingService", () => {
     expect(resolved?.warnings.join(" ")).toContain("confirm before quoting");
   });
 
+  it("does not let stale evidence bypass a fresh multi-supplier legacy refusal", async () => {
+    const base = {
+      normalizedUnitPrice: 9.25,
+      effectivePrice: 9.25,
+      salePrice: null,
+      regularPrice: 9.75,
+      currency: "USD",
+      normalizedUnit: "EACH",
+      purchaseUnit: "EA",
+      sourceConfidence: "high",
+      storeName: "Terre Haute",
+      marketCode: "terre-haute-in",
+      city: "Terre Haute",
+      state: "IN",
+      postalCode: "47802",
+      sourceUrl: "https://example.test/legacy-widget",
+    };
+    const row = (id: string, supplierId: string, observedAt: Date) => ({
+      ...base,
+      id,
+      observedAt,
+      supplierProduct: {
+        name: "Legacy widget",
+        description: null,
+        packageDescription: null,
+        purchaseUnit: "EA",
+        supplier: { id: supplierId, name: supplierId },
+      },
+    });
+    // Two current suppliers share the legacy exact key (identity
+    // refusal); one aged-out observation would resolve on its own.
+    // The refusal must stand — the stale query must not even run.
+    mockPrisma.supplierPriceObservation.findMany.mockImplementation(
+      async (query: { where: { observedAt: { lt?: Date } } }) =>
+        query.where.observedAt.lt
+          ? [row("obs-stale-a", "supplier-a", new Date("2026-09-01T12:00:00.000Z"))]
+          : [
+              row("obs-fresh-a", "supplier-a", new Date("2026-12-01T12:00:00.000Z")),
+              row("obs-fresh-b", "supplier-b", new Date("2026-12-01T12:00:00.000Z")),
+            ]
+    );
+
+    await expect(new CostbookPricingService().resolveCanonicalPrice("org-1", {
+      canonicalMaterialKey: "LEGACY-WIDGET",
+      now: new Date("2026-12-11T12:00:00.000Z"),
+    })).resolves.toBeNull();
+    expect(mockPrisma.supplierPriceObservation.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let stale evidence bypass a fresh incompatible-units refusal", async () => {
+    const base = {
+      salePrice: null,
+      regularPrice: null,
+      currency: "USD",
+      sourceConfidence: "high",
+      storeName: "Terre Haute",
+      marketCode: "terre-haute-in",
+      city: "Terre Haute",
+      state: "IN",
+      postalCode: "47802",
+      sourceUrl: "https://example.test/stud",
+      supplierProduct: {
+        name: "2 in. x 4 in. x 92-5/8 in. SPF Precut Stud",
+        description: null,
+        packageDescription: null,
+        purchaseUnit: "EA",
+        supplier: { id: "supplier-a", name: "Supplier A" },
+      },
+    };
+    // Fresh governed evidence mixes LINEAR_FT and EACH with no explicit
+    // unit requested (unit refusal); the stale subset is uniform EACH
+    // and would resolve. The refusal must stand.
+    const freshRows = [
+        {
+          ...base,
+          id: "obs-fresh-lf",
+          normalizedUnitPrice: 0.48,
+          effectivePrice: 0.48,
+          normalizedUnit: "LINEAR_FT",
+          purchaseUnit: "LF",
+          observedAt: new Date("2026-12-01T12:00:00.000Z"),
+        },
+        {
+          ...base,
+          id: "obs-fresh-each",
+          normalizedUnitPrice: 4.25,
+          effectivePrice: 4.25,
+          normalizedUnit: "EACH",
+          purchaseUnit: "EA",
+          observedAt: new Date("2026-12-01T12:00:00.000Z"),
+        },
+      ];
+    const staleRows = [
+        {
+          ...base,
+          id: "obs-stale-each",
+          normalizedUnitPrice: 4.25,
+          effectivePrice: 4.25,
+          normalizedUnit: "EACH",
+          purchaseUnit: "EA",
+          observedAt: new Date("2026-09-01T12:00:00.000Z"),
+        },
+      ];
+    mockPrisma.supplierPriceObservation.findMany.mockImplementation(
+      async (query: { where: { observedAt: { lt?: Date } } }) =>
+        query.where.observedAt.lt ? staleRows : freshRows
+    );
+
+    await expect(new CostbookPricingService().resolveCanonicalPrice("org-1", {
+      canonicalMaterialKey: "LUMBER.SPF.STUD.2X4.92_5_8IN",
+      now: new Date("2026-12-11T12:00:00.000Z"),
+    })).resolves.toBeNull();
+    expect(mockPrisma.supplierPriceObservation.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("still uses the stale fallback when fresh evidence is merely ineligible", async () => {
+    const staleRow = {
+      id: "obs-stale-only",
+      normalizedUnitPrice: 4.25,
+      effectivePrice: 4.25,
+      salePrice: null,
+      regularPrice: 4.49,
+      currency: "USD",
+      normalizedUnit: "EACH",
+      purchaseUnit: "EA",
+      sourceConfidence: "high",
+      observedAt: new Date("2026-09-13T12:00:00.000Z"),
+      storeName: "Terre Haute",
+      marketCode: "terre-haute-in",
+      city: "Terre Haute",
+      state: "IN",
+      postalCode: "47802",
+      sourceUrl: "https://example.test/lapsed-stud",
+      supplierProduct: {
+        name: "2 in. x 4 in. x 8 ft. SPF Stud",
+        description: null,
+        packageDescription: null,
+        purchaseUnit: "EA",
+        supplier: { id: "supplier-1", name: "Example Supplier" },
+      },
+    };
+    // Fresh row exists but carries no usable price (ineligible, not a
+    // refusal), so the aged-out fallback still applies.
+    mockPrisma.supplierPriceObservation.findMany
+      .mockResolvedValueOnce([
+        {
+          ...staleRow,
+          id: "obs-fresh-unpriced",
+          normalizedUnitPrice: null,
+          effectivePrice: null,
+          regularPrice: null,
+          observedAt: new Date("2026-12-01T12:00:00.000Z"),
+        },
+      ])
+      .mockResolvedValueOnce([staleRow]);
+
+    const resolved = await new CostbookPricingService().resolveCanonicalPrice("org-1", {
+      canonicalMaterialKey: "LUMBER.SPF.2X4.8FT.STUD",
+      postalCode: "47802",
+      unit: "EACH",
+      now: new Date("2026-12-13T12:00:00.000Z"),
+    });
+    expect(resolved).toMatchObject({
+      selectedPrice: 4.25,
+      freshness: "reject",
+      confidence: "STALE",
+    });
+  });
+
   it("applies tenant-scoped material, estimate, source, and date filters", async () => {
     mockPrisma.materialPriceAudit.findMany.mockResolvedValue([]);
     mockPrisma.estimateLineItem.findMany.mockResolvedValue([]);
