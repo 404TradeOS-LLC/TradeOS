@@ -22,7 +22,16 @@ describe('Supplier prices 47802', () => {
 
   it('preserves source and region provenance', () => {
     expect(SUPPLIER_PRICES_47802_REGION).toBe('Terre Haute, IN 47802');
-    expect(SUPPLIER_PRICES_47802_SOURCE).toMatch(/2026-09-13/);
+    expect(SUPPLIER_PRICES_47802_SOURCE).toMatch(/2026-09-13\/14/);
+    expect(SUPPLIER_PRICES_47802_SOURCE).toMatch(/2026-12-11/);
+  });
+
+  it('carries the 2026-12-11 Jones & Sons refresh and no other fresh dates', () => {
+    const refreshed = SUPPLIER_PRICES_47802.filter((p) => p.observedAt === '2026-12-11');
+    expect(refreshed).toHaveLength(222);
+    expect(refreshed.every((p) => p.supplier === 'JonesAndSons')).toBe(true);
+    const september = SUPPLIER_PRICES_47802.filter((p) => p.observedAt.startsWith('2026-09-'));
+    expect(september).toHaveLength(3188 - 222);
   });
 
   it('filters by supplier', () => {
