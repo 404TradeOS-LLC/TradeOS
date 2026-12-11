@@ -60,3 +60,26 @@ export function canUseJobAthena(
 export function canReviewAthenaApprovals(role: string | null | undefined): boolean {
   return role != null && ATHENA_APPROVAL_REVIEWER_ROLES.has(role);
 }
+
+/**
+ * Where to send an actor when the job detail fetch itself is not visible
+ * to them (the scoped API returns 404 for a job outside their access, so
+ * canUseJobAthena never gets assigned-technician ids to decide with).
+ * Mirrors the designed denied path: technicians back to /field, other
+ * denied roles back to the job page. Manager roles are granted for any
+ * job in their org, so a job invisible to them is genuinely not found —
+ * returns null and the caller renders notFound().
+ */
+export function jobAthenaNotVisibleRedirect(
+  role: string | null | undefined,
+  projectId: string,
+  jobId: string
+): string | null {
+  if (role != null && JOB_ATHENA_MANAGER_ROLES.has(role)) {
+    return null;
+  }
+  if (role === "technician") {
+    return `/field?job=${encodeURIComponent(jobId)}`;
+  }
+  return `/projects/${projectId}/jobs/${jobId}`;
+}

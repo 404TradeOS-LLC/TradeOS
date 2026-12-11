@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { canReviewAthenaApprovals, canUseJobAthena } from "./athena-job-access.ts";
+import {
+  canReviewAthenaApprovals,
+  canUseJobAthena,
+  jobAthenaNotVisibleRedirect,
+} from "./athena-job-access.ts";
 
 test("canUseJobAthena grants owner, admin, and dispatcher for any job", () => {
   for (const role of ["owner", "admin", "dispatcher"]) {
@@ -54,5 +58,35 @@ test("canReviewAthenaApprovals is owner/admin only", () => {
   assert.equal(canReviewAthenaApprovals("admin"), true);
   for (const role of ["dispatcher", "technician", "viewer", "", undefined, null]) {
     assert.equal(canReviewAthenaApprovals(role), false);
+  }
+});
+
+test("jobAthenaNotVisibleRedirect sends an unassigned technician to /field (DES-4 D2)", () => {
+  // The scoped job API 404s for a job outside the technician's access, so
+  // the route must redirect instead of throwing to the error boundary.
+  assert.equal(
+    jobAthenaNotVisibleRedirect("technician", "proj-1", "job-1"),
+    "/field?job=job-1"
+  );
+  assert.equal(
+    jobAthenaNotVisibleRedirect("technician", "proj-1", "job/with space"),
+    "/field?job=job%2Fwith%20space"
+  );
+});
+
+test("jobAthenaNotVisibleRedirect preserves other denied roles' job-page path", () => {
+  for (const role of ["viewer", "auditor", "", undefined, null]) {
+    assert.equal(
+      jobAthenaNotVisibleRedirect(role, "proj-1", "job-1"),
+      "/projects/proj-1/jobs/job-1"
+    );
+  }
+});
+
+test("jobAthenaNotVisibleRedirect leaves manager roles to notFound", () => {
+  // Owner/admin/dispatcher are granted for any org job, so a job invisible
+  // to them is genuinely not found — no redirect.
+  for (const role of ["owner", "admin", "dispatcher"]) {
+    assert.equal(jobAthenaNotVisibleRedirect(role, "proj-1", "job-1"), null);
   }
 });
