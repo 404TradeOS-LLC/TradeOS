@@ -49,12 +49,15 @@ describe("personal Athena memory endpoint", () => {
     });
   });
 
-  it("withholds credential-shaped fields from legacy personal memories", async () => {
+  it.each([
+    { apiKey: "synthetic-secret-placeholder" },
+    "Previous connection: redis://:example-password@cache.example/jobs",
+  ])("withholds credential-shaped values from legacy personal memories (%j)", async (value) => {
     const res = response();
     list.mockResolvedValue([{
       id: "legacy-1",
       kind: "credential-test",
-      value: { apiKey: "synthetic-secret-placeholder" },
+      value,
       source: { kind: "user_message" },
       retention: { tier: "standard" },
       updatedAt: "2026-12-05T00:00:00Z",

@@ -29,13 +29,22 @@ const STRING_SECRET_PATTERNS: { name: string; pattern: RegExp }[] = [
   { name: "aws_access_key_id", pattern: /^AKIA[0-9A-Z]{16}$/ },
   { name: "pem_private_key", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
   { name: "generic_prefixed_api_key", pattern: /^(sk|pk_live|pk_test|rk_live|ghp|gho|ghu|ghs|xox[baprs])[-_][A-Za-z0-9_]{10,}$/ },
-  // Connection-string style credentials embedded in a URL, e.g.
-  // postgres://user:pass@host/db - distinct from the field-name detector
-  // above, which only catches this when the *key* itself looks like
-  // "databaseUrl"; this catches the *value* wherever it appears (e.g.
-  // nested inside a free-text summary field).
-  { name: "credential_bearing_url", pattern: /[a-z][a-z0-9+.-]*:\/\/[^\s/@]+:[^\s/@]+@/i },
 ];
+
+function hasCredentialBearingUrl(value: string): boolean {
+  const userInfo = /[^\s/@:]*:[^\s/@]+@/y;
+  // Start only at actual URL separators. Scheme and user-info scans stop at
+  // each URL boundary, including when a note contains several URLs.
+  for (const separator of value.matchAll(/:\/\//g)) {
+    let schemeEnd = separator.index - 1;
+    while (schemeEnd >= 0 && /[0-9+.-]/.test(value[schemeEnd])) schemeEnd--;
+    if (schemeEnd < 0 || !/[a-z]/i.test(value[schemeEnd])) continue;
+
+    userInfo.lastIndex = separator.index + separator[0].length;
+    if (userInfo.test(value)) return true;
+  }
+  return false;
+}
 
 const MAX_WALK_DEPTH = 6;
 
@@ -112,6 +121,9 @@ export function detectSecrets(value: unknown): AthenaSecretDetectionResult {
       detectorNames.push(name);
     }
   }
+  if (stringsResult.strings.some(hasCredentialBearingUrl)) {
+    detectorNames.push("credential_bearing_url");
+  }
   // Fail closed: content beyond MAX_WALK_DEPTH was never actually scanned,
   // so treat that as a detection rather than reporting a false "clean".
   if (keysResult.truncated || stringsResult.truncated) {
@@ -124,7 +136,7 @@ const REDACTED_PLACEHOLDER = "[redacted]";
 
 function isSecretShapedString(value: string): boolean {
   const trimmed = value.trim();
-  return STRING_SECRET_PATTERNS.some(({ pattern }) => pattern.test(trimmed));
+  return hasCredentialBearingUrl(trimmed) || STRING_SECRET_PATTERNS.some(({ pattern }) => pattern.test(trimmed));
 }
 
 // Walks a cloned copy of `value` and replaces (a) any value whose own key
