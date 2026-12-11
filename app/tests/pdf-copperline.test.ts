@@ -4,6 +4,8 @@ import PDFDocument from "pdfkit";
 import {
   drawFinancialSummary,
   drawLineItemTable,
+  COPPERLINE_INK,
+  readableAccentTitleColor,
   registerCopperlineFonts,
   stampPageNumbers,
 } from "../modules/documents/pdf-copperline";
@@ -107,5 +109,12 @@ describe("Copperline Line Item Table and Financial Summary (F9-G2, F9-G4)", () =
       drawLineItemTable(doc, fonts, []);
     });
     expect(extractPdfText(pdf)).toContain("No line items recorded.");
+  });
+  it("guards near-white accents out of title text (D-870-2)", () => {
+    expect(readableAccentTitleColor("#F7F5F1")).toBe(COPPERLINE_INK);
+    expect(readableAccentTitleColor("#ffffff")).toBe(COPPERLINE_INK);
+    expect(readableAccentTitleColor("#C98460")).toBe("#C98460");
+    expect(readableAccentTitleColor("#222426")).toBe("#222426");
+    expect(readableAccentTitleColor("not-a-color")).toBe(COPPERLINE_INK);
   });
 });

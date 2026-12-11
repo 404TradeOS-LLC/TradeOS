@@ -132,3 +132,5 @@ requests fail closed.
 ## S022 rendering boundary
 
 Contract PDF rendering preserves the existing authenticated organization-scoped route and signature semantics. The S022 slice uses deterministic UTC dates, renders an explicit fallback when terms are empty, and leaves contract lifecycle state and in-app signature policy unchanged.
+
+2026-12-11 (D-870-2): invoice and contract PDF titles render through `readableAccentTitleColor` — a near-white brand accent falls back to ink instead of an invisible title. No endpoint, lifecycle, or data change.
