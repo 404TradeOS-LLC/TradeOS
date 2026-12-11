@@ -140,7 +140,7 @@ test("Athena workspace supports a sheet-pinned composer and the job placeholder"
   assert.match(workspace, /placeholder=\{composerPlaceholder \?\? \(selectedScope/);
   // The desktop composer is pinned above the dock at every width: the old
   // 2xl:bottom-0 parked it under the dock, which is fixed at every width.
-  assert.match(workspace, /sticky bottom-\[var\(--control-dock-clearance\)\] backdrop-blur 2xl:bottom-\[var\(--control-dock-clearance\)\]/);
+  assert.match(workspace, /sticky bottom-\[var\(--control-dock-clearance\)\] backdrop-blur/);
 
   // The job wrapper passes the sheet props through and uses the frame's
   // composer copy on both presentations.

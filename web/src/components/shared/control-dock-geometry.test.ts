@@ -114,6 +114,18 @@ test("fixed and sheet content clear the dock by the clearance token", () => {
     fieldActions.includes("min-[1900px]:static"),
     "field-job-actions.tsx must go static only at min-[1900px], where the dock hides",
   );
+  // The field page reserves pb-28 for the fixed action bar; that reserve
+  // must last until the bar goes static at 1900px, not drop at 2xl
+  // (1536px), or end-of-page content scrolls behind the fixed bar.
+  const fieldPage = read("app/(app)/field/page.tsx");
+  assert.ok(
+    fieldPage.includes("pb-28") && fieldPage.includes("min-[1900px]:pb-6"),
+    "field/page.tsx must keep pb-28 until min-[1900px], where the action bar goes static",
+  );
+  assert.ok(
+    !fieldPage.includes("2xl:pb-6"),
+    "field/page.tsx must not drop its action-bar reserve at 2xl while the bar is still fixed",
+  );
   assert.ok(
     !fieldActions.includes("2xl:static"),
     "field-job-actions.tsx must not go static at 2xl while the dock is still fixed",

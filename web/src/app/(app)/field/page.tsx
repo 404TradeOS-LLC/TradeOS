@@ -157,7 +157,7 @@ export default async function FieldPage({
   const selectedJobLifecycle = selectedJob ? jobLifecycle(selectedJob.status) : null;
 
   return (
-    <div className="mx-auto grid w-full max-w-4xl gap-4 pb-28 sm:gap-5 2xl:pb-6">
+    <div className="mx-auto grid w-full max-w-4xl gap-4 pb-28 sm:gap-5 min-[1900px]:pb-6">
       <header className="grid gap-1">
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-copper">Field day</p>
         <div className="flex items-end justify-between gap-3">
