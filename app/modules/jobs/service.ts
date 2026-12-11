@@ -59,6 +59,11 @@ const MANAGER_ROLES = new Set(["owner", "admin", "dispatcher"]);
 const OVERRIDE_ROLES = new Set(["owner", "admin"]);
 const REOPEN_ROLES = new Set(["owner", "admin"]);
 const TECHNICIAN_FIELD_ROLES = new Set(["technician", "owner", "admin", "dispatcher"]);
+// Crew assignment is field work, not a job title: a founder/owner or admin
+// who works the job themselves must be assignable (Dec 11, 2026 production
+// defect: assigning the owner returned 409 "not an active technician", so a
+// solo contractor could never assign crew). Dispatcher stays office-only.
+const ASSIGNABLE_CREW_ROLES = new Set(["technician", "owner", "admin"]);
 const ACTIVE_SCHEDULE_STATUSES: JobStatus[] = ["scheduled", "dispatched", "traveling", "on_site", "paused"];
 
 const jobDetailInclude = {
@@ -414,7 +419,7 @@ export class JobsService {
         }
       }
       const technicianIds = uniqueValues(input.technicianIds);
-      await this.assertAssignableTechnicians(tx, input.orgId, technicianIds, true);
+      await this.assertAssignableTechnicians(tx, input.orgId, technicianIds);
       validateScheduleRange(input.scheduledStart ?? null, input.scheduledEnd ?? null, input.arrivalWindowStart ?? null, input.arrivalWindowEnd ?? null);
       validateDuration(input.estimatedDurationMinutes ?? null);
 
@@ -647,11 +652,8 @@ export class JobsService {
     const assignment = await runInDatabaseTransaction(this.db, async (tx) => {
       const job = await this.findJobOrThrow(tx, jobId, input.orgId, input.actor, true);
       if (job.archivedAt) throw new ApiError(409, `Job ${jobId} is archived`);
-      const [membership] = await this.assertAssignableTechnicians(tx, input.orgId, [input.userId]);
+      await this.assertAssignableTechnicians(tx, input.orgId, [input.userId]);
       const isLead = input.isLead ?? input.assignmentRole === "lead";
-      if (membership.role !== "technician") {
-        throw new ApiError(409, `User ${input.userId} is not an active technician`);
-      }
 
       await this.lockTechnicianSchedules(tx, input.orgId, [input.userId]);
       const conflicts = await this.collectConflicts(tx, {
@@ -1163,9 +1165,10 @@ export class JobsService {
     input: JobTransitionInput,
     action: "accept" | "decline"
   ): Promise<JobAssignmentDTO> {
-    // The controller is the only caller and assignees are always technicians
-    // by construction (assertAssignableTechnicians enforces the technician
-    // role), so no legitimate caller sits outside the field-worker roles.
+    // The controller is the only caller and assignees always hold an
+    // assignable crew role by construction (assertAssignableTechnicians
+    // enforces technician/owner/admin), so no legitimate caller sits
+    // outside the field-worker roles.
     // Without this, a viewer/estimator role reached the assignment lookup
     // and only failed with a misleading 404 instead of a 403.
     assertFieldWorker(input.actor.role);
@@ -1347,7 +1350,7 @@ export class JobsService {
     return { project, customer, serviceAddress };
   }
 
-  private async assertAssignableTechnicians(tx: Prisma.TransactionClient, orgId: string, userIds: string[], requireTechnicianRole = false) {
+  private async assertAssignableTechnicians(tx: Prisma.TransactionClient, orgId: string, userIds: string[]) {
     if (userIds.length === 0) return [];
     const rows = await tx.organizationMembership.findMany({
       where: {
@@ -1357,11 +1360,15 @@ export class JobsService {
       },
       include: { user: true },
     });
-    if (rows.length !== userIds.length) {
-      throw new ApiError(409, "Assigned technicians must be active users in the same organization");
+    if (rows.length !== userIds.length || !rows.every((row) => row.user.isActive)) {
+      throw new ApiError(409, "Assigned crew must be active members of this organization");
     }
-    if (!rows.every((row) => row.user.isActive && (!requireTechnicianRole || row.role === "technician"))) {
-      throw new ApiError(409, "Assigned technicians must be active users in the same organization");
+    const ineligible = rows.find((row) => !ASSIGNABLE_CREW_ROLES.has(row.role));
+    if (ineligible) {
+      throw new ApiError(
+        409,
+        `User ${ineligible.userId} has the ${ineligible.role} role and cannot be assigned as crew; assignable roles are technician, owner, and admin`
+      );
     }
     return rows;
   }

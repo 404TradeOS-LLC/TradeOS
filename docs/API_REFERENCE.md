@@ -1553,7 +1553,13 @@ precision. Technician task create/delete/reassignment remains denied.
 Owner/admin/dispatcher may create or revise explicit assignment through the
 Project Tasks forms and the existing guarded generic PATCH. The new scoped
 `GET /api/v1/projects/:id/task-assignees` returns only permitted active-member
-choices and a server-derived capability. Legacy estimator ordinary task writes
+choices (each with an additive membership `role`) and a server-derived
+capability; the Dispatch crew picker reuses this list, filtered to assignable
+crew roles (`technician`/`owner`/`admin`). Crew assignment
+(`POST /api/v1/jobs/:jobId/assignments` and job-creation `technicianIds`)
+accepts those roles — an owner/admin who works the job is assignable —
+rejects `dispatcher` with a role-naming 409, rejects non-members/inactive
+members with a 409, and a duplicate active assignment is a clear 409. Legacy estimator ordinary task writes
 are preserved; this new identity-administration capability is not silently
 granted. Existing office status/title/note updates do not revalidate historical
 assignment eligibility unless identity or Job linkage changes.

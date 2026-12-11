@@ -72,6 +72,8 @@ Change-order reads require `billing.read`; change-order creation, edits, line-it
 
 S008 changes estimate lifecycle normalization only. It does not change estimate permissions, roles, organization scoping, or the existing `crm.read`/`crm.write` boundaries.
 
+Project status changes (`PATCH /api/v1/projects/:id/status`) require `crm.write` and tenant scope, unchanged by the `awarded -> completed` transition allowance; the web dropdown filtering and error notice are presentation only and grant no permission.
+
 ## Tenant-boundary behavior
 
 - all roles are tenant-scoped by organization membership
@@ -105,7 +107,7 @@ Jobs have extra scope restrictions beyond the shared permission map:
 - technicians can only access jobs where they have an active assignment
 - the job detail payload's `assignedTechnicians` field mirrors the active assignments already visible in its `assignments` records (same scoped read, no new privilege); it exists so role gates that read assigned user IDs (e.g. the job Athena route) see the same data the dispatch list exposes
 - technicians can accept or decline only their own assignments
-- assignment accept/decline enforces the field-worker role boundary (`technician`/`owner`/`admin`/`dispatcher`) before the assignment lookup; any other role fails with 403 instead of a misleading 404. Assignees are always technicians by construction, so no legitimate caller is excluded by this check.
+- assignment accept/decline enforces the field-worker role boundary (`technician`/`owner`/`admin`/`dispatcher`) before the assignment lookup; any other role fails with 403 instead of a misleading 404. Assignees always hold an assignable crew role (`technician`/`owner`/`admin`) by construction, so no legitimate caller is excluded by this check.
 - technicians may move assigned jobs through field states that the service permits
 - owners and admins can override schedule conflicts
 - a conflict override requires a nonempty reason and is recorded with the normal
@@ -173,7 +175,7 @@ A12.1 changes transaction semantics, not permissions. The six required canonical
 
 ## S030 dispatcher verification (active)
 
-Dispatcher actions continue to use the existing bearer authentication, organization membership, service authorization, and forced-RLS boundaries. Active technician visibility excludes declined assignments, and job creation rejects non-technician membership rows; conflict overrides remain enforced by the existing owner/admin service policy.
+Dispatcher actions continue to use the existing bearer authentication, organization membership, service authorization, and forced-RLS boundaries. Active technician visibility excludes declined assignments, and crew assignment (job creation and Dispatch) accepts only `technician`/`owner`/`admin` membership rows — founder-as-crew is assignable, `dispatcher` is office-only and fails with a role-naming 409 (Dec 11, 2026); conflict overrides remain enforced by the existing owner/admin service policy.
 
 S031 preserves those boundaries while making the schedule check concurrency-safe:
 the authenticated organization and technician identifiers form the transaction

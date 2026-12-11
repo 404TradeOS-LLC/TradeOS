@@ -32,7 +32,7 @@ import {
   getInvoiceDisplayStatus,
   getProposalDisplayStatus,
 } from "@/lib/document-workflow";
-import { projectStatuses, getStatusLabel } from "@/domain";
+import { projectStatuses, getStatusLabel, canTransitionProjectStatus } from "@/domain";
 import { getProjectFieldJobHref } from "@/lib/field-workspace";
 import { buildProjectFileAccessUrl } from "@/lib/project-file-access";
 import { buildSiteVisitCaptureHref, canCaptureSiteVisit } from "@/lib/site-visit-continuity";
@@ -131,7 +131,12 @@ export async function ProjectWorkspace({
                     defaultValue={project.status}
                     className="h-10 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
                   >
-                    {projectStatuses.map((status) => (
+                    {/* Only offer transitions the backend accepts (current
+                        status plus valid next states). Offering every status
+                        let contractors pick a transition the API rejects. */}
+                    {projectStatuses
+                      .filter((status) => canTransitionProjectStatus(project.status, status))
+                      .map((status) => (
                       <option key={status} value={status}>
                         {getStatusLabel(status)}
                       </option>

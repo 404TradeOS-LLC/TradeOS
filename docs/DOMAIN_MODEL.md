@@ -104,6 +104,7 @@ The operational workspace hub stored in `Project`.
 - belongs to one organization
 - may be linked to one customer
 - owns estimates, proposals, contracts, invoices, site visits, files, tasks, jobs, and service agreements
+- canonical status follows the shared transition contract; `awarded -> completed` is allowed directly so a small job won, done, and paid without an `active` phase can still be closed out
 
 ## Job
 

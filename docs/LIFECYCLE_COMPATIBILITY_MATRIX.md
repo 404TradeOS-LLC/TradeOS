@@ -79,7 +79,7 @@ The current shared frontend `StatusBadge` does **not** call `normalizeDisplaySta
 
 ### Canonical
 
-`lead -> estimating -> awarded -> active -> completed`, with `on_hold` and `archived` compatibility paths as declared by the shared transition contract.
+`lead -> estimating -> awarded -> active -> completed`, with `awarded -> completed` also allowed directly (small jobs finish without an `active` phase), and `on_hold` and `archived` compatibility paths as declared by the shared transition contract.
 
 ### Alias groups
 
