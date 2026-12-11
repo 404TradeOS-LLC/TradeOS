@@ -5,7 +5,7 @@ import { AssignedTechnicians } from "@/components/shared/assigned-technicians";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import type { DispatchJob, OrganizationProjectTask } from "@/lib/api";
+import type { DispatchJob, OrganizationProjectTask, OrganizationSiteVisit } from "@/lib/api";
 import { dayKeyLabel, groupWeekEntries, taskDueDateKey, type JobDayEntry } from "@/lib/dispatch-schedule";
 import { formatScheduleInZone } from "@/lib/document-workflow";
 import { buildSiteVisitCaptureHref } from "@/lib/site-visit-continuity";
@@ -19,6 +19,8 @@ interface ScheduleBoardProps {
   scheduledTotal: number;
   /** Dated tasks due inside the visible range; rendered in week mode (#1396). */
   datedTasks?: OrganizationProjectTask[];
+  /** Site visits scheduled inside the visible range; rendered in week mode (#1401). */
+  scheduledSiteVisits?: OrganizationSiteVisit[];
   /** Visible range bounds (rangeEnd exclusive); used to clip multi-day spans. */
   rangeStart?: string;
   rangeEnd?: string;
@@ -197,6 +199,53 @@ function ScheduleTaskCard({ task }: { task: OrganizationProjectTask }) {
   );
 }
 
+function ScheduleSiteVisitCard({
+  visit,
+  timezone,
+}: {
+  visit: OrganizationSiteVisit;
+  timezone: string;
+}) {
+  return (
+    <article className="border-b border-dotted border-border/60 py-3 last:border-b-0">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center rounded-full border border-accent-foreground/20 bg-accent px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-accent-foreground">
+              Site visit
+            </span>
+            <span className="truncate font-medium text-foreground">
+              {visit.customerName ?? "No customer linked"}
+            </span>
+          </div>
+          <div className="mt-0.5 truncate text-sm text-muted-foreground">
+            {visit.projectName}
+            {visit.jobTitle ? ` · ${visit.jobTitle}` : ""}
+          </div>
+        </div>
+        <StatusBadge status={visit.capturedAt ? "captured" : "scheduled"} />
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+        <span className="text-foreground">{formatScheduleInZone(visit.scheduledAt, timezone)}</span>
+        <Link
+          href={`/projects/${visit.projectId}?tab=site-visits`}
+          className="font-medium text-primary hover:underline"
+        >
+          Open project
+        </Link>
+        {visit.jobId ? (
+          <Link
+            href={`/projects/${visit.projectId}/jobs/${visit.jobId}`}
+            className="font-medium text-primary hover:underline"
+          >
+            Open job
+          </Link>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
 export function ScheduleModeNav({ mode }: { mode: ScheduleMode | "attention" | "queue" }) {
   const links = [
     { label: "Day", href: "/dispatch", active: mode === "day" },
@@ -231,6 +280,7 @@ export function ScheduleBoard({
   scheduledJobs,
   scheduledTotal,
   datedTasks = [],
+  scheduledSiteVisits = [],
   rangeStart,
   rangeEnd,
   unscheduledJobs,
@@ -244,7 +294,7 @@ export function ScheduleBoard({
   // (clipped to the visible range) and dated tasks render alongside (#1396).
   const weekGroups =
     mode === "week" && rangeStart && rangeEnd
-      ? groupWeekEntries(scheduledJobs, datedTasks, timezone, rangeStart, rangeEnd)
+      ? groupWeekEntries(scheduledJobs, datedTasks, timezone, rangeStart, rangeEnd, scheduledSiteVisits)
       : null;
   const weekEntryCount = weekGroups?.reduce((sum, group) => sum + group.entries.length, 0) ?? 0;
   const visibleUnscheduledJobs = unscheduledJobs.slice(0, 6);
@@ -305,6 +355,9 @@ export function ScheduleBoard({
               {mode === "week" && datedTasks.length > 0
                 ? ` · ${datedTasks.length} dated task${datedTasks.length === 1 ? "" : "s"}`
                 : ""}
+              {mode === "week" && scheduledSiteVisits.length > 0
+                ? ` · ${scheduledSiteVisits.length} site visit${scheduledSiteVisits.length === 1 ? "" : "s"}`
+                : ""}
             </div>
             <div>Times use {timezone}</div>
           </div>
@@ -336,6 +389,12 @@ export function ScheduleBoard({
                         canManageInvoiceReadiness={canManageInvoiceReadiness}
                         canCaptureSiteVisits={canCaptureSiteVisits}
                         spanEntry={entry}
+                      />
+                    ) : entry.kind === "site-visit" ? (
+                      <ScheduleSiteVisitCard
+                        key={entry.visit.id}
+                        visit={entry.visit}
+                        timezone={timezone}
                       />
                     ) : (
                       <ScheduleTaskCard key={entry.task.id} task={entry.task} />

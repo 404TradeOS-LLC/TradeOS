@@ -17,6 +17,7 @@ customersRouter.delete("/:id", asyncHandler(customersController.remove));
 export const projectsRouter = Router();
 projectsRouter.get("/assigned-job-tasks", asyncHandler(projectTasksController.listByAssignedJobs));
 projectsRouter.get("/tasks", asyncHandler(projectTasksController.listByOrganization));
+projectsRouter.get("/site-visits", asyncHandler(siteVisitsController.listByOrganization));
 projectsRouter.get("/", asyncHandler(projectsController.list));
 projectsRouter.post("/", asyncHandler(projectsController.create));
 projectsRouter.get("/:id", asyncHandler(projectsController.getById));

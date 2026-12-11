@@ -208,3 +208,47 @@ test("occupiedDayKeys clips to the visible window before expanding", () => {
     []
   );
 });
+
+test("week with a multi-day job, a dated task, and a scheduled site visit (#1401)", () => {
+  const groups = groupWeekEntries(
+    // Mon Dec 21 8:00 AM EST -> Wed Dec 23 5:00 PM EST.
+    [job("deck", "2026-12-21T13:00:00.000Z", "2026-12-23T22:00:00.000Z")],
+    [{ id: "permit", dueDate: "2026-12-23T00:00:00.000Z" }],
+    TZ,
+    RANGE_START,
+    RANGE_END,
+    // Wed Dec 23 10:00 AM EST.
+    [{ id: "walkthrough", scheduledAt: "2026-12-23T15:00:00.000Z" }]
+  );
+  assert.deepEqual(groups.map((g) => g.key), ["2026-12-21", "2026-12-22", "2026-12-23"]);
+  const wednesday = groups.find((g) => g.key === "2026-12-23");
+  assert.ok(wednesday);
+  assert.deepEqual(
+    wednesday.entries.map((e) => e.kind),
+    ["job", "site-visit", "task"]
+  );
+  const visit = wednesday.entries[1];
+  assert.equal(visit.kind, "site-visit");
+  if (visit.kind === "site-visit") assert.equal(visit.visit.id, "walkthrough");
+});
+
+test("scheduled site visits use org-local day and range boundaries (#1401)", () => {
+  const groups = groupWeekEntries([], [], TZ, RANGE_START, RANGE_END, [
+    // Exactly at the range start (Mon 00:00 EST): included, first day.
+    { id: "at-start", scheduledAt: RANGE_START },
+    // 04:30Z Tue is 11:30 PM EST Monday: org-local day wins over UTC day.
+    { id: "late-monday", scheduledAt: "2026-12-22T04:30:00.000Z" },
+    // Last millisecond of the window (Sun 11:59:59.999 PM EST): included.
+    { id: "at-end-minus-1ms", scheduledAt: "2026-12-28T04:59:59.999Z" },
+    // Exactly at the exclusive range end: excluded, like jobs/tasks.
+    { id: "at-exclusive-end", scheduledAt: RANGE_END },
+    { id: "before", scheduledAt: "2026-12-20T15:00:00.000Z" },
+    { id: "unscheduled", scheduledAt: null },
+    { id: "invalid", scheduledAt: "not-a-date" },
+  ]);
+  assert.deepEqual(groups.map((g) => g.key), ["2026-12-21", "2026-12-27"]);
+  assert.deepEqual(
+    groups.flatMap((g) => g.entries).map((e) => (e.kind === "site-visit" ? e.visit.id : e.kind)),
+    ["at-start", "late-monday", "at-end-minus-1ms"]
+  );
+});
