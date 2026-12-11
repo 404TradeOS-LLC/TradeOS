@@ -126,3 +126,33 @@ test("NewInvoiceForm previews remaining change-order amounts and excludes fully-
   assert.match(source, /const fullyBilledChangeOrders = approvedChangeOrders\.filter\(\(changeOrder\) => remainingAmount\(changeOrder\) <= 0\);/);
   assert.match(source, /Already billed — not added/);
 });
+
+// F9 §11.4: a rejected submission shows a real error summary — heading +
+// message — and moves focus to it with a VISIBLE focus indicator. The old
+// summary was a bare paragraph with a `focus-visible:`-only ring: focus
+// arrives here programmatically after a pointer submit, and
+// `:focus-visible` does not match script focus after pointer activation,
+// so the Dec 9 staging run saw no visible indicator at all.
+test("NewInvoiceForm shows a headed error summary with a visible focus ring on rejected submissions", () => {
+  const source = readNewInvoiceFormSource();
+  assert.match(source, /data-testid="invoice-error-summary"/);
+  assert.match(source, /aria-labelledby="invoice-error-summary-heading"/);
+  assert.match(source, /id="invoice-error-summary-heading"/);
+  assert.match(source, /Check the invoice details/);
+  // role="alert" + tabIndex -1 + the focus effect are what move focus and
+  // announce the summary (pinned by the Playwright recovery spec too).
+  assert.match(source, /role="alert"/);
+  assert.match(source, /tabIndex=\{-1\}/);
+  assert.match(source, /errorContext\.current\?\.focus\(\)/);
+  // The ring must show on programmatic focus: `focus:` matches script
+  // focus, `focus-visible:` alone does not after a pointer submit.
+  assert.match(source, /focus:ring-2 focus:ring-ring/);
+});
+
+// F9 §11.4: the rejected-submission error summary must not become an
+// uncertain-save recovery — the form stays editable with values retained.
+test("NewInvoiceForm keeps the rejected submission out of uncertain-save recovery", () => {
+  const source = readNewInvoiceFormSource();
+  assert.match(source, /const unconfirmed = state && "error" in state && state\.unconfirmed;/);
+  assert.match(source, /<h2 id="invoice-error-summary-heading" className="font-semibold">\s*\{unconfirmed \? "Invoice save not confirmed" : "Check the invoice details"\}\s*<\/h2>/);
+});

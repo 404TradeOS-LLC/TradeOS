@@ -17,6 +17,10 @@ import {
 } from "../documents/pdf-copperline";
 
 interface InvoiceForPdf {
+  /** Server invoice ID (UUID): printed in the title row (F9 §11.1) so the
+   * detail URL, the PDF and the API all name the same invoice. Required —
+   * a PDF without it cannot be traced back to its record. */
+  id: string;
   invoiceNumber: number;
   type: string;
   status: string;
@@ -123,8 +127,12 @@ function drawTitleRow(doc: any, brand: DocumentFrameBrand, fonts: CopperlineFont
     .fontSize(11)
     .fillColor(COPPERLINE_MUTED)
     .text(formatDocumentStatus(invoice.status), left, y, { align: "right", width: right - left });
+  // F9 §11.1: the server invoice ID sits under the number, so the detail
+  // URL, the PDF and the API carry the same ID — the number alone is only
+  // unique per project, the UUID is the record identity.
+  doc.font(fonts.body).fontSize(8).fillColor(COPPERLINE_MUTED).text(`ID ${invoice.id}`, left, y + 22);
   doc.fillColor(COPPERLINE_INK);
-  doc.y = y + 22;
+  doc.y = y + 22 + 12;
   doc.moveDown(0.8);
 }
 

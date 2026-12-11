@@ -387,6 +387,7 @@ export class InvoicesService {
     const financials = calculateInvoiceFinancials(row.amount, row.status, row.payments);
     const buffer = await renderInvoicePdf(
       {
+        id: row.id,
         invoiceNumber: row.invoiceNumber,
         type: row.type,
         status: row.status,

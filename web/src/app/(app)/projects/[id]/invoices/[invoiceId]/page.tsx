@@ -14,7 +14,7 @@ import { INVOICE_LIFECYCLE_STAGES, invoiceLifecycle } from "@/lib/motion/adapter
 import { LineItemRow } from "@/components/shared/line-item-row";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getInvoice, getOrganizationSettings, getProject } from "@/lib/api";
+import { getEstimate, getInvoice, getOrganizationSettings, getProject } from "@/lib/api";
 import {
   buildInvoiceTimeline,
   formatDate,
@@ -68,6 +68,14 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   const canEditInvoice = ["owner", "admin", "dispatcher", "estimator"].includes(settings.currentRole);
   const timeline = buildInvoiceTimeline(invoice);
   const displayStatus = getInvoiceDisplayStatus(invoice);
+  // F9 §11.5: a progress invoice names the estimate it bills against.
+  // The estimate is fetched only when the invoice links one; a missing
+  // or unresolvable estimate leaves the label without the reference
+  // rather than breaking the detail page.
+  const estimate =
+    invoice.type === "progress" && invoice.estimateId
+      ? await getEstimate(token ?? "", invoice.estimateId).catch(() => null)
+      : null;
   // Invoice progress renders only when the record supports an exact
   // mapping: overdue/voided have no progression position, and a paid
   // status with a non-zero balance is an inconsistency the line must
@@ -148,7 +156,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                 <p className="mt-1 text-sm font-medium text-foreground">{invoiceTypeLabel(invoice.type)}</p>
                 <p className="mt-1 text-xs text-muted-foreground">
                   {invoice.type === "progress" && invoice.percentComplete != null
-                    ? `${invoice.percentComplete}% complete billed`
+                    ? `${invoice.percentComplete}% complete billed${estimate ? ` · ESTIMATE #${estimate.version}` : ""}`
                     : "Full contract value"}
                 </p>
               </div>

@@ -9,6 +9,7 @@ const mockTransaction = {
     create: jest.fn(),
   },
   brandDocumentSettings: {
+    findUnique: jest.fn(),
     upsert: jest.fn(),
   },
 };
@@ -314,5 +315,96 @@ describe("BrandStudioService", () => {
     expect(favicon?.source).toBe("default");
     const monochrome = preview.derivedLogoVariants.find((item) => item.kind === "monochrome");
     expect(monochrome?.source).toBe("missing");
+  });
+
+  // F9 §11.2: the "Powered by TradeOS" footer defaults ON. A settings row
+  // only exists after an explicit save, so no row means "never chose";
+  // a stored `false` is an explicit opt-out and is respected.
+  it("defaults showPoweredByTradeOS ON for an org that never saved document settings", async () => {
+    mockPrisma.brandDocumentSettings.findUnique.mockResolvedValue(null);
+
+    const service = new BrandStudioService();
+    const settings = await service.getDocumentSettings("org-1");
+
+    expect(settings.showPoweredByTradeOS).toBe(true);
+  });
+
+  it("respects an explicit stored opt-out of the Powered by TradeOS footer", async () => {
+    mockPrisma.brandDocumentSettings.findUnique.mockResolvedValue({
+      id: "doc-1",
+      organizationId: "org-1",
+      brandProfileId: "brand-1",
+      showPoweredByTradeOS: false,
+      showLicenseNumber: true,
+      showInsuranceSummary: true,
+      showGoogleRating: false,
+      showSocialLinks: true,
+      defaultCoverMode: null,
+      defaultHeaderStyle: null,
+      defaultFooterStyle: null,
+      createdAt: new Date("2026-07-03T17:00:00.000Z"),
+      updatedAt: new Date("2026-07-03T17:05:00.000Z"),
+    });
+
+    const service = new BrandStudioService();
+    const settings = await service.getDocumentSettings("org-1");
+
+    expect(settings.showPoweredByTradeOS).toBe(false);
+  });
+
+  it("keeps a stored opt-out when a partial document-settings save omits the flag", async () => {
+    mockTransaction.brandProfile.upsert.mockResolvedValue({ id: "brand-1", organizationId: "org-1" });
+    mockTransaction.brandDocumentSettings.findUnique.mockResolvedValue({ showPoweredByTradeOS: false });
+    mockTransaction.brandDocumentSettings.upsert.mockResolvedValue({
+      id: "doc-1",
+      organizationId: "org-1",
+      brandProfileId: "brand-1",
+      showPoweredByTradeOS: false,
+      showLicenseNumber: true,
+      showInsuranceSummary: true,
+      showGoogleRating: false,
+      showSocialLinks: true,
+      defaultCoverMode: "editorial",
+      defaultHeaderStyle: "split",
+      defaultFooterStyle: "trust-bar",
+      createdAt: new Date("2026-07-03T17:00:00.000Z"),
+      updatedAt: new Date("2026-07-03T17:05:00.000Z"),
+    });
+
+    const service = new BrandStudioService();
+    const settings = await service.updateDocumentSettings("org-1", { showLicenseNumber: true });
+
+    expect(settings.showPoweredByTradeOS).toBe(false);
+    expect(mockTransaction.brandDocumentSettings.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: expect.objectContaining({ showPoweredByTradeOS: false }) })
+    );
+  });
+
+  it("defaults a first document-settings save to footer ON when the flag is omitted", async () => {
+    mockTransaction.brandProfile.upsert.mockResolvedValue({ id: "brand-1", organizationId: "org-1" });
+    mockTransaction.brandDocumentSettings.findUnique.mockResolvedValue(null);
+    mockTransaction.brandDocumentSettings.upsert.mockResolvedValue({
+      id: "doc-1",
+      organizationId: "org-1",
+      brandProfileId: "brand-1",
+      showPoweredByTradeOS: true,
+      showLicenseNumber: true,
+      showInsuranceSummary: true,
+      showGoogleRating: false,
+      showSocialLinks: true,
+      defaultCoverMode: "editorial",
+      defaultHeaderStyle: "split",
+      defaultFooterStyle: "trust-bar",
+      createdAt: new Date("2026-07-03T17:00:00.000Z"),
+      updatedAt: new Date("2026-07-03T17:05:00.000Z"),
+    });
+
+    const service = new BrandStudioService();
+    const settings = await service.updateDocumentSettings("org-1", { showLicenseNumber: true });
+
+    expect(settings.showPoweredByTradeOS).toBe(true);
+    expect(mockTransaction.brandDocumentSettings.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: expect.objectContaining({ showPoweredByTradeOS: true }) })
+    );
   });
 });
