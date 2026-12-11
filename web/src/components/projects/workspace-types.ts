@@ -1,4 +1,4 @@
-import type { ChangeOrder, CloseoutChecklist, Contract, Customer, Estimate, Invoice, Project, ProjectFile, ProjectTask, Proposal, SiteVisit, ProjectCloseout, PunchItem, WarrantyRecord } from "@/lib/api";
+import type { ChangeOrder, CloseoutChecklist, Contract, Customer, Estimate, Invoice, JobCostSummary, JobExpense, Project, ProjectFile, ProjectTask, Proposal, SiteVisit, ProjectCloseout, PunchItem, WarrantyRecord } from "@/lib/api";
 
 export interface ProjectWorkspaceData {
   project: Project;
@@ -31,4 +31,16 @@ export interface ProjectCloseoutData {
   closeoutUnavailable: boolean;
   punchItemsUnavailable: boolean;
   warrantiesUnavailable: boolean;
+}
+
+// Expense data for one job, loaded only for the project workspace's
+// Expenses tab. Each job degrades independently: a failed read flags
+// loadError and a null summary so the section reports costs as
+// unavailable instead of inventing a zero total, while the add form
+// still saves.
+export interface ProjectJobExpensesData {
+  jobId: string;
+  expenses: JobExpense[];
+  summary: JobCostSummary | null;
+  loadError: string | null;
 }

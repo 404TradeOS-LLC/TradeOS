@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { JobExpense } from "@/lib/api";
 import { JOB_EXPENSE_CATEGORY_LABELS } from "@/lib/job-expenses";
 
-export function JobExpenseRowActions({ expense }: { expense: JobExpense }) {
+export function JobExpenseRowActions({ expense, returnProjectId }: { expense: JobExpense; returnProjectId?: string }) {
   const [editState, editAction, editPending] = useActionState(updateJobExpenseAction, undefined satisfies JobExpenseActionState);
   const [voidState, voidAction, voidPending] = useActionState(voidJobExpenseAction, undefined satisfies JobExpenseActionState);
 
@@ -20,6 +20,7 @@ export function JobExpenseRowActions({ expense }: { expense: JobExpense }) {
       <form action={editAction} className="mt-3 grid gap-3">
         <input type="hidden" name="jobId" value={expense.jobId} />
         <input type="hidden" name="expenseId" value={expense.id} />
+        {returnProjectId ? <input type="hidden" name="returnProjectId" value={returnProjectId} /> : null}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="grid gap-1">
             <Label htmlFor={`amount-${expense.id}`}>Amount (USD)</Label>
@@ -75,6 +76,7 @@ export function JobExpenseRowActions({ expense }: { expense: JobExpense }) {
       <form action={voidAction} className="mt-4 grid gap-2 border-t border-border/60 pt-4">
         <input type="hidden" name="jobId" value={expense.jobId} />
         <input type="hidden" name="expenseId" value={expense.id} />
+        {returnProjectId ? <input type="hidden" name="returnProjectId" value={returnProjectId} /> : null}
         <Label htmlFor={`void-reason-${expense.id}`}>Reason for voiding (optional)</Label>
         <Input id={`void-reason-${expense.id}`} name="reason" type="text" maxLength={500}
           placeholder="Duplicate or entered in error" />
