@@ -277,3 +277,5 @@ mounts the real form and shared controls with synthetic transport at
 validation focus, last-submission recovery and exact retry payload identity.
 This component evidence does not replace authenticated staging persistence,
 foreign-tenant denial, document identity, or full-shell acceptance.
+
+2026-12-11 (D-870-2): invoice and contract PDF titles render through `readableAccentTitleColor` — a near-white brand accent falls back to ink instead of an invisible title. No endpoint, lifecycle, or data change.

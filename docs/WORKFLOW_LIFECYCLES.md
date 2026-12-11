@@ -534,3 +534,5 @@ deployed and accepted in staging, this is an unshipped PR capability.
 ## Estimate material checklist export (proposed, 2026-11-13)
 
 A saved Estimate can generate a read-only, price-free materials checklist from explicitly material-classified lines, before or after Estimate finalization. Export does **not** transition Estimate, Proposal, Job, purchasing, or billing state, does not modify source lines or reserve stock, and does not imply that a list has been delivered to a customer. Assemblies are not decomposed; any assembly lines require review before treating the checklist as complete. Finalization and customer proposal lifecycle rules remain unchanged.
+
+2026-12-11 (D-870-2): invoice and contract PDF titles render through `readableAccentTitleColor` — a near-white brand accent falls back to ink instead of an invisible title. No endpoint, lifecycle, or data change.

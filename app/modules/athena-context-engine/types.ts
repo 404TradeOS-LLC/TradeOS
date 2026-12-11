@@ -79,6 +79,17 @@ export interface AthenaContextAssemblyRequest {
   interaction?: Omit<AthenaInteractionContext, "voiceConfirmation">;
   featureFlags: string[];
   requestedIntents: string[];
+  /**
+   * DES-4 D3 review (Codex P2, PR #1384): intents derived from the
+   * attached selected scope rather than from the user's message.
+   * They activate providers exactly like requestedIntents, but a
+   * provider activated ONLY by an enrichment intent is admitted
+   * after every requested provider, so scope-derived enrichment
+   * can never evict context the user actually asked for from the
+   * aggregate provider budget. An intent present in both lists is
+   * requested, not enrichment.
+   */
+  enrichmentIntents?: string[];
   explicitSections: AthenaContextSectionName[];
   clientSignal?: AbortSignal;
   /** The user's message, threaded through to providers that search by query. AIE-002. */

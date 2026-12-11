@@ -122,7 +122,15 @@ by the renderer’s context budget, the panel shows the omission reason. An empt
 with no attribution shows “No additional context used.” The job route
 reuses the same section in its desktop rail and compact mobile sheet. See
 [Context used in chat responses](07-context-engine/README.md#context-used-in-chat-responses)
-for how the kernel derives the list. The response also carries a `claims`
+for how the kernel derives the list. Since DES-4 D3 (2026-12-11) an attached
+selected scope is itself a context request: the kernel unions scope-derived
+intents (`jobId` → `dispatch_overview`, `estimateId` → `estimate_review`, bare
+`customerId` → `customer_summary`) with the router's text-derived intents, so a
+job-scoped "Summarize this job" turn assembles dispatch context even when the
+message matches no keyword intent. Provider permissions and RLS scoping are
+unchanged; see
+[Scope-derived context intents](07-context-engine/README.md#scope-derived-context-intents-des-4-d3-2026-12-11).
+The response also carries a `claims`
 set (AIE-003 Slice 1): per-fact evidence claims built from the
 budget-admitted sections. Since AIE-003 Slice 2 (2026-12-02) the model
 input tags each rendered priced row that has a claim with its claim state (`[claim:

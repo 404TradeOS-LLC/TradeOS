@@ -58,6 +58,34 @@ describe("customer context provider", () => {
     });
   });
 
+  // DES-4 D3 review (Codex P2, PR #1384): a record-scoped turn
+  // without a customerId must never fall back to the org directory.
+  it.each<Record<string, string>>([
+    { estimateId: "estimate-1", projectId: "project-1" },
+    { jobId: "job-1", projectId: "project-1" },
+    { projectId: "project-1" },
+    { invoiceId: "invoice-1" },
+  ])("returns no customers and never lists the directory for a record scope without customerId (%o)", async (selectedScope) => {
+    let listCalled = false;
+    const crmService: Pick<CrmService, "getCustomer" | "listCustomers"> = {
+      async getCustomer() {
+        throw new Error("unexpected getCustomer");
+      },
+      async listCustomers() {
+        listCalled = true;
+        return [{ id: "customer-1", name: "Unrelated Person", email: "unrelated@example.com", phone: "555-9999" }] as never;
+      },
+    };
+    const provider = createCustomerProvider({}, crmService);
+
+    const result = await provider.provide(baseInput({ selectedScope }));
+
+    expect(listCalled).toBe(false);
+    expect(result.data).toEqual({ customers: [], total: 0 });
+    expect(result.itemCount).toBe(0);
+    expect(JSON.stringify(result.data)).not.toContain("unrelated@example.com");
+  });
+
   it("returns a narrow customer list when no exact scope is supplied", async () => {
     const crmService: Pick<CrmService, "getCustomer" | "listCustomers"> = {
       async getCustomer() {

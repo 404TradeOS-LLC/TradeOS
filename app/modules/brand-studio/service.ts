@@ -568,10 +568,25 @@ function normalizeOptionalEmail(value: string | undefined): string | null {
   return email;
 }
 
+const COLOR_FIELD_LABELS: Record<string, string> = {
+  primaryColor: "Primary color",
+  secondaryColor: "Secondary color",
+  accentColor: "Accent color",
+};
+
 function normalizeOptionalColor(value: string | undefined, fieldName: string): string | null {
-  if (value === undefined) return null;
+  // Unset is a valid state (D-870-1): a fresh org whose colors were never
+  // chosen sends "" for every color field on any Brand Studio save, and
+  // that must not block unrelated changes (logo upload, Powered-by, ...).
+  // Empty means "no color chosen" and persists as null, matching every
+  // other optional field. Only a non-empty malformed value is an error,
+  // and it names the field so the UI can point at the problem.
+  if (value === undefined || !value.trim()) return null;
   const normalized = normalizeHexColor(value);
-  if (!normalized) throw new ApiError(400, `${fieldName} must be a valid hex color`);
+  if (!normalized) {
+    const label = COLOR_FIELD_LABELS[fieldName] ?? fieldName;
+    throw new ApiError(400, `${label} must be a valid hex color (for example #112233), or left blank.`);
+  }
   return normalized;
 }
 

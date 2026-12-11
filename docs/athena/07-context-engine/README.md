@@ -67,6 +67,53 @@ that Athena is enabled in production.
 - `workspace`, `dashboard`, `weather`, `calendar`, `inventory`, and
   `notifications` remain contract-recognized future sections.
 
+## Scope-derived context intents (DES-4 D3, 2026-12-11)
+
+The router classifies message text only and never sees `selectedScope`, so a
+job-scoped turn like "Summarize this job" matched no keyword intent, context
+assembly was skipped entirely, and the model received bare scope ids with no
+job facts — `contextUsed` truthfully reported that no provider ran. The kernel
+now derives provider-activating intents from the attached scope
+(`scopeDerivedContextIntents` in `app/modules/athena-kernel/service.ts`) and
+unions them with the router's requested intents for the assembly gate and the
+context telemetry span, and passes them to the assembler separately as
+`enrichmentIntents`:
+
+- `selectedScope.jobId` → `dispatch_overview` (dispatch and customer providers);
+- `selectedScope.estimateId` → `estimate_review` (estimate, customer, and
+  Costbook providers);
+- a bare `selectedScope.customerId` (no job or estimate) → `customer_summary`
+  (customer provider).
+
+An explicitly selected record scope is therefore itself a context request.
+Router/planner classification, tool discovery, provider permission checks, and
+RLS scoping are unchanged: scope-derived intents only request assembly, they
+grant nothing. A scope whose providers are denied, empty, or failed still
+produces no `contextUsed` entries.
+
+Review repair (Codex P2s on PR #1384, 2026-12-11): enrichment must not widen
+or displace what the user asked for. A provider activated only by an
+enrichment intent is admitted after every provider the message requested
+(priority order preserved within each tier), and an empty section
+(`itemCount` 0) consumes no slot in the 4-provider aggregate budget — so a
+job-scoped price question keeps its requested Knowledge Engine section
+instead of losing it to scope-derived dispatch/customer enrichment. The
+customer provider also no longer falls back to the org customer directory
+(first ten customers' names/emails/phones) for a record-scoped turn that
+carries no `customerId` (the dashboard estimate picker supplies only estimate
+and project ids); it returns an empty section, and the directory fallback
+remains only for unscoped requests. The estimate provider's permission gate
+was corrected from `estimates.read` — a permission no role holds, which made
+assembly deny it for every actor — to `billing.read`, the permission the
+estimator tools require. Regression coverage:
+`app/tests/athena-kernel.service.test.ts` (job-scoped grounding plus
+full-live-registry estimate-scope and job-scoped-price tests),
+`app/tests/athena-context-engine.assembler.test.ts` (enrichment ordering,
+empty-section budget), and
+`app/tests/athena-context-engine.customer-provider.test.ts` (no directory
+fallback for record scopes). Staging proof (DES-4 leg 2 rerun) is owed after
+merge and promotion.
+
 ## Context used in chat responses
 
 The assembler records an attribution entry only when it admits a provider
