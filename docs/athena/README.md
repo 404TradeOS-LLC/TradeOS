@@ -149,7 +149,7 @@ on the generation record. Since the send-path implementation (2026-12-04, design
 (`claims: { claimId, state }[]`; provider-section counts stay), and the
 gate fails closed on source coverage: an asserted value whose matched
 claim carries zero evidence sources re-derives as `unknown` and the draft
-is refused. Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. Since the DES-4 leg-2 follow-up (2026-12-11) the tenant's own scoped records are verified-by-record: the estimates section yields `amount` claims for an estimate's rendered total/cost and a job's rendered scheduled start verifies on documented `org-record` evidence dated at fetch time (catalog/KE admission unchanged), with `subjectAliases` (job number, title, "estimate") so a summary naming either binds. In contractor chat an invented assertion now degrades instead of refusing the whole draft — its sentence is withheld and listed as unverified, admitted content is delivered; refusal remains when nothing admitted survives, in `customer-estimate` (D2), and for conflicting/unknown assertions. No section builds `fact` claims: no admitted section carries a canonical named fact in a renderer-allowlisted field. Since AIE-006 (2026-12-05, design `docs/athena/roadmap/aie-006-source-authority-registry-design.md`) the Source Authority Registry is the first source of `fact` claims — the kernel builds one per reviewed registry entry governing a resolved code/permit reference (`<citation> — <official URL>`, field `sourceAuthority`, `reviewed-registry` evidence, C013-validated) on the code-reference tool path, where they are C013-validated audit metadata attached to the tool result — the Truth Protocol gate (`verifyDraftClaims`) does not run on that path, because the tool text is deterministic tool output rather than a model draft (the gate scans them like any other admitted claim when they are admitted to a model draft). The seeded code/permit entries (Vigo UZO, Indiana DHS, INDOT; reviewed 2026-11-08) yield `verified` fact claims while inside their 365-day revalidation window; the seeded catalog families (ABC, BLS PPI/OEWS, INDOT unit prices) are `pending` and build no claims. Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape. The workspace does not
+is refused. Since the AIE-005 follow-up (2026-12-02) the gate also scans dates (ISO, US slash, and long-form tokens, normalized to the ISO day; subject + field + value binding) and named facts (phrases drawn from the admitted `fact` claims, subject-bound) — an invented date, or a named fact asserted about another subject, refuses the draft. Since the DES-4 leg-2 follow-up (2026-12-11) the tenant's own scoped records are verified-by-record: the estimates section yields `amount` claims for an estimate's rendered total/cost and a job's rendered scheduled start verifies on documented `org-record` evidence dated at fetch time (catalog/KE admission unchanged), with `subjectAliases` (job number, title, "estimate") so a summary naming either binds. In contractor chat an invented assertion now degrades instead of refusing the whole draft — its sentence is withheld and listed as unverified, admitted content is delivered; refusal remains when nothing admitted survives, in `customer-estimate` (D2), and for conflicting/unknown assertions. The gate parses claim values separator-safely (2026-12-11, DES-4 leg-2 residual): in the canonical `<subject> — <value>` form an ISO date is read as the final component (subject = everything before the last ` — `), while an amount takes the earliest ` — $` boundary whose tail is canonical (empty or ` per <unit>`), so a job title or material name containing the separator itself (or, for amounts, an internal newline), or a custom unit containing the separator (`box — $3`), binds to its admitted claim rather than being skipped and treated as invented. This widens only which admitted claims are recognized — fabricated values for the same subject are still withheld, and the tenant org-stamp and `customer-estimate` refusal boundaries are untouched. No section builds `fact` claims: no admitted section carries a canonical named fact in a renderer-allowlisted field. Since AIE-006 (2026-12-05, design `docs/athena/roadmap/aie-006-source-authority-registry-design.md`) the Source Authority Registry is the first source of `fact` claims — the kernel builds one per reviewed registry entry governing a resolved code/permit reference (`<citation> — <official URL>`, field `sourceAuthority`, `reviewed-registry` evidence, C013-validated) on the code-reference tool path, where they are C013-validated audit metadata attached to the tool result — the Truth Protocol gate (`verifyDraftClaims`) does not run on that path, because the tool text is deterministic tool output rather than a model draft (the gate scans them like any other admitted claim when they are admitted to a model draft). The seeded code/permit entries (Vigo UZO, Indiana DHS, INDOT; reviewed 2026-11-08) yield `verified` fact claims while inside their 365-day revalidation window; the seeded catalog families (ABC, BLS PPI/OEWS, INDOT unit prices) are `pending` and build no claims. Since AIE-020 (2026-12-02) the claim/evidence shapes are catalogued as contract C013 (`docs/athena/contracts/README.md`) and runtime-validated (`assertValidAthenaClaim` / `assertValidEvidenceSource`, `app/modules/athena-kernel/resultValidation.ts`); the kernel validates every claim after `buildClaims` and the plan with `assertValidAthenaPlan` (C004) before any step executes, so a malformed claim or plan fails the request closed instead of shipping an undocumented shape. The workspace does not
 render claim states yet (AIE-029 evidence-aware UX); the field is present
 in `AthenaKernelResult` for later slices.
 
@@ -280,11 +280,13 @@ dependency; the default model is `gemini-3.5-flash-lite` (override with
 kernel short-circuits before any provider call without the second. With
 `google` selected but no `GEMINI_API_KEY`, resolution fails closed to the
 disabled provider; there is no startup crash and no partial answer. The adapter
-is draft-only: one stateless `generateContent` call per kernel request, no
-conversation history, no tools, no streaming, and no approval/action path —
+is draft-only: one stateless `generateContent` call per kernel request (plus
+one bounded adapter-internal retry on a transient 429/5xx/transport failure,
+inside the same provider deadline), no conversation history, no tools, no
+streaming, and no approval/action path —
 the DEV-17 S12 findings on the unconnected approval/write path are unchanged.
 The fetch itself is capped at the provider deadline
-(`AbortSignal.timeout` at `ATHENA_PROVIDER_DEADLINE_MS`, default 8,000 ms,
+(`AbortSignal.timeout` at `ATHENA_PROVIDER_DEADLINE_MS`, default 12,000 ms,
 combined with the kernel signal via `AbortSignal.any`), so a hung socket
 cannot outlive the kernel's provider-timeout race. Provider and request
 timeouts are terminal, not retryable: `athena_provider_timeout` and
@@ -293,8 +295,17 @@ longer offers "Retry safely" on a thrown 504 — a timed-out draft already
 spent its full deadline, and a retry would re-run the whole kernel (auth +
 context + another provider wait) and re-burn the Fluid CPU the timeout just
 burned. Transport 5xx from the provider stays retryable
-(`athenaProviderError`). The deadline *values* are env-only: lowering
-`ATHENA_PROVIDER_DEADLINE_MS` (8,000 → ~5,000 ms) and
+(`athenaProviderError`), and the adapter itself retries a transient
+429/500/502/503/504 or transport failure once (400 ms backoff, or the
+provider's `Retry-After`) when at least 2,000 ms of provider deadline would
+remain after the wait; the upstream status and attempt count ride the model
+telemetry span (internal only) so quota (429) is distinguishable from
+overload (503) after the fact. The provider deadline default was raised
+8,000 → 12,000 ms on 2026-12-11 staging evidence (assembled-context drafts
+took 3–7 s end to end and roughly a quarter of consecutive turns died at
+the 8 s deadline or on a transient upstream error); it remains capped by
+the 15,000 ms request deadline. Lowering
+`ATHENA_PROVIDER_DEADLINE_MS` (12,000 → ~5,000 ms) and
 `ATHENA_REQUEST_DEADLINE_MS` (15,000 → ~10,000 ms) is a follow-up gated on
 staging draft latency p95 < 5,000 ms on ~20 requests; `app/vercel.json` sets
 no `functions.maxDuration`, and with Fluid Compute the platform default

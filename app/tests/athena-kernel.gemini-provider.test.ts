@@ -323,36 +323,77 @@ describe("GoogleGeminiAthenaProvider", () => {
     expect(result.text).toBe("Partial.");
   });
 
-  it.each([429, 500, 503])("maps HTTP %s to a retryable provider error", async (status) => {
-    global.fetch = jest.fn(async () => geminiErrorResponse(status)) as unknown as typeof fetch;
+  it.each([429, 500, 503])("retries HTTP %s once, then maps it to a retryable provider error carrying the upstream status", async (status) => {
+    const fetchMock = jest.fn(async () => geminiErrorResponse(status));
+    global.fetch = fetchMock as unknown as typeof fetch;
     await expect(
       provider().generateDraft({ message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000) }),
-    ).rejects.toMatchObject({ code: "athena_provider_unavailable", category: "provider", retryable: true });
+    ).rejects.toMatchObject({ code: "athena_provider_unavailable", category: "provider", retryable: true, providerStatus: status, providerAttempts: 2 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("succeeds when a transient upstream failure clears on the bounded retry", async () => {
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(geminiErrorResponse(503))
+      .mockResolvedValueOnce(geminiOkResponse(successPayload()));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const result = await provider().generateDraft({ message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000) });
+    expect(result.text).toBe("Here is a draft answer.");
+    expect(result.providerAttempts).toBe(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry when Retry-After leaves too little provider deadline", async () => {
+    const fetchMock = jest.fn(async () => ({
+      ok: false,
+      status: 429,
+      headers: { get: (name: string) => (name === "retry-after" ? "30" : null) },
+      json: async () => ({ error: { message: "quota" } }),
+    }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    await expect(
+      provider().generateDraft({ message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000) }),
+    ).rejects.toMatchObject({ code: "athena_provider_unavailable", providerStatus: 429, providerAttempts: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a transient failure when the remaining deadline is too short", async () => {
+    const fetchMock = jest.fn(async () => geminiErrorResponse(503));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    await expect(
+      provider().generateDraft({ message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 1_000) }),
+    ).rejects.toMatchObject({ code: "athena_provider_unavailable", providerStatus: 503, providerAttempts: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("maps a network failure to a retryable provider error without leaking the key", async () => {
-    global.fetch = jest.fn(async () => {
+    const fetchMock = jest.fn(async () => {
       throw new Error("ECONNREFUSED");
-    }) as unknown as typeof fetch;
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
     let caught: unknown;
     try {
       await provider().generateDraft({ message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000) });
     } catch (error) {
       caught = error;
     }
-    expect(caught).toMatchObject({ code: "athena_provider_unavailable", category: "provider", retryable: true });
+    expect(caught).toMatchObject({ code: "athena_provider_unavailable", category: "provider", retryable: true, providerAttempts: 2 });
+    expect((caught as AthenaKernelError).providerStatus).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(caught)).not.toContain(FAKE_KEY);
   });
 
-  it.each([401, 403])("maps HTTP %s to a non-retryable provider auth error", async (status) => {
-    global.fetch = jest.fn(async () => geminiErrorResponse(status)) as unknown as typeof fetch;
+  it.each([401, 403])("maps HTTP %s to a non-retryable provider auth error without retrying", async (status) => {
+    const fetchMock = jest.fn(async () => geminiErrorResponse(status));
+    global.fetch = fetchMock as unknown as typeof fetch;
     let caught: unknown;
     try {
       await provider().generateDraft({ message: "hello", signal: new AbortController().signal, deadline: new Date(Date.now() + 5_000) });
     } catch (error) {
       caught = error;
     }
-    expect(caught).toMatchObject({ code: "athena_provider_auth_failed", category: "provider", retryable: false });
+    expect(caught).toMatchObject({ code: "athena_provider_auth_failed", category: "provider", retryable: false, providerStatus: status, providerAttempts: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(caught).toBeInstanceOf(AthenaKernelError);
     expect(JSON.stringify(caught)).not.toContain(FAKE_KEY);
   });
