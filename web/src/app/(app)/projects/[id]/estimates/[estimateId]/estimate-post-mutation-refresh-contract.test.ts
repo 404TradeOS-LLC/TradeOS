@@ -38,16 +38,15 @@ test("post-mutation estimate refreshes bypass the browser HTTP cache", async () 
   assert.doesNotMatch(builder, /invalidateQueries\(\{ queryKey: estimateKey \}\)/);
   assert.doesNotMatch(builder, /invalidateQueries\(\{ queryKey: \["estimate", estimateId\] \}\)/);
 
-  // The review-checklist save uses the same bypass (it mutates the
-  // estimate too): the fire-and-forget refresh appears once in
-  // invalidate() and once per checklist field — each box owns its own
-  // onSaveSuccess handler (Dec 9 2026 walkthrough: per-field errors,
-  // so one box's success can never clear the other's failure), which
-  // both per-field mutations (beta item #13) confirm through.
+  // The review-checklist save no longer refreshes (issue #1392): the
+  // tick is optimistic in the query cache and the PATCH response
+  // confirms that field's stored timestamp, so a follow-up GET could
+  // only lag the tick or revert the other box. The fire-and-forget
+  // refresh therefore appears only in invalidate()'s fallback path.
   assert.equal(
     builder.match(/void refreshEstimateQuery\(queryClient, estimateId\)\.catch\(\(\) => undefined\);/g)?.length,
-    3,
-    "invalidate() fallback path + ReviewReadinessChecklist per-field onSaveSuccess handlers",
+    1,
+    "invalidate() fallback path only; checklist saves confirm from the PATCH response",
   );
 
   // The AI-apply verification read happens after a write, so it must also
@@ -109,6 +108,17 @@ test("post-mutation refreshes apply only when still the latest request", async (
     /const sequence = \(estimateRefreshSequences\.get\(estimateId\) \?\? 0\) \+ 1;/,
   );
   assert.match(builder, /if \(estimateRefreshSequences\.get\(estimateId\) !== sequence\) return;/);
+
+  // Checklist writes stamp their field so a refresh already in flight
+  // overlays the newer attestation instead of clobbering the confirmed
+  // timestamp with its older GET payload (Codex P2 on PR #1405).
+  assert.match(builder, /function recordChecklistWrite\(estimateId: string, field: ChecklistField\) \{/);
+  assert.equal(
+    builder.match(/recordChecklistWrite\(estimateId, field\);/g)?.length,
+    3,
+    "optimistic tick, PATCH confirmation, and rollback each stamp the field",
+  );
+  assert.match(builder, /mergeChecklistFieldsWrittenSince\(/);
   assert.match(catalog, /const unitCostRefreshSequences = new Map<string, number>\(\);/);
   assert.match(
     catalog,

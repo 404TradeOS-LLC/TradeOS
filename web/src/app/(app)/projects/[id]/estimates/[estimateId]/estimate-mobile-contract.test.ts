@@ -206,8 +206,28 @@ test("Review readiness checklist gates Finalize until exclusions and price sourc
   // Persisted through the existing draft-update path: each toggle PATCHes
   // the estimate and the checked state renders from the stored
   // timestamps, so a completed checklist survives a reload.
-  assert.match(builder, /exclusionsReviewed: reviewed/);
-  assert.match(builder, /priceSourcesReviewed: reviewed/);
+  assert.match(builder, /checklistMutation\("exclusionsReviewedAt", "exclusionsReviewed", setExclusionsError\)/);
+  assert.match(builder, /checklistMutation\("priceSourcesReviewedAt", "priceSourcesReviewed", setPriceSourcesError\)/);
+  // Issue #1392: the tick writes into the query cache optimistically
+  // (per field) so the box and Finalize reflect the tap immediately;
+  // the PATCH response confirms the stored timestamp and a failed
+  // save rolls that field back. Behavior is pinned in
+  // src/lib/estimate-builder-save-state.test.ts.
+  assert.match(builder, /applyChecklistAttestation\(old, field, reviewed, new Date\(\)\.toISOString\(\)\)/);
+  assert.match(builder, /applyChecklistValue\(old, field, saved\[field\]\)/);
+  assert.match(builder, /applyChecklistValue\(old, field, context\?\.previous \?\? null\)/);
+  // Line adds keep one idempotency key per intent (issue #1392): the
+  // catalog add no longer mints a fresh sourceKey per click and the
+  // custom add now sends one, so a double-submit during a slow save
+  // dedupes on the backend (estimateId, sourceKey) unique instead of
+  // duplicating the line. Intents clear on success only.
+  assert.match(builder, /resolveLineIntent\(\s*catalogLineIntentRef\.current,/);
+  assert.match(builder, /resolveLineIntent\(\s*customLineIntentRef\.current,/);
+  assert.match(builder, /catalogLineIntentRef\.current = null;/);
+  assert.match(builder, /customLineIntentRef\.current = null;/);
+  assert.match(builder, /if \(catalogLineAddInFlightRef\.current\) return;/);
+  assert.match(builder, /if \(customLineAddInFlightRef\.current\) return;/);
+  assert.doesNotMatch(builder, /sourceKey: `builder:\$\{crypto\.randomUUID\(\)\}`/);
   assert.match(builder, /checked=\{exclusionsReviewedAt != null\}/);
   assert.match(builder, /checked=\{priceSourcesReviewedAt != null\}/);
   assert.match(builder, /reviewChecklistComplete = estimate\.exclusionsReviewedAt != null && estimate\.priceSourcesReviewedAt != null/);
