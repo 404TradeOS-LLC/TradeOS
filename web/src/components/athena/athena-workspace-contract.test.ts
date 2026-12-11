@@ -383,3 +383,19 @@ test("Athena workspace keeps an in-flight note save visible until it completes",
   assert.match(workspace, /disabled=\{isSending \|\| isSavingNote \|\| photoBusy \|\| dictating \|\| \(!photo && !draft\.trim\(\)\)\}/);
   assert.match(workspace, /onConfirm=\{saveJobNote\}/);
 });
+
+test("DES-4 D4: Confirm Write card is never split around the sticky composer", async () => {
+  const workspace = await readSource("./athena-workspace.tsx");
+  const card = await readSource("./athena-confirmation-card.tsx");
+
+  // Staging acceptance (2026-12-11) showed the card top above the sticky
+  // composer with its actions below it, partly under the Control Dock.
+  // While a confirmation is open the composer yields its stickiness, so the
+  // card and composer stay in flow and can never overlap.
+  assert.match(workspace, /!compact && !pendingNote && "sticky bottom-\[var\(--control-dock-height\)\]/);
+  assert.match(workspace, /compact && stickyComposer && !pendingNote && "sticky bottom-0 backdrop-blur"/);
+  // Opening the card brings its actions into view above the dock instead of
+  // leaving them below the fold for the contractor to hunt for.
+  assert.match(card, /scroll-mb-\[var\(--control-dock-clearance\)\]/);
+  assert.match(card, /scrollIntoView\(\{ block: "end", behavior: "instant" \}\)/);
+});

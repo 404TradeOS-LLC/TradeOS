@@ -71,11 +71,12 @@ test("job Athena mobile sheet renders the Figma 289:165 chrome around the compac
   assert.match(sheet, /import \{ JobAthenaWorkspace \} from "\.\/job-athena-workspace";/);
   // Floating-card geometry: 8px side margins, below the app header, ending
   // above the Control Dock — the product bar and dock stay visible around it.
-  assert.match(sheet, /panelClassName="inset-x-2 top-28 bottom-\[var\(--control-dock-height\)\] max-h-none rounded-2xl border pb-4"/);
+  assert.match(sheet, /panelClassName="inset-x-2 top-28 bottom-\[var\(--control-dock-height\)\] flex max-h-none flex-col rounded-2xl border pb-4"/);
   // Header per the frame: "Athena" + Job scoped badge + job identity line.
   assert.match(sheet, />Athena<\/h2>/);
   assert.match(sheet, /<Badge variant="outline">Job scoped<\/Badge>/);
-  assert.match(sheet, /\{jobTitle\} · \{jobNumber\} · \{formatStatusLabel\(jobStatus\)\}/);
+  assert.match(sheet, /\{jobTitle\}/);
+  assert.match(sheet, /· \{jobNumber\} · \{formatStatusLabel\(jobStatus\)\}/);
   assert.match(sheet, /import \{ formatStatusLabel \} from "@\/components\/shared\/status-badge";/);
   // Content is the existing job workspace in compact form, composer pinned
   // to the sheet's bottom. The Confirm Write card renders inside it
@@ -134,7 +135,7 @@ test("Athena workspace supports a sheet-pinned composer and the job placeholder"
   const wrapper = await readSource("./job-athena-workspace.tsx");
 
   assert.match(workspace, /stickyComposer\?: boolean/);
-  assert.match(workspace, /compact && stickyComposer && "sticky bottom-0 backdrop-blur"/);
+  assert.match(workspace, /compact && stickyComposer && !pendingNote && "sticky bottom-0 backdrop-blur"/);
   assert.match(workspace, /composerPlaceholder\?: string/);
   assert.match(workspace, /placeholder=\{composerPlaceholder \?\? \(selectedScope/);
   // The desktop composer is pinned above the dock at every width: the old
@@ -158,4 +159,29 @@ test("status labels are one shared helper for the badge and the sheet subtitle",
   assert.match(badge, /\{formatStatusLabel\(status\)\}/);
   // The badge no longer relies on CSS capitalization for its fallback text.
   assert.doesNotMatch(badge, /capitalize/);
+});
+
+test("DES-4 D4: mobile sheet anchors the composer to the sheet bottom and keeps job number/status visible", async () => {
+  const sheet = await readSource("./job-athena-sheet.tsx");
+  const workspace = await readSource("../../../../../../../components/athena/athena-workspace.tsx");
+
+  // Staging acceptance (2026-12-11) showed the empty-state composer near the
+  // top of a mostly blank sheet: sticky positioning cannot anchor content
+  // shorter than its scroll container. The sheet panel is a flex column and
+  // the workspace chain flexes to fill it, so the composer sits at the
+  // sheet bottom in the empty state and stays sticky while scrolling.
+  assert.match(sheet, /panelClassName="inset-x-2 top-28 bottom-\[var\(--control-dock-height\)\] flex max-h-none flex-col rounded-2xl border pb-4"/);
+  assert.match(sheet, /<div className="flex flex-1 flex-col">\s*<JobAthenaWorkspace/);
+  assert.match(workspace, /const sheetMode = compact && stickyComposer;/);
+  assert.match(workspace, /sheetMode \? "flex flex-1 flex-col" :/);
+  assert.match(workspace, /sheetMode \? "flex flex-1 flex-col" : "grid gap-4"/);
+  assert.match(workspace, /sheetMode && "flex flex-1 flex-col"/);
+  assert.match(workspace, /sheetMode && "flex-1"/);
+  assert.match(workspace, /sheetMode && "mt-auto"/);
+
+  // The identity line truncates only the job title; the job number and
+  // status never truncate away behind a long title.
+  assert.match(sheet, /<span className="min-w-0 truncate">\{jobTitle\}<\/span>/);
+  assert.match(sheet, /<span className="shrink-0 whitespace-nowrap">· \{jobNumber\} · \{formatStatusLabel\(jobStatus\)\}<\/span>/);
+  assert.doesNotMatch(sheet, /className="mt-1 truncate text-sm text-muted-foreground"/);
 });
