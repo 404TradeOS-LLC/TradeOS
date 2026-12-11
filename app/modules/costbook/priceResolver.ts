@@ -138,11 +138,35 @@ export function priceFreshness(
   return "reject";
 }
 
+/**
+ * D2 stale label for an aged-out retail-baseline price (AIE-003 D1/D2,
+ * founder decision 2026-12-02; §12 Q2 2026-12-06: stale prices flow
+ * through labelled after review). A retail-validation observation past
+ * its 90-day window resolves ONLY as a labelled stale fallback when no
+ * fresher evidence exists — never silently current, and never dropped
+ * into a silent price gap. Expired negotiated/authorized quotes still
+ * leave a gap: an expired negotiated price is not reference data.
+ */
+export const STALE_RETAIL_PRICE_LABEL =
+  "Stale price — unverified reference data, confirm before quoting";
+
+function isStaleRetailFallback(
+  candidate: PriceEvidenceCandidate,
+  freshness: PriceFreshnessState,
+  now: Date
+): boolean {
+  return (
+    freshness === "reject" &&
+    candidate.evidenceTier === "RECENT_RETAIL_VALIDATION" &&
+    candidate.observedAt.getTime() <= now.getTime()
+  );
+}
+
 export function resolvePrice(input: ResolvePriceInput): ResolvedPrice | null {
   const now = input.now ?? new Date();
   const requestedUnit = normalizeUnit(input.unit);
 
-  const scored: ScoredPriceCandidate[] = input.candidates.flatMap((candidate) => {
+  const eligible: ScoredPriceCandidate[] = input.candidates.flatMap((candidate) => {
     if (candidate.canonicalMaterialKey !== input.canonicalMaterialKey) return [];
     if (candidate.tenantId !== null && candidate.tenantId !== input.tenantId) return [];
     if (!Number.isFinite(candidate.price) || candidate.price <= 0) return [];
@@ -151,7 +175,8 @@ export function resolvePrice(input: ResolvePriceInput): ResolvedPrice | null {
     if (requestedUnit && candidateUnit !== requestedUnit) return [];
 
     const freshness = priceFreshness(candidate.evidenceTier, candidate.observedAt, now);
-    if (freshness === "reject" || candidate.confidence === "STALE") return [];
+    if (candidate.confidence === "STALE") return [];
+    if (freshness === "reject" && !isStaleRetailFallback(candidate, freshness, now)) return [];
 
     const recency = recencyScore(candidate.evidenceTier, candidate.observedAt, now);
     const samePostalCode =
@@ -177,8 +202,14 @@ export function resolvePrice(input: ResolvePriceInput): ResolvedPrice | null {
     a.candidate.id.localeCompare(b.candidate.id)
   );
 
+  // Fresher evidence always wins outright; aged-out retail evidence is
+  // a labelled fallback only, never an alternative beside a fresh price.
+  const fresh = eligible.filter((entry) => entry.freshness !== "reject");
+  const scored = fresh.length > 0 ? fresh : eligible;
+
   const winner = scored[0];
   if (!winner) return null;
+  const winnerIsStale = winner.freshness === "reject";
 
   const toAlternative = (entry: ScoredPriceCandidate): ResolvedPriceAlternative => ({
     id: entry.candidate.id,
@@ -186,7 +217,7 @@ export function resolvePrice(input: ResolvePriceInput): ResolvedPrice | null {
     currency: entry.candidate.currency,
     unit: normalizeCostbookUnit(entry.candidate.unit),
     evidenceTier: entry.candidate.evidenceTier,
-    confidence: entry.candidate.confidence,
+    confidence: entry.freshness === "reject" ? "STALE" : entry.candidate.confidence,
     freshness: entry.freshness,
     observedAt: entry.candidate.observedAt.toISOString(),
     supplierName: entry.candidate.supplierName ?? null,
@@ -203,7 +234,14 @@ export function resolvePrice(input: ResolvePriceInput): ResolvedPrice | null {
 
   const selected = winner.candidate;
   const warnings: string[] = [];
-  if (winner.freshness !== "current") warnings.push(`Price evidence is ${winner.freshness} and should be refreshed when possible.`);
+  if (winnerIsStale) {
+    warnings.push(
+      `${STALE_RETAIL_PRICE_LABEL} (observed ${selected.observedAt.toISOString().slice(0, 10)}, ` +
+      `past the 90-day freshness window; review required before use in a customer-facing estimate).`
+    );
+  } else if (winner.freshness !== "current") {
+    warnings.push(`Price evidence is ${winner.freshness} and should be refreshed when possible.`);
+  }
   if (selected.verifiedVsInferred === "inferred") warnings.push("Selected price is inferred rather than directly observed.");
 
   return {
@@ -219,13 +257,15 @@ export function resolvePrice(input: ResolvePriceInput): ResolvedPrice | null {
     state: selected.state ?? null,
     postalCode: selected.postalCode ?? null,
     observedAt: selected.observedAt.toISOString(),
-    confidence: selected.confidence,
+    confidence: winnerIsStale ? "STALE" : selected.confidence,
     evidenceTier: selected.evidenceTier,
     verifiedVsInferred: selected.verifiedVsInferred,
     freshness: winner.freshness,
     sourceUrl: selected.sourceUrl ?? null,
     alternatives: scored.slice(1, 6).map(toAlternative),
-    oneLineProvenance: oneLineProvenance(selected),
+    oneLineProvenance: winnerIsStale
+      ? `${oneLineProvenance(selected)} · ${STALE_RETAIL_PRICE_LABEL}`
+      : oneLineProvenance(selected),
     reasonSelected: explainSelection(selected, winner.freshness),
     warnings,
   };

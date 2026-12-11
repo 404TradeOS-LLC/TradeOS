@@ -1,0 +1,254 @@
+import { refreshSupplierPrice } from "../modules/costbook/supplierPriceRefresh";
+import type { SupplierPriceObservation } from "../modules/costbook/supplierPrices47802";
+
+const now = new Date("2026-12-11T12:00:00.000Z");
+
+const jonesRow: SupplierPriceObservation = {
+  supplier: "JonesAndSons",
+  supplierCode: "JONES_AND_SONS",
+  productKey: "JONES-BLOCK-8-3HOLE",
+  productName: '8" 3 Hole Block',
+  canonicalKey: "MASONRY-CMU-8IN",
+  materialName: "8-inch Concrete Block",
+  brand: "Jones & Sons",
+  sku: "",
+  price: 2.25,
+  unit: "EA",
+  observedAt: "2026-09-14",
+  sourceUrl: "https://jonesandsons.com/products/8-3-hole-block",
+};
+
+function fetchReturning(payload: unknown, ok = true, status = 200): typeof fetch {
+  return jest.fn(async () => ({
+    ok,
+    status,
+    text: async () => JSON.stringify(payload),
+  })) as unknown as typeof fetch;
+}
+
+describe("F3 supplier price refresh fetcher", () => {
+  it("verifies a uniform-price Jones & Sons product with a fresh date", async () => {
+    const outcome = await refreshSupplierPrice(jonesRow, {
+      now,
+      fetchFn: fetchReturning({
+        title: '8" 3 Hole Block',
+        variants: [{ title: "Default Title", price: 198, available: true }],
+      }),
+    });
+    expect(outcome).toMatchObject({
+      status: "verified",
+      price: 1.98,
+      unit: "EA",
+      observedAt: "2026-12-11",
+      provenance: "uniform_price",
+      sourceUrl: "https://jonesandsons.com/products/8-3-hole-block",
+    });
+  });
+
+  it("prefers the explicit Terre Haute variant over other branch prices", async () => {
+    const outcome = await refreshSupplierPrice(
+      { ...jonesRow, productName: "#53 Crushed Limestone", unit: "TON" },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "#53 Crushed Limestone",
+          variants: [
+            { title: "Washington", price: 2395, available: true },
+            { title: "Terre Haute", price: 2695, available: true },
+          ],
+        }),
+      }
+    );
+    expect(outcome).toMatchObject({
+      status: "verified",
+      price: 26.95,
+      provenance: "terre_haute_variant",
+      variantTitle: "Terre Haute",
+    });
+  });
+
+  it("refuses a branch-spread price with no Terre Haute variant", async () => {
+    const outcome = await refreshSupplierPrice(jonesRow, {
+      now,
+      fetchFn: fetchReturning({
+        title: '8" 3 Hole Block',
+        variants: [
+          { title: "Washington", price: 180, available: true },
+          { title: "Vincennes", price: 210, available: true },
+        ],
+      }),
+    });
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "branch_variant_required" });
+  });
+
+  it("refuses collection-page identifiers and title mismatches", async () => {
+    const collection = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/aggregates" },
+      { now, fetchFn: fetchReturning({}) }
+    );
+    expect(collection).toMatchObject({ status: "unverifiable", code: "identifier_not_product_page" });
+
+    const mismatch = await refreshSupplierPrice(jonesRow, {
+      now,
+      fetchFn: fetchReturning({
+        title: '8" Half Corner Block',
+        variants: [{ title: "Default Title", price: 155, available: true }],
+      }),
+    });
+    expect(mismatch).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
+  });
+
+  it("does not match a feet title against the inches version of the same numbers", async () => {
+    // 10′ x 100′ sheeting vs a 10″ x 100″ product: stripping ′/″ as
+    // punctuation would make these titles identical and verify the
+    // wrong-dimension product. ROLL is a purchase unit, so the row
+    // reaches the title check instead of the unit-conversion refusal.
+    const outcome = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productKey: "JONES-VAPOR-BARRIER-POLY-4MIL-10X100",
+        productName: "10′ x 100′ Clear Plastic Sheeting 4 Mil",
+        unit: "ROLL",
+        sourceUrl: "https://jonesandsons.com/products/10-x-100-clear-plastic-sheeting-4-mil",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "10″ x 100″ Clear Plastic Sheeting 4 Mil",
+          variants: [{ title: "Default Title", price: 3000, available: true }],
+        }),
+      }
+    );
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
+  });
+
+  it("still matches equivalent quote styles for the same dimension", async () => {
+    const feet = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productKey: "JONES-VAPOR-BARRIER-POLY-4MIL-10X100",
+        productName: "10' x 100' Clear Plastic Sheeting 4 Mil",
+        unit: "ROLL",
+        sourceUrl: "https://jonesandsons.com/products/10-x-100-clear-plastic-sheeting-4-mil",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "10′ x 100′ Clear Plastic Sheeting 4 Mil",
+          variants: [{ title: "Default Title", price: 3000, available: true }],
+        }),
+      }
+    );
+    expect(feet).toMatchObject({ status: "verified", price: 30, unit: "ROLL" });
+
+    const inches = await refreshSupplierPrice(jonesRow, {
+      now,
+      fetchFn: fetchReturning({
+        title: "8″ 3 Hole Block",
+        variants: [{ title: "Default Title", price: 198, available: true }],
+      }),
+    });
+    expect(inches).toMatchObject({ status: "verified", price: 1.98, unit: "EA" });
+  });
+
+  it("returns structured blocked errors for store/account sources without fetching", async () => {
+    const fetchFn = jest.fn() as unknown as typeof fetch;
+    const cases = [
+      ["LOWES", "store_scoped_pricing_required"],
+      ["HOME_DEPOT", "store_scoped_pricing_required"],
+      ["MENARDS", "store_scoped_pricing_required"],
+      ["NIEHAUS", "source_blocks_automated_fetch"],
+      ["ABC_SUPPLY", "account_pricing_required"],
+    ] as const;
+    for (const [supplierCode, code] of cases) {
+      const outcome = await refreshSupplierPrice(
+        { ...jonesRow, supplierCode, productKey: `${supplierCode}-1` },
+        { now, fetchFn }
+      );
+      expect(outcome).toMatchObject({ status: "blocked", code });
+    }
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("refuses normalized-unit rows instead of labelling a package price per LF/SF", async () => {
+    // Rewall: baseline $0.42/LF for a 10-ft piece; the Shopify variant
+    // price is the whole piece ($4.20). Returning it as $4.20/LF would
+    // overstate the price 10x, and no package quantity is recorded.
+    const rewall = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productKey: "JONES-REINFORCING-REWALL-8IN",
+        productName: 'Rewall For 8" Block',
+        materialName: 'Rewall Ladder-Type Masonry Joint Reinforcement for 8" Block (10\')',
+        price: 0.42,
+        unit: "LF",
+        sourceUrl: "https://jonesandsons.com/products/rewall-for-8-block",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: 'Rewall For 8" Block',
+          variants: [{ title: "Default Title", price: 420, available: true }],
+        }),
+      }
+    );
+    expect(rewall).toMatchObject({ status: "unverifiable", code: "unit_conversion_unproven" });
+
+    // Plastic sheeting: baseline $0.03/SF for a whole 10' x 100' roll.
+    const sheeting = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productKey: "JONES-VAPOR-BARRIER-POLY-4MIL-10X100",
+        productName: "10′ x 100′ Clear Plastic Sheeting 4 Mil",
+        materialName: "Clear Polyethylene Sheeting 4 Mil (10' x 100', 1000 SF)",
+        price: 0.03,
+        unit: "SF",
+        sourceUrl: "https://jonesandsons.com/products/10-x-100-clear-plastic-sheeting-4-mil",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "10′ x 100′ Clear Plastic Sheeting 4 Mil",
+          variants: [{ title: "Default Title", price: 3000, available: true }],
+        }),
+      }
+    );
+    expect(sheeting).toMatchObject({ status: "unverifiable", code: "unit_conversion_unproven" });
+  });
+
+  it("still verifies purchase-unit rows where the variant price is the row-unit price", async () => {
+    const outcome = await refreshSupplierPrice(
+      { ...jonesRow, unit: "BAG", productName: "80 lb Concrete Mix", sourceUrl: "https://jonesandsons.com/products/80-lb-concrete-mix" },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "80 lb Concrete Mix",
+          variants: [{ title: "Default Title", price: 695, available: true }],
+        }),
+      }
+    );
+    expect(outcome).toMatchObject({ status: "verified", price: 6.95, unit: "BAG" });
+  });
+
+  it("returns invalid_response for a null product or null variant instead of throwing", async () => {
+    const nullProduct = await refreshSupplierPrice(jonesRow, {
+      now,
+      fetchFn: fetchReturning(null),
+    });
+    expect(nullProduct).toMatchObject({ status: "unverifiable", code: "invalid_response" });
+
+    const nullVariant = await refreshSupplierPrice(jonesRow, {
+      now,
+      fetchFn: fetchReturning({ title: '8" 3 Hole Block', variants: [null] }),
+    });
+    expect(nullVariant).toMatchObject({ status: "unverifiable", code: "invalid_response" });
+  });
+
+  it("reports fetch failures honestly instead of fabricating a quote", async () => {
+    const outcome = await refreshSupplierPrice(jonesRow, {
+      now,
+      fetchFn: fetchReturning({}, false, 503),
+    });
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "fetch_failed" });
+  });
+});
