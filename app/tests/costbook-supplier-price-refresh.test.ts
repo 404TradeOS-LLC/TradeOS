@@ -98,6 +98,59 @@ describe("F3 supplier price refresh fetcher", () => {
     expect(mismatch).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
   });
 
+  it("does not match a feet title against the inches version of the same numbers", async () => {
+    // 10′ x 100′ sheeting vs a 10″ x 100″ product: stripping ′/″ as
+    // punctuation would make these titles identical and verify the
+    // wrong-dimension product. ROLL is a purchase unit, so the row
+    // reaches the title check instead of the unit-conversion refusal.
+    const outcome = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productKey: "JONES-VAPOR-BARRIER-POLY-4MIL-10X100",
+        productName: "10′ x 100′ Clear Plastic Sheeting 4 Mil",
+        unit: "ROLL",
+        sourceUrl: "https://jonesandsons.com/products/10-x-100-clear-plastic-sheeting-4-mil",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "10″ x 100″ Clear Plastic Sheeting 4 Mil",
+          variants: [{ title: "Default Title", price: 3000, available: true }],
+        }),
+      }
+    );
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
+  });
+
+  it("still matches equivalent quote styles for the same dimension", async () => {
+    const feet = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productKey: "JONES-VAPOR-BARRIER-POLY-4MIL-10X100",
+        productName: "10' x 100' Clear Plastic Sheeting 4 Mil",
+        unit: "ROLL",
+        sourceUrl: "https://jonesandsons.com/products/10-x-100-clear-plastic-sheeting-4-mil",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "10′ x 100′ Clear Plastic Sheeting 4 Mil",
+          variants: [{ title: "Default Title", price: 3000, available: true }],
+        }),
+      }
+    );
+    expect(feet).toMatchObject({ status: "verified", price: 30, unit: "ROLL" });
+
+    const inches = await refreshSupplierPrice(jonesRow, {
+      now,
+      fetchFn: fetchReturning({
+        title: "8″ 3 Hole Block",
+        variants: [{ title: "Default Title", price: 198, available: true }],
+      }),
+    });
+    expect(inches).toMatchObject({ status: "verified", price: 1.98, unit: "EA" });
+  });
+
   it("returns structured blocked errors for store/account sources without fetching", async () => {
     const fetchFn = jest.fn() as unknown as typeof fetch;
     const cases = [

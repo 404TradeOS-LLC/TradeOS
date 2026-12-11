@@ -145,7 +145,19 @@ interface JonesVariant {
 }
 
 function normalizeTitle(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+  // Canonicalize dimension markers before punctuation stripping, or
+  // feet and inches collapse to the same title (10′ x 100′ sheeting
+  // would "match" a 10″ x 100″ product and verify the wrong size).
+  // Quote styles within one unit stay equivalent (′ = ', ″ = "), and
+  // both equal the spelled-out ft/in token. Only digit-adjacent markers
+  // count, so possessive apostrophes are left to punctuation stripping.
+  return value
+    .toLowerCase()
+    .replace(/(\d)\s*[′'’]/g, "$1 ft ")
+    .replace(/(\d)\s*[″"”]/g, "$1 in ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
 }
 
 export async function refreshSupplierPrice(

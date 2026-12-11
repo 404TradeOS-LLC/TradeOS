@@ -685,6 +685,163 @@ describe("CostbookPricingService", () => {
     });
   });
 
+  // Simulates the database honoring `take`: candidate queries get the
+  // newest rows only, the select-only ambiguity probe (no `take`) sees
+  // the full stale set. Fresh window is empty (stale-only evidence).
+  const mockStaleOnlyDatabase = (staleRowsNewestFirst: unknown[]) => {
+    mockPrisma.supplierPriceObservation.findMany.mockImplementation(
+      async (query: {
+        where: { observedAt: { lt?: Date } };
+        take?: number;
+      }) =>
+        query.where.observedAt.lt
+          ? query.take !== undefined
+            ? staleRowsNewestFirst.slice(0, query.take)
+            : staleRowsNewestFirst
+          : []
+    );
+  };
+
+  it("refuses stale fallback when a conflicting unit hides beyond the 50-row cap", async () => {
+    const base = {
+      salePrice: null,
+      regularPrice: null,
+      currency: "USD",
+      sourceConfidence: "high",
+      storeName: "Terre Haute",
+      marketCode: "terre-haute-in",
+      city: "Terre Haute",
+      state: "IN",
+      postalCode: "47802",
+      sourceUrl: "https://example.test/stud",
+      supplierProduct: {
+        name: "2 in. x 4 in. x 92-5/8 in. SPF Precut Stud",
+        description: null,
+        packageDescription: null,
+        purchaseUnit: "LF",
+        supplier: { id: "supplier-a", name: "Supplier A" },
+      },
+    };
+    // Newest 50 stale rows are uniform LINEAR_FT; the 51st (older) is
+    // EACH. With no requested unit the truncated set looks unambiguous
+    // and would resolve — the full-set probe must refuse instead.
+    const staleRows = [
+      ...Array.from({ length: 50 }, (_, index) => ({
+        ...base,
+        id: `obs-stale-lf-${index}`,
+        normalizedUnitPrice: 0.48,
+        effectivePrice: 0.48,
+        normalizedUnit: "LINEAR_FT",
+        purchaseUnit: "LF",
+        observedAt: new Date("2026-09-01T12:00:00.000Z"),
+      })),
+      {
+        ...base,
+        id: "obs-stale-each-older",
+        normalizedUnitPrice: 4.25,
+        effectivePrice: 4.25,
+        normalizedUnit: "EACH",
+        purchaseUnit: "EA",
+        observedAt: new Date("2026-08-01T12:00:00.000Z"),
+      },
+    ];
+    mockStaleOnlyDatabase(staleRows);
+
+    await expect(new CostbookPricingService().resolveCanonicalPrice("org-1", {
+      canonicalMaterialKey: "LUMBER.SPF.STUD.2X4.92_5_8IN",
+      now: new Date("2026-12-11T12:00:00.000Z"),
+    })).resolves.toBeNull();
+    // Fresh query + capped stale candidates + uncapped ambiguity probe.
+    expect(mockPrisma.supplierPriceObservation.findMany).toHaveBeenCalledTimes(3);
+    const probeQuery = mockPrisma.supplierPriceObservation.findMany.mock.calls.at(-1)?.[0];
+    expect(probeQuery.take).toBeUndefined();
+    expect(probeQuery.select).toBeDefined();
+    expect(probeQuery.include).toBeUndefined();
+  });
+
+  it("refuses stale fallback when a second supplier hides beyond the 50-row cap", async () => {
+    const row = (id: string, supplierId: string, observedAt: Date) => ({
+      id,
+      normalizedUnitPrice: 9.25,
+      effectivePrice: 9.25,
+      salePrice: null,
+      regularPrice: 9.75,
+      currency: "USD",
+      normalizedUnit: "EACH",
+      purchaseUnit: "EA",
+      sourceConfidence: "high",
+      observedAt,
+      storeName: "Terre Haute",
+      marketCode: "terre-haute-in",
+      city: "Terre Haute",
+      state: "IN",
+      postalCode: "47802",
+      sourceUrl: "https://example.test/legacy-widget",
+      supplierProduct: {
+        name: "Legacy widget",
+        description: null,
+        packageDescription: null,
+        purchaseUnit: "EA",
+        supplier: { id: supplierId, name: supplierId },
+      },
+    });
+    // Ungoverned legacy key: newest 50 stale rows are supplier-a, the
+    // 51st (older) is supplier-b. Truncation must not hide the second
+    // supplier and turn an identity refusal into a resolved price.
+    mockStaleOnlyDatabase([
+      ...Array.from({ length: 50 }, (_, index) =>
+        row(`obs-stale-a-${index}`, "supplier-a", new Date("2026-09-01T12:00:00.000Z"))
+      ),
+      row("obs-stale-b-older", "supplier-b", new Date("2026-08-01T12:00:00.000Z")),
+    ]);
+
+    await expect(new CostbookPricingService().resolveCanonicalPrice("org-1", {
+      canonicalMaterialKey: "LEGACY-WIDGET",
+      now: new Date("2026-12-11T12:00:00.000Z"),
+    })).resolves.toBeNull();
+    expect(mockPrisma.supplierPriceObservation.findMany).toHaveBeenCalledTimes(3);
+  });
+
+  it("still resolves the stale fallback when more than 50 stale rows are uniform", async () => {
+    const staleRows = Array.from({ length: 51 }, (_, index) => ({
+      id: `obs-stale-lf-${index}`,
+      normalizedUnitPrice: 0.48,
+      effectivePrice: 0.48,
+      salePrice: null,
+      regularPrice: null,
+      currency: "USD",
+      normalizedUnit: "LINEAR_FT",
+      purchaseUnit: "LF",
+      sourceConfidence: "high",
+      observedAt: new Date("2026-09-01T12:00:00.000Z"),
+      storeName: "Terre Haute",
+      marketCode: "terre-haute-in",
+      city: "Terre Haute",
+      state: "IN",
+      postalCode: "47802",
+      sourceUrl: "https://example.test/stud",
+      supplierProduct: {
+        name: "2 in. x 4 in. x 92-5/8 in. SPF Precut Stud",
+        description: null,
+        packageDescription: null,
+        purchaseUnit: "LF",
+        supplier: { id: "supplier-a", name: "Supplier A" },
+      },
+    }));
+    mockStaleOnlyDatabase(staleRows);
+
+    const resolved = await new CostbookPricingService().resolveCanonicalPrice("org-1", {
+      canonicalMaterialKey: "LUMBER.SPF.STUD.2X4.92_5_8IN",
+      now: new Date("2026-12-11T12:00:00.000Z"),
+    });
+    expect(resolved).toMatchObject({
+      selectedPrice: 0.48,
+      unit: "LINEAR_FT",
+      freshness: "reject",
+      confidence: "STALE",
+    });
+  });
+
   it("applies tenant-scoped material, estimate, source, and date filters", async () => {
     mockPrisma.materialPriceAudit.findMany.mockResolvedValue([]);
     mockPrisma.estimateLineItem.findMany.mockResolvedValue([]);

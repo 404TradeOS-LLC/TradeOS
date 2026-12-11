@@ -73,7 +73,9 @@ window; this runbook is the durable replacement procedure.
 4. Validation: focused Jest for `costbook-supplier-prices-47802`,
    `costbook-supplier-prices-47802-seed`,
    `costbook-supplier-price-refresh`, `costbook-price-resolver`,
-   `costbook-pricing`; `npm run docs:check`.
+   `costbook-pricing`; then return to the repo root (`cd ..` — step 1
+   leaves the shell in `app/`) and run `npm run docs:check`, which
+   exists only in the root `package.json`.
 
 ## Per-supplier source, provenance, and fallback
 
