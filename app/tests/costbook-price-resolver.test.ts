@@ -1,6 +1,7 @@
 import {
   priceFreshness,
   resolvePrice,
+  STALE_RETAIL_PRICE_LABEL,
   type PriceEvidenceCandidate,
 } from "../modules/costbook/priceResolver";
 
@@ -108,6 +109,64 @@ describe("Costbook PriceResolver", () => {
       }],
     });
     expect(resolved?.warnings).toContain("Selected price is inferred rather than directly observed.");
+  });
+
+  it("resolves an aged-out retail baseline row as stale-labelled, not dropped or current (F3 lapse)", () => {
+    // 47802 baseline shape: observed 2026-09-13, resolved after the
+    // 90-day window closes (2026-12-12). Billy accepted the lapse
+    // 2026-12-11 on the condition stale prices label per D2.
+    const resolved = resolvePrice({
+      tenantId: "org-a",
+      canonicalMaterialKey: base.canonicalMaterialKey,
+      unit: "EACH",
+      postalCode: "47802",
+      now: new Date("2026-12-13T12:00:00.000Z"),
+      candidates: [
+        { ...base, id: "lapsed", price: 4.25, observedAt: new Date("2026-09-13T12:00:00.000Z") },
+      ],
+    });
+    expect(resolved).not.toBeNull();
+    expect(resolved?.selectedPrice).toBe(4.25);
+    expect(resolved?.freshness).toBe("reject");
+    expect(resolved?.confidence).toBe("STALE");
+    expect(resolved?.warnings.join(" ")).toContain(STALE_RETAIL_PRICE_LABEL);
+    expect(resolved?.warnings.join(" ")).toContain("2026-09-13");
+    expect(resolved?.oneLineProvenance).toContain(STALE_RETAIL_PRICE_LABEL);
+  });
+
+  it("never lets a stale retail row compete with or shadow fresh evidence", () => {
+    const resolved = resolvePrice({
+      tenantId: "org-a",
+      canonicalMaterialKey: base.canonicalMaterialKey,
+      unit: "EACH",
+      now: new Date("2026-12-13T12:00:00.000Z"),
+      candidates: [
+        { ...base, id: "lapsed-cheap", price: 1, observedAt: new Date("2026-09-13T12:00:00.000Z") },
+        { ...base, id: "fresh", price: 4.6, observedAt: new Date("2026-12-11T12:00:00.000Z") },
+      ],
+    });
+    expect(resolved?.selectedPrice).toBe(4.6);
+    expect(resolved?.freshness).toBe("current");
+    expect(resolved?.alternatives).toHaveLength(0);
+    expect(resolved?.warnings.join(" ")).not.toContain(STALE_RETAIL_PRICE_LABEL);
+  });
+
+  it("still leaves a gap for an expired negotiated price (not reference data)", () => {
+    const resolved = resolvePrice({
+      tenantId: "org-a",
+      canonicalMaterialKey: base.canonicalMaterialKey,
+      unit: "EACH",
+      now,
+      candidates: [
+        {
+          ...base,
+          id: "expired-negotiated",
+          evidenceTier: "NEGOTIATED_SUPPLIER_PRICE",
+          observedAt: new Date("2026-08-01T12:00:00.000Z"),
+        },
+      ],
+    });
+    expect(resolved).toBeNull();
   });
 
   it("preserves source location metadata on selected and alternative evidence", () => {

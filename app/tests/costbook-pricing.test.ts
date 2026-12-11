@@ -464,6 +464,58 @@ describe("CostbookPricingService", () => {
     })).resolves.toBeNull();
   });
 
+  it("resolves an aged-out 47802 baseline row stale-labelled on the gap path (F3 lapse)", async () => {
+    const staleRow = {
+      id: "obs-lapsed",
+      normalizedUnitPrice: 4.25,
+      effectivePrice: 4.25,
+      salePrice: null,
+      regularPrice: 4.49,
+      currency: "USD",
+      normalizedUnit: "EACH",
+      purchaseUnit: "EA",
+      sourceConfidence: "high",
+      observedAt: new Date("2026-09-13T12:00:00.000Z"),
+      storeName: "Terre Haute",
+      marketCode: "terre-haute-in",
+      city: "Terre Haute",
+      state: "IN",
+      postalCode: "47802",
+      sourceUrl: "https://example.test/lapsed-stud",
+      supplierProduct: {
+        name: "2 in. x 4 in. x 8 ft. SPF Stud",
+        description: null,
+        packageDescription: null,
+        purchaseUnit: "EA",
+        supplier: { id: "supplier-1", name: "Example Supplier" },
+      },
+    };
+    // Fresh query finds nothing in-window; stale fallback query finds the
+    // lapsed baseline observation.
+    mockPrisma.supplierPriceObservation.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([staleRow]);
+
+    const resolved = await new CostbookPricingService().resolveCanonicalPrice("org-1", {
+      canonicalMaterialKey: "LUMBER.SPF.2X4.8FT.STUD",
+      postalCode: "47802",
+      unit: "EACH",
+      now: new Date("2026-12-13T12:00:00.000Z"),
+    });
+
+    expect(mockPrisma.supplierPriceObservation.findMany).toHaveBeenCalledTimes(2);
+    const staleQuery = mockPrisma.supplierPriceObservation.findMany.mock.calls.at(-1)?.[0];
+    expect(staleQuery.where.observedAt.lt).toEqual(new Date("2026-09-14T12:00:00.000Z"));
+    expect(staleQuery.take).toBe(50);
+    expect(resolved).toMatchObject({
+      selectedPrice: 4.25,
+      freshness: "reject",
+      confidence: "STALE",
+      observedAt: "2026-09-13T12:00:00.000Z",
+    });
+    expect(resolved?.warnings.join(" ")).toContain("confirm before quoting");
+  });
+
   it("applies tenant-scoped material, estimate, source, and date filters", async () => {
     mockPrisma.materialPriceAudit.findMany.mockResolvedValue([]);
     mockPrisma.estimateLineItem.findMany.mockResolvedValue([]);

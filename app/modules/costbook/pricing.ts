@@ -108,9 +108,17 @@ export class CostbookPricingService {
   }
 
   /**
-   * Resolve current supplier observation evidence for one canonical material.
+   * Resolve supplier observation evidence for one canonical material.
    * Existing regional supplier evidence is conservatively treated as retail
    * validation rather than being upgraded to account/negotiated pricing.
+   *
+   * Freshness (AIE-003 D1/D2; §12 Q2): evidence inside the 90-day window
+   * resolves normally. When NO in-window evidence resolves, aged-out
+   * retail-baseline evidence resolves as a stale-labelled fallback
+   * (freshness "reject", confidence "STALE", D2 warning) instead of
+   * silently disappearing into a price gap — the 47802 baseline lapse
+   * accepted 2026-12-11 depends on this. The stale query runs only on
+   * that gap path and is bounded to the most recent observations.
    */
   async resolveCanonicalPrice(orgId: string, input: ResolveCanonicalPriceInput): Promise<ResolvedPrice | null> {
     const identity = resolveCanonicalPriceIdentity(input.canonicalMaterialKey);
@@ -122,11 +130,12 @@ export class CostbookPricingService {
     const freshnessFloor = new Date(now.getTime() - 90 * 86_400_000);
     const unitValues = input.unit ? costbookUnitDatabaseValues(input.unit) : [];
 
-    const rows = await prisma.supplierPriceObservation.findMany({
+    const loadRows = (observedAt: { gte?: Date; lt?: Date; lte: Date }, take?: number) =>
+      prisma.supplierPriceObservation.findMany({
       where: {
         orgId,
         priceStatus: "priced",
-        observedAt: { gte: freshnessFloor, lte: now },
+        observedAt,
         supplierProduct: { canonicalMaterialKey: { in: lookupKeys } },
         ...(unitValues.length > 0
           ? {
@@ -148,8 +157,12 @@ export class CostbookPricingService {
         },
       },
       orderBy: [{ observedAt: "desc" }, { id: "desc" }],
-    });
+      ...(take !== undefined ? { take } : {}),
+      });
 
+    const resolveRows = (
+      rows: Awaited<ReturnType<typeof loadRows>>
+    ): ResolvedPrice | null => {
     if (!allowCrossSupplier) {
       const supplierIds = new Set(rows.map((row) => row.supplierProduct.supplier.id));
       if (supplierIds.size > 1) return null;
@@ -223,6 +236,15 @@ export class CostbookPricingService {
         }];
       }),
     });
+    };
+
+    const fresh = resolveRows(await loadRows({ gte: freshnessFloor, lte: now }));
+    if (fresh) return fresh;
+
+    // Gap path only: aged-out retail-baseline evidence, most recent first,
+    // bounded. resolvePrice labels it stale (D2); it never reads current.
+    const staleRows = await loadRows({ lt: freshnessFloor, lte: now }, 50);
+    return resolveRows(staleRows);
   }
   async listHistoryPage(orgId: string, filter: CostbookPriceHistoryPageFilter = {}): Promise<CostbookPriceHistoryPage> {
     const createdAt = filter.from || filter.to
