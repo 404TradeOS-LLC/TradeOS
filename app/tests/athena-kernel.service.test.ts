@@ -121,6 +121,14 @@ import { createTestContextProvider } from "../modules/athena-context-engine/fixt
 import { createAthenaContextRegistry } from "../modules/athena-context-engine/registry";
 import { createDispatchProvider } from "../modules/athena-context-engine/providers/dispatchProvider";
 import { createKnowledgeEngineProvider } from "../modules/athena-context-engine/providers/knowledgeEngineProvider";
+import { createCustomerProvider } from "../modules/athena-context-engine/providers/customerProvider";
+import { createEstimateProvider } from "../modules/athena-context-engine/providers/estimateProvider";
+import { createCostbookProvider } from "../modules/athena-context-engine/providers/costbookProvider";
+import { createMemoryContextProvider } from "../modules/athena-context-engine/providers/memoryProvider";
+import { createMobileFieldProvider } from "../modules/athena-context-engine/providers/mobileFieldProvider";
+import type { CrmService } from "../modules/crm/service";
+import type { EstimateEngineService } from "../modules/estimate-engine/service";
+import type { CostbookService } from "../modules/costbook/service";
 import { createAthenaToolRegistry } from "../modules/athena-tool-registry/registry";
 import type { AthenaToolRegistry } from "../modules/athena-tool-registry/registry";
 import { createEchoFixtureTool } from "../modules/athena-tool-registry/fixtures/echoFixtureTool";
@@ -635,6 +643,152 @@ describe("AthenaKernelService", () => {
           expect.objectContaining({ providerId: "tradeos.athena.context.dispatch", itemCount: 1 }),
         ])
       );
+    });
+
+    // DES-4 D3 review (Codex P2s, PR #1384): full live-registry
+    // composition — every provider createLiveAthenaContextRegistry()
+    // registers, with real priorities/allowedIntents and fakes only
+    // at the service boundaries (the dispatch-only D3 fixture above
+    // could not see either defect).
+    function fullLiveRegistry() {
+      const job = {
+        id: "job-des4-1",
+        jobNumber: "JOB-2026-000001",
+        title: "Walkthrough Test Project",
+        status: "scheduled",
+        priority: "normal",
+        scheduledStart: null,
+        scheduledEnd: null,
+        project: { name: "Walkthrough Test Project" },
+        needsAttention: false,
+      };
+      const jobs = fakeJobsService({ items: [job] as never, page: 1, pageSize: 25, total: 1 });
+      const listCustomers = jest.fn(async () => [
+        { id: "customer-unrelated", name: "Unrelated Person", email: "unrelated@example.com", phone: "555-9999" },
+      ] as never);
+      const crmService: Pick<CrmService, "getCustomer" | "listCustomers"> = {
+        async getCustomer() {
+          throw new Error("unexpected getCustomer");
+        },
+        listCustomers,
+      };
+      const estimate = {
+        id: "estimate-des4-1",
+        projectId: "project-des4-1",
+        version: 1,
+        status: "draft",
+        subtotalCost: 1000,
+        totalPrice: 1500,
+        lineItems: [{ id: "line-1" }],
+      };
+      const estimateService: Pick<EstimateEngineService, "getById" | "listByProject"> = {
+        async getById() {
+          return estimate as never;
+        },
+        async listByProject() {
+          return [estimate] as never;
+        },
+      };
+      const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials" | "listMaterialsPage"> = {
+        async getWorkspace(auth) {
+          return {
+            organizationId: auth.orgId,
+            initialized: true,
+            status: "active",
+            permissions: { canRead: true, canWrite: true, canManage: false },
+            counts: { categories: 1, costItems: 1, laborRates: 1, materials: 1, equipment: 0, assemblies: 0 },
+            areas: [],
+          } as never;
+        },
+        async listMaterials() {
+          return [] as never;
+        },
+        async listMaterialsPage() {
+          return {
+            items: [{ id: "material-1", name: "Copper Pipe", unitOfMeasure: "ft", unitCost: 8.25, lastPriceUpdate: null }],
+            total: 1,
+            nextCursor: null,
+          } as never;
+        },
+      };
+      const registry = createAthenaContextRegistry();
+      registry.register(createCustomerProvider({}, crmService));
+      registry.register(createDispatchProvider({}, jobs));
+      registry.register(createEstimateProvider({}, estimateService));
+      registry.register(createKnowledgeEngineProvider());
+      registry.register(createMemoryContextProvider({}, { async list() { return []; } }));
+      registry.register(createCostbookProvider({}, costbookService));
+      registry.register(createMobileFieldProvider({}, jobs));
+      return { registry, listCustomers };
+    }
+
+    it("never pulls the customer directory into an estimate-scoped turn without a customerId (DES-4 D3 review)", async () => {
+      const { registry, listCustomers } = fullLiveRegistry();
+      let draftContext: Record<string, { status?: string; data?: { customers?: unknown[]; estimates?: Array<{ estimateId: string }> } }> | undefined;
+      const generateDraft = jest.fn(async (input: Parameters<AthenaProviderAdapter["generateDraft"]>[0]) => {
+        draftContext = input.context as typeof draftContext;
+        return { text: "Estimate summary.", provider: "fixture", model: "test" };
+      });
+
+      const service = new AthenaKernelService();
+      const result = await service.handleRequest({
+        request: {
+          message: "Summarize this estimate in one or two sentences.",
+          requestSource: "http",
+          // The dashboard estimate picker supplies only estimate+project.
+          selectedScope: { estimateId: "estimate-des4-1", projectId: "project-des4-1" },
+        },
+        actor: actor(),
+        requestId: "req-des4-d3-customer",
+        env: { ...routerEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+        contextRegistry: registry,
+        provider: { generateDraft },
+      });
+
+      expect(result.success).toBe(true);
+      expect(listCustomers).not.toHaveBeenCalled();
+      expect(draftContext?.customers?.data?.customers).toEqual([]);
+      expect(JSON.stringify(draftContext)).not.toContain("unrelated@example.com");
+      expect(draftContext?.estimates?.data?.estimates?.[0]?.estimateId).toBe("estimate-des4-1");
+      expect(result.contextUsed?.map((entry) => entry.providerId)).not.toContain("tradeos.athena.context.customers");
+      expect(result.contextUsed?.map((entry) => entry.providerId)).toContain("tradeos.athena.context.estimates");
+    });
+
+    it("keeps requested knowledge context on a job-scoped price question within the provider budget (DES-4 D3 review)", async () => {
+      const { registry, listCustomers } = fullLiveRegistry();
+      let draftContext: Record<string, { status?: string }> | undefined;
+      const generateDraft = jest.fn(async (input: Parameters<AthenaProviderAdapter["generateDraft"]>[0]) => {
+        draftContext = input.context as typeof draftContext;
+        return { text: "Copper pipe pricing.", provider: "fixture", model: "test" };
+      });
+
+      const service = new AthenaKernelService();
+      const result = await service.handleRequest({
+        request: {
+          message: "What is the cost of copper pipe?",
+          requestSource: "http",
+          selectedScope: { jobId: "job-des4-1", projectId: "project-des4-1" },
+        },
+        actor: actor(),
+        requestId: "req-des4-d3-budget",
+        env: { ...routerEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+        contextRegistry: registry,
+        provider: { generateDraft },
+      });
+
+      expect(result.success).toBe(true);
+      expect(listCustomers).not.toHaveBeenCalled();
+      // Requested (knowledge/costbook/estimates) plus scope enrichment
+      // (dispatch) fit the 4-provider budget; the empty customer
+      // section consumes no slot and evicts nothing.
+      expect(draftContext?.knowledgeEngine?.status).toBe("available");
+      expect(draftContext?.costbook?.status).toBe("available");
+      expect(draftContext?.dispatch?.status).toBe("available");
+      const usedIds = result.contextUsed?.map((entry) => entry.providerId) ?? [];
+      expect(usedIds).toContain("tradeos.athena.context.knowledge-engine");
+      expect(usedIds).toContain("tradeos.athena.context.costbook");
+      expect(usedIds).toContain("tradeos.athena.context.dispatch");
+      expect(usedIds).not.toContain("tradeos.athena.context.customers");
     });
 
     it("populates context.knowledgeEngine for a knowledge-lookup request using the real KnowledgeRuntimeService", async () => {

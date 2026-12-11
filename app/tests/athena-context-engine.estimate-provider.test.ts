@@ -1,4 +1,5 @@
 import { assertValidProviderDefinition } from "../modules/athena-context-engine/registry";
+import { hasAllRequiredPermissions } from "../modules/athena-context-engine/policy";
 import { assertValidContextProviderFetchResult } from "../modules/athena-context-engine/resultValidation";
 import { createEstimateProvider } from "../modules/athena-context-engine/providers/estimateProvider";
 import type { EstimateEngineService } from "../modules/estimate-engine/service";
@@ -19,6 +20,16 @@ describe("estimate context provider", () => {
     const provider = createEstimateProvider();
     expect(() => assertValidProviderDefinition(provider)).not.toThrow();
     expect(provider.section).toBe("estimates");
+  });
+
+  // DES-4 D3 review (PR #1384): the provider gated on a permission
+  // ("estimates.read") no role holds, so assembly always denied it.
+  it("gates on a permission real roles hold, so assembly does not always deny it", () => {
+    const provider = createEstimateProvider();
+    expect(provider.permissions).toEqual(["billing.read"]);
+    expect(hasAllRequiredPermissions("owner", provider.permissions)).toBe(true);
+    expect(hasAllRequiredPermissions("admin", provider.permissions)).toBe(true);
+    expect(hasAllRequiredPermissions("dispatcher", provider.permissions)).toBe(true);
   });
 
   it("uses an exact estimate lookup when selectedScope.estimateId is present", async () => {

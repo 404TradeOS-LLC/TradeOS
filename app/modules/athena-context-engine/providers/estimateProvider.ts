@@ -30,7 +30,12 @@ export function createEstimateProvider(
     priority: 72,
     section: "estimates",
     description: "Estimate summary and pricing state from the Estimate Engine service boundary.",
-    permissions: ["estimates.read"],
+    // DES-4 D3 review (PR #1384): "estimates.read" is not a domain
+    // permission any role holds, so the assembler denied this provider
+    // for every actor and estimate context never assembled. Gate on
+    // billing.read instead — the same permission the estimator tools
+    // (analyze-estimate, compare-estimates) require for estimate data.
+    permissions: ["billing.read"],
     activation: "lazy_intent",
     allowedIntents: ["estimate_review", "estimate_update", "costbook_lookup"],
     freshnessTtlMs: 0,

@@ -121,7 +121,12 @@ rather than creating a browser-side authority layer.
   org/RLS scoping, so a scope naming a foreign or invisible record yields no
   section and no `contextUsed` entry. Scope-derived intents grant no
   permission, widen no tool surface, and do not change router/planner
-  classification.
+  classification. They are passed to the assembler as enrichment intents,
+  admitted only after the providers the user's message requested, and the
+  customer provider never falls back to the org customer directory for a
+  record-scoped turn without a `customerId` — a scoped question cannot pull
+  unrelated customers' contact details into model context (PR #1384 review
+  repair, 2026-12-11).
 - The contractor workspace renders returned kernel states and does not simulate
   approval or write directly to business-domain endpoints. Operator
   observability remains a separate owner/admin surface under `/athena/ops`.

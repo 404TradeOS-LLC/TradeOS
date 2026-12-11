@@ -79,6 +79,16 @@ function safeInteraction(request: AthenaKernelRequest): AthenaAIContext["request
 // estimateId activates estimate (+ customer/costbook), and a bare
 // customerId activates the customer provider. Provider permission checks
 // and RLS scoping in the assembler are unchanged.
+//
+// Review repair (Codex P2s, PR #1384): scope-derived intents are passed
+// to the assembler as enrichmentIntents, not merged into the router's
+// requestedIntents — a provider activated only by the attached scope
+// is admitted after every provider the user's message requested, so
+// scope enrichment cannot evict requested context (e.g. Knowledge
+// Engine on a job-scoped price question) from the provider budget.
+// And the customer provider no longer falls back to the org customer
+// directory for a record-scoped turn without a customerId, so scoped
+// turns never pull unrelated customers' contact details into context.
 function scopeDerivedContextIntents(selectedScope: AthenaSelectedScope): string[] {
   const intents: string[] = [];
   if (selectedScope.jobId) intents.push("dispatch_overview");
@@ -442,10 +452,15 @@ export class AthenaKernelService {
         // Mobile is explicit-only and is requested only for mobile/voice
         // channels, so normal text dispatch requests do not pay for it.
         const mobileInteraction = input.request.interaction?.channel === "mobile" || input.request.interaction?.channel === "voice";
-        // DES-4 D3: union router intents with scope-derived intents so an
-        // attached job/estimate/customer grounds the turn even when the
-        // message text matches no keyword intent.
-        const requestedContextIntents = [...new Set([...routerResult.requestedContextIntents, ...scopeDerivedContextIntents(context.selectedScope)])];
+        // DES-4 D3: an attached job/estimate/customer grounds the turn
+        // even when the message text matches no keyword intent. The
+        // scope-derived intents ride as enrichment (admitted after the
+        // router's requested intents — see scopeDerivedContextIntents),
+        // while the union still drives the assembly gate and telemetry.
+        const enrichmentContextIntents = scopeDerivedContextIntents(context.selectedScope).filter(
+          (intent) => !routerResult.requestedContextIntents.includes(intent)
+        );
+        const requestedContextIntents = [...new Set([...routerResult.requestedContextIntents, ...enrichmentContextIntents])];
         if (requestedContextIntents.length > 0 || mobileInteraction) {
           throwIfAborted();
           const liveContextStart = Date.now();
@@ -460,7 +475,8 @@ export class AthenaKernelService {
               selectedScope: context.selectedScope,
               interaction: safeInteraction(input.request),
               featureFlags: [],
-              requestedIntents: requestedContextIntents,
+              requestedIntents: routerResult.requestedContextIntents,
+              enrichmentIntents: enrichmentContextIntents,
               explicitSections: mobileInteraction ? ["mobile"] : [],
               clientSignal: controller.signal,
               // AIE-002: thread the user's message through so query-aware
