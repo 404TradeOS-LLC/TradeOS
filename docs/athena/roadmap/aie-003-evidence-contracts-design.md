@@ -403,6 +403,13 @@ supplies claim states.
      tenant's own scoped records as verified-by-record claims (estimate
      total/cost, job scheduled start) — before it, Athena summarizing
      the selected job back to its owner was refused as invented.
+     Withholding covers every sentence an invented fact phrase spans,
+     and a matched assertion in a withheld sentence stays in the audit
+     ledger marked `delivered: false`, excluded from the
+     delivered-evidence counts. The sole-subject fallback for a
+     subjectless continuation ("The total is …", "It starts …")
+     preserves the continuation's field signal, so a cost figure
+     never verifies as the total and a start date never as the end.
    - **Unverified claim asserted as certain** (draft states an `unverified`
      value without its qualifier): the draft is **downgraded** — the kernel
      appends the claim's qualifier and a warning (`AthenaWarning`,

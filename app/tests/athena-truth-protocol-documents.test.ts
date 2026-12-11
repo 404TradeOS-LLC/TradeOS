@@ -764,4 +764,49 @@ describe("AIE-011 document-assertion scan", () => {
     expect(retained.text).not.toContain("sprinklers");
     expect(retained.ledger.withheldDocuments).toEqual([{ value: "code requires" }]);
   });
+
+  // CodeRabbit review on PR #1388: an invented fact phrase spanning
+  // two sentences withheld only the sentence it started in, so the
+  // second sentence of the unattributed quotation was delivered
+  // unchecked. Every sentence the phrase covers is withheld; a
+  // correctly attributed multi-sentence quotation still passes.
+  it("withholds every sentence covered by an invented fact phrase", () => {
+    const claims = [
+      registryFactClaim({ value: "Guide A — Discounts apply. Shipping is free." }),
+    ];
+
+    const unattributed = verifyDraftClaims(
+      "Discounts apply. Shipping is free. Please check the measurements.",
+      claims,
+      { now: NOW }
+    );
+    expect(unattributed.verdict).toBe("downgraded");
+    expect(unattributed.text).toContain("Please check the measurements.");
+    expect(unattributed.text).not.toContain("Discounts apply");
+    expect(unattributed.text).not.toContain("Shipping is free");
+    // One invented assertion, withheld once — not one note per sentence.
+    expect(unattributed.ledger.withheldAssertions).toHaveLength(1);
+
+    // The same phrase asserted about a different guide withholds
+    // both of its sentences too.
+    const wrongGuide = verifyDraftClaims(
+      "Guide B — Discounts apply. Shipping is free. Please check the measurements.",
+      claims,
+      { now: NOW }
+    );
+    expect(wrongGuide.verdict).toBe("downgraded");
+    expect(wrongGuide.text).toContain("Please check the measurements.");
+    expect(wrongGuide.text).not.toContain("Discounts apply");
+    expect(wrongGuide.text).not.toContain("Shipping is free");
+
+    // Correctly attributed, the multi-sentence quotation is
+    // delivered untouched.
+    const attributed = verifyDraftClaims(
+      "Guide A — Discounts apply. Shipping is free.",
+      claims,
+      { now: NOW }
+    );
+    expect(attributed.verdict).toBe("passed");
+    expect(attributed.text).toBe("Guide A — Discounts apply. Shipping is free.");
+  });
 });

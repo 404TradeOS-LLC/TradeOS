@@ -55,8 +55,12 @@
 //   contractor chat, an invented assertion no longer refuses the
 //   whole draft when admitted content remains. The sentence carrying
 //   the unadmitted value is withheld (the AIE-011 document-assertion
-//   precedent), the rest of the draft is delivered, and a note lists
-//   what was withheld as unverified. Refusal still applies when
+//   precedent) — every sentence an invented fact phrase spans, not
+//   just the first — the rest of the draft is delivered, and a note
+//   lists what was withheld as unverified. A matched assertion in a
+//   withheld sentence stays in the audit ledger marked
+//   `delivered: false` and is excluded from the delivered-evidence
+//   counts. Refusal still applies when
 //   nothing admitted remains after withholding, and always in
 //   customer-estimate (D2), and for conflicting/unknown assertions —
 //   those need the contractor's decision, not a prune.
@@ -93,7 +97,11 @@
 //     named-but-unadmitted version/identifier never rebinds to the
 //     admitted record it resembles. The sole-admitted-subject
 //     fallback binds only a genuinely subjectless continuation
-//     sentence ("It came to …"); a sentence naming its own unmatched
+//     sentence ("It came to …"), counting every admitted amount
+//     subject (catalog included) before it fires, and the
+//     continuation's own field label still signals its field ("The
+//     total is …" never verifies against the cost figure); a
+//     sentence naming its own unmatched
 //     subject stays unsupported. A token
 //     with no admitted subject in its sentence is invented — except a total
 //     figure (`total`, `subtotal`, `tax`, `balance due`, `amount due`,
@@ -122,6 +130,10 @@
 //     that subject + ISO date + the field its wording signals (`starts` →
 //     `scheduledStart`, `ends` → `scheduledEnd`, `due`/`deadline` →
 //     `dueDate`, `issued` → `issuedDate`; no signal matches any field).
+//     The sole-admitted-subject fallback binds a genuinely
+//     subjectless continuation ("It starts …") with its field verb
+//     still signalling the field, so "It ends …" never verifies
+//     against a `scheduledStart` claim.
 //     A bare-ISO date claim (a date the contractor stated) matches by
 //     value alone, no subject needed. A token with no matching claim is
 //     an invented date — dates are specific assertable values like
@@ -225,6 +237,12 @@ export interface TruthProtocolLedgerEntry {
     field: string;
     value: string;
     evidenceSourceIds: string[];
+    /** Whether the assertion's sentence survived into the delivered
+     * text. A matched assertion in a sentence pruning withheld (or
+     * in a refused draft) stays in the audit ledger with
+     * `delivered: false` and is excluded from the delivered
+     * evidence counts (`summarizeDraftEvidence`). */
+    delivered: boolean;
   }>;
   /** Parsed tokens only — never a draft sentence. */
   refused: Array<{ subject?: string; value: string; reason: string }>;
@@ -256,13 +274,14 @@ export interface TruthProtocolResult {
   refusalCode: TruthProtocolRefusalCode | null;
 }
 
-/** Count claims in the delivered answer, excluding unused evidence and the audit ledger's identifiers. */
+/** Count claims in the delivered answer, excluding unused evidence, the audit ledger's identifiers, and matched assertions whose sentence pruning withheld (`delivered: false` — checked, but never delivered). */
 export function summarizeDraftEvidence(ledger: TruthProtocolLedgerEntry): AthenaDraftEvidence | undefined {
   if (ledger.verdict === "refused") return undefined;
 
   const counts = { verified: 0, unverified: 0, stale: 0 };
   const counted = new Set<string>();
-  for (const { claimId, effectiveState } of ledger.asserted) {
+  for (const { claimId, effectiveState, delivered } of ledger.asserted) {
+    if (delivered === false) continue;
     if (effectiveState === "conflicting" || effectiveState === "unknown" || counted.has(claimId)) continue;
     counts[effectiveState] += 1;
     counted.add(claimId);
@@ -939,6 +958,10 @@ interface MatchedAssertion {
   /** Index of that line in the draft, so the qualifier check can
    *  read the retained (post-pruning) line instead of the original. */
   lineIndex: number;
+  /** Sentence(s) on that line the assertion occupies — more than
+   *  one for a multi-sentence fact quotation. The assertion counts
+   *  as delivered only when every one survives pruning. */
+  sentenceIndices: number[];
   /**
    * Character span within `line` this assertion occupies, for qualifier
    * checks: from its bound subject to the next subject mention on the
@@ -957,6 +980,11 @@ interface InventedAssertion {
    * withhold exactly its sentence (DES-4 leg-2 follow-up). */
   lineIndex: number;
   sentenceIndex: number;
+  /** Every sentence the assertion's span covers, when it spans
+   * more than one (a multi-sentence fact phrase): degrade
+   * withholds all of them, never just the first, while the
+   * assertion is still listed once. Defaults to `[sentenceIndex]`. */
+  sentenceIndices?: number[];
 }
 
 interface TotalAssertion {
@@ -1588,6 +1616,23 @@ export function verifyDraftClaims(
       }
       return rawSentences.length - 1;
     };
+    // Every sentence index a line span [start, end) intersects — a
+    // fact phrase quoted across sentences covers each of them, so
+    // withholding (or delivering) it is all-or-nothing per sentence.
+    const sentenceIndicesForSpan = (start: number, end: number): number[] => {
+      const indices: number[] = [];
+      let searchFrom = 0;
+      for (let index = 0; index < rawSentences.length; index++) {
+        const normalized = normalizeText(rawSentences[index]);
+        if (!normalized) continue;
+        const sentenceStart = line.indexOf(normalized, searchFrom);
+        if (sentenceStart < 0) continue;
+        const sentenceEnd = sentenceStart + normalized.length;
+        if (sentenceStart < end && sentenceEnd > start) indices.push(index);
+        searchFrom = sentenceEnd;
+      }
+      return indices.length > 0 ? indices : [sentenceIndexAt(start)];
+    };
     for (let sentenceIndex = 0; sentenceIndex < rawSentences.length; sentenceIndex++) {
       const sentence = normalizeText(rawSentences[sentenceIndex]);
       const sentenceSubjects = collectSubjectOccurrences(sentence, amountSubjectIndex);
@@ -1627,7 +1672,12 @@ export function verifyDraftClaims(
               name: distinctSubjects[0].name,
               key: distinctSubjects[0].canonicalKey,
               matchedKey: distinctSubjects[0].canonicalKey,
-              index: tokenIndex,
+              // The synthetic subject sits at the sentence start, not
+              // at the token: the field label between them ("The
+              // total is …", "The cost is …") is the assertion's own
+              // wording and must still signal its field, or the cost
+              // figure verifies as the total.
+              index: 0,
               length: 0,
             };
           }
@@ -1692,6 +1742,7 @@ export function verifyDraftClaims(
           effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
           line: sentence,
           lineIndex,
+          sentenceIndices: [sentenceIndex],
           span: {
             start: Math.min(bound.index, tokenIndex),
             end: nextSubject ? nextSubject.index : sentence.length,
@@ -1718,6 +1769,7 @@ export function verifyDraftClaims(
             effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
             line: sentence,
             lineIndex,
+            sentenceIndices: [sentenceIndex],
             span: { start: 0, end: sentence.length },
           });
           continue;
@@ -1746,7 +1798,10 @@ export function verifyDraftClaims(
               name: distinctSubjects[0].name,
               key: distinctSubjects[0].canonicalKey,
               matchedKey: distinctSubjects[0].canonicalKey,
-              index: token.index,
+              // Sentence start, not the token — the field verb
+              // between them ("It ends …") must still signal its
+              // field, or the scheduled start verifies as the end.
+              index: 0,
               length: 0,
             };
           }
@@ -1785,6 +1840,7 @@ export function verifyDraftClaims(
           effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
           line: sentence,
           lineIndex,
+          sentenceIndices: [sentenceIndex],
           span: {
             start: Math.min(bound.index, token.index),
             end: nextSubject ? nextSubject.index : sentence.length,
@@ -1872,7 +1928,7 @@ export function verifyDraftClaims(
           .sort((a, b) => a.index - b.index)[0];
         const bound = preceding ?? following;
         if (!bound) {
-          invented.push({ kind: "fact", value: phrase, lineIndex, sentenceIndex: sentenceIndexAt(start) });
+          invented.push({ kind: "fact", value: phrase, lineIndex, sentenceIndex: sentenceIndexAt(start), sentenceIndices: sentenceIndicesForSpan(start, end) });
           continue;
         }
         const claim = factPhrases.find(
@@ -1882,7 +1938,7 @@ export function verifyDraftClaims(
           // The occurrence is attributed to a subject with no
           // admitted claim for this phrase — the phrase is
           // asserted about a different admitted subject.
-          invented.push({ kind: "fact", subject: bound.name, value: phrase, lineIndex, sentenceIndex: sentenceIndexAt(start) });
+          invented.push({ kind: "fact", subject: bound.name, value: phrase, lineIndex, sentenceIndex: sentenceIndexAt(start), sentenceIndices: sentenceIndicesForSpan(start, end) });
           continue;
         }
         matchedFactSpans.push({ start, end, subjectKey: bound.key });
@@ -1892,6 +1948,7 @@ export function verifyDraftClaims(
           effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
           line,
           lineIndex,
+          sentenceIndices: sentenceIndicesForSpan(start, end),
           span: { start: 0, end: line.length },
         });
       }
@@ -1954,6 +2011,7 @@ export function verifyDraftClaims(
           effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
           line,
           lineIndex,
+          sentenceIndices: [sentenceIndexAt(matchStart)],
           span: { start: 0, end: line.length },
         });
       }
@@ -1988,6 +2046,7 @@ export function verifyDraftClaims(
             effectiveState: effectiveStates.get(claim.id) ?? { state: claim.state, reason: claim.reason },
             line,
             lineIndex,
+            sentenceIndices: [sentenceIndexAt(start)],
             span: { start: 0, end: line.length },
           });
           break;
@@ -2011,7 +2070,7 @@ export function verifyDraftClaims(
       const factInventedSentences = new Set(
         invented
           .filter((item) => item.kind === "fact" && item.lineIndex === lineIndex)
-          .map((item) => item.sentenceIndex)
+          .flatMap((item) => item.sentenceIndices ?? [item.sentenceIndex])
       );
       const sentences = splitSentences(rawLine);
       // Each sentence's span on the normalized line, in order, so
@@ -2154,9 +2213,20 @@ export function verifyDraftClaims(
   // contractor's decision, not a prune).
   const degradedInvented =
     destination === "contractor-chat" && invented.length > 0 && !hardRefusal ? invented : [];
+  // Every sentence a withheld assertion covers — a fact phrase
+  // spanning two sentences withholds both, not just the first.
+  const withheldSentences = [
+    ...withheldDocuments,
+    ...degradedInvented.flatMap((item) =>
+      (item.sentenceIndices ?? [item.sentenceIndex]).map((sentenceIndex) => ({
+        lineIndex: item.lineIndex,
+        sentenceIndex,
+      }))
+    ),
+  ];
   const retainedAfterWithholding =
-    withheldDocuments.length > 0 || degradedInvented.length > 0
-      ? pruneWithheldSentences(draftLines, [...withheldDocuments, ...degradedInvented])
+    withheldSentences.length > 0
+      ? pruneWithheldSentences(draftLines, withheldSentences)
       : draftText;
   const canDegrade = degradedInvented.length > 0 && retainedAfterWithholding.trim().length > 0;
   const hasRefusal = hardRefusal || (invented.length > 0 && !canDegrade);
@@ -2165,6 +2235,14 @@ export function verifyDraftClaims(
       ? "truth_protocol_conflict_refusal"
       : "truth_protocol_refusal"
     : null;
+  // Sentences pruning removes from the delivered text. A matched
+  // assertion occupying one was checked but not delivered: it stays
+  // in the audit ledger, marked `delivered: false`, and the
+  // delivered-evidence counts exclude it. A refused draft delivers
+  // none of its assertions.
+  const prunedSentenceKeys = new Set(
+    withheldSentences.map((item) => `${item.lineIndex}:${item.sentenceIndex}`)
+  );
 
   const ledger: TruthProtocolLedgerEntry = {
     verdict: hasRefusal ? "refused" : "passed",
@@ -2181,6 +2259,11 @@ export function verifyDraftClaims(
       field: item.claim.field,
       value: item.claim.value,
       evidenceSourceIds: item.claim.evidence.map((source) => source.sourceId),
+      delivered:
+        !hasRefusal &&
+        !item.sentenceIndices.some((sentenceIndex) =>
+          prunedSentenceKeys.has(`${item.lineIndex}:${sentenceIndex}`)
+        ),
     })),
     refused: [
       ...invented.map((item) => ({

@@ -109,7 +109,7 @@ jest.mock("../db/client", () => ({
   },
 }));
 
-import { verifyDraftClaims, TRUTH_PROTOCOL_DECISION_TABLE } from "../modules/athena-kernel/truthprotocol";
+import { summarizeDraftEvidence, verifyDraftClaims, TRUTH_PROTOCOL_DECISION_TABLE } from "../modules/athena-kernel/truthprotocol";
 import { attachClaimsToContextUsed, buildClaims } from "../modules/athena-kernel/claims";
 import * as athenaClaims from "../modules/athena-kernel/claims";
 import type { AthenaClaim, EvidenceSource } from "../modules/athena-kernel/types";
@@ -1902,5 +1902,161 @@ describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
     const swapped = verify("Estimate v1 total is $1,100.00, cost is $1,500.00.", claims);
     expect(swapped.verdict).toBe("refused");
     expect(swapped.ledger.asserted).toHaveLength(0);
+  });
+
+  // CodeRabbit review on PR #1388 (prior head): the shared "estimate"
+  // alias bound the first admitted version, so v2's total verified
+  // as v1's record when asserted through the bare alias.
+  it("does not bind the shared estimate alias to the first version", () => {
+    const claims = scopedClaims([
+      { estimateId: "est-1", projectId: "proj-1", version: 1, status: "draft", subtotalCost: 1100, totalPrice: 1500 },
+      { estimateId: "est-2", projectId: "proj-1", version: 2, status: "draft", subtotalCost: 900, totalPrice: 1200 },
+    ]);
+
+    const ambiguous = verify("the estimate total is $1,200", claims);
+    expect(ambiguous.verdict).toBe("refused");
+    expect(ambiguous.ledger.asserted).toHaveLength(0);
+
+    const explicit = verify("Estimate v2 total is $1,200.00.", claims);
+    expect(explicit.verdict).toBe("passed");
+    expect(explicit.ledger.asserted).toEqual([
+      expect.objectContaining({ field: "totalPrice", value: "Estimate v2 — $1200.00" }),
+    ]);
+  });
+
+  // CodeRabbit review on PR #1388 (prior head): with v2 registered
+  // first, the overlapping "estimate" alias outranked the explicit
+  // canonical "Estimate v1", so v2's total verified about v1.
+  it("binds the explicit version over the alias whatever the registration order", () => {
+    const claims = scopedClaims([
+      { estimateId: "est-2", projectId: "proj-1", version: 2, status: "draft", subtotalCost: 1400, totalPrice: 2000 },
+      { estimateId: "est-1", projectId: "proj-1", version: 1, status: "draft", subtotalCost: 1100, totalPrice: 1500 },
+    ]);
+
+    const wrongVersion = verify("Estimate v1 total is $2000.00.", claims);
+    expect(wrongVersion.verdict).toBe("refused");
+    expect(wrongVersion.ledger.asserted).toHaveLength(0);
+
+    const correct = verify("Estimate v1 total is $1500.00.", claims);
+    expect(correct.verdict).toBe("passed");
+    expect(correct.ledger.asserted).toEqual([
+      expect.objectContaining({ field: "totalPrice", value: "Estimate v1 — $1500.00" }),
+    ]);
+  });
+
+  // CodeRabbit review on PR #1388 (prior head): the sole-subject
+  // fallback counted only scoped-record subjects, so with an estimate
+  // and a catalog price both admitted, a price asserted about an
+  // unadmitted material bound to the estimate. The fallback must
+  // count every admitted amount subject — and a genuinely
+  // subjectless continuation must not fire it either when more than
+  // one distinct amount subject is admitted.
+  it("counts every amount subject before the sole-subject fallback", () => {
+    const claims = [...scopedClaims(), amountClaim()];
+
+    const namedMaterial = verify("PVC Pipe costs $1500.00.", claims);
+    expect(namedMaterial.verdict).toBe("refused");
+    expect(namedMaterial.ledger.asserted).toHaveLength(0);
+
+    const subjectless = verify("It came to $1,500.00.", claims);
+    expect(subjectless.verdict).toBe("refused");
+    expect(subjectless.ledger.asserted).toHaveLength(0);
+  });
+
+  // CodeRabbit review on PR #1388 (prior head): a scoped estimate
+  // price verified a different named material at the same cents.
+  it("does not verify a different material against the scoped estimate price", () => {
+    const result = verify("PVC costs $1,500.00.", scopedClaims());
+    expect(result.verdict).toBe("refused");
+    expect(result.ledger.asserted).toHaveLength(0);
+  });
+
+  // CodeRabbit review on PR #1388 (prior head): the subjectless
+  // fallback dropped the amount field signal, so the cost figure
+  // verified as the total (and vice versa) in a continuation
+  // sentence with no named subject.
+  it("preserves the amount field signal in a subjectless continuation", () => {
+    const claims = scopedClaims();
+
+    const wrongTotal = verify("The total is $1100.00.", claims);
+    expect(wrongTotal.verdict).toBe("refused");
+    expect(wrongTotal.ledger.asserted).toHaveLength(0);
+
+    const wrongCost = verify("The cost is $1500.00.", claims);
+    expect(wrongCost.verdict).toBe("refused");
+    expect(wrongCost.ledger.asserted).toHaveLength(0);
+
+    const total = verify("The total is $1500.00.", claims);
+    expect(total.verdict).toBe("passed");
+    expect(total.ledger.asserted).toEqual([
+      expect.objectContaining({ field: "totalPrice", value: "Estimate v1 — $1500.00" }),
+    ]);
+
+    const cost = verify("The cost is $1100.00.", claims);
+    expect(cost.verdict).toBe("passed");
+    expect(cost.ledger.asserted).toEqual([
+      expect.objectContaining({ field: "subtotalCost", value: "Estimate v1 — $1100.00" }),
+    ]);
+  });
+
+  // CodeRabbit review on PR #1388 (prior head): the subjectless
+  // fallback dropped the date field signal, so the scheduled start
+  // verified as the end date in a continuation sentence.
+  it("preserves the date field signal in a subjectless continuation", () => {
+    const claims = scopedClaims();
+
+    const ends = verify("It ends 2026-11-24.", claims);
+    expect(ends.verdict).toBe("refused");
+    expect(ends.ledger.asserted).toHaveLength(0);
+
+    const starts = verify("It starts 2026-11-24.", claims);
+    expect(starts.verdict).toBe("passed");
+    expect(starts.ledger.asserted).toEqual([
+      expect.objectContaining({ field: "scheduledStart" }),
+    ]);
+  });
+
+  // CodeRabbit review on PR #1388: pruning removed the sentence
+  // carrying a verified price, but the delivered-evidence counts
+  // still credited it — the audit ledger keeps the match, marked
+  // not delivered, and the counts exclude it.
+  it("excludes pruned assertions from delivered evidence counts", () => {
+    const pruned = verify(
+      "Copper Pipe is $8.25 per ft and PVC Pipe is $9.99 per ft. Please check the measurements.",
+      [amountClaim()]
+    );
+    expect(pruned.verdict).toBe("downgraded");
+    expect(pruned.text).toContain("Please check the measurements.");
+    expect(pruned.text).not.toContain("$8.25");
+    // The audit ledger still records the match that was checked…
+    expect(pruned.ledger.asserted).toHaveLength(1);
+    expect(pruned.ledger.asserted[0]).toMatchObject({ delivered: false });
+    // …but nothing verified was delivered, so no counts.
+    expect(summarizeDraftEvidence(pruned.ledger)).toBeUndefined();
+
+    const retained = verify(
+      "Copper Pipe is $8.25 per ft. PVC Pipe is $9.99 per ft.",
+      [amountClaim()]
+    );
+    expect(retained.verdict).toBe("downgraded");
+    expect(retained.ledger.asserted[0]).toMatchObject({ delivered: true });
+    expect(summarizeDraftEvidence(retained.ledger)).toEqual({
+      verified: 1,
+      unverified: 0,
+      stale: 0,
+    });
+
+    // The same claim asserted in a pruned sentence and a retained
+    // one still counts once — it was delivered.
+    const both = verify(
+      "Copper Pipe is $8.25 per ft and PVC Pipe is $9.99 per ft. Copper Pipe is $8.25 per ft.",
+      [amountClaim()]
+    );
+    expect(both.verdict).toBe("downgraded");
+    expect(summarizeDraftEvidence(both.ledger)).toEqual({
+      verified: 1,
+      unverified: 0,
+      stale: 0,
+    });
   });
 });
