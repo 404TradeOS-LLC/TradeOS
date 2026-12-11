@@ -1797,8 +1797,22 @@ function toJobSummaryDTO(row: {
   };
 }
 
+// Shared by the dispatch list serializer and the job detail DTO so both
+// payloads expose the same `assignedTechnicians` shape the web
+// DispatchJob/FieldJobDetail types declare as required. Callers pass only
+// currently-active assignments (both includes filter removedAt/declinedAt).
+function toAssignedTechnicians(
+  assignments: { id: string; userId: string; user: { fullName: string | null; email: string } }[]
+): { assignmentId: string; userId: string; name: string }[] {
+  return assignments.map((assignment) => ({
+    assignmentId: assignment.id,
+    userId: assignment.userId,
+    name: assignment.user.fullName ?? assignment.user.email,
+  }));
+}
+
 // Enriches the base summary DTO with the dispatcher-workspace fields that
-// only JobsService.list populates: parent project/customer summaries,
+// JobsService.list populates: parent project/customer summaries,
 // currently-active assigned technicians, and the three dispatchRules-derived
 // attention booleans. `now` is captured once per list() call by the caller
 // and threaded through here so every row in a page is judged consistently.
@@ -1829,11 +1843,7 @@ function toDispatchAwareJobSummaryDTO(
       ? { id: row.project.id, name: row.project.name, siteAddress: row.project.siteAddress }
       : null,
     customer: row.customer ? { id: row.customer.id, name: row.customer.name } : null,
-    assignedTechnicians: row.assignments.map((assignment) => ({
-      assignmentId: assignment.id,
-      userId: assignment.userId,
-      name: assignment.user.fullName ?? assignment.user.email,
-    })),
+    assignedTechnicians: toAssignedTechnicians(row.assignments),
     isOverdue: isJobOverdue({ status: row.status, scheduledStart: row.scheduledStart }, now),
     isUnassigned: isJobUnassigned({ status: row.status, activeAssignmentCount }),
     needsAttention: jobNeedsAttention(
@@ -1936,6 +1946,11 @@ function toJobDTO(
       country: row.serviceAddress.country,
     },
     assignments: row.assignments.map(toAssignmentDTO),
+    // The web FieldJobDetail type extends DispatchJob and declares
+    // assignedTechnicians required; the job Athena route maps over it to
+    // decide access. Emit it here (same active-assignment shape as the
+    // dispatch list) so the detail payload honors that contract.
+    assignedTechnicians: toAssignedTechnicians(row.assignments),
     equipment: row.equipmentLinks.map(
       (link): JobEquipmentDTO => ({
         id: link.equipment.id,
