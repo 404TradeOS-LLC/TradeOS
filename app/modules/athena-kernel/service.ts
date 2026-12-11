@@ -43,7 +43,7 @@ import { getDailySpendStatus, getMonthlySpendStatus } from "./spendCap";
 import { resolveAthenaConfiguration, type AthenaMonthlySpendConfiguration } from "./configuration";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
 import { summarizeDraftEvidence, verifyDraftClaims } from "./truthprotocol";
-import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaDraftEvidence, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
+import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaDraftEvidence, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaSelectedScope, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
 
 export const ATHENA_MAX_MESSAGE_LENGTH = 4_000;
 const DEFAULT_REQUEST_DEADLINE_MS = 15_000;
@@ -67,6 +67,24 @@ function safeInteraction(request: AthenaKernelRequest): AthenaAIContext["request
     viewportClass: interaction.viewportClass,
     connectivity: interaction.connectivity,
   };
+}
+
+// DES-4 D3: an explicitly selected record scope is itself a context
+// request. The router classifies the message text only, so a job-scoped
+// turn like "Summarize this job" matched no keyword intent, assembly was
+// skipped entirely, and the model received bare scope UUIDs with no job
+// facts — CONTEXT USED truthfully reported that no provider ran. Derive
+// the provider-activating intents from the attached scope and union them
+// with the router's: jobId activates dispatch (+ customer) providers,
+// estimateId activates estimate (+ customer/costbook), and a bare
+// customerId activates the customer provider. Provider permission checks
+// and RLS scoping in the assembler are unchanged.
+function scopeDerivedContextIntents(selectedScope: AthenaSelectedScope): string[] {
+  const intents: string[] = [];
+  if (selectedScope.jobId) intents.push("dispatch_overview");
+  if (selectedScope.estimateId) intents.push("estimate_review");
+  if (selectedScope.customerId && !selectedScope.jobId && !selectedScope.estimateId) intents.push("customer_summary");
+  return intents;
 }
 
 function parsePositiveIntEnv(value: string | undefined, fallback: number): number {
@@ -424,7 +442,11 @@ export class AthenaKernelService {
         // Mobile is explicit-only and is requested only for mobile/voice
         // channels, so normal text dispatch requests do not pay for it.
         const mobileInteraction = input.request.interaction?.channel === "mobile" || input.request.interaction?.channel === "voice";
-        if (routerResult.requestedContextIntents.length > 0 || mobileInteraction) {
+        // DES-4 D3: union router intents with scope-derived intents so an
+        // attached job/estimate/customer grounds the turn even when the
+        // message text matches no keyword intent.
+        const requestedContextIntents = [...new Set([...routerResult.requestedContextIntents, ...scopeDerivedContextIntents(context.selectedScope)])];
+        if (requestedContextIntents.length > 0 || mobileInteraction) {
           throwIfAborted();
           const liveContextStart = Date.now();
           const contextRegistry = input.contextRegistry ?? createLiveAthenaContextRegistry();
@@ -438,7 +460,7 @@ export class AthenaKernelService {
               selectedScope: context.selectedScope,
               interaction: safeInteraction(input.request),
               featureFlags: [],
-              requestedIntents: routerResult.requestedContextIntents,
+              requestedIntents: requestedContextIntents,
               explicitSections: mobileInteraction ? ["mobile"] : [],
               clientSignal: controller.signal,
               // AIE-002: thread the user's message through so query-aware
@@ -451,7 +473,7 @@ export class AthenaKernelService {
           contextUsed = assemblyResult.contextUsed;
           await emitSpan("context", assemblyResult.stoppedByCriticalFailure ? "degraded" : "ok", Date.now() - liveContextStart, {
             sectionsIncluded: Object.keys(assemblyResult.sections),
-            requestedIntents: routerResult.requestedContextIntents,
+            requestedIntents: requestedContextIntents,
             explicitSections: mobileInteraction ? ["mobile"] : [],
             routingStrategy: routerDecision.strategyId,
             fallbackApplied: routerDecision.fallbackApplied,

@@ -112,7 +112,16 @@ rather than creating a browser-side authority layer.
 - Browser-supplied `selectedScope` on `POST /api/v1/athena/chat` is validated
   and bounded, but remains an untrusted narrowing hint. Organization, actor,
   permissions, object visibility, approvals, service validation, request-scoped
-  database sessions, and forced RLS remain server-owned.
+  database sessions, and forced RLS remain server-owned. Since DES-4 D3
+  (2026-12-11) the kernel also derives context-assembly intents from the
+  attached scope (`jobId` → `dispatch_overview`, `estimateId` →
+  `estimate_review`, bare `customerId` → `customer_summary`) and unions them
+  with the router's text-derived intents. These intents only request that the
+  assembler run; every provider still applies its own permission checks and
+  org/RLS scoping, so a scope naming a foreign or invisible record yields no
+  section and no `contextUsed` entry. Scope-derived intents grant no
+  permission, widen no tool surface, and do not change router/planner
+  classification.
 - The contractor workspace renders returned kernel states and does not simulate
   approval or write directly to business-domain endpoints. Operator
   observability remains a separate owner/admin surface under `/athena/ops`.

@@ -67,6 +67,32 @@ that Athena is enabled in production.
 - `workspace`, `dashboard`, `weather`, `calendar`, `inventory`, and
   `notifications` remain contract-recognized future sections.
 
+## Scope-derived context intents (DES-4 D3, 2026-12-11)
+
+The router classifies message text only and never sees `selectedScope`, so a
+job-scoped turn like "Summarize this job" matched no keyword intent, context
+assembly was skipped entirely, and the model received bare scope ids with no
+job facts — `contextUsed` truthfully reported that no provider ran. The kernel
+now derives provider-activating intents from the attached scope
+(`scopeDerivedContextIntents` in `app/modules/athena-kernel/service.ts`) and
+unions them with the router's requested intents for the assembly gate, the
+assembler's `requestedIntents`, and the context telemetry span:
+
+- `selectedScope.jobId` → `dispatch_overview` (dispatch and customer providers);
+- `selectedScope.estimateId` → `estimate_review` (estimate, customer, and
+  Costbook providers);
+- a bare `selectedScope.customerId` (no job or estimate) → `customer_summary`
+  (customer provider).
+
+An explicitly selected record scope is therefore itself a context request.
+Router/planner classification, tool discovery, provider permission checks, and
+RLS scoping are unchanged: scope-derived intents only request assembly, they
+grant nothing. A scope whose providers are denied, empty, or failed still
+produces no `contextUsed` entries. Regression coverage:
+`app/tests/athena-kernel.service.test.ts` ("grounds a job-scoped draft turn in
+dispatch context even when the message matches no keyword intent (DES-4 D3)").
+Staging proof (DES-4 leg 2 rerun) is owed after merge and promotion.
+
 ## Context used in chat responses
 
 The assembler records an attribution entry only when it admits a provider

@@ -592,6 +592,51 @@ describe("AthenaKernelService", () => {
       expect(telemetryRows.some((row) => row.spanType === "context")).toBe(true);
     });
 
+    it("grounds a job-scoped draft turn in dispatch context even when the message matches no keyword intent (DES-4 D3)", async () => {
+      const contextRegistry = createAthenaContextRegistry();
+      const job = {
+        id: "job-des4-1",
+        jobNumber: "JOB-2026-000001",
+        title: "Walkthrough Test Project",
+        status: "scheduled",
+        priority: "normal",
+        scheduledStart: null,
+        scheduledEnd: null,
+        project: { name: "Walkthrough Test Project" },
+        needsAttention: false,
+      };
+      contextRegistry.register(createDispatchProvider({}, fakeJobsService({ items: [job] as never, page: 1, pageSize: 25, total: 1 })));
+
+      let draftContext: { dispatch?: { data?: { jobs?: Array<{ jobNumber: string }> } } } | undefined;
+      const generateDraft = jest.fn(async (input: Parameters<AthenaProviderAdapter["generateDraft"]>[0]) => {
+        draftContext = input.context as typeof draftContext;
+        return { text: "Grounded summary.", provider: "fixture", model: "test" };
+      });
+
+      const service = new AthenaKernelService();
+      const result = await service.handleRequest({
+        request: {
+          message: "Summarize this job in one or two sentences.",
+          requestSource: "http",
+          selectedScope: { jobId: "job-des4-1", projectId: "project-des4-1" },
+        },
+        actor: actor(),
+        requestId: "req-des4-d3",
+        env: { ...routerEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+        contextRegistry,
+        provider: { generateDraft },
+      });
+
+      expect(result.success).toBe(true);
+      expect(generateDraft).toHaveBeenCalledTimes(1);
+      expect(draftContext?.dispatch?.data?.jobs?.[0]?.jobNumber).toBe("JOB-2026-000001");
+      expect(result.contextUsed).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ providerId: "tradeos.athena.context.dispatch", itemCount: 1 }),
+        ])
+      );
+    });
+
     it("populates context.knowledgeEngine for a knowledge-lookup request using the real KnowledgeRuntimeService", async () => {
       const contextRegistry = createAthenaContextRegistry();
       contextRegistry.register(createKnowledgeEngineProvider());
