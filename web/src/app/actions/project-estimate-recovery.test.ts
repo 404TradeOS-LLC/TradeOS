@@ -32,7 +32,7 @@ function actionWithTransport(transport: (path: string) => Promise<unknown>) {
           return transport(path);
         },
       };
-      if (["@/lib/supabase/server", "@/lib/storage", "@/lib/projectFileStorage", "@/lib/projectFileStorageWorkflow"].includes(specifier)) return {};
+      if (["@/lib/supabase/server", "@/lib/storage", "@/lib/projectFileStorage", "@/lib/projectFileStorageWorkflow", "@/lib/site-visit-scheduling"].includes(specifier)) return {};
       throw new Error(`Unexpected import: ${specifier}`);
     },
   });

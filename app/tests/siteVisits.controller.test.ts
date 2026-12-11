@@ -72,6 +72,7 @@ describe("siteVisitsController.create", () => {
     expect(Array.isArray(data.missingInfoJson)).toBe(true);
     expect(typeof data.missingInfoJson[0]).toBe("string");
     expect(data.missingInfoJson).toEqual(data.intakeResultJson.missingInformation.map((item: { reason: string }) => item.reason));
+    expect(data.capturedAt).toBeInstanceOf(Date);
     expect(data.intakeResultJson).toMatchObject({
       trade: "Deck",
       projectType: "Outdoor Structure",
@@ -139,6 +140,53 @@ describe("siteVisitsController.create", () => {
     expect(data.intakeResultJson.trade).toBe("Roofing");
   });
 
+  it("schedules a future visit without advancing the lead or fabricating intake analysis", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({
+      id: "project-1",
+      orgId: "org-1",
+      name: "Thompson Residence",
+      simpleScope: "Paint the whole home interior.",
+      jobType: null,
+      siteAddress: "123 Main St",
+      status: "lead",
+    });
+    const scheduledAt = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toISOString();
+
+    const { req, res } = mockReqRes("org-1", { id: "project-1" }, {
+      scheduledAt,
+      notes: "Gate code confirmed with homeowner.",
+    });
+    await siteVisitsController.create(req, res);
+
+    const data = mockPrisma.siteVisit.create.mock.calls[0][0].data;
+    expect(data.scheduledAt.toISOString()).toBe(scheduledAt);
+    expect(data.capturedAt).toBeNull();
+    expect(data.aiQuestionsJson).toBeUndefined();
+    expect(data.missingInfoJson).toBeUndefined();
+    expect(data.confidenceScore).toBeUndefined();
+    expect(data.intakeResultJson).toBeUndefined();
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+    expect(mockPrisma.activityEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ eventType: "site_visit.scheduled", title: "Site visit scheduled" }),
+    }));
+  });
+
+  it("rejects departure before arrival", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({
+      id: "project-1", orgId: "org-1", name: "Smith Residence", simpleScope: null,
+      jobType: null, siteAddress: null, status: "lead",
+    });
+    const { req, res } = mockReqRes("org-1", { id: "project-1" }, {
+      detailsJson: {
+        arrivalAt: "2026-12-15T15:00:00.000Z",
+        departureAt: "2026-12-15T14:00:00.000Z",
+      },
+    });
+
+    await expect(siteVisitsController.create(req, res)).rejects.toThrow();
+    expect(mockPrisma.siteVisit.create).not.toHaveBeenCalled();
+  });
+
   it("does not touch project.jobType/status when the scope is unrecognized", async () => {
     mockPrisma.project.findFirst.mockResolvedValue({
       id: "project-1",
@@ -177,7 +225,7 @@ describe("siteVisitsController.update", () => {
       project: { simpleScope: "Kitchen remodel.", jobType: "Kitchen Remodel", siteAddress: null, name: "Lee Residence", orgId: "org-1" },
     });
 
-    const { req, res } = mockReqRes("org-1", { siteVisitId: "visit-1" }, { notes: "Custom cabinets and new countertops confirmed on-site." });
+    const { req, res } = mockReqRes("org-1", { id: "project-1", siteVisitId: "visit-1" }, { notes: "Custom cabinets and new countertops confirmed on-site." });
     await siteVisitsController.update(req, res);
 
     expect(mockPrisma.siteVisit.update).toHaveBeenCalledTimes(1);
@@ -196,9 +244,142 @@ describe("siteVisitsController.update", () => {
       project: { simpleScope: null, jobType: null, siteAddress: null, name: "Lee Residence", orgId: "org-1" },
     });
 
-    const { req, res } = mockReqRes("org-1", { siteVisitId: "visit-1" }, {});
+    const { req, res } = mockReqRes("org-1", { id: "project-1", siteVisitId: "visit-1" }, {});
     await siteVisitsController.update(req, res);
 
     expect(mockPrisma.project.update).not.toHaveBeenCalled();
+  });
+
+  it("reschedules and clears a future visit without replacing intake analysis", async () => {
+    const original = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    const moved = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+    mockPrisma.siteVisit.findFirst.mockResolvedValue({
+      id: "visit-1",
+      projectId: "project-1",
+      scheduledAt: original,
+      notes: "Prep notes",
+      transcript: null,
+      detailsJson: null,
+      measurementsJson: null,
+      project: { simpleScope: "Kitchen remodel.", jobType: null, siteAddress: null, name: "Lee Residence", orgId: "org-1" },
+    });
+
+    const movedReq = mockReqRes("org-1", { id: "project-1", siteVisitId: "visit-1" }, { scheduledAt: moved.toISOString() });
+    await siteVisitsController.update(movedReq.req, movedReq.res);
+    let data = mockPrisma.siteVisit.update.mock.calls[0][0].data;
+    expect(data.scheduledAt.toISOString()).toBe(moved.toISOString());
+    expect(data).not.toHaveProperty("intakeResultJson");
+    expect(mockPrisma.siteVisit.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "visit-1", projectId: "project-1", project: { orgId: "org-1" } }),
+    }));
+
+    jest.clearAllMocks();
+    mockPrisma.siteVisit.update.mockImplementation(({ data }) => Promise.resolve({ id: "visit-1", ...data }));
+    mockPrisma.siteVisit.findFirst.mockResolvedValue({
+      id: "visit-1", projectId: "project-1", scheduledAt: moved, notes: "Prep notes", transcript: null,
+      detailsJson: null, measurementsJson: null,
+      project: { simpleScope: "Kitchen remodel.", jobType: null, siteAddress: null, name: "Lee Residence", orgId: "org-1" },
+    });
+    const clearReq = mockReqRes("org-1", { id: "project-1", siteVisitId: "visit-1" }, { scheduledAt: null });
+    await siteVisitsController.update(clearReq.req, clearReq.res);
+    data = mockPrisma.siteVisit.update.mock.calls[0][0].data;
+    expect(data.scheduledAt).toBeNull();
+  });
+
+  it("capturing a scheduled visit advances the lead and emits the captured milestone", async () => {
+    mockPrisma.siteVisit.findFirst.mockResolvedValue({
+      id: "visit-1",
+      projectId: "project-1",
+      scheduledAt: new Date(Date.now() - 60_000),
+      notes: "Prep notes",
+      transcript: null,
+      detailsJson: null,
+      measurementsJson: null,
+      project: { simpleScope: "Kitchen remodel.", jobType: null, siteAddress: null, name: "Lee Residence", orgId: "org-1", status: "lead" },
+    });
+    const { req, res } = mockReqRes("org-1", { id: "project-1", siteVisitId: "visit-1" }, {
+      notes: "Custom cabinets confirmed on-site.",
+      detailsJson: { arrivalAt: new Date().toISOString() },
+    });
+    await siteVisitsController.update(req, res);
+
+    expect(mockPrisma.project.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "project-1" },
+      data: expect.objectContaining({ status: "estimating" }),
+    }));
+    expect(mockPrisma.activityEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ eventType: "site_visit.created", title: "Site visit captured" }),
+    }));
+  });
+
+  it("notes-only explicit Finish Visit completes a future scheduled visit early", async () => {
+    mockPrisma.siteVisit.findFirst.mockResolvedValue({
+      id: "visit-1",
+      projectId: "project-1",
+      scheduledAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000),
+      capturedAt: null,
+      notes: "Prep notes",
+      transcript: null,
+      detailsJson: null,
+      measurementsJson: null,
+      confidenceScore: null,
+      intakeResultJson: null,
+      project: { simpleScope: "Kitchen remodel.", jobType: null, siteAddress: null, name: "Lee Residence", orgId: "org-1", status: "lead" },
+    });
+    const { req, res } = mockReqRes("org-1", { id: "project-1", siteVisitId: "visit-1" }, {
+      complete: true,
+      notes: "Custom cabinets confirmed on-site.",
+    });
+    await siteVisitsController.update(req, res);
+
+    const data = mockPrisma.siteVisit.update.mock.calls[0][0].data;
+    expect(data.capturedAt).toBeInstanceOf(Date);
+    expect(data.intakeResultJson.trade).toBe("Kitchen Remodel");
+    expect(mockPrisma.project.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "project-1" },
+      data: expect.objectContaining({ status: "estimating" }),
+    }));
+    expect(mockPrisma.activityEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ eventType: "site_visit.created", title: "Site visit captured" }),
+    }));
+  });
+
+  it("prep-notes edit without explicit completion leaves an overdue visit pending", async () => {
+    mockPrisma.siteVisit.findFirst.mockResolvedValue({
+      id: "visit-1",
+      projectId: "project-1",
+      scheduledAt: new Date(Date.now() - 60_000),
+      capturedAt: null,
+      notes: "Prep notes",
+      transcript: null,
+      detailsJson: null,
+      measurementsJson: null,
+      confidenceScore: null,
+      intakeResultJson: null,
+      project: { simpleScope: "Kitchen remodel.", jobType: null, siteAddress: null, name: "Lee Residence", orgId: "org-1", status: "lead" },
+    });
+    const { req, res } = mockReqRes("org-1", { id: "project-1", siteVisitId: "visit-1" }, {
+      notes: "Updated prep notes: bring ladder.",
+    });
+    await siteVisitsController.update(req, res);
+
+    const data = mockPrisma.siteVisit.update.mock.calls[0][0].data;
+    expect(data).not.toHaveProperty("capturedAt");
+    expect(data).not.toHaveProperty("intakeResultJson");
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+    expect(mockPrisma.activityEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when the visit belongs to another project or tenant scope", async () => {
+    mockPrisma.siteVisit.findFirst.mockResolvedValue(null);
+    const { req, res } = mockReqRes("org-2", { id: "project-foreign", siteVisitId: "visit-1" }, {
+      scheduledAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+
+    await expect(siteVisitsController.update(req, res)).rejects.toThrow("Site visit visit-1 not found");
+    expect(mockPrisma.siteVisit.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "visit-1", projectId: "project-foreign", project: { orgId: "org-2" } }),
+    }));
+    expect(mockPrisma.siteVisit.update).not.toHaveBeenCalled();
   });
 });

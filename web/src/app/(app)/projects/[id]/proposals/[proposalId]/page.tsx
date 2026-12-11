@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getProject, getProposal } from "@/lib/api";
+import { latestCapturedSiteVisit } from "@/lib/site-visit-scheduling";
 import { buildProposalTimeline, formatInvoiceCurrency, getProposalDisplayStatus } from "@/lib/document-workflow";
 import { PROPOSAL_REPLAY_NOTICE, isValidIdempotencyKey } from "@/lib/proposal-status-check";
 import { ClearProposalAttemptKey } from "@/components/proposals/clear-proposal-attempt-key";
@@ -163,7 +164,7 @@ export default async function ProposalDetailPage({
             </CardContent>
           </Card>
 
-          <ProposalContextPanel projectId={project.id} latestVisit={project.siteVisits[0] ?? null} projectFiles={project.projectFiles} />
+          <ProposalContextPanel projectId={project.id} latestVisit={latestCapturedSiteVisit(project.siteVisits)} projectFiles={project.projectFiles} />
         </div>
       </div>
     </div>

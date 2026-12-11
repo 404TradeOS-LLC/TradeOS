@@ -1,6 +1,7 @@
 import type { ChangeOrder, Contract, ContractEvent, Invoice, InvoiceDelivery, Project, ProjectFile, ProjectTask, Proposal, ProposalDelivery, SiteVisit } from "@/lib/api";
 import { getStatusLabel } from "@/domain";
 import { getInvoiceDisplayStatus as deriveInvoiceDisplayStatus, getInvoiceRunningBalance as deriveInvoiceRunningBalance } from "@/lib/invoice-presentation";
+import { isCapturedSiteVisit } from "@/lib/site-visit-scheduling";
 
 export interface WorkflowEvent {
   id: string;
@@ -310,11 +311,13 @@ export function buildProjectActivity(project: Project & {
   for (const siteVisit of project.siteVisits) {
     events.push({
       id: siteVisit.id,
-      title: "Site visit captured",
-      description: siteVisit.detailsJson?.arrivalAt
-        ? "Arrival, measurements, and field notes were recorded."
-        : "Field notes and intake context were saved for estimating.",
-      at: siteVisit.createdAt,
+      title: isCapturedSiteVisit(siteVisit) ? "Site visit captured" : "Site visit scheduled",
+      description: isCapturedSiteVisit(siteVisit)
+        ? siteVisit.detailsJson?.arrivalAt
+          ? "Arrival, measurements, and field notes were recorded."
+          : "Field notes and intake context were saved for estimating."
+        : "The visit is scheduled; field capture has not happened yet.",
+      at: isCapturedSiteVisit(siteVisit) ? siteVisit.createdAt : siteVisit.scheduledAt ?? siteVisit.createdAt,
       active: true,
       category: "site_visit",
     });

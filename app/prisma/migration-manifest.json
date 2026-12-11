@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 96,
+  "count": 97,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",
@@ -99,6 +99,7 @@
     "20261203050354_add_change_order_billings",
     "20261204052153_add_estimate_pricing_basis",
     "20261204120000_add_knowledge_document_passage",
-    "20261204183000_add_team_time_live_locations"
+    "20261204183000_add_team_time_live_locations",
+    "20261211193000_add_site_visit_scheduled_at"
   ]
 }

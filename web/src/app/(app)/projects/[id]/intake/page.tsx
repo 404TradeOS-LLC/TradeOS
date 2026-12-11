@@ -4,7 +4,7 @@ import { createEstimateAction } from "@/app/actions/projects";
 import { buttonVariants, Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { ProjectPhotoPanel } from "@/components/projects/project-photo-panel";
-import { SiteVisitForm } from "@/components/projects/site-visit-form";
+import { RescheduleSiteVisitForm, ScheduleSiteVisitCard, SiteVisitForm } from "@/components/projects/site-visit-form";
 import { AIProgressIndicator } from "@/components/intake/ai-progress-indicator";
 import { MeasurementsCard } from "@/components/intake/measurements-card";
 import { SiteVisitSummaryCard } from "@/components/intake/site-visit-summary-card";
@@ -13,6 +13,7 @@ import { getOrganizationSettings, getProject } from "@/lib/api";
 import { formatScheduleInZone } from "@/lib/document-workflow";
 import { getSessionToken } from "@/lib/session";
 import { firstSiteVisitSearchParam, resolveSiteVisitJob } from "@/lib/site-visit-continuity";
+import { latestCapturedSiteVisit, nextScheduledSiteVisit } from "@/lib/site-visit-scheduling";
 
 export default async function ProjectIntakePage({
   params,
@@ -29,10 +30,14 @@ export default async function ProjectIntakePage({
   ]);
   const requestedJobId = firstSiteVisitSearchParam(query.job);
   const linkedJob = resolveSiteVisitJob(project.jobs, query.job);
-  const latestProjectVisit = project.siteVisits[0] ?? null;
+  const timeZone = settings.settings.timezone || "America/Indiana/Indianapolis";
+  const latestProjectVisit = latestCapturedSiteVisit(project.siteVisits);
   const latestVisit = linkedJob
-    ? project.siteVisits.find((visit) => visit.jobId === linkedJob.id) ?? null
+    ? latestCapturedSiteVisit(project.siteVisits, linkedJob.id)
     : latestProjectVisit;
+  const scheduledVisit = nextScheduledSiteVisit(
+    linkedJob ? project.siteVisits.filter((visit) => visit.jobId === linkedJob.id) : project.siteVisits
+  );
   const latestEstimate = project.estimates[0] ?? null;
   const aiQuestions = Array.isArray(latestVisit?.aiQuestionsJson) ? latestVisit.aiQuestionsJson : [];
   const missingInfo = Array.isArray(latestVisit?.missingInfoJson) ? latestVisit.missingInfoJson : [];
@@ -70,7 +75,7 @@ export default async function ProjectIntakePage({
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
               {linkedJob.scheduledStart
-                ? formatScheduleInZone(linkedJob.scheduledStart, settings.settings.timezone || "UTC")
+                ? formatScheduleInZone(linkedJob.scheduledStart, timeZone)
                 : "This Job is not scheduled yet."}
               {" · "}Finish Visit will keep this capture linked to the Job.
             </p>
@@ -107,7 +112,14 @@ export default async function ProjectIntakePage({
       </section>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(300px,0.8fr)]">
-        <SiteVisitForm projectId={project.id} jobId={linkedJob?.id ?? null} />
+        <div className="grid content-start gap-5">
+          {scheduledVisit ? (
+            <RescheduleSiteVisitForm projectId={project.id} visit={scheduledVisit} timeZone={timeZone} returnTo="intake" jobId={linkedJob?.id ?? scheduledVisit.jobId} />
+          ) : (
+            <ScheduleSiteVisitCard projectId={project.id} jobId={linkedJob?.id ?? null} timeZone={timeZone} />
+          )}
+          <SiteVisitForm projectId={project.id} jobId={linkedJob?.id ?? null} timeZone={timeZone} scheduledVisit={scheduledVisit} />
+        </div>
 
         <aside className="grid content-start gap-4">
           <Card className="border-primary/20 bg-primary/5">
@@ -189,7 +201,7 @@ export default async function ProjectIntakePage({
                 </>
               ) : !latestProjectVisit ? (
                 <p className="text-sm text-muted-foreground">
-                  Finish a Site Visit first so the estimator has the captured field context available on this Project.
+                  Schedule and finish a Site Visit first so the estimator has the captured field context available on this Project.
                 </p>
               ) : (
                 <>

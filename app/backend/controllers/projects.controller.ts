@@ -77,10 +77,23 @@ const siteVisitDetailsSchema = z.object({
 
 const siteVisitSchema = z.object({
   jobId: z.guid().optional(),
+  // Planned instant for a future visit. Distinct from detailsJson.arrivalAt
+  // (when the contractor actually arrived); null clears a schedule on update.
+  scheduledAt: z.string().datetime().nullable().optional(),
+  // Explicit Finish Visit submission. Distinguishes completing a visit
+  // (notes/photos only is a valid capture) from a scheduling/prep edit;
+  // the server stamps capturedAt, clients never supply the instant.
+  complete: z.boolean().optional(),
   transcript: z.string().optional(),
   notes: z.string().optional(),
   detailsJson: siteVisitDetailsSchema.optional(),
   measurementsJson: z.record(z.string(), z.unknown()).optional(),
+}).superRefine((input, ctx) => {
+  const arrivalAt = input.detailsJson?.arrivalAt;
+  const departureAt = input.detailsJson?.departureAt;
+  if (arrivalAt && departureAt && Date.parse(departureAt) < Date.parse(arrivalAt)) {
+    ctx.addIssue({ code: "custom", path: ["detailsJson", "departureAt"], message: "Departure must be at or after arrival." });
+  }
 });
 
 const siteVisitUpdateSchema = siteVisitSchema;
@@ -348,26 +361,44 @@ export const siteVisitsController = {
       const job = await prisma.job.findFirst({ where: { id: input.jobId, orgId: requireOrgId(req), projectId: project.id, archivedAt: null } });
       if (!job) throw new ApiError(404, `Job ${input.jobId} not found`);
     }
-    const intakeResult = buildProjectIntake(buildIntakeScopeText(project.simpleScope, input.notes, input.transcript));
+    const scheduledAt = input.scheduledAt ? new Date(input.scheduledAt) : null;
+    const hasCaptureEvidence = Boolean(
+      input.detailsJson?.arrivalAt ||
+      input.detailsJson?.departureAt ||
+      input.transcript?.trim() ||
+      (input.measurementsJson && Object.keys(input.measurementsJson).length > 0)
+    );
+    // Scheduling a visit is not capturing one: it must not advance a lead to
+    // estimating or fabricate intake analysis/confidence. Prep notes may
+    // ride along without turning the plan into field evidence. Capture is
+    // explicit (`complete`), evidenced, or an unscheduled legacy capture
+    // create — never inferred from the scheduled time passing.
+    const captured = Boolean(input.complete || hasCaptureEvidence || !scheduledAt);
+    const scheduleOnly = !captured;
+    const intakeResult = scheduleOnly
+      ? null
+      : buildProjectIntake(buildIntakeScopeText(project.simpleScope, input.notes, input.transcript));
 
     const visit = await prisma.siteVisit.create({
       data: {
         projectId: project.id,
         jobId: input.jobId,
+        scheduledAt,
+        capturedAt: captured ? new Date() : null,
         transcript: input.transcript,
         notes: input.notes,
         detailsJson: toInputJson(input.detailsJson),
         measurementsJson: toInputJson(input.measurementsJson),
-        aiQuestionsJson: toInputJson(intakeResult.followUpQuestions),
-        missingInfoJson: toInputJson(toMissingInfoStrings(intakeResult.missingInformation)),
-        confidenceScore: intakeResult.confidenceScore.score,
-        intakeResultJson: toInputJson(intakeResult),
+        aiQuestionsJson: intakeResult ? toInputJson(intakeResult.followUpQuestions) : undefined,
+        missingInfoJson: intakeResult ? toInputJson(toMissingInfoStrings(intakeResult.missingInformation)) : undefined,
+        confidenceScore: intakeResult?.confidenceScore.score,
+        intakeResultJson: intakeResult ? toInputJson(intakeResult) : undefined,
       },
     });
 
-    if (!project.jobType && intakeResult.trade) {
+    if (intakeResult && !project.jobType && intakeResult.trade) {
       await prisma.project.update({ where: { id: project.id }, data: { jobType: intakeResult.trade, status: "estimating" } });
-    } else if (normalizeProjectStatus(project.status) === "lead") {
+    } else if (intakeResult && normalizeProjectStatus(project.status) === "lead") {
       await prisma.project.update({ where: { id: project.id }, data: { status: "estimating" } });
     }
 
@@ -375,11 +406,15 @@ export const siteVisitsController = {
       orgId: requireOrgId(req),
       entityType: "project",
       entityId: project.id,
-      eventType: "site_visit.created",
-      title: "Site visit captured",
+      eventType: scheduleOnly ? "site_visit.scheduled" : "site_visit.created",
+      title: scheduleOnly ? "Site visit scheduled" : "Site visit captured",
       description: input.notes ?? input.transcript ?? undefined,
       actorUserId: auth.userId,
-      metadata: { siteVisitId: visit.id, confidenceScore: toNullableNumber(visit.confidenceScore) },
+      metadata: {
+        siteVisitId: visit.id,
+        scheduledAt: scheduledAt?.toISOString() ?? null,
+        confidenceScore: toNullableNumber(visit.confidenceScore),
+      },
     });
 
     res.status(201).json({ ...visit, confidenceScore: toNullableNumber(visit.confidenceScore) });
@@ -388,7 +423,11 @@ export const siteVisitsController = {
   async update(req: Request, res: Response) {
     requirePermissions(req, ["crm.write"]);
     const existing = await prisma.siteVisit.findFirst({
-      where: { id: req.params.siteVisitId, project: { orgId: requireOrgId(req) } },
+      where: {
+        id: req.params.siteVisitId,
+        ...(req.params.id ? { projectId: req.params.id } : {}),
+        project: { orgId: requireOrgId(req) },
+      },
       include: { project: true },
     });
     if (!existing) throw new ApiError(404, `Site visit ${req.params.siteVisitId} not found`);
@@ -403,22 +442,101 @@ export const siteVisitsController = {
     const mergedMeasurements = (input.measurementsJson ?? asRecord(existing.measurementsJson) ?? undefined) as Record<string, unknown> | undefined;
     const mergedNotes = input.notes ?? existing.notes;
     const mergedTranscript = input.transcript ?? existing.transcript;
-    const intakeResult = buildProjectIntake(buildIntakeScopeText(existing.project.simpleScope, mergedNotes, mergedTranscript));
+    const mergedDetails = input.detailsJson ?? asRecord(existing.detailsJson) ?? undefined;
+    const mergedArrivalAt = typeof mergedDetails?.arrivalAt === "string" ? mergedDetails.arrivalAt : null;
+    const mergedDepartureAt = typeof mergedDetails?.departureAt === "string" ? mergedDetails.departureAt : null;
+    if (mergedArrivalAt && mergedDepartureAt && Date.parse(mergedDepartureAt) < Date.parse(mergedArrivalAt)) {
+      throw new ApiError(400, "Departure must be at or after arrival.");
+    }
+    const scheduledAt = input.scheduledAt === undefined
+      ? existing.scheduledAt
+      : input.scheduledAt
+        ? new Date(input.scheduledAt)
+        : null;
+    const hasCaptureEvidence = Boolean(
+      mergedArrivalAt ||
+      mergedDepartureAt ||
+      mergedTranscript?.trim() ||
+      (mergedMeasurements && Object.keys(mergedMeasurements).length > 0)
+    );
+    // Persisted completion state decides pending vs captured. A scheduled
+    // visit stays pending past its appointment time until Finish Visit
+    // (`complete: true`, notes/photos only included) or capture evidence
+    // completes it; a prep-notes edit or reschedule leaves it pending.
+    // Rows predating scheduling (no scheduledAt, no capturedAt) are legacy
+    // captures and keep re-classifying on edit.
+    const existingDetails = asRecord(existing.detailsJson);
+    const hadCaptureEvidence = Boolean(
+      existingDetails?.arrivalAt ||
+      existingDetails?.departureAt ||
+      existing.transcript?.trim() ||
+      (asRecord(existing.measurementsJson) && Object.keys(asRecord(existing.measurementsJson) as object).length > 0)
+    );
+    const wasCaptured = Boolean(
+      existing.capturedAt || hadCaptureEvidence || existing.confidenceScore != null || existing.intakeResultJson || !existing.scheduledAt
+    );
+    const captured = Boolean(wasCaptured || input.complete || hasCaptureEvidence);
+    const scheduleOnly = !captured;
+    const intakeResult = scheduleOnly
+      ? null
+      : buildProjectIntake(buildIntakeScopeText(existing.project.simpleScope, mergedNotes, mergedTranscript));
 
     const updated = await prisma.siteVisit.update({
       where: { id: existing.id },
       data: {
         jobId: input.jobId ?? existing.jobId,
+        scheduledAt,
+        ...(captured && !wasCaptured ? { capturedAt: new Date() } : {}),
         transcript: mergedTranscript,
         notes: mergedNotes,
-        detailsJson: toInputJson(input.detailsJson ?? asRecord(existing.detailsJson) ?? undefined),
+        detailsJson: toInputJson(mergedDetails),
         measurementsJson: toInputJson(mergedMeasurements),
-        aiQuestionsJson: toInputJson(intakeResult.followUpQuestions),
-        missingInfoJson: toInputJson(toMissingInfoStrings(intakeResult.missingInformation)),
-        confidenceScore: intakeResult.confidenceScore.score,
-        intakeResultJson: toInputJson(intakeResult),
+        ...(intakeResult
+          ? {
+              aiQuestionsJson: toInputJson(intakeResult.followUpQuestions),
+              missingInfoJson: toInputJson(toMissingInfoStrings(intakeResult.missingInformation)),
+              confidenceScore: intakeResult.confidenceScore.score,
+              intakeResultJson: toInputJson(intakeResult),
+            }
+          : {}),
       },
     });
+
+    // Completing a previously schedule-only visit is the capture moment:
+    // advance the lead and emit the captured milestone CRM keys on, exactly
+    // as a direct capture create does.
+    const completedScheduledVisit = Boolean(!wasCaptured && captured && intakeResult);
+    if (completedScheduledVisit && intakeResult) {
+      if (!existing.project.jobType && intakeResult.trade) {
+        await prisma.project.update({ where: { id: existing.projectId }, data: { jobType: intakeResult.trade, status: "estimating" } });
+      } else if (normalizeProjectStatus(existing.project.status) === "lead") {
+        await prisma.project.update({ where: { id: existing.projectId }, data: { status: "estimating" } });
+      }
+      const auth = requireAuthContext(req);
+      await activityService.record({
+        orgId: requireOrgId(req),
+        entityType: "project",
+        entityId: existing.projectId,
+        eventType: "site_visit.created",
+        title: "Site visit captured",
+        description: mergedNotes ?? mergedTranscript ?? undefined,
+        actorUserId: auth.userId,
+        metadata: { siteVisitId: existing.id, scheduledAt: scheduledAt?.toISOString() ?? null, confidenceScore: toNullableNumber(updated.confidenceScore) },
+      });
+    }
+
+    if (input.scheduledAt !== undefined && !completedScheduledVisit) {
+      const auth = requireAuthContext(req);
+      await activityService.record({
+        orgId: requireOrgId(req),
+        entityType: "project",
+        entityId: existing.projectId,
+        eventType: "site_visit.rescheduled",
+        title: scheduledAt ? "Site visit rescheduled" : "Site visit schedule cleared",
+        actorUserId: auth.userId,
+        metadata: { siteVisitId: existing.id, scheduledAt: scheduledAt?.toISOString() ?? null },
+      });
+    }
 
     res.json({ ...updated, confidenceScore: toNullableNumber(updated.confidenceScore) });
   },

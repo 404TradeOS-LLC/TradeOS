@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getProject, getProjectProposalDraft } from "@/lib/api";
+import { latestCapturedSiteVisit } from "@/lib/site-visit-scheduling";
 import { ProposalContextPanel } from "@/components/proposals/proposal-context-panel";
 import { PageHeader } from "@/components/shared/page-header";
 import { getSessionToken } from "@/lib/session";
@@ -32,7 +33,7 @@ export default async function NewProposalPage({ params, searchParams }: { params
           // as an activity event on a fresh create.
           confirmedNoMatch={confirmedNoMatch === "1"}
         />
-        <ProposalContextPanel projectId={project.id} latestVisit={project.siteVisits[0] ?? null} projectFiles={project.projectFiles} />
+        <ProposalContextPanel projectId={project.id} latestVisit={latestCapturedSiteVisit(project.siteVisits)} projectFiles={project.projectFiles} />
       </div>
     </div>
   );
