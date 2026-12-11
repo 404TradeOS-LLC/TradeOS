@@ -1,8 +1,18 @@
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
-import { getAthenaCapabilities, getFieldJob, getOrganizationSettings, listChangeOrdersByProject } from "@/lib/api";
+import {
+  ApiClientError,
+  getAthenaCapabilities,
+  getFieldJob,
+  getOrganizationSettings,
+  listChangeOrdersByProject,
+} from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
-import { canReviewAthenaApprovals, canUseJobAthena } from "@/lib/athena-job-access";
+import {
+  canReviewAthenaApprovals,
+  canUseJobAthena,
+  jobAthenaNotVisibleRedirect,
+} from "@/lib/athena-job-access";
 import { describeLatestChangeOrder } from "@/lib/athena-change-order-scope";
 import { formatScheduleInZone } from "@/lib/document-workflow";
 import { readApprovedJobBaseline } from "@/lib/job-approved-baseline";
@@ -37,7 +47,19 @@ export default async function JobAthenaPage({
   if (!token) redirect("/login");
 
   const settings = await getOrganizationSettings(token);
-  const job = await getFieldJob(token, jobId);
+  // The scoped job API hides jobs outside the actor's access behind a 404
+  // (an unassigned technician, for example), so the fetch can fail before
+  // canUseJobAthena has assigned-technician ids to decide with. Route that
+  // case through the designed denied path by role instead of letting it
+  // throw to the error boundary. Any other failure still throws.
+  const job = await getFieldJob(token, jobId).catch((error: unknown) => {
+    if (error instanceof ApiClientError && (error.status === 404 || error.status === 403)) {
+      const deniedRedirect = jobAthenaNotVisibleRedirect(settings.currentRole, projectId, jobId);
+      if (deniedRedirect) redirect(deniedRedirect);
+      notFound();
+    }
+    throw error;
+  });
   if (job.project?.id !== projectId) notFound();
 
   const access = canUseJobAthena(
