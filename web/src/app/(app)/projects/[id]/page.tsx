@@ -9,6 +9,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/shared/page-header";
 import type { ProjectCloseoutData, ProjectJobExpensesData } from "@/components/projects/workspace-types";
+import { resolveExpenseDefaultIncurredOn } from "@/lib/job-expenses";
 import { getSessionToken } from "@/lib/session";
 import Link from "next/link";
 
@@ -154,9 +155,13 @@ export default async function ProjectDetailPage({
           }),
         )
       : null;
-  const expenseDefaultIncurredOn = new Intl.DateTimeFormat("en-CA", {
-    timeZone: settings.settings.timezone || "UTC",
-  }).format(new Date());
+  // Expense-only default date, computed only for the Expenses tab so it
+  // can never break unrelated tabs; the helper falls back to UTC for an
+  // empty or invalid stored timezone instead of throwing.
+  const expenseDefaultIncurredOn =
+    activeTab === "expenses"
+      ? resolveExpenseDefaultIncurredOn(settings.settings.timezone)
+      : "";
   const expenseUpdatedNotice =
     activeTab === "expenses" && resolvedSearchParams.updated === "1" ? (
       <p role="status" className="rounded-lg border border-success/20 bg-success/10 px-4 py-3 text-sm text-success">

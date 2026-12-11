@@ -42,3 +42,21 @@ export function expenseReturnPath(jobId: string, returnProjectId?: string | null
   }
   return `/field?job=${encodeURIComponent(jobId)}&updated=1`;
 }
+
+// Default "incurred on" date (YYYY-MM-DD) for the expense form, in the
+// organization's timezone. The settings API only length-checks the stored
+// timezone, so a nonempty invalid value must fall back to UTC instead of
+// throwing a RangeError that takes down the whole page (same guard as
+// formatScheduleInZone / getSafeTimeZone elsewhere in the app).
+export function resolveExpenseDefaultIncurredOn(
+  timezone: string | null | undefined,
+  now: Date = new Date(),
+): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone?.trim() || "UTC",
+    }).format(now);
+  } catch {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "UTC" }).format(now);
+  }
+}

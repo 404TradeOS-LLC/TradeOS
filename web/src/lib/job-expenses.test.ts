@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dollarsToCents, expenseCategoryLabel, expenseReturnPath, formatCentsUsd } from "./job-expenses.ts";
+import { dollarsToCents, expenseCategoryLabel, expenseReturnPath, formatCentsUsd, resolveExpenseDefaultIncurredOn } from "./job-expenses.ts";
 
 test("dollars convert to integer cents exactly, rounding once", () => {
   assert.equal(dollarsToCents("19.99"), 1999);
@@ -39,4 +39,17 @@ test("expense mutations return to the mounting context", () => {
   // A non-UUID return target is never honored as a path.
   assert.equal(expenseReturnPath(jobId, "https://evil.example"), `/field?job=${jobId}&updated=1`);
   assert.equal(expenseReturnPath(jobId, "../settings"), `/field?job=${jobId}&updated=1`);
+});
+
+test("expense default date uses the organization timezone, falling back to UTC when invalid", () => {
+  // 02:00 UTC is still the previous evening in Indianapolis (EST, UTC-5).
+  const now = new Date("2026-12-11T02:00:00Z");
+  assert.equal(resolveExpenseDefaultIncurredOn("America/Indianapolis", now), "2026-12-10");
+  assert.equal(resolveExpenseDefaultIncurredOn("UTC", now), "2026-12-11");
+  // A nonempty invalid timezone (possible via the settings API, which only
+  // length-checks it) must not throw; it falls back to the UTC date.
+  assert.equal(resolveExpenseDefaultIncurredOn("Not/AZone", now), "2026-12-11");
+  assert.equal(resolveExpenseDefaultIncurredOn("", now), "2026-12-11");
+  assert.equal(resolveExpenseDefaultIncurredOn(null, now), "2026-12-11");
+  assert.equal(resolveExpenseDefaultIncurredOn(undefined, now), "2026-12-11");
 });
