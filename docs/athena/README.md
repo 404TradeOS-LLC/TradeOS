@@ -280,11 +280,13 @@ dependency; the default model is `gemini-3.5-flash-lite` (override with
 kernel short-circuits before any provider call without the second. With
 `google` selected but no `GEMINI_API_KEY`, resolution fails closed to the
 disabled provider; there is no startup crash and no partial answer. The adapter
-is draft-only: one stateless `generateContent` call per kernel request, no
-conversation history, no tools, no streaming, and no approval/action path —
+is draft-only: one stateless `generateContent` call per kernel request (plus
+one bounded adapter-internal retry on a transient 429/5xx/transport failure,
+inside the same provider deadline), no conversation history, no tools, no
+streaming, and no approval/action path —
 the DEV-17 S12 findings on the unconnected approval/write path are unchanged.
 The fetch itself is capped at the provider deadline
-(`AbortSignal.timeout` at `ATHENA_PROVIDER_DEADLINE_MS`, default 8,000 ms,
+(`AbortSignal.timeout` at `ATHENA_PROVIDER_DEADLINE_MS`, default 12,000 ms,
 combined with the kernel signal via `AbortSignal.any`), so a hung socket
 cannot outlive the kernel's provider-timeout race. Provider and request
 timeouts are terminal, not retryable: `athena_provider_timeout` and
@@ -293,8 +295,17 @@ longer offers "Retry safely" on a thrown 504 — a timed-out draft already
 spent its full deadline, and a retry would re-run the whole kernel (auth +
 context + another provider wait) and re-burn the Fluid CPU the timeout just
 burned. Transport 5xx from the provider stays retryable
-(`athenaProviderError`). The deadline *values* are env-only: lowering
-`ATHENA_PROVIDER_DEADLINE_MS` (8,000 → ~5,000 ms) and
+(`athenaProviderError`), and the adapter itself retries a transient
+429/500/502/503/504 or transport failure once (400 ms backoff, or the
+provider's `Retry-After`) when at least 2,000 ms of provider deadline would
+remain after the wait; the upstream status and attempt count ride the model
+telemetry span (internal only) so quota (429) is distinguishable from
+overload (503) after the fact. The provider deadline default was raised
+8,000 → 12,000 ms on 2026-12-11 staging evidence (assembled-context drafts
+took 3–7 s end to end and roughly a quarter of consecutive turns died at
+the 8 s deadline or on a transient upstream error); it remains capped by
+the 15,000 ms request deadline. Lowering
+`ATHENA_PROVIDER_DEADLINE_MS` (12,000 → ~5,000 ms) and
 `ATHENA_REQUEST_DEADLINE_MS` (15,000 → ~10,000 ms) is a follow-up gated on
 staging draft latency p95 < 5,000 ms on ~20 requests; `app/vercel.json` sets
 no `functions.maxDuration`, and with Fluid Compute the platform default

@@ -47,7 +47,14 @@ import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaCl
 
 export const ATHENA_MAX_MESSAGE_LENGTH = 4_000;
 const DEFAULT_REQUEST_DEADLINE_MS = 15_000;
-const DEFAULT_PROVIDER_DEADLINE_MS = 8_000;
+// 12 s, raised from 8 s on 2026-12-11 staging evidence: with assembled
+// context (router-planner path) successful drafts took 3–7 s end to end
+// and roughly a quarter of consecutive turns died at the 8 s provider
+// deadline or on a transient upstream error with no retry. The provider
+// deadline is still capped by the remaining request deadline, so the
+// 15 s request bound is unchanged; a slow-but-healthy draft now finishes
+// inside it instead of failing at 8 s.
+const DEFAULT_PROVIDER_DEADLINE_MS = 12_000;
 
 interface ZodLikeToolInputSchema {
   safeParse(input: unknown): { success: true; data: unknown } | { success: false };
@@ -1022,7 +1029,10 @@ export class AthenaKernelService {
     // Daily Gemini spend cap (founder-approved 2026-11-26): enforced before
     // EVERY real provider attempt. The kernel never re-fires generateDraft
     // inside one request, so each client-level retry is a fresh
-    // produceDraftResponse call and re-checks recorded spend. In-flight
+    // produceDraftResponse call and re-checks recorded spend. (The Gemini
+    // adapter's one bounded retry on a transient 429/5xx/transport failure
+    // happens inside that single generateDraft call; the failed attempt
+    // returns no usage and is not billed.) In-flight
     // usage can still exceed the threshold. The fake provider never spends,
     // so it is never capped. On a trip, the pause is recorded as a
     // model/error telemetry span (errorCode athena_daily_spend_cap_reached)
@@ -1117,7 +1127,7 @@ export class AthenaKernelService {
       // generation record's provenance (Gate 3 ledger, §5.3) — claim ids
       // + states, verdict, evidence source ids; no raw draft text.
       const verification = verifyDraftClaims(result.text, input.claims, { destination: "contractor-chat" });
-      await input.emitSpan("model", "ok", Date.now() - modelStart, { provider: result.provider, model: result.model, truthProtocolVerdict: verification.verdict, truthProtocolCheckedClaims: input.claims.length }, cost);
+      await input.emitSpan("model", "ok", Date.now() - modelStart, { provider: result.provider, model: result.model, truthProtocolVerdict: verification.verdict, truthProtocolCheckedClaims: input.claims.length, ...(result.providerAttempts && result.providerAttempts > 1 ? { providerAttempts: result.providerAttempts } : {}) }, cost);
       await persistGenerationWithinDeadline(
         () => input.persistGeneration({
           provider: result.provider,
@@ -1147,7 +1157,15 @@ export class AthenaKernelService {
       };
     } catch (error) {
       const errorCode = error instanceof AthenaAbortedError ? `athena_${error.reason}` : error instanceof AthenaKernelError ? error.code : "unknown";
-      await input.emitSpan("model", "error", Date.now() - modelStart, { errorCode });
+      // Upstream status/attempts ride the span (internal telemetry only,
+      // never the client envelope) so a provider failure stays diagnosable:
+      // Gemini 429 (quota) vs 503 (overloaded) vs a transport failure with
+      // no status at all.
+      await input.emitSpan("model", "error", Date.now() - modelStart, {
+        errorCode,
+        ...(error instanceof AthenaKernelError && error.providerStatus !== undefined ? { providerStatus: error.providerStatus } : {}),
+        ...(error instanceof AthenaKernelError && error.providerAttempts !== undefined ? { providerAttempts: error.providerAttempts } : {}),
+      });
       // Chargeable failed attempt (Codex P2 on PR #1144): a safety-blocked
       // or empty Gemini response still consumed input tokens, and the
       // provider carries that usage on the thrown error. Persist it as a

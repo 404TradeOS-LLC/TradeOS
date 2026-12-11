@@ -352,7 +352,12 @@ communications.
   (`ATHENA_REQUEST_DEADLINE_MS`, default 15,000 ms) still bounds context
   gathering plus the provider wait, and the provider fetch is additionally
   capped at the provider deadline (`ATHENA_PROVIDER_DEADLINE_MS`, default
-  8,000 ms) so a hung socket cannot outlive the race.
+  12,000 ms, raised from 8,000 ms on 2026-12-11 staging evidence) so a hung
+  socket cannot outlive the race. Inside that deadline the Gemini adapter
+  retries a transient 429/500/502/503/504 or transport failure once when at
+  least 2,000 ms would remain after the backoff; a timeout outcome itself is
+  never retried, and the upstream status/attempt count are recorded on the
+  model telemetry span, never in the client envelope.
 - Provider errors are logged with correlation IDs and redacted inputs.
 - Provider failures never cause Athena to fabricate facts or silently widen
   scope to find substitute data.
