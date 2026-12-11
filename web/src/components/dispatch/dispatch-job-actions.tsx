@@ -57,14 +57,18 @@ export function DispatchJobActions({ job, canManageInvoiceReadiness }: { job: Di
 
   // Reuse the existing project task-assignees members list (manager-gated,
   // org-scoped) as the crew picker source instead of a raw UUID input.
+  // Refetch on every open (no cached list): a member added in Settings while
+  // this panel was closed must appear when it reopens, and a failed load
+  // must retry instead of sticking on the fallback input.
+  const assignedCrewKey = job.assignedTechnicians.map((technician) => technician.userId).join(",");
   useEffect(() => {
-    if (!open || crewMembers !== null || crewLoadError !== null) return;
-    if (!job.project) return;
+    if (!open || !job.project) return;
     let cancelled = false;
     clientFetch<{ canAssign: boolean; members: CrewMember[] }>("/projects/" + job.project.id + "/task-assignees")
       .then((result) => {
         if (cancelled) return;
-        const assignedIds = new Set(job.assignedTechnicians.map((technician) => technician.userId));
+        const assignedIds = new Set(assignedCrewKey ? assignedCrewKey.split(",") : []);
+        setCrewLoadError(null);
         setCrewMembers(
           result.members.filter(
             (member) => !assignedIds.has(member.userId) && (!member.role || ASSIGNABLE_CREW_ROLES.has(member.role))
@@ -77,7 +81,7 @@ export function DispatchJobActions({ job, canManageInvoiceReadiness }: { job: Di
     return () => {
       cancelled = true;
     };
-  }, [open, crewMembers, crewLoadError, job.project, job.assignedTechnicians]);
+  }, [open, job.project, assignedCrewKey]);
 
   async function run(label: string, operation: () => Promise<unknown>) {
     setBusy(label);
