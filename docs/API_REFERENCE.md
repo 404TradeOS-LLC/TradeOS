@@ -1646,3 +1646,5 @@ Authenticated `POST /api/v1/athena/chat` accepts optional `photo`, a canonical b
 ## ABC catalog import is an operator CLI, not an HTTP endpoint
 
 The shared ABC import checks database capacity before each write batch. A capacity pause is an operator-visible partial run, not a successful sync. It does not change interactive Costbook search or customer pricing. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md).
+
+2026-12-11 (D-870-2): invoice and contract PDF titles render through `readableAccentTitleColor` — a near-white brand accent falls back to ink instead of an invisible title. No endpoint, lifecycle, or data change.

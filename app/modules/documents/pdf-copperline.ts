@@ -31,6 +31,22 @@ export const COPPERLINE_RULE_LIGHT = "#e2e8f0";
 export const COPPERLINE_PANEL = "#f8fafc";
 export const COPPERLINE_SOFT = "#fff7ed";
 
+/**
+ * Accent color safe to render as title text on the white page (D-870-2).
+ * A near-white accent (e.g. the ivory #F7F5F1 from the TradeOS brand
+ * package) is plausible user input but invisible as a title, so light
+ * accents fall back to ink. Uses the same perceived-brightness threshold
+ * as the header-foreground guards in the invoice/contract renderers.
+ */
+export function readableAccentTitleColor(accent: string): string {
+  const match = /^#([0-9a-f]{6})$/i.exec(accent.trim());
+  if (!match) return COPPERLINE_INK;
+  const red = Number.parseInt(match[1].slice(0, 2), 16);
+  const green = Number.parseInt(match[1].slice(2, 4), 16);
+  const blue = Number.parseInt(match[1].slice(4, 6), 16);
+  return (red * 299 + green * 587 + blue * 114) / 1000 >= 150 ? COPPERLINE_INK : accent;
+}
+
 export interface CopperlineFonts {
   /** Space Grotesk Medium — display headings, titles. */
   display: string;

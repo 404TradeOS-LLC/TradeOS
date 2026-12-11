@@ -204,9 +204,10 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
         await persistBrandAssetProfile(assetKey, uploaded.url);
         setStatusTone("success");
         setStatusMessage(`${file.name} uploaded and saved to Brand Studio.`);
-      } catch {
+      } catch (error) {
         setStatusTone("error");
-        setStatusMessage("Image uploaded, but the brand profile could not be saved. Use Save Brand Studio to finish applying it.");
+        const cause = error instanceof Error ? error.message : "the profile save failed";
+        setStatusMessage(`Image uploaded, but the brand profile could not be saved: ${cause} Use Save Brand Studio to finish applying it.`);
       }
     } catch (error) {
       setStatusTone("error");
@@ -247,9 +248,10 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
         await persistBrandAssetProfile(assetKey, null);
         setStatusTone("success");
         setStatusMessage("Brand image removed.");
-      } catch {
+      } catch (error) {
         setStatusTone("error");
-        setStatusMessage("Image removal started, but the brand profile could not be saved. Use Save Brand Studio to finish.");
+        const cause = error instanceof Error ? error.message : "the profile save failed";
+        setStatusMessage(`Image removal started, but the brand profile could not be saved: ${cause} Use Save Brand Studio to finish.`);
       }
     } catch (error) {
       setStatusTone("error");
@@ -904,13 +906,24 @@ function ColorField({
   previewColor: string;
   onChange: (value: string) => void;
 }) {
+  const invalid = value.trim() !== "" && normalizeHexColor(value) === null;
   return (
     <div className="space-y-2">
       <Label>{label}</Label>
       <div className="flex items-center gap-3">
         <div className="h-11 w-11 rounded-xl border border-border" style={{ backgroundColor: previewColor }} />
-        <Input value={value} onChange={(event) => onChange(event.target.value)} placeholder="#112233" />
+        <Input
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder="#112233 (optional)"
+          aria-invalid={invalid}
+        />
       </div>
+      {invalid ? (
+        <p className="text-sm text-destructive">
+          {label} must be a valid hex color (for example #112233), or left blank.
+        </p>
+      ) : null}
     </div>
   );
 }

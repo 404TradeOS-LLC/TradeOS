@@ -412,6 +412,43 @@ describe("BrandStudioService", () => {
     );
   });
 
+  describe("updateProfile brand colors (D-870-1)", () => {
+    beforeEach(() => {
+      mockTransaction.brandProfile.upsert.mockResolvedValue({ id: "brand-1", organizationId: "org-1" });
+    });
+
+    it("saves unrelated changes when every brand color is empty (fresh org)", async () => {
+      const profile = await new BrandStudioService().updateProfile("org-1", {
+        companyDisplayName: "Acme Roofing",
+        primaryColor: "",
+        secondaryColor: "",
+        accentColor: "   ",
+        logoUrl: "https://cdn.example.com/logo.png",
+      });
+      expect(mockTransaction.brandProfile.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: expect.objectContaining({
+            primaryColor: null,
+            secondaryColor: null,
+            accentColor: null,
+            logoUrl: "https://cdn.example.com/logo.png",
+          }),
+        })
+      );
+      expect(profile.primaryColor).toBe("");
+    });
+
+    it("still rejects a malformed non-empty color, naming the field", async () => {
+      await expect(
+        new BrandStudioService().updateProfile("org-1", { primaryColor: "blue-ish" })
+      ).rejects.toThrow("Primary color must be a valid hex color (for example #112233), or left blank.");
+      await expect(
+        new BrandStudioService().updateProfile("org-1", { accentColor: "#12345" })
+      ).rejects.toThrow("Accent color must be a valid hex color");
+      expect(mockTransaction.brandProfile.upsert).not.toHaveBeenCalled();
+    });
+  });
+
   describe("updateProfile PDF logo reference (#870)", () => {
     const orgId = "11111111-1111-4111-8111-111111111111";
     const objectId = "33333333-3333-4333-8333-333333333333";

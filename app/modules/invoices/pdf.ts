@@ -10,6 +10,7 @@ import {
   drawMetaGrid,
   drawSectionHeading,
   ensureSpace,
+  readableAccentTitleColor,
   registerCopperlineFonts,
   repeatHeaderOnNewPages,
   stampPageNumbers,
@@ -121,7 +122,7 @@ function drawInvoiceHeader(doc: any, brand: DocumentFrameBrand, fonts: Copperlin
 function drawTitleRow(doc: any, brand: DocumentFrameBrand, fonts: CopperlineFonts, invoice: InvoiceForPdf): void {
   const { left, right } = bounds(doc);
   const y = doc.y;
-  doc.font(fonts.displayBold).fontSize(14).fillColor(brand.colors.accent).text(`Invoice #${invoice.invoiceNumber}`, left, y, { align: "left" });
+  doc.font(fonts.displayBold).fontSize(14).fillColor(readableAccentTitleColor(brand.colors.accent)).text(`Invoice #${invoice.invoiceNumber}`, left, y, { align: "left" });
   doc
     .font(fonts.bodyBold)
     .fontSize(11)

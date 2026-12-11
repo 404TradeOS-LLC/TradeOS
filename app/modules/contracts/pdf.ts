@@ -10,6 +10,7 @@ import {
   drawSectionHeading,
   drawStageLine,
   ensureSpace,
+  readableAccentTitleColor,
   registerCopperlineFonts,
   repeatHeaderOnNewPages,
   stampPageNumbers,
@@ -86,7 +87,7 @@ function drawContractHeader(doc: any, brand: DocumentFrameBrand, fonts: Copperli
 function drawTitleRow(doc: any, brand: DocumentFrameBrand, fonts: CopperlineFonts, contract: ContractForPdf): void {
   const { left, right } = bounds(doc);
   const y = doc.y;
-  doc.font(fonts.displayBold).fontSize(14).fillColor(brand.colors.accent).text("Contract", left, y, { align: "left" });
+  doc.font(fonts.displayBold).fontSize(14).fillColor(readableAccentTitleColor(brand.colors.accent)).text("Contract", left, y, { align: "left" });
   doc
     .font(fonts.bodyBold)
     .fontSize(11)
