@@ -122,14 +122,23 @@ export async function updateProjectStatusAction(formData: FormData): Promise<voi
   const id = String(formData.get("projectId") ?? "");
   const status = String(formData.get("status") ?? "");
 
-  await apiFetch(`/api/v1/projects/${id}/status`, {
-    method: "PATCH",
-    token: token ?? undefined,
-    body: JSON.stringify({ status }),
-  });
+  // A rejected transition (409) or any API failure must land back on the
+  // project page with a notice, never crash it ("This page couldn't load",
+  // Dec 11, 2026). The notice copy is fixed per code on the page; raw API
+  // messages are never echoed through the URL.
+  let statusError: "transition" | "failed" | null = null;
+  try {
+    await apiFetch(`/api/v1/projects/${id}/status`, {
+      method: "PATCH",
+      token: token ?? undefined,
+      body: JSON.stringify({ status }),
+    });
+  } catch (err) {
+    statusError = err instanceof ApiClientError && err.status === 409 ? "transition" : "failed";
+  }
 
   revalidatePath(`/projects/${id}`);
-  redirect(`/projects/${id}`);
+  redirect(statusError ? `/projects/${id}?statusError=${statusError}` : `/projects/${id}`);
 }
 
 export async function createEstimateAction(formData: FormData): Promise<void> {

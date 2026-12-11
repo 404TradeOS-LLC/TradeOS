@@ -49,7 +49,7 @@ export default async function ProjectDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string; estimateStart?: string; statusCheck?: string; estimateId?: string; key?: string }>;
+  searchParams: Promise<{ tab?: string; estimateStart?: string; statusCheck?: string; estimateId?: string; key?: string; statusError?: string }>;
 }) {
   const [{ id }, resolvedSearchParams] = await Promise.all([params, searchParams]);
   const token = await getSessionToken();
@@ -141,6 +141,20 @@ export default async function ProjectDetailPage({
       Project saved. The estimate request could not be confirmed. Check this Project’s estimates before starting another one.
     </p>
   ) : null;
+  // Fixed copy per code from updateProjectStatusAction; the raw API message
+  // is never echoed. A rejected status change must explain itself on the
+  // project page instead of crashing it.
+  const statusErrorNotice =
+    resolvedSearchParams.statusError === "transition" ? (
+      <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground">
+        That status change isn’t available from this project’s current status, so nothing was changed. Pick one of the
+        statuses offered in Lifecycle status.
+      </p>
+    ) : resolvedSearchParams.statusError === "failed" ? (
+      <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground">
+        The status change could not be saved, so nothing was changed. Try again in a moment.
+      </p>
+    ) : null;
   const showCanonicalLeadOverview =
     activeTab === "overview" &&
     project.estimates.length === 0 &&
@@ -153,6 +167,7 @@ export default async function ProjectDetailPage({
     return (
       <div className="flex flex-col gap-4">
         {estimateStartNotice}
+        {statusErrorNotice}
         <LeadOverview
           project={project}
           customer={project.customer}
@@ -179,6 +194,7 @@ export default async function ProjectDetailPage({
   return (
     <div className="flex flex-col gap-6">
       {estimateStartNotice}
+      {statusErrorNotice}
       <ProjectHeader
         project={project}
         subtitle={project.simpleScope ?? "Move this job from estimate into full project execution."}
