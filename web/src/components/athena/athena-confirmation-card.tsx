@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -44,6 +44,20 @@ export function AthenaConfirmationCard(props: AthenaConfirmationCardProps) {
   const [phase, setPhase] = useState<ConfirmWritePhase>("confirm");
   const [text, setText] = useState(props.mode === "confirm-write" ? props.draft : "");
   const [error, setError] = useState<string | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  // DES-4 D4: opening the card brings its actions into view above the
+  // Control Dock (scroll-mb clearance on the card) instead of leaving them
+  // split around / partly under the sticky composer and dock, as staging
+  // acceptance showed at 1440. The workspace also drops the composer's
+  // stickiness while this card is open, so the two can never overlap.
+  useEffect(() => {
+    if (props.mode !== "confirm-write") return;
+    cardRef.current?.scrollIntoView({ block: "end", behavior: "instant" });
+    // Mount-only: the card opens once per pending note; later phase changes
+    // (editing/saving/saved) must not yank the scroll position again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (props.mode === "awaiting-approval") {
     return (
@@ -106,8 +120,9 @@ export function AthenaConfirmationCard(props: AthenaConfirmationCardProps) {
 
   return (
     <div
+      ref={cardRef}
       className={cn(
-        "mt-4 rounded-xl border p-4",
+        "mt-4 scroll-mb-[var(--control-dock-clearance)] rounded-xl border p-4",
         phase === "saved"
           ? "border-success/30 bg-success/10"
           : phase === "failed"

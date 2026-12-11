@@ -73,7 +73,7 @@ export function JobAthenaSheet({
       label={`Athena · ${jobTitle}`}
       closeLabel="Close Athena"
       onClose={handleClose}
-      panelClassName="inset-x-2 top-28 bottom-[var(--control-dock-height)] max-h-none rounded-2xl border pb-4"
+      panelClassName="inset-x-2 top-28 bottom-[var(--control-dock-height)] flex max-h-none flex-col rounded-2xl border pb-4"
     >
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -81,8 +81,11 @@ export function JobAthenaSheet({
             <h2 className="font-heading text-xl font-semibold text-foreground">Athena</h2>
             <Badge variant="outline">Job scoped</Badge>
           </div>
-          <p className="mt-1 truncate text-sm text-muted-foreground">
-            {jobTitle} · {jobNumber} · {formatStatusLabel(jobStatus)}
+          {/* Only the title truncates; job number/status stay visible
+              behind a long title (DES-4 D4). */}
+          <p className="mt-1 flex items-baseline gap-1.5 text-sm text-muted-foreground">
+            <span className="min-w-0 truncate">{jobTitle}</span>
+            <span className="shrink-0 whitespace-nowrap">· {jobNumber} · {formatStatusLabel(jobStatus)}</span>
           </p>
         </div>
         <button
@@ -94,18 +97,22 @@ export function JobAthenaSheet({
         </button>
       </div>
 
-      <JobAthenaWorkspace
-        jobId={jobId}
-        projectId={projectId}
-        customerId={customerId}
-        estimateId={estimateId}
-        jobNumber={jobNumber}
-        jobTitle={jobTitle}
-        scopeDetails={scopeDetails}
-        canReviewApprovals={canReviewApprovals}
-        compact
-        stickyComposer
-      />
+      {/* Flex column so the workspace fills the sheet and its composer
+          anchors to the sheet bottom in the empty state (DES-4 D4). */}
+      <div className="flex flex-1 flex-col">
+        <JobAthenaWorkspace
+          jobId={jobId}
+          projectId={projectId}
+          customerId={customerId}
+          estimateId={estimateId}
+          jobNumber={jobNumber}
+          jobTitle={jobTitle}
+          scopeDetails={scopeDetails}
+          canReviewApprovals={canReviewApprovals}
+          compact
+          stickyComposer
+        />
+      </div>
     </BottomSheet>
   );
 }

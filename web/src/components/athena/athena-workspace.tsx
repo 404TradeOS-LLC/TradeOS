@@ -313,6 +313,12 @@ export function AthenaWorkspace({
   // "Whole business" there would claim no record is attached while the job
   // scope still applies, so the picker stays out of that workspace.
   const canOfferScope = scopeOptions !== undefined;
+  // Sheet mode (mobile context sheet): the workspace fills the sheet panel
+  // so the composer anchors to the sheet bottom even when the conversation
+  // is empty — sticky positioning alone cannot anchor content shorter than
+  // its scroll container (DES-4 D4). Compact without stickyComposer (Today)
+  // keeps its natural height.
+  const sheetMode = compact && stickyComposer;
 
   // Tracks a note POST while it is in flight. A new chat request replaces
   // the visible exchange (and its confirmation card), so submitting during a
@@ -465,7 +471,7 @@ export function AthenaWorkspace({
   };
 
   return (
-    <div className={cn("mx-auto grid w-full", compact ? "max-w-none gap-3" : "max-w-5xl gap-5")}>
+    <div className={cn("mx-auto w-full", sheetMode ? "flex flex-1 flex-col" : "grid", compact ? "max-w-none gap-3" : "max-w-5xl gap-5")}>
       {!compact ? (
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/70 pb-5">
         <div>
@@ -527,7 +533,7 @@ export function AthenaWorkspace({
         </section>
       ) : null}
 
-      <div className={cn("grid gap-4", !compact && "xl:grid-cols-[220px_minmax(0,1fr)]")}>
+      <div className={cn(sheetMode ? "flex flex-1 flex-col" : "grid gap-4", !compact && "xl:grid-cols-[220px_minmax(0,1fr)]")}>
         {!compact ? <aside className="grid content-start gap-4">
           <section className="rounded-2xl border border-border/70 bg-card p-4">
             <div className="flex items-center justify-between gap-2">
@@ -566,7 +572,7 @@ export function AthenaWorkspace({
           </section>
         </aside> : null}
 
-        <section aria-label={compact ? "Ask Athena" : undefined} aria-labelledby={compact ? undefined : "athena-workspace-heading"} className="min-w-0 rounded-2xl border border-border/70 bg-card">
+        <section aria-label={compact ? "Ask Athena" : undefined} aria-labelledby={compact ? undefined : "athena-workspace-heading"} className={cn("min-w-0 rounded-2xl border border-border/70 bg-card", sheetMode && "flex flex-1 flex-col")}>
           {!compact ? (
           <div className="border-b border-border/70 px-4 py-4 sm:px-5">
             <h2 id="athena-workspace-heading" className="font-heading text-lg font-semibold">Athena Workspace</h2>
@@ -575,7 +581,7 @@ export function AthenaWorkspace({
           </div>
           ) : null}
 
-          <div className={cn("grid content-start gap-4 p-4 sm:p-5", compact ? "min-h-0" : "min-h-[28rem]")} aria-live="polite">
+          <div className={cn("grid content-start gap-4 p-4 sm:p-5", compact ? "min-h-0" : "min-h-[28rem]", sheetMode && "flex-1")} aria-live="polite">
             {turns.length === 0 ? (
               compact ? null : <div className="flex min-h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-border/70 bg-muted/20 px-5 text-center">
                 <div className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
@@ -672,7 +678,10 @@ export function AthenaWorkspace({
             ) : null}
           </div>
 
-          <form onSubmit={onSubmit} className={cn("border-t border-border/70 bg-card/95 p-4 sm:p-5", !compact && "sticky bottom-[var(--control-dock-height)] backdrop-blur 2xl:bottom-[var(--control-dock-height)]", compact && stickyComposer && "sticky bottom-0 backdrop-blur")}>
+          {/* DES-4 D4: while a Confirm Write card is open the composer drops
+            its stickiness, so the card above it is never split around the
+            composer with its actions under the Control Dock. */}
+          <form onSubmit={onSubmit} className={cn("border-t border-border/70 bg-card/95 p-4 sm:p-5", !compact && !pendingNote && "sticky bottom-[var(--control-dock-height)] backdrop-blur 2xl:bottom-[var(--control-dock-height)]", compact && stickyComposer && !pendingNote && "sticky bottom-0 backdrop-blur", sheetMode && "mt-auto")}>
             {compact ? (
               <>
                 <div className="flex items-start gap-3">
