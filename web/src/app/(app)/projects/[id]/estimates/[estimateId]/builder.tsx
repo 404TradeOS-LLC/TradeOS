@@ -35,6 +35,7 @@ import { isHourlyUnitOfMeasure } from "@/lib/estimate-units";
 import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
+import { markupPromptState, serverPricingState, syncPricingEditorState, type PricingMode } from "@/lib/estimate-markup-prompt";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
 import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
 
@@ -169,6 +170,19 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
     staleTime: 30_000,
   });
 
+  // Issue #1395 (owner decision Dec 11, 2026): new estimates start at 0%
+  // markup; the org default from Settings > Pricing is offered as a
+  // one-tap prompt value, never seeded silently. Dismissal is session
+  // state only — drafting is never blocked.
+  const [markupPromptDismissed, setMarkupPromptDismissed] = useState(false);
+  const { data: orgMarkupDefault } = useQuery({
+    queryKey: ["settings", "markup-default"],
+    queryFn: async (): Promise<string> => {
+      const response = await clientFetch<OrganizationSettingsResponse>("/settings");
+      return response.settings?.markupPercent ?? "";
+    },
+    staleTime: 60_000,
+  });
   const [lastRecalculation, setLastRecalculation] = useState<RecalculationSnapshot | null>(null);
   // Mirror of lastRecalculation for the async refetch-completion check in
   // invalidate(): state alone cannot identify whether a later edit has
@@ -231,6 +245,26 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
     void refreshEstimateQuery(queryClient, estimateId).catch(() => undefined);
   };
 
+  const applySuggestedMarkup = useMutation({
+    mutationFn: (markupPct: number) =>
+      clientFetch<Estimate>(`/estimates/${estimateId}/pricing-mode`, {
+        method: "POST",
+        body: JSON.stringify({ mode: "markup", markupPct }),
+      }),
+    onMutate: () => ({ previousTotalMinor: estimate ? toMinorUnits(estimate.totalPrice) : null }),
+    onSuccess: (updated, _variables, context) => {
+      // Reconcile the confirmed pricing response into the cache before
+      // refreshing: if the detail GET then fails, the prompt and Review
+      // must not keep showing the pre-apply 0% total while Finalize
+      // locks the saved total unseen. Line items are preserved — the
+      // pricing-mode response carries pricing fields only.
+      queryClient.setQueryData<EstimateDetail>(estimateKey, (current) =>
+        current ? { ...current, ...updated, lineItems: current.lineItems } : current,
+      );
+      invalidate("Markup applied", context?.previousTotalMinor);
+    },
+  });
+
   const removeLineItem = useMutation({
     mutationFn: (lineItemId: string) => clientFetch(`/estimates/${estimateId}/line-items/${lineItemId}`, { method: "DELETE" }),
     // Capture the pre-write total before the delete runs: a refresh that
@@ -274,6 +308,23 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
   if (!estimate || !runningTotals) return <p className="text-sm text-muted-foreground">Estimate not found.</p>;
 
   const isDraft = estimate.status === "draft";
+
+  // Markup prompt "Set markup" navigation must honor the same
+  // dirty-scope guard as the stage nav (EstimateStageFlow.goToStage):
+  // leaving Scope with unsaved edits saves first, and a failed save
+  // keeps the contractor on Scope instead of stranding the edit and
+  // silently disabling Finalize.
+  const goToPriceStage = async () => {
+    if (activeStage === "price" || saveScope.isPending || clarificationBusy) return;
+    if (activeStage === "scope" && isDraft && scopeDraft.trim() !== persistedScope.trim()) {
+      try {
+        await saveScope.mutateAsync(scopeDraft.trim());
+      } catch {
+        return;
+      }
+    }
+    setActiveStage("price");
+  };
 
   // DES-10-F5 identity header (existing data only): the customer name comes
   // from the project record's customer, and the job description is the saved
@@ -347,12 +398,58 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
         </div>
       ) : null}
 
-      <div className="hidden grid-cols-2 gap-x-5 gap-y-3 border-y border-border/70 bg-muted/20 px-3 py-3 sm:grid-cols-4 sm:px-4 lg:grid" aria-label="Estimate summary">
+      <div className="hidden grid-cols-2 gap-x-5 gap-y-3 border-y border-border/70 bg-muted/20 px-3 py-3 sm:grid-cols-3 sm:px-4 lg:grid lg:grid-cols-5" aria-label="Estimate summary">
         <SummaryValue label="Job cost" value={formatCurrency(runningTotals.subtotalCost)} />
+        <SummaryValue label="Markup" value={`${formatPercent(estimate.targetMarginPct != null ? runningTotals.markupPct : estimate.profitPct ?? 0)} · ${formatCurrency(runningTotals.grossProfit)}`} />
         <SummaryValue label="Sell price" value={formatCurrency(runningTotals.preTaxTotalPrice)} />
         <SummaryValue label="Gross profit" value={formatCurrency(runningTotals.grossProfit)} tone={runningTotals.grossProfit >= 0 ? "positive" : "negative"} />
         <SummaryValue label="Margin" value={formatPercent(runningTotals.marginPct)} tone={runningTotals.marginPct >= 0 ? "positive" : "negative"} />
       </div>
+
+      {(() => {
+        const prompt = markupPromptState({
+          status: estimate.status,
+          profitPct: estimate.profitPct,
+          targetMarginPct: estimate.targetMarginPct,
+          orgDefaultMarkupPercent: orgMarkupDefault,
+          dismissed: markupPromptDismissed,
+        });
+        if (!prompt.show) return null;
+        return (
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm" role="status" aria-label="Markup prompt">
+            <p className="min-w-0 flex-1">
+              <span className="font-medium">Markup is 0%.</span>{" "}
+              <span className="text-muted-foreground">
+                {prompt.suggestedMarkupPct != null
+                  ? `Apply your ${formatPercent(prompt.suggestedMarkupPct)} default from Settings > Pricing, or set markup in the Price step.`
+                  : "Set your markup in the Price step so the total includes profit."}
+              </span>
+            </p>
+            {prompt.suggestedMarkupPct != null ? (
+              <Button
+                type="button"
+                className="min-h-11"
+                onClick={() => applySuggestedMarkup.mutate(prompt.suggestedMarkupPct as number)}
+                disabled={applySuggestedMarkup.isPending}
+              >
+                {applySuggestedMarkup.isPending ? "Applying…" : `Apply ${formatPercent(prompt.suggestedMarkupPct)} markup`}
+              </Button>
+            ) : (
+              <Button type="button" variant="outline" className="min-h-11" onClick={() => void goToPriceStage()}>
+                Set markup
+              </Button>
+            )}
+            <Button type="button" variant="ghost" className="min-h-11" onClick={() => setMarkupPromptDismissed(true)} aria-label="Dismiss markup prompt">
+              Dismiss
+            </Button>
+            {applySuggestedMarkup.isError ? (
+              <p className="w-full text-sm text-destructive" role="alert">
+                {applySuggestedMarkup.error instanceof Error ? applySuggestedMarkup.error.message : "Failed to apply markup. Try again from the Price step."}
+              </p>
+            ) : null}
+          </div>
+        );
+      })()}
 
       {removeLineItem.isError ? (
         <FeedbackState
@@ -504,7 +601,7 @@ function EstimateStageFlow({
   scopeSaveSuccess: boolean;
   scopeSaveError: string | null;
   estimate: EstimateDetail;
-  runningTotals: { totalPrice: number; preTaxTotalPrice: number; taxAmount: number; marginPct: number; lineItemCount: number };
+  runningTotals: { totalPrice: number; preTaxTotalPrice: number; taxAmount: number; marginPct: number; grossProfit: number; lineItemCount: number };
   estimateId: string;
   isDraft: boolean;
   activeStage: EstimateStage;
@@ -859,6 +956,14 @@ function EstimateStageFlow({
             </div>
             <div className="border-t border-border py-4">
               <div className="flex items-center justify-between gap-4 text-sm">
+                <span className="text-muted-foreground">
+                  {estimate.targetMarginPct != null
+                    ? `Target margin (${formatPercent(estimate.targetMarginPct)})`
+                    : `Markup (${formatPercent(estimate.profitPct ?? 0)})`}
+                </span>
+                <span className="font-mono tabular-nums">{formatCurrency(runningTotals.grossProfit)}</span>
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-4 text-sm">
                 <span className="text-muted-foreground">Pre-tax total</span>
                 <span className="font-mono tabular-nums">{formatCurrency(runningTotals.preTaxTotalPrice)}</span>
               </div>
@@ -2671,8 +2776,24 @@ function PricingPanel({
   isDraft: boolean;
   onUpdated: (reason?: string, previousTotalMinor?: number | null) => void;
 }) {
-  const [mode, setMode] = useState<"markup" | "targetMargin">(estimate.targetMarginPct != null ? "targetMargin" : "markup");
-  const [value, setValue] = useState(String(estimate.targetMarginPct ?? estimate.profitPct ?? 0));
+  const [mode, setMode] = useState<PricingMode>(() => serverPricingState(estimate.profitPct, estimate.targetMarginPct).mode);
+  const [value, setValue] = useState(() => serverPricingState(estimate.profitPct, estimate.targetMarginPct).value);
+  // This panel stays mounted while its stage is hidden, so a pricing
+  // change made outside it (the markup prompt's one-tap Apply) must
+  // resynchronize the editor — otherwise it still shows the stale 0%
+  // and pressing Apply silently removes the markup just accepted.
+  // Adopt the new server state only when the editor has no unsaved
+  // divergence from the last server state it saw.
+  const [lastServerPricing, setLastServerPricing] = useState(() =>
+    serverPricingState(estimate.profitPct, estimate.targetMarginPct),
+  );
+  const serverPricing = serverPricingState(estimate.profitPct, estimate.targetMarginPct);
+  if (serverPricing.mode !== lastServerPricing.mode || serverPricing.value !== lastServerPricing.value) {
+    const synced = syncPricingEditorState({ mode, value }, lastServerPricing, serverPricing);
+    if (synced.editor.mode !== mode) setMode(synced.editor.mode);
+    if (synced.editor.value !== value) setValue(synced.editor.value);
+    setLastServerPricing(synced.lastServer);
+  }
   const [overhead, setOverhead] = useState(String(estimate.overheadPct ?? 0));
   const [tax, setTax] = useState(String(estimate.taxPct ?? 0));
   const [error, setError] = useState<string | null>(null);
