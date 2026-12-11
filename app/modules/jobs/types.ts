@@ -128,11 +128,12 @@ export interface JobSummaryDTO {
   scheduledStart: string | null;
   scheduledEnd: string | null;
   archivedAt: string | null;
-  // Additive dispatcher-workspace enrichment. Optional and left undefined by
-  // existing callers (e.g. toJobDTO's full-detail shape keeps its own
-  // narrower, required project/customer fields) — only JobsService.list
-  // populates these. Field shapes here are intentionally widened
-  // (extra fields optional) so JobDTO's stricter required project/customer
+  // Additive dispatcher-workspace enrichment. Optional on the summary shape
+  // and left undefined by plain summary callers; JobsService.list populates
+  // all of these, and the full-detail JobDTO always populates
+  // assignedTechnicians (declared required there). Field shapes here are
+  // intentionally widened (extra fields optional) so JobDTO's stricter
+  // required project/customer
   // declarations remain assignable without any change to JobDTO itself.
   project?: { id: string; name: string; siteAddress?: string | null; status?: string } | null;
   customer?: { id: string; name: string; email?: string | null; phone?: string | null } | null;
@@ -255,6 +256,10 @@ export interface JobDTO extends JobSummaryDTO {
     country: string | null;
   };
   assignments: JobAssignmentDTO[];
+  // Required on the detail payload: web FieldJobDetail extends DispatchJob,
+  // which declares this field required, and the job Athena route maps over
+  // it. Same active-assignment shape as the dispatch list serializer.
+  assignedTechnicians: { assignmentId?: string; userId: string; name: string }[];
   equipment: JobEquipmentDTO[];
   tasks: JobTaskDTO[];
   siteVisits: JobSiteVisitDTO[];

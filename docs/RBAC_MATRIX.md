@@ -103,6 +103,7 @@ S008 changes estimate lifecycle normalization only. It does not change estimate 
 Jobs have extra scope restrictions beyond the shared permission map:
 
 - technicians can only access jobs where they have an active assignment
+- the job detail payload's `assignedTechnicians` field mirrors the active assignments already visible in its `assignments` records (same scoped read, no new privilege); it exists so role gates that read assigned user IDs (e.g. the job Athena route) see the same data the dispatch list exposes
 - technicians can accept or decline only their own assignments
 - assignment accept/decline enforces the field-worker role boundary (`technician`/`owner`/`admin`/`dispatcher`) before the assignment lookup; any other role fails with 403 instead of a misleading 404. Assignees are always technicians by construction, so no legitimate caller is excluded by this check.
 - technicians may move assigned jobs through field states that the service permits

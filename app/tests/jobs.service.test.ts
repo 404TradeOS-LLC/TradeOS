@@ -428,6 +428,52 @@ describe("JobsService", () => {
     expect(technician.description).toBe("Seasonal maintenance");
   });
 
+  it("emits assignedTechnicians on the job detail payload (DES-4 D1 contract)", async () => {
+    // Regression: GET /api/v1/jobs/:jobId returned `assignments` with no
+    // `assignedTechnicians` key, while web FieldJobDetail extends
+    // DispatchJob and declares the field required. The job Athena route
+    // mapped over it unguarded and crashed for every job and role. Assert
+    // the real detail serializer output — do not mock the field in.
+    const assignment = (id: string, userId: string, fullName: string | null, email: string) => ({
+      id,
+      jobId: "job-1",
+      userId,
+      assignmentRole: "technician",
+      isLead: false,
+      assignedAt: new Date("2026-07-14T12:00:00.000Z"),
+      assignedById: "dispatcher-1",
+      acceptedAt: null,
+      declinedAt: null,
+      removedAt: null,
+      createdAt: new Date("2026-07-14T12:00:00.000Z"),
+      updatedAt: new Date("2026-07-14T12:00:00.000Z"),
+      user: { id: userId, fullName, email },
+    });
+    mockDb.job.findFirst.mockResolvedValue({
+      ...scheduledJob,
+      assignments: [
+        assignment("assignment-1", "tech-1", "Tech One", "tech1@example.com"),
+        assignment("assignment-2", "tech-2", null, "tech2@example.com"),
+      ],
+    });
+    const service = new JobsService(mockDb as never);
+
+    const detail = await service.getById("org-1", "job-1", { userId: "owner-1", role: "owner" });
+    expect(detail.assignedTechnicians).toEqual([
+      { assignmentId: "assignment-1", userId: "tech-1", name: "Tech One" },
+      { assignmentId: "assignment-2", userId: "tech-2", name: "tech2@example.com" },
+    ]);
+    // The exact crash path: the Athena route maps userIds off the payload
+    // as serialized over the wire.
+    const wire = JSON.parse(JSON.stringify(detail)) as typeof detail;
+    expect(wire.assignedTechnicians.map((technician) => technician.userId)).toEqual(["tech-1", "tech-2"]);
+
+    // Unassigned jobs still carry the key as an empty array, never undefined.
+    mockDb.job.findFirst.mockResolvedValue({ ...scheduledJob, assignments: [] });
+    const unassigned = await service.getById("org-1", "job-1", { userId: "owner-1", role: "owner" });
+    expect(unassigned.assignedTechnicians).toEqual([]);
+  });
+
   it("preserves technician ownership flags while redacting accepted proposal commercial terms", async () => {
     const makeTask = (id: string, assignedUserId: string) => ({
       id,

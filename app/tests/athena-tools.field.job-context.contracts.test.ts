@@ -42,6 +42,7 @@ function buildFakeJobDTO(overrides: Partial<JobDTO> = {}): JobDTO {
       country: "US",
     },
     assignments: [],
+    assignedTechnicians: [],
     equipment: [{ id: "equip-1", name: "Condenser Unit", manufacturer: "Trane", model: "XR14", serialNumber: "SN-1", status: "active" }],
     tasks: [],
     siteVisits: [],

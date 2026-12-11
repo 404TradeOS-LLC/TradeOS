@@ -44,6 +44,7 @@ function buildFakeJobDTO(overrides: Partial<JobDTO> = {}): JobDTO {
       country: "US",
     },
     assignments: [],
+    assignedTechnicians: [],
     equipment: [],
     tasks: [],
     siteVisits: [],

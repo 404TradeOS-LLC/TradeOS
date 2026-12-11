@@ -101,6 +101,10 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Job detail payload carries assignedTechnicians — DES-4 D1 fix (2026-12-11, branch `fix/job-detail-assigned-technicians`)
+
+DES-4 four-width staging acceptance found the job Athena workspace crashing for every job and role: the route maps `job.assignedTechnicians`, but `GET /api/v1/jobs/:jobId` returned `assignments` with no `assignedTechnicians` key (only the dispatch list serializer emitted it), while web `FieldJobDetail extends DispatchJob` declares the field required. The detail DTO (`toJobDTO`) now emits `assignedTechnicians` in the same active-assignment shape as the dispatch list via a shared serializer, `JobDTO` declares it required, and a contract test asserts the real `getById` payload (including the wire JSON map the route performs and the empty-array unassigned case). Four Athena tool contract fixtures that constructed `JobDTO` without the field now include it. No permission, lifecycle, schema, or RLS change. Validation: app typecheck clean; jobs/dispatch/Athena-contract suites 230/230. Staging acceptance rerun owed after merge + promotion.
+
 ## Field page settings test mock covers pdf-logo-reference (2026-12-11, branch `fix/field-settings-mock-pdf-logo`)
 
 #1377 added a `../documents/pdf-logo-reference` import to the settings service; the field page test (`web/src/app/(app)/field/page.test.ts`) executes that service with a strict require mock, so web unit tests failed on main with "Unexpected settings import". The mock now stubs `planPdfLogoReference` / `applyPdfLogoReferencePlan` to throw if called (`getSettings` never calls them). Test-only change; no behavior change. Validation: focused field page suite 7/7, eslint clean on the file.
