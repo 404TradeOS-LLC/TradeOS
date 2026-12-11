@@ -139,6 +139,10 @@ Chat identifies assembled sections withheld by Gemini’s context budget. The ex
 
 “Price check on …” and “What’s … running these days?” route to Knowledge Engine and Costbook. Both search for the named material or work item. The existing evidence policy still governs any price shown in the answer.
 
+## Athena estimate-line removal requests
+
+Chat recognizes direct line-removal commands in both kernel routing modes and uses the existing unsupported-action denial. Read-only estimate questions still use the estimate context path.
+
 ## Athena pricing and preference requests
 
 A pricing question that explicitly asks about the caller’s preferences can now use their saved preferences alongside Knowledge Engine and Costbook. The two mixed questions in the deterministic routing benchmark now select all expected context providers.

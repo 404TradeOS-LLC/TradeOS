@@ -848,6 +848,8 @@ A delivered model draft can include optional `draftEvidence: { verified: number;
 
 Athena recognizes the chat phrasing “Price check on …” and “What’s … running these days?” as pricing lookups. It uses the named subject to search existing reference and authorized Costbook sources.
 
+A direct request such as “Take the patio line off the estimate” receives the kernel’s existing authorization denial for unsupported changes. The user can manage estimate lines in the estimate workspace.
+
 The chat request body accepts `message`, optional `conversationId`, optional
 `selectedScope`, optional `idempotencyKey`, and the additive optional A14
 `interaction` object. `interaction.channel` is one of `text`, `mobile`, or

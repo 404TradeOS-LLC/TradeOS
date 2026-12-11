@@ -12,6 +12,11 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Athena estimate-line removal routing — 2026-12-11
+
+- AIE-019 gap 8 uses the existing unsupported-change denial for direct estimate-line removal requests. Both kernel routing modes use the same matcher. Read-only what-if questions still route to estimate context. RO-043 records the behavior.
+- The signed-in proof for personal-memory PR #1317 remains open. Its previous attestation was corrected to 21/25 checks and was for an earlier head. Re-run on the approved current preview before merge.
+
 ## Sprint runner — 2026-12-10 03:00 EST: no READY sprint; promotion check exhaustive, none promotable
 
 - Main `affc55bb` (PR #1364 merged 2026-12-10 ~02:58 EST). No sprint is `READY` (`node scripts/sprint-state-check.mjs`: "Validated 100 sprints; READY=NONE"). Exhaustive promotion check over every `PLANNED` sprint in `docs/SPRINT_BACKLOG.md`: none has all `Dependencies:` `DONE`. S046 (S039/S045 BLOCKED); S050 (S048 IN_REVIEW); S054/S056/S060/S074/S081 (S052/S053/S059 IN_REVIEW); S055/S057/S058/S065/S070/S076/S077/S083/S084/S086/S087/S092–S100 (each blocked on an IN_REVIEW, PLANNED, or BLOCKED dependency — S064/S066–S069 IN_REVIEW, S082/S091 BLOCKED). No promotion PR opened; do not implement a `PLANNED` sprint without its own promotion.

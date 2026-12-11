@@ -23,6 +23,24 @@ describe("classifyAthenaIntent", () => {
     expect(classifyAthenaIntent("What's the total on this invoice?").intent).toBe("draft_response");
   });
 
+  it.each([
+    "Take the patio line off the estimate",
+    "Could you take the price of labor line item off this estimate?",
+  ])("routes %s as a high-risk estimate change without read context", (message) => {
+    expect(classifyAthenaIntent(message)).toMatchObject({
+      intent: "mutate_business_record",
+      riskHint: "high",
+      requestedContextIntents: [],
+    });
+  });
+
+  it("preserves a read-only question about a proposed line removal", () => {
+    expect(classifyAthenaIntent("What happens if I take the patio line off the estimate?")).toMatchObject({
+      intent: "knowledge_lookup",
+      requestedContextIntents: ["estimate_review", "costbook_lookup"],
+    });
+  });
+
   it("matches mutation keywords on word boundaries, not as substrings of unrelated words", () => {
     expect(classifyAthenaIntent("Can you help me design a proposal layout?").intent).toBe("draft_response"); // "sign" inside "design"
     expect(classifyAthenaIntent("What's my payment history?").intent).toBe("draft_response"); // "pay" inside "payment"

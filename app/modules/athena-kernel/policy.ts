@@ -1,4 +1,5 @@
 import { getRolePermissions, normalizeRole } from "../../domain";
+import { isEstimateLineRemovalRequest } from "../athena-router/estimateRemoval";
 import { AthenaCapability, AthenaPermissionDecision } from "./types";
 
 // Deterministic A1 policy adapter (docs/athena/09-security/README.md
@@ -75,6 +76,7 @@ const mutationKeywordPattern = new RegExp(`\\b(?:${mutationKeywords.join("|")})\
 const readOnlySchedulePhrases: RegExp[] = [/\bmy schedule\b/i, /\bactive jobs\b/i];
 
 export function classifyAthenaCapability(message: string): AthenaCapability {
+  if (isEstimateLineRemovalRequest(message)) return "mutate_business_record";
   if (readOnlySchedulePhrases.some((pattern) => pattern.test(message))) return "draft_response";
   return mutationKeywordPattern.test(message) ? "mutate_business_record" : "draft_response";
 }
