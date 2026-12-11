@@ -43,6 +43,15 @@ describe("Trusted proposal logo bytes", () => {
     expect(pdf.toString("latin1")).not.toContain("/Subtype /Image");
     expect(pdfText(pdf)).toContain("Canonical Builders");
   });
+
+  it("never embeds Brand Studio's resolved logo URL as a proposal logo (#870)", async () => {
+    const pdf = await renderEstimateProposalPdf(estimate, {
+      ...args,
+      brand: { ...brand, logoUrl: "/brand/horizontal-light-1600.png" },
+    });
+    expect(pdf.toString("latin1")).not.toContain("/Subtype /Image");
+    expect(pdfText(pdf)).toContain("Canonical Builders");
+  });
 });
 
 describe("Proposal PDF organization branding", () => {

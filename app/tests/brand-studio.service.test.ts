@@ -12,6 +12,10 @@ const mockTransaction = {
     findUnique: jest.fn(),
     upsert: jest.fn(),
   },
+  settingsAssetUpload: {
+    upsert: jest.fn(),
+    deleteMany: jest.fn(),
+  },
 };
 
 const mockPrisma = {
@@ -406,5 +410,106 @@ describe("BrandStudioService", () => {
     expect(mockTransaction.brandDocumentSettings.upsert).toHaveBeenCalledWith(
       expect.objectContaining({ update: expect.objectContaining({ showPoweredByTradeOS: true }) })
     );
+  });
+
+  describe("updateProfile PDF logo reference (#870)", () => {
+    const orgId = "11111111-1111-4111-8111-111111111111";
+    const objectId = "33333333-3333-4333-8333-333333333333";
+    const storagePath = `organizations/${orgId}/brand-assets/logoUrl-${objectId}`;
+    const storageUrl = `https://example.supabase.co/storage/v1/object/authenticated/project-files/${storagePath}`;
+    const originalEnv = { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_SERVICE_ROLE_KEY };
+    const originalFetch = globalThis.fetch;
+    const fetchMock = jest.fn();
+
+    beforeEach(() => {
+      mockTransaction.brandProfile.upsert.mockResolvedValue({ id: "brand-1", organizationId: orgId });
+      process.env.SUPABASE_URL = "https://example.supabase.co";
+      process.env.SUPABASE_SERVICE_ROLE_KEY = "test-server-secret";
+      globalThis.fetch = fetchMock as typeof fetch;
+    });
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+      if (originalEnv.url === undefined) delete process.env.SUPABASE_URL;
+      else process.env.SUPABASE_URL = originalEnv.url;
+      if (originalEnv.key === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      else process.env.SUPABASE_SERVICE_ROLE_KEY = originalEnv.key;
+    });
+
+    it("clears the PDF logo slot when the profile logo becomes an external URL", async () => {
+      await new BrandStudioService().updateProfile(orgId, { logoUrl: "https://cdn.example.com/logo.png" });
+      expect(mockTransaction.settingsAssetUpload.deleteMany).toHaveBeenCalledWith({
+        where: { orgId, assetKey: "logoUrl" },
+      });
+      expect(mockTransaction.settingsAssetUpload.upsert).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("clears the PDF logo slot when the profile logo is removed", async () => {
+      await new BrandStudioService().updateProfile(orgId, { logoUrl: "" });
+      expect(mockTransaction.settingsAssetUpload.deleteMany).toHaveBeenCalledWith({
+        where: { orgId, assetKey: "logoUrl" },
+      });
+    });
+
+    it("leaves the PDF logo slot untouched for the org-owned proxy URL", async () => {
+      await new BrandStudioService().updateProfile(orgId, { logoUrl: `/api/brand-assets/${orgId}/logoUrl` });
+      expect(mockTransaction.settingsAssetUpload.deleteMany).not.toHaveBeenCalled();
+      expect(mockTransaction.settingsAssetUpload.upsert).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("derives the PDF logo slot from a verified owned-storage URL", async () => {
+      fetchMock.mockResolvedValue(
+        new Response(JSON.stringify([{ name: storagePath, metadata: { size: 1200, mimetype: "image/png" } }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      await new BrandStudioService().updateProfile(orgId, { logoUrl: storageUrl });
+      expect(mockTransaction.settingsAssetUpload.upsert).toHaveBeenCalledWith({
+        where: { orgId_assetKey: { orgId, assetKey: "logoUrl" } },
+        update: {
+          storageBucket: "project-files",
+          storagePath,
+          contentType: "image/png",
+          sizeBytes: 1200,
+        },
+        create: expect.objectContaining({
+          orgId,
+          assetKey: "logoUrl",
+          storageBucket: "project-files",
+          storagePath,
+          contentType: "image/png",
+          sizeBytes: 1200,
+        }),
+      });
+      expect(mockTransaction.settingsAssetUpload.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it("clears the PDF logo slot when an owned-storage URL cannot be verified", async () => {
+      fetchMock.mockResolvedValue(
+        new Response(JSON.stringify([{ name: storagePath, metadata: { size: 1200, mimetype: "image/svg+xml" } }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      await new BrandStudioService().updateProfile(orgId, { logoUrl: storageUrl });
+      expect(mockTransaction.settingsAssetUpload.deleteMany).toHaveBeenCalledWith({
+        where: { orgId, assetKey: "logoUrl" },
+      });
+      expect(mockTransaction.settingsAssetUpload.upsert).not.toHaveBeenCalled();
+    });
+
+    it("never lets another org's storage URL write this org's slot", async () => {
+      const otherPath = `organizations/22222222-2222-4222-8222-222222222222/brand-assets/logoUrl-${objectId}`;
+      await new BrandStudioService().updateProfile(orgId, {
+        logoUrl: `https://example.supabase.co/storage/v1/object/authenticated/project-files/${otherPath}`,
+      });
+      expect(mockTransaction.settingsAssetUpload.deleteMany).toHaveBeenCalledWith({
+        where: { orgId, assetKey: "logoUrl" },
+      });
+      expect(mockTransaction.settingsAssetUpload.upsert).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
   });
 });
