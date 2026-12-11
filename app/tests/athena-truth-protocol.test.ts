@@ -1734,7 +1734,8 @@ describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
   function scopedClaims(
     estimates: Array<Record<string, unknown>> = [
       { estimateId: "est-1", projectId: "proj-1", version: 1, status: "draft", subtotalCost: 1100, totalPrice: 1500 },
-    ]
+    ],
+    title = "Walkthrough"
   ): AthenaClaim[] {
     return buildClaims({
       orgId: "org-1",
@@ -1745,7 +1746,7 @@ describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
             {
               jobId: "job-1",
               jobNumber: "JOB-2026-000001",
-              title: "Walkthrough",
+              title,
               status: "completed",
               priority: "normal",
               scheduledStart: "2026-11-24T09:00:00.000Z",
@@ -1773,6 +1774,62 @@ describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
       "scheduledStart",
       "totalPrice",
     ]);
+  });
+
+  // DES-4 leg-2 residual (2026-12-11, staging 825cb6d0): the real
+  // fixture title contains the claim-value separator itself
+  // ("Walkyougthrough Test Project — Delete Me"), so the date claim
+  // value "JOB-2026-000001 Walkyougthrough Test Project — Delete Me
+  // — 2026-11-24" was unparseable when split on the first " — " —
+  // the verified claim was skipped and Q1's identity+date sentence
+  // withheld, leaving only the estimate sentence. The date is the
+  // value's final component; the subject is everything before it.
+  it("admits the job date when the title itself contains the claim separator", () => {
+    const claims = scopedClaims(undefined, "Walkyougthrough Test Project — Delete Me");
+    const draft =
+      "JOB-2026-000001 (Walkyougthrough Test Project — Delete Me) is completed and started 2026-11-24. The associated estimate total is $1500.00 across 1 line.";
+    const result = verify(draft, claims);
+
+    expect(result.verdict).toBe("passed");
+    expect(result.text).toBe(draft);
+    expect(result.warnings).toEqual([]);
+    expect(result.ledger.asserted.map((entry) => entry.field).sort()).toEqual([
+      "scheduledStart",
+      "totalPrice",
+    ]);
+
+    // A fabricated date for the same em-dash-titled job still withholds.
+    const fabricated = verify(
+      "JOB-2026-000001 (Walkyougthrough Test Project — Delete Me) started 2026-12-01. The associated estimate total is $1500.00.",
+      claims
+    );
+    expect(fabricated.verdict).toBe("downgraded");
+    expect(fabricated.text).not.toContain("2026-12-01. The");
+    expect(fabricated.text).toContain(
+      "withheld as unverified — JOB-2026-000001 Walkyougthrough Test Project — Delete Me — 2026-12-01 (no matching record)"
+    );
+    expect(fabricated.text).toContain("estimate total is $1500.00");
+  });
+
+  // Same class, amount side: a material name containing " — " made
+  // its amount claim unparseable (the money search ran on the middle
+  // fragment), so repeating the admitted price read as invented.
+  it("admits an amount whose subject name contains the claim separator", () => {
+    const claim = amountClaim({
+      id: "claim-pipe-10ft",
+      subjectId: "subject-pipe-10ft",
+      value: "PVC Pipe — 10 ft — $8.25 per ft",
+    });
+
+    const result = verify("PVC Pipe — 10 ft costs $8.25 per ft.", [claim]);
+    expect(result.verdict).toBe("passed");
+    expect(result.ledger.asserted).toEqual([
+      expect.objectContaining({ field: "unitCost", value: "PVC Pipe — 10 ft — $8.25 per ft" }),
+    ]);
+
+    const fabricated = verify("PVC Pipe — 10 ft costs $9.99 per ft.", [claim]);
+    expect(fabricated.verdict).toBe("refused");
+    expect(fabricated.ledger.asserted).toHaveLength(0);
   });
 
   it("binds the date by job number alone and the total by the word estimate", () => {

@@ -741,18 +741,21 @@ function isSubjectlessContinuation(sentence: string): boolean {
 /** "Name — $X.XX per UNIT": the canonical amount-claim value form. The
  * unit is normalized through the shared synonyms (§5.2: the unit must
  * match when the claim carries one; `LF` and `ft` are the same unit).
- * "" when the claim carries no unit (e.g. a derived total). */
+ * "" when the claim carries no unit (e.g. a derived total). The money
+ * component is parsed from the value's end (greedy subject): a subject
+ * name may itself contain the " — " separator (a material named
+ * "Pipe — 10 ft"), and splitting on the first separator made such a
+ * claim unparseable, so the gate skipped it and the model's repeat of
+ * the admitted price read as invented (DES-4 leg-2 residual). */
 function parseAmountClaimValue(value: string): { subjectName: string; cents: number; unit: string } | null {
-  const parts = value.split(" — ");
-  if (parts.length < 2) return null;
-  const subjectName = parts[0].trim();
-  const money = parts[1].match(/\$\s?[\d,]+(?:\.\d{1,2})?/);
-  if (!subjectName || !money) return null;
-  const afterMoney = parts[1].slice((money.index ?? 0) + money[0].length);
+  const match = /^(.*) — (\$\s?[\d,]+(?:\.\d{1,2})?)(.*)$/.exec(value);
+  if (!match) return null;
+  const subjectName = match[1].trim();
+  if (!subjectName) return null;
   return {
     subjectName,
-    cents: parseMoneyCents(money[0]),
-    unit: parseUnitAfterMoney(afterMoney),
+    cents: parseMoneyCents(match[2]),
+    unit: parseUnitAfterMoney(match[3]),
   };
 }
 
@@ -892,16 +895,23 @@ function parseIsoDateStrict(raw: string): string | null {
  * ISO date (a user-supplied date claim) parses with no subject and
  * matches by value alone. Any other form is not a parseable date claim
  * and is skipped for scanning — it can neither validate nor be refused
- * by this gate, and the skip is documented, not silent.
+ * by this gate, and the skip is documented, not silent. The ISO date
+ * is the value's final component, so the subject is everything before
+ * the LAST separator: a job title may itself contain " — " (the DES-4
+ * fixture "Walkyougthrough Test Project — Delete Me"), and splitting
+ * on the first separator left "Delete Me — 2026-11-24" where the date
+ * belongs — the verified claim was skipped and the model's repeat of
+ * the job's own start date withheld as invented (DES-4 leg-2
+ * residual, 2026-12-11).
  */
 function parseDateClaimValue(value: string): { subjectName: string | null; isoDate: string } | null {
-  const parts = value.split(" — ");
-  if (parts.length === 1) {
-    const iso = parseIsoDateStrict(parts[0]);
+  const separator = value.lastIndexOf(" — ");
+  if (separator === -1) {
+    const iso = parseIsoDateStrict(value);
     return iso ? { subjectName: null, isoDate: iso } : null;
   }
-  const subjectName = parts[0].trim();
-  const iso = parseIsoDateStrict(parts.slice(1).join(" — "));
+  const subjectName = value.slice(0, separator).trim();
+  const iso = parseIsoDateStrict(value.slice(separator + " — ".length));
   if (!subjectName || !iso) return null;
   return { subjectName, isoDate: iso };
 }
