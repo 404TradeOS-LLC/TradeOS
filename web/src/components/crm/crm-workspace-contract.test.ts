@@ -27,15 +27,21 @@ test("CRM composes existing organization reads instead of creating a parallel CR
 
 test("CRM pipeline derives milestones from canonical Project Site Visit and Proposal state", async () => {
   const overview = await readSource("./crm-overview.tsx");
+  const model = await readSource("./crm-pipeline-model.ts");
+  const page = await readSource("../../app/(app)/crm/page.tsx");
 
-  assert.match(overview, /project\.status === "lead"/);
-  assert.match(overview, /project\.status === "estimating"/);
-  assert.match(overview, /project\.status === "awarded"/);
-  assert.match(overview, /proposal\.status === "sent"/);
-  assert.match(overview, /proposal\.status === "viewed"/);
-  assert.match(overview, /siteVisitProjectIds\.has\(project\.id\)/);
-  assert.match(overview, /label: "Ready to Estimate"/);
-  assert.match(overview, /label: "Proposal Sent"/);
+  // The status→lane mapping lives in one tested model (#1397); the
+  // overview only renders its lanes.
+  assert.match(overview, /buildPipelineLanes\(projects, proposals, siteVisitProjectIds\)/);
+  assert.match(model, /projectStatus === "awarded"/);
+  assert.match(model, /projectStatus !== "lead" && projectStatus !== "estimating"/);
+  assert.match(model, /proposalStatus === "sent" \|\| proposalStatus === "viewed"/);
+  assert.match(model, /label: "Ready to Estimate"/);
+  assert.match(model, /label: "Proposal Sent"/);
+  // Capped derivation reads must disclose partial coverage, not silently
+  // misclassify projects into an earlier lane.
+  assert.match(page, /most recently updated proposals of/);
+  assert.match(page, /100 most recent site visits/);
 });
 
 test("CRM follow-ups remain Project Tasks and navigation exposes the first-class route", async () => {
