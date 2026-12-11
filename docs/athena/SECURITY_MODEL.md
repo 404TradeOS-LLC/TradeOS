@@ -372,7 +372,10 @@ server-derived request context. Allowlisted metadata is redacted before
 persistence, raw AI content is omitted by default, and review provenance is
 append-only. No generation record can authorize a business mutation outside
 the existing authenticated, permission-checked, review-first application
-service path.
+service path. Provider-failure diagnostics follow the same boundary: the
+Gemini adapter's single bounded retry on transient failures records the
+upstream status and attempt count only on the server-side model telemetry
+span; neither value is forwarded in the client error envelope.
 
 ## S028 security boundary
 
