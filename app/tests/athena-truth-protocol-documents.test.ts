@@ -693,23 +693,31 @@ describe("AIE-011 document-assertion scan", () => {
     expect(result.ledger.refused).toEqual([]);
   });
 
-  it("still refuses an independent invented measurement outside the quotation", () => {
+  it("withholds an independent invented measurement outside the quotation, keeping the quote", () => {
     const claims = [...oshaClaims(), measurementClaim()];
     const draft = `The scaffold is 15 feet tall.\n${OSHA_SENTENCE}`;
     const result = verifyDraftClaims(draft, claims, { now: NOW });
-    expect(result.verdict).toBe("refused");
+    // DES-4 leg-2 degrade: the invented measurement's sentence is
+    // withheld and named; the admitted quotation is delivered.
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).not.toContain("The scaffold is 15 feet tall.");
+    expect(result.text).toContain("withheld as unverified — 15 feet (no matching record)");
     expect(result.ledger.refused).toContainEqual({ value: "15 feet", reason: "no matching claim" });
     expect(result.ledger.refused).not.toContainEqual(
       expect.objectContaining({ value: "10 feet" })
     );
   });
 
-  it("still refuses the same quotation when it names no admitted source", () => {
+  it("withholds the same quotation when it names no admitted source, keeping admitted content", () => {
     const claims = [...oshaClaims(), measurementClaim()];
     const draft =
       "The scaffold is 20 feet tall.\nEach employee on a scaffold more than 10 feet above a lower level shall be protected from falling to that lower level.";
     const result = verifyDraftClaims(draft, claims, { now: NOW });
-    expect(result.verdict).toBe("refused");
+    // The unattributed quotation is withheld; the admitted scaffold
+    // measurement sentence remains, so this degrades, not refuses.
+    expect(result.verdict).toBe("downgraded");
+    expect(result.text).toContain("The scaffold is 20 feet tall.");
+    expect(result.text).not.toContain("shall be protected");
   });
 
   it("refuses a customer-estimate draft quoting a stale claim whose phrase ends in punctuation", () => {
@@ -725,5 +733,80 @@ describe("AIE-011 document-assertion scan", () => {
     // supported assertion.
     expect(result.text).toContain("is stale");
     expect(result.text).toContain("What can't go to a customer without review:");
+  });
+
+  // Codex review on PR #1388: an invented named fact skipped the
+  // document scan for its whole line, so after degrade pruned the
+  // invented sentence the unsupported document sentence on the same
+  // line was delivered unchecked.
+  it("document-checks retained sentences after an invented fact on the same line", () => {
+    const claims = [
+      registryFactClaim({ value: "Vigo County — a permit is required for roofing" }),
+    ];
+    const draft =
+      "A permit is required for roofing. The building code requires sprinklers.";
+    const result = verifyDraftClaims(draft, claims, { now: NOW });
+    // Both sentences are unsupported: the invented fact prunes, the
+    // sprinkler rule withholds, and nothing admitted remains.
+    expect(result.verdict).toBe("refused");
+    expect(result.text).not.toContain("sprinklers");
+    expect(result.ledger.withheldDocuments).toEqual([{ value: "code requires" }]);
+
+    // With admitted content on another line, the draft degrades and
+    // the sprinkler sentence still never reaches the contractor.
+    const retained = verifyDraftClaims(
+      `${draft}\nVigo County — a permit is required for roofing.`,
+      claims,
+      { now: NOW }
+    );
+    expect(retained.verdict).toBe("downgraded");
+    expect(retained.text).toContain("Vigo County — a permit is required for roofing.");
+    expect(retained.text).not.toContain("sprinklers");
+    expect(retained.ledger.withheldDocuments).toEqual([{ value: "code requires" }]);
+  });
+
+  // CodeRabbit review on PR #1388: an invented fact phrase spanning
+  // two sentences withheld only the sentence it started in, so the
+  // second sentence of the unattributed quotation was delivered
+  // unchecked. Every sentence the phrase covers is withheld; a
+  // correctly attributed multi-sentence quotation still passes.
+  it("withholds every sentence covered by an invented fact phrase", () => {
+    const claims = [
+      registryFactClaim({ value: "Guide A — Discounts apply. Shipping is free." }),
+    ];
+
+    const unattributed = verifyDraftClaims(
+      "Discounts apply. Shipping is free. Please check the measurements.",
+      claims,
+      { now: NOW }
+    );
+    expect(unattributed.verdict).toBe("downgraded");
+    expect(unattributed.text).toContain("Please check the measurements.");
+    expect(unattributed.text).not.toContain("Discounts apply");
+    expect(unattributed.text).not.toContain("Shipping is free");
+    // One invented assertion, withheld once — not one note per sentence.
+    expect(unattributed.ledger.withheldAssertions).toHaveLength(1);
+
+    // The same phrase asserted about a different guide withholds
+    // both of its sentences too.
+    const wrongGuide = verifyDraftClaims(
+      "Guide B — Discounts apply. Shipping is free. Please check the measurements.",
+      claims,
+      { now: NOW }
+    );
+    expect(wrongGuide.verdict).toBe("downgraded");
+    expect(wrongGuide.text).toContain("Please check the measurements.");
+    expect(wrongGuide.text).not.toContain("Discounts apply");
+    expect(wrongGuide.text).not.toContain("Shipping is free");
+
+    // Correctly attributed, the multi-sentence quotation is
+    // delivered untouched.
+    const attributed = verifyDraftClaims(
+      "Guide A — Discounts apply. Shipping is free.",
+      claims,
+      { now: NOW }
+    );
+    expect(attributed.verdict).toBe("passed");
+    expect(attributed.text).toBe("Guide A — Discounts apply. Shipping is free.");
   });
 });

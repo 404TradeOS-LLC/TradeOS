@@ -166,6 +166,11 @@ export interface AthenaClaim {
                                // it verbatim and never invents wording.
                                // Absent on `verified` claims.
   derivedAt: string;           // ISO; when the state was computed
+  subjectAliases?: string[];   // other rendered names for the same subject
+                               // (a job number alone, "estimate") the draft
+                               // may bind the value to — Gate 2 indexes the
+                               // claim under each alias as well as the
+                               // subject name in `value`
   inputClaimIds?: string[];    // for a derived claim: the input claim ids it
                                // was computed from — Slice 4 re-derives the
                                // derived claim from these at response time
