@@ -12,6 +12,12 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## F9 invoice PDF fidelity fixes — #870 §11 (2026-12-10, branch `fix/invoice-pdf-fidelity`, PR pending)
+
+- Five Dec 9 staging-verification failures fixed in one PR: (1) invoice PDF title row prints the server invoice ID under the number; (2) "Powered by TradeOS" footer defaults ON (no settings row = never chose; stored `false` = explicit opt-out; partial saves preserve the stored value; no migration); (3) page-number stamping no longer opens a trailing footer-only page (PDFKit 0.20 wraps bottom-margin `text()` onto a new page) and the printed count matches the file; (4) a rejected new-invoice submission shows a headed error summary with a visible `focus:` ring and focus moved to it; (5) the progress-invoice detail label reads `25% complete billed · ESTIMATE #<version>`. No Terms section added.
+- Validation (all local, branch head): full app suite 436 suites / 5051 tests; web suite 1338/1338; app `tsc --noEmit` clean (4 GiB heap — the plain run OOM-aborted under load); web eslint clean; web `next build` exit 0; `docs:check` PASS; `docs:test` 63/63; Playwright `tests/components/invoice-draft-recovery.spec.ts` 5/5 (390/768/1024/1440) + `invoice-detail-top-actions.spec.ts` 2/2; `pdfinfo`/`pdftotext` on the Dec 9 fixture PDF: 1 page, `PAGE 01 / 01`, ID + footer present. `test:integration` not run locally (no Docker on VM; CI is the backstop).
+- Autonomy reconciliation `NEW_WORK_REQUIRED`: no open PR implements the five fixes (#1281 merged the F9 renderer itself; no F9-fix PR existed). Do not merge/undraft/arm auto-merge from this lane — the hourly PR-queue commander owns the merge bar. Staging proof still owed after merge and promotion (four-width browser pass + foreign-admin denial + the §7 cases).
+
 ## Athena estimate-line removal routing — 2026-12-11
 
 - AIE-019 gap 8 uses the existing unsupported-change denial for direct estimate-line removal requests. Both kernel routing modes use the same matcher. Read-only what-if questions still route to estimate context. RO-043 records the behavior.

@@ -268,8 +268,23 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
             </div>
           </fieldset>
           {state && "error" in state && (
-            <div ref={errorContext} tabIndex={-1} role="alert" className="space-y-2 rounded-lg text-sm text-destructive outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              {unconfirmed && <h2 className="font-semibold">Invoice save not confirmed</h2>}
+            <div
+              ref={errorContext}
+              tabIndex={-1}
+              role="alert"
+              aria-labelledby="invoice-error-summary-heading"
+              data-testid="invoice-error-summary"
+              // F9 §11.4: a real error summary — heading + message — that
+              // focus moves to on a rejected submission. The ring uses
+              // `focus:`, not `focus-visible:`: focus arrives here
+              // programmatically (see the effect above) after a pointer
+              // submit, and `:focus-visible` does not match script focus
+              // after pointer activation, so the old ring never showed.
+              className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+            >
+              <h2 id="invoice-error-summary-heading" className="font-semibold">
+                {unconfirmed ? "Invoice save not confirmed" : "Check the invoice details"}
+              </h2>
               <p>{state.error}</p>
               {unconfirmed && <p>Retry the same draft here, or check this project’s invoices before starting another draft.</p>}
             </div>

@@ -212,7 +212,10 @@ export const defaultBrandDocumentSettings: BrandDocumentSettings = {
   id: null,
   organizationId: "",
   brandProfileId: null,
-  showPoweredByTradeOS: false,
+  // F9 §11.2: the "Powered by TradeOS" footer defaults ON for an org that
+  // never saved Brand Studio document settings; only an explicit toggle-off
+  // (a stored `false`) hides it.
+  showPoweredByTradeOS: true,
   showLicenseNumber: true,
   showInsuranceSummary: true,
   showGoogleRating: false,

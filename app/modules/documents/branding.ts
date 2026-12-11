@@ -133,7 +133,9 @@ function fromFallback(companyName?: string): DocumentFrameBrand {
     licenseNumber: "",
     insuranceSummary: "",
     bondingSummary: "",
-    showPoweredByTradeOS: false,
+    // F9 §11.2: the "Powered by TradeOS" footer defaults ON when no
+    // organization context (and no stored opt-out) exists to say otherwise.
+    showPoweredByTradeOS: true,
     showLicenseNumber: true,
     showInsuranceSummary: true,
   };

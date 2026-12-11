@@ -86,3 +86,22 @@ test("the invoice detail page offers an edit link only for drafts to billing.wri
   assert.match(source, /\/invoices\/\$\{invoice\.id\}\/edit/);
   assert.match(source, /Edit invoice/);
 });
+
+// F9 §11.5: a progress invoice names the estimate it bills against —
+// "Progress invoice · 25% complete billed · ESTIMATE #1". The estimate
+// is fetched only when the invoice links one; an unresolvable estimate
+// leaves the label without the reference instead of breaking the page.
+test("the invoice detail page shows the ESTIMATE # reference on progress invoices", () => {
+  const source = readPageSource();
+  assert.match(source, /getEstimate/);
+  assert.match(source, /invoice\.type === "progress" && invoice\.estimateId/);
+  assert.match(source, /\.catch\(\(\) => null\)/);
+  assert.match(source, /ESTIMATE #\$\{estimate\.version\}/);
+  assert.match(source, /% complete billed/);
+  assert.match(source, /\$\{invoice\.percentComplete\}% complete billed/);
+});
+
+test("the invoice detail page does not fetch an estimate for full invoices", () => {
+  const source = readPageSource();
+  assert.match(source, /const estimate =\s*invoice\.type === "progress" && invoice\.estimateId/);
+});
