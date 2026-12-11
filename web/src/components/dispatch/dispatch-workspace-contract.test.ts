@@ -184,8 +184,29 @@ test("week board spans multi-day jobs and renders dated tasks (#1396)", async ()
   assert.match(page, /taskDueWindow\(range\.start, range\.end, dispatchSummary\.timezone\.value\)/);
   assert.match(page, /dueFrom: dueWindow\.dueFrom/);
   assert.match(page, /datedTasks=\{datedTasks\}/);
-  assert.match(board, /groupWeekEntries\(scheduledJobs, datedTasks, timezone, rangeStart, rangeEnd\)/);
+  assert.match(board, /groupWeekEntries\(scheduledJobs, datedTasks, timezone, rangeStart, rangeEnd, scheduledSiteVisits\)/);
   assert.match(board, /Multi-day · Day/);
   assert.match(board, /continues into next week/);
   assert.match(board, /ScheduleTaskCard/);
+});
+
+test("week board renders scheduled site visits alongside jobs and tasks (#1401)", async () => {
+  const page = await readSource("../../app/(app)/dispatch/page.tsx");
+  const board = await readSource("./schedule-board.tsx");
+
+  assert.match(page, /listOrganizationSiteVisits\(token, \{/);
+  // scheduledAt is a true instant: window is the range instants with the
+  // inclusive-end conversion, matching jobs (not the date-only task window).
+  assert.match(page, /scheduledFrom: range\.start/);
+  assert.match(page, /scheduledTo: toInclusiveEndBoundary\(range\.end\)/);
+  assert.match(page, /scheduledSiteVisits=\{scheduledSiteVisits\}/);
+  assert.match(
+    board,
+    /groupWeekEntries\(scheduledJobs, datedTasks, timezone, rangeStart, rangeEnd, scheduledSiteVisits\)/
+  );
+  assert.match(board, /ScheduleSiteVisitCard/);
+  assert.match(board, /Site visit/);
+  // Clicking a visit reaches the project, and the job when linked.
+  assert.match(board, /href=\{`\/projects\/\$\{visit\.projectId\}\?tab=site-visits`\}/);
+  assert.match(board, /href=\{`\/projects\/\$\{visit\.projectId\}\/jobs\/\$\{visit\.jobId\}`\}/);
 });

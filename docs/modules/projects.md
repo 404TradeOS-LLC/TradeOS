@@ -41,6 +41,7 @@ Operational relationship:
 
 - `GET|POST /api/v1/projects`
 - `GET /api/v1/projects/tasks`
+- `GET /api/v1/projects/site-visits`
 - `GET|PATCH /api/v1/projects/:id`
 - `PATCH /api/v1/projects/:id/status`
 - project site-visit, file, and task sub-routes under `/api/v1/projects/:id/*`
@@ -49,6 +50,7 @@ Task route details:
 
 - `GET /api/v1/projects/tasks` returns an org-scoped task list with project/customer/job context for dashboard and operational queue surfaces; it reuses `app/modules/project-tasks/service.ts` and the existing request auth + org/RLS middleware path rather than creating a dashboard-only task store; optional `dueFrom`/`dueTo` bounds return only tasks due inside that inclusive window (#1396 Dispatch week calendar), undated tasks excluded
 - `GET /api/v1/projects/:id/tasks` remains the per-project task list for the project workspace
+- `GET /api/v1/projects/site-visits` returns the org-scoped scheduled site visits with project/customer/job context for calendar surfaces (#1401 Dispatch week calendar); it reuses the existing request auth + org/RLS middleware path, returns only visits with a `scheduledAt`, and optional inclusive `scheduledFrom`/`scheduledTo` bounds limit it to a window, bounded by `limit` (1..100)
 - nested task update/delete routes require the task's persisted `projectId` to match the route `:id`; a replacement `jobId` on task update must resolve to an active job in the authenticated organization and that same project, otherwise the request returns 404 before mutation
 
 ## Permissions

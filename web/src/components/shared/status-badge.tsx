@@ -74,6 +74,7 @@ const STATUS_TONES: Record<string, string> = {
   declined: TONE_DESTRUCTIVE,
   expired: TONE_NEUTRAL,
   scheduled: TONE_INFO,
+  captured: TONE_SUCCESS,
   sent: TONE_INFO,
   signed: TONE_SUCCESS,
   site_visit: TONE_PROCESSING,

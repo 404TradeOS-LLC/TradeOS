@@ -14,11 +14,13 @@ import {
   listActivityEvents,
   listJobsForDispatch,
   listOrganizationProjectTasks,
+  listOrganizationSiteVisits,
   toInclusiveEndBoundary,
   type DispatchJob,
   type DispatchJobListParams,
   type DispatchSummary,
   type OrganizationProjectTask,
+  type OrganizationSiteVisit,
 } from "@/lib/api";
 import { taskDueWindow } from "@/lib/dispatch-schedule";
 import { getSessionToken } from "@/lib/session";
@@ -83,6 +85,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
   let scheduledJobs: DispatchJob[] = [];
   let scheduledTotal = 0;
   let datedTasks: OrganizationProjectTask[] = [];
+  let scheduledSiteVisits: OrganizationSiteVisit[] = [];
   let boardRange: { start: string; end: string } | null = null;
   let unscheduledJobs: DispatchJob[] = [];
   let unscheduledTotal = 0;
@@ -133,6 +136,20 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
             });
           } catch {
             datedTasks = [];
+          }
+          // Scheduled site visits belong on the week calendar too (#1401).
+          // scheduledAt is a true instant, so the window is the range
+          // instants themselves (inclusive end via toInclusiveEndBoundary,
+          // matching jobs). A visit-feed failure degrades to no visits
+          // rather than failing the page, same as the task feed.
+          try {
+            scheduledSiteVisits = await listOrganizationSiteVisits(token, {
+              limit: 100,
+              scheduledFrom: range.start,
+              scheduledTo: toInclusiveEndBoundary(range.end),
+            });
+          } catch {
+            scheduledSiteVisits = [];
           }
         }
         unscheduledJobs = unscheduledResult.items;
@@ -213,6 +230,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
           scheduledJobs={scheduledJobs}
           scheduledTotal={scheduledTotal}
           datedTasks={datedTasks}
+          scheduledSiteVisits={scheduledSiteVisits}
           rangeStart={boardRange?.start}
           rangeEnd={boardRange?.end}
           unscheduledJobs={unscheduledJobs}
