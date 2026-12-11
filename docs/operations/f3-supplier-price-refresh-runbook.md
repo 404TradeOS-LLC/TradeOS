@@ -110,11 +110,32 @@ live sampling the same day:
 
 ### Corrected-identifier worklist (priority order)
 
-1. **Menards (792 rows, 29 URLs):** rebuild identifiers from scratch
-   in a Terre Haute South store-set session; the workbook URL column
-   is not a usable starting point. The 4 prices observed 2026-12-11
-   (drywall $14.98, 2×4×8 $4.15, concrete mix $4.85, drywall screws
-   $15.98) become usable once store provenance is established.
+1. **Menards (792 rows, 29 URLs):** identifier rebuild started
+   2026-12-11. Method: exact-title/brand/model site search for the
+   workbook Top-100 plus popular-link traversal from the corpus's
+   exact-URL anchor pages (lumber, drywall, concrete, screws, fence
+   picket); a row counted verified only when the fetched product
+   page's own title matched product/variant/package. Result:
+   **29/792 verified exact** (25 rows' sku/sourceUrl corrected,
+   4 already exact), 33 Top-100 rows ambiguous, 56 Top-100 rows not
+   found, 674 rows not yet searched. Claimed workbook SKUs proved
+   unreliable in both directions: the dimensional-lumber family is
+   largely real (only URLs were collapsed onto the 2×4×8 page),
+   while plumbing/electrical claimed SKUs (664xxxx/683xxxx/363xxxx)
+   pattern-match synthetic values and Menards small-item pages are
+   essentially unindexed. Notable corrections: 7/16 OSB claimed SKU
+   1242809 is actually the 1/2 OSB (strong candidate 1242728, exact
+   page never exposed — left ambiguous, not applied); several
+   lumber/drywall/concrete/screw SKUs were off by a sibling variant.
+   Four verified rows carry model-style URL-segment identifiers
+   (base shoe, FrogTape, two Pittsburgh Ultra paints) whose numeric
+   Menards SKU was not exposed. Remaining 763 rows need a Terre
+   Haute South store-set session (site search + store provenance in
+   one pass); the workbook URL column is not a usable starting
+   point. The 4 prices observed 2026-12-11 (drywall $14.98, 2×4×8
+   $4.15, concrete mix $4.85, drywall screws $15.98) become usable
+   once store provenance is established — page text alone still
+   does not establish it, so no Menards price/date was refreshed.
 2. **Lowe's (701) + Home Depot (683):** re-resolve each SKU to a live
    product page in a store-set session; expect most workbook URLs to
    be replaced, not repaired.
