@@ -1147,8 +1147,9 @@ function buildClaimsFromSection(
     // subject identity is per estimate id, so two same-version
     // estimates never falsely conflict. Fields mirror the rendered
     // labels: a bare price next to a total word asserts
-    // `totalPrice` at the gate; the cost figure asserts
-    // `subtotalCost` and matches only a no-field-signal assertion.
+    // `totalPrice` at the gate; a bare price next to a cost word
+    // asserts `subtotalCost`, so a combined total+cost sentence
+    // checks each figure against its own field.
     const data = isRecord(section.data) ? section.data : undefined;
     if (!data) return;
     for (const entry of asArray(data.estimates)) {

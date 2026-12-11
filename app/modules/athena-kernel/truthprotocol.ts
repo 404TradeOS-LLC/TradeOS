@@ -83,8 +83,18 @@
 //     claim with that subject + the same cents + the same unit when the
 //     draft asserts one (equivalent units match
 //     through the shared synonyms, §5.2) + the same field when the draft
-//     asserts one (a per-unit price asserts `unitCost`, a bare price in
-//     a total context asserts `totalPrice`). A token
+//     asserts one (a per-unit price asserts `unitCost`, a bare price
+//     whose local label is a total word asserts `totalPrice`, a bare
+//     price whose local label is "cost" asserts `subtotalCost` — so
+//     "total is $1,500.00, cost is $1,100.00" checks each figure
+//     against its own field). Subject binding prefers the longest
+//     explicit subject at a position over an overlapping alias, an
+//     alias shared by several subjects binds to none of them, and a
+//     named-but-unadmitted version/identifier never rebinds to the
+//     admitted record it resembles. The sole-admitted-subject
+//     fallback binds only a genuinely subjectless continuation
+//     sentence ("It came to …"); a sentence naming its own unmatched
+//     subject stays unsupported. A token
 //     with no admitted subject in its sentence is invented — except a total
 //     figure (`total`, `subtotal`, `tax`, `balance due`, `amount due`,
 //     `grand total` on the line), which in contractor chat is repeatable
@@ -153,8 +163,10 @@
 //     A sentence already grounded by any admitted fact claim — the
 //     named-fact scan matched its subject + phrase, or it names the
 //     subject / repeats the phrase of a line-bound fact claim — is
-//     never withheld, and a line the named-fact scan already marked
-//     invented is left to that refusal.
+//     never withheld, and the sentence the named-fact scan already
+//     marked invented is left to that prune/refusal — every other
+//     sentence on its line is still document-checked, so a retained
+//     sentence is never delivered unchecked after pruning.
 //   - Dates and named facts were NOT scanned in Slice 3 — that gap was
 //     pinned by a test, and this AIE-005 follow-up replaces it with the
 //     coverage above. The gate must not be described as covering
@@ -435,6 +447,64 @@ function splitSentences(rawLine: string): string[] {
 /** A figure on the line that is a computed total, not a priced row. */
 const TOTAL_WORD_PATTERN = /\b(total|subtotal|tax|balance due|amount due|grand total)\b/;
 
+/**
+ * The amount field a money token asserts, from its local label: the
+ * field keyword nearest the token since the previous money token
+ * (or the bound subject), else an immediately following label
+ * ("$1,100.00 cost"). Locality is what separates the two figures in
+ * "Estimate v1 total is $1,500.00, cost is $1,100.00." — the cost
+ * token's label is "cost", not the earlier "total" (the rendered
+ * estimates form, `renderEstimatesSection`, pairs them the same
+ * way). A cost label asserts `subtotalCost` (a catalog row's
+ * `unitCost` also answers to a bare cost label when no per-unit
+ * wording is present); a total-family label asserts `totalPrice`.
+ * "Total cost" is a total, not a cost. Null when no label signals a
+ * field: the assertion matches any field for that subject + cents.
+ */
+const AMOUNT_FIELD_LABEL_PATTERN =
+  /\b(total|subtotal|tax|balance due|amount due|grand total|cost)\b/g;
+
+function amountFieldsForLabel(label: string): string[] {
+  return label === "cost" ? ["subtotalCost", "unitCost"] : ["totalPrice"];
+}
+
+function assertedAmountFields(
+  sentence: string,
+  boundIndex: number,
+  tokenIndex: number,
+  tokenLength: number,
+  previousTokenEnd: number
+): string[] | null {
+  const regionStart = Math.max(
+    previousTokenEnd,
+    boundIndex <= tokenIndex ? boundIndex : 0
+  );
+  const precedingRegion = sentence.slice(regionStart, tokenIndex);
+  AMOUNT_FIELD_LABEL_PATTERN.lastIndex = 0;
+  const labels = [...precedingRegion.matchAll(AMOUNT_FIELD_LABEL_PATTERN)];
+  const nearest = labels[labels.length - 1];
+  if (nearest) {
+    const label = nearest[1];
+    if (label === "cost") {
+      const beforeCost = precedingRegion.slice(0, nearest.index ?? 0);
+      if (/\btotal\s*$/.test(beforeCost)) return ["totalPrice"];
+    }
+    return amountFieldsForLabel(label);
+  }
+  // No preceding label: an immediately following one within the same
+  // clause ("$1,500.00 total, cost $1,100.00" — the comma ends the
+  // first token's clause before the next token's label).
+  const followingClause = sentence
+    .slice(tokenIndex + tokenLength)
+    .split(/[,;]/)[0];
+  AMOUNT_FIELD_LABEL_PATTERN.lastIndex = 0;
+  const following = AMOUNT_FIELD_LABEL_PATTERN.exec(followingClause);
+  if (following && (following.index ?? 0) <= 24) {
+    return amountFieldsForLabel(following[1]);
+  }
+  return null;
+}
+
 const MEASUREMENT_UNITS =
   "feet|foot|inches|inch|yards|yard|meters|meter|metres|metre|centimeters|centimetres|centimeter|centimetre|millimeters|millimetres|millimeter|millimetre|sq\\s*ft|sqft|sf|lb|lbs|gal|hr|day|days|ft|in|yd|cm|mm|lf|m";
 
@@ -485,6 +555,168 @@ interface AmountSubject {
    * subject map point at the same subject under this key. */
   canonicalKey: string;
   claims: AthenaClaim[];
+}
+
+/**
+ * Subject index for amount/date binding: canonical names plus aliases.
+ * An alias claimed by two distinct subjects (the shared "estimate"
+ * alias of Estimate v1 and Estimate v2) is ambiguous — it binds to
+ * neither record, never to the first one registered. An explicit
+ * canonical name always wins over an alias it overlaps ("Estimate v2"
+ * over the "estimate" alias at the same position).
+ */
+interface SubjectIndex {
+  byKey: Map<string, AmountSubject>;
+  canonicalKeys: Set<string>;
+  aliasOwners: Map<string, Set<string>>;
+  ambiguousAliases: Set<string>;
+}
+
+function createSubjectIndex(): SubjectIndex {
+  return {
+    byKey: new Map(),
+    canonicalKeys: new Set(),
+    aliasOwners: new Map(),
+    ambiguousAliases: new Set(),
+  };
+}
+
+function registerSubject(
+  index: SubjectIndex,
+  subjectName: string,
+  claim: AthenaClaim
+): AmountSubject {
+  const key = normalizeText(subjectName);
+  index.canonicalKeys.add(key);
+  // A canonical name replaces any alias that shadowed it.
+  index.ambiguousAliases.delete(key);
+  const existing = index.byKey.get(key);
+  const subject =
+    existing && existing.canonicalKey === key
+      ? existing
+      : { name: subjectName, canonicalKey: key, claims: [] };
+  subject.claims.push(claim);
+  index.byKey.set(key, subject);
+  return subject;
+}
+
+function registerSubjectAlias(
+  index: SubjectIndex,
+  subject: AmountSubject,
+  alias: string
+): void {
+  const aliasKey = normalizeText(alias);
+  if (!aliasKey || aliasKey === subject.canonicalKey) return;
+  // An alias never shadows another subject's canonical name.
+  if (index.canonicalKeys.has(aliasKey)) return;
+  const owners = index.aliasOwners.get(aliasKey) ?? new Set<string>();
+  owners.add(subject.canonicalKey);
+  index.aliasOwners.set(aliasKey, owners);
+  if (owners.size > 1) {
+    index.ambiguousAliases.add(aliasKey);
+    index.byKey.delete(aliasKey);
+    return;
+  }
+  index.byKey.set(aliasKey, subject);
+}
+
+interface SubjectOccurrence {
+  name: string;
+  /** Canonical key of the bound subject; null for an ambiguous alias. */
+  key: string | null;
+  /** The index key that matched (canonical name or alias). */
+  matchedKey: string;
+  index: number;
+  length: number;
+}
+
+/** Every subject-name/alias occurrence in a sentence, ambiguous
+ *  aliases included as unbindable occurrences so they can be refused
+ *  instead of silently resolving to another record. */
+function collectSubjectOccurrences(sentence: string, index: SubjectIndex): SubjectOccurrence[] {
+  const occurrences: SubjectOccurrence[] = [];
+  for (const [matchedKey, subject] of index.byKey) {
+    let fromIndex = 0;
+    for (;;) {
+      const at = sentence.indexOf(matchedKey, fromIndex);
+      if (at < 0) break;
+      occurrences.push({
+        name: subject.name,
+        key: subject.canonicalKey,
+        matchedKey,
+        index: at,
+        length: matchedKey.length,
+      });
+      fromIndex = at + matchedKey.length;
+    }
+  }
+  for (const aliasKey of index.ambiguousAliases) {
+    let fromIndex = 0;
+    for (;;) {
+      const at = sentence.indexOf(aliasKey, fromIndex);
+      if (at < 0) break;
+      occurrences.push({ name: aliasKey, key: null, matchedKey: aliasKey, index: at, length: aliasKey.length });
+      fromIndex = at + aliasKey.length;
+    }
+  }
+  return occurrences;
+}
+
+/**
+ * The subject a value token binds to: nearest preceding occurrence,
+ * else nearest following. At the same position the longest match
+ * wins, so an explicit canonical subject ("Estimate v2") beats an
+ * overlapping shared alias ("estimate") regardless of registration
+ * order.
+ */
+function pickBoundSubject(
+  occurrences: SubjectOccurrence[],
+  tokenIndex: number
+): SubjectOccurrence | undefined {
+  const preceding = occurrences
+    .filter((occurrence) => occurrence.index <= tokenIndex)
+    .sort((a, b) => b.index - a.index || b.length - a.length)[0];
+  if (preceding) return preceding;
+  return occurrences
+    .filter((occurrence) => occurrence.index > tokenIndex)
+    .sort((a, b) => a.index - b.index || b.length - a.length)[0];
+}
+
+/**
+ * Whether an occurrence names a subject that was not admitted: an
+ * ambiguous shared alias, or an alias/canonical name immediately
+ * extended by a version/identifier suffix forming a longer name
+ * ("Estimate v9" through the "estimate" alias when only v1 is
+ * admitted, "JOB-999" style identifier continuations). Such an
+ * assertion stays unsupported — it never rebinds to the admitted
+ * record it merely resembles.
+ */
+function occurrenceNamesUnadmittedSubject(sentence: string, occurrence: SubjectOccurrence): boolean {
+  if (occurrence.key === null) return true;
+  const after = sentence.slice(occurrence.index + occurrence.length);
+  if (/^-\d/.test(after)) return true;
+  if (occurrence.matchedKey !== occurrence.key && /^\s+(?:v|version\s*|#)\d+\b/.test(after)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * A genuinely subjectless continuation sentence — the only form the
+ * sole-subject fallback may bind. It opens with a pronoun referring
+ * back to the admitted record ("It started …", "It came to …"), a
+ * field label ("The total is …", "Cost is …"), a field verb
+ * ("Started …"), or the value itself. A sentence opening with any
+ * other subject ("JOB-999 starts …", "The roofing job starts …")
+ * names its own subject; when that subject is not admitted the
+ * assertion stays unsupported, however well the value matches.
+ */
+const SUBJECTLESS_CONTINUATION_PATTERN =
+  /^(?:it|this|that|they)\b|^the (?:job|project) (?:starts?|started|is|was|came|total|cost)\b|^(?:the\s+)?(?:total|subtotal|cost|price|amount|balance due|amount due|grand total)\b|^(?:starts?|started|starting|begins?|began|beginning|ends?|ended|ending|due|scheduled|issued|start date|end date|due date)\b|^(?:on\s+)?(?:\d{4}-\d{2}-\d{2}|\$)/;
+
+function isSubjectlessContinuation(sentence: string): boolean {
+  const stripped = sentence.replace(/^[\s\-*•>#]+/, "").replace(/^\*\*/, "");
+  return SUBJECTLESS_CONTINUATION_PATTERN.test(stripped);
 }
 
 /** "Name — $X.XX per UNIT": the canonical amount-claim value form. The
@@ -1236,7 +1468,7 @@ export function verifyDraftClaims(
   // Amount subjects: admitted amount claims only — an `unknown` claim can
   // never validate an assertion (§4: it is the instruction to say what is
   // missing, not a claim at all).
-  const amountSubjects = new Map<string, AmountSubject>();
+  const amountSubjectIndex = createSubjectIndex();
   // Subject + cents index; each entry keeps the claim's unit so the
   // lookup can compare it against the unit the draft asserts (§5.2).
   const amountClaimsBySubjectAndCents = new Map<string, Array<{ claim: AthenaClaim; unit: string; field: string }>>();
@@ -1246,17 +1478,14 @@ export function verifyDraftClaims(
     const parsed = parseAmountClaimValue(claim.value);
     if (!parsed) continue;
     const key = normalizeText(parsed.subjectName);
-    const subject = amountSubjects.get(key) ?? { name: parsed.subjectName, canonicalKey: key, claims: [] };
-    subject.claims.push(claim);
-    amountSubjects.set(key, subject);
+    const subject = registerSubject(amountSubjectIndex, parsed.subjectName, claim);
     // Subject aliases (DES-4 leg-2): the same subject under its other
     // rendered names — "estimate" for "Estimate v1". An alias never
-    // shadows another subject's canonical name.
+    // shadows another subject's canonical name, and an alias shared
+    // by several subjects (every estimate version's "estimate") is
+    // ambiguous and binds to none of them.
     for (const alias of claim.subjectAliases ?? []) {
-      const aliasKey = normalizeText(alias);
-      if (aliasKey && aliasKey !== key && !amountSubjects.has(aliasKey)) {
-        amountSubjects.set(aliasKey, subject);
-      }
+      registerSubjectAlias(amountSubjectIndex, subject, alias);
     }
     const centsKey = `${key}|${parsed.cents}`;
     const entries = amountClaimsBySubjectAndCents.get(centsKey) ?? [];
@@ -1270,7 +1499,7 @@ export function verifyDraftClaims(
   // Date subjects: admitted subject-bound date claims only. A bare-ISO
   // date claim (a date the contractor stated in their message) matches
   // by value alone and is indexed separately — it needs no subject.
-  const dateSubjects = new Map<string, { name: string; canonicalKey: string; claims: AthenaClaim[] }>();
+  const dateSubjectIndex = createSubjectIndex();
   const dateClaimsBySubjectAndDate = new Map<string, AthenaClaim[]>();
   const bareDateClaims = new Map<string, AthenaClaim[]>();
   for (const claim of claims) {
@@ -1285,16 +1514,12 @@ export function verifyDraftClaims(
       continue;
     }
     const key = normalizeText(parsed.subjectName);
-    const subject = dateSubjects.get(key) ?? { name: parsed.subjectName, canonicalKey: key, claims: [] };
-    subject.claims.push(claim);
-    dateSubjects.set(key, subject);
+    const subject = registerSubject(dateSubjectIndex, parsed.subjectName, claim);
     // Subject aliases (DES-4 leg-2): a job number or title alone
     // binds the job's date claim, not only "number + title" together.
+    // A title shared by several jobs is ambiguous and binds to none.
     for (const alias of claim.subjectAliases ?? []) {
-      const aliasKey = normalizeText(alias);
-      if (aliasKey && aliasKey !== key && !dateSubjects.has(aliasKey)) {
-        dateSubjects.set(aliasKey, subject);
-      }
+      registerSubjectAlias(dateSubjectIndex, subject, alias);
     }
     const dateKey = `${key}|${parsed.isoDate}`;
     const entries = dateClaimsBySubjectAndDate.get(dateKey) ?? [];
@@ -1365,47 +1590,46 @@ export function verifyDraftClaims(
     };
     for (let sentenceIndex = 0; sentenceIndex < rawSentences.length; sentenceIndex++) {
       const sentence = normalizeText(rawSentences[sentenceIndex]);
-      const sentenceSubjects: Array<{ name: string; key: string; index: number; length: number }> = [];
-      for (const [key, subject] of amountSubjects) {
-        let fromIndex = 0;
-        for (;;) {
-          const index = sentence.indexOf(key, fromIndex);
-          if (index < 0) break;
-          sentenceSubjects.push({ name: subject.name, key: subject.canonicalKey, index, length: key.length });
-          fromIndex = index + key.length;
-        }
-      }
+      const sentenceSubjects = collectSubjectOccurrences(sentence, amountSubjectIndex);
+      let previousTokenEnd = 0;
       MONEY_PATTERN.lastIndex = 0;
       for (const moneyMatch of sentence.matchAll(MONEY_PATTERN)) {
         const token = moneyMatch[0];
         const tokenIndex = moneyMatch.index ?? 0;
+        const tokenPreviousEnd = previousTokenEnd;
+        previousTokenEnd = tokenIndex + token.length;
         const cents = parseMoneyCents(token);
-        const preceding = sentenceSubjects
-          .filter((subject) => subject.index <= tokenIndex)
-          .sort((a, b) => b.index - a.index)[0];
-        const following = sentenceSubjects
-          .filter((subject) => subject.index > tokenIndex)
-          .sort((a, b) => a.index - b.index)[0];
-        let bound = preceding ?? following;
+        let bound = pickBoundSubject(sentenceSubjects, tokenIndex);
         if (!bound) {
           // Sole-subject binding (DES-4 leg-2): when exactly one
           // amount subject is admitted and it is a scoped-record
           // claim (carries subject aliases — the selected estimate),
-          // a subject-less price in a later sentence binds to it,
-          // but only when the cents match its claim below; a
-          // mismatched price stays invented. Catalog subjects keep
-          // strict same-sentence binding: a price asserted about a
-          // different named material never validates against the
-          // one admitted material at the same cents.
-          const distinctSubjects = [...new Set(amountSubjects.values())].filter((subject) =>
+          // a genuinely subjectless continuation sentence ("It came
+          // to …", "Cost is …") binds to it, but only when the
+          // cents match its claim below; a mismatched price stays
+          // invented. A sentence naming its own unmatched subject
+          // never binds, however well the cents match. Catalog
+          // subjects keep strict same-sentence binding: a price
+          // asserted about a different named material never
+          // validates against the one admitted material.
+          const allSubjects = [...new Set(amountSubjectIndex.byKey.values())];
+          const distinctSubjects = allSubjects.filter((subject) =>
             subject.claims.some((claim) => (claim.subjectAliases ?? []).length > 0)
           );
           if (
+            allSubjects.length === 1 &&
             distinctSubjects.length === 1 &&
+            isSubjectlessContinuation(sentence) &&
             parseUnitAfterMoney(sentence.slice(tokenIndex + token.length)) === "" &&
             (amountClaimsBySubjectAndCents.get(`${distinctSubjects[0].canonicalKey}|${cents}`) ?? []).length > 0
           ) {
-            bound = { name: distinctSubjects[0].name, key: distinctSubjects[0].canonicalKey, index: tokenIndex, length: 0 };
+            bound = {
+              name: distinctSubjects[0].name,
+              key: distinctSubjects[0].canonicalKey,
+              matchedKey: distinctSubjects[0].canonicalKey,
+              index: tokenIndex,
+              length: 0,
+            };
           }
         }
         if (!bound) {
@@ -1423,24 +1647,37 @@ export function verifyDraftClaims(
           }
           continue;
         }
+        if (bound.key === null || occurrenceNamesUnadmittedSubject(sentence, bound)) {
+          // An ambiguous shared alias, or a named version/identifier
+          // that was not admitted: unsupported, never rebound to the
+          // admitted record it resembles — and the total exception
+          // does not rescue it.
+          invented.push({ kind: "amount", subject: bound.name, value: token, lineIndex, sentenceIndex });
+          continue;
+        }
         const candidates = amountClaimsBySubjectAndCents.get(`${bound.key}|${cents}`) ?? [];
         const assertedUnit = parseUnitAfterMoney(sentence.slice(tokenIndex + token.length));
-        // The asserted field, from the assertion's own region (bound
-        // subject through the token): a per-unit price asserts
-        // `unitCost`; a bare price next to a total word asserts
-        // `totalPrice`; a bare price with no field signal asserts no
-        // field and matches either (CodeRabbit round 2: "Copper Pipe
-        // total: $8.25" must not validate against a `unitCost` claim).
-        const fieldRegion = sentence.slice(
-          Math.min(bound.index, tokenIndex),
-          Math.max(tokenIndex + token.length, bound.index + bound.length)
+        // The asserted field, from the token's local label: a
+        // per-unit price asserts `unitCost`; a bare price next to a
+        // total word asserts `totalPrice`; a bare price next to a
+        // cost word asserts `subtotalCost`; no field signal asserts
+        // no field and matches either (CodeRabbit round 2: "Copper
+        // Pipe total: $8.25" must not validate against a `unitCost`
+        // claim; PR #1388 review: "total is $1,500.00, cost is
+        // $1,100.00" — the cost token must not inherit "total").
+        const assertedFields =
+          assertedUnit !== ""
+            ? ["unitCost"]
+            : assertedAmountFields(sentence, bound.index, tokenIndex, token.length, tokenPreviousEnd);
+        const unitCompatible = candidates.filter(
+          (entry) => entry.unit === "" || assertedUnit === "" || entry.unit === assertedUnit
         );
-        const assertedField =
-          assertedUnit !== "" ? "unitCost" : TOTAL_WORD_PATTERN.test(fieldRegion) ? "totalPrice" : null;
-        const claim = candidates.find(
-          (entry) =>
-            (entry.unit === "" || assertedUnit === "" || entry.unit === assertedUnit) &&
-            (assertedField === null || entry.field === assertedField)
+        const claim = (
+          assertedFields === null
+            ? unitCompatible[0]
+            : assertedFields
+                .map((field) => unitCompatible.find((entry) => entry.field === field))
+                .find((entry) => entry !== undefined)
         )?.claim;
         if (!claim) {
           invented.push({ kind: "amount", subject: bound.name, value: token, lineIndex, sentenceIndex });
@@ -1470,16 +1707,7 @@ export function verifyDraftClaims(
     // subject needed. A token with no matching claim is an invented date.
     for (let sentenceIndex = 0; sentenceIndex < rawSentences.length; sentenceIndex++) {
       const sentence = normalizeText(rawSentences[sentenceIndex]);
-      const sentenceDateSubjects: Array<{ name: string; key: string; index: number; length: number }> = [];
-      for (const [key, subject] of dateSubjects) {
-        let fromIndex = 0;
-        for (;;) {
-          const index = sentence.indexOf(key, fromIndex);
-          if (index < 0) break;
-          sentenceDateSubjects.push({ name: subject.name, key: subject.canonicalKey, index, length: key.length });
-          fromIndex = index + key.length;
-        }
-      }
+      const sentenceDateSubjects = collectSubjectOccurrences(sentence, dateSubjectIndex);
       for (const token of findDateTokens(sentence)) {
         const bare = bareDateClaims.get(token.iso);
         if (bare && bare.length > 0) {
@@ -1494,35 +1722,41 @@ export function verifyDraftClaims(
           });
           continue;
         }
-        const preceding = sentenceDateSubjects
-          .filter((subject) => subject.index <= token.index)
-          .sort((a, b) => b.index - a.index)[0];
-        const following = sentenceDateSubjects
-          .filter((subject) => subject.index > token.index)
-          .sort((a, b) => a.index - b.index)[0];
-        let bound = preceding ?? following;
+        let bound = pickBoundSubject(sentenceDateSubjects, token.index);
         if (!bound) {
           // Sole-subject binding (DES-4 leg-2): exactly one admitted
           // date subject, a scoped-record claim (carries subject
-          // aliases — the selected job), binds a subject-less date
-          // in a later sentence, only on exact value match below.
-          // Any second date subject keeps strict binding: a date
-          // asserted about another job never validates against the
-          // scoped job's date at the same value.
-          const allSubjects = [...new Set(dateSubjects.values())];
+          // aliases — the selected job), binds a genuinely
+          // subjectless continuation sentence ("It started …"),
+          // only on exact value match below. A sentence naming its
+          // own unmatched subject ("JOB-999 starts on …") never
+          // binds, however well the date matches; any second date
+          // subject keeps strict binding.
+          const allSubjects = [...new Set(dateSubjectIndex.byKey.values())];
           const distinctSubjects = allSubjects.filter((subject) =>
             subject.claims.some((claim) => (claim.subjectAliases ?? []).length > 0)
           );
           if (
             allSubjects.length === 1 &&
             distinctSubjects.length === 1 &&
+            isSubjectlessContinuation(sentence) &&
             (dateClaimsBySubjectAndDate.get(`${distinctSubjects[0].canonicalKey}|${token.iso}`) ?? []).length > 0
           ) {
-            bound = { name: distinctSubjects[0].name, key: distinctSubjects[0].canonicalKey, index: token.index, length: 0 };
+            bound = {
+              name: distinctSubjects[0].name,
+              key: distinctSubjects[0].canonicalKey,
+              matchedKey: distinctSubjects[0].canonicalKey,
+              index: token.index,
+              length: 0,
+            };
           }
         }
         if (!bound) {
           invented.push({ kind: "date", value: token.iso, lineIndex, sentenceIndex });
+          continue;
+        }
+        if (bound.key === null || occurrenceNamesUnadmittedSubject(sentence, bound)) {
+          invented.push({ kind: "date", subject: bound.name, value: token.iso, lineIndex, sentenceIndex });
           continue;
         }
         const candidates = dateClaimsBySubjectAndDate.get(`${bound.key}|${token.iso}`) ?? [];
@@ -1679,7 +1913,7 @@ export function verifyDraftClaims(
       // Pipe`) are grounded by the amount claim, not scanned as
       // standalone measurement assertions.
       const presentSubjects: Array<{ name: string; key: string; index: number }> = [];
-      for (const [key, subject] of amountSubjects) {
+      for (const [key, subject] of amountSubjectIndex.byKey) {
         let fromIndex = 0;
         for (;;) {
           const index = line.indexOf(key, fromIndex);
@@ -1767,87 +2001,89 @@ export function verifyDraftClaims(
     // source subject + same phrase, exact-match-first — or it is
     // withheld, never invented: it never enters the `invented` array
     // that forces whole-draft refusal. A sentence already grounded by
-    // any admitted fact claim, or on a line the named-fact scan just
-    // marked invented, is left alone.
+    // any admitted fact claim is left alone, as is the sentence the
+    // named-fact scan just marked invented — that sentence is pruned
+    // or refused on its own. Every other sentence on the line is
+    // still document-checked: skipping the whole line would deliver
+    // an unsupported document sentence retained after the invented
+    // fact's sentence is pruned (PR #1388 review).
     {
-      // The named-fact scan above already ran for this line: a fact
-      // invention on this line means the draft refuses anyway, so the
-      // document scan leaves the line to that refusal.
-      const factInventedOnLine = invented.some(
-        (item) => item.kind === "fact" && line.includes(normalizeText(item.value))
+      const factInventedSentences = new Set(
+        invented
+          .filter((item) => item.kind === "fact" && item.lineIndex === lineIndex)
+          .map((item) => item.sentenceIndex)
       );
-      if (!factInventedOnLine) {
-        const sentences = splitSentences(rawLine);
-        // Each sentence's span on the normalized line, in order, so
-        // grounding can tell whether a sentence is covered by an
-        // admitted phrase's matched span (a multi-sentence
-        // quotation) rather than merely overlapping it.
-        let searchFrom = 0;
-        const sentenceSpans = sentences.map((rawSentence) => {
-          const normalized = normalizeText(rawSentence);
-          if (!normalized) return null;
-          const start = line.indexOf(normalized, searchFrom);
-          if (start < 0) return null;
-          const span = { start, end: start + normalized.length };
-          searchFrom = span.end;
-          return span;
-        });
-        sentences.forEach((rawSentence, sentenceIndex) => {
-          const sentence = normalizeText(rawSentence);
-          if (!sentence) return;
-          if (
-            sentenceGroundedByFactClaim(
-              sentence,
-              line,
-              factPhrases,
-              factSubjects,
-              sentenceSpans[sentenceIndex] ?? null,
-              matchedFactSpans
-            )
+      const sentences = splitSentences(rawLine);
+      // Each sentence's span on the normalized line, in order, so
+      // grounding can tell whether a sentence is covered by an
+      // admitted phrase's matched span (a multi-sentence
+      // quotation) rather than merely overlapping it.
+      let searchFrom = 0;
+      const sentenceSpans = sentences.map((rawSentence) => {
+        const normalized = normalizeText(rawSentence);
+        if (!normalized) return null;
+        const start = line.indexOf(normalized, searchFrom);
+        if (start < 0) return null;
+        const span = { start, end: start + normalized.length };
+        searchFrom = span.end;
+        return span;
+      });
+      sentences.forEach((rawSentence, sentenceIndex) => {
+        const sentence = normalizeText(rawSentence);
+        if (!sentence) return;
+        if (factInventedSentences.has(sentenceIndex)) return;
+        if (
+          sentenceGroundedByFactClaim(
+            sentence,
+            line,
+            factPhrases,
+            factSubjects,
+            sentenceSpans[sentenceIndex] ?? null,
+            matchedFactSpans
           )
-            return;
-          const citation = findDocumentCitation(sentence);
-          // A structured allowance label ("Allowance: Permit fee
-          // (maximum budget) — $500.00") is a reviewed amount line,
-          // not a document assertion: its amount check is the
-          // amount scan's job, and "permit" / "maximum" in the
-          // label must not trip the document scan. The exemption
-          // needs the structured amount, not just the prefix: a
-          // bare "Allowance:" line with no amount ("Allowance: The
-          // building code requires a roofing permit.") is an
-          // unsupported requirement, not a reviewed label, so it
-          // still goes through the document scan.
-          const isAllowanceLabel =
-            sentence.startsWith("allowance:") && sentenceHasMoney(sentence);
-          const rule = citation || isAllowanceLabel ? null : findDocumentRuleAssertion(sentence);
-          if (!citation && !rule) return;
-          if (citation) {
-            // A citation-pointer naming an admitted section and an
-            // unsupported one withholds on the unsupported citation:
-            // the admitted section is not the problem. A sentence
-            // that asserts a rule under a citation withholds on its
-            // own citation, as before.
-            const target =
-              findDocumentRuleAssertion(sentence) === null
-                ? findAllDocumentCitations(sentence).find(
-                    (candidate) => !citationSupportedByFactSubjects(candidate, factSubjects),
-                  ) ?? citation
-                : citation;
-            withheldDocuments.push({
-              ...(target.subject !== undefined ? { subject: target.subject } : {}),
-              value: target.citation,
-              lineIndex,
-              sentenceIndex,
-            });
-          } else if (rule) {
-            withheldDocuments.push({
-              value: `${rule.sourceMention} ${rule.ruleWord}`,
-              lineIndex,
-              sentenceIndex,
-            });
-          }
-        });
-      }
+        )
+          return;
+        const citation = findDocumentCitation(sentence);
+        // A structured allowance label ("Allowance: Permit fee
+        // (maximum budget) — $500.00") is a reviewed amount line,
+        // not a document assertion: its amount check is the
+        // amount scan's job, and "permit" / "maximum" in the
+        // label must not trip the document scan. The exemption
+        // needs the structured amount, not just the prefix: a
+        // bare "Allowance:" line with no amount ("Allowance: The
+        // building code requires a roofing permit.") is an
+        // unsupported requirement, not a reviewed label, so it
+        // still goes through the document scan.
+        const isAllowanceLabel =
+          sentence.startsWith("allowance:") && sentenceHasMoney(sentence);
+        const rule = citation || isAllowanceLabel ? null : findDocumentRuleAssertion(sentence);
+        if (!citation && !rule) return;
+        if (citation) {
+          // A citation-pointer naming an admitted section and an
+          // unsupported one withholds on the unsupported citation:
+          // the admitted section is not the problem. A sentence
+          // that asserts a rule under a citation withholds on its
+          // own citation, as before.
+          const target =
+            findDocumentRuleAssertion(sentence) === null
+              ? findAllDocumentCitations(sentence).find(
+                  (candidate) => !citationSupportedByFactSubjects(candidate, factSubjects),
+                ) ?? citation
+              : citation;
+          withheldDocuments.push({
+            ...(target.subject !== undefined ? { subject: target.subject } : {}),
+            value: target.citation,
+            lineIndex,
+            sentenceIndex,
+          });
+        } else if (rule) {
+          withheldDocuments.push({
+            value: `${rule.sourceMention} ${rule.ruleWord}`,
+            lineIndex,
+            sentenceIndex,
+          });
+        }
+      });
     }
   }
 

@@ -734,4 +734,34 @@ describe("AIE-011 document-assertion scan", () => {
     expect(result.text).toContain("is stale");
     expect(result.text).toContain("What can't go to a customer without review:");
   });
+
+  // Codex review on PR #1388: an invented named fact skipped the
+  // document scan for its whole line, so after degrade pruned the
+  // invented sentence the unsupported document sentence on the same
+  // line was delivered unchecked.
+  it("document-checks retained sentences after an invented fact on the same line", () => {
+    const claims = [
+      registryFactClaim({ value: "Vigo County — a permit is required for roofing" }),
+    ];
+    const draft =
+      "A permit is required for roofing. The building code requires sprinklers.";
+    const result = verifyDraftClaims(draft, claims, { now: NOW });
+    // Both sentences are unsupported: the invented fact prunes, the
+    // sprinkler rule withholds, and nothing admitted remains.
+    expect(result.verdict).toBe("refused");
+    expect(result.text).not.toContain("sprinklers");
+    expect(result.ledger.withheldDocuments).toEqual([{ value: "code requires" }]);
+
+    // With admitted content on another line, the draft degrades and
+    // the sprinkler sentence still never reaches the contractor.
+    const retained = verifyDraftClaims(
+      `${draft}\nVigo County — a permit is required for roofing.`,
+      claims,
+      { now: NOW }
+    );
+    expect(retained.verdict).toBe("downgraded");
+    expect(retained.text).toContain("Vigo County — a permit is required for roofing.");
+    expect(retained.text).not.toContain("sprinklers");
+    expect(retained.ledger.withheldDocuments).toEqual([{ value: "code requires" }]);
+  });
 });

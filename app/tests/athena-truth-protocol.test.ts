@@ -1731,7 +1731,11 @@ describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
     } as Parameters<typeof buildClaims>[0]["sections"][string];
   }
 
-  function scopedClaims(): AthenaClaim[] {
+  function scopedClaims(
+    estimates: Array<Record<string, unknown>> = [
+      { estimateId: "est-1", projectId: "proj-1", version: 1, status: "draft", subtotalCost: 1100, totalPrice: 1500 },
+    ]
+  ): AthenaClaim[] {
     return buildClaims({
       orgId: "org-1",
       now: NOW,
@@ -1751,10 +1755,8 @@ describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
           total: 1,
         }),
         estimates: scopedSection("tradeos.athena.context.estimates", {
-          estimates: [
-            { estimateId: "est-1", projectId: "proj-1", version: 1, status: "draft", subtotalCost: 1100, totalPrice: 1500 },
-          ],
-          total: 1,
+          estimates,
+          total: estimates.length,
         }),
       },
     });
@@ -1812,5 +1814,93 @@ describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
     const result = verify(draft, scopedClaims(), { destination: "customer-estimate" });
 
     expect(result.verdict).toBe("refused");
+  });
+
+  // Codex review on PR #1388: the shared "estimate" alias is owned by
+  // the first admitted version and prefix-matches "Estimate v2", so a
+  // nearest-subject tie by insertion order bound v2's total to v1.
+  it("binds an explicit estimate version over the shared alias", () => {
+    const claims = scopedClaims([
+      { estimateId: "est-1", projectId: "proj-1", version: 1, status: "draft", subtotalCost: 1100, totalPrice: 1500 },
+      { estimateId: "est-2", projectId: "proj-1", version: 2, status: "draft", subtotalCost: 1400, totalPrice: 2000 },
+    ]);
+
+    const correct = verify("Estimate v2 total is $2,000.00.", claims);
+    expect(correct.verdict).toBe("passed");
+    expect(correct.ledger.asserted).toEqual([
+      expect.objectContaining({ field: "totalPrice", value: "Estimate v2 — $2000.00" }),
+    ]);
+
+    // v1's total asserted about v2 must not verify against v1.
+    const wrongVersion = verify("Estimate v2 total is $1,500.00.", claims);
+    expect(wrongVersion.verdict).toBe("refused");
+    expect(wrongVersion.ledger.asserted).toHaveLength(0);
+
+    // The bare shared alias names no version: it must not resolve to
+    // the first admitted record.
+    const ambiguous = verify("The estimate total is $1,500.00.", claims);
+    expect(ambiguous.verdict).toBe("refused");
+    expect(ambiguous.ledger.asserted).toHaveLength(0);
+  });
+
+  // Codex review on PR #1388: the sole-subject fallback bound any
+  // subject-less-looking sentence, so an explicitly named unmatched
+  // subject verified against the one admitted record at the same value.
+  it("does not bind an explicitly named unmatched subject to the sole admitted record", () => {
+    const claims = scopedClaims();
+
+    const date = verify(
+      "JOB-2026-000001 Walkthrough started 2026-11-24. JOB-999 starts on 2026-11-24.",
+      claims
+    );
+    expect(date.verdict).toBe("downgraded");
+    expect(date.text).toContain("JOB-2026-000001 Walkthrough started 2026-11-24.");
+    expect(date.text).not.toContain("JOB-999 starts");
+    expect(date.ledger.refused).toContainEqual(
+      expect.objectContaining({ value: "2026-11-24", reason: "no matching claim" })
+    );
+
+    const amount = verify("Estimate v1 cost is $1,100.00. JOB-999 cost is $1,100.00.", claims);
+    expect(amount.verdict).toBe("downgraded");
+    expect(amount.text).toContain("Estimate v1 cost is $1,100.00.");
+    expect(amount.text).not.toContain("JOB-999 cost");
+
+    // An unadmitted version named through the shared alias is an
+    // explicit unmatched subject, not the admitted v1.
+    const version = verify("Estimate v9 cost is $1,100.00.", claims);
+    expect(version.verdict).toBe("refused");
+    expect(version.ledger.asserted).toHaveLength(0);
+
+    // A genuinely subjectless continuation still binds.
+    const continuation = verify(
+      "JOB-2026-000001 Walkthrough is completed. It started 2026-11-24. The job started 2026-11-24. It came to $1,100.00 in cost.",
+      claims
+    );
+    expect(continuation.verdict).toBe("passed");
+  });
+
+  // Codex review on PR #1388: the cost token inherited the earlier
+  // "total" keyword region, so a combined total+cost sentence (the
+  // renderEstimatesSection form) refused its own cost figure.
+  it("distinguishes estimate cost from total within one sentence", () => {
+    const claims = scopedClaims();
+
+    for (const draft of [
+      "Estimate v1 total is $1,500.00, cost is $1,100.00.",
+      "Estimate v1 (draft), total $1,500.00, cost $1,100.00.",
+      "Estimate v1 cost is $1,100.00, total is $1,500.00.",
+    ]) {
+      const result = verify(draft, claims);
+      expect(result.verdict).toBe("passed");
+      expect(result.ledger.asserted.map((entry) => entry.field).sort()).toEqual([
+        "subtotalCost",
+        "totalPrice",
+      ]);
+    }
+
+    // Swapped figures assert each field's wrong value and stay refused.
+    const swapped = verify("Estimate v1 total is $1,100.00, cost is $1,500.00.", claims);
+    expect(swapped.verdict).toBe("refused");
+    expect(swapped.ledger.asserted).toHaveLength(0);
   });
 });
