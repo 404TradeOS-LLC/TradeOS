@@ -620,6 +620,7 @@ export interface Project {
 export interface SiteVisit {
   id: string;
   jobId: string | null;
+  scheduledAt: string | null;
   transcript: string | null;
   notes: string | null;
   detailsJson: {
@@ -636,6 +637,7 @@ export interface SiteVisit {
   aiQuestionsJson: string[] | null;
   missingInfoJson: string[] | null;
   confidenceScore: number | null;
+  intakeResultJson?: unknown;
   createdAt: string;
 }
 

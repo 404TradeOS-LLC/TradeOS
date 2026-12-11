@@ -1163,6 +1163,12 @@ Project task routes under `/api/v1/projects`:
 
 For nested task mutations, the route parent is authoritative: `PATCH` and `DELETE /api/v1/projects/:id/tasks/:taskId` reject a task whose stored `projectId` does not match `:id` before mutation or activity writes. When `PATCH` changes `jobId`, the replacement job must be active, belong to the authenticated organization, and belong to that same project; a cross-project job is rejected before the task update.
 
+Site-visit routes under `/api/v1/projects`:
+
+- `POST /api/v1/projects/:id/site-visits` accepts optional `scheduledAt` (ISO UTC datetime) alongside the existing capture fields. A future `scheduledAt` with no arrival/departure, transcript, or measurements creates a schedule-only visit: it records `site_visit.scheduled`, does not advance the lead or set job type, and does not fabricate intake analysis. Capture evidence keeps the existing intake behavior.
+- `PATCH /api/v1/projects/:id/site-visits/:siteVisitId` accepts `scheduledAt` as an ISO UTC datetime to reschedule or `null` to clear it. The visit must belong to both the route Project and authenticated organization. Schedule-only updates do not replace intake analysis. Arrival/departure, when both present, must be ordered.
+- The web scheduling actions interpret `datetime-local` values as organization-timezone wall time, reject impossible or DST-gap values without mutating the entered year/date, and require scheduled visits to be in the future.
+
 Project lifecycle behavior:
 
 - `GET /api/v1/projects`, `GET /api/v1/projects/:id`, and `PATCH /api/v1/projects/:id/status` return canonical project statuses: `lead`, `estimating`, `awarded`, `active`, `on_hold`, `completed`, or `archived`.

@@ -99,6 +99,7 @@
     "20261203050354_add_change_order_billings",
     "20261204052153_add_estimate_pricing_basis",
     "20261204120000_add_knowledge_document_passage",
-    "20261204183000_add_team_time_live_locations"
+    "20261204183000_add_team_time_live_locations",
+    "20261211193000_add_site_visit_scheduled_at"
   ]
 }

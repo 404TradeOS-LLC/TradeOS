@@ -16,7 +16,7 @@ test("Project detail only uses the canonical Lead overview for supported pre-est
   assert.match(page, /project\.contracts\.length === 0/);
   assert.match(page, /project\.jobs\.length === 0/);
   assert.match(page, /project\.status === "lead"/);
-  assert.match(page, /project\.status === "estimating" && project\.siteVisits\.length > 0/);
+  assert.match(page, /project\.status === "estimating" && latestCapturedSiteVisit\(project\.siteVisits\)/);
   assert.match(page, /<LeadOverview/);
 });
 
@@ -69,9 +69,11 @@ test("scheduled Job context stays attached through Site Visit capture without re
   const workspace = await readSource("./project-workspace.tsx");
 
   assert.match(intake, /resolveSiteVisitJob\(project\.jobs, query\.job\)/);
-  assert.match(intake, /project\.siteVisits\.find\(\(visit\) => visit\.jobId === linkedJob\.id\)/);
+  assert.match(intake, /latestCapturedSiteVisit\(project\.siteVisits, linkedJob\.id\)/);
   assert.match(intake, /Scheduled Job context is unavailable for this Project\. This Site Visit will remain Project-only\./);
-  assert.match(intake, /<SiteVisitForm projectId=\{project\.id\} jobId=\{linkedJob\?\.id \?\? null\} \/>/);
+  assert.match(intake, /<ScheduleSiteVisitCard/);
+  assert.match(intake, /<RescheduleSiteVisitForm/);
+  assert.match(intake, /<SiteVisitForm projectId=\{project\.id\} jobId=\{linkedJob\?\.id \?\? null\} timeZone=\{timeZone\} scheduledVisit=\{scheduledVisit\} \/>/);
   assert.match(form, /jobId \? <input type="hidden" name="jobId" value=\{jobId\} \/> : null/);
   assert.match(workspace, /buildSiteVisitCaptureHref\(project\.id, job\.id\)/);
   assert.match(workspace, /Capture site visit/);
@@ -84,7 +86,7 @@ test("Site Visit intake hands off to Estimate instead of skipping to Proposal", 
   assert.match(source, /createEstimateAction/);
   assert.match(source, /Create Estimate/);
   assert.match(source, /Open Estimate/);
-  assert.match(source, /const latestProjectVisit = project\.siteVisits\[0\] \?\? null/);
+  assert.match(source, /const latestProjectVisit = latestCapturedSiteVisit\(project\.siteVisits\)/);
   assert.match(source, /\{latestEstimate \? \(/);
   assert.match(source, /: !latestProjectVisit \? \(/);
   assert.match(source, /they are not silently converted into priced line items/);

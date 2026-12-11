@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { apiFetch, ApiClientError, Estimate, ProjectFile } from "@/lib/api";
+import { apiFetch, ApiClientError, Estimate, getOrganizationSettings, ProjectFile } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
 import { buildStorageObjectUrl, isPublicStorageBucket } from "@/lib/storage";
@@ -13,6 +13,7 @@ import {
   deleteAuthorizedProjectFileStorage,
 } from "@/lib/projectFileStorageWorkflow";
 import { FormActionState } from "./customers";
+import { parseZonedDateTimeLocal } from "@/lib/site-visit-scheduling";
 
 const MAX_PROJECT_PHOTOS = 4;
 const MAX_STANDARD_UPLOAD_BYTES = 6 * 1024 * 1024;
@@ -169,11 +170,84 @@ export async function duplicateEstimateAction(formData: FormData): Promise<void>
   redirect(`/projects/${projectId}/estimates/${estimate.id}`);
 }
 
+async function organizationTimeZone(token: string): Promise<string> {
+  const settings = await getOrganizationSettings(token);
+  return settings.settings.timezone || "America/Indiana/Indianapolis";
+}
+
+function parseFutureSiteVisitTime(value: string, timeZone: string): { iso: string } | { error: string } {
+  const iso = parseZonedDateTimeLocal(value, timeZone);
+  if (!iso) return { error: `Enter a valid site visit date and time in ${timeZone}.` };
+  if (Date.parse(iso) <= Date.now()) return { error: "Choose a future date and time for the site visit." };
+  return { iso };
+}
+
+export async function scheduleSiteVisitAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+  const token = await getSessionToken();
+  if (!token) return { error: "Authentication is required." };
+  const projectId = String(formData.get("projectId") ?? "");
+  const jobId = String(formData.get("jobId") ?? "").trim();
+  const scheduledAtLocal = String(formData.get("scheduledAt") ?? "").trim();
+  const notes = String(formData.get("notes") ?? "").trim();
+  if (!projectId) return { error: "Project is required." };
+  if (!scheduledAtLocal) return { error: "Choose a date and time for the site visit." };
+
+  try {
+    const timeZone = await organizationTimeZone(token);
+    const parsed = parseFutureSiteVisitTime(scheduledAtLocal, timeZone);
+    if ("error" in parsed) return parsed;
+    await apiFetch(`/api/v1/projects/${projectId}/site-visits`, {
+      method: "POST",
+      token,
+      body: JSON.stringify({
+        jobId: jobId || undefined,
+        scheduledAt: parsed.iso,
+        notes: notes || undefined,
+      }),
+    });
+  } catch (err) {
+    return { error: err instanceof ApiClientError ? err.message : "Could not schedule the site visit." };
+  }
+
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath(`/projects/${projectId}/intake`);
+  redirect(`/projects/${projectId}/intake`);
+}
+
+export async function rescheduleSiteVisitAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+  const token = await getSessionToken();
+  if (!token) return { error: "Authentication is required." };
+  const projectId = String(formData.get("projectId") ?? "");
+  const siteVisitId = String(formData.get("siteVisitId") ?? "");
+  const scheduledAtLocal = String(formData.get("scheduledAt") ?? "").trim();
+  const returnTo = String(formData.get("returnTo") ?? "");
+  if (!projectId || !siteVisitId) return { error: "Site visit is required." };
+  if (!scheduledAtLocal) return { error: "Choose a date and time for the site visit." };
+
+  try {
+    const timeZone = await organizationTimeZone(token);
+    const parsed = parseFutureSiteVisitTime(scheduledAtLocal, timeZone);
+    if ("error" in parsed) return parsed;
+    await apiFetch(`/api/v1/projects/${projectId}/site-visits/${siteVisitId}`, {
+      method: "PATCH",
+      token,
+      body: JSON.stringify({ scheduledAt: parsed.iso }),
+    });
+  } catch (err) {
+    return { error: err instanceof ApiClientError ? err.message : "Could not reschedule the site visit." };
+  }
+
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath(`/projects/${projectId}/intake`);
+  redirect(returnTo === "intake" ? `/projects/${projectId}/intake` : `/projects/${projectId}?tab=site-visits`);
+}
+
 export async function createSiteVisitAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
   const token = await getSessionToken();
   if (!token) return { error: "Authentication is required." };
   const projectId = String(formData.get("projectId") ?? "");
   const jobId = String(formData.get("jobId") ?? "").trim();
+  const scheduledVisitId = String(formData.get("scheduledVisitId") ?? "").trim();
   const notes = String(formData.get("notes") ?? "").trim();
   const transcript = String(formData.get("transcript") ?? "").trim();
   const squareFeet = String(formData.get("squareFeet") ?? "").trim();
@@ -210,31 +284,55 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
     }
   }
 
+  let arrivalAtIso: string | undefined;
+  let departureAtIso: string | undefined;
+  try {
+    const timeZone = await organizationTimeZone(token);
+    if (arrivalAt) {
+      arrivalAtIso = parseZonedDateTimeLocal(arrivalAt, timeZone) ?? undefined;
+      if (!arrivalAtIso) return { error: `Enter a valid arrival date and time in ${timeZone}.` };
+    }
+    if (departureAt) {
+      departureAtIso = parseZonedDateTimeLocal(departureAt, timeZone) ?? undefined;
+      if (!departureAtIso) return { error: `Enter a valid departure date and time in ${timeZone}.` };
+    }
+  } catch (err) {
+    return { error: err instanceof ApiClientError ? err.message : "Could not load organization timezone." };
+  }
+  if (arrivalAtIso && departureAtIso && Date.parse(departureAtIso) < Date.parse(arrivalAtIso)) {
+    return { error: "Departure must be at or after arrival." };
+  }
+
   const bucket = process.env.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET ?? "project-files";
   const uploadedEntries: Array<{ path: string; fileName: string }> = [];
   const persistedPhotoFiles: Array<{ id: string; path: string }> = [];
 
   try {
-    await apiFetch(`/api/v1/projects/${projectId}/site-visits`, {
-      method: "POST",
-      token: token ?? undefined,
-      body: JSON.stringify({
-        jobId: jobId || undefined,
-        notes: notes || undefined,
-        transcript: transcript || undefined,
-        detailsJson: {
-          ...(arrivalAt ? { arrivalAt: new Date(arrivalAt).toISOString() } : {}),
-          ...(departureAt ? { departureAt: new Date(departureAt).toISOString() } : {}),
-          ...(gps ? { gps } : {}),
-          ...(customerNotes ? { customerNotes } : {}),
-          ...(materialsNeeded.length ? { materialsNeeded } : {}),
-          ...(safetyNotes.length ? { safetyNotes } : {}),
-          ...(punchList.length ? { punchList } : {}),
-          voiceNoteStatus: "captured_later",
-        },
-        measurementsJson: Object.keys(measurementsJson).length ? measurementsJson : undefined,
-      }),
-    });
+    await apiFetch(
+      scheduledVisitId
+        ? `/api/v1/projects/${projectId}/site-visits/${scheduledVisitId}`
+        : `/api/v1/projects/${projectId}/site-visits`,
+      {
+        method: scheduledVisitId ? "PATCH" : "POST",
+        token: token ?? undefined,
+        body: JSON.stringify({
+          jobId: jobId || undefined,
+          notes: notes || undefined,
+          transcript: transcript || undefined,
+          detailsJson: {
+            ...(arrivalAtIso ? { arrivalAt: arrivalAtIso } : {}),
+            ...(departureAtIso ? { departureAt: departureAtIso } : {}),
+            ...(gps ? { gps } : {}),
+            ...(customerNotes ? { customerNotes } : {}),
+            ...(materialsNeeded.length ? { materialsNeeded } : {}),
+            ...(safetyNotes.length ? { safetyNotes } : {}),
+            ...(punchList.length ? { punchList } : {}),
+            voiceNoteStatus: "captured_later",
+          },
+          measurementsJson: Object.keys(measurementsJson).length ? measurementsJson : undefined,
+        }),
+      }
+    );
 
     if (photoFiles.length > 0) {
       const supabase = await createSupabaseClient();

@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import type { ProjectCloseoutData, ProjectJobExpensesData } from "@/components/projects/workspace-types";
 import { resolveExpenseDefaultIncurredOn } from "@/lib/job-expenses";
 import { getSessionToken } from "@/lib/session";
+import { latestCapturedSiteVisit } from "@/lib/site-visit-scheduling";
 import Link from "next/link";
 
 const JOB_MANAGER_ROLES = new Set(["owner", "admin", "dispatcher"]);
@@ -196,7 +197,7 @@ export default async function ProjectDetailPage({
     project.proposals.length === 0 &&
     project.contracts.length === 0 &&
     project.jobs.length === 0 &&
-    (project.status === "lead" || (project.status === "estimating" && project.siteVisits.length > 0));
+    (project.status === "lead" || (project.status === "estimating" && latestCapturedSiteVisit(project.siteVisits)));
 
   if (showCanonicalLeadOverview) {
     return (
@@ -210,6 +211,7 @@ export default async function ProjectDetailPage({
           siteVisits={project.siteVisits}
           projectFiles={project.projectFiles}
           canEditProject={canEditProject}
+          timeZone={settings.settings.timezone || "America/Indiana/Indianapolis"}
         />
       </div>
     );
@@ -254,6 +256,7 @@ export default async function ProjectDetailPage({
           tasks={project.tasks}
           jobs={project.jobs}
           currentRole={settings.currentRole}
+          timeZone={settings.settings.timezone || "America/Indiana/Indianapolis"}
           taskMembers={assignees.members}
           canAssignTaskIdentity={assignees.canAssign}
           closeoutData={closeoutData}

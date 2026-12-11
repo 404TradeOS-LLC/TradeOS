@@ -408,6 +408,7 @@ An intake and field-observation record stored in `SiteVisit`.
 - belongs to one project
 - may be linked to one job
 - stores notes, transcript, intake details, measurements, missing information, and confidence metadata
+- may carry `scheduledAt`, the planned future visit instant, distinct from actual arrival/departure in intake details; a schedule-only record with prep notes is not captured evidence, does not advance a lead, and does not create intake analysis — capture completes the same row
 
 ## Activity Event
 

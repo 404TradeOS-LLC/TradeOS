@@ -114,3 +114,20 @@ test("change-order create leaves the amount out when the field is blank", () => 
   // the backend keeps the previous $0-draft behavior.
   assert.match(source, /amount: amount \? Number\(amount\) : undefined/);
 });
+
+test("site visit scheduling validates future org-timezone input and reschedules by id", () => {
+  const schedule = readActionSource("scheduleSiteVisitAction");
+  const reschedule = readActionSource("rescheduleSiteVisitAction");
+  assert.match(schedule, /parseFutureSiteVisitTime/);
+  assert.match(schedule, /scheduledAt: parsed\.iso/);
+  assert.match(reschedule, /site-visits\/\$\{siteVisitId\}/);
+  assert.match(reschedule, /method: "PATCH"/);
+});
+
+test("site visit capture strictly parses arrival and departure in org timezone", () => {
+  const source = readCreateSiteVisitActionSource();
+  assert.match(source, /parseZonedDateTimeLocal\(arrivalAt, timeZone\)/);
+  assert.match(source, /parseZonedDateTimeLocal\(departureAt, timeZone\)/);
+  assert.match(source, /Departure must be at or after arrival/);
+  assert.match(source, /scheduledVisitId \? "PATCH" : "POST"/);
+});
