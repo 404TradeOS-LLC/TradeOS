@@ -1834,10 +1834,10 @@ describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
 
   // Same class, newline in the subject: a material name carrying an
   // internal line break ("PVC Pipe\nSchedule 40") parsed before the
-  // parse-from-end change (split on " — "), but a `.`-based regex does
-  // not cross line terminators, so the claim went unparseable and the
-  // admitted price read as invented. Subject/tail matching must be
-  // newline-safe while keeping the greedy-from-end semantics.
+  // separator-safe parsing change (split on " — "), but a `.`-based
+  // regex does not cross line terminators, so the claim went
+  // unparseable and the admitted price read as invented. Subject/tail
+  // matching must be newline-safe under boundary-selection parsing.
   it("admits an amount whose subject name contains a newline", () => {
     const claim = amountClaim({
       id: "claim-pipe-schedule-40",
@@ -1852,6 +1852,62 @@ describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
     ]);
 
     const fabricated = verify("PVC Pipe Schedule 40 costs $9.99 per ft.", [claim]);
+    expect(fabricated.verdict).toBe("refused");
+    expect(fabricated.ledger.asserted).toHaveLength(0);
+  });
+
+  // The separator can also live in the unit, not the subject: a custom
+  // unit "box — $3" makes the claim value "Pipe — $2.00 per box — $3".
+  // Greedy-from-end parsing selected the unit's "$3" as the amount (and
+  // "Pipe — $2.00 per box" as the subject), so the proposal send
+  // builder's draft "Pipe — $2.00" no longer matched its own claim.
+  // The amount boundary is the earliest " — $" whose tail is canonical
+  // (end of value, or " per <unit>"), not the last one.
+  it("admits an amount whose custom unit contains the claim separator and a price", () => {
+    const claim = amountClaim({
+      id: "claim-pipe-box",
+      subjectId: "subject-pipe-box",
+      value: "Pipe — $2.00 per box — $3",
+    });
+
+    const result = verify("Pipe — $2.00", [claim]);
+    expect(result.verdict).toBe("passed");
+    expect(result.ledger.asserted).toEqual([
+      expect.objectContaining({ field: "unitCost", value: "Pipe — $2.00 per box — $3" }),
+    ]);
+    // The parsed unit is the custom unit's first word, so asserting it
+    // agrees with the claim instead of reading as an invented unit.
+    expect(verify("Pipe costs $2.00 per box.", [claim]).verdict).toBe("passed");
+
+    const fabricated = verify("Pipe — $9.99", [claim]);
+    expect(fabricated.verdict).toBe("refused");
+    expect(fabricated.ledger.asserted).toHaveLength(0);
+  });
+
+  // A money token inside the subject itself ("Pipe — $5 deposit") is
+  // not the amount boundary: its tail (" deposit — $8.25 per ft") is
+  // neither empty nor " per <unit>", so the scan moves past it to the
+  // real boundary. The draft binds through a subject alias: repeating
+  // the full subject would put its "$5" in the draft, where the
+  // amount scanner reads it as a separate (unadmitted) assertion.
+  it("admits an amount whose subject contains a non-boundary money token", () => {
+    const claim = amountClaim({
+      id: "claim-pipe-deposit",
+      subjectId: "subject-pipe-deposit",
+      value: "Pipe — $5 deposit — $8.25 per ft",
+      subjectAliases: ["Pipe deposit"],
+    });
+
+    const result = verify("Pipe deposit costs $8.25 per ft.", [claim]);
+    expect(result.verdict).toBe("passed");
+    expect(result.ledger.asserted).toEqual([
+      expect.objectContaining({
+        field: "unitCost",
+        value: "Pipe — $5 deposit — $8.25 per ft",
+      }),
+    ]);
+
+    const fabricated = verify("Pipe deposit costs $9.99 per ft.", [claim]);
     expect(fabricated.verdict).toBe("refused");
     expect(fabricated.ledger.asserted).toHaveLength(0);
   });

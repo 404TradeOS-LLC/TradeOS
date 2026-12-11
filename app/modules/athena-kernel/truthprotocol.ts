@@ -741,24 +741,49 @@ function isSubjectlessContinuation(sentence: string): boolean {
 /** "Name — $X.XX per UNIT": the canonical amount-claim value form. The
  * unit is normalized through the shared synonyms (§5.2: the unit must
  * match when the claim carries one; `LF` and `ft` are the same unit).
- * "" when the claim carries no unit (e.g. a derived total). The money
- * component is parsed from the value's end (greedy subject): a subject
- * name may itself contain the " — " separator (a material named
- * "Pipe — 10 ft"), and splitting on the first separator made such a
- * claim unparseable, so the gate skipped it and the model's repeat of
- * the admitted price read as invented (DES-4 leg-2 residual). Subject
- * and tail match `[\s\S]`, not `.`: a subject name may also carry an
- * internal newline ("PVC Pipe\nSchedule 40"), which `.` cannot cross. */
+ * "" when the claim carries no unit (e.g. a derived total).
+ *
+ * Boundary selection: neither the first nor the last " — " is reliably
+ * the subject/amount boundary. A subject name may itself contain the
+ * separator (a material named "Pipe — 10 ft"), and splitting on the
+ * first separator made such a claim unparseable, so the gate skipped
+ * it and the model's repeat of the admitted price read as invented
+ * (DES-4 leg-2 residual). But the unit is unsanitized too — a custom
+ * unit "box — $3" yields "Pipe — $2.00 per box — $3", where greedy
+ * last-boundary parsing selected the unit's "$3" as the amount and
+ * the send builder's "Pipe — $2.00" draft no longer matched its own
+ * claim. So scan every " — $" boundary left to right and take the
+ * FIRST whose tail after the money token is canonical — empty (or
+ * whitespace) or " per <unit>" — which is the only tail the claim
+ * builder (`amountValue`) ever emits. That keeps "Pipe — 10 ft —
+ * $8.25 per ft" (the first separator is not a money boundary), skips
+ * a money token inside the subject ("Pipe — $5 deposit — $8.25 per
+ * ft": the "$5" tail " deposit …" is not canonical), and stops at
+ * the real price before a separator-bearing unit. When no boundary
+ * has a canonical tail, fall back to the last boundary — the prior
+ * greedy behavior — so a non-canonical tail still parses instead of
+ * dropping the claim. One form stays genuinely ambiguous in this
+ * string encoding: a subject itself ending " — $5 per box" before
+ * the real price is indistinguishable from the unit case, and the
+ * earliest canonical boundary wins. Subject and tail match `[\s\S]`,
+ * not `.`: a subject name may also carry an internal newline
+ * ("PVC Pipe\nSchedule 40"), which `.` cannot cross. */
 function parseAmountClaimValue(value: string): { subjectName: string; cents: number; unit: string } | null {
-  const match = /^([\s\S]*) — (\$\s?[\d,]+(?:\.\d{1,2})?)([\s\S]*)$/.exec(value);
-  if (!match) return null;
-  const subjectName = match[1].trim();
-  if (!subjectName) return null;
-  return {
-    subjectName,
-    cents: parseMoneyCents(match[2]),
-    unit: parseUnitAfterMoney(match[3]),
-  };
+  const boundaryPattern = / — (\$\s?[\d,]+(?:\.\d{1,2})?)/g;
+  let fallback: { subjectName: string; cents: number; unit: string } | null = null;
+  for (const match of value.matchAll(boundaryPattern)) {
+    const subjectName = value.slice(0, match.index).trim();
+    if (!subjectName) continue;
+    const tail = value.slice(match.index + match[0].length);
+    const parsed = {
+      subjectName,
+      cents: parseMoneyCents(match[1]),
+      unit: parseUnitAfterMoney(tail),
+    };
+    if (/^\s*$/.test(tail) || /^\s+per(?:\s+[\s\S]*)?$/.test(tail)) return parsed;
+    fallback = parsed;
+  }
+  return fallback;
 }
 
 /**
