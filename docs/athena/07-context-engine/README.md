@@ -404,6 +404,8 @@ The Gemini adapter estimates spend from reported usage. The stateless adapter se
 
 The optional monthly guard uses the same scoped spend ledger with UTC calendar-month bounds. Context assembly stays read-only. The provider call continues after the spend lookup transaction has closed.
 
+The personal Memory view reads saved values directly through A7. Opening it requests no context assembly and sends no values to a model.
+
 ## S028 boundary
 
 Estimate-to-proposal verification in PR #338 uses the existing authenticated Athena context, permission, and audit/event seams. It does not authorize autonomous AI writes, provider changes, or cross-tenant context expansion.

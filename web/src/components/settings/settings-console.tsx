@@ -978,6 +978,23 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
           {selectedSection.id === "ai" ? <StatusGrid items={[athenaDraftStatus]} /> : null}
           {selectedSection.id === "ai" && initialWorkspaceData.canManageWorkspace ? <AthenaOrganizationPolicy /> : null}
 
+          {selectedSection.id === "ai" ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
+              <div>
+                <h3 className="text-sm font-medium text-foreground">Personal memory</h3>
+                <p className="mt-1 text-sm text-muted-foreground">Review what Athena has saved for you in this workspace.</p>
+              </div>
+              <Link
+                href="/settings/athena/memory"
+                prefetch={false}
+                onNavigate={confirmSettingsNavigation}
+                className={buttonVariants({ variant: "outline", className: "min-h-10" })}
+              >
+                View saved memories
+              </Link>
+            </div>
+          ) : null}
+
           {selectedSection.id === "costbook" ? (
             <div className="flex flex-col gap-3 rounded-xl border border-success/25 bg-success/5 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
               <div>
