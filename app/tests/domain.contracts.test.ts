@@ -22,6 +22,17 @@ describe("Project lifecycle compatibility", () => {
     expect(canTransitionProjectStatus("awarded", "active")).toBe(true);
     expect(canTransitionProjectStatus("lead", "awarded")).toBe(false);
   });
+
+  it("lets an awarded project complete directly (small jobs finish without an active phase)", () => {
+    // Dec 11, 2026 defect: demo projects stuck at Awarded with paid invoices
+    // could not be set Completed — the transition map only allowed
+    // active -> completed, so the API 409 crashed the project page.
+    expect(canTransitionProjectStatus("awarded", "completed")).toBe(true);
+    expect(canTransitionProjectStatus("active", "completed")).toBe(true);
+    // Not-yet-won projects still cannot jump straight to completed.
+    expect(canTransitionProjectStatus("lead", "completed")).toBe(false);
+    expect(canTransitionProjectStatus("estimating", "completed")).toBe(false);
+  });
 });
 
 describe("Estimate lifecycle compatibility", () => {

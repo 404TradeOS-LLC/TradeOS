@@ -265,3 +265,34 @@ describe("projectsController customer association and scope persistence", () => 
     expect(mockPrisma.project.update).not.toHaveBeenCalled();
   });
 });
+
+describe("projectsController.updateStatus", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("completes an awarded project directly (paid-invoice demo projects stuck at Awarded)", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1", status: "awarded" });
+    mockPrisma.project.update.mockResolvedValue({ id: "project-1", orgId: "org-1", status: "completed" });
+    recordActivityMock.mockResolvedValue(undefined);
+    const { req, res } = mockReqRes("org-1", "project-1");
+    req.body = { status: "completed" };
+
+    await projectsController.updateStatus(req, res);
+
+    expect(mockPrisma.project.update).toHaveBeenCalledWith({
+      where: { id: "project-1" },
+      data: { status: "completed" },
+    });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ id: "project-1", status: "completed" }));
+  });
+
+  it("still rejects a genuinely invalid transition with 409 and no mutation", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1", status: "lead" });
+    const { req, res } = mockReqRes("org-1", "project-1");
+    req.body = { status: "completed" };
+
+    await expect(projectsController.updateStatus(req, res)).rejects.toMatchObject({ statusCode: 409 });
+    expect(mockPrisma.project.update).not.toHaveBeenCalled();
+  });
+});

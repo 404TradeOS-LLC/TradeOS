@@ -305,7 +305,10 @@ export function normalizeDisplayStatus(status: string): string {
 const projectTransitions: Record<ProjectStatus, readonly ProjectStatus[]> = {
   lead: ["estimating", "archived"],
   estimating: ["awarded", "on_hold", "archived"],
-  awarded: ["active", "on_hold", "archived"],
+  // awarded -> completed is deliberate: small jobs are routinely won, done,
+  // and paid without ever passing through an "active" phase. Forbidding it
+  // stranded paid projects at Awarded (Dec 11, 2026 defect).
+  awarded: ["active", "on_hold", "completed", "archived"],
   active: ["on_hold", "completed", "archived"],
   on_hold: ["estimating", "awarded", "active", "archived"],
   completed: ["archived"],

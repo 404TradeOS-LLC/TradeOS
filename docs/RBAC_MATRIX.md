@@ -72,6 +72,8 @@ Change-order reads require `billing.read`; change-order creation, edits, line-it
 
 S008 changes estimate lifecycle normalization only. It does not change estimate permissions, roles, organization scoping, or the existing `crm.read`/`crm.write` boundaries.
 
+Project status changes (`PATCH /api/v1/projects/:id/status`) require `crm.write` and tenant scope, unchanged by the `awarded -> completed` transition allowance; the web dropdown filtering and error notice are presentation only and grant no permission.
+
 ## Tenant-boundary behavior
 
 - all roles are tenant-scoped by organization membership
