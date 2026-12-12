@@ -17,7 +17,17 @@ export interface SupplierIdentityTextAttributes {
 const CANONICAL_SPF_STUD_PATTERN =
   /^LUMBER\.SPF\.STUD\.(\d+X\d+)\.(\d+(?:_\d+_\d+)?IN)$/;
 
+/**
+ * The governed pilot registry keys the 8 ft stud as
+ * LUMBER.SPF.2X4.8FT.STUD (canonicalProductMatcher.ts), not the
+ * STUD.2X4.96IN form the precut lengths use. Every 96 in / 8 ft SPF
+ * 2x4 stud vocabulary must canonicalize to that single pilot key so
+ * imported evidence and price resolution agree on one identity (#1412).
+ */
+export const SPF_2X4_8FT_STUD_CANONICAL_KEY = "LUMBER.SPF.2X4.8FT.STUD";
+
 const GOVERNED_SPF_STUD_CANONICAL_KEYS = new Set([
+  SPF_2X4_8FT_STUD_CANONICAL_KEY,
   "LUMBER.SPF.STUD.2X4.92_5_8IN",
   "LUMBER.SPF.STUD.2X4.104_5_8IN",
   "LUMBER.SPF.STUD.2X4.116_5_8IN",
@@ -76,6 +86,23 @@ export function supplierCanonicalAliasesForTradeOsIdentity(
 ): string[] {
   const identity = parseTradeOsCanonicalMaterialIdentity(canonicalMaterialKey);
   if (!identity) return [];
+
+  if (identity.canonicalMaterialKey === SPF_2X4_8FT_STUD_CANONICAL_KEY) {
+    // Legacy rows may carry the 96IN dotted form or supplier alias
+    // vocabularies; all denote the same governed 8 ft stud identity.
+    return [
+      SPF_2X4_8FT_STUD_CANONICAL_KEY,
+      "LUMBER.SPF.STUD.2X4.96IN",
+      "LUMBER.SPF.2X4.96IN.STUD",
+      "LUMBER-SPF-2X4-8FT-STUD",
+      "LUMBER-SPF-2X4-96-STUD",
+      "LUMBER-SPF-2X4-96IN-STUD",
+      "STUD-SPF-2X4-8FT",
+      "STUD-SPF-2X4-96",
+      "LUMBER-SPF-STUD-2X4-8FT",
+      "LUMBER-SPF-STUD-2X4-96",
+    ];
+  }
 
   const canonicalLength = formatLengthSegment(identity.lengthInches);
   const sourceLength = canonicalLength.replace(/IN$/, "");
@@ -222,6 +249,19 @@ function parseSupplierSpfStudKey(
 function parseTradeOsSpfStudCanonicalKey(
   key: string
 ): TradeOsCanonicalMaterialIdentity | null {
+  const pilotMatch = key.match(/^LUMBER\.SPF\.(2X4)\.(?:8FT|96IN)\.STUD$/);
+  if (pilotMatch) {
+    return {
+      canonicalMaterialKey: SPF_2X4_8FT_STUD_CANONICAL_KEY,
+      family: "LUMBER",
+      species: "SPF",
+      productType: "STUD",
+      nominalSize: normalizeNominalSize(pilotMatch[1]),
+      lengthInches: 96,
+      comparisonUnit: "EACH",
+    };
+  }
+
   const match = key.match(CANONICAL_SPF_STUD_PATTERN);
   if (!match) return null;
 
@@ -279,6 +319,9 @@ function parseCanonicalLengthSegment(segment: string): number | null {
 }
 
 function buildSpfStudCanonicalKey(nominalSize: string, lengthInches: number): string {
+  if (normalizeNominalSize(nominalSize) === "2X4" && Math.abs(lengthInches - 96) < 0.0001) {
+    return SPF_2X4_8FT_STUD_CANONICAL_KEY;
+  }
   return `LUMBER.SPF.STUD.${normalizeNominalSize(nominalSize)}.${formatLengthSegment(lengthInches)}`;
 }
 

@@ -106,7 +106,10 @@ describe("CostbookPricingService", () => {
           gte: new Date("2026-07-04T12:00:00.000Z"),
           lte: new Date("2026-10-02T12:00:00.000Z"),
         },
-        supplierProduct: { canonicalMaterialKey: { in: ["LUMBER.SPF.2X4.8FT.STUD"] } },
+        supplierProduct: { canonicalMaterialKey: { in: expect.arrayContaining([
+          "LUMBER.SPF.2X4.8FT.STUD",
+          "LUMBER.SPF.STUD.2X4.96IN",
+        ]) } },
         OR: expect.arrayContaining([
           expect.objectContaining({
             normalizedUnitPrice: { not: null },
@@ -180,6 +183,54 @@ describe("CostbookPricingService", () => {
       canonicalMaterialKey: "LUMBER.SPF.STUD.2X4.92_5_8IN",
       selectedPrice: 4.25,
     });
+  });
+
+  it("resolves legacy 96IN stud evidence through the 8 ft pilot key (#1412)", async () => {
+    mockPrisma.supplierPriceObservation.findMany.mockResolvedValue([{
+      id: "obs-8ft-stud",
+      normalizedUnitPrice: 3.98,
+      effectivePrice: 3.98,
+      salePrice: null,
+      regularPrice: 3.98,
+      currency: "USD",
+      normalizedUnit: "EACH",
+      purchaseUnit: "EA",
+      sourceConfidence: "high",
+      observedAt: new Date("2026-09-28T14:02:00.000Z"),
+      storeName: "Terre Haute",
+      postalCode: "47802",
+      sourceUrl: "https://example.test/8ft-stud",
+      supplierProduct: {
+        name: "2 in. x 4 in. x 8 ft. SPF Stud",
+        description: null,
+        packageDescription: null,
+        purchaseUnit: "EA",
+        supplier: { id: "supplier-1", name: "Example Supplier" },
+      },
+    }]);
+
+    for (const requestedKey of [
+      "LUMBER.SPF.2X4.8FT.STUD",
+      "LUMBER.SPF.STUD.2X4.96IN",
+      "LUMBER-SPF-2X4-8FT-STUD",
+    ]) {
+      const resolved = await new CostbookPricingService().resolveCanonicalPrice("org-1", {
+        canonicalMaterialKey: requestedKey,
+        now: new Date("2026-10-02T12:00:00.000Z"),
+      });
+      expect(resolved).toMatchObject({
+        canonicalMaterialKey: "LUMBER.SPF.2X4.8FT.STUD",
+        selectedPrice: 3.98,
+      });
+      const query = mockPrisma.supplierPriceObservation.findMany.mock.calls.at(-1)?.[0];
+      expect(query.where.supplierProduct.canonicalMaterialKey.in).toEqual(
+        expect.arrayContaining([
+          "LUMBER.SPF.2X4.8FT.STUD",
+          "LUMBER.SPF.STUD.2X4.96IN",
+          "LUMBER-SPF-2X4-8FT-STUD",
+        ])
+      );
+    }
   });
 
   it("keeps legacy supplier aliases queryable without treating them as canonical identity", async () => {
