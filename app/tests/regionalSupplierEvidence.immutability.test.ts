@@ -157,6 +157,29 @@ describe("RegionalSupplierEvidenceService immutable observation history", () => 
     }));
   });
 
+  it.each([
+    "LUMBER.SPF.2X4.8FT.STUD",
+    "LUMBER.SPF.STUD.2X4.96IN",
+    "LUMBER-SPF-2X4-8FT-STUD",
+  ])("stores imported 8 ft stud evidence %s under the governed pilot key (#1412)", async (incomingKey) => {
+    observationFindUnique.mockResolvedValue(null);
+
+    await new RegionalSupplierEvidenceService().ingest({
+      ...input,
+      products: [{
+        supplierProductKey: "SKU-1",
+        name: "2 in. x 4 in. x 8 ft. SPF Stud",
+        canonicalMaterialKey: incomingKey,
+      }],
+    });
+
+    expect(supplierProductUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        canonicalMaterialKey: "LUMBER.SPF.2X4.8FT.STUD",
+      }),
+    }));
+  });
+
   it("keeps a conflicting re-import from clearing a human-reviewed canonical link", async () => {
     observationFindUnique.mockResolvedValue(null);
 
