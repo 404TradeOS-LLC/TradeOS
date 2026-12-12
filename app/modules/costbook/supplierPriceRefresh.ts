@@ -72,12 +72,12 @@ const BLOCKED_SUPPLIERS: Record<string, { code: RefreshBlockedCode; message: str
   LOWES: {
     code: "store_scoped_pricing_required",
     message:
-      "Lowe's pricing is store-scoped (Terre Haute #0215) and workbook product URLs largely no longer resolve; refresh needs a store-set live session or a branch quote.",
+      "Lowe's pricing is store-scoped (Terre Haute #0215); claimed workbook SKUs are synthetic (Top-100 audit 2026-12-11: 27 verified exact identifiers, 51 ambiguous, 22 not found) and pages state no local price without a store session. Refresh needs a store-set live session or a branch quote.",
   },
   HOME_DEPOT: {
     code: "store_scoped_pricing_required",
     message:
-      "Home Depot pricing is store-scoped and workbook product URLs largely no longer resolve; refresh needs a store-set live session or a branch quote.",
+      "Home Depot pricing is store-scoped; claimed workbook SKUs are largely synthetic (Top-100 audit 2026-12-11: 37 verified exact identifiers, 60 ambiguous, 3 not found), generic lumber/panels carry regional duplicate Internet #s, and pages state no local price without a store session. Refresh needs a store-set live session or a branch quote.",
   },
   MENARDS: {
     code: "store_scoped_pricing_required",
