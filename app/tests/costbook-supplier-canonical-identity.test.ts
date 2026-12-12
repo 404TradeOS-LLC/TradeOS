@@ -17,6 +17,41 @@ describe("Costbook supplier canonical identity", () => {
     expect(resolveTradeOsCanonicalMaterialKey(sourceKey)).toBe(expected);
   });
 
+  it.each([
+    "LUMBER.SPF.2X4.8FT.STUD",
+    "LUMBER.SPF.STUD.2X4.96IN",
+    "LUMBER.SPF.2X4.96IN.STUD",
+    "LUMBER-SPF-2X4-8FT-STUD",
+    "LUMBER-SPF-2X4-96-STUD",
+    "LUMBER-SPF-2X4-96IN-STUD",
+    "STUD-SPF-2X4-8FT",
+    "STUD-SPF-2X4-96",
+    "LUMBER-SPF-STUD-2X4-96",
+  ])("canonicalizes 8 ft stud vocabulary %s to the governed pilot key (#1412)", (sourceKey) => {
+    expect(resolveTradeOsCanonicalMaterialKey(sourceKey))
+      .toBe("LUMBER.SPF.2X4.8FT.STUD");
+  });
+
+  it("parses the 8 ft pilot key and enumerates legacy 96IN aliases (#1412)", () => {
+    expect(parseTradeOsCanonicalMaterialIdentity("LUMBER.SPF.2X4.8FT.STUD"))
+      .toMatchObject({
+        canonicalMaterialKey: "LUMBER.SPF.2X4.8FT.STUD",
+        nominalSize: "2X4",
+        lengthInches: 96,
+      });
+    expect(supplierCanonicalAliasesForTradeOsIdentity("LUMBER.SPF.2X4.8FT.STUD"))
+      .toEqual(expect.arrayContaining([
+        "LUMBER.SPF.2X4.8FT.STUD",
+        "LUMBER.SPF.STUD.2X4.96IN",
+        "LUMBER-SPF-2X4-8FT-STUD",
+      ]));
+    expect(canonicalIdentityConflictsWithProductText(
+      "LUMBER.SPF.2X4.8FT.STUD",
+      "2 in. x 4 in. x 92-5/8 in. SPF Precut Stud"
+    )).toBe(true);
+    expect(resolveTradeOsCanonicalMaterialKey("LUMBER-SPF-2X6-8FT-STUD")).toBeNull();
+  });
+
   it("keeps materially different precut lengths as different canonical identities", () => {
     expect(canonicalMaterialKeysEquivalent(
       "LUMBER-SPF-2X4-92_5_8-STUD",
