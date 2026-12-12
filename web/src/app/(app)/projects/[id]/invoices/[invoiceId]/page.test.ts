@@ -105,3 +105,19 @@ test("the invoice detail page does not fetch an estimate for full invoices", () 
   const source = readPageSource();
   assert.match(source, /const estimate =\s*invoice\.type === "progress" && invoice\.estimateId/);
 });
+
+// Canonical Money frames 40:2 (desktop) / 42:8 (mobile) show an
+// Invoice / Relationship row — Customer, Job, Estimate, Contract.
+// The invoice record links estimateId/proposalId; those relations
+// render as links whenever present, for full and progress invoices
+// alike, without an extra fetch (the version label reuses the
+// progress-only estimate read above).
+test("the invoice detail page links the related estimate and proposal when present", () => {
+  const source = readPageSource();
+  assert.match(source, /\{invoice\.estimateId \? \(/);
+  assert.match(source, /href=\{`\/projects\/\$\{projectId\}\/estimates\/\$\{invoice\.estimateId\}`\}/);
+  assert.match(source, /Billed from this estimate/);
+  assert.match(source, /\{invoice\.proposalId \? \(/);
+  assert.match(source, /href=\{`\/projects\/\$\{projectId\}\/proposals\/\$\{invoice\.proposalId\}`\}/);
+  assert.match(source, /Sent to the customer as this proposal/);
+});

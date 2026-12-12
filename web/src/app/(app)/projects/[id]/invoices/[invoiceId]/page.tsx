@@ -172,6 +172,30 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                 </Link>
                 <p className="mt-1 text-xs text-muted-foreground">{project.siteAddress ?? "No site address saved"}</p>
               </div>
+              {invoice.estimateId ? (
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Estimate</p>
+                  <Link
+                    href={`/projects/${projectId}/estimates/${invoice.estimateId}`}
+                    className="mt-1 block text-sm font-medium text-foreground underline-offset-4 hover:underline"
+                  >
+                    {estimate ? `Estimate #${estimate.version}` : "Linked estimate"}
+                  </Link>
+                  <p className="mt-1 text-xs text-muted-foreground">Billed from this estimate</p>
+                </div>
+              ) : null}
+              {invoice.proposalId ? (
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Proposal</p>
+                  <Link
+                    href={`/projects/${projectId}/proposals/${invoice.proposalId}`}
+                    className="mt-1 block text-sm font-medium text-foreground underline-offset-4 hover:underline"
+                  >
+                    Linked proposal
+                  </Link>
+                  <p className="mt-1 text-xs text-muted-foreground">Sent to the customer as this proposal</p>
+                </div>
+              ) : null}
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Status</p>
                 <div className="mt-1"><StatusBadge status={displayStatus} /></div>
