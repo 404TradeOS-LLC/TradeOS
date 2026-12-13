@@ -36,16 +36,26 @@ function MoneyMetric({
   value,
   helper,
   emphasis = false,
+  mobileHero = false,
 }: {
   label: string;
   value: string;
   helper?: string;
   emphasis?: boolean;
+  mobileHero?: boolean;
 }) {
+  // DES-7 mobile composition: on phone width the open Balance due is the
+  // hero metric — first in the stack and larger — while `sm` and up keep
+  // the three-column summary exactly as before (order and size restored).
+  const containerClass = mobileHero
+    ? "order-first rounded-xl border border-primary/40 bg-primary/10 p-5 sm:order-none sm:border-primary/25 sm:bg-primary/5 sm:p-4"
+    : emphasis
+      ? "rounded-xl border border-primary/25 bg-primary/5 p-4"
+      : "rounded-xl border border-border/70 bg-card p-4";
   return (
-    <div className={emphasis ? "rounded-xl border border-primary/25 bg-primary/5 p-4" : "rounded-xl border border-border/70 bg-card p-4"}>
+    <div className={containerClass}>
       <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">{label}</p>
-      <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-foreground">{value}</p>
+      <p className={`mt-1 font-mono font-semibold tabular-nums text-foreground ${mobileHero ? "text-4xl sm:text-2xl" : "text-2xl"}`}>{value}</p>
       {helper ? <p className="mt-1 text-xs text-muted-foreground">{helper}</p> : null}
     </div>
   );
@@ -99,6 +109,17 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   const showMoreBillingActions = canMarkPaidWithoutPayment || canVoidInvoice;
   const sentLabel = invoice.sentAt ? `Sent ${formatDate(invoice.sentAt)}` : "Not sent yet";
   const dueLabel = invoice.dueDate ? `Due ${formatDate(invoice.dueDate)}` : "No due date";
+  // Canonical Money frame 40:2 Money Summary has a 4th "Billing"
+  // metric: Final / Full contract value, or Progress with the percent
+  // billed. Derived from the same type/percentComplete truth the
+  // Billing card's Type cell already shows; no new fetch.
+  const billingMetricValue = invoice.type === "progress" ? "Progress" : "Final";
+  const billingMetricHelper =
+    invoice.type === "progress"
+      ? invoice.percentComplete != null
+        ? `${invoice.percentComplete}% complete billed`
+        : "Progress billing"
+      : "Full contract value";
   // DES-7 (d): a failed manual record-payment attempt is the Payment
   // Failure state. The banner below shows it with the recorded reason
   // while it is the latest payment outcome; a later successful recorded
@@ -129,7 +150,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
         </div>
       ) : null}
 
-      <section className="grid gap-3 sm:grid-cols-3" aria-label="Invoice financial summary">
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Invoice financial summary">
         <MoneyMetric label="Invoice total" value={formatInvoiceCurrency(invoice.amount)} />
         <MoneyMetric
           label="Paid"
@@ -141,7 +162,9 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           value={formatInvoiceCurrency(invoice.balanceDue)}
           helper={dueLabel}
           emphasis={hasOpenBalance}
+          mobileHero={hasOpenBalance && !isVoided}
         />
+        <MoneyMetric label="Billing" value={billingMetricValue} helper={billingMetricHelper} />
       </section>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
