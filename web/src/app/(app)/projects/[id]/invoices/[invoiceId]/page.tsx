@@ -36,16 +36,26 @@ function MoneyMetric({
   value,
   helper,
   emphasis = false,
+  mobileHero = false,
 }: {
   label: string;
   value: string;
   helper?: string;
   emphasis?: boolean;
+  mobileHero?: boolean;
 }) {
+  // DES-7 mobile composition: on phone width the open Balance due is the
+  // hero metric — first in the stack and larger — while `sm` and up keep
+  // the three-column summary exactly as before (order and size restored).
+  const containerClass = mobileHero
+    ? "order-first rounded-xl border border-primary/40 bg-primary/10 p-5 sm:order-none sm:border-primary/25 sm:bg-primary/5 sm:p-4"
+    : emphasis
+      ? "rounded-xl border border-primary/25 bg-primary/5 p-4"
+      : "rounded-xl border border-border/70 bg-card p-4";
   return (
-    <div className={emphasis ? "rounded-xl border border-primary/25 bg-primary/5 p-4" : "rounded-xl border border-border/70 bg-card p-4"}>
+    <div className={containerClass}>
       <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">{label}</p>
-      <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-foreground">{value}</p>
+      <p className={`mt-1 font-mono font-semibold tabular-nums text-foreground ${mobileHero ? "text-4xl sm:text-2xl" : "text-2xl"}`}>{value}</p>
       {helper ? <p className="mt-1 text-xs text-muted-foreground">{helper}</p> : null}
     </div>
   );
@@ -152,6 +162,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           value={formatInvoiceCurrency(invoice.balanceDue)}
           helper={dueLabel}
           emphasis={hasOpenBalance}
+          mobileHero={hasOpenBalance}
         />
         <MoneyMetric label="Billing" value={billingMetricValue} helper={billingMetricHelper} />
       </section>

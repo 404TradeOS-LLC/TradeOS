@@ -139,3 +139,18 @@ test("voided invoices never present a collection next action", async () => {
   assert.match(source, /Invoice voided/);
   assert.match(source, /not presented as money that still needs collection/);
 });
+
+// DES-7 mobile Balance Due hero: with an open balance, phone width leads
+// the financial summary with Balance due, larger than the other metrics;
+// `sm` and up restore the three-column order and size, so desktop is
+// unchanged. A zero/paid balance gets no hero.
+test("mobile invoice detail leads with an open Balance due hero", async () => {
+  const source = await readSource("./page.tsx");
+
+  assert.match(source, /mobileHero=\{hasOpenBalance\}/);
+  assert.match(source, /order-first rounded-xl border border-primary\/40 bg-primary\/10 p-5 sm:order-none/);
+  assert.match(source, /mobileHero \? "text-4xl sm:text-2xl" : "text-2xl"/);
+  // Hero styling is scoped to the metric that opts in; the summary grid
+  // itself keeps its desktop three-column composition.
+  assert.match(source, /<section className="grid gap-3 sm:grid-cols-3" aria-label="Invoice financial summary">/);
+});
