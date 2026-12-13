@@ -121,3 +121,17 @@ test("the invoice detail page links the related estimate and proposal when prese
   assert.match(source, /href=\{`\/projects\/\$\{projectId\}\/proposals\/\$\{invoice\.proposalId\}`\}/);
   assert.match(source, /Sent to the customer as this proposal/);
 });
+
+// Canonical Money frame 40:2 Money Summary has four metrics; the 4th
+// is Billing — Final / Full contract value, or Progress with the
+// percent billed — derived from the invoice type/percentComplete
+// already on the record, with no extra fetch.
+test("the invoice Money Summary shows the Billing metric as its fourth metric", () => {
+  const source = readPageSource();
+  assert.match(source, /aria-label="Invoice financial summary"/);
+  assert.match(source, /label="Billing" value=\{billingMetricValue\} helper=\{billingMetricHelper\}/);
+  assert.match(source, /invoice\.type === "progress" \? "Progress" : "Final"/);
+  assert.match(source, /invoice\.percentComplete != null/);
+  assert.match(source, /"Full contract value"/);
+  assert.match(source, /sm:grid-cols-2 lg:grid-cols-4/);
+});
