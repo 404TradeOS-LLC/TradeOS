@@ -162,7 +162,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           value={formatInvoiceCurrency(invoice.balanceDue)}
           helper={dueLabel}
           emphasis={hasOpenBalance}
-          mobileHero={hasOpenBalance}
+          mobileHero={hasOpenBalance && !isVoided}
         />
         <MoneyMetric label="Billing" value={billingMetricValue} helper={billingMetricHelper} />
       </section>

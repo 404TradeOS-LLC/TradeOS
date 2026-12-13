@@ -107,7 +107,7 @@ Figma-to-code reconciliation against canonical Money frames `40:2` (Invoice / De
 
 ## Invoice detail mobile Balance Due hero (2026-12-13, branch `fix/invoice-mobile-balance-due-hero`)
 
-DES-7 design-lane residual verified real on `main` `1a1ac1ba`: at phone width the invoice financial summary stacked Invoice total → Paid → Balance due at equal size, so the amount still owed was third and no more prominent than the rest. With an open balance, Balance due is now the mobile hero metric — first in the stack, larger type, stronger copper tint — while `sm` and up restore the previous three-column order, size, and tint exactly, so desktop is unchanged. A zero/paid balance gets no hero. Contract coverage in `invoice-workspace-contract.test.ts`; staging visual verification at 390px owed after merge + promotion.
+DES-7 design-lane residual verified real on `main` `1a1ac1ba`: at phone width the invoice financial summary stacked Invoice total → Paid → Balance due at equal size, so the amount still owed was third and no more prominent than the rest. With an open balance, Balance due is now the mobile hero metric — first in the stack, larger type, stronger copper tint — while `sm` and up restore the previous three-column order, size, and tint exactly, so desktop is unchanged. A zero/paid balance gets no hero, and neither does a voided invoice (its retained `balanceDue` is not money awaiting collection). Contract coverage in `invoice-workspace-contract.test.ts`; staging visual verification at 390px owed after merge + promotion.
 
 ## CRM pipeline counts reconcile with project statuses (2026-12-11, branch `fix/dashboard-pipeline-counts`)
 
