@@ -145,6 +145,7 @@ import { createCostbookCodeReferencesTool, COSTBOOK_CODE_REFERENCES_TOOL_ID } fr
 import { defineTool } from "../modules/athena-tool-sdk";
 import { z } from "zod";
 import { createEstimateCreateTool } from "../modules/athena-tools/estimator/createEstimate.tool";
+import { createAssignCrewTool } from "../modules/athena-tools/scheduling/assignCrew.tool";
 import { getRolePermissions } from "../domain";
 
 const baseEnv = { ATHENA_PROVIDER_MODE: "fake" } as NodeJS.ProcessEnv;
@@ -1301,6 +1302,56 @@ describe("AthenaKernelService", () => {
       expect(executeCount).toBe(1);
       expect(result.success).toBe(true);
       expect(result.state).toBe("succeeded");
+    });
+
+    it("discovers assign-crew from an explicit-identifier mutate request and executes it through the unchanged gates", async () => {
+      const jobId = "11111111-1111-4111-8111-111111111111";
+      const crewGroupId = "22222222-2222-4222-8222-222222222222";
+      const assignCrewToJob = jest.fn(async () => ({
+        jobId,
+        crewGroupId,
+        crewAssignmentId: "crew-assignment-1",
+        leadUserId: null,
+        members: [{ userId: "tech-1", outcome: "assigned" }],
+        athenaEvent: null,
+      }));
+      const toolRegistry = createAthenaToolRegistry();
+      toolRegistry.register(createAssignCrewTool({ crewGroups: { assignCrewToJob } as never }));
+
+      const service = new AthenaKernelService();
+      const result = await service.handleRequest({
+        request: { message: `Assign crew ${crewGroupId} to job ${jobId}`, requestSource: "http" },
+        actor: actor(),
+        requestId: "req-assign-crew-discovery",
+        env: actionEnv,
+        toolRegistry,
+      });
+
+      expect(assignCrewToJob).toHaveBeenCalledTimes(1);
+      expect(assignCrewToJob).toHaveBeenCalledWith(expect.objectContaining({ jobId, crewGroupId, orgId: "org-1" }));
+      expect(result.success).toBe(true);
+      expect(result.state).toBe("succeeded");
+    });
+
+    it("still denies an assign request without explicit identifiers - discovery fails closed", async () => {
+      const assignCrewToJob = jest.fn(async () => {
+        throw new Error("must not execute");
+      });
+      const toolRegistry = createAthenaToolRegistry();
+      toolRegistry.register(createAssignCrewTool({ crewGroups: { assignCrewToJob } as never }));
+
+      const service = new AthenaKernelService();
+      const result = await service.handleRequest({
+        request: { message: "Assign the framing crew to the Friday job", requestSource: "http" },
+        actor: actor(),
+        requestId: "req-assign-crew-no-ids",
+        env: actionEnv,
+        toolRegistry,
+      });
+
+      expect(assignCrewToJob).not.toHaveBeenCalled();
+      expect(result.success).toBe(false);
+      expect(result.state).toBe("denied");
     });
 
     it("never executes a tool_call step when ATHENA_ACTION_ENGINE_ENABLED is false, even for an allow decision - preserves A5 behavior", async () => {

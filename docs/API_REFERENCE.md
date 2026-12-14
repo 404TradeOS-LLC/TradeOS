@@ -894,9 +894,22 @@ Project Athena A12 business tools (`app/modules/athena-tools/**`) add no new RES
 - exposes no separate tool-specific mutation endpoints;
 - plans tools by router intent only: `dispatch_overview` discovers the read-only
   dispatcher tools, `code_references` discovers the reviewed-reference tool,
-  and other read-only intents fall through to the draft path. Genuine mutations are still
-  denied (2026-11-25 draft-refusal regression fix - plain schedule questions
-  were previously denied as mutations or failed tool input validation).
+  and other read-only intents fall through to the draft path. Since 2026-12-14
+  a `mutate_business_record` request discovers exactly one mutating tool when
+  it parses exactly as an explicit-identifier assignment
+  (`app/modules/athena-router/assignRequest.ts`): `assign crew [group] <guid>
+  to job <guid>` / `assign technicians <guid>[, <guid>...] to job <guid>`
+  discovers `tradeos.athena.tools.scheduling.assign-crew`, and `assign
+  technician <guid> to job <guid> [as lead|technician|helper]` discovers
+  `tradeos.athena.tools.dispatcher.assign-technician`; `to this job` takes
+  the job id from `selectedScope.jobId`. Crew/technician names, partial ids,
+  unknown roles, and trailing extra instructions do not parse — name-based
+  resolution is not wired — and every other mutation keeps the prior
+  `needs_clarification` plan and policy denial. A discovered candidate runs
+  through the unchanged per-step `dispatch.manage` permission check,
+  security-risk engine, confirmation (including voice confirmation), and
+  action-engine gates; `overrideConflict`/`leadUserId` are not parseable from
+  chat and stay Dispatch UI actions. Request/response shape is unchanged.
 
 Each kernel response includes `contextUsed: Array<{ providerId: string; label: string; itemCount: number; claims?: Array<{ claimId: string; state: ClaimState }> }>` (AIE-005 Slice 4, 2026-12-02: each entry carries the claims built from its section — claim id + assembly state per claim). The array describes provider sections with a positive item count admitted to the assembled context for a generated draft or successful tool response. Requests without a contribution or without a draft or successful tool response return `[]`. Since DES-4 D3 (2026-12-11), an attached `selectedScope` also requests context assembly even when the message text matches no router keyword intent: `jobId` derives the `dispatch_overview` intent, `estimateId` derives `estimate_review`, and a bare `customerId` derives `customer_summary`; these are unioned with the router's requested intents. The request/response shapes are unchanged, and provider permission checks and RLS scoping still decide what is admitted — a scoped turn whose providers contribute nothing still returns `contextUsed: []`. An entry whose section yielded no claims omits the `claims` field. Claim ids are deterministic hashes and states are enums — the field carries no raw text, record ids, or internal source ids. The response exposes metadata only. HTTP errors generated before a kernel response retain their existing shape.
 

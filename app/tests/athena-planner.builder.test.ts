@@ -17,6 +17,24 @@ describe("buildAthenaPlan", () => {
     expect(plan.assumptions).toEqual(["No registered tool exists for this capability."]);
   });
 
+  it("produces draft tool_call steps for mutate_business_record when a candidate was discovered (assign-crew wiring)", () => {
+    const registry = createAthenaToolRegistry();
+    registry.register(createEchoFixtureTool());
+    const plan = buildAthenaPlan({
+      routerResult: { intent: "mutate_business_record", riskHint: "high" },
+      candidateTools: [{ toolId: "tradeos.athena.fixture.echo", toolVersion: "1.0.0", summary: "Assign.", input: { jobId: "job-1" } }],
+      toolRegistry: registry,
+      planId: "plan-mutate",
+    });
+
+    expect(() => assertValidAthenaPlan(plan)).not.toThrow();
+    expect(plan.status).toBe("draft");
+    expect(plan.risk).toBe("high");
+    expect(plan.steps).toEqual([
+      { kind: "tool_call", stepId: expect.any(String), toolId: "tradeos.athena.fixture.echo", toolVersion: "1.0.0", summary: "Assign.", input: { jobId: "job-1" } },
+    ]);
+  });
+
   it("produces a ready plan with zero steps when no candidate tools exist (the only real A5 case today)", () => {
     const registry = createAthenaToolRegistry();
     const plan = buildAthenaPlan({ routerResult: { intent: "draft_response", riskHint: "low" }, candidateTools: [], toolRegistry: registry, planId: "plan-2" });

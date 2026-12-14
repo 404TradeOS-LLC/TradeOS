@@ -19,6 +19,7 @@ import { buildAthenaPlan } from "../athena-planner/planner";
 import { assertValidAthenaPlan } from "../athena-planner/resultValidation";
 import type { AthenaPlanCandidateTool } from "../athena-planner/types";
 import { evaluateAthenaPermission } from "../athena-permissions/policy";
+import { parseAssignCrewRequest, parseAssignTechnicianRequest } from "../athena-router/assignRequest";
 import { parseCodeReferenceQuery } from "../athena-router/codeReferences";
 import { jurisdictionKeysForLocation } from "../knowledge-runtime/documentSearch";
 import { routeAthenaRequest, toAthenaRouterResult } from "../athena-router/router";
@@ -169,10 +170,18 @@ function buildApprovalActionId(toolId: string, toolVersion: string, planId: stri
   return [toolId, toolVersion, planId ?? "unknown-plan", stepId ?? "unknown-step", idempotencyKey ?? "missing-key"].join(":");
 }
 
-// Discovery is restricted to intent-matched read-only tools. Dispatch tools
-// accept empty input. Code references require an explicit state and optionally
-// a county. Explicit candidateTools remain available to orchestration callers.
+// Discovery is restricted to intent-matched tools. Dispatch tools accept
+// empty input. Code references require an explicit state and optionally a
+// county. Mutate discovery (assign-crew / assign-technician, follow-up to
+// #1428) requires an exactly-parsed explicit-identifier request
+// (athena-router/assignRequest.ts) - anything else stays on the denied
+// mutate path. Discovered mutate candidates still pass the unchanged
+// per-step permission, security-risk, confirmation, and action-engine
+// gates below. Explicit candidateTools remain available to orchestration
+// callers.
 const CODE_REFERENCES_TOOL_ID = "tradeos.athena.tools.costbook.code.references";
+const ASSIGN_CREW_TOOL_ID = "tradeos.athena.tools.scheduling.assign-crew";
+const ASSIGN_TECHNICIAN_TOOL_ID = "tradeos.athena.tools.dispatcher.assign-technician";
 const DISPATCH_OVERVIEW_TOOL_IDS: readonly string[] = [
   "tradeos.athena.tools.dispatcher.optimize-day",
   "tradeos.athena.tools.dispatcher.active-jobs",
@@ -183,13 +192,20 @@ function selectDiscoveredCandidateTools(
   toolRegistry: Pick<AthenaToolRegistry, "discover">,
   actor: AthenaActorContext,
   codeQuery: ReturnType<typeof parseCodeReferenceQuery>,
+  assignRequest?: { toolId: string; input: Record<string, unknown> } | null,
 ): AthenaPlanCandidateTool[] {
-  const toolIds = codeQuery ? [CODE_REFERENCES_TOOL_ID] : intent === "dispatch_overview" ? DISPATCH_OVERVIEW_TOOL_IDS : [];
+  const toolIds = codeQuery
+    ? [CODE_REFERENCES_TOOL_ID]
+    : intent === "dispatch_overview"
+      ? DISPATCH_OVERVIEW_TOOL_IDS
+      : intent === "mutate_business_record" && assignRequest
+        ? [assignRequest.toolId]
+        : [];
   if (toolIds.length === 0) return [];
   return toolRegistry
     .discover({ role: actor.role, featureFlags: [] })
     .filter((tool) => toolIds.includes(tool.id))
-    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery ?? {} }));
+    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery ?? assignRequest?.input ?? {} }));
 }
 
 export interface AthenaKernelHandleInput {
@@ -441,8 +457,18 @@ export class AthenaKernelService {
         const routerResult = toAthenaRouterResult(routerDecision);
         const codeLookup = routerResult.intent === "code_references";
         const codeQuery = codeLookup ? parseCodeReferenceQuery(message) : null;
+        const assignCrew = routerResult.intent === "mutate_business_record" ? parseAssignCrewRequest(message, input.request.selectedScope?.jobId) : null;
+        const assignTechnician =
+          routerResult.intent === "mutate_business_record" && !assignCrew
+            ? parseAssignTechnicianRequest(message, input.request.selectedScope?.jobId)
+            : null;
+        const assignRequest = assignCrew
+          ? { toolId: ASSIGN_CREW_TOOL_ID, input: { ...assignCrew } }
+          : assignTechnician
+            ? { toolId: ASSIGN_TECHNICIAN_TOOL_ID, input: { ...assignTechnician } }
+            : null;
         const toolRegistry = input.toolRegistry ?? createAthenaToolRegistry();
-        const candidateTools = input.candidateTools ?? selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor, codeQuery);
+        const candidateTools = input.candidateTools ?? selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor, codeQuery, assignRequest);
 
         if (codeLookup && (!codeQuery || !flags.actionEngineEnabled || candidateTools.length === 0)) {
           const reason = !codeQuery ? "code_reference_location_required" : "code_reference_lookup_unavailable";
