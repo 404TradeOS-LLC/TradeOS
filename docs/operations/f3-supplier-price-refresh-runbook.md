@@ -48,6 +48,39 @@ window; this runbook is the durable replacement procedure.
   81); 707 rows observed 2026-09-14 lapse 2026-12-13 (ABC Supply 584,
   Jones & Sons 123). Lapsed rows remain resolvable stale-labelled.
 
+## Scheduled sync (wired)
+
+`.github/workflows/f3-supplier-price-refresh.yml` runs the refresh
+check **weekly (Mondays 12:17 UTC)** plus on `workflow_dispatch`
+(optional `jones_limit` cap). Weekly subsumes the 60-day full-baseline
+and monthly Jones & Sons cadences and bounds lapse-detection lag to
+7 days, so the 14-day lead alert always fires with time to spare.
+
+Each run is a **dry-run report** (`npm run
+costbook:refresh-47802:scheduled`, logic in
+`app/modules/costbook/supplierPriceRefreshSchedule.ts`):
+
+- computes the per-supplier lapse calendar (earliest lapse =
+  earliest `observedAt` + 90 days; refresh due 14 days before that);
+- fetches every Jones & Sons row through the wired fetcher and
+  collects the structured `blocked` outcomes for Lowe's, Home Depot,
+  Menards, Niehaus, and ABC Supply (no network call, no quote
+  fabricated);
+- uploads the JSON + Markdown report as the
+  `f3-supplier-price-refresh-report` artifact (90-day retention) —
+  the JSON carries the verified Jones & Sons rows as the evidence
+  trail for the applying PR;
+- when any supplier has rows lapsed or lapsing inside the 14-day
+  lead window, opens or updates **one** deduped alert issue
+  (`[f3-refresh] Supplier price refresh action required …`).
+
+The scheduled run **never writes the corpus, never commits, and never
+stamps a fresh `observedAt`**. Cadence ownership is therefore the
+workflow plus whoever picks up the alert issue: apply verified rows
+in a reviewed PR (procedure below), and run the per-supplier
+fallbacks for blocked suppliers. Closing the alert issue is a human
+call once the applying PR merges and a re-run shows no alert.
+
 ## Refresh procedure
 
 1. Run the fetcher report (review-first; it never writes the corpus):
@@ -174,9 +207,11 @@ live sampling the same day:
 
 - The tenant supplier-feed fetcher
   (`app/modules/supplier-integration/feed.ts`) still routes only the
-  ABC sandbox supplier and operator-configured endpoints; wiring the
-  47802 refresh fetcher into scheduled sync (with material mapping +
-  review queue) is a scoped follow-up, not done here.
+  ABC sandbox supplier and operator-configured endpoints. The 47802
+  refresh fetcher is wired into scheduled sync as a dry-run report +
+  lapse alert (above); feeding verified rows into the tenant
+  supplier feed (material mapping + review queue) remains a scoped
+  follow-up, not done here.
 - Store-scoped sources (Lowe's/Home Depot/Menards) need either a
   store-set live-browser lane or supplier quotes; no automated path
   with provenance exists today, and none should be faked.
