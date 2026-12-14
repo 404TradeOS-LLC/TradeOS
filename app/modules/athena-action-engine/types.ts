@@ -146,6 +146,7 @@ export type AthenaActionReasonCode =
   | "timeout"
   | "cancelled"
   | "invalid_result_envelope"
+  | "domain_conflict"
   | "tool_failed"
   | "unexpected_error";
 

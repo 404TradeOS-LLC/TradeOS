@@ -910,6 +910,9 @@ Project Athena A12 business tools (`app/modules/athena-tools/**`) add no new RES
   security-risk engine, confirmation (including voice confirmation), and
   action-engine gates; `overrideConflict`/`leadUserId` are not parseable from
   chat and stay Dispatch UI actions. Request/response shape is unchanged.
+  A domain conflict from the underlying service (e.g. assigning a technician
+  who already has an active assignment on the job) returns HTTP 409 with
+  error code `athena_action_conflict` and a plain summary, not a 500.
 
 Each kernel response includes `contextUsed: Array<{ providerId: string; label: string; itemCount: number; claims?: Array<{ claimId: string; state: ClaimState }> }>` (AIE-005 Slice 4, 2026-12-02: each entry carries the claims built from its section — claim id + assembly state per claim). The array describes provider sections with a positive item count admitted to the assembled context for a generated draft or successful tool response. Requests without a contribution or without a draft or successful tool response return `[]`. Since DES-4 D3 (2026-12-11), an attached `selectedScope` also requests context assembly even when the message text matches no router keyword intent: `jobId` derives the `dispatch_overview` intent, `estimateId` derives `estimate_review`, and a bare `customerId` derives `customer_summary`; these are unioned with the router's requested intents. The request/response shapes are unchanged, and provider permission checks and RLS scoping still decide what is admitted — a scoped turn whose providers contribute nothing still returns `contextUsed: []`. An entry whose section yielded no claims omits the `claims` field. Claim ids are deterministic hashes and states are enums — the field carries no raw text, record ids, or internal source ids. The response exposes metadata only. HTTP errors generated before a kernel response retain their existing shape.
 
