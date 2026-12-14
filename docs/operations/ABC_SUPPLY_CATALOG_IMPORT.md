@@ -23,9 +23,22 @@ checkpoint (log line: `resume checkpoint N: hierarchy seed already
 committed before item pages; skipping re-seed`); re-seeding in full on
 every resume burned ~90 min before the checkpoint was reached, and run
 49243603358 died on hierarchy page 143/183 with item checkpoint 219,
-leaving item pages 220–259 unreached. Fresh runs and checkpoint-0
-resumes still seed in full, and remaining item pages still upsert their
+leaving item pages 220–259 unreached. The seed itself checkpoints per
+page (`hierarchy_checkpoint_page` + pinned `hierarchy_total_*` on the run
+row): a stall mid-seed resumes at the next seed page under the drift
+guard instead of re-seeding from page 1 (fresh run 49282504286 died on
+hierarchy page 161/183 with no seed checkpoint; the provider degrades in
+the 143–161 zone). A run row created before the checkpoint columns
+existed resumes with hierarchy checkpoint 0 — it re-seeds once,
+checkpointing as it goes. Remaining item pages still upsert their
 payload hierarchy paths in-page.
+
+**Layerbase prerequisite:** the persistent database is bootstrapped by
+SQL, not Prisma migrations, so before the first dispatch carrying the
+checkpoint columns an operator must apply
+`app/scripts/sql/abc-layerbase-hierarchy-checkpoint.sql` as the table
+owner against `tradeos_abc_catalog_staging`. The workflow preflight fails
+closed while the columns are missing and names that script.
 
 What it never does: store a price (the mapper is an explicit field
 allowlist and rejects any price-like key at any depth of a stored value),
