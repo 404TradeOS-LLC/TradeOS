@@ -1905,6 +1905,13 @@ model SiteVisitCrewAssignment {
   // Snapshot of the crew group's active members at assign time: later
   // membership changes do not rewrite who was sent to this visit.
   memberUserIds String[]  @default([]) @map("member_user_ids")
+  // Snapshot of the crew lead at assign time (null when the group had
+  // no lead among its active members). Plain uuid with no FK, like the
+  // memberUserIds elements: changing or removing the group's lead (or
+  // deleting the user) must not relabel or strip this assignment's
+  // lead. Display resolves through org memberships; an unresolved id
+  // renders with null name/role, same as snapshotted members.
+  leadUserId    String?   @map("lead_user_id")
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
 

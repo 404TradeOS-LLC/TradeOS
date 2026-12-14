@@ -5278,6 +5278,7 @@ describe("live organization row-level security", () => {
           crewGroupId: crewA,
           assignedById: adminUser,
           memberUserIds: [technicianUser],
+          leadUserId: technicianUser,
         },
       });
       await adminClient.appUser.create({
@@ -5301,6 +5302,7 @@ describe("live organization row-level security", () => {
         expect(visible.assignment?.id).toBe(crewAssignmentA);
         expect(visible.siteVisitAssignment?.id).toBe(siteVisitCrewAssignmentA);
         expect(visible.siteVisitAssignment?.memberUserIds).toEqual([technicianUser]);
+        expect(visible.siteVisitAssignment?.leadUserId).toBe(technicianUser);
 
         // Cross-org reads are hidden.
         const hidden = await inSession(otherUser, orgB, "owner", async () =>
@@ -5416,10 +5418,12 @@ describe("live organization row-level security", () => {
               crewGroupId: crewA,
               assignedById: dispatcherUser,
               memberUserIds: [technicianUser],
+              leadUserId: technicianUser,
             },
           });
         });
         expect(dispatcherSiteVisitCrew.assignedById).toBe(dispatcherUser);
+        expect(dispatcherSiteVisitCrew.leadUserId).toBe(technicianUser);
         await adminClient.siteVisitCrewAssignment.deleteMany({ where: { id: dispatcherSiteVisitCrew.id } });
 
         // Soft-removing a crew member whose org membership was disabled

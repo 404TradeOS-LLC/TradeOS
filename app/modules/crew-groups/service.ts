@@ -516,8 +516,9 @@ export class CrewGroupsService {
    * Assign a named crew group to a scheduled site visit, atomically.
    * Unlike a job, a site visit has no per-technician assignment
    * primitive to compose, so the site_visit_crew_assignments row is
-   * the assignment and snapshots the group's active members: later
-   * membership changes do not rewrite who was sent. Duplicate active
+   * the assignment and snapshots the group's active members and lead:
+   * later membership or lead changes do not rewrite who was sent or
+   * who led them. Duplicate active
    * assignment is a 409, matching assignCrewToJob; members must all be
    * assignable crew or nobody is assigned (one transaction).
    */
@@ -545,6 +546,13 @@ export class CrewGroupsService {
       });
       if (existingCrew) throw new ApiError(409, "Crew already assigned to this site visit");
       await this.assertAssignableCrew(tx, input.orgId, memberUserIds);
+      // Snapshot the lead alongside the members: later group edits
+      // (lead changed, or lead removed from the group, which clears
+      // CrewGroup.leadUserId) must not relabel or strip this
+      // assignment's lead. A group lead who is not an active member
+      // snapshots as null — nobody in the sent crew is marked lead.
+      const leadUserId =
+        group.leadUserId && memberUserIds.includes(group.leadUserId) ? group.leadUserId : null;
 
       let row;
       try {
@@ -555,6 +563,7 @@ export class CrewGroupsService {
             crewGroupId: group.id,
             assignedById: input.actor.userId,
             memberUserIds,
+            leadUserId,
           },
           include: { crewGroup: true },
         });
@@ -575,7 +584,7 @@ export class CrewGroupsService {
             siteVisitId: visit.id,
             crewGroupId: group.id,
             crewAssignmentId: row.id,
-            leadUserId: group.leadUserId,
+            leadUserId,
             memberUserIds,
           } as Prisma.InputJsonValue,
           occurredAt: new Date(),
@@ -798,7 +807,7 @@ function toCrewGroupDTO(
       projectName: assignment.siteVisit.project.name,
       scheduledAt: assignment.siteVisit.scheduledAt?.toISOString() ?? null,
       assignedAt: assignment.assignedAt.toISOString(),
-      members: toSnapshotMemberDTOs(assignment.memberUserIds, row.leadUserId, snapshotMembers),
+      members: toSnapshotMemberDTOs(assignment.memberUserIds, assignment.leadUserId, snapshotMembers),
     })),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -849,11 +858,12 @@ function toSiteVisitCrewAssignmentDTO(
     id: string;
     siteVisitId: string;
     crewGroupId: string;
-    crewGroup: { name: string; leadUserId: string | null };
+    crewGroup: { name: string };
     assignedById: string;
     assignedAt: Date;
     removedAt: Date | null;
     memberUserIds: string[];
+    leadUserId: string | null;
   },
   resolved: Map<string, { name: string | null; email: string; role: string | null }>
 ): SiteVisitCrewAssignmentDTO {
@@ -865,6 +875,6 @@ function toSiteVisitCrewAssignmentDTO(
     assignedById: row.assignedById,
     assignedAt: row.assignedAt.toISOString(),
     removedAt: row.removedAt?.toISOString() ?? null,
-    members: toSnapshotMemberDTOs(row.memberUserIds, row.crewGroup.leadUserId, resolved),
+    members: toSnapshotMemberDTOs(row.memberUserIds, row.leadUserId, resolved),
   };
 }

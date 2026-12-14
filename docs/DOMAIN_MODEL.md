@@ -731,8 +731,9 @@ uniqueness, decline/accept, and technician job access keep their S030
 semantics; there is no parallel assignment model. `SiteVisitCrewAssignment`
 records a named crew assigned to a scheduled site visit as one unit; a site
 visit has no per-technician assignment primitive to compose, so the row is
-the assignment and snapshots the group's active members (`memberUserIds`) —
-later membership changes do not rewrite who was sent, and removal is the
+the assignment and snapshots the group's active members (`memberUserIds`)
+and lead (`leadUserId`, null when no active member led) — later membership
+or lead changes do not rewrite who was sent or who led them, and removal is the
 `removedAt` soft stamp. One active crew per site visit; ad-hoc technician
 sets stay job-only. All four tables carry a direct `orgId` with forced RLS;
 writes are manager roles (owner/admin/estimator/dispatcher) and portal

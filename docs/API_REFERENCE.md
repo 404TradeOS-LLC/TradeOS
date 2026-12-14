@@ -800,8 +800,10 @@ optional lead, assignable to a job as one unit. Design:
   must be active in the org (`404`), non-empty (`409`), not already
   actively assigned to the visit (`409`), and every member must be
   assignable crew or nobody is assigned. The row snapshots the group's
-  active members (`member_user_ids`); later membership changes do not
-  rewrite who was sent. `201` with `{ id, siteVisitId, crewGroupId,
+  active members (`member_user_ids`) and lead (`lead_user_id`, migration
+  `20261214180000_add_site_visit_crew_assignment_lead_snapshot`); later
+  membership or lead changes do not rewrite who was sent or who led them,
+  and `isLead` never falls back to the live group lead. `201` with `{ id, siteVisitId, crewGroupId,
   crewGroupName, assignedById, assignedAt, removedAt, members[] }`
   where members are resolved `{ userId, name, email, role, isLead }`.
   Records one `site_visit.crew_assigned` activity event on the project.

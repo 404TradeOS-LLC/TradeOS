@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 100,
+  "count": 101,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",
@@ -103,6 +103,7 @@
     "20261211193000_add_site_visit_scheduled_at",
     "20261214040000_add_crew_groups",
     "20261214140000_add_abc_hierarchy_checkpoint",
-    "20261214160000_add_site_visit_crew_assignments"
+    "20261214160000_add_site_visit_crew_assignments",
+    "20261214180000_add_site_visit_crew_assignment_lead_snapshot"
   ]
 }

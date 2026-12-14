@@ -147,3 +147,42 @@ describe("site visit crew assignments migration", () => {
     expect(manifest.count).toBe(manifest.migrations.length);
   });
 });
+
+describe("site visit crew assignment lead snapshot migration", () => {
+  const migration = fs.readFileSync(
+    path.join(
+      __dirname,
+      "../prisma/migrations/20261214180000_add_site_visit_crew_assignment_lead_snapshot/migration.sql"
+    ),
+    "utf8"
+  );
+  const sql = migration
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n");
+
+  it("adds a nullable snapshot lead column additively, no FK to strip it", () => {
+    expect(sql).toContain("ALTER TABLE public.site_visit_crew_assignments");
+    expect(sql).toContain("ADD COLUMN IF NOT EXISTS lead_user_id uuid");
+    // Snapshot semantics: no ON DELETE SET NULL FK, no policy/RLS
+    // rewrite — forced RLS from the table migration covers the column.
+    expect(sql).not.toContain("REFERENCES");
+    expect(sql).not.toMatch(/DROP|CREATE POLICY|ROW LEVEL SECURITY/);
+  });
+
+  it("backfills from the group lead only where it is in the member snapshot", () => {
+    expect(sql).toContain("SET lead_user_id = crew_group.lead_user_id");
+    expect(sql).toContain("assignment.lead_user_id IS NULL");
+    expect(sql).toContain("crew_group.lead_user_id = ANY (assignment.member_user_ids)");
+  });
+
+  it("is registered in the migration manifest", () => {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(__dirname, "../prisma/migration-manifest.json"), "utf8")
+    ) as { count: number; migrations: string[] };
+    expect(manifest.migrations).toContain(
+      "20261214180000_add_site_visit_crew_assignment_lead_snapshot"
+    );
+    expect(manifest.count).toBe(manifest.migrations.length);
+  });
+});

@@ -159,6 +159,7 @@ describe("createCrewGroup", () => {
       data: { orgId: "org-1", name: "Framing crew", leadUserId: "tech-1", createdById: "dispatcher-1" },
     });
     expect(result.members.map((member) => member.userId)).toEqual(["tech-1", "tech-2"]);
+    expect(result.members.map((member) => member.isLead)).toEqual([true, false]);
     expect(result.members[0].isLead).toBe(true);
   });
 
@@ -623,7 +624,7 @@ describe("assignCrewToSiteVisit", () => {
       assignedAt: now,
       removedAt: null,
       ...(data as object),
-      crewGroup: { name: "Framing crew", leadUserId: "tech-1" },
+      crewGroup: { name: "Framing crew", leadUserId: "tech-2" },
     }));
   });
 
@@ -642,6 +643,7 @@ describe("assignCrewToSiteVisit", () => {
         crewGroupId: "crew-1",
         assignedById: "dispatcher-1",
         memberUserIds: ["tech-1", "tech-2"],
+        leadUserId: "tech-1",
       },
       include: { crewGroup: true },
     });
@@ -717,8 +719,11 @@ describe("assignCrewToSiteVisit", () => {
         assignedById: "dispatcher-1",
         assignedAt: now,
         removedAt: null,
-        memberUserIds: ["tech-1"],
-        crewGroup: { name: "Framing crew", leadUserId: "tech-1" },
+        memberUserIds: ["tech-1", "tech-2"],
+        leadUserId: "tech-1",
+        // Live group lead changed to tech-2 after assignment; the DTO
+        // must keep the snapshotted lead.
+        crewGroup: { name: "Framing crew", leadUserId: "tech-2" },
       },
     ]);
     const result = await service().listSiteVisitCrewAssignments("visit-1", "org-1", dispatcher);
@@ -727,6 +732,7 @@ describe("assignCrewToSiteVisit", () => {
     );
     expect(result[0].members).toEqual([
       { userId: "tech-1", name: "User tech-1", email: "tech-1@example.com", role: "technician", isLead: true },
+      { userId: "tech-2", name: "User tech-2", email: "tech-2@example.com", role: "technician", isLead: false },
     ]);
 
     mockDb.siteVisit.findFirst.mockResolvedValue(null);
@@ -745,7 +751,8 @@ describe("assignCrewToSiteVisit", () => {
       assignedAt: now,
       removedAt: null,
       memberUserIds: ["tech-1", "tech-2"],
-      crewGroup: { name: "Framing crew", leadUserId: "tech-1" },
+      leadUserId: "tech-1",
+      crewGroup: { name: "Framing crew", leadUserId: null },
       siteVisit: visitRow,
     });
     mockDb.siteVisitCrewAssignment.update.mockResolvedValue({
@@ -756,7 +763,8 @@ describe("assignCrewToSiteVisit", () => {
       assignedAt: now,
       removedAt: now,
       memberUserIds: ["tech-1", "tech-2"],
-      crewGroup: { name: "Framing crew", leadUserId: "tech-1" },
+      leadUserId: "tech-1",
+      crewGroup: { name: "Framing crew", leadUserId: null },
     });
 
     const result = await service().removeCrewFromSiteVisit("visit-crew-1", { orgId: "org-1", actor: dispatcher });
@@ -770,5 +778,42 @@ describe("assignCrewToSiteVisit", () => {
     await expect(
       service().removeCrewFromSiteVisit("visit-crew-other", { orgId: "org-1", actor: dispatcher })
     ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it("keeps the snapshotted lead after the group lead is changed or removed", async () => {
+    // Assigned when tech-1 led the crew; the group lead was then
+    // changed to tech-2 and later removed from the group entirely
+    // (removeCrewMember clears CrewGroup.leadUserId). Neither edit
+    // rewrites the assignment's lead in assignedSiteVisits.
+    const assignment = {
+      id: "visit-crew-1",
+      siteVisitId: "visit-1",
+      assignedAt: now,
+      memberUserIds: ["tech-1", "tech-2"],
+      leadUserId: "tech-1",
+      siteVisit: { projectId: "project-1", scheduledAt: now, project: { name: "Garage addition" } },
+    };
+    for (const liveLeadUserId of ["tech-2", null]) {
+      mockDb.crewGroup.findFirst.mockResolvedValue(
+        groupRow({ leadUserId: liveLeadUserId, siteVisitAssignments: [assignment] })
+      );
+      const group = await service().getCrewGroup("crew-1", "org-1", dispatcher);
+      expect(group.assignedSiteVisits[0].members.map((member) => [member.userId, member.isLead])).toEqual([
+        ["tech-1", true],
+        ["tech-2", false],
+      ]);
+    }
+  });
+
+  it("snapshots a null lead when the group lead is not an active member", async () => {
+    mockDb.crewGroup.findFirst.mockResolvedValue({
+      ...groupRow({ leadUserId: "tech-9" }),
+      members: [{ userId: "tech-1" }, { userId: "tech-2" }],
+    });
+    const result = await service().assignCrewToSiteVisit(input);
+    expect(mockDb.siteVisitCrewAssignment.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ leadUserId: null }) })
+    );
+    expect(result.members.every((member) => !member.isLead)).toBe(true);
   });
 });
