@@ -102,7 +102,22 @@ export class InvoicesService {
     const dueDate = toValidDueDate(input.dueDate);
 
     const pricingProposal = await this.resolvePricingProposal(input);
-    const pricing = await this.resolveLineItems(input, type, pricingProposal?.finalPrice);
+    // A caller that sends only the accepted proposalId prices from that
+    // proposal: its linked estimate supplies the lines the final price is
+    // allocated across, so derive estimateId from the proposal when the
+    // caller omitted it (Dec 14 lifecycle: proposal-only create 409'd with
+    // "not linked to estimate undefined"). Derivation requires the
+    // proposal to be named explicitly: a projectId-only request must not
+    // silently price from whatever accepted proposal happens to be latest
+    // on the project — it keeps the previous 400. Manual line items are
+    // the caller's own pricing, so they never inherit the proposal's
+    // estimate — an estimate-linked draft's lines are not directly
+    // editable.
+    const effectiveInput: CreateInvoiceInput =
+      input.proposalId && !input.estimateId && !input.lineItems?.length && pricingProposal?.estimateId
+        ? { ...input, estimateId: pricingProposal.estimateId }
+        : input;
+    const pricing = await this.resolveLineItems(effectiveInput, type, pricingProposal?.finalPrice);
     const lineItems = pricing.lineItems;
     if (lineItems.length === 0) throw new ApiError(400, "Invoice requires lineItems or an estimateId");
 
@@ -115,7 +130,7 @@ export class InvoicesService {
     const row = await prisma.invoice.create({
       data: {
         projectId: input.projectId,
-        estimateId: input.estimateId,
+        estimateId: effectiveInput.estimateId,
         proposalId: pricingProposal?.id ?? input.proposalId,
         invoiceNumber: nextNumber + 1,
         ...(request ? { createRequestKey: request.key, createRequestHash: request.hash } : {}),
@@ -701,6 +716,12 @@ export class InvoicesService {
 
   private async resolvePricingProposal(input: CreateInvoiceInput) {
     if (input.lineItems && input.lineItems.length > 0 && !input.proposalId) return null;
+    // Without an explicitly named proposal or estimate there is nothing to
+    // price from. Searching by `estimateId: undefined` would drop the
+    // estimate filter (Prisma ignores undefined) and return the latest
+    // accepted proposal on the project, pricing a projectId-only request
+    // the caller never asked for.
+    if (!input.proposalId && !input.estimateId) return null;
 
     const proposal = await prisma.proposal.findFirst({
       where: input.proposalId
@@ -715,11 +736,11 @@ export class InvoicesService {
     });
     if (input.proposalId && !proposal) throw new ApiError(404, `Proposal ${input.proposalId} not found`);
     if (!proposal) return null;
-    // A proposal created from the project (no estimate) stores estimateId:
-    // null, while a request without an estimate carries undefined. Treat
-    // both as "no estimate" so the comparison only rejects a real mismatch
-    // (a present estimateId that differs from the proposal's).
-    if (input.proposalId && (proposal.estimateId ?? null) !== (input.estimateId ?? null)) {
+    // Only a supplied estimateId can conflict with the proposal's link. An
+    // omitted estimateId is not a mismatch — create() derives it from the
+    // proposal — and interpolating the omission here leaked the literal
+    // "undefined" into the 409 (Dec 14 lifecycle acceptance).
+    if (input.proposalId && input.estimateId && (proposal.estimateId ?? null) !== input.estimateId) {
       throw new ApiError(409, `Proposal ${proposal.id} is not linked to estimate ${input.estimateId}`);
     }
     if (normalizeProposalStatus(proposal.status) !== "accepted") {

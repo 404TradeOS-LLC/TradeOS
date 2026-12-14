@@ -332,6 +332,123 @@ describe("InvoicesService", () => {
     expect(created.lineItems.create.reduce((sum: number, line: { lineTotal: number }) => sum + line.lineTotal, 0)).toBe(6800);
   });
 
+  // Dec 14 lifecycle acceptance (Low): creating with proposalId alone 409'd
+  // with "Proposal … is not linked to estimate undefined" — the omitted
+  // estimateId was interpolated into the mismatch message, and clients that
+  // only send the accepted proposal could not price an invoice from it. The
+  // proposal already knows its estimate, so an omitted estimateId derives
+  // from the proposal instead of conflicting with it.
+  it("prices from the accepted proposal alone, deriving its estimate", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      id: "proposal-1",
+      projectId: "project-1",
+      estimateId: "estimate-1",
+      status: "accepted",
+      finalPrice: 2250,
+    });
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      projectId: "project-1",
+      orgId: "org-1",
+      status: "ready",
+      subtotalCost: 2000,
+      totalPrice: 2000,
+      taxPct: 0,
+      taxAmount: 0,
+      lineItems: [{ description: "Labor", quantity: 1, unitOfMeasure: "job", lineCost: 2000 }],
+    });
+    mockPrisma.invoice.aggregate.mockResolvedValue({ _max: { invoiceNumber: null } });
+    mockPrisma.invoice.create.mockResolvedValue({
+      id: "invoice-1", projectId: "project-1", estimateId: "estimate-1", proposalId: "proposal-1",
+      invoiceNumber: 1, type: "full", status: "draft", percentComplete: null, amount: 2250,
+      dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(),
+    });
+    mockPrisma.invoice.findFirst.mockResolvedValue({
+      id: "invoice-1", projectId: "project-1", estimateId: "estimate-1", proposalId: "proposal-1",
+      invoiceNumber: 1, type: "full", status: "draft", percentComplete: null, amount: 2250,
+      dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(), lineItems: [], deliveries: [],
+    });
+
+    await new InvoicesService().create({ orgId: "org-1", actorRole: "admin", projectId: "project-1", proposalId: "proposal-1" });
+
+    // The estimate is looked up by the proposal's link, tenant-scoped, and
+    // the persisted invoice carries both IDs at the proposal's final price.
+    expect(mockPrisma.estimate.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "estimate-1", orgId: "org-1", projectId: "project-1" } })
+    );
+    const created = mockPrisma.invoice.create.mock.calls[0][0].data;
+    expect(created).toEqual(expect.objectContaining({ estimateId: "estimate-1", proposalId: "proposal-1", amount: 2250 }));
+    expect(created.lineItems.create.reduce((sum: number, line: { lineTotal: number }) => sum + line.lineTotal, 0)).toBe(2250);
+  });
+
+  it("rejects a proposal paired with a different estimate, naming both IDs", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      id: "proposal-1",
+      projectId: "project-1",
+      estimateId: "estimate-1",
+      status: "accepted",
+      finalPrice: 2250,
+    });
+
+    const error = await new InvoicesService()
+      .create({ orgId: "org-1", actorRole: "admin", projectId: "project-1", proposalId: "proposal-1", estimateId: "estimate-2" })
+      .catch((err: unknown) => err);
+
+    expect(error).toMatchObject({ statusCode: 409 });
+    expect((error as Error).message).toContain("proposal-1");
+    expect((error as Error).message).toContain("estimate-2");
+    expect((error as Error).message).not.toContain("undefined");
+    expect(mockPrisma.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a proposal with no estimate and no line items without leaking undefined", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      id: "proposal-1",
+      projectId: "project-1",
+      estimateId: null,
+      status: "accepted",
+      finalPrice: 2250,
+    });
+
+    const error = await new InvoicesService()
+      .create({ orgId: "org-1", actorRole: "admin", projectId: "project-1", proposalId: "proposal-1" })
+      .catch((err: unknown) => err);
+
+    expect(error).toMatchObject({ statusCode: 400 });
+    expect((error as Error).message).not.toContain("undefined");
+    expect(mockPrisma.invoice.create).not.toHaveBeenCalled();
+  });
+
+  // Codex review on the proposal-only fix: derivation must require the
+  // proposal to be named explicitly. A projectId-only request (no
+  // estimateId, no proposalId, no line items) previously 400'd; searching
+  // for a pricing proposal by `estimateId: undefined` dropped the estimate
+  // filter and priced from the latest accepted proposal on the project
+  // instead. Even with such a proposal present, the request must 400 and
+  // create nothing.
+  it("rejects a projectId-only request instead of pricing from the latest accepted proposal", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      id: "proposal-1",
+      projectId: "project-1",
+      estimateId: "estimate-1",
+      status: "accepted",
+      finalPrice: 2250,
+    });
+
+    const error = await new InvoicesService()
+      .create({ orgId: "org-1", actorRole: "admin", projectId: "project-1" })
+      .catch((err: unknown) => err);
+
+    expect(error).toMatchObject({ statusCode: 400 });
+    expect(mockPrisma.proposal.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.estimate.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.invoice.create).not.toHaveBeenCalled();
+  });
+
   // Beta fix-list item #2: an estimate-derived invoice must pull in approved
   // change orders as lines. Staging evidence: estimate v1 $604.00, accepted
   // proposal $604.00, approved CO-1 $65.00, invoice #1 Draft $604.00 —

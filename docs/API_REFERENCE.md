@@ -1384,11 +1384,20 @@ Invoice responses and PDFs expose persisted `subtotal`, `taxPct`, and
 `taxAmount`, plus server-derived payments and `balanceDue`. When explicit
 non-empty `lineItems` are supplied, they override estimate resolution and
 retain their supplied values; estimate-backed allocation applies only when
-`lineItems` are absent or empty. A proposal created from the project has
-`estimateId: null`; naming it in `POST /api/v1/invoices` without an
-`estimateId` is valid — the estimate-link guard treats `null` and absent as
-the same "no estimate" and rejects only a present `estimateId` that differs
-from the proposal's.
+`lineItems` are absent or empty. Naming an accepted proposal in
+`POST /api/v1/invoices` without an `estimateId` prices from that proposal:
+when the proposal is linked to an estimate, the estimate is derived from the
+proposal (its lines carry the allocation of the proposal's `finalPrice`, and
+the persisted invoice records both IDs). A proposal created from the project
+has `estimateId: null`; naming it without an `estimateId` and without
+`lineItems` returns `400` (nothing to price from). Derivation requires the
+proposal to be named explicitly: a request carrying only `projectId` (no
+`estimateId`, no `proposalId`, no non-empty `lineItems`) returns `400` and
+never prices from the latest accepted proposal on the project. The estimate-link guard
+rejects only a present `estimateId` that differs from the proposal's, with a
+`409` naming both IDs. Malformed (non-UUID) `:id`/`:projectId` path
+parameters on the invoice and proposal routes return `400` validation
+errors, never `500`.
 
 Invoice line-item payloads use `unitPrice` and `lineTotal`. The former
 `unitCost` and `lineCost` names are retired for `InvoiceLineItem` payloads;
