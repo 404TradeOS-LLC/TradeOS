@@ -1390,7 +1390,10 @@ when the proposal is linked to an estimate, the estimate is derived from the
 proposal (its lines carry the allocation of the proposal's `finalPrice`, and
 the persisted invoice records both IDs). A proposal created from the project
 has `estimateId: null`; naming it without an `estimateId` and without
-`lineItems` returns `400` (nothing to price from). The estimate-link guard
+`lineItems` returns `400` (nothing to price from). Derivation requires the
+proposal to be named explicitly: a request carrying only `projectId` (no
+`estimateId`, no `proposalId`, no non-empty `lineItems`) returns `400` and
+never prices from the latest accepted proposal on the project. The estimate-link guard
 rejects only a present `estimateId` that differs from the proposal's, with a
 `409` naming both IDs. Malformed (non-UUID) `:id`/`:projectId` path
 parameters on the invoice and proposal routes return `400` validation

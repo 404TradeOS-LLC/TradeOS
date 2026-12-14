@@ -127,7 +127,10 @@ never inherit the estimate, so a manual draft stays line-editable). A
 proposal created from the project carries no estimate (`estimateId: null`);
 naming such a proposal without an `estimateId` creates the invoice from the
 supplied manual line items, and with no line items returns `400` (nothing to
-price from). The estimate-link guard rejects only a present `estimateId` that
+price from). Derivation requires the proposal to be named explicitly: a
+request carrying only `projectId` (no `estimateId`, no `proposalId`, no
+non-empty `lineItems`) returns `400` and never prices from the latest
+accepted proposal on the project. The estimate-link guard rejects only a present `estimateId` that
 differs from the proposal's, with a `409` naming both IDs — an omitted
 `estimateId` is never a mismatch (2026-11-25 fixed the estimate-less case;
 2026-12-14 lifecycle acceptance found the estimate-linked proposal-only case

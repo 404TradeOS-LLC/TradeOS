@@ -422,6 +422,33 @@ describe("InvoicesService", () => {
     expect(mockPrisma.invoice.create).not.toHaveBeenCalled();
   });
 
+  // Codex review on the proposal-only fix: derivation must require the
+  // proposal to be named explicitly. A projectId-only request (no
+  // estimateId, no proposalId, no line items) previously 400'd; searching
+  // for a pricing proposal by `estimateId: undefined` dropped the estimate
+  // filter and priced from the latest accepted proposal on the project
+  // instead. Even with such a proposal present, the request must 400 and
+  // create nothing.
+  it("rejects a projectId-only request instead of pricing from the latest accepted proposal", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      id: "proposal-1",
+      projectId: "project-1",
+      estimateId: "estimate-1",
+      status: "accepted",
+      finalPrice: 2250,
+    });
+
+    const error = await new InvoicesService()
+      .create({ orgId: "org-1", actorRole: "admin", projectId: "project-1" })
+      .catch((err: unknown) => err);
+
+    expect(error).toMatchObject({ statusCode: 400 });
+    expect(mockPrisma.proposal.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.estimate.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.invoice.create).not.toHaveBeenCalled();
+  });
+
   // Beta fix-list item #2: an estimate-derived invoice must pull in approved
   // change orders as lines. Staging evidence: estimate v1 $604.00, accepted
   // proposal $604.00, approved CO-1 $65.00, invoice #1 Draft $604.00 —

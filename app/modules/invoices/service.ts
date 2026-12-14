@@ -106,11 +106,15 @@ export class InvoicesService {
     // proposal: its linked estimate supplies the lines the final price is
     // allocated across, so derive estimateId from the proposal when the
     // caller omitted it (Dec 14 lifecycle: proposal-only create 409'd with
-    // "not linked to estimate undefined"). Manual line items are the
-    // caller's own pricing, so they never inherit the proposal's estimate —
-    // an estimate-linked draft's lines are not directly editable.
+    // "not linked to estimate undefined"). Derivation requires the
+    // proposal to be named explicitly: a projectId-only request must not
+    // silently price from whatever accepted proposal happens to be latest
+    // on the project — it keeps the previous 400. Manual line items are
+    // the caller's own pricing, so they never inherit the proposal's
+    // estimate — an estimate-linked draft's lines are not directly
+    // editable.
     const effectiveInput: CreateInvoiceInput =
-      !input.estimateId && !input.lineItems?.length && pricingProposal?.estimateId
+      input.proposalId && !input.estimateId && !input.lineItems?.length && pricingProposal?.estimateId
         ? { ...input, estimateId: pricingProposal.estimateId }
         : input;
     const pricing = await this.resolveLineItems(effectiveInput, type, pricingProposal?.finalPrice);
@@ -712,6 +716,12 @@ export class InvoicesService {
 
   private async resolvePricingProposal(input: CreateInvoiceInput) {
     if (input.lineItems && input.lineItems.length > 0 && !input.proposalId) return null;
+    // Without an explicitly named proposal or estimate there is nothing to
+    // price from. Searching by `estimateId: undefined` would drop the
+    // estimate filter (Prisma ignores undefined) and return the latest
+    // accepted proposal on the project, pricing a projectId-only request
+    // the caller never asked for.
+    if (!input.proposalId && !input.estimateId) return null;
 
     const proposal = await prisma.proposal.findFirst({
       where: input.proposalId
