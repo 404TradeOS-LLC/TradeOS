@@ -182,6 +182,8 @@ The durable boundary enforces:
   uncommitted reservation rolls back if the business mutation rolls back;
 - fail-closed behavior if a peer actor collides with a key they do not own.
 
+Failure-path completion is best-effort and must never mask the dispatch error it records — a domain 409 duplicate-assignment conflict, for example, stays the caller-visible result even when the aborted shared transaction makes the completion write itself fail. The reservation rolls back with the failed transaction, so a same-key retry re-executes and re-derives the failure rather than replaying a cached envelope; this does not weaken dedupe for committed outcomes, and success-path completion remains strict (a mutation that cannot record completion does not report success).
+
 The in-memory idempotency store remains a unit-test/local fixture and is not
 injected by the production Athena controller. This repair does not implement or
 alter approval-bound action resume/execution.

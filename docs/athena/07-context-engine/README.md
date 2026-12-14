@@ -374,7 +374,7 @@ Approval list/detail normalization is not Context Engine behavior: the approval 
 
 ## Action idempotency boundary
 
-Durable A6 idempotency is also downstream of context assembly. The Context Engine may carry an idempotency seed/reference in request context, but it does not claim or persist action keys. The Action Engine derives the final tool/version-qualified key after planning and policy, while the production idempotency store binds the database claim to the server-derived organization and current RLS actor inside the same scoped transaction as tool execution. Context freshness or model output never grants ownership of an idempotency record.
+Durable A6 idempotency is also downstream of context assembly. The Context Engine may carry an idempotency seed/reference in request context, but it does not claim or persist action keys. The Action Engine derives the final tool/version-qualified key after planning and policy, while the production idempotency store binds the database claim to the server-derived organization and current RLS actor inside the same scoped transaction as tool execution. Context freshness or model output never grants ownership of an idempotency record. Failure-path completion of that record is best-effort downstream of context assembly too: it cannot replace or mask the dispatch error (for example a domain 409 duplicate assignment), the reservation rolls back with the failed tool transaction, and a same-key retry re-executes and re-derives the failure; success-path completion remains strict. Context assembly neither observes nor alters that outcome.
 
 ## S043 security-event boundary
 
