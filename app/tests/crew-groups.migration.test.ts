@@ -42,6 +42,29 @@ describe("crew groups migration", () => {
     expect(migration).toContain("organization_memberships.status = 'active'");
   });
 
+  it("permits soft-removing a member whose org membership was disabled", () => {
+    // The member update policy requires an active org membership only
+    // for active (removed_at IS NULL) rows; a soft-removed row may
+    // reference a membership of any status, so disabling a user never
+    // strands their crew membership. Insert still requires active.
+    expect(migration).toContain(
+      "(crew_group_members.removed_at IS NOT NULL OR organization_memberships.status = 'active')"
+    );
+    const insertPolicy = migration.slice(
+      migration.indexOf("CREATE POLICY crew_group_members_insert_policy"),
+      migration.indexOf("CREATE POLICY crew_group_members_update_policy")
+    );
+    expect(insertPolicy).toContain("organization_memberships.status = 'active'");
+    expect(insertPolicy).not.toContain("removed_at IS NOT NULL OR");
+  });
+
+  it("snapshots assignment incarnations alongside assignment ids", () => {
+    // Declined assignments reactivate in place under the same id with a
+    // fresh assigned_at; the index-aligned snapshot lets crew removal
+    // tell its own incarnation from a newer reactivation.
+    expect(migration).toContain("assignment_assigned_ats timestamptz[] NOT NULL DEFAULT '{}'");
+  });
+
   it("keeps one active crew per name, one active membership, one active crew per job", () => {
     expect(migration).toContain("crew_groups_org_name_active_key");
     expect(migration).toContain("crew_group_members_active_key");

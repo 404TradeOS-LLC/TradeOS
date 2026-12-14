@@ -9,7 +9,11 @@
 -- not replace them. job_crew_assignments.assignment_ids snapshots exactly
 -- the job_assignments rows the crew assignment created or reactivated, so
 -- removing a crew from a job removes only those rows and never an
--- individually-added assignment for the same person.
+-- individually-added assignment for the same person. The index-aligned
+-- assignment_assigned_ats snapshots each row's assigned_at at that moment:
+-- a declined assignment is reactivated in place under the same id with a
+-- fresh assigned_at, so crew removal verifies the incarnation before
+-- removing and never removes a newer reactivation it does not own.
 --
 -- All three tables carry a direct org_id with forced RLS, following the
 -- closeout-workspace pattern (20261124120000). Write policies spell the
@@ -76,6 +80,7 @@ CREATE TABLE IF NOT EXISTS public.job_crew_assignments (
   assigned_at timestamptz NOT NULL DEFAULT now(),
   removed_at timestamptz,
   assignment_ids uuid[] NOT NULL DEFAULT '{}',
+  assignment_assigned_ats timestamptz[] NOT NULL DEFAULT '{}',
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT job_crew_assignments_pkey PRIMARY KEY (id)
@@ -151,6 +156,13 @@ FOR INSERT WITH CHECK (
   AND EXISTS (SELECT 1 FROM public.organization_memberships WHERE organization_memberships.user_id = crew_group_members.user_id AND organization_memberships.org_id = (SELECT current_app_org_id()) AND organization_memberships.status = 'active')
 );
 
+-- Update: an active (removed_at IS NULL) member row must reference an
+-- active org membership, so additions/reactivations cannot resurrect a
+-- disabled member. A soft-removed row (removed_at IS NOT NULL) may
+-- reference a membership of any status: removing a crew member whose org
+-- membership was disabled is exactly the cleanup this must permit, and
+-- the membership row must still exist in the caller's org so a removed
+-- row cannot be repointed at a foreign user.
 CREATE POLICY crew_group_members_update_policy ON public.crew_group_members
 FOR UPDATE USING (
   org_id = (SELECT current_app_org_id())
@@ -159,7 +171,7 @@ FOR UPDATE USING (
   org_id = (SELECT current_app_org_id())
   AND (current_app_role() IN ('owner', 'admin', 'estimator', 'dispatcher'))
   AND EXISTS (SELECT 1 FROM public.crew_groups WHERE crew_groups.id = crew_group_members.crew_group_id AND crew_groups.org_id = (SELECT current_app_org_id()))
-  AND EXISTS (SELECT 1 FROM public.organization_memberships WHERE organization_memberships.user_id = crew_group_members.user_id AND organization_memberships.org_id = (SELECT current_app_org_id()) AND organization_memberships.status = 'active')
+  AND EXISTS (SELECT 1 FROM public.organization_memberships WHERE organization_memberships.user_id = crew_group_members.user_id AND organization_memberships.org_id = (SELECT current_app_org_id()) AND (crew_group_members.removed_at IS NOT NULL OR organization_memberships.status = 'active'))
 );
 
 CREATE POLICY crew_group_members_delete_policy ON public.crew_group_members

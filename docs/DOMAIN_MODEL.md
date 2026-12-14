@@ -720,9 +720,11 @@ members, assignable roles `technician`/`owner`/`admin`) with an optional
 lead who must be a member. One active crew per name per organization;
 deactivation (`isActive = false`) keeps history and frees the name.
 `JobCrewAssignment` records a crew assigned to a job as one unit and
-snapshots exactly the `JobAssignment` rows that assignment created or
-reactivated (`assignmentIds`), so crew removal never removes an
-individually-added assignment. Crew assignment composes the existing
+snapshots exactly the `JobAssignment` incarnations that assignment created
+or reactivated (`assignmentIds` + index-aligned `assignmentAssignedAts`),
+so crew removal never removes an individually-added assignment — including
+one reactivated in place under the same id after a decline, which carries
+a fresh `assignedAt`. Crew assignment composes the existing
 per-member `JobAssignment` lifecycle — conflict detection, lead
 uniqueness, decline/accept, and technician job access keep their S030
 semantics; there is no parallel assignment model. All three tables carry

@@ -5338,6 +5338,37 @@ describe("live organization row-level security", () => {
         );
         expect(dispatcherCrew.name).toBe("Roofing crew");
         await adminClient.crewGroup.delete({ where: { id: dispatcherCrew.id } });
+
+        // Soft-removing a crew member whose org membership was disabled
+        // is allowed (cleanup must not strand the membership), but
+        // reactivating that member row while disabled is denied: the
+        // active-membership requirement applies to active rows only.
+        const disabledMember = await adminClient.crewGroupMember.create({
+          data: { orgId: orgA, crewGroupId: crewA, userId: dispatcherUser },
+        });
+        try {
+          await adminClient.organizationMembership.update({
+            where: { id: dispatcherMembership },
+            data: { status: "disabled" },
+          });
+          const removed = await inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().crewGroupMember.update({
+              where: { id: disabledMember.id },
+              data: { removedAt: new Date() },
+            }),
+          );
+          expect(removed.removedAt).not.toBeNull();
+          await expect(
+            inSession(adminUser, orgA, "admin", async () =>
+              currentTransaction().crewGroupMember.update({
+                where: { id: disabledMember.id },
+                data: { removedAt: null },
+              }),
+            ),
+          ).rejects.toThrow();
+        } finally {
+          await adminClient.crewGroupMember.deleteMany({ where: { id: disabledMember.id } });
+        }
       } finally {
         await adminClient.jobCrewAssignment.deleteMany({ where: { id: crewAssignmentA } });
         await adminClient.crewGroupMember.deleteMany({ where: { id: memberA } });

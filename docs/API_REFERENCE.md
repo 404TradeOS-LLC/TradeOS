@@ -785,9 +785,10 @@ optional lead, assignable to a job as one unit. Design:
   Records one `job.crew_assigned` activity event.
 - `GET /jobs/:jobId/crew-assignments` — active crew assignments on a job.
 - `DELETE /crew-assignments/:jobCrewAssignmentId` — compensating removal:
-  removes exactly the `job_assignments` rows the crew assignment created
-  or reactivated (snapshotted at assign time), never an
-  individually-added assignment. Records `job.crew_removed`.
+  removes exactly the `job_assignments` incarnations the crew assignment
+  created or reactivated (id + `assignedAt` snapshotted at assign time),
+  never an individually-added assignment or one reactivated after a
+  decline under the same id. Records `job.crew_removed`.
 
 ### CRM Customer search and service addresses
 

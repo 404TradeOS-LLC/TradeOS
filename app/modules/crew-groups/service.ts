@@ -263,9 +263,15 @@ export class CrewGroupsService {
           groupLeadUserId && memberUserIds.includes(groupLeadUserId) ? groupLeadUserId : memberUserIds[0];
       }
 
-      const members: AssignCrewResultDTO["members"] = [];
-      const createdAssignmentIds: string[] = [];
-      for (const userId of memberUserIds) {
+      // Process members in stable sorted userId order, not caller/group
+      // order: addAssignment/updateAssignment take a per-technician
+      // advisory schedule lock, so two concurrent crew assignments with
+      // the same technicians in different orders would otherwise acquire
+      // those locks in opposite orders and deadlock. Lead designation
+      // above and the result order below keep the original member order.
+      const memberResults = new Map<string, AssignCrewResultDTO["members"][number]>();
+      const createdAssignments: Array<{ id: string; assignedAt: Date }> = [];
+      for (const userId of [...memberUserIds].sort()) {
         const existing = existingByUserId.get(userId);
         if (existing) {
           if (designatedLeadUserId === userId && !existing.isLead) {
@@ -278,7 +284,7 @@ export class CrewGroupsService {
               overrideReason: input.overrideReason,
             });
           }
-          members.push({ userId, assignmentId: existing.id, isLead: existing.isLead || designatedLeadUserId === userId, outcome: "already_assigned" });
+          memberResults.set(userId, { userId, assignmentId: existing.id, isLead: existing.isLead || designatedLeadUserId === userId, outcome: "already_assigned" });
           continue;
         }
         const isLead = designatedLeadUserId === userId;
@@ -291,9 +297,14 @@ export class CrewGroupsService {
           overrideConflict: input.overrideConflict,
           overrideReason: input.overrideReason,
         });
-        createdAssignmentIds.push(assignment.id);
-        members.push({ userId, assignmentId: assignment.id, isLead, outcome: "assigned" });
+        // Snapshot the assignment incarnation (id + assignedAt), not just
+        // the id: a declined assignment is reactivated in place under the
+        // same id with a fresh assignedAt, and crew removal must not
+        // remove that newer incarnation (see removeCrewFromJob).
+        createdAssignments.push({ id: assignment.id, assignedAt: new Date(assignment.assignedAt) });
+        memberResults.set(userId, { userId, assignmentId: assignment.id, isLead, outcome: "assigned" });
       }
+      const members = memberUserIds.map((userId) => memberResults.get(userId)!);
 
       let crewAssignmentId: string | null = null;
       if (crewGroupId) {
@@ -304,7 +315,8 @@ export class CrewGroupsService {
               jobId: job.id,
               crewGroupId,
               assignedById: input.actor.userId,
-              assignmentIds: createdAssignmentIds,
+              assignmentIds: createdAssignments.map((assignment) => assignment.id),
+              assignmentAssignedAts: createdAssignments.map((assignment) => assignment.assignedAt),
             },
           });
           crewAssignmentId = row.id;
@@ -344,9 +356,14 @@ export class CrewGroupsService {
 
   /**
    * Compensating action for assignCrewToJob: removes exactly the
-   * job_assignments rows the crew assignment created or reactivated
-   * (snapshotted in assignmentIds), never an individually-added
-   * assignment for the same person.
+   * job_assignments incarnations the crew assignment created or
+   * reactivated (snapshotted as assignmentIds + assignmentAssignedAts),
+   * never an individually-added assignment for the same person. The
+   * assignedAt check matters because a declined assignment is
+   * reactivated in place under the same id with a fresh assignedAt: if
+   * the row's assignedAt no longer matches the snapshot, the live row is
+   * a newer incarnation owned by whoever reactivated it, and removing
+   * this crew must leave it alone.
    */
   async removeCrewFromJob(jobCrewAssignmentId: string, input: { orgId: string; actor: AssignCrewToJobInput["actor"] }): Promise<JobCrewAssignmentDTO> {
     assertManager(input.actor.role);
@@ -356,11 +373,15 @@ export class CrewGroupsService {
         include: { crewGroup: true, job: true },
       });
       if (!row) throw new ApiError(404, `Job crew assignment ${jobCrewAssignmentId} not found`);
-      for (const assignmentId of row.assignmentIds) {
+      for (const [index, assignmentId] of row.assignmentIds.entries()) {
+        const snapshotAssignedAt = row.assignmentAssignedAts[index];
+        // No incarnation snapshot means ownership cannot be proven;
+        // never remove a row that might be a newer incarnation.
+        if (!snapshotAssignedAt) continue;
         const assignment = await tx.jobAssignment.findFirst({
           where: { id: assignmentId, orgId: input.orgId, jobId: row.jobId, removedAt: null },
         });
-        if (assignment) {
+        if (assignment && assignment.assignedAt.getTime() === snapshotAssignedAt.getTime()) {
           await this.jobs.removeAssignment(row.jobId, assignmentId, { orgId: input.orgId, actor: input.actor });
         }
       }
