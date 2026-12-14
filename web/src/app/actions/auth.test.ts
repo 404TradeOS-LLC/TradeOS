@@ -346,6 +346,18 @@ test("resetPasswordAction clears the recovery cookie only after a successful upd
   assert.ok(updateUserIndex < deleteCookieIndex);
 });
 
+test("resetPasswordAction redirects to /login after a successful Supabase recovery update instead of returning success into a page that now fails its recovery check", () => {
+  const authSource = readAuthActionsSource();
+  const fnIndex = authSource.indexOf("export async function resetPasswordAction");
+  const nextFnIndex = authSource.indexOf("export async function acceptInviteAction");
+  const fnSource = authSource.slice(fnIndex, nextFnIndex);
+
+  const deleteCookieIndex = fnSource.indexOf('cookieStore.delete("tradeos-recovery")');
+  const redirectIndex = fnSource.indexOf('redirect("/login")');
+  assert.notEqual(redirectIndex, -1);
+  assert.ok(deleteCookieIndex < redirectIndex);
+});
+
 test("requestPasswordResetAction classifies Supabase reset failures into truthful, account-agnostic messages", () => {
   const authSource = readAuthActionsSource();
   const fnIndex = authSource.indexOf("export async function requestPasswordResetAction");
