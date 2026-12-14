@@ -134,3 +134,6 @@ requests fail closed.
 Contract PDF rendering preserves the existing authenticated organization-scoped route and signature semantics. The S022 slice uses deterministic UTC dates, renders an explicit fallback when terms are empty, and leaves contract lifecycle state and in-app signature policy unchanged.
 
 2026-12-11 (D-870-2): invoice and contract PDF titles render through `readableAccentTitleColor` — a near-white brand accent falls back to ink instead of an invisible title. No endpoint, lifecycle, or data change.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters on these routes are rejected with the central Zod `400 Validation failed` before the controller runs, instead of reaching Prisma's UUID columns and returning a generic `500`. Well-formed UUIDs, authorization, and tenant scoping are unchanged.

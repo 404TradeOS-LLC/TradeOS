@@ -1753,3 +1753,21 @@ Authenticated `POST /api/v1/athena/chat` accepts optional `photo`, a canonical b
 The shared ABC import checks database capacity before each write batch. A capacity pause is an operator-visible partial run, not a successful sync. It does not change interactive Costbook search or customer pricing. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md).
 
 2026-12-11 (D-870-2): invoice and contract PDF titles render through `readableAccentTitleColor` — a near-white brand accent falls back to ink instead of an invisible title. No endpoint, lifecycle, or data change.
+
+## Malformed UUID parameters return 400 (2026-12-14)
+
+Following #1427 (invoices/proposals), the remaining routers now apply the
+same `uuidPathParam` gate: every UUID path parameter (for example
+`GET /api/v1/projects/undefined`, `GET /api/v1/customers/undefined`,
+`GET /api/v1/estimates/undefined`, `PATCH /api/v1/jobs/:jobId/tasks/undefined/status`,
+customer-portal, admin, costbook/codes, CRM, closeout, contracts,
+change-orders, intelligence, brand-studio, supplier, and Athena approval
+routes) is validated with `z.guid()` at the router and a malformed value
+returns the central `400` `Validation failed` response instead of reaching
+Prisma's UUID columns and returning a generic `500`. The permit-task and
+fee-review list `?projectId=` and CRM notes list `?entityId=` query
+parameters are validated the same way in their controllers. Non-UUID
+parameters are not gated: starter-catalog `:templateId` slugs, ABC
+`:itemNumber` values, and settings `:assetKey` enum keys keep their
+existing validation. Well-formed UUIDs, authentication, authorization, and
+tenant scoping are unchanged.

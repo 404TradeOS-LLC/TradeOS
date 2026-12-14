@@ -125,3 +125,6 @@ Customer-scoped Athena remains deferred while the contractor workspace is not au
 ## Last verified date
 
 2026-09-28
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): customer, service-address, customer-equipment, job-notes, and invoice-payments UUID path parameters return `400 Validation failed` when malformed, before the controller. The notes list `?entityId=` query parameter is likewise UUID-validated in the controller. Well-formed IDs, authorization, and tenant scoping are unchanged.

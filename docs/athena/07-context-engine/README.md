@@ -489,3 +489,6 @@ from the governed Costbook tool result and therefore do not appear as
 ### Photo context
 
 A photo stays outside the assembled organization context and claim set. The kernel applies the existing draft-response policy without running the planner or tools; the JPEG travels only as a separate Gemini input part. Photo-derived observations do not become stored context.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): Athena approval `:approvalId` path parameters are UUID-gated at the router and return `400 Validation failed` when malformed, instead of reaching the database layer. No context, approval, or tool-execution behavior changes for well-formed IDs.

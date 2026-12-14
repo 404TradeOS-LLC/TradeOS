@@ -262,3 +262,6 @@ acceptance marker; they redact internal metadata, actorUserId and recipientEmail
 serializing the result. The internal audit record is not modified. Customer portal PDF,
 normal Send and customer acceptance permissions stay unchanged. This is a source-branch
 security boundary pending exact-head CI and nonproduction acceptance.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): customer-portal `:id` path parameters (access-token revoke, project, proposal, invoice, contract) are UUID-gated at the router, after the existing portal-session middleware for session routes; malformed values return `400 Validation failed` instead of reaching Prisma's UUID columns. Authentication, portal-session, and tenant-scoping behavior for well-formed IDs is unchanged.

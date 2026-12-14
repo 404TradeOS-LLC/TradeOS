@@ -118,3 +118,6 @@ matches against the record's own name and category, plus contiguous word
 sequences in names and categories. Linked-item keywords no longer score, and
 matching is plural-insensitive ("windows" meets "window").
 This reduces unrelated catalog suggestions in advisory retrieval.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters on these routes are rejected with the central Zod `400 Validation failed` before the controller runs, instead of reaching Prisma's UUID columns and returning a generic `500`. Well-formed UUIDs, authorization, and tenant scoping are unchanged.
