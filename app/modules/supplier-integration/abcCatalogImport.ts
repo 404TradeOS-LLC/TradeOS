@@ -897,12 +897,17 @@ export async function runFullCatalogImport(
             })),
           now(),
         );
-        report.hierarchyAdded += hierarchyCounts.added;
-        report.hierarchyUpdated += hierarchyCounts.updated;
-        report.hierarchySkipped += hierarchyCounts.skipped;
-        return { added, updated, deactivated };
+        // Hierarchy counts ride back with the page counts and land on
+        // the report only after commit, like the seed phase: applying
+        // them inside the transaction callback would persist an
+        // uncommitted page's counts via finishRun("failed") and
+        // double-count them on resume.
+        return { added, updated, deactivated, hierarchyCounts };
       }, { timeout: 120_000, maxWait: 10_000 });
 
+      report.hierarchyAdded += pageCounts.hierarchyCounts.added;
+      report.hierarchyUpdated += pageCounts.hierarchyCounts.updated;
+      report.hierarchySkipped += pageCounts.hierarchyCounts.skipped;
       report.pagesProcessed += 1;
       report.itemsSeen += page.items.length;
       report.itemsAdded += pageCounts.added;
@@ -1109,28 +1114,36 @@ async function seedHierarchy(
         `catalog_import_hierarchy_drift: hierarchy totals changed ${providerTotalItems}/${providerTotalPages} -> ${pagination.totalItems}/${pagination.totalPages} on page ${pageNumber}; hierarchy checkpoint ${report.hierarchyCheckpointPage} preserved`,
       );
     }
+    // Page-local counter deltas, applied to the report only after the
+    // page transaction commits. Incrementing the report up front let a
+    // failed page's counts ride into finishRun("failed") beside the
+    // previous page's checkpoint; the resume restored them and then
+    // re-processed the uncommitted page, double-counting it.
     const paths: MappedHierarchyPath[] = [];
+    let pagePathsSeen = 0;
+    let pageSkipped = 0;
     for (const entry of page.hierarchies) {
       const levels = mapHierarchyLevels(entry);
       if (!levels) {
-        report.hierarchySkipped += 1;
+        pageSkipped += 1;
         continue;
       }
       paths.push({ pathKey: hierarchyPathKey(levels), levels });
-      report.hierarchyPathsSeen += 1;
+      pagePathsSeen += 1;
     }
     // One transaction per seed page, with the same explicit budget as the
     // item pages: Prisma defaults interactive transactions to a 5 s
     // timeout, and a slow seed page against the remote database exceeds
     // it (live run 47599876745 failed on page 7 with "Transaction not
     // found" while pages 1-6 committed).
-    await db.$transaction(async (tx) => {
+    const counts = await db.$transaction(async (tx) => {
       await setIngestionFlag(tx);
-      const counts = await upsertHierarchyPaths(tx, paths, deps.now());
-      report.hierarchyAdded += counts.added;
-      report.hierarchyUpdated += counts.updated;
-      report.hierarchySkipped += counts.skipped;
+      return upsertHierarchyPaths(tx, paths, deps.now());
     }, { timeout: 120_000, maxWait: 10_000 });
+    report.hierarchyPathsSeen += pagePathsSeen;
+    report.hierarchyAdded += counts.added;
+    report.hierarchyUpdated += counts.updated;
+    report.hierarchySkipped += pageSkipped + counts.skipped;
     report.hierarchyCheckpointPage = pageNumber;
     await deps.onPageCommitted?.(pageNumber);
     deps.log(`[abc-catalog-import] hierarchy page ${pageNumber}/${providerTotalPages ?? "?"} committed: ${report.hierarchyPathsSeen} paths seen`);

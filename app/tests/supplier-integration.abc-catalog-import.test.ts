@@ -529,6 +529,48 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     expect(fake.runs.get(failed?.id ?? "")?.hierarchyCheckpointPage).toBe(2);
   });
 
+  it("does not double-count hierarchy counters when a seed page transaction fails", async () => {
+    const fake = createFakeDb();
+    const pages = [{ items: [rawItem("ABC-424")], totalItems: 1, totalPages: 1 }];
+    const hierarchyPages = [
+      { entries: [hierarchyEntry()], totalItems: 2, totalPages: 2 },
+      {
+        entries: [hierarchyEntry({ productGroup: { code: "PG2", label: "Group 2" } })],
+        totalItems: 2,
+        totalPages: 2,
+      },
+    ];
+    // Seed page 1 commits; the page-2 transaction dies on its hierarchy
+    // read. The failed page's counters must not persist beside page 1's
+    // checkpoint, or the resume restores them and counts page 2 twice.
+    const originalFindMany = fake.tx.abcCatalogHierarchy.findMany;
+    let hierarchyReads = 0;
+    fake.tx.abcCatalogHierarchy.findMany = jest.fn(async (args: any) => {
+      hierarchyReads += 1;
+      if (hierarchyReads === 2) throw new Error("database connection lost");
+      return originalFindMany(args);
+    });
+    await expect(runImport(fake, fakeCatalog(pages, hierarchyPages))).rejects.toMatchObject({
+      code: "catalog_import_failed",
+    });
+    const failed = [...fake.runs.values()].find((row) => row.status === "failed");
+    expect(failed?.hierarchyCheckpointPage).toBe(1);
+    expect(failed?.hierarchyPathsSeen).toBe(1);
+    expect(failed?.hierarchyAdded).toBe(1);
+    expect(failed?.hierarchyUpdated).toBe(0);
+    expect(failed?.hierarchySkipped).toBe(0);
+    const resumed = await runImport(fake, fakeCatalog(pages, hierarchyPages), {
+      resumeRunId: failed?.id ?? "",
+    });
+    expect(resumed.status).toBe("succeeded");
+    expect(resumed.hierarchyCheckpointPage).toBe(2);
+    // Two seed pages, one path each — counted once, not three times.
+    // hierarchyAdded also carries the item page's own payload path.
+    expect(resumed.hierarchyPathsSeen).toBe(2);
+    expect(resumed.hierarchyAdded).toBe(3);
+    expect(fake.runs.get(failed?.id ?? "")?.hierarchyPathsSeen).toBe(2);
+  });
+
   it("fails closed on hierarchy drift against the pinned seed totals", async () => {
     const fake = createFakeDb();
     const pages = [{ items: [rawItem("ABC-422")], totalItems: 1, totalPages: 1 }];
