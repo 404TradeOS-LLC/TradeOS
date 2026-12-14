@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": "24.x"
   },
   "scripts": {
     "build": "eve build",
+    "build:smoke": "node scripts/build-smoke.mjs",
     "check": "node --check lib/github-client.js && node --check lib/policy.js",
     "test": "node --test test/*.test.js",
     "verify": "npm run check && npm test",

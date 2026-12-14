@@ -28,12 +28,22 @@ env.GITHUB_WEBHOOK_SECRET = testSecret;
 env.FORGE_WRITE_ENABLED = "false";
 
 const child = spawn(process.execPath, [entrypoint], {
-  cwd: root, env, stdio: ["ignore", "ignore", "ignore"],
+  cwd: root, env, stdio: ["ignore", "ignore", "pipe"],
+});
+let childStderr = "";
+child.stderr.on("data", (chunk) => {
+  childStderr = (childStderr + chunk).slice(-2000);
 });
 try {
   let healthy = false;
   for (let attempt = 0; attempt < 50; attempt += 1) {
-    if (child.exitCode !== null) throw Error("Eve server exited before ready");
+    if (child.exitCode !== null) {
+      throw Error(
+        "Eve server exited before ready (exit " + child.exitCode +
+        ", entrypoint " + entrypoint + ")" +
+        (childStderr ? "\nserver stderr:\n" + childStderr : ""),
+      );
+    }
     try {
       const response = await fetch(base + "/eve/v1/health", {
         signal: AbortSignal.timeout(800),
