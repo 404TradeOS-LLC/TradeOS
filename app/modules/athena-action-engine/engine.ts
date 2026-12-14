@@ -380,6 +380,26 @@ export async function executeAthenaAction<TInput = unknown, TData = unknown>(dep
       if (scopeKey) await idempotencyStore.complete(scopeKey, { action: outcome.action, result: outcome.result });
     };
 
+    // Failure-path completion is best-effort: it must never mask the
+    // dispatch error it records. The kernel runs reserve + mutation +
+    // complete in one shared transaction, so a tool failure caused by a
+    // database error (e.g. the duplicate-assignment P2002) leaves that
+    // transaction aborted and the completion write itself throws (25P02) —
+    // which used to replace the mapped domain conflict with
+    // athena_action_unknown_error (Promotion 41 proof). The reservation
+    // rolls back with the failed transaction either way, so a same-key
+    // retry simply re-executes and re-derives the same failure. The
+    // success path stays strict: a mutation that cannot record its
+    // completion must not report success.
+    const completeFailureBestEffort = async (outcome: AthenaActionOutcome<TData>): Promise<void> => {
+      try {
+        await completeIfDedupeEligible(outcome);
+      } catch {
+        // Intentionally swallowed — see above. The original dispatch
+        // error is the caller-visible result.
+      }
+    };
+
     if (scopeKey) {
       const reservation = await idempotencyStore.reserve<TData>(scopeKey, validatedInputHash);
       if (reservation.outcome === "duplicate") {
@@ -424,12 +444,12 @@ export async function executeAthenaAction<TInput = unknown, TData = unknown>(dep
       if (error instanceof AthenaActionAbortedError) {
         transition(error.reason === "timeout" ? "expired" : "cancelled");
         const dispatchError = error.reason === "timeout" ? athenaActionTimeoutError(correlationId) : athenaActionCancelledError(correlationId);
-        await completeIfDedupeEligible(buildOutcome(buildToolFailureResult(dispatchError.publicError, request.traceId, request.executionId), dispatchError.reasonCode));
+        await completeFailureBestEffort(buildOutcome(buildToolFailureResult(dispatchError.publicError, request.traceId, request.executionId), dispatchError.reasonCode));
         throw dispatchError;
       }
       transition("failed");
       const dispatchError = athenaActionDomainError(error, correlationId) ?? athenaActionUnexpectedError(correlationId);
-      await completeIfDedupeEligible(buildOutcome(buildToolFailureResult(dispatchError.publicError, request.traceId, request.executionId), dispatchError.reasonCode));
+      await completeFailureBestEffort(buildOutcome(buildToolFailureResult(dispatchError.publicError, request.traceId, request.executionId), dispatchError.reasonCode));
       throw dispatchError;
     }
 
@@ -438,7 +458,7 @@ export async function executeAthenaAction<TInput = unknown, TData = unknown>(dep
     } catch {
       transition("failed");
       const dispatchError = athenaActionInvalidResultError(correlationId);
-      await completeIfDedupeEligible(buildOutcome(buildToolFailureResult(dispatchError.publicError, request.traceId, request.executionId), dispatchError.reasonCode));
+      await completeFailureBestEffort(buildOutcome(buildToolFailureResult(dispatchError.publicError, request.traceId, request.executionId), dispatchError.reasonCode));
       throw dispatchError;
     }
 

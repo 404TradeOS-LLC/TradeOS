@@ -287,6 +287,7 @@ jobs:
             unforced_tables text[];
             missing_policies text[];
             bad_privs text[];
+            missing_columns text[];
           BEGIN
             IF current_database() <> 'tradeos_abc_catalog_staging' THEN
               RAISE EXCEPTION 'wrong database: % (expected tradeos_abc_catalog_staging)', current_database();
@@ -327,6 +328,19 @@ jobs:
             ) t WHERE has_table_privilege(current_user, 'public.' || t.relname, t.priv) <> t.expected;
             IF bad_privs IS NOT NULL THEN
               RAISE EXCEPTION 'writer privilege mismatch (expected SELECT/INSERT/UPDATE only): %', array_to_string(bad_privs, ', ');
+            END IF;
+            -- Hierarchy-seed checkpoint columns (#735): the importer writes
+            -- them on every seed page, so a dispatch before the operator
+            -- applies app/scripts/sql/abc-layerbase-hierarchy-checkpoint.sql
+            -- to this database must fail here, not mid-import.
+            SELECT array_agg(t.column_name) INTO missing_columns FROM (
+              SELECT unnest(ARRAY['hierarchy_checkpoint_page','hierarchy_total_items','hierarchy_total_pages','hierarchy_paths_seen','hierarchy_added','hierarchy_updated','hierarchy_skipped']) AS column_name
+            ) t LEFT JOIN information_schema.columns c
+              ON c.table_schema = 'public' AND c.table_name = 'abc_catalog_sync_runs'
+              AND c.column_name = t.column_name
+            WHERE c.column_name IS NULL;
+            IF missing_columns IS NOT NULL THEN
+              RAISE EXCEPTION 'missing hierarchy checkpoint columns: % (apply app/scripts/sql/abc-layerbase-hierarchy-checkpoint.sql as the table owner first)', array_to_string(missing_columns, ', ');
             END IF;
           END $$;
           SQL

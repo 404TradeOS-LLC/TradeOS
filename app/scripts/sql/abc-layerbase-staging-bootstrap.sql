@@ -135,6 +135,13 @@ CREATE TABLE public.abc_catalog_sync_runs (
   items_deactivated     integer NOT NULL DEFAULT 0 CHECK (items_deactivated >= 0),
   items_failed          integer NOT NULL DEFAULT 0 CHECK (items_failed >= 0),
   checkpoint_page       integer CHECK (checkpoint_page IS NULL OR checkpoint_page >= 0),
+  hierarchy_checkpoint_page integer NOT NULL DEFAULT 0 CHECK (hierarchy_checkpoint_page >= 0),
+  hierarchy_total_items integer CHECK (hierarchy_total_items IS NULL OR hierarchy_total_items >= 0),
+  hierarchy_total_pages integer CHECK (hierarchy_total_pages IS NULL OR hierarchy_total_pages >= 0),
+  hierarchy_paths_seen  integer NOT NULL DEFAULT 0 CHECK (hierarchy_paths_seen >= 0),
+  hierarchy_added       integer NOT NULL DEFAULT 0 CHECK (hierarchy_added >= 0),
+  hierarchy_updated     integer NOT NULL DEFAULT 0 CHECK (hierarchy_updated >= 0),
+  hierarchy_skipped     integer NOT NULL DEFAULT 0 CHECK (hierarchy_skipped >= 0),
   correlation_id        text,
   error                 text,
   created_at            timestamptz NOT NULL DEFAULT now(),
@@ -142,7 +149,7 @@ CREATE TABLE public.abc_catalog_sync_runs (
 );
 
 COMMENT ON TABLE public.abc_catalog_sync_runs IS
-  'ABC catalog import/delta run reports (issue #735). checkpoint_page is the resume point; error is sanitized (no tokens, no payloads).';
+  'ABC catalog import/delta run reports (issue #735). checkpoint_page and hierarchy_checkpoint_page are the item/seed resume points; error is sanitized (no tokens, no payloads).';
 
 CREATE INDEX abc_catalog_sync_runs_started_at_idx ON public.abc_catalog_sync_runs (started_at DESC);
 

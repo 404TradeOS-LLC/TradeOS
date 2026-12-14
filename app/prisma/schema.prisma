@@ -2855,6 +2855,18 @@ model AbcCatalogSyncRun {
   itemsDeactivated    Int       @default(0) @map("items_deactivated")
   itemsFailed         Int       @default(0) @map("items_failed")
   checkpointPage      Int?      @map("checkpoint_page")
+  // Hierarchy-seed checkpoint, mirroring checkpointPage for the seed phase
+  // that runs before item page 1: each committed seed page advances it, so
+  // a stall mid-seed resumes at hierarchyCheckpointPage + 1 instead of
+  // re-seeding from page 1 (run 49282504286 died on hierarchy page
+  // 161/183). Totals pin the drift guard across attempts.
+  hierarchyCheckpointPage Int   @default(0) @map("hierarchy_checkpoint_page")
+  hierarchyTotalItems Int?      @map("hierarchy_total_items")
+  hierarchyTotalPages Int?      @map("hierarchy_total_pages")
+  hierarchyPathsSeen  Int       @default(0) @map("hierarchy_paths_seen")
+  hierarchyAdded      Int       @default(0) @map("hierarchy_added")
+  hierarchyUpdated    Int       @default(0) @map("hierarchy_updated")
+  hierarchySkipped    Int       @default(0) @map("hierarchy_skipped")
   correlationId       String?   @map("correlation_id")
   error               String?
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)

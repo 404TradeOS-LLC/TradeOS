@@ -146,6 +146,8 @@ import { defineTool } from "../modules/athena-tool-sdk";
 import { z } from "zod";
 import { createEstimateCreateTool } from "../modules/athena-tools/estimator/createEstimate.tool";
 import { createAssignCrewTool } from "../modules/athena-tools/scheduling/assignCrew.tool";
+import { createAssignTechnicianTool } from "../modules/athena-tools/dispatcher/assignTechnician.tool";
+import { ApiError } from "../backend/middleware/errorHandler";
 import { getRolePermissions } from "../domain";
 
 const baseEnv = { ATHENA_PROVIDER_MODE: "fake" } as NodeJS.ProcessEnv;
@@ -1352,6 +1354,47 @@ describe("AthenaKernelService", () => {
       expect(assignCrewToJob).not.toHaveBeenCalled();
       expect(result.success).toBe(false);
       expect(result.state).toBe("denied");
+    });
+
+    it("surfaces a duplicate assign-technician 409 through chat even when idempotency completion fails on the aborted transaction", async () => {
+      // Promotion 41 proof regression: the duplicate assignment's P2002
+      // aborts the kernel's shared Postgres transaction, so the engine's
+      // idempotency-complete write inside its failure path throws (25P02)
+      // and used to mask the mapped domain conflict as
+      // athena_action_unknown_error (HTTP 500). The store stub reproduces
+      // that completion failure; the chat result must still be the 409.
+      const jobId = "11111111-1111-4111-8111-111111111111";
+      const technicianId = "22222222-2222-4222-8222-222222222222";
+      const addAssignment = jest.fn(async () => {
+        throw new ApiError(409, `User ${technicianId} already has an active assignment on this job`);
+      });
+      const toolRegistry = createAthenaToolRegistry();
+      toolRegistry.register(createAssignTechnicianTool({ jobs: { addAssignment } as never }));
+      const idempotencyStore = {
+        reserve: jest.fn(async () => ({ outcome: "new" as const })),
+        complete: jest.fn(async () => {
+          throw new Error("current transaction is aborted, commands ignored until end of transaction block");
+        }),
+        release: jest.fn(async () => undefined),
+      };
+
+      const service = new AthenaKernelService();
+      const result = await service.handleRequest({
+        request: { message: `Assign technician ${technicianId} to job ${jobId} as helper`, requestSource: "http" },
+        actor: actor(),
+        requestId: "req-assign-technician-duplicate",
+        env: actionEnv,
+        toolRegistry,
+        idempotencyKey: "idem-assign-duplicate",
+        idempotencyStore,
+      });
+
+      expect(addAssignment).toHaveBeenCalledTimes(1);
+      expect(result.success).toBe(false);
+      expect(result.state).toBe("failed");
+      expect(result.error?.code).toBe("athena_action_conflict");
+      expect(result.error?.category).toBe("conflict");
+      expect(result.summary).toContain("already has an active assignment");
     });
 
     it("never executes a tool_call step when ATHENA_ACTION_ENGINE_ENABLED is false, even for an allow decision - preserves A5 behavior", async () => {
