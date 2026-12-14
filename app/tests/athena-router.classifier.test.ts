@@ -249,13 +249,22 @@ describe("code and permit references", () => {
 
   it.each([
     "Submit a permit in IN.",
+    "Submit an electrical permit in IN.",
     "Please file a building permit application in Texas.",
+    "Could you file a permit?",
   ])("routes %s to high-risk change handling", (message) => {
     expect(classifyAthenaIntent(message)).toMatchObject({
       intent: "mutate_business_record",
       riskHint: "high",
       requestedContextIntents: [],
     });
+  });
+
+  it.each([
+    "Submit a permit? What forms do I need in Indiana?",
+    "File a permit application ? What forms do I need?",
+  ])("keeps a framing question like %s in draft handling", (message) => {
+    expect(classifyAthenaIntent(message).intent).toBe("draft_response");
   });
 
   // CodeRabbit Minor: a bare location reply is the answer to the kernel's
