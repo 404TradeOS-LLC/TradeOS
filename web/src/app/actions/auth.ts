@@ -180,6 +180,13 @@ export async function resetPasswordAction(_prev: AuthActionState, formData: Form
     }
 
     cookieStore.delete("tradeos-recovery");
+
+    // Redirect instead of returning a success state: deleting the recovery
+    // cookie makes the re-rendered /reset-password page fail its own
+    // recovery check, so the "Reset link no longer valid" card replaced
+    // the success message even though the password had changed (#925
+    // staging evidence, 2026-12-14).
+    redirect("/login");
   }
 
   return { success: "Your password has been updated. You can sign in now." };
