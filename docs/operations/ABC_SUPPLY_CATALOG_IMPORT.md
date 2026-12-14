@@ -17,6 +17,15 @@ with `is_displayable = false`. `abc_catalog_hierarchy` is seeded from
 are preserved (code collapses to `''` in `path_key`). Every page commits
 in one transaction and only then advances `checkpoint_page` in
 `abc_catalog_sync_runs` — a run resumes from `checkpoint_page + 1`.
+The hierarchy seed runs before item page 1, so a resume past a committed
+item checkpoint skips the hierarchy re-seed entirely and starts at the
+checkpoint (log line: `resume checkpoint N: hierarchy seed already
+committed before item pages; skipping re-seed`); re-seeding in full on
+every resume burned ~90 min before the checkpoint was reached, and run
+49243603358 died on hierarchy page 143/183 with item checkpoint 219,
+leaving item pages 220–259 unreached. Fresh runs and checkpoint-0
+resumes still seed in full, and remaining item pages still upsert their
+payload hierarchy paths in-page.
 
 What it never does: store a price (the mapper is an explicit field
 allowlist and rejects any price-like key at any depth of a stored value),

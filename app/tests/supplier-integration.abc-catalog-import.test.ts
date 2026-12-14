@@ -433,6 +433,77 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     expect(fake.runs.get(bounded.runId ?? "")?.checkpointPage).toBe(3);
   });
 
+  it("skips the hierarchy re-seed when resuming past a committed item checkpoint", async () => {
+    const fake = createFakeDb();
+    const pages = [
+      { items: [rawItem("ABC-411")], totalItems: 3, totalPages: 3 },
+      { items: [rawItem("ABC-412")], totalItems: 3, totalPages: 3 },
+      { items: [rawItem("ABC-413")], totalItems: 3, totalPages: 3 },
+    ];
+    // The seed runs before item page 1, so committing item pages 1-2
+    // proves the hierarchy seed already completed in this attempt.
+    const bounded = await runImport(fake, fakeCatalog(pages), { maxPages: 2 });
+    expect(bounded.status).toBe("partial");
+    expect(bounded.checkpointPage).toBe(2);
+    // Regression (run 49243603358): the resume re-seeded hierarchy from
+    // page 1, died on hierarchy page 143/183, and never reached the
+    // remaining item pages past checkpoint 219. A resume past a
+    // committed checkpoint must not touch the hierarchy endpoint at
+    // all — even one that would stall or fail — and must start at
+    // checkpoint + 1.
+    const resumeCatalog = fakeCatalog(pages);
+    (resumeCatalog.listHierarchyRaw as jest.Mock).mockRejectedValue(
+      new Error("hierarchy endpoint stalled"),
+    );
+    const lines: string[] = [];
+    const resumed = await runImport(fake, resumeCatalog, {
+      resumeRunId: bounded.runId ?? "",
+      log: (line: string) => {
+        lines.push(line);
+      },
+    });
+    expect(resumed.status).toBe("succeeded");
+    expect(resumeCatalog.listHierarchyRaw).not.toHaveBeenCalled();
+    expect(resumeCatalog.listRaw).toHaveBeenCalledTimes(1);
+    expect(resumeCatalog.listRaw).toHaveBeenCalledWith(
+      expect.objectContaining({ pageNumber: 3 }),
+    );
+    expect(resumed.hierarchyPathsSeen).toBe(0);
+    expect(resumed.itemsSeen).toBe(3);
+    expect(resumed.checkpointPage).toBe(3);
+    expect(fake.items.size).toBe(3);
+    expect(lines.some((line) =>
+      line.includes("resume checkpoint 2") &&
+      line.includes("skipping re-seed") &&
+      line.includes("starting at item page 3"))).toBe(true);
+  });
+
+  it("still seeds hierarchy in full when resuming a checkpoint-0 run", async () => {
+    const fake = createFakeDb();
+    const pages = [{ items: [rawItem("ABC-421")], totalItems: 1, totalPages: 1 }];
+    // First attempt dies in the hierarchy seed (page 2 of 2 missing), so
+    // no item page commits and the checkpoint stays 0: the resume has no
+    // proof the seed completed and must re-seed from page 1.
+    const stalling = fakeCatalog(pages, [
+      { entries: [hierarchyEntry()], totalItems: 2, totalPages: 2 },
+    ]);
+    await expect(runImport(fake, stalling)).rejects.toMatchObject({
+      code: "catalog_import_failed",
+    });
+    const failed = [...fake.runs.values()].find((row) => row.status === "failed");
+    expect(failed?.checkpointPage ?? 0).toBe(0);
+    const resumeCatalog = fakeCatalog(pages);
+    const resumed = await runImport(fake, resumeCatalog, {
+      resumeRunId: failed?.id ?? "",
+    });
+    expect(resumed.status).toBe("succeeded");
+    expect(resumeCatalog.listHierarchyRaw).toHaveBeenCalledTimes(1);
+    expect(resumeCatalog.listHierarchyRaw).toHaveBeenCalledWith(1, 50);
+    expect(resumed.hierarchyPathsSeen).toBe(1);
+    expect(resumed.itemsSeen).toBe(1);
+    expect(fake.items.size).toBe(1);
+  });
+
   it("refuses to start a second run while one is live, but resumes it", async () => {
     const fake = createFakeDb();
     const pages = [{ items: [rawItem("ABC-501")], totalItems: 1, totalPages: 1 }];
@@ -878,7 +949,9 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     }
     expect(thrown).toMatchObject({ code: "catalog_import_failed" });
     expect((thrown as Error).message).toContain("database connection lost");
-    expect((thrown as Error).message).toContain("(phase: item pages; page 2; checkpoint 1; hierarchy paths seen 1)");
+    // Checkpoint 1 proves the seed committed in the first attempt, so the
+    // resume skips the re-seed and sees 0 hierarchy paths this attempt.
+    expect((thrown as Error).message).toContain("(phase: item pages; page 2; checkpoint 1; hierarchy paths seen 0)");
     const run = fake.runs.get(first.runId ?? "");
     expect(run?.status).toBe("failed");
     expect(run?.error).toContain("database connection lost");
