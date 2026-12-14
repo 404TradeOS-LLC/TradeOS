@@ -57,6 +57,7 @@ Own proposal drafting, sending, viewing, acceptance or decline handling, PDF gen
 
 - `/api/v1/proposals/*`
 - `GET /api/v1/proposals` — organization-scoped work-queue read (see below)
+- Malformed (non-UUID) `:id`/`:projectId`/`:selectionId`/`:allowanceId` path parameters return `400` validation errors via the router's UUID path-param gate (same pattern as jobs/expenses/crew-groups), never `500` — `GET /api/v1/proposals/undefined` returned 500 before the 2026-12-14 lifecycle-acceptance fix.
 
 ## Idempotent proposal creation
 
