@@ -24,14 +24,23 @@ describe('Supplier prices 47802', () => {
     expect(SUPPLIER_PRICES_47802_REGION).toBe('Terre Haute, IN 47802');
     expect(SUPPLIER_PRICES_47802_SOURCE).toMatch(/2026-09-13\/14/);
     expect(SUPPLIER_PRICES_47802_SOURCE).toMatch(/2026-12-11/);
+    expect(SUPPLIER_PRICES_47802_SOURCE).toMatch(/2026-12-14/);
   });
 
-  it('carries the 2026-12-11 Jones & Sons refresh and no other fresh dates', () => {
-    const refreshed = SUPPLIER_PRICES_47802.filter((p) => p.observedAt === '2026-12-11');
-    expect(refreshed).toHaveLength(222);
-    expect(refreshed.every((p) => p.supplier === 'JonesAndSons')).toBe(true);
+  it('carries the 2026-12-11 and 2026-12-14 Jones & Sons refreshes and no other fresh dates', () => {
+    // 222 rows refreshed 2026-12-11; 23 of them re-verified again
+    // 2026-12-14 by the F3 scheduled run (issue #1425), plus the
+    // 8-inch 3-hole block from September. The 25th verified row
+    // (clear liquid release) was not applied — bucket price
+    // mislabelled per-GAL — so it keeps its 2026-12-11 date.
+    const dec11 = SUPPLIER_PRICES_47802.filter((p) => p.observedAt === '2026-12-11');
+    expect(dec11).toHaveLength(222 - 23);
+    expect(dec11.every((p) => p.supplier === 'JonesAndSons')).toBe(true);
+    const dec14 = SUPPLIER_PRICES_47802.filter((p) => p.observedAt === '2026-12-14');
+    expect(dec14).toHaveLength(24);
+    expect(dec14.every((p) => p.supplier === 'JonesAndSons')).toBe(true);
     const september = SUPPLIER_PRICES_47802.filter((p) => p.observedAt.startsWith('2026-09-'));
-    expect(september).toHaveLength(3188 - 222);
+    expect(september).toHaveLength(3188 - 222 - 1);
   });
 
   it('filters by supplier', () => {

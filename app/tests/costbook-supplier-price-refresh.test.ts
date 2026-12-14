@@ -214,6 +214,31 @@ describe("F3 supplier price refresh fetcher", () => {
       }
     );
     expect(sheeting).toMatchObject({ status: "unverifiable", code: "unit_conversion_unproven" });
+
+    // Clear liquid release: baseline $24.75/GAL normalized from a
+    // 5-gallon bucket; the variant price is the whole bucket
+    // ($123.76). Returning it as $123.76/GAL overstates 5x — this
+    // exact row verified wrongly in the 2026-12-14 scheduled run
+    // (issue #1425) and was not applied.
+    const release = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productKey: "JONES-RELEASE-AGENT-CLEAR-LIQUID-5GAL",
+        productName: "Clear Liquid Release",
+        materialName: "Clear Liquid Release Agent (5 Gallon)",
+        price: 24.75,
+        unit: "GAL",
+        sourceUrl: "https://jonesandsons.com/products/clear-liquid-release",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "Clear Liquid Release",
+          variants: [{ title: "5 Gallon Bucket / Terre Haute", price: 12376, available: true }],
+        }),
+      }
+    );
+    expect(release).toMatchObject({ status: "unverifiable", code: "unit_conversion_unproven" });
   });
 
   it("still verifies purchase-unit rows where the variant price is the row-unit price", async () => {
