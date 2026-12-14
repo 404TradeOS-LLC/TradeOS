@@ -16,8 +16,9 @@ async function outbound() {
   await recordOutboundDeliveryMessage(store, { providerMessageId: id, kind: "team_invite", orgId });
   return id;
 }
-function event(id: string, type: string, createdAt: string) {
-  return { svixId: randomUUID(), type, createdAt, data: { email_id: id }, rawPayload: Buffer.from(JSON.stringify({ type, created_at: createdAt, data: { email_id: id } })) };
+function event(id: string, type: string, createdAt: string, bounceType?: string) {
+  const data = { email_id: id, ...(bounceType ? { bounce: { type: bounceType } } : {}) };
+  return { svixId: randomUUID(), type, createdAt, data, rawPayload: Buffer.from(JSON.stringify({ type, created_at: createdAt, data })) };
 }
 async function read(id: string) {
   const rows = await admin.$queryRaw<Array<{ status: string; suppression_candidate: boolean }>>`select status, suppression_candidate from email_delivery_messages where provider_message_id = ${id}`;
@@ -39,10 +40,15 @@ describe("Resend delivery journal event ordering (real PostgreSQL)", () => {
   it("retains every event and a bounce candidate even when the bounce is older", async () => {
     const id = await outbound();
     await processVerifiedResendDeliveryEvent(store, event(id, "email.delivered", "2026-11-06T12:02:00Z"));
-    await processVerifiedResendDeliveryEvent(store, event(id, "email.bounced", "2026-11-06T12:01:00Z"));
+    await processVerifiedResendDeliveryEvent(store, event(id, "email.bounced", "2026-11-06T12:01:00Z", "Permanent"));
     expect(await read(id)).toEqual({ status: "delivered", suppression_candidate: true });
     const rows = await admin.$queryRaw<Array<{ count: bigint }>>`select count(*) as count from email_delivery_events where provider_message_id = ${id}`;
     expect(Number(rows[0].count)).toBe(2);
+  });
+  it("does not flag a transient bounce as a suppression candidate (#927 P2)", async () => {
+    const id = await outbound();
+    await processVerifiedResendDeliveryEvent(store, event(id, "email.bounced", "2026-11-06T12:01:00Z", "Transient"));
+    expect(await read(id)).toEqual({ status: "bounced", suppression_candidate: false });
   });
   it("still advances status for a genuinely newer event and ignores unrelated event types", async () => {
     const id = await outbound();
