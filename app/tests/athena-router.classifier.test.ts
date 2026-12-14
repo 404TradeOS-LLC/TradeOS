@@ -232,6 +232,7 @@ describe("code and permit references", () => {
   it.each([
     "What permits do I need for a deck in Vigo County, Indiana?",
     "Do I need a permit in IN?",
+    "What forms do I need to submit a permit in IN?",
     "Find electrical code references in IN.",
     // CodeRabbit Minor: lowercase state codes resolve ("tx" -> "TX").
     "Do I need a permit in tx?",
@@ -239,12 +240,23 @@ describe("code and permit references", () => {
     expect(classifyAthenaIntent(message)).toMatchObject({ intent: "code_references", riskHint: "low" });
   });
 
-  it.each(["Show my permits.", "What is my permit status?", "What is the error code?", "Submit a permit in IN."])(
+  it.each(["Show my permits.", "What is my permit status?", "What is the error code?"])(
     "keeps %s outside code-reference retrieval",
     (message) => {
       expect(classifyAthenaIntent(message).intent).not.toBe("code_references");
     },
   );
+
+  it.each([
+    "Submit a permit in IN.",
+    "Please file a building permit application in Texas.",
+  ])("routes %s to high-risk change handling", (message) => {
+    expect(classifyAthenaIntent(message)).toMatchObject({
+      intent: "mutate_business_record",
+      riskHint: "high",
+      requestedContextIntents: [],
+    });
+  });
 
   // CodeRabbit Minor: a bare location reply is the answer to the kernel's
   // "Which state is the job in?" clarification — the chat route sends only

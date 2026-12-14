@@ -952,6 +952,8 @@ Athena recognizes the chat phrasing “Price check on …” and “What’s …
 
 A direct request such as “Take the patio line off the estimate” receives the kernel’s existing authorization denial for unsupported changes. The user can manage estimate lines in the estimate workspace.
 
+Direct requests to file or submit a permit receive the same denial. Questions about permit requirements can still use the existing advisory references.
+
 The chat request body accepts `message`, optional `conversationId`, optional
 `selectedScope`, optional `idempotencyKey`, and the additive optional A14
 `interaction` object. `interaction.channel` is one of `text`, `mobile`, or
