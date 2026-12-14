@@ -1,0 +1,93 @@
+import { crewGroupsController } from "../backend/controllers/crewGroups.controller";
+import { CrewGroupsService } from "../modules/crew-groups/service";
+
+jest.mock("../modules/crew-groups/service", () => ({
+  CrewGroupsService: jest.fn().mockImplementation(() => ({
+    listCrewGroups: jest.fn(),
+    getCrewGroup: jest.fn(),
+    createCrewGroup: jest.fn(),
+    updateCrewGroup: jest.fn(),
+    addCrewMember: jest.fn(),
+    removeCrewMember: jest.fn(),
+    assignCrewToJob: jest.fn(),
+    listJobCrewAssignments: jest.fn(),
+    removeCrewFromJob: jest.fn(),
+  })),
+}));
+
+const serviceInstance = (CrewGroupsService as jest.Mock).mock.results[0].value as Record<string, jest.Mock>;
+
+const CREW_ID = "11111111-1111-4111-8111-111111111111";
+const JOB_ID = "22222222-2222-4222-8222-222222222222";
+const TECH_ID = "33333333-3333-4333-8333-333333333333";
+
+function requestFor(role: string | null, overrides: Record<string, unknown> = {}) {
+  return {
+    ...(role === null ? {} : { auth: { userId: "user-1", orgId: "org-1", role } }),
+    orgId: "org-1",
+    params: { crewGroupId: CREW_ID, jobId: JOB_ID, userId: TECH_ID, jobCrewAssignmentId: CREW_ID },
+    query: {},
+    body: {},
+    ...overrides,
+  } as never;
+}
+
+function response() {
+  return { status: jest.fn().mockReturnThis(), json: jest.fn(), send: jest.fn(), setHeader: jest.fn() };
+}
+
+describe("crew groups controller authorization", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("denies unauthenticated calls with 401 before the service layer", async () => {
+    await expect(crewGroupsController.listCrewGroups(requestFor(null), response() as never)).rejects.toMatchObject({ statusCode: 401 });
+    await expect(
+      crewGroupsController.createCrewGroup(requestFor(null, { body: { name: "Framing crew" } }), response() as never)
+    ).rejects.toMatchObject({ statusCode: 401 });
+    await expect(
+      crewGroupsController.assignCrewToJob(requestFor(null, { body: { jobId: JOB_ID, crewGroupId: CREW_ID } }), response() as never)
+    ).rejects.toMatchObject({ statusCode: 401 });
+    expect(serviceInstance.listCrewGroups).not.toHaveBeenCalled();
+    expect(serviceInstance.createCrewGroup).not.toHaveBeenCalled();
+    expect(serviceInstance.assignCrewToJob).not.toHaveBeenCalled();
+  });
+
+  it("denies technicians and viewers (no dispatch.manage) with 403", async () => {
+    for (const role of ["technician", "viewer"]) {
+      await expect(crewGroupsController.listCrewGroups(requestFor(role), response() as never)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(
+        crewGroupsController.assignCrewToJob(requestFor(role, { body: { jobId: JOB_ID, crewGroupId: CREW_ID } }), response() as never)
+      ).rejects.toMatchObject({ statusCode: 403 });
+      await expect(crewGroupsController.removeCrewFromJob(requestFor(role), response() as never)).rejects.toMatchObject({ statusCode: 403 });
+    }
+    expect(serviceInstance.assignCrewToJob).not.toHaveBeenCalled();
+  });
+
+  it("allows dispatchers and passes org-scoped input to the service", async () => {
+    serviceInstance.assignCrewToJob.mockResolvedValue({ jobId: JOB_ID });
+    const res = response();
+    await crewGroupsController.assignCrewToJob(
+      requestFor("dispatcher", { body: { jobId: JOB_ID, crewGroupId: CREW_ID } }),
+      res as never
+    );
+    expect(serviceInstance.assignCrewToJob).toHaveBeenCalledWith(
+      expect.objectContaining({ orgId: "org-1", jobId: JOB_ID, crewGroupId: CREW_ID })
+    );
+    expect(res.status).toHaveBeenCalledWith(201);
+  });
+
+  it("rejects assign-crew bodies with both or neither selector at validation", async () => {
+    await expect(
+      crewGroupsController.assignCrewToJob(
+        requestFor("dispatcher", { body: { jobId: JOB_ID, crewGroupId: CREW_ID, technicianIds: [TECH_ID] } }),
+        response() as never
+      )
+    ).rejects.toThrow();
+    await expect(
+      crewGroupsController.assignCrewToJob(requestFor("dispatcher", { body: { jobId: JOB_ID } }), response() as never)
+    ).rejects.toThrow();
+    expect(serviceInstance.assignCrewToJob).not.toHaveBeenCalled();
+  });
+});
