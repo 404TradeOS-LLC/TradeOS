@@ -12,6 +12,13 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S059 partial browser evidence recorded — 2026-12-13 evening (PR #1417; S059 stays IN_REVIEW)
+
+- Main `d2b52c48` (PR #1415 merged; #1416 `c9e50dd8` and #1414 `1a1ac1ba` also merged since the Dec 13 03:00 runner section below). Staging `792280a0` contains main.
+- S059 authenticated browser-evidence run `49190693109` passed against staging `792280a0`: 20 PASS at 1440/1024/768/390, credential scan PASS, after evidence-script repairs in PR #1417 (same-origin `Origin` header on staff proxy mutations — the shipped proxy rejects missing/foreign Origin before auth — and DTO-normalized contract status `sent`). Run record: `docs/architecture/S059_CERTIFICATION_EVIDENCE.md` §8.
+- Partial evidence only; S059 stays `IN_REVIEW`. Still owed: A4 wrong-role denial (the provisioned S052 admin holds `documents.manage` — issue returned 201, token revoked; no staff identity without `documents.manage` is provisioned) and B6/E4 expired-token/session browser states (BLOCKED on staging-DB write access, owner: Billy; live-PostgreSQL substitute per evidence doc §7). PR #1417 as first opened marked S059 `DONE`; corrected back to `IN_REVIEW` 2026-12-13 after Codex/CodeRabbit review, per the S059 readiness contract (record the exact missing infrastructure as the blocker and stop). S074 remains gated on S059.
+- Next safe action: provision a staff identity without `documents.manage` for A4 and a controlled expiry fixture (or staging-DB write access) for B6/E4, then re-run the S059 browser evidence; only then mark S059 `DONE`. No sprint is `READY`; the Dec 13 03:00 promotion check below remains accurate (S059 was and remains `IN_REVIEW`).
+
 ## Sprint runner — 2026-12-13 03:00 EST: no READY sprint; promotion check exhaustive, none promotable
 
 - Main `2ef679b7` (PR #1413 merged). No sprint is `READY` (`node scripts/sprint-state-check.mjs`: "Validated 100 sprints; READY=NONE"). Exhaustive promotion check over every `PLANNED` sprint in `docs/SPRINT_BACKLOG.md`: none has all `Dependencies:` `DONE`. S046 (S039/S045 BLOCKED); S050 (S048 IN_REVIEW); S054/S056/S074 (S052/S053/S059 IN_REVIEW); S060 (S052 IN_REVIEW plus S056/S058 PLANNED); S081 (S053 IN_REVIEW plus S058 PLANNED); S055/S057/S058/S065/S070/S076/S077/S083/S084/S086/S087/S092–S100 (each blocked on an IN_REVIEW, PLANNED, or BLOCKED dependency — S064/S066–S069 IN_REVIEW, S082/S091 BLOCKED). No promotion PR opened; do not implement a `PLANNED` sprint without its own promotion. Sprint ID: NONE.
