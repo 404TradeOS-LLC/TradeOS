@@ -378,6 +378,46 @@ describe("F3 supplier price refresh fetcher", () => {
     expect(wrongSku).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
   });
 
+  it("refuses a Menards page whose finish differs from the baseline row", async () => {
+    const outcome = await refreshSupplierPrice(
+      {
+        ...menardsRow,
+        productKey: "MENARDS-5621010",
+        productName: "Pittsburgh Ultra Interior Flat Wall Paint (1 gal)",
+        sku: "41-110-01",
+        unit: "GAL",
+        sourceUrl:
+          "https://www.menards.com/main/paint/interior-paint-stain/wall-trim-paint/ultra-interior-latex-white-pastel-tint-base-paint-primer/41-110-01/p-1444450058874-c-8025.htm",
+      },
+      {
+        now,
+        fetchFn: fetchReturningHtml(
+          '<meta property="og:title" content="Pittsburgh Ultra Interior Satin Paint - 1 gallon at Menards">'
+        ),
+      }
+    );
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
+  });
+
+  it("does not truncate a double-quoted og:title at apostrophes", async () => {
+    const outcome = await refreshSupplierPrice(
+      {
+        ...menardsRow,
+        productName: "1/2 x 4 x 8 Lightweight Drywall",
+        sku: "1310020",
+        sourceUrl:
+          "https://www.menards.com/main/building-materials/drywall/drywall-panels/1310020/p-1444422385992-c-13125.htm",
+      },
+      {
+        now,
+        fetchFn: fetchReturningHtml(
+          '<meta property="og:title" content="1/2 x 4\' x 8\' Lightweight Drywall at Menards">'
+        ),
+      }
+    );
+    expect(outcome).toMatchObject({ status: "identifier_verified" });
+  });
+
   it("classifies the Menards bot-wall interstitial as fetch_failed, not title drift", async () => {
     const outcome = await refreshSupplierPrice(menardsRow, {
       now,

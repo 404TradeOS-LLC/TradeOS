@@ -238,9 +238,11 @@ function decodeHtmlEntities(value: string): string {
 }
 
 function extractMenardsPageTitle(html: string): string | undefined {
+  // Match the attribute's opening quote so apostrophes inside a
+  // double-quoted title (1/2 x 4' x 8') do not truncate it.
   const ogTitle =
-    /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i.exec(html)?.[1] ??
-    /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i.exec(html)?.[1];
+    /<meta[^>]+property=["']og:title["'][^>]+content=(["'])(.+?)\1/i.exec(html)?.[2] ??
+    /<meta[^>]+content=(["'])(.+?)\1[^>]+property=["']og:title["']/i.exec(html)?.[2];
   const raw = ogTitle ?? /<title[^>]*>([^<]+)<\/title>/i.exec(html)?.[1];
   if (!raw) return undefined;
   const title = decodeHtmlEntities(raw).replace(/\s+at Menards®?$/i, "");
@@ -349,6 +351,27 @@ async function refreshMenards(
     return unverifiable(
       "title_mismatch",
       `Fetched title "${pageTitle}" does not carry dimension/size token(s) ${missing.join(", ")} ` +
+        `from baseline product "${row.productName}"; human identifier review required.`
+    );
+  }
+
+  // Finish/type discriminator guard: numeric tokens alone cannot tell
+  // sibling variants apart (flat vs satin paint, interior vs exterior).
+  // When the corpus name asserts a discriminator keyword, the page
+  // title must assert the same one.
+  const DISCRIMINATORS = [
+    "flat", "matte", "eggshell", "satin", "semi-gloss", "gloss",
+    "interior", "exterior", "primer", "stain",
+  ];
+  const wordIn = (text: string, word: string) =>
+    new RegExp(`\\b${word.replace("-", "[- ]")}s?\\b`, "i").test(text);
+  const mismatched = DISCRIMINATORS.filter(
+    (word) => wordIn(row.productName, word) && !wordIn(pageTitle, word)
+  );
+  if (mismatched.length > 0) {
+    return unverifiable(
+      "title_mismatch",
+      `Fetched title "${pageTitle}" does not carry finish/type keyword(s) ${mismatched.join(", ")} ` +
         `from baseline product "${row.productName}"; human identifier review required.`
     );
   }
