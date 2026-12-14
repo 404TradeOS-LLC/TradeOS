@@ -341,10 +341,13 @@ documented contract, covered by the builder tests); the filtering happens
 at discovery, and explicitly supplied candidate tools (the DI seam the
 A5/A6/A7 orchestration tests use) are honored as-is. A selected tool that
 is unregistered or removed still throws instead of silently downgrading.
-Genuine mutation requests still classify as `mutate_business_record`, still
-receive a `needs_clarification` plan, and are still denied by the policy
-gate - the read-only "my schedule" / "active jobs" carve-out changes
-classification of read-only phrases only, never the denial itself.
+Genuine mutation requests still classify as `mutate_business_record`. Since
+2026-12-14 the sole exception to the denial is an exactly-parsed
+explicit-identifier assignment (below): it discovers one governed mutating
+tool and the planner emits draft `tool_call` steps at high risk. Every other
+mutation still receives a `needs_clarification` plan and is still denied by
+the policy gate - the read-only "my schedule" / "active jobs" carve-out
+changes classification of read-only phrases only, never the denial itself.
 
 Both kernel routing modes recognize direct requests to take an estimate line
 off as business-record changes. The existing policy declines the unsupported
@@ -362,9 +365,20 @@ omitted from the tool's output by design. The tool is read-only, low risk,
 never requires confirmation, and writes nothing.
 
 The `tradeos.athena.tools.scheduling.assign-crew` tool (2026-12-14) is a
-mutating dispatch tool, so it is not intent-discovered: like
-`assign-technician` it is registered and governed but the chat planner's
-mutate intent still clarifies instead of calling it. It declares
+mutating dispatch tool. Chat discovery for it and for `assign-technician`
+(`tradeos.athena.tools.dispatcher.assign-technician`) is fail-closed and
+deterministic (`app/modules/athena-router/assignRequest.ts`): only a message
+that parses exactly as an assignment with explicit GUIDs — crew group or
+technician list, or a single technician with an optional
+lead/technician/helper role, to a job GUID in the message or to "this job"
+(the selected-scope job) — discovers the matching tool. Names are never
+resolved to records, no identifier is model-extracted or inferred, and
+partial ids, unknown roles, or trailing extra instructions parse to null and
+stay on the denied mutate path. Discovery grants nothing: a discovered
+candidate still passes the unchanged per-step permission evaluation,
+security-risk engine, contextual/voice confirmation, and action-engine
+approval/idempotency gates before execution, and conflict overrides
+(`overrideConflict`/`leadUserId`) are not parseable from chat. It declares
 `dispatch.manage` (owner/admin/dispatcher; technicians refused at
 discovery and again by the crew service's manager check), takes its actor
 and org only from the execution context, and delegates to the
