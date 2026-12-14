@@ -95,3 +95,42 @@ export function syncPricingEditorState(
     lastServer: server,
   };
 }
+
+/**
+ * Pricing-response cache reconciliation (PR #1400 repair, extended to
+ * the PricingPanel's own Apply / overhead-tax save).
+ *
+ * A confirmed pricing write returns the repriced estimate, but the
+ * builder display reads the cached estimate detail. Relying on the
+ * follow-up detail GET alone means a slow, stale, or failed refresh
+ * leaves the pre-apply total on screen — the applied price only
+ * appears after a reload, while Finalize would lock the saved total
+ * unseen. Merging the confirmed response into the cached detail
+ * first makes the applied price visible immediately; the refresh
+ * still runs afterwards and remains the full-record authority.
+ *
+ * The write response carries pricing fields only, so the cached line
+ * items are preserved. Review-checklist attestations are likewise
+ * preserved when the response predates a tick the cache already
+ * shows: a pricing response is not authority over the checklist,
+ * and the follow-up refresh reconciles the stored timestamps.
+ */
+export interface EstimateDetailCacheShape {
+  lineItems: unknown;
+  exclusionsReviewedAt: string | null;
+  priceSourcesReviewedAt: string | null;
+}
+
+export function reconcileEstimatePricingResponse<
+  Detail extends EstimateDetailCacheShape,
+  Updated extends Partial<EstimateDetailCacheShape>,
+>(current: Detail | undefined, updated: Updated): Detail | undefined {
+  if (!current) return current;
+  return {
+    ...current,
+    ...updated,
+    lineItems: current.lineItems,
+    exclusionsReviewedAt: updated.exclusionsReviewedAt ?? current.exclusionsReviewedAt,
+    priceSourcesReviewedAt: updated.priceSourcesReviewedAt ?? current.priceSourcesReviewedAt,
+  };
+}

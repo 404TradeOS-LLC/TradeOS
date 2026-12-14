@@ -36,7 +36,7 @@ import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STAT
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { applyChecklistAttestation, applyChecklistValue, lineIntentFingerprint, mergeChecklistFieldsWrittenSince, resolveLineIntent, type ChecklistField, type LineIntent } from "@/lib/estimate-builder-save-state";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
-import { markupPromptState, serverPricingState, syncPricingEditorState, type PricingMode } from "@/lib/estimate-markup-prompt";
+import { markupPromptState, reconcileEstimatePricingResponse, serverPricingState, syncPricingEditorState, type PricingMode } from "@/lib/estimate-markup-prompt";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
 import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
 
@@ -286,7 +286,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
       // locks the saved total unseen. Line items are preserved — the
       // pricing-mode response carries pricing fields only.
       queryClient.setQueryData<EstimateDetail>(estimateKey, (current) =>
-        current ? { ...current, ...updated, lineItems: current.lineItems } : current,
+        reconcileEstimatePricingResponse(current, updated),
       );
       invalidate("Markup applied", context?.previousTotalMinor);
     },
@@ -2876,12 +2876,13 @@ function PricingPanel({
   const preTaxTotalPrice = estimate.preTaxTotalPrice ?? estimate.totalPrice - (estimate.taxAmount ?? 0);
   const currentMarkupPct = costAfterOverhead > 0 ? (grossProfit / costAfterOverhead) * 100 : 0;
   const currentMarginPct = preTaxTotalPrice > 0 ? (grossProfit / preTaxTotalPrice) * 100 : 0;
+  const queryClient = useQueryClient();
 
   const setPricingMode = useMutation({
     mutationFn: () => {
       const numericValue = Number(value);
       if (!Number.isFinite(numericValue) || numericValue < 0) throw new Error("Enter a valid percentage");
-      return clientFetch(`/estimates/${estimateId}/pricing-mode`, {
+      return clientFetch<Estimate>(`/estimates/${estimateId}/pricing-mode`, {
         method: "POST",
         body: JSON.stringify({
           mode,
@@ -2894,7 +2895,14 @@ function PricingPanel({
     // refresh that lands before onSuccess would otherwise snapshot the
     // new total.
     onMutate: () => ({ previousTotalMinor: toMinorUnits(estimate.totalPrice) }),
-    onSuccess: (_data, _variables, context) => {
+    onSuccess: (updated, _variables, context) => {
+      // Reconcile the confirmed pricing response into the cache before
+      // refreshing, matching the markup prompt's Apply: discarding it
+      // left the applied price invisible until a reload whenever the
+      // follow-up detail GET was slow, stale, or failed.
+      queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (current) =>
+        reconcileEstimatePricingResponse(current, updated),
+      );
       setError(null);
       onUpdated("Pricing mode applied", context?.previousTotalMinor);
     },
@@ -2906,13 +2914,22 @@ function PricingPanel({
       const overheadPct = Number(overhead);
       const taxPct = Number(tax);
       if (!Number.isFinite(overheadPct) || overheadPct < 0 || !Number.isFinite(taxPct) || taxPct < 0 || taxPct > 100) throw new Error("Enter valid overhead and tax percentages");
-      return clientFetch(`/estimates/${estimateId}`, { method: "PATCH", body: JSON.stringify({ overheadPct, taxPct }) });
+      return clientFetch<Estimate>(`/estimates/${estimateId}`, { method: "PATCH", body: JSON.stringify({ overheadPct, taxPct }) });
     },
     // Capture the pre-write total before the settings write runs: a
     // refresh that lands before onSuccess would otherwise snapshot the
     // new total.
     onMutate: () => ({ previousTotalMinor: toMinorUnits(estimate.totalPrice) }),
-    onSuccess: (_data, _variables, context) => { setError(null); onUpdated("Overhead / tax saved", context?.previousTotalMinor); },
+    onSuccess: (updated, _variables, context) => {
+      // Same reconciliation as Apply above: the saved overhead/tax
+      // total must show from the confirmed response, not only after
+      // the follow-up detail GET lands.
+      queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (current) =>
+        reconcileEstimatePricingResponse(current, updated),
+      );
+      setError(null);
+      onUpdated("Overhead / tax saved", context?.previousTotalMinor);
+    },
     onError: (err) => setError(err instanceof Error ? err.message : "Failed to update estimate settings"),
   });
 

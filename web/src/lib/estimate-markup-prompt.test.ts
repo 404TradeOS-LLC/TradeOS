@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   markupPromptState,
   parseOrgDefaultMarkupPct,
+  reconcileEstimatePricingResponse,
   serverPricingState,
   syncPricingEditorState,
 } from "./estimate-markup-prompt.ts";
@@ -135,4 +136,63 @@ test("pricing editor keeps empty or invalid input as unsaved divergence", () => 
 test("serverPricingState prefers target margin when set", () => {
   assert.deepEqual(serverPricingState(0, 25), { mode: "targetMargin", value: "25" });
   assert.deepEqual(serverPricingState(null, null), { mode: "markup", value: "0" });
+});
+
+test("applied pricing response replaces the cached total without a reload", () => {
+  // The builder renders totals from the cached estimate detail. Before
+  // this reconciliation the PricingPanel Apply discarded its confirmed
+  // response, so a slow/stale/failed refresh GET left the pre-apply
+  // total on screen until a reload.
+  const lineItems = [{ id: "line-1", description: "Framing", lineCost: 1000 }];
+  const cached = {
+    id: "estimate-1",
+    profitPct: 0,
+    targetMarginPct: null,
+    overheadPct: 0,
+    taxPct: 0,
+    taxAmount: 0,
+    preTaxTotalPrice: 1000,
+    totalPrice: 1000,
+    exclusionsReviewedAt: "2026-12-14T12:00:00.000Z",
+    priceSourcesReviewedAt: null,
+    lineItems,
+  };
+  const applied = reconcileEstimatePricingResponse(cached, {
+    id: "estimate-1",
+    profitPct: 18,
+    targetMarginPct: null,
+    overheadPct: 0,
+    taxPct: 0,
+    taxAmount: 0,
+    preTaxTotalPrice: 1180,
+    totalPrice: 1180,
+    // The write response was read before the checklist tick the cache
+    // already shows; it must not uncheck the box.
+    exclusionsReviewedAt: null,
+    priceSourcesReviewedAt: null,
+  });
+  assert.ok(applied);
+  assert.equal(applied.profitPct, 18);
+  assert.equal(applied.totalPrice, 1180, "applied price is visible from cache immediately");
+  assert.equal(applied.lineItems, lineItems, "pricing response carries no lines; cached lines survive");
+  assert.equal(applied.exclusionsReviewedAt, "2026-12-14T12:00:00.000Z");
+  assert.equal(cached.totalPrice, 1000, "cached record is not mutated in place");
+});
+
+test("pricing reconciliation adopts confirmed checklist timestamps and tolerates an empty cache", () => {
+  const cached = {
+    totalPrice: 1000,
+    exclusionsReviewedAt: null,
+    priceSourcesReviewedAt: null,
+    lineItems: [],
+  };
+  const applied = reconcileEstimatePricingResponse(cached, {
+    totalPrice: 1070,
+    exclusionsReviewedAt: "2026-12-14T12:05:00.000Z",
+    priceSourcesReviewedAt: "2026-12-14T12:06:00.000Z",
+  });
+  assert.equal(applied?.totalPrice, 1070);
+  assert.equal(applied?.exclusionsReviewedAt, "2026-12-14T12:05:00.000Z");
+  assert.equal(applied?.priceSourcesReviewedAt, "2026-12-14T12:06:00.000Z");
+  assert.equal(reconcileEstimatePricingResponse(undefined, { totalPrice: 1070 }), undefined);
 });
