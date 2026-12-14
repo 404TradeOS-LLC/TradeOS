@@ -213,7 +213,7 @@ describe("S072 schema drift and readiness gate on disposable PostgreSQL", () => 
     expect(payload.status).toBe("not_ready");
     expect(payload.checks.database.status).toBe("ok");
     expect(payload.checks.schema.status).toBe("error");
-    expect(payload.checks.schema.checkedColumns).toBe(34);
+    expect(payload.checks.schema.checkedColumns).toBe(41);
     expect(payload.checks.schema.missingColumns).toEqual(EXPECTED_MISSING_COLUMNS);
   }, 60_000);
 
@@ -261,7 +261,7 @@ describe("S072 schema drift and readiness gate on disposable PostgreSQL", () => 
     const payload = await readinessAgainst(appUrl());
     expect(payload.status).toBe("ready");
     expect(payload.checks.database.status).toBe("ok");
-    expect(payload.checks.schema).toEqual({ status: "ok", checkedColumns: 34 });
+    expect(payload.checks.schema).toEqual({ status: "ok", checkedColumns: 41 });
     const strict = ledgerCli("tradeos_test");
     expect(strict.status).toBe(0);
     expect(strict.output).toContain("Migration ledger matches the repository manifest.");

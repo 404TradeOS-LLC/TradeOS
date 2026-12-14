@@ -1,7 +1,7 @@
 ---
 status: implemented
 owner: platform
-last_verified: 2026-11-30
+last_verified: 2026-12-14
 source_of_truth: true
 related_docs:
   - docs/architecture/S072_SCHEMA_DRIFT_READINESS_PLAN.md
@@ -32,12 +32,12 @@ The plan's "15" and "93" are corrected here and in the plan's
 implementation-status section; no implementation decision depends on the
 wrong counts.
 
-## The contract: 34 pairs
+## The contract: 41 pairs
 
 The generalized contract is `FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS` in
 `app/backend/health.ts`: the 13 existing pairs (all retained — each is
 named in a `where`/`data`/DTO path of a release-critical read, so a
-missing column breaks the journey) plus 21 Tier-1 additions. Every pair
+missing column breaks the journey) plus 21 Tier-1 additions and 7 site-visit/crew additions (Dec 14, 2026, below). Every pair
 was verified against the Prisma schema (`@map` column name) and the
 migration that added it; the disposable-PostgreSQL integration test
 (`app/tests/s072.readiness.integration.ts`) proves the full set is
@@ -45,7 +45,7 @@ present when all tracked migrations are applied.
 
 Why a list at all, when it cannot be complete: most detail reads are bare
 Prisma `findFirst`/`findMany` with no `select`, so strictly *any* column
-of a bare-queried model breaks its read when missing. The 34 are the
+of a bare-queried model breaks its read when missing. The 41 are the
 pairs with an explicit named read or write in a release-critical journey
 — the same evidential bar as the original 13. Everything else is covered
 by the other half of S072, the migration-head (manifest-vs-ledger) gate,
@@ -96,6 +96,13 @@ code path that names the column.
 | `estimates.price_sources_reviewed_at` | `estimate.read`, `estimate.finalize` | Same write/read as `exclusions_reviewed_at` | `20261123120000_add_estimate_review_checklist` |
 | `estimate_line_items.taxable` | `estimate.read`, `estimate.line.create`, `estimate.finalize` | `estimate-engine/service.ts` `recalculate` reads `li.taxable` — it directly feeds listed `estimates.tax_amount` | `20260824235000_estimate_deliverability_fields` |
 | `estimate_line_items.source_key` | `estimate.read`, `estimate.line.create` | `estimate-engine/service.ts` `addLineItem` dedupe lookup on it | `20260715100000_add_estimate_line_item_source_key` |
+| `site_visits.scheduled_at` | ROUTE `GET /api/v1/projects/:id`, Dispatch board | `projects.controller.ts` detail include + scheduled-window `where`/`orderBy`; missing column 500'd production project detail Dec 11–14, 2026 while `/ready` reported ok | `20261211193000_add_site_visit_scheduled_at` |
+| `site_visits.captured_at` | ROUTE `GET /api/v1/projects/:id`, Dispatch board | `projects.controller.ts` selects/writes it alongside `scheduled_at` | `20261211193000_add_site_visit_scheduled_at` |
+| `crew_groups.lead_user_id` | ROUTE `GET/POST /api/v1/crew-groups` | `crew-groups/service.ts` create/update/DTO name it; proves the crew tables exist | `20261214040000_add_crew_groups` |
+| `crew_group_members.removed_at` | ROUTE crew-group member reads | `crew-groups/service.ts` active-member filters name it | `20261214040000_add_crew_groups` |
+| `job_crew_assignments.assignment_ids` | ROUTE crew assign/remove on jobs | `crew-groups/service.ts` snapshots/reads the composed assignment ids | `20261214040000_add_crew_groups` |
+| `site_visit_crew_assignments.member_user_ids` | ROUTE crew assign/list on site visits | `crew-groups/service.ts` snapshots/reads member ids | `20261214160000_add_site_visit_crew_assignments` |
+| `site_visit_crew_assignments.lead_user_id` | ROUTE crew assign/list on site visits | `crew-groups/service.ts` lead snapshot read/write | `20261214180000_add_site_visit_crew_assignment_lead_snapshot` |
 
 ## Caveat: expense pairs are route-justified, not matrix-justified
 
@@ -130,7 +137,9 @@ what the migration-head gate already catches. They are NOT in `/ready`:
   returned via row spread, no named read.
 - `organizations.phone`, `address`, `logo_url` — explicit-select read in
   settings only.
-- Change-order, site-visit, project-task-assignment, and Costbook/
+- Change-order, project-task-assignment, ABC hierarchy-checkpoint
+  (`abc_catalog_sync_runs.hierarchy_*` — import job only, no detail
+  endpoint queries it), and Costbook/
   assembly/material columns — no S051 matrix journey reads them
   directly; whole-table gaps (`proposal_selections`,
   `proposal_deliveries`, `invoice_deliveries`, `contract_events`,
