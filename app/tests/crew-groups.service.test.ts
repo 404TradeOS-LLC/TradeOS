@@ -2,6 +2,8 @@ const mockDb = {
   crewGroup: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
   crewGroupMember: { create: jest.fn(), createMany: jest.fn(), update: jest.fn() },
   jobCrewAssignment: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
+  siteVisitCrewAssignment: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
+  siteVisit: { findFirst: jest.fn() },
   job: { findFirst: jest.fn() },
   jobAssignment: { findMany: jest.fn(), findFirst: jest.fn() },
   organizationMembership: { findMany: jest.fn() },
@@ -56,6 +58,7 @@ function groupRow(overrides: Record<string, unknown> = {}) {
     updatedAt: now,
     members: [memberRow("tech-1"), memberRow("tech-2")],
     jobAssignments: [],
+    siteVisitAssignments: [],
     ...overrides,
   };
 }
@@ -117,7 +120,14 @@ describe("crew groups service authorization and tenant isolation", () => {
     await expect(
       service().assignCrewToJob({ orgId: "org-1", actor: technician, jobId: "job-1", technicianIds: ["tech-1"] })
     ).rejects.toMatchObject({ statusCode: 403 });
+    await expect(
+      service().assignCrewToSiteVisit({ orgId: "org-1", actor: technician, siteVisitId: "visit-1", crewGroupId: "crew-1" })
+    ).rejects.toMatchObject({ statusCode: 403 });
+    await expect(service().listSiteVisitCrewAssignments("visit-1", "org-1", technician)).rejects.toMatchObject({
+      statusCode: 403,
+    });
     expect(mockDb.crewGroup.create).not.toHaveBeenCalled();
+    expect(mockDb.siteVisitCrewAssignment.create).not.toHaveBeenCalled();
   });
 
   it("scopes group reads to the caller's org and 404s cross-org ids", async () => {
@@ -149,6 +159,7 @@ describe("createCrewGroup", () => {
       data: { orgId: "org-1", name: "Framing crew", leadUserId: "tech-1", createdById: "dispatcher-1" },
     });
     expect(result.members.map((member) => member.userId)).toEqual(["tech-1", "tech-2"]);
+    expect(result.members.map((member) => member.isLead)).toEqual([true, false]);
     expect(result.members[0].isLead).toBe(true);
   });
 
@@ -589,5 +600,220 @@ describe("membership management", () => {
     await expect(
       service().addCrewMember("crew-1", { orgId: "org-1", actor: dispatcher, userId: "tech-1" })
     ).rejects.toMatchObject({ statusCode: 409 });
+  });
+});
+
+describe("assignCrewToSiteVisit", () => {
+  const visitRow = {
+    id: "visit-1",
+    projectId: "project-1",
+    scheduledAt: now,
+    project: { id: "project-1", orgId: "org-1", name: "Garage addition" },
+  };
+  const input = { orgId: "org-1", actor: dispatcher, siteVisitId: "visit-1", crewGroupId: "crew-1" };
+
+  beforeEach(() => {
+    mockDb.siteVisit.findFirst.mockResolvedValue(visitRow);
+    mockDb.siteVisitCrewAssignment.findFirst.mockResolvedValue(null);
+    mockDb.crewGroup.findFirst.mockResolvedValue({
+      ...groupRow(),
+      members: [{ userId: "tech-1" }, { userId: "tech-2" }],
+    });
+    mockDb.siteVisitCrewAssignment.create.mockImplementation(async ({ data }: never) => ({
+      id: "visit-crew-1",
+      assignedAt: now,
+      removedAt: null,
+      ...(data as object),
+      crewGroup: { name: "Framing crew", leadUserId: "tech-2" },
+    }));
+  });
+
+  it("assigns the named crew as one unit, snapshotting members with resolved display data", async () => {
+    const result = await service().assignCrewToSiteVisit(input);
+
+    // Visit org scope comes through the project join (site visits have
+    // no org_id of their own).
+    expect(mockDb.siteVisit.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "visit-1", project: { orgId: "org-1" } } })
+    );
+    expect(mockDb.siteVisitCrewAssignment.create).toHaveBeenCalledWith({
+      data: {
+        orgId: "org-1",
+        siteVisitId: "visit-1",
+        crewGroupId: "crew-1",
+        assignedById: "dispatcher-1",
+        memberUserIds: ["tech-1", "tech-2"],
+        leadUserId: "tech-1",
+      },
+      include: { crewGroup: true },
+    });
+    expect(result).toMatchObject({
+      id: "visit-crew-1",
+      siteVisitId: "visit-1",
+      crewGroupId: "crew-1",
+      crewGroupName: "Framing crew",
+      removedAt: null,
+    });
+    expect(result.members).toEqual([
+      { userId: "tech-1", name: "User tech-1", email: "tech-1@example.com", role: "technician", isLead: true },
+      { userId: "tech-2", name: "User tech-2", email: "tech-2@example.com", role: "technician", isLead: false },
+    ]);
+    expect(mockDb.activityEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ eventType: "site_visit.crew_assigned", entityType: "project", entityId: "project-1" }),
+    });
+    // No job assignment primitive is composed for a site visit.
+    expect(jobsStub.addAssignment).not.toHaveBeenCalled();
+  });
+
+  it("404s a cross-org visit or group without leaking existence", async () => {
+    mockDb.siteVisit.findFirst.mockResolvedValue(null);
+    await expect(service().assignCrewToSiteVisit(input)).rejects.toMatchObject({ statusCode: 404 });
+    expect(mockDb.siteVisitCrewAssignment.create).not.toHaveBeenCalled();
+
+    mockDb.siteVisit.findFirst.mockResolvedValue(visitRow);
+    mockDb.crewGroup.findFirst.mockResolvedValue(null);
+    await expect(service().assignCrewToSiteVisit(input)).rejects.toMatchObject({ statusCode: 404 });
+
+    mockDb.crewGroup.findFirst.mockResolvedValue({ ...groupRow(), isActive: false, members: [{ userId: "tech-1" }] });
+    await expect(service().assignCrewToSiteVisit(input)).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it("refuses an empty group, a repeat assignment, and non-assignable members", async () => {
+    mockDb.crewGroup.findFirst.mockResolvedValue({ ...groupRow(), members: [] });
+    await expect(service().assignCrewToSiteVisit(input)).rejects.toMatchObject({
+      statusCode: 409,
+      message: "Crew group has no active members",
+    });
+
+    mockDb.crewGroup.findFirst.mockResolvedValue({ ...groupRow(), members: [{ userId: "tech-1" }] });
+    mockDb.siteVisitCrewAssignment.findFirst.mockResolvedValue({ id: "visit-crew-1" });
+    await expect(service().assignCrewToSiteVisit(input)).rejects.toMatchObject({
+      statusCode: 409,
+      message: "Crew already assigned to this site visit",
+    });
+    expect(mockDb.siteVisitCrewAssignment.create).not.toHaveBeenCalled();
+
+    // All-or-nothing: a member who is no longer assignable crew refuses
+    // the whole assignment before any row is created.
+    mockDb.siteVisitCrewAssignment.findFirst.mockResolvedValue(null);
+    mockDb.organizationMembership.findMany.mockResolvedValue([membership("tech-1", "dispatcher")]);
+    await expect(service().assignCrewToSiteVisit(input)).rejects.toMatchObject({ statusCode: 409 });
+    expect(mockDb.siteVisitCrewAssignment.create).not.toHaveBeenCalled();
+  });
+
+  it("maps a concurrent duplicate (unique active index) to 409", async () => {
+    mockDb.siteVisitCrewAssignment.create.mockRejectedValue(Object.assign(new Error("unique"), { code: "P2002" }));
+    await expect(service().assignCrewToSiteVisit(input)).rejects.toMatchObject({
+      statusCode: 409,
+      message: "Crew already assigned to this site visit",
+    });
+    expect(mockDb.activityEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("lists active assignments for a visit and 404s a cross-org visit", async () => {
+    mockDb.siteVisitCrewAssignment.findMany.mockResolvedValue([
+      {
+        id: "visit-crew-1",
+        siteVisitId: "visit-1",
+        crewGroupId: "crew-1",
+        assignedById: "dispatcher-1",
+        assignedAt: now,
+        removedAt: null,
+        memberUserIds: ["tech-1", "tech-2"],
+        leadUserId: "tech-1",
+        // Live group lead changed to tech-2 after assignment; the DTO
+        // must keep the snapshotted lead.
+        crewGroup: { name: "Framing crew", leadUserId: "tech-2" },
+      },
+    ]);
+    const result = await service().listSiteVisitCrewAssignments("visit-1", "org-1", dispatcher);
+    expect(mockDb.siteVisitCrewAssignment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { orgId: "org-1", siteVisitId: "visit-1", removedAt: null } })
+    );
+    expect(result[0].members).toEqual([
+      { userId: "tech-1", name: "User tech-1", email: "tech-1@example.com", role: "technician", isLead: true },
+      { userId: "tech-2", name: "User tech-2", email: "tech-2@example.com", role: "technician", isLead: false },
+    ]);
+
+    mockDb.siteVisit.findFirst.mockResolvedValue(null);
+    await expect(service().listSiteVisitCrewAssignments("visit-other", "org-1", dispatcher)).rejects.toMatchObject({
+      statusCode: 404,
+    });
+  });
+
+  it("removes a crew from a site visit and 404s an unknown or cross-org assignment", async () => {
+    mockDb.siteVisitCrewAssignment.findFirst.mockResolvedValue({
+      id: "visit-crew-1",
+      orgId: "org-1",
+      siteVisitId: "visit-1",
+      crewGroupId: "crew-1",
+      assignedById: "dispatcher-1",
+      assignedAt: now,
+      removedAt: null,
+      memberUserIds: ["tech-1", "tech-2"],
+      leadUserId: "tech-1",
+      crewGroup: { name: "Framing crew", leadUserId: null },
+      siteVisit: visitRow,
+    });
+    mockDb.siteVisitCrewAssignment.update.mockResolvedValue({
+      id: "visit-crew-1",
+      siteVisitId: "visit-1",
+      crewGroupId: "crew-1",
+      assignedById: "dispatcher-1",
+      assignedAt: now,
+      removedAt: now,
+      memberUserIds: ["tech-1", "tech-2"],
+      leadUserId: "tech-1",
+      crewGroup: { name: "Framing crew", leadUserId: null },
+    });
+
+    const result = await service().removeCrewFromSiteVisit("visit-crew-1", { orgId: "org-1", actor: dispatcher });
+    expect(result.removedAt).not.toBeNull();
+    expect(result.members.map((member) => member.userId)).toEqual(["tech-1", "tech-2"]);
+    expect(mockDb.activityEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ eventType: "site_visit.crew_removed", entityId: "project-1" }),
+    });
+
+    mockDb.siteVisitCrewAssignment.findFirst.mockResolvedValue(null);
+    await expect(
+      service().removeCrewFromSiteVisit("visit-crew-other", { orgId: "org-1", actor: dispatcher })
+    ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it("keeps the snapshotted lead after the group lead is changed or removed", async () => {
+    // Assigned when tech-1 led the crew; the group lead was then
+    // changed to tech-2 and later removed from the group entirely
+    // (removeCrewMember clears CrewGroup.leadUserId). Neither edit
+    // rewrites the assignment's lead in assignedSiteVisits.
+    const assignment = {
+      id: "visit-crew-1",
+      siteVisitId: "visit-1",
+      assignedAt: now,
+      memberUserIds: ["tech-1", "tech-2"],
+      leadUserId: "tech-1",
+      siteVisit: { projectId: "project-1", scheduledAt: now, project: { name: "Garage addition" } },
+    };
+    for (const liveLeadUserId of ["tech-2", null]) {
+      mockDb.crewGroup.findFirst.mockResolvedValue(
+        groupRow({ leadUserId: liveLeadUserId, siteVisitAssignments: [assignment] })
+      );
+      const group = await service().getCrewGroup("crew-1", "org-1", dispatcher);
+      expect(group.assignedSiteVisits[0].members.map((member) => [member.userId, member.isLead])).toEqual([
+        ["tech-1", true],
+        ["tech-2", false],
+      ]);
+    }
+  });
+
+  it("snapshots a null lead when the group lead is not an active member", async () => {
+    mockDb.crewGroup.findFirst.mockResolvedValue({
+      ...groupRow({ leadUserId: "tech-9" }),
+      members: [{ userId: "tech-1" }, { userId: "tech-2" }],
+    });
+    const result = await service().assignCrewToSiteVisit(input);
+    expect(mockDb.siteVisitCrewAssignment.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ leadUserId: null }) })
+    );
+    expect(result.members.every((member) => !member.isLead)).toBe(true);
   });
 });
