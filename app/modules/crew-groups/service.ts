@@ -276,9 +276,15 @@ export class CrewGroupsService {
       // above and the result order below keep the original member order.
       const memberResults = new Map<string, AssignCrewResultDTO["members"][number]>();
       const createdAssignments: Array<{ id: string; assignedAt: Date }> = [];
+      // Per-member assignment incarnation (`id@assignedAt`) for the
+      // CrewAssigned idempotency key: a declined assignment is reactivated
+      // in place under the same id with a fresh assignedAt, so the id
+      // alone cannot distinguish the re-assignment from the original.
+      const incarnationByUserId = new Map<string, string>();
       for (const userId of [...memberUserIds].sort()) {
         const existing = existingByUserId.get(userId);
         if (existing) {
+          incarnationByUserId.set(userId, `${existing.id}@${incarnationTimestamp(existing.assignedAt)}`);
           if (designatedLeadUserId === userId && !existing.isLead) {
             await this.jobs.updateAssignment(job.id, existing.id, {
               orgId: input.orgId,
@@ -307,6 +313,7 @@ export class CrewGroupsService {
         // same id with a fresh assignedAt, and crew removal must not
         // remove that newer incarnation (see removeCrewFromJob).
         createdAssignments.push({ id: assignment.id, assignedAt: new Date(assignment.assignedAt) });
+        incarnationByUserId.set(userId, `${assignment.id}@${incarnationTimestamp(assignment.assignedAt)}`);
         memberResults.set(userId, { userId, assignmentId: assignment.id, isLead, outcome: "assigned" });
       }
       const members = memberUserIds.map((userId) => memberResults.get(userId)!);
@@ -356,6 +363,7 @@ export class CrewGroupsService {
         crewAssignmentId,
         leadUserId: designatedLeadUserId ?? existingLead?.userId ?? null,
         members,
+        memberIncarnations: memberUserIds.map((userId) => incarnationByUserId.get(userId)!),
       };
     });
 
@@ -369,31 +377,36 @@ export class CrewGroupsService {
     // without the event. Per-member TechnicianAssigned events are
     // published by addAssignment as before; CrewAssigned is the one
     // crew-level fact on top of them.
-    const { crewGroupName, ...result } = assigned;
-    const athenaEvent = await this.publishCrewAssignedEvent(input, result, crewGroupName);
+    const { crewGroupName, memberIncarnations, ...result } = assigned;
+    const athenaEvent = await this.publishCrewAssignedEvent(input, result, crewGroupName, memberIncarnations);
     return { ...result, athenaEvent };
   }
 
   private async publishCrewAssignedEvent(
     input: AssignCrewToJobInput,
     result: AssignCrewResultDTO,
-    crewGroupName: string | null
+    crewGroupName: string | null,
+    memberIncarnations: string[]
   ): Promise<AthenaCrewEventRef | undefined> {
     // Idempotency key is scoped to this assignment incarnation, not just
     // the crew: the design's `job:{jobId}:crew-assigned:{crewGroupId}:v1`
     // would dedupe a crew re-assigned after removal into the first
     // event, so subscribers would never see the second assignment and
     // the tool would wrap a stale event id. The job_crew_assignments row
-    // id is unique per incarnation; an ad-hoc set hashes its member
-    // assignment rows, so re-assigning the identical already-assigned
-    // set stays a deduped no-op while any changed member row is a new
-    // event.
+    // is created fresh (new uuid) on every crew assignment and removal
+    // only stamps removedAt, so its id is unique per incarnation. An
+    // ad-hoc set has no crew row, so it hashes each member assignment's
+    // incarnation (`id@assignedAt`): addAssignment reactivates a
+    // declined row in place under the same id with a refreshed
+    // assignedAt, so hashing ids alone would reproduce the original
+    // key after a decline -> re-assign and dedupe the new assignment
+    // into the stale event. With the timestamp included, that
+    // re-assignment is a new event, while re-assigning the identical
+    // still-active set (same ids, same assignedAts) stays a deduped
+    // no-op.
     const incarnation =
       result.crewAssignmentId ??
-      createHash("sha256")
-        .update(result.members.map((member) => member.assignmentId).sort().join(","))
-        .digest("hex")
-        .slice(0, 32);
+      createHash("sha256").update([...memberIncarnations].sort().join(",")).digest("hex").slice(0, 32);
     try {
       const { event } = await getDefaultAthenaEventService().publish({
         orgId: input.orgId,
@@ -555,6 +568,13 @@ function validateName(name: string): string {
 
 function uniqueValues(values: string[]): string[] {
   return [...new Set(values)];
+}
+
+/** Normalize an assignment's assignedAt (Prisma Date or DTO ISO string). */
+function incarnationTimestamp(value: Date | string | null | undefined): string {
+  if (!value) return "";
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
 }
 
 function isUniqueConstraintViolation(error: unknown): boolean {
