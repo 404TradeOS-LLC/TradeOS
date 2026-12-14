@@ -56,7 +56,7 @@ related_code:
   - scripts/pr-commander-lib.mjs
   - docs/PR_COMMANDER.md
   - docs/PR_COMMANDER_CONFIGURATION.md
-  - .github/workflows/f3-supplier-price-refresh.yml  # weekly dry-run F3 refresh report + deduped lapse alert issue; never writes the corpus
+  - .github/workflows/f3-supplier-price-refresh.yml  # weekly dry-run F3 refresh report (Jones & Sons fetch + Menards resolved-identifier identity check) + deduped lapse alert issue; never writes the corpus
   - .github/workflows/nightly-full-regression.yml
   - .github/workflows/workflow-health-report.yml
   - .github/workflows/rc-smoke.yml

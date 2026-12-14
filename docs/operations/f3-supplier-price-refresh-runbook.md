@@ -62,9 +62,13 @@ costbook:refresh-47802:scheduled`, logic in
 
 - computes the per-supplier lapse calendar (earliest lapse =
   earliest `observedAt` + 90 days; refresh due 14 days before that);
-- fetches every Jones & Sons row through the wired fetcher and
-  collects the structured `blocked` outcomes for Lowe's, Home Depot,
-  Menards, Niehaus, and ABC Supply (no network call, no quote
+- fetches every Jones & Sons row through the wired fetcher,
+  identity-checks Menards rows that carry a resolved product-page
+  identifier against the live page (`identifier_verified` — identity
+  only, no price provenance, no fresh date; unresolved Menards rows
+  return `unverifiable`/`identifier_not_product_page` with no network
+  call), and collects the structured `blocked` outcomes for Lowe's,
+  Home Depot, Niehaus, and ABC Supply (no network call, no quote
   fabricated);
 - uploads the JSON + Markdown report as the
   `f3-supplier-price-refresh-report` artifact (90-day retention) —
@@ -92,9 +96,12 @@ call once the applying PR merges and a re-run shows no alert.
 
    Outcomes per row: `verified` (exact product/variant match with
    Terre Haute provenance — explicit Terre Haute variant or uniform
-   price with no branch spread), `blocked` (source cannot be refreshed
-   from accessible pages; structured code + reason, no quote
-   fabricated), `unverifiable` (reachable source, unproven row —
+   price with no branch spread), `identifier_verified` (Menards only:
+   resolved identifier proven against the live product page, but the
+   page states no store, so no price provenance and no fresh date —
+   never apply a price from this outcome), `blocked` (source cannot
+   be refreshed from accessible pages; structured code + reason, no
+   quote fabricated), `unverifiable` (reachable source, unproven row —
    identifier/title/variant problem; joins the worklist below).
 2. Apply **only `verified` rows** to `supplierPrices47802.ts` in a PR:
    new price, fresh `observedAt`, exact product `sourceUrl`. Update
@@ -117,7 +124,7 @@ call once the applying PR merges and a re-run shows no alert.
 | Jones & Sons | 347 | Wired fetcher: Shopify product JSON (`supplierPriceRefresh.ts`) | Exact title match; Terre Haute variant, or uniform price with no branch spread | Branch quote for aggregates with no Terre Haute variant (11 rows at adoption) |
 | Lowe's | 701 | Store-set live session, Terre Haute #0215 | Store-scoped price on exact product/variant/package page | Branch quote / price list |
 | Home Depot | 683 | Store-set live session, Terre Haute store | Store-scoped price on exact product/variant/package page | Branch quote / price list |
-| Menards | 792 | Store-set live session, Terre Haute South | Page price alone is **not** provenance — store must be established | Branch quote / price list |
+| Menards | 792 | Wired identity check for resolved identifiers (`identifier_verified`, no price); store-set live session, Terre Haute South, for prices | Page price alone is **not** provenance — store must be established | Branch quote / price list |
 | Niehaus | 81 | Live-browser session (automated fetch gets 403) | Terre Haute price on exact product page | Current quote / price list |
 | ABC Supply | 584 | Branch #579 account pricing, or production API after approval (#719) | Account/branch/ship-to price; sandbox never substitutes | Branch quote |
 
@@ -162,7 +169,39 @@ live sampling the same day:
    lumber/drywall/concrete/screw SKUs were off by a sibling variant.
    Four verified rows carry model-style URL-segment identifiers
    (base shoe, FrogTape, two Pittsburgh Ultra paints) whose numeric
-   Menards SKU was not exposed. Remaining 763 rows need a Terre
+   Menards SKU was not exposed. Follow-up 2026-12-14: popular-link
+   traversal of the lumber (14-ft family), fence picket, concrete
+   block, Pittsburgh Ultra paint, and FrogTape anchor families
+   verified **12 more rows** (2x10x14 claimed 1022038 → 1022045 and
+   2x12x14 claimed 1022160 → 1022171 corrected; cedar picket and the
+   other 14-ft lumber claimed SKUs exact; 12x8x16 block claimed
+   1891640 → 1794364; four paint rows and FrogTape 1.41-in. carry
+   model-style segment identifiers), for **41/792 verified exact,
+   751 unverified**. Ambiguous and not applied: Plus 3 4.5-gal
+   (pail and carton pages both exist, corpus states no package),
+   All-Purpose 3.5-gal pail (only carton page surfaced), 4x8x16
+   block variants (only the Regular block page surfaced), ScotchBlue
+   (canonical 1.88-in., only 1.41-in. page surfaced). Exact-title
+   searches for the remaining framing-lumber lengths, AC2 treated
+   lumber, Type X drywall, HardieBacker, Easy Sand, 80-lb concrete
+   mix, OSB, shingles, and insulation returned no exact product page
+   (related-product rails only, rejected as verification). The
+   refresh fetcher now accepts the resolved identifier format
+   (product-page URL whose identifier segment equals the row sku):
+   resolved rows are identity-checked live and return
+   `identifier_verified` with no price/date, unresolved rows return
+   `unverifiable`/`identifier_not_product_page` without a network
+   call, replacing the old blanket Menards `blocked` outcome. Live
+   dry-run caveat 2026-12-14: direct automated fetch from the lane
+   network received Menards' bot-wall interstitial ("Pardon Our
+   Interruption", HTTP 200), classified `fetch_failed` — identity
+   verification is unit-proven and the corpus pages were proven via
+   the crawl fetcher, but a direct-fetch `identifier_verified`
+   result has not yet been observed from an automated network; no
+   evasion is attempted. One #1387 row (SHEETROCK joint compound,
+   sku 1312645, URL segment is model 380501) does not match the
+   resolved format and returns `identifier_not_product_page` until
+   its segment/sku form is reconciled. Remaining 751 rows need a Terre
    Haute South store-set session (site search + store provenance in
    one pass); the workbook URL column is not a usable starting
    point. The 4 prices observed 2026-12-11 (drywall $14.98, 2×4×8

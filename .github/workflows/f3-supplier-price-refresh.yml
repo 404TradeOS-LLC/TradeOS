@@ -5,9 +5,12 @@ name: F3 supplier price refresh (scheduled sync)
 # review-first: this workflow NEVER writes the corpus, never commits,
 # and never stamps a fresh observedAt. It computes the per-supplier
 # lapse calendar, fetches every Jones & Sons row through the wired
-# fetcher (app/modules/costbook/supplierPriceRefresh.ts), collects the
-# structured blocked outcomes for Lowe's / Home Depot / Menards /
-# Niehaus / ABC Supply (no network call, no fabricated quote), uploads
+# fetcher (app/modules/costbook/supplierPriceRefresh.ts), identity-
+# checks Menards rows with a resolved product-page identifier against
+# the live page (identifier_verified only — Menards pages state no
+# store, so no price provenance and no fresh date), collects the
+# structured blocked/unverifiable outcomes for the remaining suppliers
+# (no network call, no fabricated quote), uploads
 # the JSON + Markdown report as an artifact, and — when any supplier
 # has rows lapsed or lapsing inside the runbook's 14-day lead window —
 # opens or updates ONE deduped alert issue. Verified Jones & Sons rows
@@ -18,7 +21,8 @@ name: F3 supplier price refresh (scheduled sync)
 # before the earliest lapse. A weekly check subsumes both cadences and
 # bounds lapse-detection lag to 7 days, so the 14-day lead alert always
 # fires with at least 7 days to spare. No secrets are read; the only
-# network target is the public Jones & Sons storefront.
+# network targets are the public Jones & Sons storefront and
+# resolved Menards product pages.
 
 on:
   schedule:
