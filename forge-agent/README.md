@@ -54,9 +54,10 @@ issue-to-PR outcome.
 cd forge-agent
 npm ci
 npm run verify
-npm run build
+npm run build:smoke
 npm run smoke
 npm run smoke:signed
+npm run build
 ```
 
 Verified in Vercel Sandbox (Node 24): eighteen policy/API regression tests passed,
@@ -64,8 +65,12 @@ Verified in Vercel Sandbox (Node 24): eighteen policy/API regression tests passe
 returns 200 while unauthenticated session, info and unsigned GitHub webhook
 requests return 401. The separate signed GitHub ping test checks a local
 HMAC signature is accepted with 200 and a tampered signature is rejected with
-401; it does not use a real GitHub App or send a live model turn. The Vercel build command now executes this smoke after
-compilation. No real GitHub write or model inference occurred. No GitHub write or real model inference was
+401; it does not use a real GitHub App or send a live model turn. The Vercel
+build command runs `build:smoke` first (eve build with `VERCEL*` stripped, so
+nitro emits the node-server `.output/server/index.mjs` the smoke scripts
+spawn; the Vercel preset output has no such entrypoint), then both smokes,
+then the deployable `eve build` last so `.vercel/output` is the final
+artifact. No real GitHub write or model inference occurred. No GitHub write or real model inference was
 performed as part of that validation.
 
 ## Deployment
