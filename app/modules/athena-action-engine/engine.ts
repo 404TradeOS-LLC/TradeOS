@@ -8,6 +8,7 @@ import {
   AthenaActionDispatchError,
   athenaActionApprovalRequiredError,
   athenaActionCancelledError,
+  athenaActionDomainError,
   athenaActionIdempotencyKeyRequiredError,
   athenaActionInvalidInputError,
   athenaActionInvalidResultError,
@@ -427,7 +428,7 @@ export async function executeAthenaAction<TInput = unknown, TData = unknown>(dep
         throw dispatchError;
       }
       transition("failed");
-      const dispatchError = athenaActionUnexpectedError(correlationId);
+      const dispatchError = athenaActionDomainError(error, correlationId) ?? athenaActionUnexpectedError(correlationId);
       await completeIfDedupeEligible(buildOutcome(buildToolFailureResult(dispatchError.publicError, request.traceId, request.executionId), dispatchError.reasonCode));
       throw dispatchError;
     }

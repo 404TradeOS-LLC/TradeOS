@@ -16,6 +16,10 @@ related_docs:
 
 Settings → Athena → Personal memory displays the member’s active user-scope memories and source kinds through the existing A7 service. See [Memory](08-memory/README.md).
 
+Action-engine error surfacing: a domain conflict from an executed tool (for
+example a duplicate technician assignment) returns a clean conflict result
+with a plain summary instead of an unknown-error failure.
+
 Athena is the AI operating system for TradeOS: one assistant that dynamically
 adopts the capabilities needed to help contractors sell, schedule, execute,
 invoice, and retain work without making users re-enter information the business

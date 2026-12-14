@@ -68,6 +68,35 @@ export function athenaActionInvalidResultError(correlationId: string): AthenaAct
   return new AthenaActionDispatchError("invalid_result_envelope", buildError("athena_action_invalid_result", "service", false, "Athena could not complete this action.", correlationId));
 }
 
+// Domain services signal caller-correctable failures with ApiError
+// (app/backend/middleware/errorHandler.ts): a 4xx statusCode plus a
+// caller-safe message the HTTP layer already returns verbatim. Mapping
+// those to unknown turned a duplicate assignment (409 "already has an
+// active assignment") into a 500 athena_action_unknown_error in the
+// Promotion 40 proof. Only 400/403/409/422 map; anything else (including
+// 5xx ApiErrors and non-ApiError throws) stays unknown so internal detail
+// never leaks. GUIDs are stripped from the summary — the caller supplied
+// them, and the plain sentence reads better without them.
+const DOMAIN_ERROR_MAP: Record<number, { reasonCode: AthenaActionReasonCode; code: string; category: AthenaErrorCategory }> = {
+  400: { reasonCode: "invalid_input", code: "athena_action_invalid_input", category: "validation" },
+  403: { reasonCode: "permission_denied", code: "athena_action_permission_denied", category: "authorization" },
+  409: { reasonCode: "domain_conflict", code: "athena_action_conflict", category: "conflict" },
+  422: { reasonCode: "invalid_input", code: "athena_action_invalid_input", category: "validation" },
+};
+
+export function athenaActionDomainError(error: unknown, correlationId: string): AthenaActionDispatchError | null {
+  if (!(error instanceof Error) || error.name !== "ApiError") return null;
+  const statusCode = (error as { statusCode?: unknown }).statusCode;
+  if (typeof statusCode !== "number") return null;
+  const mapped = DOMAIN_ERROR_MAP[statusCode];
+  if (!mapped) return null;
+  const summary = error.message.replace(/\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "").trim();
+  const safeSummary = summary.length > 0 && summary.length <= 200 && !/[\u0000-\u001f]/.test(summary)
+    ? summary
+    : "Athena could not complete this action.";
+  return new AthenaActionDispatchError(mapped.reasonCode, buildError(mapped.code, mapped.category, false, safeSummary, correlationId));
+}
+
 export function athenaActionUnexpectedError(correlationId: string): AthenaActionDispatchError {
   return new AthenaActionDispatchError("unexpected_error", buildError("athena_action_unknown_error", "unknown", false, "Athena could not complete this action.", correlationId));
 }
