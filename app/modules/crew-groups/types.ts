@@ -93,6 +93,19 @@ export interface AssignCrewResultDTO {
   members: CrewAssignmentMemberResultDTO[];
 }
 
+/**
+ * Reference to the canonical `CrewAssigned` Athena event the service
+ * published for a crew assignment (C003/C008 identity pair, same shape as
+ * jobs/service.ts's AthenaJobEventRef). Present only when publishing
+ * succeeded; Athena tools wrap it with eventRef() and never fabricate one.
+ * The HTTP controller strips it so the crew-assignment API contract is
+ * unchanged.
+ */
+export interface AthenaCrewEventRef {
+  type: string;
+  id: string;
+}
+
 export interface JobCrewAssignmentDTO {
   id: string;
   jobId: string;

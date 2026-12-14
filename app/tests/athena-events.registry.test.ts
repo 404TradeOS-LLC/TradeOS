@@ -1,8 +1,8 @@
 import { ATHENA_CANONICAL_EVENT_TYPES, isAthenaEventTypeVersionRegistered, listRegisteredAthenaEventVersions } from "../modules/athena-events/registry";
 
 // Canonical event list must match docs/athena/10-events/README.md's
-// "Canonical Business Events" table exactly - 16 names, each seeded at
-// "1.0.0" only in A8.
+// "Canonical Business Events" table exactly - the 16 A8 names plus
+// CrewAssigned (2026-12-14, Athena assign-crew), each at "1.0.0" only.
 const CANONICAL_EVENTS_FROM_DOCS = [
   "LeadCreated",
   "EstimateStarted",
@@ -12,6 +12,7 @@ const CANONICAL_EVENTS_FROM_DOCS = [
   "JobApproved",
   "JobScheduled",
   "TechnicianAssigned",
+  "CrewAssigned",
   "TechnicianArrived",
   "WorkStarted",
   "WorkCompleted",
@@ -23,8 +24,8 @@ const CANONICAL_EVENTS_FROM_DOCS = [
 ] as const;
 
 describe("athena-events registry", () => {
-  it("seeds exactly the 16 canonical event names from docs/athena/10-events/README.md", () => {
-    expect(ATHENA_CANONICAL_EVENT_TYPES.length).toBe(16);
+  it("seeds exactly the 17 canonical event names from docs/athena/10-events/README.md", () => {
+    expect(ATHENA_CANONICAL_EVENT_TYPES.length).toBe(17);
     expect([...ATHENA_CANONICAL_EVENT_TYPES].sort()).toEqual([...CANONICAL_EVENTS_FROM_DOCS].sort());
   });
 

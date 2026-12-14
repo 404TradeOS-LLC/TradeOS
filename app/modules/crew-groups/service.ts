@@ -1,11 +1,14 @@
+import { createHash, randomUUID } from "node:crypto";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { prisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
+import { getDefaultAthenaEventService } from "../athena-events/service";
 import { JobsService } from "../jobs/service";
 import {
   AssignCrewResultDTO,
   AssignCrewToJobInput,
+  AthenaCrewEventRef,
   CreateCrewGroupInput,
   CrewGroupDTO,
   CrewMemberInput,
@@ -193,7 +196,9 @@ export class CrewGroupsService {
    * The whole call runs in one transaction, so one conflicted or invalid
    * member assigns nobody.
    */
-  async assignCrewToJob(input: AssignCrewToJobInput): Promise<AssignCrewResultDTO> {
+  async assignCrewToJob(
+    input: AssignCrewToJobInput
+  ): Promise<AssignCrewResultDTO & { athenaEvent?: AthenaCrewEventRef }> {
     assertManager(input.actor.role);
     if (Boolean(input.crewGroupId) === Boolean(input.technicianIds?.length)) {
       throw new ApiError(400, "Provide exactly one of crewGroupId or technicianIds");
@@ -203,7 +208,7 @@ export class CrewGroupsService {
       throw new ApiError(400, `A crew can have at most ${MAX_CREW_MEMBERS} members`);
     }
 
-    return runInDatabaseTransaction(this.db, async (tx) => {
+    const assigned = await runInDatabaseTransaction(this.db, async (tx) => {
       const job = await tx.job.findFirst({ where: { id: input.jobId, orgId: input.orgId } });
       if (!job) throw new ApiError(404, `Job ${input.jobId} not found`);
       if (job.archivedAt) throw new ApiError(409, `Job ${input.jobId} is archived`);
@@ -271,9 +276,15 @@ export class CrewGroupsService {
       // above and the result order below keep the original member order.
       const memberResults = new Map<string, AssignCrewResultDTO["members"][number]>();
       const createdAssignments: Array<{ id: string; assignedAt: Date }> = [];
+      // Per-member assignment incarnation (`id@assignedAt`) for the
+      // CrewAssigned idempotency key: a declined assignment is reactivated
+      // in place under the same id with a fresh assignedAt, so the id
+      // alone cannot distinguish the re-assignment from the original.
+      const incarnationByUserId = new Map<string, string>();
       for (const userId of [...memberUserIds].sort()) {
         const existing = existingByUserId.get(userId);
         if (existing) {
+          incarnationByUserId.set(userId, `${existing.id}@${incarnationTimestamp(existing.assignedAt)}`);
           if (designatedLeadUserId === userId && !existing.isLead) {
             await this.jobs.updateAssignment(job.id, existing.id, {
               orgId: input.orgId,
@@ -302,6 +313,7 @@ export class CrewGroupsService {
         // same id with a fresh assignedAt, and crew removal must not
         // remove that newer incarnation (see removeCrewFromJob).
         createdAssignments.push({ id: assignment.id, assignedAt: new Date(assignment.assignedAt) });
+        incarnationByUserId.set(userId, `${assignment.id}@${incarnationTimestamp(assignment.assignedAt)}`);
         memberResults.set(userId, { userId, assignmentId: assignment.id, isLead, outcome: "assigned" });
       }
       const members = memberUserIds.map((userId) => memberResults.get(userId)!);
@@ -347,11 +359,77 @@ export class CrewGroupsService {
       return {
         jobId: job.id,
         crewGroupId,
+        crewGroupName,
         crewAssignmentId,
         leadUserId: designatedLeadUserId ?? existingLead?.userId ?? null,
         members,
+        memberIncarnations: memberUserIds.map((userId) => incarnationByUserId.get(userId)!),
       };
     });
+
+    // Canonical CrewAssigned event (docs/athena/roadmap/
+    // athena-scheduling-design.md section 3.2), published by this service
+    // after the assignment transaction - the same publisher posture as
+    // JobsService.publishJobEvent: a publish failure never rolls back the
+    // committed assignment on the plain (HTTP) path, while the Athena
+    // path's TransactionalCrewGroupsService wrapper records the failure
+    // and rolls its transaction back, so the tool never reports success
+    // without the event. Per-member TechnicianAssigned events are
+    // published by addAssignment as before; CrewAssigned is the one
+    // crew-level fact on top of them.
+    const { crewGroupName, memberIncarnations, ...result } = assigned;
+    const athenaEvent = await this.publishCrewAssignedEvent(input, result, crewGroupName, memberIncarnations);
+    return { ...result, athenaEvent };
+  }
+
+  private async publishCrewAssignedEvent(
+    input: AssignCrewToJobInput,
+    result: AssignCrewResultDTO,
+    crewGroupName: string | null,
+    memberIncarnations: string[]
+  ): Promise<AthenaCrewEventRef | undefined> {
+    // Idempotency key is scoped to this assignment incarnation, not just
+    // the crew: the design's `job:{jobId}:crew-assigned:{crewGroupId}:v1`
+    // would dedupe a crew re-assigned after removal into the first
+    // event, so subscribers would never see the second assignment and
+    // the tool would wrap a stale event id. The job_crew_assignments row
+    // is created fresh (new uuid) on every crew assignment and removal
+    // only stamps removedAt, so its id is unique per incarnation. An
+    // ad-hoc set has no crew row, so it hashes each member assignment's
+    // incarnation (`id@assignedAt`): addAssignment reactivates a
+    // declined row in place under the same id with a refreshed
+    // assignedAt, so hashing ids alone would reproduce the original
+    // key after a decline -> re-assign and dedupe the new assignment
+    // into the stale event. With the timestamp included, that
+    // re-assignment is a new event, while re-assigning the identical
+    // still-active set (same ids, same assignedAts) stays a deduped
+    // no-op.
+    const incarnation =
+      result.crewAssignmentId ??
+      createHash("sha256").update([...memberIncarnations].sort().join(",")).digest("hex").slice(0, 32);
+    try {
+      const { event } = await getDefaultAthenaEventService().publish({
+        orgId: input.orgId,
+        type: "CrewAssigned",
+        version: "1.0.0",
+        entity: { type: "job", id: result.jobId },
+        actor: { type: "user", id: input.actor.userId },
+        payload: {
+          jobId: result.jobId,
+          crewGroupId: result.crewGroupId,
+          crewGroupName,
+          crewAssignmentId: result.crewAssignmentId,
+          leadUserId: result.leadUserId,
+          members: result.members,
+        },
+        correlationId: randomUUID(),
+        idempotencyKey: `job:${result.jobId}:crew-assigned:${incarnation}:v1`,
+      });
+      return { type: event.type, id: event.id };
+    } catch (error) {
+      console.error("[athena-events] failed to publish CrewAssigned event", error);
+      return undefined;
+    }
   }
 
   /**
@@ -490,6 +568,13 @@ function validateName(name: string): string {
 
 function uniqueValues(values: string[]): string[] {
   return [...new Set(values)];
+}
+
+/** Normalize an assignment's assignedAt (Prisma Date or DTO ISO string). */
+function incarnationTimestamp(value: Date | string | null | undefined): string {
+  if (!value) return "";
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
 }
 
 function isUniqueConstraintViolation(error: unknown): boolean {

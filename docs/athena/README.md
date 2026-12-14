@@ -196,7 +196,7 @@ override TradeOS canonical docs.
 
 ## A12.1 canonical event reliability
 
-A12.1 strengthens decision 11 without introducing another event system: the six required production canonical events reuse the existing A8 event store and now persist atomically with their corresponding estimate, job, or proposal mutation. Subscriber dispatch, retry, dead-letter, and replay remain asynchronous concerns after commit. This is a service transaction-boundary repair, not a new Athena framework, permission model, tool registry, or event bus.
+A12.1 strengthens decision 11 without introducing another event system: the six required production canonical events reuse the existing A8 event store and now persist atomically with their corresponding estimate, job, or proposal mutation. Subscriber dispatch, retry, dead-letter, and replay remain asynchronous concerns after commit. This is a service transaction-boundary repair, not a new Athena framework, permission model, tool registry, or event bus. The Athena `assign-crew` tool (`tradeos.athena.tools.scheduling.assign-crew`, `dispatch.manage`, low risk) joins that posture as the seventh required event: `CrewAssigned` (17th canonical catalog event) persists atomically with the crew assignment through the transactional crew service, on top of the per-member `TechnicianAssigned` events; crew-group creation remains a Dispatch UI action in v1.
 
 ## Security event audit trail
 

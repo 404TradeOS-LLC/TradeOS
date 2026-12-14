@@ -2,7 +2,8 @@
 // A8-event-integration-implementation-plan.md: "Canonical event type/version
 // registry (registry.ts) seeded with the 16 event names from docs/athena/
 // 10-events/README.md's 'Canonical Business Events' table at version
-// 1.0.0"). Code-defined and in-memory, same "static, code-loaded catalog"
+// 1.0.0"; `CrewAssigned` added 2026-12-14 with the Athena assign-crew tool,
+// the 17th name in that table). Code-defined and in-memory, same "static, code-loaded catalog"
 // posture as athena-tool-registry/registry.ts and athena-context-engine/
 // registry.ts, but simpler: A8 ships no dynamic register()/discover() API,
 // only the closed type/version membership check publish() (owned by another
@@ -17,6 +18,7 @@ export const ATHENA_CANONICAL_EVENT_TYPES = [
   "JobApproved",
   "JobScheduled",
   "TechnicianAssigned",
+  "CrewAssigned",
   "TechnicianArrived",
   "WorkStarted",
   "WorkCompleted",
@@ -43,6 +45,7 @@ const REGISTERED_VERSIONS: Record<AthenaCanonicalEventType, readonly string[]> =
   JobApproved: ["1.0.0"],
   JobScheduled: ["1.0.0"],
   TechnicianAssigned: ["1.0.0"],
+  CrewAssigned: ["1.0.0"],
   TechnicianArrived: ["1.0.0"],
   WorkStarted: ["1.0.0"],
   WorkCompleted: ["1.0.0"],
