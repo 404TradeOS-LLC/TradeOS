@@ -101,13 +101,17 @@ test("post-mutation refreshes apply only when still the latest request", async (
 
   // Saves are not serialized, and cancelQueries cannot cancel the direct
   // clientFetch: without an ordering check an older response landing last
-  // would overwrite the newer total (or unit cost).
-  assert.match(builder, /const estimateRefreshSequences = new Map<string, number>\(\);/);
+  // would overwrite the newer total (or unit cost). The estimate side
+  // sequences refresh GETs and pricing-mutation responses through one
+  // shared freshness tracker per estimate (PR #1443 review repair), so
+  // a refresh applies only while still the latest GET and never over a
+  // snapshot a later-started pricing write already confirmed.
+  assert.match(builder, /const estimatePricingFreshness = new Map<string, EstimatePricingFreshness>\(\);/);
   assert.match(
     builder,
-    /const sequence = \(estimateRefreshSequences\.get\(estimateId\) \?\? 0\) \+ 1;/,
+    /const guard = freshness\.beginRefresh\(\{ \.\.\.estimateChecklistWriteStamps\.get\(estimateId\) \}\);/,
   );
-  assert.match(builder, /if \(estimateRefreshSequences\.get\(estimateId\) !== sequence\) return;/);
+  assert.match(builder, /if \(!freshness\.shouldApplyRefresh\(guard\)\) return;/);
 
   // Checklist writes stamp their field so a refresh already in flight
   // overlays the newer attestation instead of clobbering the confirmed
