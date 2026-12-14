@@ -122,6 +122,22 @@ test("the invoice detail page links the related estimate and proposal when prese
   assert.match(source, /Sent to the customer as this proposal/);
 });
 
+// Contract relation: invoices have no contract FK, so the backend
+// resolves the most recent signed contract on the project. A resolved
+// relation links that contract; ambiguous/none links the project's
+// contracts list instead of guessing which agreement governs.
+test("the invoice detail page links the resolved contract or the contracts list", () => {
+  const source = readPageSource();
+  assert.match(source, /invoice\.contractRelation/);
+  assert.match(source, /contractRelation\?\.resolution === "resolved"/);
+  assert.match(source, /href=\{`\/projects\/\$\{projectId\}\/contracts\/\$\{resolvedContractId\}`\}/);
+  assert.match(source, /Signed contract/);
+  assert.match(source, /href=\{`\/projects\/\$\{projectId\}\?tab=contracts`\}/);
+  assert.match(source, /View project contracts/);
+  assert.match(source, /Multiple signed contracts/);
+  assert.match(source, /No signed contract for this job yet/);
+});
+
 // Canonical Money frame 40:2 Money Summary has four metrics; the 4th
 // is Billing — Final / Full contract value, or Progress with the
 // percent billed — derived from the invoice type/percentComplete

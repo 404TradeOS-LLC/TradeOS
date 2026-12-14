@@ -1648,11 +1648,23 @@ export interface InvoicePayment {
   createdAt: string;
 }
 
+export interface InvoiceContractRelation {
+  resolution: "resolved" | "ambiguous" | "none";
+  contractId: string | null;
+  status: "signed" | null;
+  signedAt: string | null;
+}
+
 export interface Invoice {
   id: string;
   projectId: string;
   estimateId: string | null;
   proposalId: string | null;
+  // Resolved server-side (most recent signed contract on the project;
+  // ambiguous/none resolve to no contract). Optional so fixtures and
+  // older payloads keep compiling; the detail page falls back to the
+  // project's contracts list when absent.
+  contractRelation?: InvoiceContractRelation;
   invoiceNumber: number;
   type: "full" | "progress";
   status: InvoiceStatus;

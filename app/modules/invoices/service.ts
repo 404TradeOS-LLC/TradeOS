@@ -12,6 +12,7 @@ import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, QueuePag
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
 import {
   CreateInvoiceInput,
+  InvoiceContractRelationDTO,
   InvoiceDTO,
   InvoiceDeliveryDTO,
   InvoiceDocument,
@@ -21,7 +22,7 @@ import {
   InvoiceQueueItemDTO,
   UpdateInvoiceInput,
 } from "./types";
-import { calculateInvoiceFinancials, toInvoicePaymentDTO } from "./presentation";
+import { calculateInvoiceFinancials, resolveInvoiceContractRelation, toInvoicePaymentDTO } from "./presentation";
 import { changeOrderPreviewCharge } from "../../domain/changeOrderBilling";
 
 export class InvoicesService {
@@ -244,7 +245,25 @@ export class InvoicesService {
       },
       orderBy: { invoiceNumber: "asc" },
     });
-    return rows.map(toInvoiceDTO);
+    const contractRelation = await this.resolveProjectContractRelation(projectId, orgId);
+    return rows.map((row) => toInvoiceDTO(row, contractRelation));
+  }
+
+  /**
+   * Contract relation for invoices on one project, tenant-scoped through
+   * the project (contracts carry no orgId of their own), same shape as
+   * the invoice reads above. Selection rule: see
+   * resolveInvoiceContractRelation.
+   */
+  private async resolveProjectContractRelation(
+    projectId: string,
+    orgId?: string
+  ): Promise<InvoiceContractRelationDTO> {
+    const contracts = await prisma.contract.findMany({
+      where: { projectId, project: orgId ? { orgId } : undefined },
+      select: { id: true, status: true, signedAt: true, createdAt: true },
+    });
+    return resolveInvoiceContractRelation(contracts);
   }
 
   /**
@@ -357,7 +376,8 @@ export class InvoicesService {
       },
     });
     if (!row) throw new ApiError(404, `Invoice ${id} not found`);
-    return { ...toInvoiceDTO(row), lineItems: row.lineItems.map(toLineItemDTO) };
+    const contractRelation = await this.resolveProjectContractRelation(row.projectId, orgId);
+    return { ...toInvoiceDTO(row, contractRelation), lineItems: row.lineItems.map(toLineItemDTO) };
   }
 
   async getPdf(id: string, orgId?: string): Promise<InvoiceDocument> {
@@ -1032,42 +1052,50 @@ function toInvoiceQueueItemDTO(row: InvoiceQueueRawRow): InvoiceQueueItemDTO {
   };
 }
 
-export function toInvoiceDTO(row: {
-  id: string;
-  projectId: string;
-  estimateId: string | null;
-  proposalId: string | null;
-  invoiceNumber: number;
-  type: string;
-  status: string;
-  percentComplete: unknown;
-  amount: unknown;
-  subtotal?: unknown;
-  taxPct?: unknown;
-  taxAmount?: unknown;
-  dueDate: Date | null;
-  sentAt: Date | null;
-  viewedAt?: Date | null;
-  paidAt: Date | null;
-  createdAt: Date;
-  payments?: Array<{
+export function toInvoiceDTO(
+  row: {
     id: string;
+    projectId: string;
+    estimateId: string | null;
+    proposalId: string | null;
+    invoiceNumber: number;
+    type: string;
+    status: string;
+    percentComplete: unknown;
     amount: unknown;
-    paymentDate: Date;
-    method: string;
+    subtotal?: unknown;
+    taxPct?: unknown;
+    taxAmount?: unknown;
+    dueDate: Date | null;
+    sentAt: Date | null;
+    viewedAt?: Date | null;
+    paidAt: Date | null;
     createdAt: Date;
-  }>;
-  deliveries?: Array<{
-    id: string;
-    eventType: string;
-    deliveryChannel: string;
-    recipientEmail: string | null;
-    actorUserId: string | null;
-    metadataJson: Prisma.JsonValue | null;
-    occurredAt: Date;
-    createdAt: Date;
-  }>;
-}): InvoiceDTO {
+    payments?: Array<{
+      id: string;
+      amount: unknown;
+      paymentDate: Date;
+      method: string;
+      createdAt: Date;
+    }>;
+    deliveries?: Array<{
+      id: string;
+      eventType: string;
+      deliveryChannel: string;
+      recipientEmail: string | null;
+      actorUserId: string | null;
+      metadataJson: Prisma.JsonValue | null;
+      occurredAt: Date;
+      createdAt: Date;
+    }>;
+  },
+  contractRelation: InvoiceContractRelationDTO = {
+    resolution: "none",
+    contractId: null,
+    status: null,
+    signedAt: null,
+  }
+): InvoiceDTO {
   const payments = (row.payments ?? []).map(toInvoicePaymentDTO);
   const financials = calculateInvoiceFinancials(row.amount, row.status, payments);
 
@@ -1076,6 +1104,7 @@ export function toInvoiceDTO(row: {
     projectId: row.projectId,
     estimateId: row.estimateId,
     proposalId: row.proposalId,
+    contractRelation,
     invoiceNumber: row.invoiceNumber,
     type: row.type,
     status: deriveInvoiceStatus(row.status, row.dueDate, financials.balanceDue),
