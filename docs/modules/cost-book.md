@@ -569,3 +569,6 @@ This index does **not** mirror copyrighted building codes, assert compliance, ch
 ### Read-only Athena official-reference capability (proposed 2026-11-08)
 
 The same proposed pilot registers `tradeos.athena.tools.costbook.code.references` through the canonical Athena tool registry. Athena reads the in-code reference registry, while the authenticated browser/API reads reviewed rows from the database-backed Codes & Permits registry. The initial seeded records match, but these are separate runtime read paths: database review changes do not automatically update Athena. The tool responds only with citations, applicability warnings and authority-verification actions. It uses `costbook.read` and creates no Estimate cost or legal approval. Review and release evidence are pending.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters across cost-database, labor, materials, equipment, assemblies, and costbook routes (including codes permit-task/fee-review/estimate IDs) return `400 Validation failed` when malformed, before the controller. The starter-catalog `:templateId` is a slug (e.g. `site-excavation`) and the ABC `:itemNumber` is an opaque item number; neither is UUID-gated. The permit-task and fee-review list `?projectId=` query parameter is likewise UUID-validated in the controller.

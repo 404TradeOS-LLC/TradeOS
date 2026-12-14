@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { NextFunction, Request, Response, Router } from "express";
+import { z } from "zod";
 import { customersController, projectFilesController, projectsController, siteVisitsController } from "../controllers/projects.controller";
 import { projectTasksController } from "../controllers/projectTasks.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
@@ -7,7 +8,22 @@ import { asyncHandler } from "../middleware/asyncHandler";
 // The mounted customer CRM API lives in crm.routes.ts and is the canonical
 // backend surface for /api/v1/customers. Keep this router unmounted until the
 // legacy controller code is removed in a dedicated cleanup sprint.
+
+// Same UUID path-param gate as jobs/expenses/crew-groups/invoices/proposals
+// routes (#1427): a malformed ID (e.g. /undefined) is a client error —
+// reject with the central Zod 400 before it reaches Prisma's UUID column
+// and falls through to a generic 500.
+const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value: string) => {
+  try {
+    z.guid().parse(value);
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const customersRouter = Router();
+customersRouter.param("id", uuidPathParam);
 customersRouter.get("/", asyncHandler(customersController.list));
 customersRouter.post("/", asyncHandler(customersController.create));
 customersRouter.get("/:id", asyncHandler(customersController.getById));
@@ -15,6 +31,10 @@ customersRouter.patch("/:id", asyncHandler(customersController.update));
 customersRouter.delete("/:id", asyncHandler(customersController.remove));
 
 export const projectsRouter = Router();
+projectsRouter.param("id", uuidPathParam);
+projectsRouter.param("siteVisitId", uuidPathParam);
+projectsRouter.param("fileId", uuidPathParam);
+projectsRouter.param("taskId", uuidPathParam);
 projectsRouter.get("/assigned-job-tasks", asyncHandler(projectTasksController.listByAssignedJobs));
 projectsRouter.get("/tasks", asyncHandler(projectTasksController.listByOrganization));
 projectsRouter.get("/site-visits", asyncHandler(siteVisitsController.listByOrganization));

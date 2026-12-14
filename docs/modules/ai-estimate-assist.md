@@ -187,3 +187,6 @@ Estimate-assist generation, clarification and target IDs retain their existing U
 Knowledge Runtime fallback retrieval matches complete words in catalog
 descriptions and word sequences in names and categories. A scope term such as
 `wall` does not select a wallpaper-only record on the basis of that substring.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): the estimate `:id` on AI-assist routes and the knowledge `:passageId` are UUID-gated at the router; malformed values return `400 Validation failed` before the controller instead of a generic `500`. Well-formed IDs are unchanged.

@@ -286,3 +286,6 @@ approval channel, actor user ID, recipient address and any other internal metada
 preserving only a harmless `staff_recorded_offline` source marker for a truthful timeline.
 RLS and portal customer/tenant document checks remain mandatory. This is proposed branch
 behavior until protected staging acceptance and merge are complete.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters on these routes are rejected with the central Zod `400 Validation failed` before the controller runs, instead of reaching Prisma's UUID columns and returning a generic `500`. Well-formed UUIDs, authorization, and tenant scoping are unchanged.

@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { NextFunction, Request, Response, Router } from "express";
+import { z } from "zod";
 import { customerPortalController as ctrl } from "../controllers/customerPortal.controller";
 import { customerPortalDatabaseSession, requireCustomerPortalSession } from "../middleware/customerPortal";
 import { requireAuth } from "../middleware/auth";
@@ -6,7 +7,21 @@ import { databaseSession } from "../middleware/databaseSession";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { customerPortalRateLimit } from "../middleware/customerPortalRateLimit";
 
+// Same UUID path-param gate as jobs/expenses/crew-groups/invoices/proposals
+// routes (#1427): a malformed ID (e.g. /undefined) is a client error —
+// reject with the central Zod 400 before it reaches Prisma's UUID column
+// and falls through to a generic 500.
+const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value: string) => {
+  try {
+    z.guid().parse(value);
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const customerPortalRouter = Router();
+customerPortalRouter.param("id", uuidPathParam);
 
 // Redeem is the only endpoint that accepts the one-time raw magic-link value.
 // The browser-facing Next route immediately exchanges it for an HttpOnly

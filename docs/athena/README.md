@@ -617,3 +617,6 @@ The owner/admin Models & Cost panel displays recorded monthly estimates and the 
 ## Source review status
 
 Owners and admins can view the deployed Source Authority Registry’s review state, data date and revalidation dates in Athena Ops. The panel uses the registry’s evidence freshness calculation and makes no source network requests.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): Athena approval `:approvalId` path parameters are UUID-gated at the router and return `400 Validation failed` when malformed, instead of reaching the database layer. No approval or tool-execution behavior changes for well-formed IDs.

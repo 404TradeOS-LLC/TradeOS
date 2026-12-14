@@ -2965,3 +2965,31 @@ Empty brand colors now save as unset instead of rejecting every Brand Studio sav
 ## Invoice detail links the governing contract — 2026-12-14 (branch `feat/invoice-contract-relation`, PR pending)
 
 #1409 linked the related Estimate and Proposal on invoice detail and left Contract unlinked because invoices carry no contract foreign key and no selection rule existed. The rule now implemented is Forge's recommendation under Billy's Dec 7, 2026 use-the-recommendation rule: invoice reads resolve `contractRelation` at read time to the most recently signed contract on the invoice's project (legacy signed rows without `signedAt` rank by `createdAt`; draft/sent/viewed/voided contracts are never eligible), tenant-scoped through the project. Equally recent signed contracts resolve as `ambiguous` and no signed contract as `none`, both with no contract id — the detail page's Billing card links a resolved contract directly and otherwise links the project's contracts list (`?tab=contracts`) instead of guessing which agreement governs. No schema, migration, permission, or RLS change; the response field is additive. Regression coverage: `app/tests/invoices.contract-relation.test.ts` asserts the resolver and the real serializer/service output, plus the invoice detail page test. This is branch source only until exact-head hosted CI, review, and merge; staging acceptance (invoice on a project with a signed contract links it; a project with none links the contracts list) is still owed after merge and promotion.
+
+## UUID-gate sweep for remaining routers (2026-12-14, branch `fix/uuid-gate-sweep-remaining-routers`)
+
+Follow-up from #1427, whose Known Limitations/Follow-Up named the remaining
+routers (and the unguarded jobs `:taskId`). Audit of every
+`app/backend/routes/*.ts` router on `origin/main` `7a1ef502` found the
+malformed-UUID → generic-`500` defect still reachable on admin, AI estimate
+assist, brand studio, change orders, closeout, contracts, cost database
+(`:subcategoryId`), costbook codes (permit-task/fee-review/estimate IDs),
+CRM (customers/addresses/equipment/job-notes/invoice-payments), customer
+portal, equipment, estimate engine, intelligence, jobs `:taskId`, labor,
+materials, project-customer-scope, projects (including site-visit/file/task
+IDs), proposal generator, and suppliers; several other routers
+(assemblies, Athena approvals/observability, costbook `:id`, knowledge
+passage, supplier-integration queue) were already safe only because their
+controllers parsed the param. All UUID path parameters are now gated at the
+router with the established `uuidPathParam`/`z.guid()` pattern returning the
+central `400 Validation failed`, and the three raw UUID query parameters
+(permit-task/fee-review `?projectId=`, CRM notes `?entityId=`) are validated
+in their controllers. Non-UUID params are deliberately not gated:
+starter-catalog `:templateId` slugs, ABC `:itemNumber`, and settings
+`:assetKey`. No schema, permission, or tenant-scope change. Coverage:
+`app/tests/routes.uuid-param-sweep.test.ts` and
+`app/tests/uuid-query-param.controllers.test.ts` (61 cases; 51 failed
+pre-fix, all pass post-fix, including slug/item-number/asset-key routing
+controls). Branch source only until exact-head CI, review, merge, and
+promotion; staging re-verification owed after merge (e.g.
+`GET /api/v1/projects/undefined` returns 400).
