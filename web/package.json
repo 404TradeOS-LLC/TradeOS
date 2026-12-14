@@ -37,7 +37,7 @@
     "@types/three": "0.187.0",
     "@xmldom/xmldom": "0.9.12",
     "eslint": "^9",
-    "eslint-config-next": "16.5.0",
+    "eslint-config-next": "16.5.1",
     "shadcn": "^4.24.1",
     "tailwindcss": "^4",
     "typescript": "^6"
