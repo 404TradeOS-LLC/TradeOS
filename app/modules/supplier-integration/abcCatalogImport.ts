@@ -18,13 +18,16 @@ import type {
  * - Checkpoint-after-commit: each page is upserted in one transaction and
  *   the run row's `checkpoint_page` + counts are persisted only after that
  *   transaction commits. Re-running continues from `checkpoint_page + 1`.
- * - Hierarchy seed runs before the first item page, so a resume whose
- *   checkpoint is past page 0 proves the seed already committed in an
- *   earlier attempt: the resume skips the seed and starts at the item
- *   checkpoint instead of re-seeding every hierarchy page first (run
- *   49243603358 died on hierarchy page 143/183 with item checkpoint 219,
- *   never reaching item pages 220-259). A checkpoint-0 resume has no such
- *   proof and re-seeds in full.
+ * - Hierarchy seed runs before the first item page and checkpoints like
+ *   the item phase: each committed seed page advances
+ *   `hierarchy_checkpoint_page` (with the seed totals pinned for the drift
+ *   guard), so a stall mid-seed resumes at the next seed page instead of
+ *   re-seeding from page 1 (fresh run 49282504286 died on hierarchy page
+ *   161/183; the provider degrades in the 143-161 zone). A resume whose
+ *   item checkpoint is past page 0 — or whose hierarchy checkpoint covers
+ *   every seed page — proves the seed already committed and skips it
+ *   entirely (run 49243603358 died on hierarchy page 143/183 with item
+ *   checkpoint 219, never reaching item pages 220-259).
  * - Content-hash upsert keyed on `item_number`: SHA-256 over the
  *   canonicalized stored fields. Hash-identical rows are touched
  *   (`last_seen_at`) only, so a second identical run is 0 adds / 0 updates.
@@ -97,6 +100,9 @@ export interface AbcCatalogImportReport {
   hierarchyUpdated: number;
   hierarchySkipped: number;
   checkpointPage: number;
+  hierarchyCheckpointPage: number;
+  hierarchyTotalItems: number | null;
+  hierarchyTotalPages: number | null;
   databaseUsedBytes: number | null;
   databaseFreeBytes: number | null;
   error: string | null;
@@ -480,6 +486,9 @@ export async function runFullCatalogImport(
     hierarchyUpdated: 0,
     hierarchySkipped: 0,
     checkpointPage: 0,
+    hierarchyCheckpointPage: 0,
+    hierarchyTotalItems: null,
+    hierarchyTotalPages: null,
     databaseUsedBytes: null,
     databaseFreeBytes: null,
     error: null,
@@ -537,6 +546,13 @@ export async function runFullCatalogImport(
           itemsDeactivated: report.itemsDeactivated,
           itemsFailed: report.itemsFailed,
           checkpointPage: report.checkpointPage,
+          hierarchyCheckpointPage: report.hierarchyCheckpointPage,
+          hierarchyTotalItems: report.hierarchyTotalItems,
+          hierarchyTotalPages: report.hierarchyTotalPages,
+          hierarchyPathsSeen: report.hierarchyPathsSeen,
+          hierarchyAdded: report.hierarchyAdded,
+          hierarchyUpdated: report.hierarchyUpdated,
+          hierarchySkipped: report.hierarchySkipped,
           error,
         },
       });
@@ -610,6 +626,17 @@ export async function runFullCatalogImport(
       report.itemsUpdated = keepBaseline ? existing.itemsUpdated : 0;
       report.itemsDeactivated = keepBaseline ? existing.itemsDeactivated : 0;
       report.itemsFailed = keepBaseline ? existing.itemsFailed : 0;
+      // Hierarchy progress survives even when the item baseline does not:
+      // a run that stalled mid-seed has item checkpoint 0 but committed
+      // seed pages, and the resume continues the seed from its checkpoint
+      // under the pinned totals instead of re-seeding from page 1.
+      report.hierarchyCheckpointPage = existing.hierarchyCheckpointPage ?? 0;
+      report.hierarchyTotalItems = existing.hierarchyTotalItems ?? null;
+      report.hierarchyTotalPages = existing.hierarchyTotalPages ?? null;
+      report.hierarchyPathsSeen = existing.hierarchyPathsSeen ?? 0;
+      report.hierarchyAdded = existing.hierarchyAdded ?? 0;
+      report.hierarchyUpdated = existing.hierarchyUpdated ?? 0;
+      report.hierarchySkipped = existing.hierarchySkipped ?? 0;
       // A run interrupted after the final page committed but before the
       // success update leaves checkpoint == totalPages with the drift
       // unrecorded (no run-row column carries it) and the page loop never
@@ -672,25 +699,57 @@ export async function runFullCatalogImport(
     const checkBatchHeadroom = () => checkHeadroom(db, report, headroom, "catalog_import_capacity_pause");
     log(`[abc-catalog-import] run ${run.id} headroom ok: ${report.databaseFreeBytes} bytes free`);
 
-    // Hierarchy seed (idempotent upsert). It runs before the first item
-    // page, so on a resume with a committed item checkpoint the seed is
-    // already done — re-running it in full burned ~90 min of provider
-    // time before the resume reached its checkpoint, and a stall in the
-    // re-seed (run 49243603358, hierarchy page 143/183, item checkpoint
-    // 219) left the remaining item pages unreached. Skip straight to the
-    // checkpoint in that case. Fresh runs and checkpoint-0 resumes have
-    // no proof the seed committed, so they seed in full. Remaining item
+    // Hierarchy seed (idempotent upsert, checkpointed per page). It runs
+    // before the first item page, so on a resume with a committed item
+    // checkpoint — or a hierarchy checkpoint covering every seed page —
+    // the seed is already done: re-running it in full burned ~90 min of
+    // provider time before the resume reached its checkpoint, and a stall
+    // in the re-seed (run 49243603358, hierarchy page 143/183, item
+    // checkpoint 219) left the remaining item pages unreached. A resume
+    // that stalled mid-seed continues at hierarchyCheckpointPage + 1 under
+    // the pinned totals (fresh run 49282504286 died on hierarchy page
+    // 161/183 with no seed checkpoint to resume from). Remaining item
     // pages still upsert their own payload hierarchy paths in-page.
+    const hierarchySeedComplete =
+      report.hierarchyTotalPages !== null &&
+      report.hierarchyCheckpointPage > 0 &&
+      report.hierarchyCheckpointPage >= report.hierarchyTotalPages;
     if (options.resumeRunId && report.checkpointPage > 0) {
       log(`[abc-catalog-import] run ${run.id} resume checkpoint ${report.checkpointPage}: hierarchy seed already committed before item pages; skipping re-seed, starting at item page ${report.checkpointPage + 1}`);
+    } else if (options.resumeRunId && hierarchySeedComplete) {
+      log(`[abc-catalog-import] run ${run.id} resume hierarchy checkpoint ${report.hierarchyCheckpointPage}/${report.hierarchyTotalPages}: hierarchy seed already committed; skipping re-seed, starting at item page ${report.checkpointPage + 1}`);
     } else {
       failurePhase = "hierarchy seed";
+      if (options.resumeRunId && report.hierarchyCheckpointPage > 0) {
+        log(`[abc-catalog-import] run ${run.id} resume hierarchy checkpoint ${report.hierarchyCheckpointPage}/${report.hierarchyTotalPages ?? "?"}: continuing hierarchy seed at page ${report.hierarchyCheckpointPage + 1}`);
+      }
       await seedHierarchy(db, catalog, report, {
         now,
         log,
         onPage: async (page) => {
           failurePage = page;
           await checkBatchHeadroom();
+        },
+        // Checkpoint-after-commit, mirroring the item phase: the seed
+        // page transaction has committed, only now does the run row
+        // advance. If this update fails the page stays committed and the
+        // resume re-processes it idempotently (hash compare).
+        onPageCommitted: async () => {
+          await db.$transaction(async (tx) => {
+            await setIngestionFlag(tx);
+            await tx.abcCatalogSyncRun.update({
+              where: { id: run!.id },
+              data: {
+                hierarchyCheckpointPage: report.hierarchyCheckpointPage,
+                hierarchyTotalItems: report.hierarchyTotalItems,
+                hierarchyTotalPages: report.hierarchyTotalPages,
+                hierarchyPathsSeen: report.hierarchyPathsSeen,
+                hierarchyAdded: report.hierarchyAdded,
+                hierarchyUpdated: report.hierarchyUpdated,
+                hierarchySkipped: report.hierarchySkipped,
+              },
+            });
+          });
         },
       });
     }
@@ -838,12 +897,17 @@ export async function runFullCatalogImport(
             })),
           now(),
         );
-        report.hierarchyAdded += hierarchyCounts.added;
-        report.hierarchyUpdated += hierarchyCounts.updated;
-        report.hierarchySkipped += hierarchyCounts.skipped;
-        return { added, updated, deactivated };
+        // Hierarchy counts ride back with the page counts and land on
+        // the report only after commit, like the seed phase: applying
+        // them inside the transaction callback would persist an
+        // uncommitted page's counts via finishRun("failed") and
+        // double-count them on resume.
+        return { added, updated, deactivated, hierarchyCounts };
       }, { timeout: 120_000, maxWait: 10_000 });
 
+      report.hierarchyAdded += pageCounts.hierarchyCounts.added;
+      report.hierarchyUpdated += pageCounts.hierarchyCounts.updated;
+      report.hierarchySkipped += pageCounts.hierarchyCounts.skipped;
       report.pagesProcessed += 1;
       report.itemsSeen += page.items.length;
       report.itemsAdded += pageCounts.added;
@@ -907,6 +971,7 @@ export async function runFullCatalogImport(
     const contextParts = [`phase: ${failurePhase}`];
     if (failurePage !== null) contextParts.push(`page ${failurePage}`);
     contextParts.push(`checkpoint ${report.checkpointPage}`);
+    contextParts.push(`hierarchy checkpoint ${report.hierarchyCheckpointPage}`);
     contextParts.push(`hierarchy paths seen ${report.hierarchyPathsSeen}`);
     const failureDetail = `${detail} (${contextParts.join("; ")})`;
     if (run && code === "catalog_import_capacity_pause") {
@@ -1019,11 +1084,19 @@ async function seedHierarchy(
   db: PrismaClient,
   catalog: AbcCatalogImportCatalog,
   report: AbcCatalogImportReport,
-  deps: { now: () => Date; log: (line: string) => void; onPage?: (pageNumber: number) => Promise<void> },
+  deps: {
+    now: () => Date;
+    log: (line: string) => void;
+    onPage?: (pageNumber: number) => Promise<void>;
+    onPageCommitted?: (pageNumber: number) => Promise<void>;
+  },
 ): Promise<void> {
-  let pageNumber = 1;
-  let providerTotalItems: number | null = null;
-  let providerTotalPages: number | null = null;
+  // Resume state rides on the report: a mid-seed resume starts after the
+  // last committed seed page and pins the first attempt's totals, so the
+  // drift guard below compares every fetched page against them.
+  let pageNumber = report.hierarchyCheckpointPage + 1;
+  let providerTotalItems: number | null = report.hierarchyTotalItems;
+  let providerTotalPages: number | null = report.hierarchyTotalPages;
   for (;;) {
     if (providerTotalPages !== null && pageNumber > providerTotalPages) break;
     await deps.onPage?.(pageNumber);
@@ -1032,35 +1105,47 @@ async function seedHierarchy(
     if (providerTotalItems === null) {
       providerTotalItems = pagination.totalItems;
       providerTotalPages = pagination.totalPages;
+      report.hierarchyTotalItems = providerTotalItems;
+      report.hierarchyTotalPages = providerTotalPages;
     } else if (pagination.totalItems !== providerTotalItems ||
       pagination.totalPages !== providerTotalPages) {
       throw new AbcCatalogImportError(
         "catalog_import_hierarchy_drift",
-        `catalog_import_hierarchy_drift: hierarchy totals changed ${providerTotalItems}/${providerTotalPages} -> ${pagination.totalItems}/${pagination.totalPages} on page ${pageNumber}`,
+        `catalog_import_hierarchy_drift: hierarchy totals changed ${providerTotalItems}/${providerTotalPages} -> ${pagination.totalItems}/${pagination.totalPages} on page ${pageNumber}; hierarchy checkpoint ${report.hierarchyCheckpointPage} preserved`,
       );
     }
+    // Page-local counter deltas, applied to the report only after the
+    // page transaction commits. Incrementing the report up front let a
+    // failed page's counts ride into finishRun("failed") beside the
+    // previous page's checkpoint; the resume restored them and then
+    // re-processed the uncommitted page, double-counting it.
     const paths: MappedHierarchyPath[] = [];
+    let pagePathsSeen = 0;
+    let pageSkipped = 0;
     for (const entry of page.hierarchies) {
       const levels = mapHierarchyLevels(entry);
       if (!levels) {
-        report.hierarchySkipped += 1;
+        pageSkipped += 1;
         continue;
       }
       paths.push({ pathKey: hierarchyPathKey(levels), levels });
-      report.hierarchyPathsSeen += 1;
+      pagePathsSeen += 1;
     }
     // One transaction per seed page, with the same explicit budget as the
     // item pages: Prisma defaults interactive transactions to a 5 s
     // timeout, and a slow seed page against the remote database exceeds
     // it (live run 47599876745 failed on page 7 with "Transaction not
     // found" while pages 1-6 committed).
-    await db.$transaction(async (tx) => {
+    const counts = await db.$transaction(async (tx) => {
       await setIngestionFlag(tx);
-      const counts = await upsertHierarchyPaths(tx, paths, deps.now());
-      report.hierarchyAdded += counts.added;
-      report.hierarchyUpdated += counts.updated;
-      report.hierarchySkipped += counts.skipped;
+      return upsertHierarchyPaths(tx, paths, deps.now());
     }, { timeout: 120_000, maxWait: 10_000 });
+    report.hierarchyPathsSeen += pagePathsSeen;
+    report.hierarchyAdded += counts.added;
+    report.hierarchyUpdated += counts.updated;
+    report.hierarchySkipped += pageSkipped + counts.skipped;
+    report.hierarchyCheckpointPage = pageNumber;
+    await deps.onPageCommitted?.(pageNumber);
     deps.log(`[abc-catalog-import] hierarchy page ${pageNumber}/${providerTotalPages ?? "?"} committed: ${report.hierarchyPathsSeen} paths seen`);
     pageNumber += 1;
   }

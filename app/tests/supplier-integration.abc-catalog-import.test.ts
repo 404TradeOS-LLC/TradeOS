@@ -179,6 +179,13 @@ function createFakeDb(opts: { usedBytes?: bigint } = {}): FakeDb {
           itemsDeactivated: 0,
           itemsFailed: 0,
           checkpointPage: null,
+          hierarchyCheckpointPage: 0,
+          hierarchyTotalItems: null,
+          hierarchyTotalPages: null,
+          hierarchyPathsSeen: 0,
+          hierarchyAdded: 0,
+          hierarchyUpdated: 0,
+          hierarchySkipped: 0,
           correlationId: null,
           error: null,
           ...data,
@@ -468,7 +475,10 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     expect(resumeCatalog.listRaw).toHaveBeenCalledWith(
       expect.objectContaining({ pageNumber: 3 }),
     );
-    expect(resumed.hierarchyPathsSeen).toBe(0);
+    // Hierarchy counts are cumulative on the run row now: the first
+    // attempt's seeded path carries into the resumed report.
+    expect(resumed.hierarchyPathsSeen).toBe(1);
+    expect(resumed.hierarchyCheckpointPage).toBe(1);
     expect(resumed.itemsSeen).toBe(3);
     expect(resumed.checkpointPage).toBe(3);
     expect(fake.items.size).toBe(3);
@@ -478,12 +488,14 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
       line.includes("starting at item page 3"))).toBe(true);
   });
 
-  it("still seeds hierarchy in full when resuming a checkpoint-0 run", async () => {
+  it("resumes a mid-seed stall from the hierarchy checkpoint, not page 1", async () => {
     const fake = createFakeDb();
     const pages = [{ items: [rawItem("ABC-421")], totalItems: 1, totalPages: 1 }];
-    // First attempt dies in the hierarchy seed (page 2 of 2 missing), so
-    // no item page commits and the checkpoint stays 0: the resume has no
-    // proof the seed completed and must re-seed from page 1.
+    // First attempt dies in the hierarchy seed (page 2 of 2 stalls), so no
+    // item page commits — but seed page 1 committed and checkpointed.
+    // Regression (run 49282504286, hierarchy page 161/183): without a seed
+    // checkpoint every retry re-seeded from page 1 into the same provider
+    // degradation zone. The resume must fetch seed page 2 only.
     const stalling = fakeCatalog(pages, [
       { entries: [hierarchyEntry()], totalItems: 2, totalPages: 2 },
     ]);
@@ -492,16 +504,125 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     });
     const failed = [...fake.runs.values()].find((row) => row.status === "failed");
     expect(failed?.checkpointPage ?? 0).toBe(0);
-    const resumeCatalog = fakeCatalog(pages);
+    expect(failed?.hierarchyCheckpointPage).toBe(1);
+    expect(failed?.hierarchyTotalItems).toBe(2);
+    expect(failed?.hierarchyTotalPages).toBe(2);
+    const resumeCatalog = fakeCatalog(pages, [
+      { entries: [hierarchyEntry()], totalItems: 2, totalPages: 2 },
+      {
+        entries: [hierarchyEntry({ productGroup: { code: "PG2", label: "Group 2" } })],
+        totalItems: 2,
+        totalPages: 2,
+      },
+    ]);
     const resumed = await runImport(fake, resumeCatalog, {
       resumeRunId: failed?.id ?? "",
     });
     expect(resumed.status).toBe("succeeded");
     expect(resumeCatalog.listHierarchyRaw).toHaveBeenCalledTimes(1);
-    expect(resumeCatalog.listHierarchyRaw).toHaveBeenCalledWith(1, 50);
-    expect(resumed.hierarchyPathsSeen).toBe(1);
+    expect(resumeCatalog.listHierarchyRaw).toHaveBeenCalledWith(2, 50);
+    // Cumulative across attempts: page 1's path plus page 2's.
+    expect(resumed.hierarchyPathsSeen).toBe(2);
+    expect(resumed.hierarchyCheckpointPage).toBe(2);
     expect(resumed.itemsSeen).toBe(1);
     expect(fake.items.size).toBe(1);
+    expect(fake.runs.get(failed?.id ?? "")?.hierarchyCheckpointPage).toBe(2);
+  });
+
+  it("does not double-count hierarchy counters when a seed page transaction fails", async () => {
+    const fake = createFakeDb();
+    const pages = [{ items: [rawItem("ABC-424")], totalItems: 1, totalPages: 1 }];
+    const hierarchyPages = [
+      { entries: [hierarchyEntry()], totalItems: 2, totalPages: 2 },
+      {
+        entries: [hierarchyEntry({ productGroup: { code: "PG2", label: "Group 2" } })],
+        totalItems: 2,
+        totalPages: 2,
+      },
+    ];
+    // Seed page 1 commits; the page-2 transaction dies on its hierarchy
+    // read. The failed page's counters must not persist beside page 1's
+    // checkpoint, or the resume restores them and counts page 2 twice.
+    const originalFindMany = fake.tx.abcCatalogHierarchy.findMany;
+    let hierarchyReads = 0;
+    fake.tx.abcCatalogHierarchy.findMany = jest.fn(async (args: any) => {
+      hierarchyReads += 1;
+      if (hierarchyReads === 2) throw new Error("database connection lost");
+      return originalFindMany(args);
+    });
+    await expect(runImport(fake, fakeCatalog(pages, hierarchyPages))).rejects.toMatchObject({
+      code: "catalog_import_failed",
+    });
+    const failed = [...fake.runs.values()].find((row) => row.status === "failed");
+    expect(failed?.hierarchyCheckpointPage).toBe(1);
+    expect(failed?.hierarchyPathsSeen).toBe(1);
+    expect(failed?.hierarchyAdded).toBe(1);
+    expect(failed?.hierarchyUpdated).toBe(0);
+    expect(failed?.hierarchySkipped).toBe(0);
+    const resumed = await runImport(fake, fakeCatalog(pages, hierarchyPages), {
+      resumeRunId: failed?.id ?? "",
+    });
+    expect(resumed.status).toBe("succeeded");
+    expect(resumed.hierarchyCheckpointPage).toBe(2);
+    // Two seed pages, one path each — counted once, not three times.
+    // hierarchyAdded also carries the item page's own payload path.
+    expect(resumed.hierarchyPathsSeen).toBe(2);
+    expect(resumed.hierarchyAdded).toBe(3);
+    expect(fake.runs.get(failed?.id ?? "")?.hierarchyPathsSeen).toBe(2);
+  });
+
+  it("fails closed on hierarchy drift against the pinned seed totals", async () => {
+    const fake = createFakeDb();
+    const pages = [{ items: [rawItem("ABC-422")], totalItems: 1, totalPages: 1 }];
+    const stalling = fakeCatalog(pages, [
+      { entries: [hierarchyEntry()], totalItems: 2, totalPages: 2 },
+    ]);
+    await expect(runImport(fake, stalling)).rejects.toMatchObject({
+      code: "catalog_import_failed",
+    });
+    const failed = [...fake.runs.values()].find((row) => row.status === "failed");
+    // Provider hierarchy grew between attempts: the resume must refuse
+    // rather than stitch two different seed listings together, and the
+    // hierarchy checkpoint stays where the first attempt left it.
+    const drifted = fakeCatalog(pages, [
+      { entries: [hierarchyEntry()], totalItems: 3, totalPages: 3 },
+      { entries: [hierarchyEntry()], totalItems: 3, totalPages: 3 },
+    ]);
+    await expect(
+      runImport(fake, drifted, { resumeRunId: failed?.id ?? "" }),
+    ).rejects.toMatchObject({ code: "catalog_import_hierarchy_drift" });
+    const row = fake.runs.get(failed?.id ?? "");
+    expect(row?.hierarchyCheckpointPage).toBe(1);
+    expect(row?.hierarchyTotalPages).toBe(2);
+    expect(drifted.listRaw).not.toHaveBeenCalled();
+    expect(fake.items.size).toBe(0);
+  });
+
+  it("skips the seed when the hierarchy checkpoint covers every seed page", async () => {
+    const fake = createFakeDb();
+    const pages = [{ items: [rawItem("ABC-423")], totalItems: 1, totalPages: 1 }];
+    // Seed completes, then item page 1 stalls: item checkpoint stays 0
+    // but the hierarchy checkpoint proves the seed committed.
+    const stallingItems = fakeCatalog([], [
+      { entries: [hierarchyEntry()], totalItems: 1, totalPages: 1 },
+    ]);
+    await expect(runImport(fake, stallingItems)).rejects.toMatchObject({
+      code: "catalog_import_failed",
+    });
+    const failed = [...fake.runs.values()].find((row) => row.status === "failed");
+    expect(failed?.checkpointPage ?? 0).toBe(0);
+    expect(failed?.hierarchyCheckpointPage).toBe(1);
+    const resumeCatalog = fakeCatalog(pages);
+    (resumeCatalog.listHierarchyRaw as jest.Mock).mockRejectedValue(
+      new Error("hierarchy endpoint stalled"),
+    );
+    const resumed = await runImport(fake, resumeCatalog, {
+      resumeRunId: failed?.id ?? "",
+    });
+    expect(resumed.status).toBe("succeeded");
+    expect(resumeCatalog.listHierarchyRaw).not.toHaveBeenCalled();
+    expect(resumed.hierarchyPathsSeen).toBe(1);
+    expect(resumed.itemsSeen).toBe(1);
   });
 
   it("refuses to start a second run while one is live, but resumes it", async () => {
@@ -925,7 +1046,7 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     }
     expect(thrown).toMatchObject({ code: "catalog_import_failed" });
     expect((thrown as Error).message).toContain("unexpected hierarchy page 2");
-    expect((thrown as Error).message).toContain("(phase: hierarchy seed; page 2; checkpoint 0; hierarchy paths seen 1)");
+    expect((thrown as Error).message).toContain("(phase: hierarchy seed; page 2; checkpoint 0; hierarchy checkpoint 1; hierarchy paths seen 1)");
     const failedRuns = [...fake.runs.values()].filter((row) => row.status === "failed");
     expect(failedRuns).toHaveLength(1);
     expect(failedRuns[0].error).toContain("unexpected hierarchy page 2");
@@ -950,8 +1071,8 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
     expect(thrown).toMatchObject({ code: "catalog_import_failed" });
     expect((thrown as Error).message).toContain("database connection lost");
     // Checkpoint 1 proves the seed committed in the first attempt, so the
-    // resume skips the re-seed and sees 0 hierarchy paths this attempt.
-    expect((thrown as Error).message).toContain("(phase: item pages; page 2; checkpoint 1; hierarchy paths seen 0)");
+    // resume skips the re-seed; hierarchy counts restore cumulatively.
+    expect((thrown as Error).message).toContain("(phase: item pages; page 2; checkpoint 1; hierarchy checkpoint 1; hierarchy paths seen 1)");
     const run = fake.runs.get(first.runId ?? "");
     expect(run?.status).toBe("failed");
     expect(run?.error).toContain("database connection lost");
@@ -1138,6 +1259,9 @@ describe("abc catalog import CLI (issue #735, Phase 2)", () => {
       hierarchyUpdated: 0,
       hierarchySkipped: 0,
       checkpointPage: 1,
+      hierarchyCheckpointPage: 1,
+      hierarchyTotalItems: 1,
+      hierarchyTotalPages: 1,
       databaseUsedBytes: null,
       databaseFreeBytes: null,
       error: "failed_items: 1; first item numbers: ABC-902",
