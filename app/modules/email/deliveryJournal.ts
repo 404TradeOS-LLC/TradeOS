@@ -58,10 +58,33 @@ const DELIVERY_STATUS_BY_EVENT: Record<KnownResendDeliveryEventType, string> = {
   "email.suppressed": "suppressed",
 };
 
-// Only these events mark a recipient as a suppression candidate for later
-// human-reviewed policy action. `email.suppressed` means Resend already
-// suppressed the address provider-side; it is recorded, not actioned here.
-const SUPPRESSION_CANDIDATE_EVENTS = new Set(["email.bounced", "email.complained"]);
+// Suppression-candidate classification (issue #927 P2, hard-bounce-only
+// policy): a complaint always marks the candidate flag; a bounce marks it
+// ONLY when Resend classifies it Permanent (`data.bounce.type`). Transient,
+// Undetermined, missing, or unrecognized bounce types are recorded as
+// delivery state but never flag the recipient — a full mailbox or a
+// greylist must not become a suppression candidate. `email.suppressed`
+// means Resend already suppressed the address provider-side; it is
+// recorded, not actioned here.
+const KNOWN_BOUNCE_TYPES = new Map([
+  ["permanent", "Permanent"],
+  ["transient", "Transient"],
+  ["undetermined", "Undetermined"],
+]);
+
+function extractBounceType(data: Record<string, unknown>): string | null {
+  const bounce = data.bounce;
+  if (!bounce || typeof bounce !== "object" || Array.isArray(bounce)) return null;
+  const type = (bounce as Record<string, unknown>).type;
+  if (typeof type !== "string") return null;
+  return KNOWN_BOUNCE_TYPES.get(type.trim().toLowerCase()) ?? null;
+}
+
+function marksSuppressionCandidate(eventType: string, bounceType: string | null): boolean {
+  if (eventType === "email.complained") return true;
+  if (eventType === "email.bounced") return bounceType === "Permanent";
+  return false;
+}
 
 export const OUTBOUND_EMAIL_KINDS = ["password_reset", "team_invite", "customer_portal_access"] as const;
 export type OutboundEmailKind = (typeof OUTBOUND_EMAIL_KINDS)[number];
@@ -189,7 +212,12 @@ export async function processVerifiedResendDeliveryEvent(
   const payloadDigest = hashPayload(event.rawPayload);
   // Allowlisted metadata only. Never copy payload fields (org claims,
   // recipient addresses, bounce reasons, raw data) into the stored row.
-  const metadata = { eventType: event.type, createdAt: new Date(event.createdAt).toISOString() };
+  const bounceType = event.type === "email.bounced" ? extractBounceType(event.data) : null;
+  const metadata: Record<string, unknown> = {
+    eventType: event.type,
+    createdAt: new Date(event.createdAt).toISOString(),
+    ...(bounceType ? { bounceType } : {}),
+  };
   const known = KNOWN_EVENT_TYPES.has(event.type);
   const nextStatus = known ? DELIVERY_STATUS_BY_EVENT[event.type as KnownResendDeliveryEventType] : null;
 
@@ -202,7 +230,7 @@ export async function processVerifiedResendDeliveryEvent(
       payloadDigest,
       metadata,
       nextStatus,
-      markSuppressionCandidate: SUPPRESSION_CANDIDATE_EVENTS.has(event.type),
+      markSuppressionCandidate: marksSuppressionCandidate(event.type, bounceType),
     });
   } catch (error) {
     throw new RetryableDeliveryError("Resend delivery event could not be durably recorded", error);
