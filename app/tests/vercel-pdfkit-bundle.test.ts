@@ -18,3 +18,35 @@ describe("Vercel PDFKit bundle", () => {
     expect(includeFiles).toContain("modules/documents/fonts/**");
   });
 });
+
+describe("PDFKit lazy loading (#1440 follow-up)", () => {
+  const modulesDir = path.resolve(__dirname, "../modules");
+  const rendererFiles = [
+    "contracts/pdf.ts",
+    "invoices/pdf.ts",
+    "estimate-engine/materials-pdf.ts",
+    "proposal-generator/service.ts",
+  ];
+
+  it("renderers do not statically import pdfkit (cold-start isolation)", () => {
+    for (const rel of rendererFiles) {
+      const src = fs.readFileSync(path.join(modulesDir, rel), "utf8");
+      expect(src).not.toMatch(/^import .* from "pdfkit";/m);
+      expect(src).toContain("loadPDFDocument()");
+    }
+  });
+
+  it("loader dynamic-imports pdfkit and dependabot ignores >0.20.2", () => {
+    const loader = fs.readFileSync(
+      path.join(modulesDir, "documents/pdfkit-loader.ts"),
+      "utf8",
+    );
+    expect(loader).toContain('import("pdfkit")');
+    const dependabot = fs.readFileSync(
+      path.resolve(__dirname, "../../.github/dependabot.yml"),
+      "utf8",
+    );
+    expect(dependabot).toContain('dependency-name: "pdfkit"');
+    expect(dependabot).toContain('">0.20.2"');
+  });
+});

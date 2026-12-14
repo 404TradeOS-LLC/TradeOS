@@ -1774,3 +1774,5 @@ parameters are not gated: starter-catalog `:templateId` slugs, ABC
 `:itemNumber` values, and settings `:assetKey` enum keys keep their
 existing validation. Well-formed UUIDs, authentication, authorization, and
 tenant scoping are unchanged.
+
+PDF rendering loads pdfkit lazily at render time (`app/modules/documents/pdfkit-loader.ts`, cached dynamic import; #1440 follow-up). No route, contract, lifecycle, or presentation change: a broken pdfkit/fontkit upgrade would fail only PDF endpoints instead of API cold start. pdfkit remains pinned at 0.20.2 and Dependabot ignores pdfkit `>0.20.2`.

@@ -1,4 +1,4 @@
-import PDFDocument from "pdfkit";
+import { loadPDFDocument } from "../documents/pdfkit-loader";
 import type { EstimateShoppingList } from "./materials-list";
 
 const materialQuantityFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
@@ -11,7 +11,8 @@ export interface EstimateMaterialsPdfInput extends EstimateShoppingList {
 }
 
 /** Renders only the projected material fields. No estimate cost or sell values enter this function. */
-export function renderEstimateMaterialsPdf(input: EstimateMaterialsPdfInput): Promise<Buffer> {
+export async function renderEstimateMaterialsPdf(input: EstimateMaterialsPdfInput): Promise<Buffer> {
+  const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ margin: 48, size: "LETTER" });
     const chunks: Buffer[] = [];
