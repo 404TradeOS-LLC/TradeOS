@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createEstimatePricingFreshness,
   markupPromptState,
   parseOrgDefaultMarkupPct,
   reconcileEstimatePricingResponse,
@@ -195,4 +196,93 @@ test("pricing reconciliation adopts confirmed checklist timestamps and tolerates
   assert.equal(applied?.exclusionsReviewedAt, "2026-12-14T12:05:00.000Z");
   assert.equal(applied?.priceSourcesReviewedAt, "2026-12-14T12:06:00.000Z");
   assert.equal(reconcileEstimatePricingResponse(undefined, { totalPrice: 1070 }), undefined);
+});
+
+test("checklist clear during an in-flight pricing write survives its response", () => {
+  // Both attestations were checked when Apply started; while the
+  // pricing write was in flight the user cleared exclusions (its
+  // write stamp advanced, cache now null). The delayed response
+  // still carries the old timestamp and must not recheck the box.
+  // Price sources had no intervening write, so its response value
+  // is adopted as before.
+  const freshness = createEstimatePricingFreshness();
+  const guard = freshness.beginPricing({ exclusionsReviewedAt: 3, priceSourcesReviewedAt: 4 });
+  const cached = {
+    totalPrice: 1000,
+    exclusionsReviewedAt: null,
+    priceSourcesReviewedAt: "2026-12-14T12:00:00.000Z",
+    lineItems: [],
+  };
+  assert.equal(freshness.shouldApplyPricingResponse(guard), true);
+  const applied = reconcileEstimatePricingResponse(
+    cached,
+    {
+      totalPrice: 1180,
+      exclusionsReviewedAt: "2026-12-14T11:00:00.000Z",
+      priceSourcesReviewedAt: "2026-12-14T12:00:00.000Z",
+    },
+    guard,
+    { exclusionsReviewedAt: 5, priceSourcesReviewedAt: 4 },
+  );
+  assert.equal(applied?.totalPrice, 1180, "pricing total still reconciles");
+  assert.equal(applied?.exclusionsReviewedAt, null, "newer clear is preserved");
+  assert.equal(applied?.priceSourcesReviewedAt, "2026-12-14T12:00:00.000Z");
+});
+
+test("delayed earlier pricing response does not regress a newer confirmed total", () => {
+  // Apply (18% markup, $1,180) starts first; the overhead/tax save
+  // (10% overhead, $1,298) starts second and its response lands
+  // first. The delayed Apply snapshot must be discarded, not spread
+  // over the newer confirmed total.
+  const freshness = createEstimatePricingFreshness();
+  const applyGuard = freshness.beginPricing({});
+  const settingsGuard = freshness.beginPricing({});
+  let cached = {
+    totalPrice: 1000,
+    exclusionsReviewedAt: null,
+    priceSourcesReviewedAt: null,
+    lineItems: [],
+  };
+  assert.equal(freshness.shouldApplyPricingResponse(settingsGuard), true);
+  cached = reconcileEstimatePricingResponse(cached, { totalPrice: 1298 }, settingsGuard, {}) ?? cached;
+  assert.equal(cached.totalPrice, 1298);
+  assert.equal(
+    freshness.shouldApplyPricingResponse(applyGuard),
+    false,
+    "earlier-started response is stale once a newer snapshot confirmed",
+  );
+  assert.equal(cached.totalPrice, 1298, "newer total retained");
+});
+
+test("pricing response does not overwrite a newer confirmed detail GET", () => {
+  // Same regression through the refresh path: the settings save's
+  // detail GET confirms $1,298 before the delayed Apply response
+  // arrives.
+  const freshness = createEstimatePricingFreshness();
+  const applyGuard = freshness.beginPricing({});
+  const refreshGuard = freshness.beginRefresh({});
+  assert.equal(freshness.shouldApplyRefresh(refreshGuard), true);
+  assert.equal(freshness.shouldApplyPricingResponse(applyGuard), false);
+});
+
+test("in-order pricing responses and refreshes still apply; stale refresh is discarded", () => {
+  const freshness = createEstimatePricingFreshness();
+  const staleRefresh = freshness.beginRefresh({});
+  const applyGuard = freshness.beginPricing({});
+  // Earlier-started refresh landing after the pricing response
+  // confirmed must not regress the applied total.
+  assert.equal(freshness.shouldApplyPricingResponse(applyGuard), true);
+  assert.equal(freshness.shouldApplyRefresh(staleRefresh), false);
+  // The follow-up refresh started after Apply still applies, and a
+  // pricing write started after it applies on top.
+  const followUpRefresh = freshness.beginRefresh({});
+  assert.equal(freshness.shouldApplyRefresh(followUpRefresh), true);
+  const nextApply = freshness.beginPricing({});
+  assert.equal(freshness.shouldApplyPricingResponse(nextApply), true);
+  // A refresh superseded by a newer refresh start stays discarded
+  // (the pre-existing GET ordering).
+  const olderRefresh = freshness.beginRefresh({});
+  const newerRefresh = freshness.beginRefresh({});
+  assert.equal(freshness.shouldApplyRefresh(olderRefresh), false);
+  assert.equal(freshness.shouldApplyRefresh(newerRefresh), true);
 });

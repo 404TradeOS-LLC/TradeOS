@@ -36,12 +36,12 @@ test("PricingPanel Apply reconciles the confirmed response into the cache before
   // onUpdated triggers the refresh, so the applied price is visible
   // without waiting on — or reloading after — the detail GET.
   const applySuccess = panel.slice(
-    panel.indexOf('onUpdated("Pricing mode applied"') - 600,
+    panel.indexOf('onUpdated("Pricing mode applied"') - 1200,
     panel.indexOf('onUpdated("Pricing mode applied"'),
   );
   assert.match(
     applySuccess,
-    /queryClient\.setQueryData<EstimateDetail>\(\["estimate", estimateId\], \(current\) =>\s*reconcileEstimatePricingResponse\(current, updated\),\s*\);/,
+    /queryClient\.setQueryData<EstimateDetail>\(\["estimate", estimateId\], \(current\) =>\s*reconcileEstimatePricingResponse\(\s*current,\s*updated,\s*context\.pricingGuard,\s*estimateChecklistWriteStamps\.get\(estimateId\),\s*\),\s*\);/,
   );
 
   // The overhead/tax save reprices the same way and reconciles too.
@@ -50,12 +50,12 @@ test("PricingPanel Apply reconciles the confirmed response into the cache before
     /return clientFetch<Estimate>\(`\/estimates\/\$\{estimateId\}`, \{ method: "PATCH"/,
   );
   const settingsSuccess = panel.slice(
-    panel.indexOf('onUpdated("Overhead / tax saved"') - 600,
+    panel.indexOf('onUpdated("Overhead / tax saved"') - 1200,
     panel.indexOf('onUpdated("Overhead / tax saved"'),
   );
   assert.match(
     settingsSuccess,
-    /queryClient\.setQueryData<EstimateDetail>\(\["estimate", estimateId\], \(current\) =>\s*reconcileEstimatePricingResponse\(current, updated\),\s*\);/,
+    /queryClient\.setQueryData<EstimateDetail>\(\["estimate", estimateId\], \(current\) =>\s*reconcileEstimatePricingResponse\(\s*current,\s*updated,\s*context\.pricingGuard,\s*estimateChecklistWriteStamps\.get\(estimateId\),\s*\),\s*\);/,
   );
 });
 
@@ -65,9 +65,25 @@ test("markup prompt Apply and PricingPanel share the same reconciliation", async
   // One helper for every confirmed pricing response: prompt Apply,
   // PricingPanel Apply, and overhead/tax save.
   assert.equal(
-    builder.match(/reconcileEstimatePricingResponse\(current, updated\)/g)?.length,
+    builder.match(/reconcileEstimatePricingResponse\(\s*current,\s*updated,/g)?.length,
     3,
   );
+  // Every pricing path captures the shared freshness guard (with the
+  // checklist write stamps) at mutation start and confirms through
+  // it before writing, so a delayed earlier response cannot regress
+  // a newer confirmed snapshot or restore a cleared attestation.
+  assert.equal(
+    builder.match(/pricingGuard: pricingFreshnessFor\(estimateId\)\.beginPricing\(\{/g)?.length,
+    3,
+  );
+  assert.equal(
+    builder.match(/shouldApplyPricingResponse\(context\.pricingGuard\)/g)?.length,
+    3,
+  );
+  // The detail refresh shares the same tracker, so a confirmed GET
+  // also bars an earlier-started pricing response.
+  assert.match(builder, /freshness\.beginRefresh\(\{ \.\.\.estimateChecklistWriteStamps\.get\(estimateId\) \}\)/);
+  assert.match(builder, /freshness\.shouldApplyRefresh\(guard\)/);
   // The refresh still runs after reconciliation on every path; the
   // cache merge is a bridge, not a replacement for the detail GET.
   assert.match(builder, /invalidate\("Markup applied", context\?\.previousTotalMinor\);/);

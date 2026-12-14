@@ -36,7 +36,7 @@ import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STAT
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { applyChecklistAttestation, applyChecklistValue, lineIntentFingerprint, mergeChecklistFieldsWrittenSince, resolveLineIntent, type ChecklistField, type LineIntent } from "@/lib/estimate-builder-save-state";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
-import { markupPromptState, reconcileEstimatePricingResponse, serverPricingState, syncPricingEditorState, type PricingMode } from "@/lib/estimate-markup-prompt";
+import { createEstimatePricingFreshness, markupPromptState, reconcileEstimatePricingResponse, serverPricingState, syncPricingEditorState, type EstimatePricingFreshness, type PricingMode } from "@/lib/estimate-markup-prompt";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
 import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
 
@@ -111,11 +111,23 @@ interface AssemblyPreviewData {
 // Ordering: saves are not serialized (line-item removal, pricing
 // changes, and the review checklist can each trigger a refresh), and
 // cancelQueries only cancels the query's own fetch — not the direct
-// clientFetch below. A per-estimate sequence number makes the write
-// apply only when this refresh is still the latest: an older response
-// that lands after a newer one is discarded instead of overwriting
-// the newer total.
-const estimateRefreshSequences = new Map<string, number>();
+// clientFetch below. One shared freshness tracker per estimate
+// sequences refresh GETs AND pricing-mutation responses by start
+// order: a refresh applies only while it is still the latest GET,
+// and neither a refresh nor a pricing response may overwrite a
+// snapshot already confirmed by a later-started write or GET (a
+// delayed Apply response must not regress the newer total an
+// overhead/tax save plus its detail GET already confirmed).
+const estimatePricingFreshness = new Map<string, EstimatePricingFreshness>();
+
+function pricingFreshnessFor(estimateId: string): EstimatePricingFreshness {
+  let freshness = estimatePricingFreshness.get(estimateId);
+  if (!freshness) {
+    freshness = createEstimatePricingFreshness();
+    estimatePricingFreshness.set(estimateId, freshness);
+  }
+  return freshness;
+}
 
 // Checklist writes coordinate with the refresh sequencing above: each
 // optimistic tick, PATCH confirmation, and rollback stamps its field,
@@ -134,15 +146,14 @@ function recordChecklistWrite(estimateId: string, field: ChecklistField) {
 }
 
 async function refreshEstimateQuery(queryClient: QueryClient, estimateId: string) {
-  const sequence = (estimateRefreshSequences.get(estimateId) ?? 0) + 1;
-  estimateRefreshSequences.set(estimateId, sequence);
-  const checklistStampsAtStart = { ...estimateChecklistWriteStamps.get(estimateId) };
+  const freshness = pricingFreshnessFor(estimateId);
+  const guard = freshness.beginRefresh({ ...estimateChecklistWriteStamps.get(estimateId) });
   await queryClient.cancelQueries({ queryKey: ["estimate", estimateId], exact: true });
   const fetched = await clientFetch<EstimateDetail>(`/estimates/${estimateId}`, { cache: "no-store" });
-  if (estimateRefreshSequences.get(estimateId) !== sequence) return;
+  if (!freshness.shouldApplyRefresh(guard)) return;
   const stampsNow = estimateChecklistWriteStamps.get(estimateId) ?? {};
   const fieldsWrittenSince = (Object.keys(stampsNow) as ChecklistField[]).filter(
-    (field) => stampsNow[field] !== checklistStampsAtStart[field],
+    (field) => stampsNow[field] !== guard.checklistStampsAtStart[field],
   );
   const fresh = mergeChecklistFieldsWrittenSince(
     fetched,
@@ -278,16 +289,33 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
         method: "POST",
         body: JSON.stringify({ mode: "markup", markupPct }),
       }),
-    onMutate: () => ({ previousTotalMinor: estimate ? toMinorUnits(estimate.totalPrice) : null }),
+    onMutate: () => ({
+      previousTotalMinor: estimate ? toMinorUnits(estimate.totalPrice) : null,
+      // Freshness guard + checklist stamps at mutation start: a
+      // delayed response must not overwrite a newer confirmed
+      // snapshot or a checklist tick/clear made while in flight.
+      pricingGuard: pricingFreshnessFor(estimateId).beginPricing({
+        ...estimateChecklistWriteStamps.get(estimateId),
+      }),
+    }),
     onSuccess: (updated, _variables, context) => {
       // Reconcile the confirmed pricing response into the cache before
       // refreshing: if the detail GET then fails, the prompt and Review
       // must not keep showing the pre-apply 0% total while Finalize
       // locks the saved total unseen. Line items are preserved — the
-      // pricing-mode response carries pricing fields only.
-      queryClient.setQueryData<EstimateDetail>(estimateKey, (current) =>
-        reconcileEstimatePricingResponse(current, updated),
-      );
+      // pricing-mode response carries pricing fields only. A response
+      // that started before an already-confirmed newer snapshot is
+      // discarded instead; the refresh below still reconciles.
+      if (context && pricingFreshnessFor(estimateId).shouldApplyPricingResponse(context.pricingGuard)) {
+        queryClient.setQueryData<EstimateDetail>(estimateKey, (current) =>
+          reconcileEstimatePricingResponse(
+            current,
+            updated,
+            context.pricingGuard,
+            estimateChecklistWriteStamps.get(estimateId),
+          ),
+        );
+      }
       invalidate("Markup applied", context?.previousTotalMinor);
     },
   });
@@ -2893,16 +2921,32 @@ function PricingPanel({
     },
     // Capture the pre-write total before the pricing write runs: a
     // refresh that lands before onSuccess would otherwise snapshot the
-    // new total.
-    onMutate: () => ({ previousTotalMinor: toMinorUnits(estimate.totalPrice) }),
+    // new total. The freshness guard + checklist stamps are captured
+    // at the same start point.
+    onMutate: () => ({
+      previousTotalMinor: toMinorUnits(estimate.totalPrice),
+      pricingGuard: pricingFreshnessFor(estimateId).beginPricing({
+        ...estimateChecklistWriteStamps.get(estimateId),
+      }),
+    }),
     onSuccess: (updated, _variables, context) => {
       // Reconcile the confirmed pricing response into the cache before
       // refreshing, matching the markup prompt's Apply: discarding it
       // left the applied price invisible until a reload whenever the
-      // follow-up detail GET was slow, stale, or failed.
-      queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (current) =>
-        reconcileEstimatePricingResponse(current, updated),
-      );
+      // follow-up detail GET was slow, stale, or failed. A delayed
+      // response that started before an already-confirmed newer
+      // snapshot (overhead/tax save + detail GET) is discarded so it
+      // cannot regress the newer total; the refresh still runs.
+      if (context && pricingFreshnessFor(estimateId).shouldApplyPricingResponse(context.pricingGuard)) {
+        queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (current) =>
+          reconcileEstimatePricingResponse(
+            current,
+            updated,
+            context.pricingGuard,
+            estimateChecklistWriteStamps.get(estimateId),
+          ),
+        );
+      }
       setError(null);
       onUpdated("Pricing mode applied", context?.previousTotalMinor);
     },
@@ -2918,15 +2962,30 @@ function PricingPanel({
     },
     // Capture the pre-write total before the settings write runs: a
     // refresh that lands before onSuccess would otherwise snapshot the
-    // new total.
-    onMutate: () => ({ previousTotalMinor: toMinorUnits(estimate.totalPrice) }),
+    // new total. The freshness guard + checklist stamps are captured
+    // at the same start point.
+    onMutate: () => ({
+      previousTotalMinor: toMinorUnits(estimate.totalPrice),
+      pricingGuard: pricingFreshnessFor(estimateId).beginPricing({
+        ...estimateChecklistWriteStamps.get(estimateId),
+      }),
+    }),
     onSuccess: (updated, _variables, context) => {
       // Same reconciliation as Apply above: the saved overhead/tax
       // total must show from the confirmed response, not only after
-      // the follow-up detail GET lands.
-      queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (current) =>
-        reconcileEstimatePricingResponse(current, updated),
-      );
+      // the follow-up detail GET lands — and the same freshness
+      // guard discards it if a later-started snapshot already
+      // confirmed a newer total.
+      if (context && pricingFreshnessFor(estimateId).shouldApplyPricingResponse(context.pricingGuard)) {
+        queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (current) =>
+          reconcileEstimatePricingResponse(
+            current,
+            updated,
+            context.pricingGuard,
+            estimateChecklistWriteStamps.get(estimateId),
+          ),
+        );
+      }
       setError(null);
       onUpdated("Overhead / tax saved", context?.previousTotalMinor);
     },
