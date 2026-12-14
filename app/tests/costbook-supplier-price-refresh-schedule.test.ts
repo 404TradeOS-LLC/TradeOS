@@ -133,6 +133,16 @@ describe("F3 scheduled refresh report", () => {
       message: "store-scoped",
     },
     {
+      status: "identifier_verified",
+      supplierCode: "MENARDS",
+      productKey: "MENARDS-1",
+      sku: "1021130",
+      sourceUrl: "https://www.menards.com/main/x/1021130/p-1-c-2.htm",
+      pageTitle: "2 x 4 x 14' Construction/Framing Lumber",
+      provenance: "store_not_established",
+      message: "identity only",
+    },
+    {
       status: "unverifiable",
       supplierCode: "JONES_AND_SONS",
       productKey: "JONES-2",
@@ -143,8 +153,9 @@ describe("F3 scheduled refresh report", () => {
 
   it("summarizes outcomes with structured codes", () => {
     expect(summarizeRefreshOutcomes(outcomes)).toEqual({
-      attempted: 4,
+      attempted: 5,
       verified: 1,
+      identifierVerified: 1,
       blocked: 2,
       unverifiable: 1,
       codes: { store_scoped_pricing_required: 2, identifier_not_product_page: 1 },

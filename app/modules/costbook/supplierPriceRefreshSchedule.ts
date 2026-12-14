@@ -50,6 +50,8 @@ export interface SupplierLapseCalendarEntry {
 export interface RefreshOutcomeSummary {
   attempted: number;
   verified: number;
+  /** Menards identity proven live; price provenance still not established. */
+  identifierVerified: number;
   blocked: number;
   unverifiable: number;
   /** Structured blocked/unverifiable codes, e.g. store_scoped_pricing_required. */
@@ -154,13 +156,18 @@ export function summarizeRefreshOutcomes(
   const summary: RefreshOutcomeSummary = {
     attempted: outcomes.length,
     verified: 0,
+    identifierVerified: 0,
     blocked: 0,
     unverifiable: 0,
     codes: {},
   };
   for (const outcome of outcomes) {
-    summary[outcome.status] += 1;
-    if (outcome.status !== "verified") {
+    if (outcome.status === "identifier_verified") {
+      summary.identifierVerified += 1;
+    } else {
+      summary[outcome.status] += 1;
+    }
+    if (outcome.status === "blocked" || outcome.status === "unverifiable") {
       summary.codes[outcome.code] = (summary.codes[outcome.code] ?? 0) + 1;
     }
   }
@@ -221,14 +228,14 @@ export function renderScheduledRefreshMarkdown(report: ScheduledRefreshReport): 
     lines.push("No supplier is lapsed or inside the lapse lead window.", "");
   }
   lines.push(
-    "| Supplier | Rows | Earliest observed | Earliest lapse | Refresh due | Status | Verified | Blocked | Unverifiable |",
-    "| --- | ---: | --- | --- | --- | --- | ---: | ---: | ---: |",
+    "| Supplier | Rows | Earliest observed | Earliest lapse | Refresh due | Status | Verified | Identifier verified | Blocked | Unverifiable |",
+    "| --- | ---: | --- | --- | --- | --- | ---: | ---: | ---: | ---: |",
   );
   for (const { calendar, outcomes } of report.suppliers) {
     lines.push(
       `| ${calendar.supplierCode} | ${calendar.rowCount} | ${calendar.earliestObservedAt} | ` +
         `${calendar.earliestLapseAt} | ${calendar.refreshDueAt} | ${calendar.status} | ` +
-        `${outcomes.verified} | ${outcomes.blocked} | ${outcomes.unverifiable} |`,
+        `${outcomes.verified} | ${outcomes.identifierVerified} | ${outcomes.blocked} | ${outcomes.unverifiable} |`,
     );
   }
   lines.push("");

@@ -58,8 +58,9 @@ async function main(): Promise<void> {
     }
     const outcomes: SupplierPriceRefreshOutcome[] = [];
     for (const row of rows) {
-      // Sequential on purpose: Jones & Sons is a small retailer site;
-      // blocked suppliers make no network call at all.
+      // Sequential on purpose: Jones & Sons is a small retailer site
+      // and Menards identity checks are one page per resolved row;
+      // blocked/unresolved rows make no network call at all.
       outcomes.push(await refreshSupplierPrice(row, { now }));
     }
     outcomesBySupplier.set(entry.supplierCode, outcomes);
