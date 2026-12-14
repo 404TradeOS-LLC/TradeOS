@@ -35,7 +35,7 @@ const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { migratio
 const prefixMigrations = manifest.migrations.slice(0, manifest.migrations.indexOf(CUTOFF_MIGRATION) + 1);
 const pendingMigrations = manifest.migrations.slice(prefixMigrations.length);
 
-// The 31 contract pairs whose migrations are after the cutoff, in
+// The 38 contract pairs whose migrations are after the cutoff, in
 // contract order. The 3 present pairs are proposals.final_price,
 // customers.deleted_at, and estimate_line_items.source_key.
 const EXPECTED_MISSING_COLUMNS = [
@@ -70,6 +70,13 @@ const EXPECTED_MISSING_COLUMNS = [
   "estimates.exclusions_reviewed_at",
   "estimates.price_sources_reviewed_at",
   "estimate_line_items.taxable",
+  "site_visits.scheduled_at",
+  "site_visits.captured_at",
+  "crew_groups.lead_user_id",
+  "crew_group_members.removed_at",
+  "job_crew_assignments.assignment_ids",
+  "site_visit_crew_assignments.member_user_ids",
+  "site_visit_crew_assignments.lead_user_id",
 ];
 
 function adminUrl(): string {
@@ -213,7 +220,7 @@ describe("S072 schema drift and readiness gate on disposable PostgreSQL", () => 
     expect(payload.status).toBe("not_ready");
     expect(payload.checks.database.status).toBe("ok");
     expect(payload.checks.schema.status).toBe("error");
-    expect(payload.checks.schema.checkedColumns).toBe(34);
+    expect(payload.checks.schema.checkedColumns).toBe(41);
     expect(payload.checks.schema.missingColumns).toEqual(EXPECTED_MISSING_COLUMNS);
   }, 60_000);
 
@@ -261,7 +268,7 @@ describe("S072 schema drift and readiness gate on disposable PostgreSQL", () => 
     const payload = await readinessAgainst(appUrl());
     expect(payload.status).toBe("ready");
     expect(payload.checks.database.status).toBe("ok");
-    expect(payload.checks.schema).toEqual({ status: "ok", checkedColumns: 34 });
+    expect(payload.checks.schema).toEqual({ status: "ok", checkedColumns: 41 });
     const strict = ledgerCli("tradeos_test");
     expect(strict.status).toBe(0);
     expect(strict.output).toContain("Migration ledger matches the repository manifest.");
