@@ -782,7 +782,9 @@ optional lead, assignable to a job as one unit. Design:
   assigned to the job; `404` for a job or group outside the caller's org.
   `201` with `{ jobId, crewGroupId, crewAssignmentId, leadUserId,
   members[] }` (`crewGroupId`/`crewAssignmentId` are `null` for ad-hoc).
-  Records one `job.crew_assigned` activity event.
+  Records one `job.crew_assigned` activity event and publishes one
+  canonical `CrewAssigned` Athena event (the event reference is not part
+  of the HTTP response; Athena's `assign-crew` tool wraps it).
 - `GET /jobs/:jobId/crew-assignments` — active crew assignments on a job.
 - `DELETE /crew-assignments/:jobCrewAssignmentId` — compensating removal:
   removes exactly the `job_assignments` incarnations the crew assignment

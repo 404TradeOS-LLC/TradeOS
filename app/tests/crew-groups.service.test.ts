@@ -8,7 +8,12 @@ const mockDb = {
   activityEvent: { create: jest.fn() },
 };
 
+const mockPublish = jest.fn();
+
 jest.mock("../db/client", () => ({ prisma: mockDb, basePrisma: {} }));
+jest.mock("../modules/athena-events/service", () => ({
+  getDefaultAthenaEventService: () => ({ publish: mockPublish }),
+}));
 jest.mock("../db/requestSession", () => ({
   getRequestDatabaseClient: jest.fn(),
   runInDatabaseTransaction: jest.fn((_client: unknown, operation: (tx: unknown) => unknown) => operation(mockDb)),
@@ -98,6 +103,9 @@ beforeEach(() => {
   }));
   jobsStub.updateAssignment.mockResolvedValue({});
   jobsStub.removeAssignment.mockResolvedValue(undefined);
+  mockPublish.mockImplementation(async (input: { type: string }) => ({
+    event: { type: input.type, id: "event-crew-1" },
+  }));
 });
 
 describe("crew groups service authorization and tenant isolation", () => {
@@ -211,6 +219,64 @@ describe("assignCrewToJob", () => {
     expect(mockDb.activityEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ eventType: "job.crew_assigned", entityId: "job-1" }),
     });
+    // One canonical CrewAssigned event for the crew-level fact, keyed to
+    // this assignment incarnation so a re-assignment after removal is a
+    // new event, not a dedupe into this one.
+    expect(result.athenaEvent).toEqual({ type: "CrewAssigned", id: "event-crew-1" });
+    expect(mockPublish).toHaveBeenCalledTimes(1);
+    expect(mockPublish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orgId: "org-1",
+        type: "CrewAssigned",
+        version: "1.0.0",
+        entity: { type: "job", id: "job-1" },
+        actor: { type: "user", id: "dispatcher-1" },
+        idempotencyKey: "job:job-1:crew-assigned:crew-assignment-1:v1",
+        payload: expect.objectContaining({
+          jobId: "job-1",
+          crewGroupId: "crew-1",
+          crewGroupName: "Framing crew",
+          crewAssignmentId: "crew-assignment-1",
+          leadUserId: "tech-1",
+        }),
+      })
+    );
+  });
+
+  it("publishes CrewAssigned for an ad-hoc set with a member-assignment hash key", async () => {
+    const result = await service().assignCrewToJob({
+      orgId: "org-1",
+      actor: dispatcher,
+      jobId: "job-1",
+      technicianIds: ["tech-1", "tech-2"],
+    });
+    expect(result.athenaEvent).toEqual({ type: "CrewAssigned", id: "event-crew-1" });
+    expect(mockPublish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "CrewAssigned",
+        idempotencyKey: expect.stringMatching(/^job:job-1:crew-assigned:[0-9a-f]{32}:v1$/),
+        payload: expect.objectContaining({ crewGroupId: null, crewGroupName: null, crewAssignmentId: null }),
+      })
+    );
+  });
+
+  it("keeps the assignment and returns no event ref when CrewAssigned publishing fails", async () => {
+    // Plain-path posture matches JobsService.publishJobEvent; the Athena
+    // transactional wrapper is what turns this failure into a rollback.
+    mockPublish.mockRejectedValue(new Error("event store unavailable"));
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const result = await service().assignCrewToJob({
+        orgId: "org-1",
+        actor: dispatcher,
+        jobId: "job-1",
+        technicianIds: ["tech-1"],
+      });
+      expect(result.members).toHaveLength(1);
+      expect(result.athenaEvent).toBeUndefined();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it("skips members already actively assigned instead of duplicating them", async () => {
@@ -342,6 +408,7 @@ describe("assignCrewToJob", () => {
       })
     ).rejects.toMatchObject({ statusCode: 409 });
     expect(mockDb.activityEvent.create).not.toHaveBeenCalled();
+    expect(mockPublish).not.toHaveBeenCalled();
   });
 });
 

@@ -72,8 +72,8 @@ describe("athena:perf fixtures (recorded production runs)", () => {
     expect(PERF_RECORDED_INTENT_FANOUT.find((r) => r.intent === "mutate_business_record")?.clarifyingQuestions).toBe(1);
   });
 
-  test("production tool count is 21 (4 estimator + 5 dispatcher + 4 office + 4 field + 4 costbook)", () => {
-    expect(PERF_PRODUCTION_TOOL_COUNT).toBe(21);
+  test("production tool count is 23 (5 estimator + 5 dispatcher + 1 scheduling + 4 office + 4 field + 4 costbook)", () => {
+    expect(PERF_PRODUCTION_TOOL_COUNT).toBe(23);
   });
 });
 

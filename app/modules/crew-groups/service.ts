@@ -1,11 +1,14 @@
+import { createHash, randomUUID } from "node:crypto";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { prisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
+import { getDefaultAthenaEventService } from "../athena-events/service";
 import { JobsService } from "../jobs/service";
 import {
   AssignCrewResultDTO,
   AssignCrewToJobInput,
+  AthenaCrewEventRef,
   CreateCrewGroupInput,
   CrewGroupDTO,
   CrewMemberInput,
@@ -193,7 +196,9 @@ export class CrewGroupsService {
    * The whole call runs in one transaction, so one conflicted or invalid
    * member assigns nobody.
    */
-  async assignCrewToJob(input: AssignCrewToJobInput): Promise<AssignCrewResultDTO> {
+  async assignCrewToJob(
+    input: AssignCrewToJobInput
+  ): Promise<AssignCrewResultDTO & { athenaEvent?: AthenaCrewEventRef }> {
     assertManager(input.actor.role);
     if (Boolean(input.crewGroupId) === Boolean(input.technicianIds?.length)) {
       throw new ApiError(400, "Provide exactly one of crewGroupId or technicianIds");
@@ -203,7 +208,7 @@ export class CrewGroupsService {
       throw new ApiError(400, `A crew can have at most ${MAX_CREW_MEMBERS} members`);
     }
 
-    return runInDatabaseTransaction(this.db, async (tx) => {
+    const assigned = await runInDatabaseTransaction(this.db, async (tx) => {
       const job = await tx.job.findFirst({ where: { id: input.jobId, orgId: input.orgId } });
       if (!job) throw new ApiError(404, `Job ${input.jobId} not found`);
       if (job.archivedAt) throw new ApiError(409, `Job ${input.jobId} is archived`);
@@ -347,11 +352,71 @@ export class CrewGroupsService {
       return {
         jobId: job.id,
         crewGroupId,
+        crewGroupName,
         crewAssignmentId,
         leadUserId: designatedLeadUserId ?? existingLead?.userId ?? null,
         members,
       };
     });
+
+    // Canonical CrewAssigned event (docs/athena/roadmap/
+    // athena-scheduling-design.md section 3.2), published by this service
+    // after the assignment transaction - the same publisher posture as
+    // JobsService.publishJobEvent: a publish failure never rolls back the
+    // committed assignment on the plain (HTTP) path, while the Athena
+    // path's TransactionalCrewGroupsService wrapper records the failure
+    // and rolls its transaction back, so the tool never reports success
+    // without the event. Per-member TechnicianAssigned events are
+    // published by addAssignment as before; CrewAssigned is the one
+    // crew-level fact on top of them.
+    const { crewGroupName, ...result } = assigned;
+    const athenaEvent = await this.publishCrewAssignedEvent(input, result, crewGroupName);
+    return { ...result, athenaEvent };
+  }
+
+  private async publishCrewAssignedEvent(
+    input: AssignCrewToJobInput,
+    result: AssignCrewResultDTO,
+    crewGroupName: string | null
+  ): Promise<AthenaCrewEventRef | undefined> {
+    // Idempotency key is scoped to this assignment incarnation, not just
+    // the crew: the design's `job:{jobId}:crew-assigned:{crewGroupId}:v1`
+    // would dedupe a crew re-assigned after removal into the first
+    // event, so subscribers would never see the second assignment and
+    // the tool would wrap a stale event id. The job_crew_assignments row
+    // id is unique per incarnation; an ad-hoc set hashes its member
+    // assignment rows, so re-assigning the identical already-assigned
+    // set stays a deduped no-op while any changed member row is a new
+    // event.
+    const incarnation =
+      result.crewAssignmentId ??
+      createHash("sha256")
+        .update(result.members.map((member) => member.assignmentId).sort().join(","))
+        .digest("hex")
+        .slice(0, 32);
+    try {
+      const { event } = await getDefaultAthenaEventService().publish({
+        orgId: input.orgId,
+        type: "CrewAssigned",
+        version: "1.0.0",
+        entity: { type: "job", id: result.jobId },
+        actor: { type: "user", id: input.actor.userId },
+        payload: {
+          jobId: result.jobId,
+          crewGroupId: result.crewGroupId,
+          crewGroupName,
+          crewAssignmentId: result.crewAssignmentId,
+          leadUserId: result.leadUserId,
+          members: result.members,
+        },
+        correlationId: randomUUID(),
+        idempotencyKey: `job:${result.jobId}:crew-assigned:${incarnation}:v1`,
+      });
+      return { type: event.type, id: event.id };
+    } catch (error) {
+      console.error("[athena-events] failed to publish CrewAssigned event", error);
+      return undefined;
+    }
   }
 
   /**

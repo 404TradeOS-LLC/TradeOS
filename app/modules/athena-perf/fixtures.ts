@@ -14,10 +14,12 @@
  *   update this table with the new measurement and the reason.
  * - PERF_PRODUCTION_TOOL_COUNT counts the tools
  *   `createProductionAthenaToolRegistry()` registers
- *   (`app/modules/athena-tools/registry.ts`): 4 estimator + 5 dispatcher
- *   + 4 office + 4 field + 4 costbook = 21. The 2026-11-25 regression
- *   planned the whole catalog with empty input; the planner comment
- *   there still says "20" (stale by one — the count is 21 today).
+ *   (`app/modules/athena-tools/registry.ts`): 5 estimator + 5 dispatcher
+ *   + 1 scheduling + 4 office + 4 field + 4 costbook = 23 (recounted
+ *   2026-12-14 when assign-crew registered; the Dec 3 pin of 21 had
+ *   already drifted by one when the stated-total estimator tool landed).
+ *   The 2026-11-25 regression planned the whole catalog with empty
+ *   input; the planner comment there still says "20" (stale).
  */
 import type { AthenaContextSectionName } from "../athena-context-engine/types";
 
@@ -39,7 +41,7 @@ export const PERF_RECORDED_INTENT_FANOUT: readonly PerfRecordedIntentFanout[] = 
 ];
 
 /** Registered production tools (see the header comment for the count). */
-export const PERF_PRODUCTION_TOOL_COUNT = 21;
+export const PERF_PRODUCTION_TOOL_COUNT = 23;
 
 /** Sections for the baseline context assembly (4 providers, at the budget). */
 export const PERF_BASELINE_CONTEXT_SECTIONS: readonly AthenaContextSectionName[] = [

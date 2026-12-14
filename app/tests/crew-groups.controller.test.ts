@@ -66,7 +66,7 @@ describe("crew groups controller authorization", () => {
   });
 
   it("allows dispatchers and passes org-scoped input to the service", async () => {
-    serviceInstance.assignCrewToJob.mockResolvedValue({ jobId: JOB_ID });
+    serviceInstance.assignCrewToJob.mockResolvedValue({ jobId: JOB_ID, athenaEvent: { type: "CrewAssigned", id: "event-1" } });
     const res = response();
     await crewGroupsController.assignCrewToJob(
       requestFor("dispatcher", { body: { jobId: JOB_ID, crewGroupId: CREW_ID } }),
@@ -76,6 +76,9 @@ describe("crew groups controller authorization", () => {
       expect.objectContaining({ orgId: "org-1", jobId: JOB_ID, crewGroupId: CREW_ID })
     );
     expect(res.status).toHaveBeenCalledWith(201);
+    // The canonical-event reference is for Athena tool results; the HTTP
+    // contract stays the assignment DTO alone.
+    expect(res.json).toHaveBeenCalledWith({ jobId: JOB_ID });
   });
 
   it("rejects assign-crew bodies with both or neither selector at validation", async () => {
