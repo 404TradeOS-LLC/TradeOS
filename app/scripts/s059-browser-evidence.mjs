@@ -276,7 +276,10 @@ try {
   }, 200);
   assert.equal(acceptedA.status, "accepted", "Fixture proposal A must be accepted before a contract can be created");
   const contractA = await staffProxy("POST", "contracts", { proposalId: proposalA.id }, 201);
-  assert.equal(contractA.status, "pending_signature", "Fixture contract A must be pending signature");
+  // The DTO normalizes the raw pending_signature row status to "sent"
+  // (legacyContractStatusMap); the sign transition still gates on the raw
+  // pending_signature value server-side.
+  assert.equal(contractA.status, "sent", "Fixture contract A must be pending signature (normalized sent)");
   // Non-draft proposal/invoice B (cross-customer denial target).
   const proposalB = await sendProposal(await createProposal(projectB.id, 1200));
   const invoiceB = await sendInvoice(await createInvoice(projectB.id, 1200));
