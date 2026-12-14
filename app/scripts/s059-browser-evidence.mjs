@@ -212,9 +212,18 @@ try {
     }
   };
 
+  // The shipped proxy rejects mutations with a missing or foreign Origin
+  // before authentication (web/src/lib/proxy-origin.ts), and Playwright API
+  // requests carry no Origin by default — send the same-origin value
+  // explicitly so these calls exercise backend behavior instead of the CSRF
+  // guard (same repair as s068-browser-evidence.mjs). The B8 cross-origin
+  // probe deliberately keeps its forged Origin.
+  const sameOriginHeaders = { origin: new URL(baseUrl).origin };
+
   async function staffProxy(method, suffix, body, expectedStatus) {
     const response = await staffPage.request.fetch(new URL(`/api/proxy/${suffix}`, baseUrl).toString(), {
       method,
+      headers: sameOriginHeaders,
       ...(body === undefined ? {} : { data: body }),
     });
     assert.equal(response.status(), expectedStatus, `${method} /api/proxy/${suffix} returned ${response.status()} (expected ${expectedStatus})`);
@@ -267,7 +276,10 @@ try {
   }, 200);
   assert.equal(acceptedA.status, "accepted", "Fixture proposal A must be accepted before a contract can be created");
   const contractA = await staffProxy("POST", "contracts", { proposalId: proposalA.id }, 201);
-  assert.equal(contractA.status, "pending_signature", "Fixture contract A must be pending signature");
+  // The DTO normalizes the raw pending_signature row status to "sent"
+  // (legacyContractStatusMap); the sign transition still gates on the raw
+  // pending_signature value server-side.
+  assert.equal(contractA.status, "sent", "Fixture contract A must be pending signature (normalized sent)");
   // Non-draft proposal/invoice B (cross-customer denial target).
   const proposalB = await sendProposal(await createProposal(projectB.id, 1200));
   const invoiceB = await sendInvoice(await createInvoice(projectB.id, 1200));
@@ -297,13 +309,16 @@ try {
   async function issueViaApi(customerId) {
     countRateLimitedCall("issue");
     const issued = await staffProxy("POST", "customer-portal/access-tokens", { customerId }, 201);
+    // Register for cleanup BEFORE validating shape/expiry: if an assertion
+    // fails (e.g. runner/server clock skew), the token is still revocable
+    // by id instead of remaining live until its TTL.
+    issuedTokens.push({ id: issued.id, customerId, token: issued.token });
     assert.ok(isValidPortalTokenShape(issued.token), "Issued token has an invalid shape");
     const expiresAt = new Date(issued.expiresAt).getTime();
     assert.ok(
       Math.abs(expiresAt - (Date.now() + 7 * 24 * 60 * 60 * 1000)) < 10 * 60 * 1000,
       "Issued token must expire about 7 days after issuance",
     );
-    issuedTokens.push({ id: issued.id, customerId, token: issued.token });
     return issued;
   }
 
@@ -336,10 +351,19 @@ try {
     await issueViaApi(customerA.id);
     report.issuancePath.customerATwin = "api";
   } catch (error) {
-    console.error(`UI issuance unavailable, falling back to the authenticated API: ${redactBearerMaterial(error.message)}`);
-    const issued = await issueViaApi(customerA.id);
-    tokenA = { token: issued.token, path: "api", id: issued.id };
-    report.issuancePath.customerA = "api";
+    if (tokenA) {
+      // UI issuance already succeeded; only the API twin failed. Keep the
+      // UI token for Phase B redemption (it is spent there) and record the
+      // twin failure — replacing tokenA would leave the UI token unspent
+      // and unrevocable, and would suppress its cleanup note.
+      console.error(`API twin issuance failed after UI issuance; keeping the UI token: ${redactBearerMaterial(error.message)}`);
+      report.issuancePath.customerATwin = "failed";
+    } else {
+      console.error(`UI issuance unavailable, falling back to the authenticated API: ${redactBearerMaterial(error.message)}`);
+      const issued = await issueViaApi(customerA.id);
+      tokenA = { token: issued.token, path: "api", id: issued.id };
+      report.issuancePath.customerA = "api";
+    }
   }
   const issuedB = await issueViaApi(customerB.id);
   report.issuancePath.customerB = "api";
@@ -539,6 +563,7 @@ try {
     await screenshot(replayPage, "portal-replay-access-error-1440");
     countRateLimitedCall("redeem:replay");
     const replayApi = await staffPage.request.post(new URL("/api/proxy/customer-portal/redeem", baseUrl).toString(), {
+      headers: sameOriginHeaders,
       data: { token: tokenA.token },
     });
     assert.equal(replayApi.status(), expectedStatusForCase("B5"), `Replay redeem returned ${replayApi.status()} (expected 410)`);
@@ -566,6 +591,7 @@ try {
     assertAccessErrorPage({ ...state, status: revokedAccessResponse?.status() ?? 0 });
     countRateLimitedCall("redeem:revoked");
     const revokedApi = await staffPage.request.post(new URL("/api/proxy/customer-portal/redeem", baseUrl).toString(), {
+      headers: sameOriginHeaders,
       data: { token: tokenRevoke.token },
     });
     assert.equal(revokedApi.status(), expectedStatusForCase("B7"), `Revoked redeem returned ${revokedApi.status()} (expected 410)`);
@@ -594,6 +620,7 @@ try {
   try {
     countRateLimitedCall("redeem:malformed-short");
     const shortApi = await staffPage.request.post(new URL("/api/proxy/customer-portal/redeem", baseUrl).toString(), {
+      headers: sameOriginHeaders,
       data: { token: "short" },
     });
     assert.ok(
@@ -602,6 +629,7 @@ try {
     );
     countRateLimitedCall("redeem:malformed-unknown");
     const unknownApi = await staffPage.request.post(new URL("/api/proxy/customer-portal/redeem", baseUrl).toString(), {
+      headers: sameOriginHeaders,
       data: { token: "x".repeat(43) },
     });
     assert.equal(unknownApi.status(), 410, `Unknown well-formed token redeem returned ${unknownApi.status()} (expected 410)`);
@@ -743,6 +771,7 @@ try {
   try {
     countRateLimitedCall("issue:no-email");
     const noEmailResponse = await staffPage.request.post(new URL("/api/proxy/customer-portal/access-tokens", baseUrl).toString(), {
+      headers: sameOriginHeaders,
       data: { customerId: customerNoEmail.id },
     });
     assert.equal(noEmailResponse.status(), 409, `Issue without email returned ${noEmailResponse.status()} (expected 409)`);
@@ -753,6 +782,7 @@ try {
   try {
     countRateLimitedCall("issue:unknown-customer");
     const unknownResponse = await staffPage.request.post(new URL("/api/proxy/customer-portal/access-tokens", baseUrl).toString(), {
+      headers: sameOriginHeaders,
       data: { customerId: randomUUID() },
     });
     assert.equal(unknownResponse.status(), 404, `Issue for unknown customer returned ${unknownResponse.status()} (expected 404)`);
@@ -764,6 +794,7 @@ try {
     const anonIssueContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, baseURL: baseUrl });
     countRateLimitedCall("issue:unauthenticated");
     const anonIssue = await anonIssueContext.request.post("/api/proxy/customer-portal/access-tokens", {
+      headers: sameOriginHeaders,
       data: { customerId: customerA.id },
     });
     assert.equal(anonIssue.status(), 401, `Unauthenticated issue returned ${anonIssue.status()} (expected 401)`);
@@ -801,6 +832,7 @@ try {
       await wrongRolePage.waitForURL(/\/(dashboard|finish-setup)(?:\?|$)/, { timeout: 60_000 });
       countRateLimitedCall("issue:wrong-role");
       const wrongRoleResponse = await wrongRolePage.request.post(new URL("/api/proxy/customer-portal/access-tokens", baseUrl).toString(), {
+        headers: sameOriginHeaders,
         data: { customerId: customerA.id },
       });
       if (wrongRoleResponse.status() === 403) {

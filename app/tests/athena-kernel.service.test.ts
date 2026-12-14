@@ -1956,34 +1956,43 @@ describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
   });
 
   it("cancels instead of recording a succeeded pause when the client disconnects during the monthly spend lookup", async () => {
-    seedSpendUsd([1.25], "failed", new Date("2026-12-14T23:59:00Z"));
-    seedSpendUsd([0.75], "succeeded", new Date("2026-12-01T00:00:00Z"));
-    const clientController = new AbortController();
-    const spendQuery = athenaSpendQueryRaw.getMockImplementation();
-    if (!spendQuery) throw new Error("expected a spend query implementation");
-    athenaSpendQueryRaw.mockImplementationOnce(async (sql: { values: unknown[] }) => spendQuery(sql));
-    athenaSpendQueryRaw.mockImplementationOnce(async (sql: { values: unknown[] }) => {
-      clientController.abort();
-      return spendQuery(sql);
-    });
-    const provider = realProvider();
-    const generateDraft = jest.spyOn(provider, "generateDraft").mockResolvedValue({
-      text: "Draft", provider: "google", model: "gemini-3.5-flash-lite",
-    });
-    const service = new AthenaKernelService();
-    const result = await service.handleRequest({
-      request: { message: "What is the status of this project this week?", requestSource: "http" },
-      actor: actor(),
-      requestId: "req-month-pause-abort",
-      env: { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true", ATHENA_MONTHLY_SPEND_CAP_USD: "1" } as NodeJS.ProcessEnv,
-      provider,
-      clientSignal: clientController.signal,
-    });
+    // Pin the clock after the seeded Dec 14 spend (same pin as the monthly
+    // cap test above): on Dec 14 itself that seed falls inside the daily
+    // window, the daily cap trips first, and the monthly lookup — and its
+    // abort mock — never runs, leaking the mock into the next test.
+    jest.useFakeTimers({ now: new Date("2026-12-15T17:00:00Z") });
+    try {
+      seedSpendUsd([1.25], "failed", new Date("2026-12-14T23:59:00Z"));
+      seedSpendUsd([0.75], "succeeded", new Date("2026-12-01T00:00:00Z"));
+      const clientController = new AbortController();
+      const spendQuery = athenaSpendQueryRaw.getMockImplementation();
+      if (!spendQuery) throw new Error("expected a spend query implementation");
+      athenaSpendQueryRaw.mockImplementationOnce(async (sql: { values: unknown[] }) => spendQuery(sql));
+      athenaSpendQueryRaw.mockImplementationOnce(async (sql: { values: unknown[] }) => {
+        clientController.abort();
+        return spendQuery(sql);
+      });
+      const provider = realProvider();
+      const generateDraft = jest.spyOn(provider, "generateDraft").mockResolvedValue({
+        text: "Draft", provider: "google", model: "gemini-3.5-flash-lite",
+      });
+      const service = new AthenaKernelService();
+      const result = await service.handleRequest({
+        request: { message: "What is the status of this project this week?", requestSource: "http" },
+        actor: actor(),
+        requestId: "req-month-pause-abort",
+        env: { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true", ATHENA_MONTHLY_SPEND_CAP_USD: "1" } as NodeJS.ProcessEnv,
+        provider,
+        clientSignal: clientController.signal,
+      });
 
-    expect(result.success).toBe(false);
-    expect(result.state).toBe("cancelled");
-    expect(result.error?.code).toBe("athena_client_closed");
-    expect(generateDraft).not.toHaveBeenCalled();
+      expect(result.success).toBe(false);
+      expect(result.state).toBe("cancelled");
+      expect(result.error?.code).toBe("athena_client_closed");
+      expect(generateDraft).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("cancels instead of recording a succeeded pause when the client disconnects during the daily spend lookup", async () => {
