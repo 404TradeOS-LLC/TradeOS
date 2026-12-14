@@ -2993,3 +2993,5 @@ pre-fix, all pass post-fix, including slug/item-number/asset-key routing
 controls). Branch source only until exact-head CI, review, merge, and
 promotion; staging re-verification owed after merge (e.g.
 `GET /api/v1/projects/undefined` returns 400).
+
+PDFKit loading is lazy (branch `fix/pdfkit-lazy-dependabot-ignore`, #1440 follow-up): invoice, contract, proposal, and estimate-materials renderers load pdfkit via cached dynamic import (`app/modules/documents/pdfkit-loader.ts`) only when a PDF is rendered, so a broken pdfkit/fontkit upgrade cannot take down the whole API at cold start — only PDF endpoints would fail. pdfkit stays pinned at 0.20.2 and Dependabot now ignores pdfkit `>0.20.2` for `/app` until the CJS runtime can load ESM fontkit. No route, schema, pricing, or tenant-access change.

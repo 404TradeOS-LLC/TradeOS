@@ -1,4 +1,4 @@
-import PDFDocument from "pdfkit";
+import { loadPDFDocument } from "../documents/pdfkit-loader";
 import { drawValidatedPdfLogo, isDecodablePngImage, validatePdfLogoBytes } from "../documents/pdf-logo";
 import { prisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
@@ -168,16 +168,17 @@ interface ProposalWithRelations {
   };
 }
 
-export function renderEstimateProposalPdf(
+export async function renderEstimateProposalPdf(
   estimate: EstimateWithRelations,
   opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string; assumptions?: string; exclusions?: string; timeline?: string; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; logoImage?: Buffer | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
 ): Promise<Buffer> {
+  const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
     // F9-G8: 0.67 in safe margin. bufferPages: true so page numbers
     // (PAGE 01 / 03) can be stamped once the total is known (F9-G9).
     const doc = new PDFDocument({ margin: COPPERLINE_MARGIN, size: "LETTER", bufferPages: true });
     const chunks: Buffer[] = [];
-    doc.on("data", (chunk) => chunks.push(chunk));
+    doc.on("data", (chunk: Buffer) => chunks.push(chunk));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
 
@@ -253,18 +254,19 @@ function formatPriceRange(low: number | null | undefined, high: number | null | 
   return `${formatCurrency(Math.min(lowValue, highValue))}–${formatCurrency(Math.max(lowValue, highValue))}`;
 }
 
-export function renderProjectProposalPdf(
+export async function renderProjectProposalPdf(
   proposal: ProposalWithRelations,
   brand: DocumentFrameBrand,
   logoImage?: Buffer | null,
   opts?: { projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot },
 ): Promise<Buffer> {
+  const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
     // F9-G8: 0.67 in safe margin. bufferPages: true so page numbers
     // (PAGE 01 / 03) can be stamped once the total is known (F9-G9).
     const doc = new PDFDocument({ margin: COPPERLINE_MARGIN, size: "LETTER", bufferPages: true });
     const chunks: Buffer[] = [];
-    doc.on("data", (chunk) => chunks.push(chunk));
+    doc.on("data", (chunk: Buffer) => chunks.push(chunk));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
 

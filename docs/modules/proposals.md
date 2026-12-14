@@ -385,3 +385,5 @@ related send/acceptance transitions are defined in
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): the proposal-generator preview `:id` (an estimate ID) is UUID-gated at the router like the proposal routes gated in #1427; malformed values return `400 Validation failed` before the controller. Well-formed IDs are unchanged.
+
+PDFKit is loaded lazily via `app/modules/documents/pdfkit-loader.ts` (cached dynamic import) at render time, not at module import, so a broken pdfkit/fontkit upgrade fails only PDF endpoints instead of API cold start (#1440 follow-up; pdfkit pinned 0.20.2, Dependabot ignores `>0.20.2`).
