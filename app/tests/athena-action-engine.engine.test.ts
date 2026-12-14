@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { ApiError } from "../backend/middleware/errorHandler";
 import { createInMemoryAthenaApprovalStore } from "../modules/athena-action-engine/approval";
 import type { AthenaApprovalRecord, AthenaApprovalStore } from "../modules/athena-action-engine/approval";
 import { executeAthenaAction } from "../modules/athena-action-engine/engine";
@@ -627,6 +628,42 @@ describe("athena action engine - executeAthenaAction", () => {
     expect(outcome.result.state).toBe("failed");
     expect(outcome.result.toolResult.error?.safeSummary).not.toMatch(/DATABASE_URL|secret/);
     expect(JSON.stringify(outcome.result)).not.toMatch(/DATABASE_URL|secret/);
+    expect(outcome.audit.reasonCode).toBe("unexpected_error");
+  });
+
+  it("surfaces a domain ApiError conflict as a clean conflict, not unknown (duplicate assignment)", async () => {
+    const registry = createAthenaToolRegistry();
+    const conflictTool: AthenaToolDefinition = {
+      ...createEchoFixtureTool({ id: "tradeos.athena.fixture.conflict" }),
+      async execute() {
+        throw new ApiError(409, "User 54efd163-0000-4000-8000-000000000001 already has an active assignment on this job");
+      },
+    };
+    registry.register(conflictTool);
+
+    const outcome = await executeAthenaAction({ toolRegistry: registry }, buildRequest({ toolId: "tradeos.athena.fixture.conflict", permissionDecision: allowDecision({ capability: "tradeos.athena.fixture.conflict" }) }));
+
+    expect(outcome.result.state).toBe("failed");
+    expect(outcome.result.toolResult.error?.code).toBe("athena_action_conflict");
+    expect(outcome.result.toolResult.error?.category).toBe("conflict");
+    expect(outcome.result.toolResult.error?.safeSummary).toBe("User already has an active assignment on this job");
+    expect(outcome.audit.reasonCode).toBe("domain_conflict");
+  });
+
+  it("still maps a 5xx ApiError to unknown without leaking its message", async () => {
+    const registry = createAthenaToolRegistry();
+    const failingTool: AthenaToolDefinition = {
+      ...createEchoFixtureTool({ id: "tradeos.athena.fixture.server-error" }),
+      async execute() {
+        throw new ApiError(500, "internal detail that must not surface");
+      },
+    };
+    registry.register(failingTool);
+
+    const outcome = await executeAthenaAction({ toolRegistry: registry }, buildRequest({ toolId: "tradeos.athena.fixture.server-error", permissionDecision: allowDecision({ capability: "tradeos.athena.fixture.server-error" }) }));
+
+    expect(outcome.result.toolResult.error?.code).toBe("athena_action_unknown_error");
+    expect(JSON.stringify(outcome.result)).not.toMatch(/internal detail/);
     expect(outcome.audit.reasonCode).toBe("unexpected_error");
   });
 

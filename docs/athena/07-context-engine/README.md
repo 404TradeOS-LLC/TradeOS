@@ -9,7 +9,9 @@ source_of_truth: true
 
 The Context Engine builds the shared immutable AI Context for one Athena
 request. It gathers facts; it does not implement business logic, choose final
-permissions, or mutate records.
+permissions, or mutate records. Tool-execution failures are surfaced by the
+action engine, not the Context Engine: domain conflicts return a plain
+conflict summary, and context assembly is unchanged.
 
 ## Athena organization draft policy
 

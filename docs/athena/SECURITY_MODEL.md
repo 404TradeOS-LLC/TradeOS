@@ -402,7 +402,11 @@ the existing authenticated, permission-checked, review-first application
 service path. Provider-failure diagnostics follow the same boundary: the
 Gemini adapter's single bounded retry on transient failures records the
 upstream status and attempt count only on the server-side model telemetry
-span; neither value is forwarded in the client error envelope.
+span; neither value is forwarded in the client error envelope. Domain
+`ApiError` failures thrown by a tool surface only their caller-safe message
+(GUIDs stripped) under a mapped category — 409 conflict, 400/422 validation,
+403 authorization; 5xx and non-domain throws stay `athena_action_unknown_error`
+with no message forwarded.
 
 ## S028 security boundary
 
