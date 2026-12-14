@@ -1,0 +1,58 @@
+import fs from "node:fs";
+import path from "node:path";
+
+describe("crew groups migration", () => {
+  const migration = fs.readFileSync(
+    path.join(__dirname, "../prisma/migrations/20261214040000_add_crew_groups/migration.sql"),
+    "utf8"
+  );
+
+  it("adds the three crew tables additively with org scope", () => {
+    expect(migration).toContain("CREATE TABLE IF NOT EXISTS public.crew_groups");
+    expect(migration).toContain("CREATE TABLE IF NOT EXISTS public.crew_group_members");
+    expect(migration).toContain("CREATE TABLE IF NOT EXISTS public.job_crew_assignments");
+    expect(migration).not.toMatch(/DROP TABLE|ALTER TABLE public\.(jobs|job_assignments|organizations|users)\b/);
+  });
+
+  it("forces RLS on every crew table with explicit manager write roles", () => {
+    for (const table of ["crew_groups", "crew_group_members", "job_crew_assignments"]) {
+      expect(migration).toContain(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);
+      expect(migration).toContain(`ALTER TABLE public.${table} FORCE ROW LEVEL SECURITY`);
+      expect(migration).toContain(`CREATE POLICY ${table}_select_policy`);
+      expect(migration).toContain(`CREATE POLICY ${table}_insert_policy`);
+      expect(migration).toContain(`CREATE POLICY ${table}_update_policy`);
+      expect(migration).toContain(`CREATE POLICY ${table}_delete_policy`);
+      // Crew composition is internal dispatch data: portal sessions denied.
+      expect(migration).toContain(`CREATE POLICY ${table}_customer_portal_scope_policy`);
+    }
+    expect(migration).toContain("current_app_role() IN ('owner', 'admin', 'estimator', 'dispatcher')");
+    // The deployed current_app_can_write() also includes technician; crew
+    // writes must never be widened through it. (The header comment names
+    // it as a warning; no policy may call it.)
+    const policySql = migration
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    expect(policySql).not.toContain("current_app_can_write()");
+  });
+
+  it("proves parent org ownership in write policies (FK checks bypass RLS)", () => {
+    expect(migration).toContain("crew_groups.org_id = (SELECT current_app_org_id())");
+    expect(migration).toContain("public.app_job_belongs_to_caller_org(job_crew_assignments.job_id)");
+    expect(migration).toContain("organization_memberships.status = 'active'");
+  });
+
+  it("keeps one active crew per name, one active membership, one active crew per job", () => {
+    expect(migration).toContain("crew_groups_org_name_active_key");
+    expect(migration).toContain("crew_group_members_active_key");
+    expect(migration).toContain("job_crew_assignments_active_key");
+  });
+
+  it("is registered in the migration manifest", () => {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(__dirname, "../prisma/migration-manifest.json"), "utf8")
+    ) as { count: number; migrations: string[] };
+    expect(manifest.migrations).toContain("20261214040000_add_crew_groups");
+    expect(manifest.count).toBe(manifest.migrations.length);
+  });
+});

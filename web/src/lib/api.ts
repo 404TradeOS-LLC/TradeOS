@@ -2064,6 +2064,46 @@ export function getDispatchSummary(token: string, options: { signal?: AbortSigna
   return apiFetch<DispatchSummary>("/api/v1/jobs/dispatch-summary", { token, signal: options.signal });
 }
 
+// Crew groups (beta fix-list item 16): named groups of crew members that
+// dispatch assigns to a job as one unit. Mirrors
+// app/modules/crew-groups/types.ts.
+export interface CrewGroupMember {
+  id: string;
+  userId: string;
+  name: string | null;
+  email: string;
+  role: string | null;
+  isLead: boolean;
+  joinedAt: string;
+}
+
+export interface CrewAssignedJob {
+  jobCrewAssignmentId: string;
+  jobId: string;
+  jobNumber: string;
+  title: string;
+  status: string;
+  scheduledStart: string | null;
+  scheduledEnd: string | null;
+  assignedAt: string;
+}
+
+export interface CrewGroup {
+  id: string;
+  orgId: string;
+  name: string;
+  leadUserId: string | null;
+  isActive: boolean;
+  members: CrewGroupMember[];
+  assignedJobs: CrewAssignedJob[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function listCrewGroups(token: string) {
+  return apiFetch<CrewGroup[]>("/api/v1/crew-groups", { token });
+}
+
 // dispatchRules.getOrgDayBoundaryUtc/getRollingWindowUtc (backend) document
 // `end` as an EXCLUSIVE upper bound (the start of the next day/window),
 // matching how JobsService.getDispatchSummary itself queries

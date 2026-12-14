@@ -5,6 +5,7 @@ import { ScheduleBoard, ScheduleModeNav, type ScheduleMode } from "@/components/
 import { DispatchSummaryStrip } from "@/components/dispatch/dispatch-summary-strip";
 import { DispatchWorkQueueTable } from "@/components/dispatch/dispatch-work-queue-table";
 import { DispatchObservabilityPanel } from "@/components/dispatch/dispatch-observability-panel";
+import { CrewGroupsPanel } from "@/components/dispatch/crew-groups-panel";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
 import {
@@ -12,10 +13,12 @@ import {
   getDispatchSummary,
   getOrganizationSettings,
   listActivityEvents,
+  listCrewGroups,
   listJobsForDispatch,
   listOrganizationProjectTasks,
   listOrganizationSiteVisits,
   toInclusiveEndBoundary,
+  type CrewGroup,
   type DispatchJob,
   type DispatchJobListParams,
   type DispatchSummary,
@@ -81,6 +84,9 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
   let canCaptureSiteVisits = false;
   let activity: Awaited<ReturnType<typeof listActivityEvents>> = [];
   let activityError: string | null = null;
+  let crewGroups: CrewGroup[] = [];
+  let crewGroupsError: string | null = null;
+  let canManageCrewGroups = false;
 
   let scheduledJobs: DispatchJob[] = [];
   let scheduledTotal = 0;
@@ -97,6 +103,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
       const [dispatchSummary, settings] = await Promise.all([getDispatchSummary(token), getOrganizationSettings(token)]);
       summary = dispatchSummary;
       canManageInvoiceReadiness = ["owner", "admin", "dispatcher"].includes(settings.currentRole);
+      canManageCrewGroups = canManageInvoiceReadiness;
       canCaptureSiteVisits = canCaptureSiteVisit(settings.currentRole);
 
       if (scheduleMode) {
@@ -159,6 +166,15 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
           activity = await listActivityEvents(token, { entityType: "job", limit: 8 });
         } catch (error) {
           activityError = toErrorMessage(error, "Unable to load recent dispatch activity.");
+        }
+        // Crew groups are dispatch-manager data; a load failure degrades
+        // to the panel's error state, never blanks the workspace.
+        if (canManageCrewGroups) {
+          try {
+            crewGroups = await listCrewGroups(token);
+          } catch (error) {
+            crewGroupsError = toErrorMessage(error, "Unable to load crew groups.");
+          }
         }
       }
     } catch (error) {
@@ -243,6 +259,9 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
         <>
           {summary ? <DispatchSummaryStrip summary={summary} /> : null}
           {summary ? <DispatchObservabilityPanel summary={summary} activity={activity} activityError={activityError} /> : null}
+          {canManageCrewGroups ? (
+            <CrewGroupsPanel initialGroups={crewGroups} loadError={crewGroupsError} jobs={jobs} />
+          ) : null}
           <DispatchFilterBar view={view} status={query.status} scheduled={query.scheduled} assigned={query.assigned} q={query.q} />
           <DispatchWorkQueueTable
             jobs={jobs}

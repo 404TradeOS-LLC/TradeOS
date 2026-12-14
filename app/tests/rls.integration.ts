@@ -5233,6 +5233,121 @@ describe("live organization row-level security", () => {
     });
   });
 
+  describe("crew groups RLS (beta fix-list item 16)", () => {
+    it("enforces crew group tenant boundaries", async () => {
+      // Crew tables carry a direct org_id with forced RLS
+      // (20261214040000_add_crew_groups): org-scoped staff reads; writes
+      // are owner/admin/estimator/dispatcher spelled out explicitly (NOT
+      // via current_app_can_write(), which also includes technician);
+      // portal_customer sessions are denied entirely. Write policies
+      // prove parent org ownership because FK checks bypass RLS.
+      const crewA = randomUUID();
+      const crewB = randomUUID();
+      const memberA = randomUUID();
+      const crewAssignmentA = randomUUID();
+      const dispatcherUser = randomUUID();
+      const dispatcherMembership = randomUUID();
+      await adminClient.crewGroup.createMany({
+        data: [
+          { id: crewA, orgId: orgA, name: "Framing crew", leadUserId: technicianUser, createdById: adminUser },
+          { id: crewB, orgId: orgB, name: "Foreign crew", createdById: otherUser },
+        ],
+      });
+      await adminClient.crewGroupMember.create({
+        data: { id: memberA, orgId: orgA, crewGroupId: crewA, userId: technicianUser },
+      });
+      await adminClient.jobCrewAssignment.create({
+        data: { id: crewAssignmentA, orgId: orgA, jobId: jobA, crewGroupId: crewA, assignedById: adminUser },
+      });
+      await adminClient.appUser.create({
+        data: { id: dispatcherUser, authSubject: "rls-crew-dispatcher", email: "rls-crew-dispatcher@example.com" },
+      });
+      await adminClient.organizationMembership.create({
+        data: { id: dispatcherMembership, orgId: orgA, userId: dispatcherUser, role: "dispatcher", status: "active" },
+      });
+      try {
+        // Same-org staff reads are allowed on all three tables.
+        const visible = await inSession(adminUser, orgA, "admin", async () => ({
+          group: await currentTransaction().crewGroup.findUnique({ where: { id: crewA } }),
+          member: await currentTransaction().crewGroupMember.findUnique({ where: { id: memberA } }),
+          assignment: await currentTransaction().jobCrewAssignment.findUnique({ where: { id: crewAssignmentA } }),
+        }));
+        expect(visible.group?.id).toBe(crewA);
+        expect(visible.member?.id).toBe(memberA);
+        expect(visible.assignment?.id).toBe(crewAssignmentA);
+
+        // Cross-org reads are hidden.
+        const hidden = await inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().crewGroup.findUnique({ where: { id: crewA } }),
+        );
+        expect(hidden).toBeNull();
+        const foreignOnly = await inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().crewGroup.findMany(),
+        );
+        expect(foreignOnly.map((row) => row.id)).toEqual([crewB]);
+
+        // Portal customers never see crew composition.
+        const portalView = await runWithPortalDatabaseSession(
+          appClient,
+          { sessionId: randomUUID(), accessTokenId: randomUUID(), orgId: orgA, customerId: customerA },
+          async () => ({
+            groups: await currentTransaction().crewGroup.findMany(),
+            members: await currentTransaction().crewGroupMember.findMany(),
+            assignments: await currentTransaction().jobCrewAssignment.findMany(),
+          }),
+        );
+        expect(portalView).toEqual({ groups: [], members: [], assignments: [] });
+
+        // Technicians and viewers cannot write crew data.
+        await expect(
+          inSession(technicianUser, orgA, "technician", async () =>
+            currentTransaction().crewGroup.create({
+              data: { orgId: orgA, name: "Technician crew", createdById: technicianUser },
+            }),
+          ),
+        ).rejects.toThrow();
+        await expect(
+          inSession(viewerUser, orgA, "viewer", async () =>
+            currentTransaction().crewGroup.update({ where: { id: crewA }, data: { name: "Viewer crew" } }),
+          ),
+        ).rejects.toThrow();
+
+        // A member row pointing at a foreign crew group is denied even
+        // with the caller's own org_id (parent-ownership EXISTS check).
+        await expect(
+          inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().crewGroupMember.create({
+              data: { orgId: orgA, crewGroupId: crewB, userId: technicianUser },
+            }),
+          ),
+        ).rejects.toThrow();
+        // A crew assignment onto a foreign job is denied the same way.
+        await expect(
+          inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().jobCrewAssignment.create({
+              data: { orgId: orgA, jobId: jobB, crewGroupId: crewA, assignedById: adminUser },
+            }),
+          ),
+        ).rejects.toThrow();
+
+        // Dispatcher writes are allowed: crew management is dispatch work.
+        const dispatcherCrew = await inSession(dispatcherUser, orgA, "dispatcher", async () =>
+          currentTransaction().crewGroup.create({
+            data: { orgId: orgA, name: "Roofing crew", createdById: dispatcherUser },
+          }),
+        );
+        expect(dispatcherCrew.name).toBe("Roofing crew");
+        await adminClient.crewGroup.delete({ where: { id: dispatcherCrew.id } });
+      } finally {
+        await adminClient.jobCrewAssignment.deleteMany({ where: { id: crewAssignmentA } });
+        await adminClient.crewGroupMember.deleteMany({ where: { id: memberA } });
+        await adminClient.crewGroup.deleteMany({ where: { id: { in: [crewA, crewB] } } });
+        await adminClient.organizationMembership.deleteMany({ where: { id: dispatcherMembership } });
+        await adminClient.appUser.deleteMany({ where: { id: dispatcherUser } });
+      }
+    });
+  });
+
 });
 
 function inSession<T>(userId: string, orgId: string, role: SupportedRole, operation: () => Promise<T>): Promise<T> {
