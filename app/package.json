@@ -1,7 +1,7 @@
 {
   "name": "tradeos-costbook-api",
   "version": "0.1.0",
-  "description": "TradeOS Cost Book \u2014 MVP backend API (estimating and pricing platform for trade contractors)",
+  "description": "TradeOS Cost Book — MVP backend API (estimating and pricing platform for trade contractors)",
   "main": "dist/backend/start.js",
   "private": true,
   "scripts": {
@@ -42,16 +42,16 @@
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
+    "@vercel/functions": "^4.0.0",
     "cors": "^2.8.5",
     "dotenv": "^18.0.10",
     "express": "^4.22.3",
     "express-rate-limit": "^8.7.6",
     "jose": "^4.15.9",
     "node-cron": "^4.6.0",
-    "pdfkit": "^0.21.0",
+    "pdfkit": "0.20.2",
     "pg": "8.23.1",
-    "zod": "^4.6.7",
-    "@vercel/functions": "^4.0.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
