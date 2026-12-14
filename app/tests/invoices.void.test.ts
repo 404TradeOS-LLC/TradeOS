@@ -25,6 +25,9 @@ const mockPrisma = {
   payment: {
     findFirst: paymentFindFirstMock,
   },
+  contract: {
+    findMany: jest.fn().mockResolvedValue([]),
+  },
 };
 
 jest.mock("../db/client", () => ({ prisma: mockPrisma, basePrisma: mockPrisma }));

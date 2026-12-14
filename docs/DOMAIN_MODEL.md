@@ -695,6 +695,8 @@ Operational sub-relationships:
 - `Organization -> email_delivery_messages`
 - `Organization -> email_delivery_events` (org resolved only from the matched journal row; user-wide password-reset rows carry no org)
 - `Job -> JobAssignment`
+- `Organization -> CrewGroup -> CrewGroupMember`
+- `Job -> JobCrewAssignment -> CrewGroup`
 - `ActivityEvent` may describe changes across multiple entity types
 
 ## AI generation metadata
@@ -730,6 +732,26 @@ S030 uses the existing Job and JobAssignment entities as the dispatcher work que
 - Dispatcher mutations continue to use the established manager authorization and owner/admin conflict-override rules. The browser surface calls the authenticated same-origin proxy; it does not hold backend bearer credentials.
 - The S030 RLS hardening migration aligns the forced jobs and job_equipment policies with the active-assignment invariant. It changes existing policy predicates only and does not add entities or alter tenant ownership.
 - S030 does not introduce persisted derived lifecycle states, route optimization, GPS, notifications, billing behavior, or concurrency semantics.
+
+## Crew groups (beta fix-list item 16)
+
+A `CrewGroup` is a named, organization-owned set of crew members
+(`CrewGroupMember`, membership history kept via `removedAt`, max 12 active
+members, assignable roles `technician`/`owner`/`admin`) with an optional
+lead who must be a member. One active crew per name per organization;
+deactivation (`isActive = false`) keeps history and frees the name.
+`JobCrewAssignment` records a crew assigned to a job as one unit and
+snapshots exactly the `JobAssignment` incarnations that assignment created
+or reactivated (`assignmentIds` + index-aligned `assignmentAssignedAts`),
+so crew removal never removes an individually-added assignment — including
+one reactivated in place under the same id after a decline, which carries
+a fresh `assignedAt`. Crew assignment composes the existing
+per-member `JobAssignment` lifecycle — conflict detection, lead
+uniqueness, decline/accept, and technician job access keep their S030
+semantics; there is no parallel assignment model. All three tables carry
+a direct `orgId` with forced RLS; writes are manager roles
+(owner/admin/estimator/dispatcher) and portal sessions cannot read crew
+composition.
 
 
 ### Costbook canonical supplier identity and resolved-price evidence (2026-10-02)

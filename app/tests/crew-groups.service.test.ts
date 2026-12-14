@@ -1,0 +1,448 @@
+const mockDb = {
+  crewGroup: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
+  crewGroupMember: { create: jest.fn(), createMany: jest.fn(), update: jest.fn() },
+  jobCrewAssignment: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
+  job: { findFirst: jest.fn() },
+  jobAssignment: { findMany: jest.fn(), findFirst: jest.fn() },
+  organizationMembership: { findMany: jest.fn() },
+  activityEvent: { create: jest.fn() },
+};
+
+jest.mock("../db/client", () => ({ prisma: mockDb, basePrisma: {} }));
+jest.mock("../db/requestSession", () => ({
+  getRequestDatabaseClient: jest.fn(),
+  runInDatabaseTransaction: jest.fn((_client: unknown, operation: (tx: unknown) => unknown) => operation(mockDb)),
+}));
+
+import { CrewGroupsService } from "../modules/crew-groups/service";
+
+const now = new Date("2026-12-14T12:00:00.000Z");
+const dispatcher = { userId: "dispatcher-1", orgId: "org-1", role: "dispatcher" as const };
+const technician = { userId: "tech-1", orgId: "org-1", role: "technician" as const };
+
+function user(id: string) {
+  return { id, email: `${id}@example.com`, fullName: `User ${id}`, isActive: true };
+}
+
+function memberRow(userId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id: `member-${userId}`,
+    orgId: "org-1",
+    crewGroupId: "crew-1",
+    userId,
+    joinedAt: now,
+    removedAt: null,
+    createdAt: now,
+    updatedAt: now,
+    user: user(userId),
+    ...overrides,
+  };
+}
+
+function groupRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "crew-1",
+    orgId: "org-1",
+    name: "Framing crew",
+    leadUserId: "tech-1",
+    isActive: true,
+    createdById: "dispatcher-1",
+    createdAt: now,
+    updatedAt: now,
+    members: [memberRow("tech-1"), memberRow("tech-2")],
+    jobAssignments: [],
+    ...overrides,
+  };
+}
+
+function membership(userId: string, role = "technician") {
+  return { id: `membership-${userId}`, orgId: "org-1", userId, role, status: "active", user: user(userId) };
+}
+
+function jobRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "job-1",
+    orgId: "org-1",
+    jobNumber: "JOB-2026-000001",
+    title: "Frame garage",
+    status: "scheduled",
+    scheduledStart: now,
+    scheduledEnd: new Date(now.getTime() + 4 * 60 * 60 * 1000),
+    archivedAt: null,
+    ...overrides,
+  };
+}
+
+const jobsStub = {
+  addAssignment: jest.fn(),
+  updateAssignment: jest.fn(),
+  removeAssignment: jest.fn(),
+};
+
+function service() {
+  return new CrewGroupsService(mockDb as never, jobsStub as never);
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockDb.organizationMembership.findMany.mockImplementation(async ({ where }: never) => {
+    const ids = (where as { userId: { in: string[] } }).userId.in;
+    return ids.map((id) => membership(id));
+  });
+  mockDb.activityEvent.create.mockResolvedValue({});
+  jobsStub.addAssignment.mockImplementation(async (_jobId: string, input: { userId: string; isLead?: boolean }) => ({
+    id: `assignment-${input.userId}`,
+    userId: input.userId,
+    isLead: Boolean(input.isLead),
+    assignedAt: now.toISOString(),
+  }));
+  jobsStub.updateAssignment.mockResolvedValue({});
+  jobsStub.removeAssignment.mockResolvedValue(undefined);
+});
+
+describe("crew groups service authorization and tenant isolation", () => {
+  it("refuses technicians for reads and writes", async () => {
+    await expect(service().listCrewGroups("org-1", technician)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(
+      service().createCrewGroup({ orgId: "org-1", actor: technician, name: "Crew" })
+    ).rejects.toMatchObject({ statusCode: 403 });
+    await expect(
+      service().assignCrewToJob({ orgId: "org-1", actor: technician, jobId: "job-1", technicianIds: ["tech-1"] })
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(mockDb.crewGroup.create).not.toHaveBeenCalled();
+  });
+
+  it("scopes group reads to the caller's org and 404s cross-org ids", async () => {
+    mockDb.crewGroup.findFirst.mockResolvedValue(null);
+    await expect(service().getCrewGroup("crew-other-org", "org-1", dispatcher)).rejects.toMatchObject({ statusCode: 404 });
+    expect(mockDb.crewGroup.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "crew-other-org", orgId: "org-1" } })
+    );
+  });
+});
+
+describe("createCrewGroup", () => {
+  it("creates a group with members and a lead", async () => {
+    mockDb.crewGroup.findFirst
+      .mockResolvedValueOnce(null) // name availability
+      .mockResolvedValueOnce(groupRow()); // getCrewGroup after create
+    mockDb.crewGroup.create.mockResolvedValue({ id: "crew-1" });
+    mockDb.crewGroupMember.createMany.mockResolvedValue({ count: 2 });
+
+    const result = await service().createCrewGroup({
+      orgId: "org-1",
+      actor: dispatcher,
+      name: "  Framing crew  ",
+      leadUserId: "tech-1",
+      memberUserIds: ["tech-1", "tech-2"],
+    });
+
+    expect(mockDb.crewGroup.create).toHaveBeenCalledWith({
+      data: { orgId: "org-1", name: "Framing crew", leadUserId: "tech-1", createdById: "dispatcher-1" },
+    });
+    expect(result.members.map((member) => member.userId)).toEqual(["tech-1", "tech-2"]);
+    expect(result.members[0].isLead).toBe(true);
+  });
+
+  it("refuses a duplicate active name, a non-member lead, and non-assignable members", async () => {
+    mockDb.crewGroup.findFirst.mockResolvedValue({ id: "crew-9" });
+    await expect(
+      service().createCrewGroup({ orgId: "org-1", actor: dispatcher, name: "Framing crew" })
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    await expect(
+      service().createCrewGroup({
+        orgId: "org-1",
+        actor: dispatcher,
+        name: "Roofing crew",
+        leadUserId: "tech-9",
+        memberUserIds: ["tech-1"],
+      })
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    mockDb.organizationMembership.findMany.mockResolvedValue([membership("tech-1", "dispatcher")]);
+    await expect(
+      service().createCrewGroup({ orgId: "org-1", actor: dispatcher, name: "Roofing crew", memberUserIds: ["tech-1"] })
+    ).rejects.toMatchObject({ statusCode: 409 });
+  });
+});
+
+describe("assignCrewToJob", () => {
+  beforeEach(() => {
+    mockDb.job.findFirst.mockResolvedValue(jobRow());
+    mockDb.jobAssignment.findMany.mockResolvedValue([]);
+    mockDb.jobCrewAssignment.findFirst.mockResolvedValue(null);
+    mockDb.jobCrewAssignment.create.mockResolvedValue({ id: "crew-assignment-1" });
+  });
+
+  it("assigns every group member as one unit with the group lead leading", async () => {
+    mockDb.crewGroup.findFirst.mockResolvedValue({
+      ...groupRow(),
+      members: [{ userId: "tech-1" }, { userId: "tech-2" }],
+    });
+
+    const result = await service().assignCrewToJob({
+      orgId: "org-1",
+      actor: dispatcher,
+      jobId: "job-1",
+      crewGroupId: "crew-1",
+    });
+
+    expect(jobsStub.addAssignment).toHaveBeenCalledTimes(2);
+    expect(jobsStub.addAssignment).toHaveBeenCalledWith(
+      "job-1",
+      expect.objectContaining({ userId: "tech-1", assignmentRole: "lead", isLead: true })
+    );
+    expect(jobsStub.addAssignment).toHaveBeenCalledWith(
+      "job-1",
+      expect.objectContaining({ userId: "tech-2", assignmentRole: "technician", isLead: false })
+    );
+    expect(mockDb.jobCrewAssignment.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        orgId: "org-1",
+        jobId: "job-1",
+        crewGroupId: "crew-1",
+        assignmentIds: ["assignment-tech-1", "assignment-tech-2"],
+        // Incarnation snapshot, index-aligned with assignmentIds.
+        assignmentAssignedAts: [now, now],
+      }),
+    });
+    expect(result).toMatchObject({ crewGroupId: "crew-1", crewAssignmentId: "crew-assignment-1", leadUserId: "tech-1" });
+    expect(mockDb.activityEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ eventType: "job.crew_assigned", entityId: "job-1" }),
+    });
+  });
+
+  it("skips members already actively assigned instead of duplicating them", async () => {
+    mockDb.crewGroup.findFirst.mockResolvedValue({
+      ...groupRow(),
+      members: [{ userId: "tech-1" }, { userId: "tech-2" }],
+    });
+    mockDb.jobAssignment.findMany.mockResolvedValue([
+      { id: "assignment-existing", userId: "tech-2", isLead: false, user: user("tech-2") },
+    ]);
+
+    const result = await service().assignCrewToJob({
+      orgId: "org-1",
+      actor: dispatcher,
+      jobId: "job-1",
+      crewGroupId: "crew-1",
+    });
+
+    expect(jobsStub.addAssignment).toHaveBeenCalledTimes(1);
+    expect(result.members).toContainEqual(
+      expect.objectContaining({ userId: "tech-2", outcome: "already_assigned", assignmentId: "assignment-existing" })
+    );
+    // The snapshot holds only rows this call created, so crew removal can
+    // never remove the individually-added assignment.
+    expect(mockDb.jobCrewAssignment.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ assignmentIds: ["assignment-tech-1"] }),
+    });
+  });
+
+  it("refuses both/neither crew selectors, empty groups, and repeat crew assignment", async () => {
+    await expect(
+      service().assignCrewToJob({ orgId: "org-1", actor: dispatcher, jobId: "job-1" })
+    ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      service().assignCrewToJob({
+        orgId: "org-1",
+        actor: dispatcher,
+        jobId: "job-1",
+        crewGroupId: "crew-1",
+        technicianIds: ["tech-1"],
+      })
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    mockDb.crewGroup.findFirst.mockResolvedValue({ ...groupRow(), members: [] });
+    await expect(
+      service().assignCrewToJob({ orgId: "org-1", actor: dispatcher, jobId: "job-1", crewGroupId: "crew-1" })
+    ).rejects.toMatchObject({ statusCode: 409, message: "Crew group has no active members" });
+
+    mockDb.crewGroup.findFirst.mockResolvedValue({ ...groupRow(), members: [{ userId: "tech-1" }] });
+    mockDb.jobCrewAssignment.findFirst.mockResolvedValue({ id: "crew-assignment-1" });
+    await expect(
+      service().assignCrewToJob({ orgId: "org-1", actor: dispatcher, jobId: "job-1", crewGroupId: "crew-1" })
+    ).rejects.toMatchObject({ statusCode: 409, message: "Crew already assigned to this job" });
+    expect(jobsStub.addAssignment).not.toHaveBeenCalled();
+  });
+
+  it("404s a cross-org job or group without leaking existence", async () => {
+    mockDb.job.findFirst.mockResolvedValue(null);
+    await expect(
+      service().assignCrewToJob({ orgId: "org-1", actor: dispatcher, jobId: "job-other", technicianIds: ["tech-1"] })
+    ).rejects.toMatchObject({ statusCode: 404 });
+
+    mockDb.job.findFirst.mockResolvedValue(jobRow());
+    mockDb.crewGroup.findFirst.mockResolvedValue(null);
+    await expect(
+      service().assignCrewToJob({ orgId: "org-1", actor: dispatcher, jobId: "job-1", crewGroupId: "crew-other" })
+    ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it("refuses an explicit lead that differs from the job's existing lead", async () => {
+    mockDb.jobAssignment.findMany.mockResolvedValue([
+      { id: "assignment-lead", userId: "tech-9", isLead: true, user: user("tech-9") },
+    ]);
+    await expect(
+      service().assignCrewToJob({
+        orgId: "org-1",
+        actor: dispatcher,
+        jobId: "job-1",
+        technicianIds: ["tech-1", "tech-2"],
+        leadUserId: "tech-1",
+      })
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(jobsStub.addAssignment).not.toHaveBeenCalled();
+  });
+
+  it("assigns an ad-hoc set with no crew row and first member leading", async () => {
+    const result = await service().assignCrewToJob({
+      orgId: "org-1",
+      actor: dispatcher,
+      jobId: "job-1",
+      technicianIds: ["tech-2", "tech-1", "tech-2"],
+    });
+    expect(result.crewGroupId).toBeNull();
+    expect(result.crewAssignmentId).toBeNull();
+    expect(result.leadUserId).toBe("tech-2");
+    expect(mockDb.jobCrewAssignment.create).not.toHaveBeenCalled();
+  });
+
+  it("processes members in sorted userId order so concurrent crews cannot deadlock on schedule locks", async () => {
+    // addAssignment takes a per-technician advisory lock; two crews with
+    // the same technicians in opposite orders must acquire them in the
+    // same (sorted) order. Lead designation and result order still
+    // follow the caller's member order.
+    const result = await service().assignCrewToJob({
+      orgId: "org-1",
+      actor: dispatcher,
+      jobId: "job-1",
+      technicianIds: ["tech-2", "tech-1"],
+    });
+    expect(jobsStub.addAssignment.mock.calls.map((call) => (call[1] as { userId: string }).userId)).toEqual([
+      "tech-1",
+      "tech-2",
+    ]);
+    expect(result.leadUserId).toBe("tech-2");
+    expect(result.members.map((member) => member.userId)).toEqual(["tech-2", "tech-1"]);
+    expect(result.members[0].isLead).toBe(true);
+  });
+
+  it("propagates a member conflict so the transaction assigns nobody", async () => {
+    jobsStub.addAssignment
+      .mockResolvedValueOnce({ id: "assignment-tech-1", userId: "tech-1", isLead: true, assignedAt: now.toISOString() })
+      .mockRejectedValueOnce(Object.assign(new Error("Schedule conflict detected"), { statusCode: 409 }));
+    await expect(
+      service().assignCrewToJob({
+        orgId: "org-1",
+        actor: dispatcher,
+        jobId: "job-1",
+        technicianIds: ["tech-1", "tech-2"],
+      })
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(mockDb.activityEvent.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("removeCrewFromJob", () => {
+  it("removes only the snapshotted assignments and marks the crew row removed", async () => {
+    mockDb.jobCrewAssignment.findFirst.mockResolvedValue({
+      id: "crew-assignment-1",
+      orgId: "org-1",
+      jobId: "job-1",
+      crewGroupId: "crew-1",
+      assignedById: "dispatcher-1",
+      assignedAt: now,
+      removedAt: null,
+      assignmentIds: ["assignment-tech-1", "assignment-gone"],
+      assignmentAssignedAts: [now, now],
+      crewGroup: { name: "Framing crew" },
+      job: jobRow(),
+    });
+    mockDb.jobAssignment.findFirst
+      .mockResolvedValueOnce({ id: "assignment-tech-1", assignedAt: now })
+      .mockResolvedValueOnce(null);
+    mockDb.jobCrewAssignment.update.mockResolvedValue({
+      id: "crew-assignment-1",
+      jobId: "job-1",
+      crewGroupId: "crew-1",
+      assignedById: "dispatcher-1",
+      assignedAt: now,
+      removedAt: now,
+      assignmentIds: ["assignment-tech-1", "assignment-gone"],
+      crewGroup: { name: "Framing crew" },
+    });
+
+    const result = await service().removeCrewFromJob("crew-assignment-1", { orgId: "org-1", actor: dispatcher });
+
+    expect(jobsStub.removeAssignment).toHaveBeenCalledTimes(1);
+    expect(jobsStub.removeAssignment).toHaveBeenCalledWith("job-1", "assignment-tech-1", expect.anything());
+    expect(result.removedAt).not.toBeNull();
+    expect(mockDb.activityEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ eventType: "job.crew_removed" }),
+    });
+  });
+
+  it("preserves an assignment reactivated after decline under the same id", async () => {
+    // Decline -> individual reactivation reuses the assignment id with a
+    // fresh assignedAt. The crew snapshot still names that id, but the
+    // live row is a newer incarnation the crew does not own: crew
+    // removal must remove only the still-owned incarnation.
+    const reactivatedAt = new Date(now.getTime() + 60 * 60 * 1000);
+    mockDb.jobCrewAssignment.findFirst.mockResolvedValue({
+      id: "crew-assignment-1",
+      orgId: "org-1",
+      jobId: "job-1",
+      crewGroupId: "crew-1",
+      assignedById: "dispatcher-1",
+      assignedAt: now,
+      removedAt: null,
+      assignmentIds: ["assignment-tech-1", "assignment-tech-2"],
+      assignmentAssignedAts: [now, now],
+      crewGroup: { name: "Framing crew" },
+      job: jobRow(),
+    });
+    mockDb.jobAssignment.findFirst
+      .mockResolvedValueOnce({ id: "assignment-tech-1", assignedAt: now, declinedAt: null })
+      .mockResolvedValueOnce({ id: "assignment-tech-2", assignedAt: reactivatedAt, declinedAt: null });
+    mockDb.jobCrewAssignment.update.mockResolvedValue({
+      id: "crew-assignment-1",
+      jobId: "job-1",
+      crewGroupId: "crew-1",
+      assignedById: "dispatcher-1",
+      assignedAt: now,
+      removedAt: now,
+      assignmentIds: ["assignment-tech-1", "assignment-tech-2"],
+      crewGroup: { name: "Framing crew" },
+    });
+
+    await service().removeCrewFromJob("crew-assignment-1", { orgId: "org-1", actor: dispatcher });
+
+    expect(jobsStub.removeAssignment).toHaveBeenCalledTimes(1);
+    expect(jobsStub.removeAssignment).toHaveBeenCalledWith("job-1", "assignment-tech-1", expect.anything());
+    expect(jobsStub.removeAssignment).not.toHaveBeenCalledWith("job-1", "assignment-tech-2", expect.anything());
+  });
+});
+
+describe("membership management", () => {
+  it("removing the lead clears the group lead", async () => {
+    mockDb.crewGroup.findFirst
+      .mockResolvedValueOnce(groupRow())
+      .mockResolvedValueOnce(groupRow({ leadUserId: null, members: [memberRow("tech-2")] }));
+    mockDb.crewGroupMember.update.mockResolvedValue({});
+    mockDb.crewGroup.update.mockResolvedValue({});
+
+    const result = await service().removeCrewMember("crew-1", { orgId: "org-1", actor: dispatcher, userId: "tech-1" });
+
+    expect(mockDb.crewGroup.update).toHaveBeenCalledWith({ where: { id: "crew-1" }, data: { leadUserId: null } });
+    expect(result.leadUserId).toBeNull();
+  });
+
+  it("refuses adding an existing member", async () => {
+    mockDb.crewGroup.findFirst.mockResolvedValue(groupRow());
+    await expect(
+      service().addCrewMember("crew-1", { orgId: "org-1", actor: dispatcher, userId: "tech-1" })
+    ).rejects.toMatchObject({ statusCode: 409 });
+  });
+});

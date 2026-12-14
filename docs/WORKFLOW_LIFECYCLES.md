@@ -365,6 +365,14 @@ Organization work-queue reads (`GET /api/v1/invoices`, see `docs/modules/invoice
 - the voided exclusion above checks the actual persisted raw value the live `invoices_status_check` database constraint allows (`void`); canonical display/activity semantics remain `voided`. It also checks `cancelled` as a defensive legacy synonym (`legacyInvoiceStatusMap` maps it to canonical `voided` too), even though the live constraint has never allowed that value either
 - this is a read-only aggregate; it introduces no new invoice state or transition
 
+The invoice-to-contract relation is a read-time derivation, not a
+lifecycle state: the most recently signed contract on the invoice's
+project is the governing relation; equally recent signed contracts are
+ambiguous and no signed contract is none, and neither state links a
+single contract (the detail page links the project's contracts list).
+Signing or voiding a contract therefore changes what an existing invoice
+shows without any invoice write.
+
 Invoice detail and project invoice reads use the same source-of-truth rules:
 the API returns only `recorded` payment rows, derives `paidAmount` and
 `balanceDue` on the server, and leaves partial-payment and overdue status as

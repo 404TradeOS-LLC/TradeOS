@@ -9,6 +9,9 @@ const mockPrisma = {
   proposal: {
     findFirst: jest.fn(),
   },
+  contract: {
+    findMany: jest.fn(),
+  },
   changeOrder: {
     findMany: jest.fn(),
   },
@@ -61,6 +64,7 @@ describe("InvoicesService", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockPrisma.proposal.findFirst.mockResolvedValue(null);
+    mockPrisma.contract.findMany.mockResolvedValue([]);
     mockPrisma.changeOrder.findMany.mockResolvedValue([]);
     mockPrisma.changeOrderBilling.groupBy.mockResolvedValue([]);
     mockPrisma.payment.findFirst.mockResolvedValue(null);

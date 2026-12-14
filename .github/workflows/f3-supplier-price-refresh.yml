@@ -1,0 +1,121 @@
+name: F3 supplier price refresh (scheduled sync)
+
+# Scheduled sync for the Terre Haute 47802 retail baseline
+# (docs/operations/f3-supplier-price-refresh-runbook.md). Dry-run /
+# review-first: this workflow NEVER writes the corpus, never commits,
+# and never stamps a fresh observedAt. It computes the per-supplier
+# lapse calendar, fetches every Jones & Sons row through the wired
+# fetcher (app/modules/costbook/supplierPriceRefresh.ts), collects the
+# structured blocked outcomes for Lowe's / Home Depot / Menards /
+# Niehaus / ABC Supply (no network call, no fabricated quote), uploads
+# the JSON + Markdown report as an artifact, and — when any supplier
+# has rows lapsed or lapsing inside the runbook's 14-day lead window —
+# opens or updates ONE deduped alert issue. Verified Jones & Sons rows
+# are applied only through a reviewed PR, per the runbook.
+#
+# Cadence: the runbook requires a full-baseline refresh every 60 days,
+# Jones & Sons monthly, and refresh work starting at least 14 days
+# before the earliest lapse. A weekly check subsumes both cadences and
+# bounds lapse-detection lag to 7 days, so the 14-day lead alert always
+# fires with at least 7 days to spare. No secrets are read; the only
+# network target is the public Jones & Sons storefront.
+
+on:
+  schedule:
+    # Mondays 12:17 UTC (morning US Eastern).
+    - cron: "17 12 * * 1"
+  workflow_dispatch:
+    inputs:
+      jones_limit:
+        description: "Optional cap on Jones & Sons rows fetched (default: all rows)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: f3-supplier-price-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-report:
+    name: Dry-run refresh report + lapse alert
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run scheduled refresh report (dry-run, never writes the corpus)
+        id: report
+        shell: bash
+        env:
+          JONES_LIMIT: ${{ inputs.jones_limit }}
+        run: |
+          set -euo pipefail
+          args=(--out "$RUNNER_TEMP/f3-refresh-report.json" --markdown-out "$RUNNER_TEMP/f3-refresh-report.md")
+          if [ -n "${JONES_LIMIT:-}" ]; then
+            args+=(--jones-limit "$JONES_LIMIT")
+          fi
+          npm run costbook:refresh-47802:scheduled -- "${args[@]}" | tee "$RUNNER_TEMP/f3-refresh-summary.json"
+          alert="$(jq -r '.alertRequired' "$RUNNER_TEMP/f3-refresh-report.json")"
+          echo "alert=$alert" >> "$GITHUB_OUTPUT"
+          if [ "$alert" = "true" ]; then
+            echo "::warning::F3 lapse alert required — see the deduped alert issue and the report artifact."
+          fi
+
+      - name: Upload refresh report artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: f3-supplier-price-refresh-report
+          path: |
+            ${{ runner.temp }}/f3-refresh-report.json
+            ${{ runner.temp }}/f3-refresh-report.md
+          retention-days: 90
+
+      - name: Write run summary
+        shell: bash
+        run: cat "$RUNNER_TEMP/f3-refresh-report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open or update the lapse alert issue
+        if: steps.report.outputs.alert == 'true'
+        shell: bash
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          {
+            cat "$RUNNER_TEMP/f3-refresh-report.md"
+            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (report artifact: f3-supplier-price-refresh-report)"
+            echo "Next step: apply verified Jones & Sons rows from the artifact in a reviewed PR; blocked suppliers follow the runbook fallbacks (store-set session or branch quote). Do not stamp fresh dates on unverified rows."
+          } > "$RUNNER_TEMP/f3-alert-issue.md"
+          title="[f3-refresh] Supplier price refresh action required (lapsed or inside 14-day lead)"
+          existing="$(gh issue list --state open --search "Supplier price refresh action required in:title" --json number,title \
+            | jq -r --arg title "$title" '.[] | select(.title == $title) | .number' | head -n 1)"
+          if [ -n "${existing:-}" ]; then
+            echo "Updating existing F3 alert issue #$existing."
+            gh issue comment "$existing" --body-file "$RUNNER_TEMP/f3-alert-issue.md"
+          else
+            echo "Opening a new F3 alert issue."
+            # No --label flags: labels are not guaranteed to exist in
+            # this repo (see preview-database-url-drift.yml).
+            gh issue create --title "$title" --body-file "$RUNNER_TEMP/f3-alert-issue.md"
+          fi

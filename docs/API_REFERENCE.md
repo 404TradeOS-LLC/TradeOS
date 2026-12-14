@@ -740,6 +740,56 @@ is untouched. Each rendered warranty frame shows the recorded expiry
 ("Expires", from `endsAt`) and "Not recorded" when none was recorded;
 the portal handoff section shows the same ("Coverage ends …").
 
+### Crew groups (beta fix-list item 16)
+
+Mounted at `/api/v1` (`app/backend/routes/crewGroups.routes.ts`,
+`app/modules/crew-groups/service.ts`). Every route requires
+`dispatch.manage` (owner, admin, dispatcher, legacy estimator); no new
+permission is introduced. A crew group is a named, persistent set of crew
+members (max 12, assignable roles `technician`/`owner`/`admin`) with an
+optional lead, assignable to a job as one unit. Design:
+`docs/athena/roadmap/athena-scheduling-design.md` section 3.2.
+
+- `GET /crew-groups` — active groups with active members and their
+  actively assigned jobs. `?includeInactive=true` includes deactivated
+  groups.
+- `POST /crew-groups` — body `{ name, leadUserId?, memberUserIds? }`.
+  `201`. `409` when an active group with the same name (case-insensitive)
+  exists or a member is not assignable crew; `400` when the lead is not a
+  member.
+- `GET /crew-groups/assignable-members` — org members in assignable crew
+  roles, for the member picker.
+- `GET /crew-groups/:crewGroupId` — one group, same shape as the list.
+- `PATCH /crew-groups/:crewGroupId` — body `{ name?, leadUserId?,
+  isActive? }`. Deactivation keeps membership history and frees the name.
+- `POST /crew-groups/:crewGroupId/members` — body `{ userId }`. `201`
+  with the group. `409` when already a member, the group is inactive or
+  full, or the user is not assignable crew.
+- `DELETE /crew-groups/:crewGroupId/members/:userId` — removes the member
+  (history kept via `removedAt`); removing the lead clears the group
+  lead. Returns the group.
+- `POST /crew-assignments` — assign a crew to a job atomically. Body
+  `{ jobId, crewGroupId }` or `{ jobId, technicianIds }` (exactly one;
+  ad-hoc set max 12), plus optional `leadUserId`, `overrideConflict`,
+  `overrideReason`. Each member goes through the existing
+  single-technician assignment path (conflict detection, assignable-role
+  validation, declined-assignment reactivation) inside one transaction:
+  one conflicted or invalid member assigns nobody. Members already
+  actively assigned are skipped (`outcome: "already_assigned"`). Lead
+  rule: an explicit `leadUserId` differing from the job's existing lead
+  is `409`; otherwise the group lead (or first member) leads only when
+  the job has no lead. `409` for an empty group or a crew already
+  assigned to the job; `404` for a job or group outside the caller's org.
+  `201` with `{ jobId, crewGroupId, crewAssignmentId, leadUserId,
+  members[] }` (`crewGroupId`/`crewAssignmentId` are `null` for ad-hoc).
+  Records one `job.crew_assigned` activity event.
+- `GET /jobs/:jobId/crew-assignments` — active crew assignments on a job.
+- `DELETE /crew-assignments/:jobCrewAssignmentId` — compensating removal:
+  removes exactly the `job_assignments` incarnations the crew assignment
+  created or reactivated (id + `assignedAt` snapshotted at assign time),
+  never an individually-added assignment or one reactivated after a
+  decline under the same id. Records `job.crew_removed`.
+
 ### CRM Customer search and service addresses
 
 `GET /api/v1/customers` requires `crm.read`. It accepts optional `query` and `limit` parameters; an explicit query is trimmed and validated and `limit` is restricted to 1–250 before the organization-scoped CRM service read. The service searches name, email, and phone substrings inside the authenticated organization and excludes soft-deleted Customers. This bounded search is used only as advisory duplicate evidence by the create-Customer workflow; a full 250-row result is treated as incomplete rather than evidence that no exact match exists.
@@ -1341,6 +1391,17 @@ from the proposal's.
 Invoice line-item payloads use `unitPrice` and `lineTotal`. The former
 `unitCost` and `lineCost` names are retired for `InvoiceLineItem` payloads;
 similarly named fields on estimate and change-order line items are unchanged.
+
+## Invoice contract relation
+
+Invoice detail and project invoice-list responses carry an additive
+`contractRelation: { resolution: "resolved" | "ambiguous" | "none", contractId, status, signedAt }`.
+Invoices have no contract foreign key; the relation is resolved at read
+time to the most recently signed contract on the invoice's project
+(tenant-scoped through the project). Equally recent signed contracts are
+`ambiguous` and no signed contract is `none`, both with `contractId: null`
+— the API never guesses which agreement governs. No endpoint, parameter,
+permission, or schema change.
 
 ## Estimate line-item ordering
 

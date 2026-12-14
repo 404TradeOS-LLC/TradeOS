@@ -49,6 +49,9 @@ model Organization {
   projects       Project[]
   jobs           Job[]
   jobAssignments JobAssignment[]
+  crewGroups     CrewGroup[]
+  crewGroupMembers CrewGroupMember[]
+  jobCrewAssignments JobCrewAssignment[]
   jobExpenses    JobExpense[]
   jobExpenseEvents JobExpenseEvent[]
   codesJobAssessments CodesJobAssessment[]
@@ -299,6 +302,10 @@ model AppUser {
   completedJobs Job[]                @relation("JobCompletedBy")
   assignedProjectTasks ProjectTask[] @relation("ProjectTaskAssignee")
   assignedJobs  JobAssignment[]      @relation("JobAssignmentUser")
+  ledCrewGroups CrewGroup[]          @relation("CrewGroupLead")
+  createdCrewGroups CrewGroup[]      @relation("CrewGroupCreatedBy")
+  crewGroupMemberships CrewGroupMember[]
+  assignedJobCrews JobCrewAssignment[] @relation("JobCrewAssignedBy")
   assignedJobActions JobAssignment[] @relation("JobAssignedBy")
   athenaExecutions AthenaExecution[]
   athenaGenerationRuns AthenaGenerationRun[]
@@ -1676,6 +1683,7 @@ model Job {
   createdBy      AppUser        @relation("JobCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   completedBy    AppUser?       @relation("JobCompletedBy", fields: [completedById], references: [id], onDelete: SetNull)
   assignments    JobAssignment[]
+  crewAssignments JobCrewAssignment[]
   equipmentLinks JobEquipment[]
   tasks          ProjectTask[]
   punchItems     PunchItem[]
@@ -1808,6 +1816,78 @@ model JobAssignment {
   @@index([orgId, jobId])
   @@index([orgId, userId, removedAt])
   @@map("job_assignments")
+}
+
+// Crew groups (beta fix-list item 16): a named, persistent set of crew
+// members dispatch can assign to a job as one unit. Individual assignment
+// stays in JobAssignment; JobCrewAssignment composes those rows and
+// snapshots exactly the incarnations it created/reactivated
+// (assignmentIds + assignmentAssignedAts, index-aligned) so crew removal
+// never touches an individually-added assignment — including one
+// reactivated in place under the same id after a decline, which carries
+// a fresh assignedAt.
+model CrewGroup {
+  id          String   @id @default(uuid())
+  orgId       String   @map("org_id")
+  name        String
+  leadUserId  String?  @map("lead_user_id")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  lead         AppUser?          @relation("CrewGroupLead", fields: [leadUserId], references: [id], onDelete: SetNull)
+  createdBy    AppUser           @relation("CrewGroupCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  members      CrewGroupMember[]
+  jobAssignments JobCrewAssignment[]
+
+  @@index([orgId, isActive])
+  @@map("crew_groups")
+}
+
+model CrewGroupMember {
+  id          String    @id @default(uuid())
+  orgId       String    @map("org_id")
+  crewGroupId String    @map("crew_group_id")
+  userId      String    @map("user_id")
+  joinedAt    DateTime  @default(now()) @map("joined_at")
+  removedAt   DateTime? @map("removed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  crewGroup    CrewGroup    @relation(fields: [crewGroupId], references: [id], onDelete: Cascade)
+  user         AppUser      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, crewGroupId, removedAt])
+  @@index([orgId, userId, removedAt])
+  @@map("crew_group_members")
+}
+
+model JobCrewAssignment {
+  id            String    @id @default(uuid())
+  orgId         String    @map("org_id")
+  jobId         String    @map("job_id")
+  crewGroupId   String    @map("crew_group_id")
+  assignedById  String    @map("assigned_by_id")
+  assignedAt    DateTime  @default(now()) @map("assigned_at")
+  removedAt     DateTime? @map("removed_at")
+  assignmentIds String[]  @default([]) @map("assignment_ids")
+  // Index-aligned with assignmentIds: the assignedAt each snapshotted
+  // assignment carried when this crew assignment created/reactivated it.
+  assignmentAssignedAts DateTime[] @default([]) @map("assignment_assigned_ats")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  job          Job          @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  crewGroup    CrewGroup    @relation(fields: [crewGroupId], references: [id], onDelete: Cascade)
+  assignedBy   AppUser      @relation("JobCrewAssignedBy", fields: [assignedById], references: [id], onDelete: Restrict)
+
+  @@index([orgId, jobId, removedAt])
+  @@index([orgId, crewGroupId, removedAt])
+  @@map("job_crew_assignments")
 }
 
 model JobEquipment {

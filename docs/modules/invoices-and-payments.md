@@ -168,6 +168,10 @@ Invoice DTOs and queue items derive `overdue` from a non-terminal sent/viewed/pa
 
 **Payment Failure.** There is no online payment flow, so Payment Failure is defined as a failed manual record-payment attempt (validation or server error). The attempt records an `invoice.payment_failed` delivery event carrying the failure reason (`POST /api/v1/invoices/:id/payment-failures`, `billing.write`, 204); the invoice status does not change. The detail page derives the Payment Failure banner from the latest such event — shown with its reason while it is the latest payment outcome — and a later successful recorded payment (or a mark-paid, which emits `invoice.paid`) supersedes it. The record-payment form shows the same failure inline immediately. No processor, checkout, or public payment contract is introduced.
 
+## Contract relation
+
+**Contract relation.** Invoices carry no contract foreign key, so invoice reads resolve the relation at read time (`resolveInvoiceContractRelation`, `app/modules/invoices/presentation.ts`; selection rule is Forge's recommendation under Billy's Dec 7, 2026 use-the-recommendation rule, closing the relation #1409 left unlinked): the most recently signed contract on the invoice's project wins (a legacy signed contract without `signedAt` ranks by `createdAt`); draft/sent/viewed/voided contracts are never eligible. Equally recent signed contracts resolve as `ambiguous` and no signed contract as `none` — both carry no contract id rather than guessing which agreement governs. The read is tenant-scoped through the project (`project: { orgId }`), same shape as the invoice reads. The detail page's Billing card links a resolved contract directly and otherwise links the project's contracts list (`/projects/[id]?tab=contracts`), alongside the Estimate/Proposal links from #1409. Regression coverage: `app/tests/invoices.contract-relation.test.ts` (resolver + real serializer/service output) and the invoice detail page test.
+
 ## Frontend surfaces
 
 - `/projects/[id]/invoices/new`
