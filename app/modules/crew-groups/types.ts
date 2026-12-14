@@ -53,6 +53,45 @@ export interface CrewGroupMemberDTO {
   joinedAt: string;
 }
 
+export interface AssignCrewToSiteVisitInput {
+  orgId: string;
+  actor: AuthContext;
+  siteVisitId: string;
+  /** Named crew group only: a site visit has no per-technician
+   * assignment primitive for an ad-hoc set to compose. */
+  crewGroupId: string;
+}
+
+export interface SiteVisitCrewAssignmentMemberDTO {
+  userId: string;
+  name: string | null;
+  email: string;
+  role: string | null;
+  isLead: boolean;
+}
+
+export interface SiteVisitCrewAssignmentDTO {
+  id: string;
+  siteVisitId: string;
+  crewGroupId: string;
+  crewGroupName: string;
+  assignedById: string;
+  assignedAt: string;
+  removedAt: string | null;
+  /** Members snapshotted at assign time, resolved for display. */
+  members: SiteVisitCrewAssignmentMemberDTO[];
+}
+
+export interface CrewAssignedSiteVisitDTO {
+  siteVisitCrewAssignmentId: string;
+  siteVisitId: string;
+  projectId: string;
+  projectName: string;
+  scheduledAt: string | null;
+  assignedAt: string;
+  members: SiteVisitCrewAssignmentMemberDTO[];
+}
+
 export interface CrewAssignedJobDTO {
   jobCrewAssignmentId: string;
   jobId: string;
@@ -72,6 +111,7 @@ export interface CrewGroupDTO {
   isActive: boolean;
   members: CrewGroupMemberDTO[];
   assignedJobs: CrewAssignedJobDTO[];
+  assignedSiteVisits: CrewAssignedSiteVisitDTO[];
   createdAt: string;
   updatedAt: string;
 }

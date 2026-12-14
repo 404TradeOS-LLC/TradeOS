@@ -750,9 +750,10 @@ members (max 12, assignable roles `technician`/`owner`/`admin`) with an
 optional lead, assignable to a job as one unit. Design:
 `docs/athena/roadmap/athena-scheduling-design.md` section 3.2.
 
-- `GET /crew-groups` — active groups with active members and their
-  actively assigned jobs. `?includeInactive=true` includes deactivated
-  groups.
+- `GET /crew-groups` — active groups with active members, their
+  actively assigned jobs, and their actively assigned site visits
+  (`assignedSiteVisits[]` with snapshotted members resolved for
+  display). `?includeInactive=true` includes deactivated groups.
 - `POST /crew-groups` — body `{ name, leadUserId?, memberUserIds? }`.
   `201`. `409` when an active group with the same name (case-insensitive)
   exists or a member is not assignable crew; `400` when the lead is not a
@@ -791,6 +792,31 @@ optional lead, assignable to a job as one unit. Design:
   created or reactivated (id + `assignedAt` snapshotted at assign time),
   never an individually-added assignment or one reactivated after a
   decline under the same id. Records `job.crew_removed`.
+- `POST /site-visit-crew-assignments` — assign a named crew group to a
+  scheduled site visit. Body `{ siteVisitId, crewGroupId }` (named
+  group only: a site visit has no per-technician assignment primitive
+  for an ad-hoc set to compose). One transaction: the visit must belong
+  to the caller's org through its project (`404` otherwise), the group
+  must be active in the org (`404`), non-empty (`409`), not already
+  actively assigned to the visit (`409`), and every member must be
+  assignable crew or nobody is assigned. The row snapshots the group's
+  active members (`member_user_ids`); later membership changes do not
+  rewrite who was sent. `201` with `{ id, siteVisitId, crewGroupId,
+  crewGroupName, assignedById, assignedAt, removedAt, members[] }`
+  where members are resolved `{ userId, name, email, role, isLead }`.
+  Records one `site_visit.crew_assigned` activity event on the project.
+  Backed by `site_visit_crew_assignments` (migration
+  `20261214160000_add_site_visit_crew_assignments`, direct `org_id`,
+  forced RLS, manager-only writes, portal sessions denied; write
+  policies prove crew-group org directly and site-visit org through
+  the projects join — projects are org-visible to staff, so no
+  SECURITY DEFINER probe is needed, unlike assignment-scoped jobs).
+- `GET /site-visits/:siteVisitId/crew-assignments` — active crew
+  assignments on a site visit, same DTO shape; `404` for a visit
+  outside the caller's org.
+- `DELETE /site-visit-crew-assignments/:siteVisitCrewAssignmentId` —
+  compensating removal: soft-removes the assignment row (history
+  kept). Records `site_visit.crew_removed`.
 
 ### CRM Customer search and service addresses
 
