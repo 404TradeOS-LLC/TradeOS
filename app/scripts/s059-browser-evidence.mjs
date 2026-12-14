@@ -212,9 +212,18 @@ try {
     }
   };
 
+  // The shipped proxy rejects mutations with a missing or foreign Origin
+  // before authentication (web/src/lib/proxy-origin.ts), and Playwright API
+  // requests carry no Origin by default — send the same-origin value
+  // explicitly so these calls exercise backend behavior instead of the CSRF
+  // guard (same repair as s068-browser-evidence.mjs). The B8 cross-origin
+  // probe deliberately keeps its forged Origin.
+  const sameOriginHeaders = { origin: new URL(baseUrl).origin };
+
   async function staffProxy(method, suffix, body, expectedStatus) {
     const response = await staffPage.request.fetch(new URL(`/api/proxy/${suffix}`, baseUrl).toString(), {
       method,
+      headers: sameOriginHeaders,
       ...(body === undefined ? {} : { data: body }),
     });
     assert.equal(response.status(), expectedStatus, `${method} /api/proxy/${suffix} returned ${response.status()} (expected ${expectedStatus})`);
@@ -539,6 +548,7 @@ try {
     await screenshot(replayPage, "portal-replay-access-error-1440");
     countRateLimitedCall("redeem:replay");
     const replayApi = await staffPage.request.post(new URL("/api/proxy/customer-portal/redeem", baseUrl).toString(), {
+      headers: sameOriginHeaders,
       data: { token: tokenA.token },
     });
     assert.equal(replayApi.status(), expectedStatusForCase("B5"), `Replay redeem returned ${replayApi.status()} (expected 410)`);
@@ -566,6 +576,7 @@ try {
     assertAccessErrorPage({ ...state, status: revokedAccessResponse?.status() ?? 0 });
     countRateLimitedCall("redeem:revoked");
     const revokedApi = await staffPage.request.post(new URL("/api/proxy/customer-portal/redeem", baseUrl).toString(), {
+      headers: sameOriginHeaders,
       data: { token: tokenRevoke.token },
     });
     assert.equal(revokedApi.status(), expectedStatusForCase("B7"), `Revoked redeem returned ${revokedApi.status()} (expected 410)`);
@@ -594,6 +605,7 @@ try {
   try {
     countRateLimitedCall("redeem:malformed-short");
     const shortApi = await staffPage.request.post(new URL("/api/proxy/customer-portal/redeem", baseUrl).toString(), {
+      headers: sameOriginHeaders,
       data: { token: "short" },
     });
     assert.ok(
@@ -602,6 +614,7 @@ try {
     );
     countRateLimitedCall("redeem:malformed-unknown");
     const unknownApi = await staffPage.request.post(new URL("/api/proxy/customer-portal/redeem", baseUrl).toString(), {
+      headers: sameOriginHeaders,
       data: { token: "x".repeat(43) },
     });
     assert.equal(unknownApi.status(), 410, `Unknown well-formed token redeem returned ${unknownApi.status()} (expected 410)`);
@@ -743,6 +756,7 @@ try {
   try {
     countRateLimitedCall("issue:no-email");
     const noEmailResponse = await staffPage.request.post(new URL("/api/proxy/customer-portal/access-tokens", baseUrl).toString(), {
+      headers: sameOriginHeaders,
       data: { customerId: customerNoEmail.id },
     });
     assert.equal(noEmailResponse.status(), 409, `Issue without email returned ${noEmailResponse.status()} (expected 409)`);
@@ -753,6 +767,7 @@ try {
   try {
     countRateLimitedCall("issue:unknown-customer");
     const unknownResponse = await staffPage.request.post(new URL("/api/proxy/customer-portal/access-tokens", baseUrl).toString(), {
+      headers: sameOriginHeaders,
       data: { customerId: randomUUID() },
     });
     assert.equal(unknownResponse.status(), 404, `Issue for unknown customer returned ${unknownResponse.status()} (expected 404)`);
@@ -764,6 +779,7 @@ try {
     const anonIssueContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, baseURL: baseUrl });
     countRateLimitedCall("issue:unauthenticated");
     const anonIssue = await anonIssueContext.request.post("/api/proxy/customer-portal/access-tokens", {
+      headers: sameOriginHeaders,
       data: { customerId: customerA.id },
     });
     assert.equal(anonIssue.status(), 401, `Unauthenticated issue returned ${anonIssue.status()} (expected 401)`);
@@ -801,6 +817,7 @@ try {
       await wrongRolePage.waitForURL(/\/(dashboard|finish-setup)(?:\?|$)/, { timeout: 60_000 });
       countRateLimitedCall("issue:wrong-role");
       const wrongRoleResponse = await wrongRolePage.request.post(new URL("/api/proxy/customer-portal/access-tokens", baseUrl).toString(), {
+      headers: sameOriginHeaders,
         data: { customerId: customerA.id },
       });
       if (wrongRoleResponse.status() === 403) {
