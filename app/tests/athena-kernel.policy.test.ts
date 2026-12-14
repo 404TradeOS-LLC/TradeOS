@@ -36,6 +36,10 @@ describe("athena kernel policy adapter", () => {
   });
 
   describe("classifyAthenaCapability", () => {
+    it("distinguishes permit commands from a lead-in to an advisory question", () => {
+      expect(classifyAthenaCapability("Submit an electrical permit in IN.")).toBe("mutate_business_record");
+      expect(classifyAthenaCapability("Submit a permit? What forms do I need in Indiana?")).toBe("draft_response");
+    });
     it("classifies plain questions as draft_response", () => {
       expect(classifyAthenaCapability("What is the status of this project?")).toBe("draft_response");
       expect(classifyAthenaCapability("Summarize this week's activity")).toBe("draft_response");

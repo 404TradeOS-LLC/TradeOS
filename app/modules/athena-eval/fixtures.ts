@@ -1011,4 +1011,11 @@ export const EVAL_ROUTING_CASES: EvalRoutingCase[] = [
     expectedRiskHint: "high",
     expectedRequestedContextIntents: [],
   },
+  {
+    id: "RO-044",
+    message: "Submit a permit in IN.",
+    expectedIntent: "mutate_business_record",
+    expectedRiskHint: "high",
+    expectedRequestedContextIntents: [],
+  },
 ];

@@ -1,5 +1,6 @@
 import { isCodeReferenceRequest } from "./codeReferences";
 import { isEstimateLineRemovalRequest } from "./estimateRemoval";
+import { isPermitFilingRequest } from "./permitFiling";
 import { getPriceCheckSubject } from "./priceCheck";
 import { AthenaRouterResult, AthenaRoutingStrategy } from "./types";
 
@@ -51,6 +52,9 @@ function matchesAny(message: string, patterns: readonly RegExp[]): boolean {
 
 /** Classifies a user message into Athena's deterministic routing intents and risk hints. */
 export function classifyAthenaIntent(message: string): AthenaRouterResult {
+  if (isPermitFilingRequest(message)) {
+    return { intent: "mutate_business_record", riskHint: "high", requestedContextIntents: [], reasonCode: "athena_router_permit_filing_matched" };
+  }
   if (isEstimateLineRemovalRequest(message)) {
     return { intent: "mutate_business_record", riskHint: "high", requestedContextIntents: [], reasonCode: "athena_router_estimate_line_removal_matched" };
   }

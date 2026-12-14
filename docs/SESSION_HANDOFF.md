@@ -12,6 +12,11 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Athena permit-filing intent
+
+- AIE-019 gap 7 distinguishes direct filing commands from advisory permit questions. Both kernel routing modes decline the unsupported action before generation. RO-044 pins the direct command.
+- Personal memory #1317 is on main at `2153ced0`. The PR records 21/25 signed-in checks on earlier candidate `a84e6d5d` and separately identifies the merged PR head `f5f251fb`. Shared staging orchestration passed on `dcfc7783` in run `49355689422`.
+
 ## Athena assign-crew tool + CrewAssigned event — 2026-12-14 (branch `feat/athena-assign-crew-tool`)
 
 - Follow-up to #1423 (crew groups, merged `2c83e69b` = main at lane start; zero open PRs, autonomy reconciliation `NEW_WORK_REQUIRED` — CURRENT_STATE named the Athena tool as not yet wired and no `CrewAssigned` existed in the event catalog). Registers `tradeos.athena.tools.scheduling.assign-crew` (`dispatch.manage`, low risk, contextual confirmation, compensating action `removeCrewFromJob`) in the production registry over `TransactionalCrewGroupsService`, which requires the new canonical `CrewAssigned` event (17th catalog event, `1.0.0`) to persist atomically with the assignment. `CrewGroupsService.assignCrewToJob` publishes it after its transaction (incarnation-scoped idempotency key: `job_crew_assignments` row id (a fresh row per assignment; removal only stamps `removedAt`), or a hash of each member assignment's `id@assignedAt` incarnation for ad-hoc sets — a crew re-assigned after removal, or an ad-hoc member re-assigned after declining (declined rows reactivate in place under the same id with a refreshed `assignedAt`), is a new event, not a dedupe, while an unchanged already-assigned retry keeps the original key); per-member `TechnicianAssigned` events are unchanged, and the HTTP crew-assignment response strips the event reference so its contract is unchanged. Crew-group creation stays Dispatch-UI-only; like `assign-technician`, the tool is registered/governed but not auto-discovered by the chat planner's mutate intent. Perf tool-count pin corrected 21 → 23 (recount: 5 estimator + 5 dispatcher + 1 scheduling + 4 office + 4 field + 4 costbook; the pin had already drifted by one).
