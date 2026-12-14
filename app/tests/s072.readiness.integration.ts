@@ -35,7 +35,7 @@ const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { migratio
 const prefixMigrations = manifest.migrations.slice(0, manifest.migrations.indexOf(CUTOFF_MIGRATION) + 1);
 const pendingMigrations = manifest.migrations.slice(prefixMigrations.length);
 
-// The 31 contract pairs whose migrations are after the cutoff, in
+// The 38 contract pairs whose migrations are after the cutoff, in
 // contract order. The 3 present pairs are proposals.final_price,
 // customers.deleted_at, and estimate_line_items.source_key.
 const EXPECTED_MISSING_COLUMNS = [
@@ -70,6 +70,13 @@ const EXPECTED_MISSING_COLUMNS = [
   "estimates.exclusions_reviewed_at",
   "estimates.price_sources_reviewed_at",
   "estimate_line_items.taxable",
+  "site_visits.scheduled_at",
+  "site_visits.captured_at",
+  "crew_groups.lead_user_id",
+  "crew_group_members.removed_at",
+  "job_crew_assignments.assignment_ids",
+  "site_visit_crew_assignments.member_user_ids",
+  "site_visit_crew_assignments.lead_user_id",
 ];
 
 function adminUrl(): string {
