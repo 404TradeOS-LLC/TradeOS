@@ -894,6 +894,8 @@ Labels should be applied consistently during triage. Do not create one-off label
 
 Scheduled and manually dispatched maintenance workflows may generate isolated pull requests for bounded CodeQL remediations or deterministic frontend ESLint fixes. They must preserve required repository checks, immutable action pinning, branch-current validation, and documentation governance. They may not write directly to `main` or autonomously change product behavior, database/schema/migrations, authentication/authorization/RLS, billing semantics, or production trust boundaries.
 
+The F3 supplier-price scheduled sync (`.github/workflows/f3-supplier-price-refresh.yml`, weekly) is report-only under the same rule: it fetches Jones & Sons through the wired fetcher, records structured blocked outcomes for the other 47802 suppliers, uploads the report artifact, and opens or updates one deduped lapse-alert issue when rows are lapsed or inside the runbook's 14-day lead window. It never writes the price corpus or stamps fresh observation dates; verified rows land only through a reviewed PR (see `docs/operations/f3-supplier-price-refresh-runbook.md`).
+
 The CodeQL autofix workflow pins `actions/github-script` v9.0.0 to an immutable commit. Its embedded script must remain compatible with the v9 execution contract: use the injected `github`, `context`, and `core` objects; do not call CommonJS `require('@actions/github')`; and do not redeclare the injected `getOctokit` parameter with `const` or `let`. Moving the action runtime major does not by itself authorize permission, trigger, product, schema, auth/RLS, billing, or production-trust changes.
 
 ### Non-main sprint synchronization
