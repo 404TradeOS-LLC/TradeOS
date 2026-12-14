@@ -144,3 +144,6 @@ S022 continues to resolve document branding from the canonical Brand Studio prof
 ## Empty brand colors save as unset — 2026-12-11 (D-870-1)
 
 A fresh organization whose brand colors were never chosen sends empty strings for `primaryColor`/`secondaryColor`/`accentColor` on every Brand Studio save; `normalizeOptionalColor` treated `""` as malformed and rejected the whole save (400), so logo uploads and other unrelated changes could not persist and the upload path never named the cause. Empty/whitespace colors now persist as `null` (unset, display defaults apply), matching every other optional profile field. A non-empty malformed color still rejects, with a field-naming message ("Primary color must be a valid hex color (for example #112233), or left blank.") that the save, upload, and removal paths all surface; the color fields also flag invalid values inline. Invoice/contract PDF titles guard near-white accents to ink (`readableAccentTitleColor`, D-870-2) so an ivory accent cannot render an invisible title.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): `DELETE /brand-studio/assets/:assetId` UUID-gates `:assetId` at the router; a malformed value returns `400 Validation failed` instead of a generic `500`. Well-formed IDs are unchanged.

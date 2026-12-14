@@ -307,3 +307,6 @@ never from a staff-recorded offline acceptance. Customers can see an approval mi
 but the customer projection strips all internal acceptance note/method, actor and
 recipient details, retaining only the offline source indicator. This route remains
 unreleased until reviewed and staged.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): a non-UUID path parameter now returns `400 Validation failed` before the controller; this is input validation only and changes no role, permission, or tenant-access rule. A well-formed UUID belonging to another organization still follows the existing authorization path.

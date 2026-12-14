@@ -841,3 +841,6 @@ recorded without those fields keep them absent and are never rewritten.
 ## Active crew GPS
 
 `team_time_live_locations` stores a single latest, optional device point per open `team_time_shifts` row. The shift owns the organization, worker and job identity. Location writes are scoped to the worker and the current share ID and are separate from time events. Clock-out deletes the row in the same transaction. Direct browser and regular app roles have no table access.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters on these routes are rejected with the central Zod `400 Validation failed` before the controller runs, instead of reaching Prisma's UUID columns and returning a generic `500`. Well-formed UUIDs, authorization, and tenant scoping are unchanged.

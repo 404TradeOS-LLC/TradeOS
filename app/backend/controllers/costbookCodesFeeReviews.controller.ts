@@ -34,7 +34,9 @@ export const codesFeeReviewsController = {
     requirePermissions(req, ["costbook.read"]);
     const projectId = req.query.projectId;
     if (typeof projectId !== "string" || !projectId) throw new ApiError(400, "projectId query parameter is required");
-    res.json(await service.list(requireOrgId(req), projectId));
+    // Malformed (non-UUID) query IDs are a client error: reject with the
+    // central Zod 400 before they reach Prisma's UUID column (#1427 sweep).
+    res.json(await service.list(requireOrgId(req), uuid.parse(projectId)));
   },
   async getById(req: Request, res: Response) {
     requirePermissions(req, ["costbook.read"]);

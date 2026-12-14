@@ -894,9 +894,22 @@ Project Athena A12 business tools (`app/modules/athena-tools/**`) add no new RES
 - exposes no separate tool-specific mutation endpoints;
 - plans tools by router intent only: `dispatch_overview` discovers the read-only
   dispatcher tools, `code_references` discovers the reviewed-reference tool,
-  and other read-only intents fall through to the draft path. Genuine mutations are still
-  denied (2026-11-25 draft-refusal regression fix - plain schedule questions
-  were previously denied as mutations or failed tool input validation).
+  and other read-only intents fall through to the draft path. Since 2026-12-14
+  a `mutate_business_record` request discovers exactly one mutating tool when
+  it parses exactly as an explicit-identifier assignment
+  (`app/modules/athena-router/assignRequest.ts`): `assign crew [group] <guid>
+  to job <guid>` / `assign technicians <guid>[, <guid>...] to job <guid>`
+  discovers `tradeos.athena.tools.scheduling.assign-crew`, and `assign
+  technician <guid> to job <guid> [as lead|technician|helper]` discovers
+  `tradeos.athena.tools.dispatcher.assign-technician`; `to this job` takes
+  the job id from `selectedScope.jobId`. Crew/technician names, partial ids,
+  unknown roles, and trailing extra instructions do not parse — name-based
+  resolution is not wired — and every other mutation keeps the prior
+  `needs_clarification` plan and policy denial. A discovered candidate runs
+  through the unchanged per-step `dispatch.manage` permission check,
+  security-risk engine, confirmation (including voice confirmation), and
+  action-engine gates; `overrideConflict`/`leadUserId` are not parseable from
+  chat and stay Dispatch UI actions. Request/response shape is unchanged.
 
 Each kernel response includes `contextUsed: Array<{ providerId: string; label: string; itemCount: number; claims?: Array<{ claimId: string; state: ClaimState }> }>` (AIE-005 Slice 4, 2026-12-02: each entry carries the claims built from its section — claim id + assembly state per claim). The array describes provider sections with a positive item count admitted to the assembled context for a generated draft or successful tool response. Requests without a contribution or without a draft or successful tool response return `[]`. Since DES-4 D3 (2026-12-11), an attached `selectedScope` also requests context assembly even when the message text matches no router keyword intent: `jobId` derives the `dispatch_overview` intent, `estimateId` derives `estimate_review`, and a bare `customerId` derives `customer_summary`; these are unioned with the router's requested intents. The request/response shapes are unchanged, and provider permission checks and RLS scoping still decide what is admitted — a scoped turn whose providers contribute nothing still returns `contextUsed: []`. An entry whose section yielded no claims omits the `claims` field. Claim ids are deterministic hashes and states are enums — the field carries no raw text, record ids, or internal source ids. The response exposes metadata only. HTTP errors generated before a kernel response retain their existing shape.
 
@@ -1740,3 +1753,21 @@ Authenticated `POST /api/v1/athena/chat` accepts optional `photo`, a canonical b
 The shared ABC import checks database capacity before each write batch. A capacity pause is an operator-visible partial run, not a successful sync. It does not change interactive Costbook search or customer pricing. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md).
 
 2026-12-11 (D-870-2): invoice and contract PDF titles render through `readableAccentTitleColor` — a near-white brand accent falls back to ink instead of an invisible title. No endpoint, lifecycle, or data change.
+
+## Malformed UUID parameters return 400 (2026-12-14)
+
+Following #1427 (invoices/proposals), the remaining routers now apply the
+same `uuidPathParam` gate: every UUID path parameter (for example
+`GET /api/v1/projects/undefined`, `GET /api/v1/customers/undefined`,
+`GET /api/v1/estimates/undefined`, `PATCH /api/v1/jobs/:jobId/tasks/undefined/status`,
+customer-portal, admin, costbook/codes, CRM, closeout, contracts,
+change-orders, intelligence, brand-studio, supplier, and Athena approval
+routes) is validated with `z.guid()` at the router and a malformed value
+returns the central `400` `Validation failed` response instead of reaching
+Prisma's UUID columns and returning a generic `500`. The permit-task and
+fee-review list `?projectId=` and CRM notes list `?entityId=` query
+parameters are validated the same way in their controllers. Non-UUID
+parameters are not gated: starter-catalog `:templateId` slugs, ABC
+`:itemNumber` values, and settings `:assetKey` enum keys keep their
+existing validation. Well-formed UUIDs, authentication, authorization, and
+tenant scoping are unchanged.

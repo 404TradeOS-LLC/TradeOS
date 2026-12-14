@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { NextFunction, Request, Response, Router } from "express";
+import { z } from "zod";
 import rateLimit from "express-rate-limit";
 import { SharedSupplierCronRateLimitStore } from "./supplierCronRateLimitStore";
 import { isCatalogEnabled } from "../../modules/supplier-integration/abcCatalog";
@@ -16,7 +17,27 @@ import { davisBaconController as davisBaconCtrl } from "../controllers/davisBaco
 import { costbookCodesJurisdictionController as codesJurisdictionCtrl } from "../controllers/costbookCodesJurisdiction.controller";
 import { costbookCodesIngestionController as codesIngestionCtrl } from "../controllers/costbookCodesIngestion.controller";
 
+// Same UUID path-param gate as jobs/expenses/crew-groups/invoices/proposals
+// routes (#1427): a malformed ID (e.g. /undefined) is a client error —
+// reject with the central Zod 400 before it reaches Prisma's UUID column
+// and falls through to a generic 500.
+const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value: string) => {
+  try {
+    z.guid().parse(value);
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+
+// :templateId is a starter-catalog slug and :itemNumber is an opaque ABC
+// item number, neither is a UUID, so they are intentionally not gated.
 export const costbookRouter = Router();
+costbookRouter.param("taskId", uuidPathParam);
+costbookRouter.param("feeReviewId", uuidPathParam);
+costbookRouter.param("estimateId", uuidPathParam);
+costbookRouter.param("id", uuidPathParam);
+costbookRouter.param("itemId", uuidPathParam);
 
 /**
  * Ingest-only router, mounted in server.ts after requireAuth but BEFORE

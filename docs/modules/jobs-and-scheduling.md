@@ -332,3 +332,6 @@ Job list summaries now include `updatedAt`. Missing or malformed revisions fail
 closed with refresh guidance; stale backend responses remain visible as errors.
 This connects the optional Job optimistic-concurrency API to normal UI actions;
 no lifecycle, role, tenant or migration semantics are changed.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): the jobs `:taskId` path parameter (the one param #1427 left unguarded) is now UUID-gated at the router like `:jobId`, `:proposalId`, and `:assignmentId`; malformed values return `400 Validation failed` before the controller. Well-formed IDs are unchanged.

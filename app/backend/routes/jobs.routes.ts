@@ -17,6 +17,7 @@ export const jobsRouter = Router();
 jobsRouter.param("proposalId", uuidPathParam);
 jobsRouter.param("jobId", uuidPathParam);
 jobsRouter.param("assignmentId", uuidPathParam);
+jobsRouter.param("taskId", uuidPathParam);
 jobsRouter.post("/", asyncHandler(jobsController.create));
 jobsRouter.post("/from-proposal/:proposalId", asyncHandler(jobsController.createFromAcceptedProposal));
 jobsRouter.get("/", asyncHandler(jobsController.list));

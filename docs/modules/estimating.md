@@ -295,3 +295,6 @@ On an authenticated estimate workspace, the **Customer materials checklist** pan
 No cost, unit price, line cost, margin, markup or estimate sell total is passed into the PDF renderer. A description that already contains a dollar-denominated amount is redacted. An estimate with no explicit material lines returns 409. Invalid material quantities also return 409. Assembly lines are **not** expanded: a top-level assembly may combine labor and materials and cannot be treated as a purchasable quantity. Such lines are counted for a printed warning and must be reviewed separately. The list is an unpriced purchasing aid, not a verified takeoff, supplier quote, purchase order or automatic customer communication.
 
 This is additive and read-only: no schema, Estimate pricing calculation, status, finalization, proposal, customer portal, or purchase/payment behavior changes. Repository/CI evidence and authenticated nonproduction review remain distinct from release acceptance.
+
+
+Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters on these routes are rejected with the central Zod `400 Validation failed` before the controller runs, instead of reaching Prisma's UUID columns and returning a generic `500`. Well-formed UUIDs, authorization, and tenant scoping are unchanged.

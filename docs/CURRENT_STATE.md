@@ -107,7 +107,7 @@ The Dec 14 integrated lifecycle acceptance run (staging, TEST Org, one persisted
 
 ## Crew groups (2026-12-14, branch `feat/crew-groups`)
 
-Beta fix-list item 16 implemented per the decided design (`docs/athena/roadmap/athena-scheduling-design.md` section 3.2, Option A): named crew groups (`crew_groups` + `crew_group_members` + `job_crew_assignments`, migration `20261214040000_add_crew_groups`, direct `org_id`, forced RLS, manager-only writes, portal sessions denied) with a `dispatch.manage`-gated API (`/api/v1/crew-groups`, `/api/v1/crew-assignments`) and a Crew groups panel on the Dispatch workspace showing each crew, its members/lead, and its assigned jobs. Assigning a crew composes the existing single-technician assignment path per member inside one transaction (conflicts refuse the whole crew; already-assigned members skip; explicit lead differing from the job's lead is a 409); crew removal removes exactly the assignment rows the crew assignment created. The Athena `assign-crew` tool (`tradeos.athena.tools.scheduling.assign-crew`, `dispatch.manage`, low risk, contextual confirmation) is registered in the production tool registry over a transactional crew service that requires the canonical `CrewAssigned` event (17th catalog event, incarnation-scoped idempotency key) to persist with the assignment; crew-group creation stays Dispatch-UI-only in v1, and like `assign-technician` the tool is registered/governed but not auto-discovered by the chat planner's mutate intent. Not yet wired: Today crew-group aggregation (Today still labels distinct people). Staging proof owed after merge + promotion: create a crew on Dispatch, assign it to a scheduled job, verify members appear as job assignments, remove the crew and verify only its assignments clear; assign a crew through Athena and verify the `CrewAssigned` event on `/athena/events`.
+Beta fix-list item 16 implemented per the decided design (`docs/athena/roadmap/athena-scheduling-design.md` section 3.2, Option A): named crew groups (`crew_groups` + `crew_group_members` + `job_crew_assignments`, migration `20261214040000_add_crew_groups`, direct `org_id`, forced RLS, manager-only writes, portal sessions denied) with a `dispatch.manage`-gated API (`/api/v1/crew-groups`, `/api/v1/crew-assignments`) and a Crew groups panel on the Dispatch workspace showing each crew, its members/lead, and its assigned jobs. Assigning a crew composes the existing single-technician assignment path per member inside one transaction (conflicts refuse the whole crew; already-assigned members skip; explicit lead differing from the job's lead is a 409); crew removal removes exactly the assignment rows the crew assignment created. The Athena `assign-crew` tool (`tradeos.athena.tools.scheduling.assign-crew`, `dispatch.manage`, low risk, contextual confirmation) is registered in the production tool registry over a transactional crew service that requires the canonical `CrewAssigned` event (17th catalog event, incarnation-scoped idempotency key) to persist with the assignment; crew-group creation stays Dispatch-UI-only in v1. The chat planner auto-discovers `assign-crew` and `assign-technician` from exactly-parsed explicit-identifier mutate requests (`app/modules/athena-router/assignRequest.ts`: crew/technician GUID in the message, job GUID in the message or selected scope; name-based resolution is not wired and unparseable requests stay denied), executing through the unchanged permission/security/confirmation/action-engine gates. Not yet wired: Today crew-group aggregation (Today still labels distinct people). Staging proof owed after merge + promotion: create a crew on Dispatch, assign it to a scheduled job, verify members appear as job assignments, remove the crew and verify only its assignments clear; assign a crew through Athena and verify the `CrewAssigned` event on `/athena/events`.
 
 ## Invoice detail Relationship links (2026-12-11, branch `feat/invoice-relationship-links`)
 
@@ -2969,3 +2969,31 @@ Empty brand colors now save as unset instead of rejecting every Brand Studio sav
 ## Invoice detail links the governing contract — 2026-12-14 (branch `feat/invoice-contract-relation`, PR pending)
 
 #1409 linked the related Estimate and Proposal on invoice detail and left Contract unlinked because invoices carry no contract foreign key and no selection rule existed. The rule now implemented is Forge's recommendation under Billy's Dec 7, 2026 use-the-recommendation rule: invoice reads resolve `contractRelation` at read time to the most recently signed contract on the invoice's project (legacy signed rows without `signedAt` rank by `createdAt`; draft/sent/viewed/voided contracts are never eligible), tenant-scoped through the project. Equally recent signed contracts resolve as `ambiguous` and no signed contract as `none`, both with no contract id — the detail page's Billing card links a resolved contract directly and otherwise links the project's contracts list (`?tab=contracts`) instead of guessing which agreement governs. No schema, migration, permission, or RLS change; the response field is additive. Regression coverage: `app/tests/invoices.contract-relation.test.ts` asserts the resolver and the real serializer/service output, plus the invoice detail page test. This is branch source only until exact-head hosted CI, review, and merge; staging acceptance (invoice on a project with a signed contract links it; a project with none links the contracts list) is still owed after merge and promotion.
+
+## UUID-gate sweep for remaining routers (2026-12-14, branch `fix/uuid-gate-sweep-remaining-routers`)
+
+Follow-up from #1427, whose Known Limitations/Follow-Up named the remaining
+routers (and the unguarded jobs `:taskId`). Audit of every
+`app/backend/routes/*.ts` router on `origin/main` `7a1ef502` found the
+malformed-UUID → generic-`500` defect still reachable on admin, AI estimate
+assist, brand studio, change orders, closeout, contracts, cost database
+(`:subcategoryId`), costbook codes (permit-task/fee-review/estimate IDs),
+CRM (customers/addresses/equipment/job-notes/invoice-payments), customer
+portal, equipment, estimate engine, intelligence, jobs `:taskId`, labor,
+materials, project-customer-scope, projects (including site-visit/file/task
+IDs), proposal generator, and suppliers; several other routers
+(assemblies, Athena approvals/observability, costbook `:id`, knowledge
+passage, supplier-integration queue) were already safe only because their
+controllers parsed the param. All UUID path parameters are now gated at the
+router with the established `uuidPathParam`/`z.guid()` pattern returning the
+central `400 Validation failed`, and the three raw UUID query parameters
+(permit-task/fee-review `?projectId=`, CRM notes `?entityId=`) are validated
+in their controllers. Non-UUID params are deliberately not gated:
+starter-catalog `:templateId` slugs, ABC `:itemNumber`, and settings
+`:assetKey`. No schema, permission, or tenant-scope change. Coverage:
+`app/tests/routes.uuid-param-sweep.test.ts` and
+`app/tests/uuid-query-param.controllers.test.ts` (61 cases; 51 failed
+pre-fix, all pass post-fix, including slug/item-number/asset-key routing
+controls). Branch source only until exact-head CI, review, merge, and
+promotion; staging re-verification owed after merge (e.g.
+`GET /api/v1/projects/undefined` returns 400).
