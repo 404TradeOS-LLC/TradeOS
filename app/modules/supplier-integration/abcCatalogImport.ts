@@ -18,6 +18,13 @@ import type {
  * - Checkpoint-after-commit: each page is upserted in one transaction and
  *   the run row's `checkpoint_page` + counts are persisted only after that
  *   transaction commits. Re-running continues from `checkpoint_page + 1`.
+ * - Hierarchy seed runs before the first item page, so a resume whose
+ *   checkpoint is past page 0 proves the seed already committed in an
+ *   earlier attempt: the resume skips the seed and starts at the item
+ *   checkpoint instead of re-seeding every hierarchy page first (run
+ *   49243603358 died on hierarchy page 143/183 with item checkpoint 219,
+ *   never reaching item pages 220-259). A checkpoint-0 resume has no such
+ *   proof and re-seeds in full.
  * - Content-hash upsert keyed on `item_number`: SHA-256 over the
  *   canonicalized stored fields. Hash-identical rows are touched
  *   (`last_seen_at`) only, so a second identical run is 0 adds / 0 updates.
@@ -665,16 +672,28 @@ export async function runFullCatalogImport(
     const checkBatchHeadroom = () => checkHeadroom(db, report, headroom, "catalog_import_capacity_pause");
     log(`[abc-catalog-import] run ${run.id} headroom ok: ${report.databaseFreeBytes} bytes free`);
 
-    // Hierarchy seed (idempotent upsert; re-run in full on resume).
-    failurePhase = "hierarchy seed";
-    await seedHierarchy(db, catalog, report, {
-      now,
-      log,
-      onPage: async (page) => {
-        failurePage = page;
-        await checkBatchHeadroom();
-      },
-    });
+    // Hierarchy seed (idempotent upsert). It runs before the first item
+    // page, so on a resume with a committed item checkpoint the seed is
+    // already done — re-running it in full burned ~90 min of provider
+    // time before the resume reached its checkpoint, and a stall in the
+    // re-seed (run 49243603358, hierarchy page 143/183, item checkpoint
+    // 219) left the remaining item pages unreached. Skip straight to the
+    // checkpoint in that case. Fresh runs and checkpoint-0 resumes have
+    // no proof the seed committed, so they seed in full. Remaining item
+    // pages still upsert their own payload hierarchy paths in-page.
+    if (options.resumeRunId && report.checkpointPage > 0) {
+      log(`[abc-catalog-import] run ${run.id} resume checkpoint ${report.checkpointPage}: hierarchy seed already committed before item pages; skipping re-seed, starting at item page ${report.checkpointPage + 1}`);
+    } else {
+      failurePhase = "hierarchy seed";
+      await seedHierarchy(db, catalog, report, {
+        now,
+        log,
+        onPage: async (page) => {
+          failurePage = page;
+          await checkBatchHeadroom();
+        },
+      });
+    }
 
     // Item pages from the checkpoint.
     failurePhase = "item pages";

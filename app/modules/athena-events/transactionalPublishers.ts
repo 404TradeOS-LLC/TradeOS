@@ -1,3 +1,4 @@
+import { CrewGroupsService } from "../crew-groups/service";
 import { EstimateEngineService } from "../estimate-engine/service";
 import { JobsService } from "../jobs/service";
 import { ProposalsService } from "../proposals/service";
@@ -28,6 +29,12 @@ export class TransactionalJobsService extends JobsService {
 
   override complete(...args: Parameters<JobsService["complete"]>) {
     return runWithRequiredCanonicalEvents(["WorkCompleted"], () => super.complete(...args));
+  }
+}
+
+export class TransactionalCrewGroupsService extends CrewGroupsService {
+  override assignCrewToJob(...args: Parameters<CrewGroupsService["assignCrewToJob"]>) {
+    return runWithRequiredCanonicalEvents(["CrewAssigned"], () => super.assignCrewToJob(...args));
   }
 }
 

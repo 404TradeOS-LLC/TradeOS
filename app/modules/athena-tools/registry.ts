@@ -19,6 +19,7 @@ import type { AthenaToolRegistry } from "../athena-tool-registry/registry";
 
 import { CrmService } from "../crm/service";
 import {
+  TransactionalCrewGroupsService,
   TransactionalEstimateEngineService,
   TransactionalJobsService,
 } from "../athena-events/transactionalPublishers";
@@ -38,6 +39,8 @@ import { createAssignTechnicianTool } from "./dispatcher/assignTechnician.tool";
 import { createOptimizeDayTool } from "./dispatcher/optimizeDay.tool";
 import { createActiveJobsTool } from "./dispatcher/activeJobs.tool";
 import { createWeatherImpactTool } from "./dispatcher/weatherImpact.tool";
+
+import { createAssignCrewTool } from "./scheduling/assignCrew.tool";
 
 import { createCustomerSearchTool } from "./office/searchCustomers.tool";
 import { createCustomerSummarizeTool } from "./office/summarizeCustomer.tool";
@@ -60,6 +63,7 @@ export function createProductionAthenaToolRegistry(): AthenaToolRegistry {
   const crm = new CrmService();
   const estimateEngine = new TransactionalEstimateEngineService();
   const jobs = new TransactionalJobsService();
+  const crewGroups = new TransactionalCrewGroupsService();
   const invoices = new InvoicesService();
   const projectTasks = new ProjectTasksService();
   const costDatabase = new CostDatabaseService();
@@ -77,6 +81,8 @@ export function createProductionAthenaToolRegistry(): AthenaToolRegistry {
     createOptimizeDayTool({ jobs }),
     createActiveJobsTool({ jobs }),
     createWeatherImpactTool(),
+
+    createAssignCrewTool({ crewGroups }),
 
     createCustomerSearchTool({ crm }),
     createCustomerSummarizeTool({ crm }),

@@ -1,8 +1,26 @@
-import { Router } from "express";
+import { NextFunction, Request, Response, Router } from "express";
+import { z } from "zod";
 import { proposalsController as ctrl } from "../controllers/proposals.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
 
+// Same UUID path-param gate as jobs/expenses/crew-groups routes: a malformed
+// ID (e.g. GET /proposals/undefined, Dec 14 lifecycle) is a client error —
+// reject with the central Zod 400 before it reaches Prisma's UUID column
+// and falls through to a generic 500.
+const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value: string) => {
+  try {
+    z.guid().parse(value);
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const proposalsRouter = Router();
+proposalsRouter.param("id", uuidPathParam);
+proposalsRouter.param("projectId", uuidPathParam);
+proposalsRouter.param("selectionId", uuidPathParam);
+proposalsRouter.param("allowanceId", uuidPathParam);
 
 proposalsRouter.get("/", asyncHandler(ctrl.listOrganizationQueue));
 proposalsRouter.get("/by-project/:projectId", asyncHandler(ctrl.listByProject));

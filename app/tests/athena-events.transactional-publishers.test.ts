@@ -6,10 +6,12 @@ jest.mock("../modules/athena-events/transactionalContext", () => ({
   runWithRequiredCanonicalEvents,
 }));
 
+import { CrewGroupsService } from "../modules/crew-groups/service";
 import { EstimateEngineService } from "../modules/estimate-engine/service";
 import { JobsService } from "../modules/jobs/service";
 import { ProposalsService } from "../modules/proposals/service";
 import {
+  TransactionalCrewGroupsService,
   TransactionalEstimateEngineService,
   TransactionalJobsService,
   TransactionalProposalsService,
@@ -26,6 +28,7 @@ describe("transactional publisher service contracts", () => {
     [TransactionalJobsService, JobsService.prototype, "schedule", "JobScheduled", ["job-1", { orgId: "org-1" }]],
     [TransactionalJobsService, JobsService.prototype, "addAssignment", "TechnicianAssigned", ["job-1", { orgId: "org-1" }]],
     [TransactionalJobsService, JobsService.prototype, "complete", "WorkCompleted", ["job-1", { orgId: "org-1" }]],
+    [TransactionalCrewGroupsService, CrewGroupsService.prototype, "assignCrewToJob", "CrewAssigned", [{ jobId: "job-1", orgId: "org-1" }]],
     [TransactionalProposalsService, ProposalsService.prototype, "send", "ProposalSent", ["proposal-1", "org-1", "owner-1"]],
   ])("wraps %p.%s with required event %s", async (ServiceClass, basePrototype, methodName, eventType, args) => {
     const result = { ok: true };

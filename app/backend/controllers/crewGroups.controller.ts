@@ -88,7 +88,14 @@ export const crewGroupsController = {
   async assignCrewToJob(req: Request, res: Response) {
     const auth = requirePermissions(req, ["dispatch.manage"]);
     const body = assignCrewSchema.parse(req.body);
-    res.status(201).json(await service.assignCrewToJob({ ...body, orgId: requireOrgId(req), actor: auth }));
+    // athenaEvent is the service's canonical-event reference for Athena
+    // tool results; the HTTP contract stays the assignment DTO alone.
+    const { athenaEvent: _athenaEvent, ...assignment } = await service.assignCrewToJob({
+      ...body,
+      orgId: requireOrgId(req),
+      actor: auth,
+    });
+    res.status(201).json(assignment);
   },
   async listJobCrewAssignments(req: Request, res: Response) {
     const auth = requirePermissions(req, ["dispatch.manage"]);

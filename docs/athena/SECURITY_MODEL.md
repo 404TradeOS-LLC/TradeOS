@@ -361,9 +361,22 @@ a technician sees only their own active jobs. Customer contact details are
 omitted from the tool's output by design. The tool is read-only, low risk,
 never requires confirmation, and writes nothing.
 
+The `tradeos.athena.tools.scheduling.assign-crew` tool (2026-12-14) is a
+mutating dispatch tool, so it is not intent-discovered: like
+`assign-technician` it is registered and governed but the chat planner's
+mutate intent still clarifies instead of calling it. It declares
+`dispatch.manage` (owner/admin/dispatcher; technicians refused at
+discovery and again by the crew service's manager check), takes its actor
+and org only from the execution context, and delegates to the
+transactional crew service so the canonical `CrewAssigned` event persists
+atomically with the assignment or the action rolls back. Crew-group
+creation remains a Dispatch UI action; the tool assigns existing groups
+or ad-hoc technician sets only, and every job/group/member id is resolved
+inside the caller's org under forced RLS.
+
 ## A12.1 transactional event security invariant
 
-For the six required canonical business events, event persistence now participates in the same database transaction as the authorized business mutation. This does not move authorization into the event layer: identity, organization scope, permissions, object-scope checks, approval policy, service validation, and forced RLS remain authoritative before and during the mutation. A required event-persistence failure rolls the authorized business mutation back; it never creates a permission bypass or cross-tenant fallback. Subscriber delivery remains asynchronous after commit.
+For the required canonical business events (the original six, plus CrewAssigned since 2026-12-14), event persistence now participates in the same database transaction as the authorized business mutation. This does not move authorization into the event layer: identity, organization scope, permissions, object-scope checks, approval policy, service validation, and forced RLS remain authoritative before and during the mutation. A required event-persistence failure rolls the authorized business mutation back; it never creates a permission bypass or cross-tenant fallback. Subscriber delivery remains asynchronous after commit.
 
 ## S025 generation metadata invariant
 

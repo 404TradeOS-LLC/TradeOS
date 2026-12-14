@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-08-09
+last_verified: 2026-12-14
 source_of_truth: true
 ---
 
@@ -29,6 +29,7 @@ ID, idempotency key, and safe metadata.
 | `JobApproved` | Customer approval creates job-ready work | Scheduling recommendations |
 | `JobScheduled` | Job receives schedule window | Dispatch board, technician notification |
 | `TechnicianAssigned` | Technician assignment created | Field briefing |
+| `CrewAssigned` | Crew group (or ad-hoc technician set) assigned to a job as one unit | Dispatch board, field briefing |
 | `TechnicianArrived` | Technician reaches site | Customer communication, activity |
 | `WorkStarted` | Field work begins | Owner/dispatcher visibility |
 | `WorkCompleted` | Field work marked complete | Invoice readiness |

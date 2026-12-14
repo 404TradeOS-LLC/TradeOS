@@ -119,13 +119,24 @@ line. Progress invoices scale the sell total and tax composition by
 `lineItems` override estimate resolution and retain their supplied values;
 estimate allocation applies only when `lineItems` are absent or empty. Custom
 `lineItems` remain an explicit direct-input path and retain their existing
-behavior. A proposal created from the project carries no estimate
-(`estimateId: null`); an invoice request that names such a proposal without an
-`estimateId` is valid and creates the invoice from the supplied manual line
-items. The estimate-link guard rejects only a present `estimateId` that
-differs from the proposal's — `null` and absent are both "no estimate", not a
-mismatch (fixed 2026-11-25; the S069 browser-evidence run failed with 409 on
-this path before the fix). Invoice-backed estimate creation rejects draft estimates. The
+behavior. Naming an accepted proposal without an `estimateId` prices from
+that proposal: when the proposal is linked to an estimate, the estimate is
+derived from the proposal (its lines carry the allocation of the proposal's
+`finalPrice`, and the persisted invoice records both IDs; manual line items
+never inherit the estimate, so a manual draft stays line-editable). A
+proposal created from the project carries no estimate (`estimateId: null`);
+naming such a proposal without an `estimateId` creates the invoice from the
+supplied manual line items, and with no line items returns `400` (nothing to
+price from). Derivation requires the proposal to be named explicitly: a
+request carrying only `projectId` (no `estimateId`, no `proposalId`, no
+non-empty `lineItems`) returns `400` and never prices from the latest
+accepted proposal on the project. The estimate-link guard rejects only a present `estimateId` that
+differs from the proposal's, with a `409` naming both IDs — an omitted
+`estimateId` is never a mismatch (2026-11-25 fixed the estimate-less case;
+2026-12-14 lifecycle acceptance found the estimate-linked proposal-only case
+still 409ing with the literal `undefined` in the message). Malformed
+(non-UUID) `:id`/`:projectId` path parameters on the invoice routes return
+`400` validation errors, never `500`. Invoice-backed estimate creation rejects draft estimates. The
 invoice persists `subtotal`, `taxPct`, and `taxAmount`; when an accepted
 proposal changes the total, the estimate's persisted tax composition is scaled
 proportionally so `subtotal + taxAmount = amount` without inventing a new tax

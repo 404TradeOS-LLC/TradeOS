@@ -115,7 +115,11 @@ const MAX_RESPONSE_BYTES = 2_000_000;
  * returning the package price labelled with the normalized unit would
  * overstate it by the package quantity. Per the runbook, such rows are
  * unverifiable until a proven conversion is recorded — never guessed
- * from the material name.
+ * from the material name. GAL/GALLON are deliberately absent: every
+ * Jones & Sons GAL baseline row is normalized per gallon from a
+ * 5-gallon bucket (e.g. clear liquid release $24.75/GAL), so the
+ * variant price is the bucket price — the 2026-12-14 scheduled run
+ * (issue #1425) labelled $123.76 as per-GAL before this guard.
  */
 const PURCHASE_UNITS = new Set([
   "EA",
@@ -123,8 +127,6 @@ const PURCHASE_UNITS = new Set([
   "BAG",
   "BOX",
   "CAN",
-  "GAL",
-  "GALLON",
   "LOAD",
   "PAIL",
   "PALLET",
