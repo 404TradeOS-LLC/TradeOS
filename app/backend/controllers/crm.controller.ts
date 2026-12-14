@@ -204,7 +204,10 @@ export const crmCustomersController = {
 export const crmNotesController = {
   async list(req: Request, res: Response) {
     requireRoles(req, ["owner", "dispatcher", "technician"]);
-    res.json(await service.listNotes(requireOrgId(req), req.query.entityType as "customer" | "job", String(req.query.entityId ?? "")));
+    // Malformed (non-UUID) query IDs are a client error: reject with the
+    // central Zod 400 before they reach Prisma's UUID column (#1427 sweep).
+    const entityId = z.guid().parse(req.query.entityId);
+    res.json(await service.listNotes(requireOrgId(req), req.query.entityType as "customer" | "job", entityId));
   },
   async create(req: Request, res: Response) {
     const auth = requireRoles(req, ["owner", "dispatcher", "technician"]);
