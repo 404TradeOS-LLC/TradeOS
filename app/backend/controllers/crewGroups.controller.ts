@@ -28,6 +28,11 @@ const crewMemberSchema = z.object({
   userId: z.guid(),
 });
 
+const assignCrewToSiteVisitSchema = z.object({
+  siteVisitId: z.guid(),
+  crewGroupId: z.guid(),
+});
+
 const assignCrewSchema = z
   .object({
     jobId: z.guid(),
@@ -100,6 +105,26 @@ export const crewGroupsController = {
   async listJobCrewAssignments(req: Request, res: Response) {
     const auth = requirePermissions(req, ["dispatch.manage"]);
     res.json(await service.listJobCrewAssignments(req.params.jobId, requireOrgId(req), auth));
+  },
+  async assignCrewToSiteVisit(req: Request, res: Response) {
+    const auth = requirePermissions(req, ["dispatch.manage"]);
+    const body = assignCrewToSiteVisitSchema.parse(req.body);
+    res.status(201).json(
+      await service.assignCrewToSiteVisit({ ...body, orgId: requireOrgId(req), actor: auth })
+    );
+  },
+  async listSiteVisitCrewAssignments(req: Request, res: Response) {
+    const auth = requirePermissions(req, ["dispatch.manage"]);
+    res.json(await service.listSiteVisitCrewAssignments(req.params.siteVisitId, requireOrgId(req), auth));
+  },
+  async removeCrewFromSiteVisit(req: Request, res: Response) {
+    const auth = requirePermissions(req, ["dispatch.manage"]);
+    res.json(
+      await service.removeCrewFromSiteVisit(req.params.siteVisitCrewAssignmentId, {
+        orgId: requireOrgId(req),
+        actor: auth,
+      })
+    );
   },
   async removeCrewFromJob(req: Request, res: Response) {
     const auth = requirePermissions(req, ["dispatch.manage"]);

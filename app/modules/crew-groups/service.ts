@@ -8,12 +8,15 @@ import { JobsService } from "../jobs/service";
 import {
   AssignCrewResultDTO,
   AssignCrewToJobInput,
+  AssignCrewToSiteVisitInput,
   AthenaCrewEventRef,
   CreateCrewGroupInput,
   CrewGroupDTO,
   CrewMemberInput,
   JobCrewAssignmentDTO,
   MAX_CREW_MEMBERS,
+  SiteVisitCrewAssignmentDTO,
+  SiteVisitCrewAssignmentMemberDTO,
   UpdateCrewGroupInput,
 } from "./types";
 
@@ -36,6 +39,11 @@ const crewGroupInclude = {
   jobAssignments: {
     where: { removedAt: null },
     include: { job: true },
+    orderBy: [{ assignedAt: "desc" }],
+  },
+  siteVisitAssignments: {
+    where: { removedAt: null },
+    include: { siteVisit: { include: { project: true } } },
     orderBy: [{ assignedAt: "desc" }],
   },
 } satisfies Prisma.CrewGroupInclude;
@@ -65,7 +73,11 @@ export class CrewGroupsService {
       orderBy: [{ name: "asc" }],
     });
     const roles = await this.memberRoles(orgId, rows.flatMap((row) => row.members.map((member) => member.userId)));
-    return rows.map((row) => toCrewGroupDTO(row, roles));
+    const snapshotMembers = await this.resolveSnapshotMembers(
+      orgId,
+      rows.flatMap((row) => row.siteVisitAssignments.flatMap((assignment) => assignment.memberUserIds))
+    );
+    return rows.map((row) => toCrewGroupDTO(row, roles, snapshotMembers));
   }
 
   /** Org members who can be crew (assignable roles), for the member picker. */
@@ -90,7 +102,11 @@ export class CrewGroupsService {
     assertManager(actor.role);
     const row = await this.findGroupOrThrow(this.db, crewGroupId, orgId);
     const roles = await this.memberRoles(orgId, row.members.map((member) => member.userId));
-    return toCrewGroupDTO(row, roles);
+    const snapshotMembers = await this.resolveSnapshotMembers(
+      orgId,
+      row.siteVisitAssignments.flatMap((assignment) => assignment.memberUserIds)
+    );
+    return toCrewGroupDTO(row, roles, snapshotMembers);
   }
 
   async createCrewGroup(input: CreateCrewGroupInput): Promise<CrewGroupDTO> {
@@ -496,6 +512,171 @@ export class CrewGroupsService {
     return rows.map(toJobCrewAssignmentDTO);
   }
 
+  /**
+   * Assign a named crew group to a scheduled site visit, atomically.
+   * Unlike a job, a site visit has no per-technician assignment
+   * primitive to compose, so the site_visit_crew_assignments row is
+   * the assignment and snapshots the group's active members and lead:
+   * later membership or lead changes do not rewrite who was sent or
+   * who led them. Duplicate active
+   * assignment is a 409, matching assignCrewToJob; members must all be
+   * assignable crew or nobody is assigned (one transaction).
+   */
+  async assignCrewToSiteVisit(input: AssignCrewToSiteVisitInput): Promise<SiteVisitCrewAssignmentDTO> {
+    assertManager(input.actor.role);
+    const created = await runInDatabaseTransaction(this.db, async (tx) => {
+      const visit = await tx.siteVisit.findFirst({
+        where: { id: input.siteVisitId, project: { orgId: input.orgId } },
+        include: { project: true },
+      });
+      if (!visit) throw new ApiError(404, `Site visit ${input.siteVisitId} not found`);
+
+      const group = await tx.crewGroup.findFirst({
+        where: { id: input.crewGroupId, orgId: input.orgId },
+        include: { members: { where: { removedAt: null }, orderBy: [{ joinedAt: "asc" }, { createdAt: "asc" }] } },
+      });
+      if (!group || !group.isActive) throw new ApiError(404, `Crew group ${input.crewGroupId} not found`);
+      const memberUserIds = group.members.map((member) => member.userId);
+      if (memberUserIds.length === 0) throw new ApiError(409, "Crew group has no active members");
+      if (memberUserIds.length > MAX_CREW_MEMBERS) {
+        throw new ApiError(409, `A crew can have at most ${MAX_CREW_MEMBERS} members`);
+      }
+      const existingCrew = await tx.siteVisitCrewAssignment.findFirst({
+        where: { orgId: input.orgId, siteVisitId: visit.id, crewGroupId: group.id, removedAt: null },
+      });
+      if (existingCrew) throw new ApiError(409, "Crew already assigned to this site visit");
+      await this.assertAssignableCrew(tx, input.orgId, memberUserIds);
+      // Snapshot the lead alongside the members: later group edits
+      // (lead changed, or lead removed from the group, which clears
+      // CrewGroup.leadUserId) must not relabel or strip this
+      // assignment's lead. A group lead who is not an active member
+      // snapshots as null — nobody in the sent crew is marked lead.
+      const leadUserId =
+        group.leadUserId && memberUserIds.includes(group.leadUserId) ? group.leadUserId : null;
+
+      let row;
+      try {
+        row = await tx.siteVisitCrewAssignment.create({
+          data: {
+            orgId: input.orgId,
+            siteVisitId: visit.id,
+            crewGroupId: group.id,
+            assignedById: input.actor.userId,
+            memberUserIds,
+            leadUserId,
+          },
+          include: { crewGroup: true },
+        });
+      } catch (error) {
+        if (isUniqueConstraintViolation(error)) throw new ApiError(409, "Crew already assigned to this site visit");
+        throw error;
+      }
+
+      await tx.activityEvent.create({
+        data: {
+          orgId: input.orgId,
+          entityType: "project",
+          entityId: visit.projectId,
+          eventType: "site_visit.crew_assigned",
+          title: `Crew ${group.name} assigned to site visit for ${visit.project.name}`,
+          actorUserId: input.actor.userId,
+          metadataJson: {
+            siteVisitId: visit.id,
+            crewGroupId: group.id,
+            crewAssignmentId: row.id,
+            leadUserId,
+            memberUserIds,
+          } as Prisma.InputJsonValue,
+          occurredAt: new Date(),
+        },
+      });
+      return row;
+    });
+    const resolved = await this.resolveSnapshotMembers(input.orgId, created.memberUserIds);
+    return toSiteVisitCrewAssignmentDTO(created, resolved);
+  }
+
+  async listSiteVisitCrewAssignments(
+    siteVisitId: string,
+    orgId: string,
+    actor: { role: string }
+  ): Promise<SiteVisitCrewAssignmentDTO[]> {
+    assertManager(actor.role);
+    const visit = await this.db.siteVisit.findFirst({
+      where: { id: siteVisitId, project: { orgId } },
+      select: { id: true },
+    });
+    if (!visit) throw new ApiError(404, `Site visit ${siteVisitId} not found`);
+    const rows = await this.db.siteVisitCrewAssignment.findMany({
+      where: { orgId, siteVisitId, removedAt: null },
+      include: { crewGroup: true },
+      orderBy: [{ assignedAt: "asc" }],
+    });
+    const resolved = await this.resolveSnapshotMembers(orgId, rows.flatMap((row) => row.memberUserIds));
+    return rows.map((row) => toSiteVisitCrewAssignmentDTO(row, resolved));
+  }
+
+  /** Compensating action for assignCrewToSiteVisit: soft-removes the row. */
+  async removeCrewFromSiteVisit(
+    siteVisitCrewAssignmentId: string,
+    input: { orgId: string; actor: AssignCrewToSiteVisitInput["actor"] }
+  ): Promise<SiteVisitCrewAssignmentDTO> {
+    assertManager(input.actor.role);
+    const updated = await runInDatabaseTransaction(this.db, async (tx) => {
+      const row = await tx.siteVisitCrewAssignment.findFirst({
+        where: { id: siteVisitCrewAssignmentId, orgId: input.orgId, removedAt: null },
+        include: { crewGroup: true, siteVisit: { include: { project: true } } },
+      });
+      if (!row) throw new ApiError(404, `Site visit crew assignment ${siteVisitCrewAssignmentId} not found`);
+      const removed = await tx.siteVisitCrewAssignment.update({
+        where: { id: row.id },
+        data: { removedAt: new Date() },
+        include: { crewGroup: true },
+      });
+      await tx.activityEvent.create({
+        data: {
+          orgId: input.orgId,
+          entityType: "project",
+          entityId: row.siteVisit.projectId,
+          eventType: "site_visit.crew_removed",
+          title: `Crew ${row.crewGroup.name} removed from site visit for ${row.siteVisit.project.name}`,
+          actorUserId: input.actor.userId,
+          metadataJson: {
+            siteVisitId: row.siteVisitId,
+            crewGroupId: row.crewGroupId,
+            crewAssignmentId: row.id,
+          } as Prisma.InputJsonValue,
+          occurredAt: new Date(),
+        },
+      });
+      return removed;
+    });
+    const resolved = await this.resolveSnapshotMembers(input.orgId, updated.memberUserIds);
+    return toSiteVisitCrewAssignmentDTO(updated, resolved);
+  }
+
+  /**
+   * Resolve snapshotted member ids for display (name/email/role) via
+   * org memberships, the same read listAssignableMembers uses. A
+   * snapshot id that no longer resolves (membership deleted) is kept
+   * with null name/role rather than dropped: the snapshot is the
+   * record of who was sent.
+   */
+  private async resolveSnapshotMembers(
+    orgId: string,
+    userIds: string[]
+  ): Promise<Map<string, { name: string | null; email: string; role: string | null }>> {
+    const ids = uniqueValues(userIds);
+    if (ids.length === 0) return new Map();
+    const rows = await this.db.organizationMembership.findMany({
+      where: { orgId, userId: { in: ids } },
+      include: { user: true },
+    });
+    return new Map(
+      rows.map((row) => [row.userId, { name: row.user.fullName, email: row.user.email, role: row.role }])
+    );
+  }
+
   private async findGroupOrThrow(
     db: PrismaClient | Prisma.TransactionClient,
     crewGroupId: string,
@@ -589,7 +770,11 @@ function mapCrewGroupConstraintError(error: unknown, name: string): Error {
   return error as Error;
 }
 
-function toCrewGroupDTO(row: CrewGroupRow, roles: Map<string, string>): CrewGroupDTO {
+function toCrewGroupDTO(
+  row: CrewGroupRow,
+  roles: Map<string, string>,
+  snapshotMembers: Map<string, { name: string | null; email: string; role: string | null }>
+): CrewGroupDTO {
   return {
     id: row.id,
     orgId: row.orgId,
@@ -615,6 +800,15 @@ function toCrewGroupDTO(row: CrewGroupRow, roles: Map<string, string>): CrewGrou
       scheduledEnd: assignment.job.scheduledEnd?.toISOString() ?? null,
       assignedAt: assignment.assignedAt.toISOString(),
     })),
+    assignedSiteVisits: row.siteVisitAssignments.map((assignment) => ({
+      siteVisitCrewAssignmentId: assignment.id,
+      siteVisitId: assignment.siteVisitId,
+      projectId: assignment.siteVisit.projectId,
+      projectName: assignment.siteVisit.project.name,
+      scheduledAt: assignment.siteVisit.scheduledAt?.toISOString() ?? null,
+      assignedAt: assignment.assignedAt.toISOString(),
+      members: toSnapshotMemberDTOs(assignment.memberUserIds, assignment.leadUserId, snapshotMembers),
+    })),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -639,5 +833,48 @@ function toJobCrewAssignmentDTO(row: {
     assignedAt: row.assignedAt.toISOString(),
     removedAt: row.removedAt?.toISOString() ?? null,
     assignmentIds: row.assignmentIds,
+  };
+}
+
+function toSnapshotMemberDTOs(
+  memberUserIds: string[],
+  leadUserId: string | null,
+  resolved: Map<string, { name: string | null; email: string; role: string | null }>
+): SiteVisitCrewAssignmentMemberDTO[] {
+  return memberUserIds.map((userId) => {
+    const member = resolved.get(userId);
+    return {
+      userId,
+      name: member?.name ?? null,
+      email: member?.email ?? "",
+      role: member?.role ?? null,
+      isLead: leadUserId === userId,
+    };
+  });
+}
+
+function toSiteVisitCrewAssignmentDTO(
+  row: {
+    id: string;
+    siteVisitId: string;
+    crewGroupId: string;
+    crewGroup: { name: string };
+    assignedById: string;
+    assignedAt: Date;
+    removedAt: Date | null;
+    memberUserIds: string[];
+    leadUserId: string | null;
+  },
+  resolved: Map<string, { name: string | null; email: string; role: string | null }>
+): SiteVisitCrewAssignmentDTO {
+  return {
+    id: row.id,
+    siteVisitId: row.siteVisitId,
+    crewGroupId: row.crewGroupId,
+    crewGroupName: row.crewGroup.name,
+    assignedById: row.assignedById,
+    assignedAt: row.assignedAt.toISOString(),
+    removedAt: row.removedAt?.toISOString() ?? null,
+    members: toSnapshotMemberDTOs(row.memberUserIds, row.leadUserId, resolved),
   };
 }

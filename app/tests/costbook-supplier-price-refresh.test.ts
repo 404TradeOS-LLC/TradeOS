@@ -18,6 +18,30 @@ const jonesRow: SupplierPriceObservation = {
   sourceUrl: "https://jonesandsons.com/products/8-3-hole-block",
 };
 
+const menardsRow: SupplierPriceObservation = {
+  supplier: "Menards",
+  supplierCode: "MENARDS",
+  productKey: "MENARDS-1021130",
+  productName: "2x4x14 SPF Framing Lumber",
+  canonicalKey: "LUMBER-SPF-2X4-14FT",
+  materialName: "2x4x14 SPF Framing Lumber",
+  brand: "PotlatchDeltic / AC2",
+  sku: "1021130",
+  price: 0.68,
+  unit: "LF",
+  observedAt: "2026-09-13",
+  sourceUrl:
+    "https://www.menards.com/main/building-materials/lumber-boards/dimensional-lumber/2-x-4-construction-framing-lumber/1021130/p-1444422385992-c-13125.htm",
+};
+
+function fetchReturningHtml(html: string, ok = true, status = 200): typeof fetch {
+  return jest.fn(async () => ({
+    ok,
+    status,
+    text: async () => html,
+  })) as unknown as typeof fetch;
+}
+
 function fetchReturning(payload: unknown, ok = true, status = 200): typeof fetch {
   return jest.fn(async () => ({
     ok,
@@ -156,7 +180,6 @@ describe("F3 supplier price refresh fetcher", () => {
     const cases = [
       ["LOWES", "store_scoped_pricing_required"],
       ["HOME_DEPOT", "store_scoped_pricing_required"],
-      ["MENARDS", "store_scoped_pricing_required"],
       ["NIEHAUS", "source_blocks_automated_fetch"],
       ["ABC_SUPPLY", "account_pricing_required"],
     ] as const;
@@ -273,6 +296,140 @@ describe("F3 supplier price refresh fetcher", () => {
     const outcome = await refreshSupplierPrice(jonesRow, {
       now,
       fetchFn: fetchReturning({}, false, 503),
+    });
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "fetch_failed" });
+  });
+
+  it("identity-verifies a resolved Menards row without refreshing price or date", async () => {
+    const outcome = await refreshSupplierPrice(menardsRow, {
+      now,
+      fetchFn: fetchReturningHtml(
+        "<html><head><title>2 x 4 x 14' Construction/Framing Lumber at Menards&reg;</title></head>" +
+          "<body>Model Number: 1021130 Menards &reg; SKU: 1021130 $10.59 each</body></html>"
+      ),
+    });
+    expect(outcome).toMatchObject({
+      status: "identifier_verified",
+      sku: "1021130",
+      pageTitle: "2 x 4 x 14' Construction/Framing Lumber",
+      provenance: "store_not_established",
+    });
+    // No price provenance: the outcome must not carry a price or a
+    // fresh observation date a later step could apply as a refresh.
+    expect(outcome).not.toHaveProperty("price");
+    expect(outcome).not.toHaveProperty("observedAt");
+  });
+
+  it("identity-verifies a model-style Menards segment identifier", async () => {
+    const outcome = await refreshSupplierPrice(
+      {
+        ...menardsRow,
+        productKey: "MENARDS-5621010",
+        productName: "Pittsburgh Ultra Interior Flat Wall Paint (1 gal)",
+        sku: "41-110-01",
+        unit: "GAL",
+        sourceUrl:
+          "https://www.menards.com/main/paint/interior-paint-stain/wall-trim-paint/ultra-interior-latex-white-pastel-tint-base-paint-primer/41-110-01/p-1444450058874-c-8025.htm",
+      },
+      {
+        now,
+        fetchFn: fetchReturningHtml(
+          '<meta property="og:title" content="Pittsburgh Paints &amp; Stains Ultra Flat White/Pastel Base Tintable Interior Paint &amp; Primer - 1 gallon at Menards">'
+        ),
+      }
+    );
+    expect(outcome).toMatchObject({ status: "identifier_verified", sku: "41-110-01" });
+  });
+
+  it("refuses unresolved Menards identifiers without fetching", async () => {
+    const fetchFn = jest.fn() as unknown as typeof fetch;
+    const category = await refreshSupplierPrice(
+      { ...menardsRow, sourceUrl: "https://www.menards.com/main/paint/c-7928.htm" },
+      { now, fetchFn }
+    );
+    expect(category).toMatchObject({ status: "unverifiable", code: "identifier_not_product_page" });
+
+    // Anchor-shared page: a real product page, but for a different row.
+    const anchor = await refreshSupplierPrice(
+      {
+        ...menardsRow,
+        sourceUrl:
+          "https://www.menards.com/main/building-materials/lumber-boards/dimensional-lumber/2-x-4-construction-framing-lumber/1021101/p-1444451086852-c-13125.htm",
+      },
+      { now, fetchFn }
+    );
+    expect(anchor).toMatchObject({ status: "unverifiable", code: "identifier_not_product_page" });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("refuses a Menards page that drifted to a sibling size or SKU", async () => {
+    const wrongSize = await refreshSupplierPrice(menardsRow, {
+      now,
+      fetchFn: fetchReturningHtml("<title>2 x 4 x 8' Construction/Framing Lumber</title>"),
+    });
+    expect(wrongSize).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
+
+    const wrongSku = await refreshSupplierPrice(menardsRow, {
+      now,
+      fetchFn: fetchReturningHtml(
+        "<title>2 x 4 x 14' Construction/Framing Lumber</title> Menards SKU: 1021143"
+      ),
+    });
+    expect(wrongSku).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
+  });
+
+  it("refuses a Menards page whose finish differs from the baseline row", async () => {
+    const outcome = await refreshSupplierPrice(
+      {
+        ...menardsRow,
+        productKey: "MENARDS-5621010",
+        productName: "Pittsburgh Ultra Interior Flat Wall Paint (1 gal)",
+        sku: "41-110-01",
+        unit: "GAL",
+        sourceUrl:
+          "https://www.menards.com/main/paint/interior-paint-stain/wall-trim-paint/ultra-interior-latex-white-pastel-tint-base-paint-primer/41-110-01/p-1444450058874-c-8025.htm",
+      },
+      {
+        now,
+        fetchFn: fetchReturningHtml(
+          '<meta property="og:title" content="Pittsburgh Ultra Interior Satin Paint - 1 gallon at Menards">'
+        ),
+      }
+    );
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
+  });
+
+  it("does not truncate a double-quoted og:title at apostrophes", async () => {
+    const outcome = await refreshSupplierPrice(
+      {
+        ...menardsRow,
+        productName: "1/2 x 4 x 8 Lightweight Drywall",
+        sku: "1310020",
+        sourceUrl:
+          "https://www.menards.com/main/building-materials/drywall/drywall-panels/1310020/p-1444422385992-c-13125.htm",
+      },
+      {
+        now,
+        fetchFn: fetchReturningHtml(
+          '<meta property="og:title" content="1/2 x 4\' x 8\' Lightweight Drywall at Menards">'
+        ),
+      }
+    );
+    expect(outcome).toMatchObject({ status: "identifier_verified" });
+  });
+
+  it("classifies the Menards bot-wall interstitial as fetch_failed, not title drift", async () => {
+    const outcome = await refreshSupplierPrice(menardsRow, {
+      now,
+      fetchFn: fetchReturningHtml("<title>Pardon Our Interruption</title>"),
+    });
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "fetch_failed" });
+  });
+
+  it("reports Menards fetch failures honestly instead of fabricating identity", async () => {
+    const outcome = await refreshSupplierPrice(menardsRow, {
+      now,
+      fetchFn: fetchReturningHtml("", false, 503),
     });
     expect(outcome).toMatchObject({ status: "unverifiable", code: "fetch_failed" });
   });

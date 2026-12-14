@@ -86,6 +86,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
   let activityError: string | null = null;
   let crewGroups: CrewGroup[] = [];
   let crewGroupsError: string | null = null;
+  let crewSiteVisits: OrganizationSiteVisit[] = [];
   let canManageCrewGroups = false;
 
   let scheduledJobs: DispatchJob[] = [];
@@ -175,6 +176,18 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
           } catch (error) {
             crewGroupsError = toErrorMessage(error, "Unable to load crew groups.");
           }
+          // Scheduled site visits are crew assign targets in the panel;
+          // a feed failure degrades to no visit targets, same posture as
+          // the week board's visit feed.
+          try {
+            crewSiteVisits = await listOrganizationSiteVisits(token, {
+              limit: 100,
+              scheduledFrom: dispatchSummary.todayRangeUtc.start,
+              scheduledTo: toInclusiveEndBoundary(dispatchSummary.weekRangeUtc.end),
+            });
+          } catch {
+            crewSiteVisits = [];
+          }
         }
       }
     } catch (error) {
@@ -260,7 +273,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
           {summary ? <DispatchSummaryStrip summary={summary} /> : null}
           {summary ? <DispatchObservabilityPanel summary={summary} activity={activity} activityError={activityError} /> : null}
           {canManageCrewGroups ? (
-            <CrewGroupsPanel initialGroups={crewGroups} loadError={crewGroupsError} jobs={jobs} />
+            <CrewGroupsPanel initialGroups={crewGroups} loadError={crewGroupsError} jobs={jobs} siteVisits={crewSiteVisits} />
           ) : null}
           <DispatchFilterBar view={view} status={query.status} scheduled={query.scheduled} assigned={query.assigned} q={query.q} />
           <DispatchWorkQueueTable

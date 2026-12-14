@@ -4,7 +4,8 @@
  *
  * Review-first by design: this script NEVER writes the corpus. It
  * fetches each selected row through supplierPriceRefresh and prints a
- * JSON report of verified / blocked / unverifiable outcomes. A human
+ * JSON report of verified / identifier_verified / blocked /
+ * unverifiable outcomes. A human
  * (or a reviewed lane) applies verified rows to
  * app/modules/costbook/supplierPrices47802.ts in a PR; blocked and
  * unverifiable rows keep their old observation dates.
@@ -46,6 +47,7 @@ async function main(): Promise<void> {
     supplier,
     attempted: outcomes.length,
     verified: outcomes.filter((outcome) => outcome.status === "verified").length,
+    identifierVerified: outcomes.filter((outcome) => outcome.status === "identifier_verified").length,
     blocked: outcomes.filter((outcome) => outcome.status === "blocked").length,
     unverifiable: outcomes.filter((outcome) => outcome.status === "unverifiable").length,
   };

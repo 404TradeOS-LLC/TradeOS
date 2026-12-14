@@ -697,6 +697,7 @@ Operational sub-relationships:
 - `Job -> JobAssignment`
 - `Organization -> CrewGroup -> CrewGroupMember`
 - `Job -> JobCrewAssignment -> CrewGroup`
+- `SiteVisit -> SiteVisitCrewAssignment -> CrewGroup`
 - `ActivityEvent` may describe changes across multiple entity types
 
 ## AI generation metadata
@@ -748,10 +749,18 @@ one reactivated in place under the same id after a decline, which carries
 a fresh `assignedAt`. Crew assignment composes the existing
 per-member `JobAssignment` lifecycle — conflict detection, lead
 uniqueness, decline/accept, and technician job access keep their S030
-semantics; there is no parallel assignment model. All three tables carry
-a direct `orgId` with forced RLS; writes are manager roles
-(owner/admin/estimator/dispatcher) and portal sessions cannot read crew
-composition.
+semantics; there is no parallel assignment model. `SiteVisitCrewAssignment`
+records a named crew assigned to a scheduled site visit as one unit; a site
+visit has no per-technician assignment primitive to compose, so the row is
+the assignment and snapshots the group's active members (`memberUserIds`)
+and lead (`leadUserId`, null when no active member led) — later membership
+or lead changes do not rewrite who was sent or who led them, and removal is the
+`removedAt` soft stamp. One active crew per site visit; ad-hoc technician
+sets stay job-only. All four tables carry a direct `orgId` with forced RLS;
+writes are manager roles (owner/admin/estimator/dispatcher) and portal
+sessions cannot read crew composition. Site-visit write policies prove the
+visit's org through its project (site visits carry no `orgId` of their own;
+projects are org-visible to staff, so no SECURITY DEFINER probe is needed).
 
 
 ### Costbook canonical supplier identity and resolved-price evidence (2026-10-02)

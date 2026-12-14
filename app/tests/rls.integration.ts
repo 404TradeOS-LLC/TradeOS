@@ -5288,6 +5288,9 @@ describe("live organization row-level security", () => {
       const crewB = randomUUID();
       const memberA = randomUUID();
       const crewAssignmentA = randomUUID();
+      const siteVisitA = randomUUID();
+      const siteVisitB = randomUUID();
+      const siteVisitCrewAssignmentA = randomUUID();
       const dispatcherUser = randomUUID();
       const dispatcherMembership = randomUUID();
       await adminClient.crewGroup.createMany({
@@ -5302,6 +5305,25 @@ describe("live organization row-level security", () => {
       await adminClient.jobCrewAssignment.create({
         data: { id: crewAssignmentA, orgId: orgA, jobId: jobA, crewGroupId: crewA, assignedById: adminUser },
       });
+      // Site visits carry no org_id; org scope comes through the project
+      // (20261214160000_add_site_visit_crew_assignments).
+      await adminClient.siteVisit.createMany({
+        data: [
+          { id: siteVisitA, projectId: projectA, scheduledAt: new Date() },
+          { id: siteVisitB, projectId: projectB, scheduledAt: new Date() },
+        ],
+      });
+      await adminClient.siteVisitCrewAssignment.create({
+        data: {
+          id: siteVisitCrewAssignmentA,
+          orgId: orgA,
+          siteVisitId: siteVisitA,
+          crewGroupId: crewA,
+          assignedById: adminUser,
+          memberUserIds: [technicianUser],
+          leadUserId: technicianUser,
+        },
+      });
       await adminClient.appUser.create({
         data: { id: dispatcherUser, authSubject: "rls-crew-dispatcher", email: "rls-crew-dispatcher@example.com" },
       });
@@ -5314,10 +5336,16 @@ describe("live organization row-level security", () => {
           group: await currentTransaction().crewGroup.findUnique({ where: { id: crewA } }),
           member: await currentTransaction().crewGroupMember.findUnique({ where: { id: memberA } }),
           assignment: await currentTransaction().jobCrewAssignment.findUnique({ where: { id: crewAssignmentA } }),
+          siteVisitAssignment: await currentTransaction().siteVisitCrewAssignment.findUnique({
+            where: { id: siteVisitCrewAssignmentA },
+          }),
         }));
         expect(visible.group?.id).toBe(crewA);
         expect(visible.member?.id).toBe(memberA);
         expect(visible.assignment?.id).toBe(crewAssignmentA);
+        expect(visible.siteVisitAssignment?.id).toBe(siteVisitCrewAssignmentA);
+        expect(visible.siteVisitAssignment?.memberUserIds).toEqual([technicianUser]);
+        expect(visible.siteVisitAssignment?.leadUserId).toBe(technicianUser);
 
         // Cross-org reads are hidden.
         const hidden = await inSession(otherUser, orgB, "owner", async () =>
@@ -5328,6 +5356,10 @@ describe("live organization row-level security", () => {
           currentTransaction().crewGroup.findMany(),
         );
         expect(foreignOnly.map((row) => row.id)).toEqual([crewB]);
+        const hiddenSiteVisitAssignment = await inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().siteVisitCrewAssignment.findUnique({ where: { id: siteVisitCrewAssignmentA } }),
+        );
+        expect(hiddenSiteVisitAssignment).toBeNull();
 
         // Portal customers never see crew composition.
         const portalView = await runWithPortalDatabaseSession(
@@ -5337,9 +5369,10 @@ describe("live organization row-level security", () => {
             groups: await currentTransaction().crewGroup.findMany(),
             members: await currentTransaction().crewGroupMember.findMany(),
             assignments: await currentTransaction().jobCrewAssignment.findMany(),
+            siteVisitAssignments: await currentTransaction().siteVisitCrewAssignment.findMany(),
           }),
         );
-        expect(portalView).toEqual({ groups: [], members: [], assignments: [] });
+        expect(portalView).toEqual({ groups: [], members: [], assignments: [], siteVisitAssignments: [] });
 
         // Technicians and viewers cannot write crew data.
         await expect(
@@ -5372,6 +5405,38 @@ describe("live organization row-level security", () => {
             }),
           ),
         ).rejects.toThrow();
+        // Technicians/viewers cannot write site visit crew assignments,
+        // and a foreign site visit (proven through its project) or a
+        // foreign crew group is denied even with the caller's org_id.
+        await expect(
+          inSession(technicianUser, orgA, "technician", async () =>
+            currentTransaction().siteVisitCrewAssignment.create({
+              data: { orgId: orgA, siteVisitId: siteVisitA, crewGroupId: crewA, assignedById: technicianUser },
+            }),
+          ),
+        ).rejects.toThrow();
+        await expect(
+          inSession(viewerUser, orgA, "viewer", async () =>
+            currentTransaction().siteVisitCrewAssignment.update({
+              where: { id: siteVisitCrewAssignmentA },
+              data: { removedAt: new Date() },
+            }),
+          ),
+        ).rejects.toThrow();
+        await expect(
+          inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().siteVisitCrewAssignment.create({
+              data: { orgId: orgA, siteVisitId: siteVisitB, crewGroupId: crewA, assignedById: adminUser },
+            }),
+          ),
+        ).rejects.toThrow();
+        await expect(
+          inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().siteVisitCrewAssignment.create({
+              data: { orgId: orgA, siteVisitId: siteVisitA, crewGroupId: crewB, assignedById: adminUser },
+            }),
+          ),
+        ).rejects.toThrow();
 
         // Dispatcher writes are allowed: crew management is dispatch work.
         const dispatcherCrew = await inSession(dispatcherUser, orgA, "dispatcher", async () =>
@@ -5381,6 +5446,28 @@ describe("live organization row-level security", () => {
         );
         expect(dispatcherCrew.name).toBe("Roofing crew");
         await adminClient.crewGroup.delete({ where: { id: dispatcherCrew.id } });
+        // Dispatcher site-visit crew writes are allowed too: projects are
+        // org-visible to staff, so the plain projects-join EXISTS proves
+        // visit ownership without a SECURITY DEFINER probe.
+        const dispatcherSiteVisitCrew = await inSession(dispatcherUser, orgA, "dispatcher", async () => {
+          await currentTransaction().siteVisitCrewAssignment.update({
+            where: { id: siteVisitCrewAssignmentA },
+            data: { removedAt: new Date() },
+          });
+          return currentTransaction().siteVisitCrewAssignment.create({
+            data: {
+              orgId: orgA,
+              siteVisitId: siteVisitA,
+              crewGroupId: crewA,
+              assignedById: dispatcherUser,
+              memberUserIds: [technicianUser],
+              leadUserId: technicianUser,
+            },
+          });
+        });
+        expect(dispatcherSiteVisitCrew.assignedById).toBe(dispatcherUser);
+        expect(dispatcherSiteVisitCrew.leadUserId).toBe(technicianUser);
+        await adminClient.siteVisitCrewAssignment.deleteMany({ where: { id: dispatcherSiteVisitCrew.id } });
 
         // Soft-removing a crew member whose org membership was disabled
         // is allowed (cleanup must not strand the membership), but
@@ -5413,6 +5500,8 @@ describe("live organization row-level security", () => {
           await adminClient.crewGroupMember.deleteMany({ where: { id: disabledMember.id } });
         }
       } finally {
+        await adminClient.siteVisitCrewAssignment.deleteMany({ where: { id: siteVisitCrewAssignmentA } });
+        await adminClient.siteVisit.deleteMany({ where: { id: { in: [siteVisitA, siteVisitB] } } });
         await adminClient.jobCrewAssignment.deleteMany({ where: { id: crewAssignmentA } });
         await adminClient.crewGroupMember.deleteMany({ where: { id: memberA } });
         await adminClient.crewGroup.deleteMany({ where: { id: { in: [crewA, crewB] } } });

@@ -2088,6 +2088,35 @@ export interface CrewAssignedJob {
   assignedAt: string;
 }
 
+export interface SiteVisitCrewAssignmentMember {
+  userId: string;
+  name: string | null;
+  email: string;
+  role: string | null;
+  isLead: boolean;
+}
+
+export interface CrewAssignedSiteVisit {
+  siteVisitCrewAssignmentId: string;
+  siteVisitId: string;
+  projectId: string;
+  projectName: string;
+  scheduledAt: string | null;
+  assignedAt: string;
+  members: SiteVisitCrewAssignmentMember[];
+}
+
+export interface SiteVisitCrewAssignment {
+  id: string;
+  siteVisitId: string;
+  crewGroupId: string;
+  crewGroupName: string;
+  assignedById: string;
+  assignedAt: string;
+  removedAt: string | null;
+  members: SiteVisitCrewAssignmentMember[];
+}
+
 export interface CrewGroup {
   id: string;
   orgId: string;
@@ -2096,12 +2125,20 @@ export interface CrewGroup {
   isActive: boolean;
   members: CrewGroupMember[];
   assignedJobs: CrewAssignedJob[];
+  assignedSiteVisits: CrewAssignedSiteVisit[];
   createdAt: string;
   updatedAt: string;
 }
 
 export function listCrewGroups(token: string) {
   return apiFetch<CrewGroup[]>("/api/v1/crew-groups", { token });
+}
+
+export function listSiteVisitCrewAssignments(token: string, siteVisitId: string) {
+  return apiFetch<SiteVisitCrewAssignment[]>(
+    `/api/v1/site-visits/${encodeURIComponent(siteVisitId)}/crew-assignments`,
+    { token }
+  );
 }
 
 // dispatchRules.getOrgDayBoundaryUtc/getRollingWindowUtc (backend) document
