@@ -294,3 +294,5 @@ This component evidence does not replace authenticated staging persistence,
 foreign-tenant denial, document identity, or full-shell acceptance.
 
 2026-12-11 (D-870-2): invoice and contract PDF titles render through `readableAccentTitleColor` — a near-white brand accent falls back to ink instead of an invisible title. No endpoint, lifecycle, or data change.
+
+PDFKit is loaded lazily via `app/modules/documents/pdfkit-loader.ts` (cached dynamic import) at render time, not at module import, so a broken pdfkit/fontkit upgrade fails only PDF endpoints instead of API cold start (#1440 follow-up; pdfkit pinned 0.20.2, Dependabot ignores `>0.20.2`).

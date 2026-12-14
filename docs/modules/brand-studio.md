@@ -147,3 +147,5 @@ A fresh organization whose brand colors were never chosen sends empty strings fo
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): `DELETE /brand-studio/assets/:assetId` UUID-gates `:assetId` at the router; a malformed value returns `400 Validation failed` instead of a generic `500`. Well-formed IDs are unchanged.
+
+PDF rendering loads pdfkit lazily at render time (`app/modules/documents/pdfkit-loader.ts`, cached dynamic import; #1440 follow-up). No route, contract, lifecycle, or presentation change: a broken pdfkit/fontkit upgrade would fail only PDF endpoints instead of API cold start. pdfkit remains pinned at 0.20.2 and Dependabot ignores pdfkit `>0.20.2`.

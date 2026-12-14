@@ -1,4 +1,4 @@
-import PDFDocument from "pdfkit";
+import { loadPDFDocument } from "../documents/pdfkit-loader";
 import { drawValidatedPdfLogo } from "../documents/pdf-logo";
 import type { DocumentFrameBrand } from "../documents/frame";
 import { formatDocumentCurrency, formatDocumentDate, formatDocumentStatus } from "../documents/format";
@@ -28,13 +28,14 @@ interface ContractForPdf {
   project: { name: string; siteAddress: string | null; customer: { name: string } | null };
 }
 
-export function renderContractPdf(contract: ContractForPdf, opts: { brand: DocumentFrameBrand; logoImage?: Buffer | null }): Promise<Buffer> {
+export async function renderContractPdf(contract: ContractForPdf, opts: { brand: DocumentFrameBrand; logoImage?: Buffer | null }): Promise<Buffer> {
+  const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
     // bufferPages: true so page numbers (PAGE 01 / 03) can be stamped
     // once the total page count is known (F9-G9).
     const doc = new PDFDocument({ margin: 50, bufferPages: true });
     const chunks: Buffer[] = [];
-    doc.on("data", (chunk) => chunks.push(chunk));
+    doc.on("data", (chunk: Buffer) => chunks.push(chunk));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
 
