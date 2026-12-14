@@ -214,7 +214,7 @@ describe("Resend delivery journal", () => {
       verifiedEvent({
         svixId: "msg_cross_tenant",
         type: "email.bounced",
-        data: { email_id: "re_msg_org_a", org_id: ORG_B, orgId: ORG_B, email: "victim@example.com" },
+        data: { email_id: "re_msg_org_a", org_id: ORG_B, orgId: ORG_B, email: "victim@example.com", bounce: { type: "Permanent" } },
       }),
     );
 
@@ -350,7 +350,11 @@ describe("Resend delivery journal", () => {
       });
       await processVerifiedResendDeliveryEvent(
         store,
-        verifiedEvent({ svixId: `msg_${id}`, type: kind, data: { email_id: id } }),
+        verifiedEvent({
+          svixId: `msg_${id}`,
+          type: kind,
+          data: { email_id: id, ...(kind === "email.bounced" ? { bounce: { type: "Permanent" } } : {}) },
+        }),
       );
     }
 
@@ -359,6 +363,38 @@ describe("Resend delivery journal", () => {
     expect(store.messages.get("re_suppressed")).toMatchObject({ status: "suppressed", suppressionCandidate: false });
     expect(store.messages.get("re_failed")).toMatchObject({ status: "failed", suppressionCandidate: false });
     expect(store.messages.get("re_delayed")).toMatchObject({ status: "delayed", suppressionCandidate: false });
+  });
+
+  it("does not flag transient, undetermined, or unclassified bounces as suppression candidates (#927 P2)", async () => {
+    const store = new FakeDeliveryJournalStore();
+    const cases = [
+      ["re_transient", { bounce: { type: "Transient" } }],
+      ["re_undetermined", { bounce: { type: "Undetermined" } }],
+      ["re_unclassified", {}],
+      ["re_unknown_type", { bounce: { type: "Temporary" } }],
+      ["re_lower_permanent", { bounce: { type: "permanent" } }],
+    ] as const;
+    for (const [id, extra] of cases) {
+      await recordOutboundDeliveryMessage(store, {
+        providerMessageId: id,
+        kind: "customer_portal_access",
+        orgId: ORG_A,
+      });
+      await processVerifiedResendDeliveryEvent(
+        store,
+        verifiedEvent({ svixId: `msg_${id}`, type: "email.bounced", data: { email_id: id, ...extra } }),
+      );
+    }
+    for (const id of ["re_transient", "re_undetermined", "re_unclassified", "re_unknown_type"]) {
+      expect(store.messages.get(id)).toMatchObject({ status: "bounced", suppressionCandidate: false });
+    }
+    expect(store.messages.get("re_lower_permanent")).toMatchObject({
+      status: "bounced",
+      suppressionCandidate: true,
+    });
+    // Normalized bounce type is allowlisted metadata; raw bounce payload is not stored.
+    expect(store.events.get("msg_re_transient")?.metadata).toMatchObject({ bounceType: "Transient" });
+    expect(store.events.get("msg_re_unclassified")?.metadata).not.toHaveProperty("bounceType");
   });
 
   it("records an event without email_id as unmatched instead of failing the acknowledgement", async () => {

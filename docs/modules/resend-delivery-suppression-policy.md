@@ -18,7 +18,9 @@ by the delivery-journal PR, and no change here enables it.
    journal. Cross-tenant address reuse (for example, one person who is a
    customer of two contractors) is not evidence of consent withdrawal
    for the other tenant.
-3. **No automatic suppression in v1.** A hard bounce (`email.bounced`)
+3. **No automatic suppression in v1.** A hard bounce (`email.bounced`
+   with `data.bounce.type` = `Permanent` only — Transient, Undetermined,
+   or unclassified bounces never flag the recipient, #927 P2)
    or complaint (`email.complained`) only sets `suppression_candidate`
    on the owning tenant's `email_delivery_messages` row. Nothing in the
    webhook path, the journal, or any send path reads that flag to skip
@@ -46,7 +48,9 @@ by the delivery-journal PR, and no change here enables it.
 ## What is stored today
 
 Only the `suppression_candidate` boolean on the owning journal row, set
-by `email.bounced` and `email.complained`. No suppression list, no
+by Permanent `email.bounced` and `email.complained`. The normalized
+bounce type (`Permanent`/`Transient`/`Undetermined`) is stored as
+allowlisted event metadata; the raw bounce payload is never stored. No suppression list, no
 per-recipient blocklist, and no send-path check exists. Until the above
 is built and reviewed, a candidate flag is informational: an operator
 investigating a bounce looks at the journal row and the provider record
