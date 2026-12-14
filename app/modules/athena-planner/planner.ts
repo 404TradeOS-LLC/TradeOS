@@ -63,7 +63,13 @@ export function buildAthenaPlan(input: AthenaPlanBuildInput): AthenaPlan {
   const planId = input.planId ?? randomUUID();
   const { intent, riskHint } = input.routerResult;
 
-  if (intent === MUTATE_BUSINESS_RECORD_INTENT) {
+  // Mutate intent with no discovered candidate stays a clarification (the
+  // kernel denies it by policy). With candidates - today only the
+  // exactly-parsed assign-crew / assign-technician discovery - the plan
+  // carries draft tool_call steps at high risk; per-step permission,
+  // security-risk, confirmation, and action-engine gates in the kernel
+  // are unchanged and decide execution.
+  if (intent === MUTATE_BUSINESS_RECORD_INTENT && input.candidateTools.length === 0) {
     return {
       version: "1.0.0",
       planId,
