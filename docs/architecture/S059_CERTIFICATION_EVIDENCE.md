@@ -1,5 +1,5 @@
 ---
-status: certified-with-named-blocker
+status: partial-evidence-recorded
 owner: platform
 last_verified: 2026-12-13
 source_of_truth: false
@@ -21,10 +21,14 @@ related_code:
 
 # S059 — Customer Portal Access and Session Certification Evidence
 
-Status: **CERTIFIED WITH NAMED BLOCKER** (2026-12-13). Authenticated
-browser run `49190693109` passed against staging `792280a0` (20 PASS,
-A4 NOT-APPLICABLE, B6/E4 BLOCKED per §7 with live-PostgreSQL substitute).
-Run record in §8.
+Status: **PARTIAL EVIDENCE RECORDED — certification still open**
+(2026-12-13). Authenticated browser run `49190693109` passed against
+staging `792280a0` (20 PASS, viewports 1440/1024/768/390, credential scan
+PASS). This does not complete S059: A4 wrong-role denial is still owed
+(the provisioned S052 admin holds `documents.manage`; no staff identity
+without it is provisioned) and B6/E4 expired-token/session browser states
+remain BLOCKED per §7 with live-PostgreSQL substitute evidence. S059
+stays `IN_REVIEW` until those cases pass. Run record in §8.
 
 ## 1. What this certifies
 
@@ -273,7 +277,7 @@ data-layer row, not a code change.
 | Smoke tenant (label / org id) | TEST Org / d86d0874-6ba3-4b06-94b6-bd0ae99fe532 |
 | Artifact (`s059-browser-evidence`, 30 days) | uploaded, 29 files, report result PASS |
 | Credential scan | PASS (workflow scan step success) |
-| Result | PASS — 20 cases PASS (C1 C2 C11 D1 B5 B7 B2 B9 B8 C4 C8 C7 C5 E3 GAP-1 C12 C13 A2 A3 A5), A4 NOT-APPLICABLE (no low-permission identity provisioned), B6/E4 BLOCKED (§7 expiry fixture, live-DB substitute), viewports 1440/1024/768/390 all pass |
+| Result | PASS — 20 cases PASS (C1 C2 C11 D1 B5 B7 B2 B9 B8 C4 C8 C7 C5 E3 GAP-1 C12 C13 A2 A3 A5), A4 NOT-APPLICABLE (provisioned S052 admin holds `documents.manage`, issue 201, token revoked; wrong-role denial still owed), B6/E4 BLOCKED (§7 expiry fixture, live-DB substitute) — partial evidence, S059 stays IN_REVIEW, viewports 1440/1024/768/390 all pass |
 
 Dispatch (do not run from this document — the parent agent dispatches after
 this PR merges, because GitHub only accepts a `workflow_dispatch` for a

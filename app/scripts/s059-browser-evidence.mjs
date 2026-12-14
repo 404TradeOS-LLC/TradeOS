@@ -309,13 +309,16 @@ try {
   async function issueViaApi(customerId) {
     countRateLimitedCall("issue");
     const issued = await staffProxy("POST", "customer-portal/access-tokens", { customerId }, 201);
+    // Register for cleanup BEFORE validating shape/expiry: if an assertion
+    // fails (e.g. runner/server clock skew), the token is still revocable
+    // by id instead of remaining live until its TTL.
+    issuedTokens.push({ id: issued.id, customerId, token: issued.token });
     assert.ok(isValidPortalTokenShape(issued.token), "Issued token has an invalid shape");
     const expiresAt = new Date(issued.expiresAt).getTime();
     assert.ok(
       Math.abs(expiresAt - (Date.now() + 7 * 24 * 60 * 60 * 1000)) < 10 * 60 * 1000,
       "Issued token must expire about 7 days after issuance",
     );
-    issuedTokens.push({ id: issued.id, customerId, token: issued.token });
     return issued;
   }
 
@@ -348,10 +351,19 @@ try {
     await issueViaApi(customerA.id);
     report.issuancePath.customerATwin = "api";
   } catch (error) {
-    console.error(`UI issuance unavailable, falling back to the authenticated API: ${redactBearerMaterial(error.message)}`);
-    const issued = await issueViaApi(customerA.id);
-    tokenA = { token: issued.token, path: "api", id: issued.id };
-    report.issuancePath.customerA = "api";
+    if (tokenA) {
+      // UI issuance already succeeded; only the API twin failed. Keep the
+      // UI token for Phase B redemption (it is spent there) and record the
+      // twin failure — replacing tokenA would leave the UI token unspent
+      // and unrevocable, and would suppress its cleanup note.
+      console.error(`API twin issuance failed after UI issuance; keeping the UI token: ${redactBearerMaterial(error.message)}`);
+      report.issuancePath.customerATwin = "failed";
+    } else {
+      console.error(`UI issuance unavailable, falling back to the authenticated API: ${redactBearerMaterial(error.message)}`);
+      const issued = await issueViaApi(customerA.id);
+      tokenA = { token: issued.token, path: "api", id: issued.id };
+      report.issuancePath.customerA = "api";
+    }
   }
   const issuedB = await issueViaApi(customerB.id);
   report.issuancePath.customerB = "api";
@@ -820,7 +832,7 @@ try {
       await wrongRolePage.waitForURL(/\/(dashboard|finish-setup)(?:\?|$)/, { timeout: 60_000 });
       countRateLimitedCall("issue:wrong-role");
       const wrongRoleResponse = await wrongRolePage.request.post(new URL("/api/proxy/customer-portal/access-tokens", baseUrl).toString(), {
-      headers: sameOriginHeaders,
+        headers: sameOriginHeaders,
         data: { customerId: customerA.id },
       });
       if (wrongRoleResponse.status() === 403) {
