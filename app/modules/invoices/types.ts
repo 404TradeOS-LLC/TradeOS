@@ -89,11 +89,28 @@ export interface InvoicePaymentDTO {
   createdAt: Date;
 }
 
+/**
+ * How the invoice relates to a contract on its project. Invoices carry no
+ * contract foreign key, so the relation is resolved at read time (see
+ * resolveInvoiceContractRelation): the most recent signed contract wins;
+ * "ambiguous" (equally recent signed contracts) and "none" (no signed
+ * contract) deliberately resolve to no contract rather than guessing.
+ */
+export interface InvoiceContractRelationDTO {
+  resolution: "resolved" | "ambiguous" | "none";
+  contractId: string | null;
+  status: "signed" | null;
+  signedAt: Date | null;
+}
+
 export interface InvoiceDTO {
   id: string;
   projectId: string;
   estimateId: string | null;
   proposalId: string | null;
+  // Optional like viewedAt so hand-built fixtures keep compiling;
+  // toInvoiceDTO always sets it.
+  contractRelation?: InvoiceContractRelationDTO;
   invoiceNumber: number;
   type: string;
   status: string;

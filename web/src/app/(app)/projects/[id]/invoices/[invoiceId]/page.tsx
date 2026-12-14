@@ -125,6 +125,13 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   // while it is the latest payment outcome; a later successful recorded
   // payment (or mark-paid) supersedes it.
   const latestPaymentFailure = getLatestPaymentFailure(invoice);
+  // Contract relation (resolved server-side): the most recent signed
+  // contract on the project links directly. Ambiguous (equally recent
+  // signed contracts) or none deliberately links to the project's
+  // contracts list instead of guessing which agreement governs.
+  const contractRelation = invoice.contractRelation;
+  const resolvedContractId =
+    contractRelation?.resolution === "resolved" ? contractRelation.contractId : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -219,6 +226,38 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                   <p className="mt-1 text-xs text-muted-foreground">Sent to the customer as this proposal</p>
                 </div>
               ) : null}
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Contract</p>
+                {resolvedContractId ? (
+                  <>
+                    <Link
+                      href={`/projects/${projectId}/contracts/${resolvedContractId}`}
+                      className="mt-1 block text-sm font-medium text-foreground underline-offset-4 hover:underline"
+                    >
+                      Signed contract
+                    </Link>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {contractRelation?.signedAt
+                        ? `Signed ${formatDate(contractRelation.signedAt)}`
+                        : "Most recent signed contract for this job"}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <Link
+                      href={`/projects/${projectId}?tab=contracts`}
+                      className="mt-1 block text-sm font-medium text-foreground underline-offset-4 hover:underline"
+                    >
+                      View project contracts
+                    </Link>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {contractRelation?.resolution === "ambiguous"
+                        ? "Multiple signed contracts — open the list to pick the governing one"
+                        : "No signed contract for this job yet"}
+                    </p>
+                  </>
+                )}
+              </div>
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Status</p>
                 <div className="mt-1"><StatusBadge status={displayStatus} /></div>

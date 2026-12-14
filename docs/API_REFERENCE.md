@@ -1342,6 +1342,17 @@ Invoice line-item payloads use `unitPrice` and `lineTotal`. The former
 `unitCost` and `lineCost` names are retired for `InvoiceLineItem` payloads;
 similarly named fields on estimate and change-order line items are unchanged.
 
+## Invoice contract relation
+
+Invoice detail and project invoice-list responses carry an additive
+`contractRelation: { resolution: "resolved" | "ambiguous" | "none", contractId, status, signedAt }`.
+Invoices have no contract foreign key; the relation is resolved at read
+time to the most recently signed contract on the invoice's project
+(tenant-scoped through the project). Equally recent signed contracts are
+`ambiguous` and no signed contract is `none`, both with `contractId: null`
+— the API never guesses which agreement governs. No endpoint, parameter,
+permission, or schema change.
+
 ## Estimate line-item ordering
 
 Estimate line-item writes allocate the next persisted `sortOrder` within an estimate-scoped transaction lock. This changes concurrency safety only; route shapes and response fields remain unchanged.
