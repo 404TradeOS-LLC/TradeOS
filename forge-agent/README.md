@@ -66,7 +66,8 @@ returns 200 while unauthenticated session, info and unsigned GitHub webhook
 requests return 401. The separate signed GitHub ping test checks a local
 HMAC signature is accepted with 200 and a tampered signature is rejected with
 401; it does not use a real GitHub App or send a live model turn. The Vercel
-build command runs `build:smoke` first (eve build with `VERCEL*` stripped, so
+build command runs `build:smoke` first (eve build with `VERCEL*` and
+`NOW_BUILDER` stripped and `NITRO_PRESET=node-server` pinned, so
 nitro emits the node-server `.output/server/index.mjs` the smoke scripts
 spawn; the Vercel preset output has no such entrypoint), then both smokes,
 then the deployable `eve build` last so `.vercel/output` is the final
