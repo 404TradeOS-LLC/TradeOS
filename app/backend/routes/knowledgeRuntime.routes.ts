@@ -9,7 +9,9 @@ import { knowledgeRuntimeController as ctrl } from "../controllers/knowledgeRunt
 // and falls through to a generic 500.
 const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value: string) => {
   try {
-    z.guid().parse(value);
+    // The controller's schema trims passageId before validating, so trim
+    // here too — a whitespace-padded valid UUID must still reach it.
+    z.guid().parse(value.trim());
     next();
   } catch (error) {
     next(error);

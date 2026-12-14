@@ -207,6 +207,12 @@ describe("UUID path-param sweep (follow-up from #1427)", () => {
     expect(response.body.params.id).toBe(VALID_ID);
   });
 
+  it("routes a whitespace-padded passageId to the handler (controller trims before validating)", async () => {
+    const response = await request(createApp()).get(`/t/knowledge/documents/%20${V}%20`);
+    expect(response.status).toBe(200);
+    expect(response.body.params.passageId).toBe(` ${VALID_ID} `);
+  });
+
   it("does not gate non-UUID params (template slugs, ABC item numbers, asset keys)", async () => {
     const app = createApp();
     const slug = await request(app).get("/t/assemblies/starter-catalog/site-excavation/mapping-suggestions");
