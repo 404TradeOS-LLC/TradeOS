@@ -61,6 +61,7 @@ related_code:
   - .github/workflows/workflow-health-report.yml
   - .github/workflows/rc-smoke.yml
   - .github/workflows/repair-rc-beta-vercel.yml
+  - .github/workflows/abc-catalog-rls-evidence.yml
 ---
 
 # TradeOS Documentation
@@ -625,3 +626,7 @@ The [crew GPS staging runbook](operations/staging-crew-gps.md) covers the protec
 ## ABC sandbox catalog import
 
 See the import evidence and capacity settings for the default reserve, operator overrides, and resume behavior. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md).
+
+## ABC catalog live RLS evidence workflow — #1331 thread-11 (2026-12-15)
+
+The manual-only [ABC catalog RLS evidence workflow](../.github/workflows/abc-catalog-rls-evidence.yml) is the dispatch path for the #1331 thread-11 live RLS proof: it runs only `app/tests/abc-stored-catalog-rls.integration.ts` against the Layerbase staging catalog with synthetic rows. It is `workflow_dispatch`-only, the job runs only from `main`, and dispatch requires typing the exact confirmation `RUN_ABC_CATALOG_RLS_EVIDENCE`. Both role URLs (`ABC_CATALOG_READ_DATABASE_URL` and `ABC_CATALOG_WRITE_DATABASE_URL`) are injected from the `abc-sandbox` GitHub environment and are never echoed. The run fails closed: a missing secret fails the step, and the result check fails unless at least one test passed with zero failures and zero pending/skipped tests — a skipped suite is not a pass. Per design #1271 §2 the reader URL stays out of the import workflow; this dedicated evidence workflow is the one deliberate exception. The reader secret has not yet been placed in `abc-sandbox`, so the proof has not run and thread-11 remains open until a green dispatch is recorded.
