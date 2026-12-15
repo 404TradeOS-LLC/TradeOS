@@ -90,6 +90,7 @@ export const FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS = [
   ["invoices", "create_request_key"],
   ["invoices", "create_request_hash"],
   ["invoices", "viewed_at"],
+  ["invoices", "notes"],
   ["proposals", "signer_name"],
   ["proposals", "signer_email"],
   ["proposals", "signature_data_url"],

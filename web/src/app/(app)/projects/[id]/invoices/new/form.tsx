@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SelectField } from "@/components/ui/select-field";
+import { Textarea } from "@/components/ui/textarea";
 import type { ChangeOrder, Estimate, Proposal } from "@/lib/api";
 
 interface ManualLine {
@@ -34,6 +35,7 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
   const confirmed = state && "invoiceId" in state;
   const [percentComplete, setPercentComplete] = useState("");
   const [dueDate, setDueDate] = useState("");
+  const [notes, setNotes] = useState("");
   const [type, setType] = useState<"full" | "progress">("full");
   const [estimateId, setEstimateId] = useState("");
   const [proposalId, setProposalId] = useState("");
@@ -81,6 +83,7 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
     type !== "full" ||
     percentComplete !== "" ||
     dueDate !== "" ||
+    notes !== "" ||
     estimateId !== "" ||
     proposalId !== "" ||
     lines.length !== 1 ||
@@ -265,6 +268,11 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
               <Label htmlFor="dueDate">Due date</Label>
               <Input id="dueDate" name="dueDate" type="text" inputMode="text" value={dueDate} onChange={(event) => setDueDate(event.target.value)} autoComplete="off" placeholder="MM/DD/YYYY or YYYY-MM-DD" aria-describedby="dueDate-hint" />
               <p id="dueDate-hint" className="text-xs text-muted-foreground">Optional. Type MM/DD/YYYY or YYYY-MM-DD.</p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="notes">Notes for the customer</Label>
+              <Textarea id="notes" name="notes" value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={2000} placeholder="e.g. Labor only — owner supplies paint, primer, and caulk." aria-describedby="notes-hint" />
+              <p id="notes-hint" className="text-xs text-muted-foreground">Optional. Printed on the invoice PDF.</p>
             </div>
           </fieldset>
           {state && "error" in state && (

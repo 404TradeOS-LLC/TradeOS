@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { formatInvoiceCurrency } from "@/lib/document-workflow";
 import type { Invoice, InvoiceLineItem } from "@/lib/api";
 
@@ -139,6 +140,11 @@ export function EditInvoiceForm({
             <Label htmlFor="dueDate">Due date</Label>
             <Input id="dueDate" name="dueDate" type="text" inputMode="text" autoComplete="off" placeholder="MM/DD/YYYY or YYYY-MM-DD" aria-describedby="dueDate-hint" defaultValue={invoice.dueDate ? invoice.dueDate.slice(0, 10) : ""} />
             <p id="dueDate-hint" className="text-xs text-muted-foreground">Optional. Type MM/DD/YYYY or YYYY-MM-DD.</p>
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="notes">Notes for the customer</Label>
+            <Textarea id="notes" name="notes" defaultValue={invoice.notes ?? ""} maxLength={2000} placeholder="e.g. Labor only — owner supplies paint, primer, and caulk." aria-describedby="notes-hint" />
+            <p id="notes-hint" className="text-xs text-muted-foreground">Optional. Printed on the invoice PDF. Clear the field to remove the note.</p>
           </div>
           {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
           <Button type="submit" disabled={isPending}>

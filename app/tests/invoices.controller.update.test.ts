@@ -49,6 +49,23 @@ describe("invoicesController.update", () => {
     expect(res.json).toHaveBeenCalledWith({ id: "invoice-1" });
   });
 
+  it("accepts a notes-only edit and forwards notes to the service", async () => {
+    await invoicesController.update(
+      buildRequest("admin", { notes: "Labor only — owner supplies paint." }),
+      buildResponse()
+    );
+    expect(updateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "invoice-1", notes: "Labor only — owner supplies paint." })
+    );
+  });
+
+  it("rejects notes over 2000 characters", async () => {
+    await expect(
+      invoicesController.update(buildRequest("admin", { notes: "x".repeat(2001) }), buildResponse())
+    ).rejects.toThrow();
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
   it("accepts a due-date-only edit with no line items", async () => {
     await invoicesController.update(buildRequest("admin", { dueDate: null }), buildResponse());
 

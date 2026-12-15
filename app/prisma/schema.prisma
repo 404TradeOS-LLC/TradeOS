@@ -1969,6 +1969,9 @@ model Invoice {
   taxPct          Decimal   @default(0) @map("tax_pct") @db.Decimal(5, 2)
   taxAmount       Decimal   @default(0) @map("tax_amount") @db.Decimal(14, 2)
   dueDate         DateTime? @map("due_date")
+  // Customer-facing note printed on the invoice PDF (e.g. owner-supplies
+  // terms). Nullable: legacy rows and note-less invoices stay NULL.
+  notes           String?
   sentAt          DateTime? @map("sent_at")
   viewedAt        DateTime? @map("viewed_at")
   paidAt          DateTime? @map("paid_at")

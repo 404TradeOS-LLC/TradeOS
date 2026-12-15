@@ -32,6 +32,7 @@ interface InvoiceForPdf {
   paidAmount: number;
   balanceDue: number;
   dueDate: Date | null;
+  notes?: string | null;
   createdAt: Date;
   percentComplete: number | null;
   project: { name: string; siteAddress: string | null; customer: { name: string; email: string | null } | null };
@@ -92,6 +93,7 @@ export async function renderInvoicePdf(invoice: InvoiceForPdf, opts: { brand: Do
       })),
     );
     drawPaymentSchedule(doc, fonts, invoice);
+    if (invoice.notes) drawInvoiceNotes(doc, fonts, invoice.notes);
     // No Terms section: the invoice record carries no terms text, and the
     // design's "Due within 7 calendar days…" copy is Figma copy, not a
     // product fact — rendering it would put payment terms in the
@@ -175,6 +177,14 @@ function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, invoice: InvoiceF
   if (invoice.paidAmount > 0) {
     doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text(`Payments applied to date: ${formatDocumentCurrency(invoice.paidAmount)}`, left, doc.y);
   }
+  doc.moveDown(1);
+}
+
+/** Customer-facing notes section, only when the contractor wrote one. */
+function drawInvoiceNotes(doc: any, fonts: CopperlineFonts, notes: string): void {
+  drawSectionHeading(doc, fonts, "Notes", 24);
+  const { left, right } = bounds(doc);
+  doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text(notes, left, doc.y, { width: right - left });
   doc.moveDown(1);
 }
 

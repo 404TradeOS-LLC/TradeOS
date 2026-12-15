@@ -42,6 +42,7 @@ export class InvoicesService {
       type,
       percentComplete: type === "progress" ? input.percentComplete ?? null : null,
       dueDate: toValidDueDate(input.dueDate)?.toISOString() ?? null,
+      notes: normalizeInvoiceNotes(input.notes),
       lineItems: input.lineItems?.map(({ description, quantity, unitOfMeasure, unitPrice, lineTotal }) =>
         [description, quantity, unitOfMeasure, unitPrice, lineTotal ?? null]) ?? null,
     })).digest("hex");
@@ -141,6 +142,7 @@ export class InvoicesService {
         taxPct: pricing.taxPct,
         taxAmount,
         dueDate,
+        notes: normalizeInvoiceNotes(input.notes),
         lineItems: {
           create: lineItems.map((li, index) => ({
             description: li.description,
@@ -190,7 +192,7 @@ export class InvoicesService {
     const row = await this.findOrThrow(input.id, input.orgId);
     if (row.status !== "draft") throw new ApiError(409, `Invoice ${input.id} cannot be edited once it leaves draft`);
     const newLines = input.lineItems;
-    if (newLines === undefined && input.dueDate === undefined) {
+    if (newLines === undefined && input.dueDate === undefined && input.notes === undefined) {
       throw new ApiError(400, "Nothing to update on this invoice");
     }
     if (newLines !== undefined) {
@@ -229,7 +231,7 @@ export class InvoicesService {
       });
     }
 
-    const data: { amount?: number; subtotal?: number; taxPct?: number; taxAmount?: number; dueDate?: Date | null } = {};
+    const data: { amount?: number; subtotal?: number; taxPct?: number; taxAmount?: number; dueDate?: Date | null; notes?: string | null } = {};
     if (newLines !== undefined) {
       data.amount = amount;
       data.subtotal = subtotal;
@@ -237,6 +239,7 @@ export class InvoicesService {
       data.taxAmount = taxAmount;
     }
     if (input.dueDate !== undefined) data.dueDate = toValidDueDate(input.dueDate) ?? null;
+    if (input.notes !== undefined) data.notes = normalizeInvoiceNotes(input.notes);
     if (Object.keys(data).length > 0) {
       await prisma.invoice.update({ where: { id: row.id }, data });
     }
@@ -431,6 +434,7 @@ export class InvoicesService {
         taxPct: Number(row.taxPct),
         taxAmount: Number(row.taxAmount),
         dueDate: row.dueDate,
+        notes: row.notes,
         createdAt: row.createdAt,
         percentComplete: row.percentComplete ? Number(row.percentComplete) : null,
         project: row.project,
@@ -1005,6 +1009,21 @@ function assertFiniteLineItems(lineItems: InvoiceLineItemInput[] | undefined): v
 // `new Date("garbage")` is Invalid Date, which Prisma rejects with a
 // PrismaClientValidationError that the error handler maps to a generic 500.
 // Reject unparseable due dates here so callers get a 400 instead.
+// Notes are customer-facing PDF text: trim, store blank as null, and cap
+// length so a pasted essay cannot blow up the document layout. The
+// controller Zod schema enforces the same cap at the HTTP boundary; this
+// guard covers direct service callers (Athena tools, tests).
+export const INVOICE_NOTES_MAX_LENGTH = 2000;
+function normalizeInvoiceNotes(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  if (typeof value !== "string") throw new ApiError(400, "notes must be text");
+  const trimmed = value.trim();
+  if (trimmed.length > INVOICE_NOTES_MAX_LENGTH) {
+    throw new ApiError(400, `notes must be ${INVOICE_NOTES_MAX_LENGTH} characters or fewer`);
+  }
+  return trimmed || null;
+}
+
 function toValidDueDate(value: string | null | undefined): Date | undefined {
   if (!value) return undefined;
   const date = new Date(value);
@@ -1088,6 +1107,7 @@ export function toInvoiceDTO(
     taxPct?: unknown;
     taxAmount?: unknown;
     dueDate: Date | null;
+    notes?: string | null;
     sentAt: Date | null;
     viewedAt?: Date | null;
     paidAt: Date | null;
@@ -1135,6 +1155,7 @@ export function toInvoiceDTO(
     taxPct: row.taxPct != null ? Number(row.taxPct) : 0,
     taxAmount: row.taxAmount != null ? Number(row.taxAmount) : 0,
     dueDate: row.dueDate,
+    notes: row.notes ?? null,
     sentAt: row.sentAt,
     viewedAt: row.viewedAt ?? null,
     paidAt: row.paidAt,
