@@ -96,6 +96,7 @@ describe("production health surfaces", () => {
       { table_name: "invoices", column_name: "create_request_key" },
       { table_name: "invoices", column_name: "create_request_hash" },
       { table_name: "invoices", column_name: "viewed_at" },
+      { table_name: "invoices", column_name: "notes" },
       { table_name: "proposals", column_name: "signer_name" },
       { table_name: "proposals", column_name: "signer_email" },
       { table_name: "proposals", column_name: "signature_data_url" },
@@ -130,8 +131,8 @@ describe("production health surfaces", () => {
     expect(payload.checks.database.status).toBe("ok");
     expect(payload.checks.database.projectRef).toBe("qfbgdkbamfaasmtjfyru");
     expect(payload.checks.schema.status).toBe("ok");
-    // Additive S072 field: the probe checked all 41 frontend-critical pairs.
-    expect(payload.checks.schema.checkedColumns).toBe(41);
+    // Additive S072 field: the probe checked all 42 frontend-critical pairs.
+    expect(payload.checks.schema.checkedColumns).toBe(42);
     expect(payload.checks.database.latencyMs).toEqual(expect.any(Number));
     expect(mockedLogError).not.toHaveBeenCalled();
   });
@@ -189,7 +190,7 @@ describe("production health surfaces", () => {
     expect(payload.checks.database.status).toBe("ok");
     expect(payload.checks.database.projectRef).toBe("qfbgdkbamfaasmtjfyru");
     expect(payload.checks.schema.status).toBe("ok");
-    expect(payload.checks.schema.checkedColumns).toBe(41);
+    expect(payload.checks.schema.checkedColumns).toBe(42);
     expect(mockedLogWarn).toHaveBeenCalledTimes(1);
     expect(mockedLogWarn).toHaveBeenCalledWith(
       "health.readiness_attempt_failed",
@@ -234,7 +235,7 @@ describe("production health surfaces", () => {
     expect(payload.status).toBe("not_ready");
     expect(payload.checks.schema).toEqual(expect.objectContaining({
       status: "error",
-      checkedColumns: 41,
+      checkedColumns: 42,
       missingColumns: ["site_visits.scheduled_at"],
     }));
     expect(transaction).toHaveBeenCalledTimes(1);
@@ -354,6 +355,7 @@ describe("production health surfaces", () => {
       { table_name: "job_expense_events", column_name: "expense_id" },
       { table_name: "contracts", column_name: "signature_ip_reported" },
       { table_name: "invoices", column_name: "viewed_at" },
+      { table_name: "invoices", column_name: "notes" },
       { table_name: "proposals", column_name: "signer_name" },
       { table_name: "proposals", column_name: "signer_email" },
       { table_name: "proposals", column_name: "signature_data_url" },
@@ -386,7 +388,7 @@ describe("production health surfaces", () => {
     expect(payload.checks.database.status).toBe("ok");
     expect(payload.checks.schema).toEqual({
       status: "error",
-      checkedColumns: 41,
+      checkedColumns: 42,
       missingColumns: [
         "proposals.final_price",
         "proposals.idempotency_key",
@@ -420,6 +422,7 @@ describe("production health surfaces", () => {
       { table_name: "invoices", column_name: "create_request_key" },
       { table_name: "invoices", column_name: "create_request_hash" },
       { table_name: "invoices", column_name: "viewed_at" },
+      { table_name: "invoices", column_name: "notes" },
       { table_name: "proposals", column_name: "signer_name" },
       { table_name: "proposals", column_name: "signer_email" },
       { table_name: "proposals", column_name: "signature_data_url" },
@@ -451,7 +454,7 @@ describe("production health surfaces", () => {
     expect(payload.status).toBe("not_ready");
     expect(payload.checks.schema).toEqual({
       status: "error",
-      checkedColumns: 41,
+      checkedColumns: 42,
       missingColumns: ["contracts.signature_ip_reported"],
     });
   });

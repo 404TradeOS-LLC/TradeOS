@@ -32,12 +32,12 @@ The plan's "15" and "93" are corrected here and in the plan's
 implementation-status section; no implementation decision depends on the
 wrong counts.
 
-## The contract: 41 pairs
+## The contract: 42 pairs
 
 The generalized contract is `FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS` in
 `app/backend/health.ts`: the 13 existing pairs (all retained — each is
 named in a `where`/`data`/DTO path of a release-critical read, so a
-missing column breaks the journey) plus 21 Tier-1 additions and 7 site-visit/crew additions (Dec 14, 2026, below). Every pair
+missing column breaks the journey) plus 21 Tier-1 additions, 7 site-visit/crew additions (Dec 14, 2026, below), and 1 invoice-notes addition (Dec 15, 2026). Every pair
 was verified against the Prisma schema (`@map` column name) and the
 migration that added it; the disposable-PostgreSQL integration test
 (`app/tests/s072.readiness.integration.ts`) proves the full set is
@@ -45,7 +45,7 @@ present when all tracked migrations are applied.
 
 Why a list at all, when it cannot be complete: most detail reads are bare
 Prisma `findFirst`/`findMany` with no `select`, so strictly *any* column
-of a bare-queried model breaks its read when missing. The 41 are the
+of a bare-queried model breaks its read when missing. The 42 are the
 pairs with an explicit named read or write in a release-critical journey
 — the same evidential bar as the original 13. Everything else is covered
 by the other half of S072, the migration-head (manifest-vs-ledger) gate,
@@ -82,6 +82,7 @@ code path that names the column.
 | `invoices.create_request_key` | `invoice.create` (`createRecoverable`) | `invoices/service.ts` replay lookup `where: { createRequestKey }` with explicit `select: { id, createRequestHash }` | `20261109172000_add_invoice_create_request_key` |
 | `invoices.create_request_hash` | `invoice.create` (`createRecoverable`) | Same replay lookup; the hash comparison is the 409 guard | `20261109172000_add_invoice_create_request_key` |
 | `invoices.viewed_at` | `invoice.send`, `portal.invoice.read` (`markViewed`) | `invoices/service.ts` `markViewed` reads and writes it with `where: { viewedAt: null }` | `20261123120000_add_invoice_viewed_at` |
+| `invoices.notes` | `invoice.create`, `invoice.send`, portal invoice read | `invoices/service.ts` `getById` + `toInvoiceDTO`; create/update write it; PDF renders it | `20261215010000_add_invoice_notes` |
 | `proposals.signer_name` | `proposal.accept`, `proposal.customer.read` | `proposals/service.ts` portal accept writes it; `toDTO` returns it | `20261124150000_add_proposal_portal_acceptance` |
 | `proposals.signer_email` | `proposal.accept`, `proposal.customer.read` | Same portal-accept write; `toDTO` | `20261124150000_add_proposal_portal_acceptance` |
 | `proposals.signature_data_url` | `proposal.accept`, `proposal.customer.read` | Same portal-accept write; `toDTO` | `20261124150000_add_proposal_portal_acceptance` |

@@ -46,6 +46,8 @@ export interface CreateInvoiceInput {
   type?: "full" | "progress";
   percentComplete?: number;
   dueDate?: string;
+  /** Customer-facing note printed on the PDF; blank/omitted stores null. */
+  notes?: string;
   lineItems?: InvoiceLineItemInput[];
 }
 
@@ -58,6 +60,8 @@ export interface UpdateInvoiceInput {
   lineItems?: InvoiceLineItemInput[];
   /** Undefined leaves the due date unchanged; null clears it. */
   dueDate?: string | null;
+  /** Undefined leaves notes unchanged; null or blank clears them. */
+  notes?: string | null;
 }
 
 export interface InvoiceLineItemDTO {
@@ -120,6 +124,9 @@ export interface InvoiceDTO {
   taxPct: number;
   taxAmount: number;
   dueDate: Date | null;
+  // Optional like viewedAt so hand-built fixtures keep compiling;
+  // toInvoiceDTO always sets it.
+  notes?: string | null;
   sentAt: Date | null;
   // DES-7 (c): first portal view, null until the customer views the
   // invoice in the portal. Optional on the DTO so hand-built fixtures

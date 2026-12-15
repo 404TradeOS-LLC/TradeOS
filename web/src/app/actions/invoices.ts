@@ -32,6 +32,7 @@ export async function createInvoiceAction(formData: FormData): Promise<CreateInv
   const parsedDueDate = parseInvoiceDueDate(String(formData.get("dueDate") ?? ""));
   if ("error" in parsedDueDate) return { error: parsedDueDate.error };
   const dueDate = parsedDueDate.date ?? "";
+  const notes = String(formData.get("notes") ?? "").trim();
 
   if (type === "progress" && !percentComplete) return { error: "Enter a percent complete for a progress invoice." };
 
@@ -61,6 +62,7 @@ export async function createInvoiceAction(formData: FormData): Promise<CreateInv
         type,
         percentComplete: type === "progress" ? Number(percentComplete) : undefined,
         dueDate: dueDate || undefined,
+        notes: notes || undefined,
         lineItems,
       }),
     });
@@ -84,6 +86,7 @@ export async function updateInvoiceAction(_prev: FormActionState, formData: Form
   const parsedDueDate = parseInvoiceDueDate(String(formData.get("dueDate") ?? ""));
   if ("error" in parsedDueDate) return { error: parsedDueDate.error };
   const dueDate = parsedDueDate.date ?? "";
+  const notes = String(formData.get("notes") ?? "").trim();
   const editMode = String(formData.get("editMode") ?? "");
 
   // Line editing is offered only for manual full drafts (see the edit
@@ -105,6 +108,7 @@ export async function updateInvoiceAction(_prev: FormActionState, formData: Form
       body: JSON.stringify({
         lineItems,
         dueDate: dueDate || null,
+        notes: notes || null,
       }),
     });
   } catch (err) {

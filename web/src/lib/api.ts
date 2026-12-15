@@ -1674,6 +1674,9 @@ export interface Invoice {
   taxPct: number;
   taxAmount: number;
   dueDate: string | null;
+  // Customer-facing note printed on the PDF. Optional so fixtures and
+  // older payloads keep compiling.
+  notes?: string | null;
   sentAt: string | null;
   viewedAt: string | null;
   paidAt: string | null;

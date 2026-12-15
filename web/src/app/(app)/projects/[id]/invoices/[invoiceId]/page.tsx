@@ -278,6 +278,17 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
               </div>
             </CardContent>
           </Card>
+          {invoice.notes ? (
+            <Card className="border-border/70">
+              <CardHeader className="border-b border-border/60">
+                <CardTitle className="text-base">Notes for the customer</CardTitle>
+              </CardHeader>
+              <CardContent className="pt-5">
+                <p className="whitespace-pre-wrap text-sm text-foreground">{invoice.notes}</p>
+                <p className="mt-2 text-xs text-muted-foreground">Printed on the invoice PDF.</p>
+              </CardContent>
+            </Card>
+          ) : null}
 
           <Card className="border-border/70">
             <CardHeader className="border-b border-border/60">
