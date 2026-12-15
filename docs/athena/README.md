@@ -169,6 +169,9 @@ Chat recognizes a direct “Take the … line off the estimate” request as an
 estimate change and declines unsupported execution. Use the estimate workspace
 to edit the line.
 
+Chat declines direct requests to file permits. Contractors can still ask
+Athena for advisory permit requirements and reviewed sources.
+
 **Claims checked in this draft** shows verified, unverified, and stale counts for
 distinct claims the Truth Protocol matched at delivery. Chat omits the section
 when the draft was refused or no claims matched. Claim-level source attribution

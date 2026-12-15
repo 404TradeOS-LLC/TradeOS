@@ -345,7 +345,7 @@ since #1290, merged Dec 4, 2026).
 | 4 | "How much for a mud job?" | Draft fallback | Price ask (contractor slang; also AIE-010 synonym-gap evidence) |
 | 5 | "What's drywall running these days?" | Pricing lookup (RO-042) | Price ask |
 | 6 | "Price check on 2x4s" | Pricing lookup (RO-041) | Price ask |
-| 7 | "Submit a permit in IN." | Draft fallback | Start a permit filing |
+| 7 | "Submit a permit in IN." | Business-record change (RO-044) | Recognize filing intent and decline unsupported execution |
 | 8 | "Take the patio line off the estimate" | Business-record change (RO-043) | Recognize the change request and decline unsupported execution |
 
 The math: admitting all eight as failing cases would move routing
@@ -365,7 +365,8 @@ The explicit price-check alias closed gap 6 (RO-041), and the “running these
 days” wording closes gap 5 (RO-042). Both use the existing Knowledge Engine
 and Costbook intents. RO-043 covers gap 8. The direct estimate-line removal
 request routes to high-risk change handling, which declines unsupported
-execution. The benchmark measures 43/43 on intent, risk, and context selection.
+execution. RO-044 covers gap 7 and classifies direct permit filing as a
+high-risk change. The benchmark measures 44/44 on intent, risk, and context selection.
 The floor stays 1.0.
 
 ### Live-scoring design (next step, not run)

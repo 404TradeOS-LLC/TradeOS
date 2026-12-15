@@ -104,6 +104,20 @@ export const FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS = [
   ["estimates", "price_sources_reviewed_at"],
   ["estimate_line_items", "taxable"],
   ["estimate_line_items", "source_key"],
+  // Dec 14, 2026 production incident: project detail 500'd for days
+  // because site_visits.scheduled_at was missing while /ready reported
+  // schema ok — the probe did not cover the site-visit scheduling or
+  // crew tables added after S072. These pairs name the columns the
+  // project-detail, Dispatch, and crew reads/writes actually query, so
+  // a database behind those migrations reports not_ready instead of
+  // failing per-request.
+  ["site_visits", "scheduled_at"],
+  ["site_visits", "captured_at"],
+  ["crew_groups", "lead_user_id"],
+  ["crew_group_members", "removed_at"],
+  ["job_crew_assignments", "assignment_ids"],
+  ["site_visit_crew_assignments", "member_user_ids"],
+  ["site_visit_crew_assignments", "lead_user_id"],
 ] as const;
 
 type SchemaColumn = { table_name: string; column_name: string };

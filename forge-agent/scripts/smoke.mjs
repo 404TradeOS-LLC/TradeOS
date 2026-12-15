@@ -23,13 +23,23 @@ for (const key of ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_WEBHOOK_SE
   "FORGE_GITHUB_WRITE_TOKEN", "FORGE_GITHUB_READ_TOKEN"]) delete env[key];
 
 const child = spawn(process.execPath, [entrypoint], {
-  cwd: root, env, stdio: ["ignore", "ignore", "ignore"],
+  cwd: root, env, stdio: ["ignore", "ignore", "pipe"],
+});
+let childStderr = "";
+child.stderr.on("data", (chunk) => {
+  childStderr = (childStderr + chunk).slice(-2000);
 });
 
 try {
   let ready = false;
   for (let attempt = 0; attempt < 50; attempt += 1) {
-    if (child.exitCode !== null) throw Error("Eve server exited before health became ready");
+    if (child.exitCode !== null) {
+      throw Error(
+        "Eve server exited before health became ready (exit " + child.exitCode +
+        ", entrypoint " + entrypoint + ")" +
+        (childStderr ? "\nserver stderr:\n" + childStderr : ""),
+      );
+    }
     try {
       const health = await fetch(base + "/eve/v1/health", { signal: AbortSignal.timeout(800) });
       if (health.status === 200) {

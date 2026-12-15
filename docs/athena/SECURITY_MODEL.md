@@ -356,6 +356,9 @@ off as business-record changes. The existing policy declines the unsupported
 change before any model call. Estimate editing still uses the authorized
 Estimate Engine workflow.
 
+Both modes also recognize direct permit-filing requests as changes. They use
+the existing unsupported-action denial before reaching a model or tool.
+
 The new `tradeos.athena.tools.dispatcher.active-jobs` tool declares no
 permission gate (permissions `[]`), following the same precedent as the
 dispatch context provider and `GET /api/v1/jobs/dispatch-summary`: the
