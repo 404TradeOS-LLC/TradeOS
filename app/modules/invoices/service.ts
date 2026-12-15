@@ -36,13 +36,17 @@ export class InvoicesService {
     assertInvoiceWriteAccess(input.actorRole);
     const type = input.type ?? "full";
     assertFiniteLineItems(input.lineItems);
+    // Notes join the hash only when present, so a request committed before
+    // the notes field existed replays identically after deployment instead
+    // of 409ing on a changed serialization.
+    const normalizedNotes = normalizeInvoiceNotes(input.notes);
     const hash = createHash("sha256").update(JSON.stringify({
       estimateId: input.estimateId ?? null,
       proposalId: input.proposalId ?? null,
       type,
       percentComplete: type === "progress" ? input.percentComplete ?? null : null,
       dueDate: toValidDueDate(input.dueDate)?.toISOString() ?? null,
-      notes: normalizeInvoiceNotes(input.notes),
+      ...(normalizedNotes === null ? {} : { notes: normalizedNotes }),
       lineItems: input.lineItems?.map(({ description, quantity, unitOfMeasure, unitPrice, lineTotal }) =>
         [description, quantity, unitOfMeasure, unitPrice, lineTotal ?? null]) ?? null,
     })).digest("hex");
