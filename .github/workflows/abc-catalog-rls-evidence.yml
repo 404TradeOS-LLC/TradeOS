@@ -1,0 +1,90 @@
+name: ABC catalog live RLS evidence (#1331)
+
+# Manual-only. Runs ONLY app/tests/abc-stored-catalog-rls.integration.ts
+# against the Layerbase staging catalog with synthetic rows, closing the
+# #1331 thread-11 live RLS proof. Secrets are injected by GitHub from the
+# abc-sandbox environment and are never echoed; the test asserts on counts
+# and booleans only. Fails closed when either URL secret is absent — a
+# skipped suite is not a pass.
+#
+# Note: design #1271 §2 keeps the reader URL out of the import workflow;
+# this dedicated evidence workflow is the one deliberate exception, scoped
+# to workflow_dispatch on main inside the abc-sandbox environment.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type RUN_ABC_CATALOG_RLS_EVIDENCE to run the live RLS proof
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: abc-catalog-rls-evidence
+  cancel-in-progress: false
+
+jobs:
+  rls-evidence:
+    name: ABC stored-catalog live RLS proof (synthetic rows only)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: abc-sandbox
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Require operator confirmation
+        working-directory: .
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          if [[ "${CONFIRMATION}" != "RUN_ABC_CATALOG_RLS_EVIDENCE" ]]; then
+            echo "::error::Live RLS evidence requires an exact confirmation."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install app dependencies
+        run: npm ci
+
+      - name: Run live RLS integration test (fail closed, no skip-as-pass)
+        env:
+          ABC_CATALOG_READ_DATABASE_URL: ${{ secrets.ABC_CATALOG_READ_DATABASE_URL }}
+          ABC_CATALOG_WRITE_DATABASE_URL: ${{ secrets.ABC_CATALOG_WRITE_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ABC_CATALOG_READ_DATABASE_URL:-}" ]]; then
+            echo "::error::ABC_CATALOG_READ_DATABASE_URL is not set in the abc-sandbox environment. Owner must place it before this proof can run."
+            exit 1
+          fi
+          if [[ -z "${ABC_CATALOG_WRITE_DATABASE_URL:-}" ]]; then
+            echo "::error::ABC_CATALOG_WRITE_DATABASE_URL is not set in the abc-sandbox environment."
+            exit 1
+          fi
+          npx --no-install jest --config jest.integration.config.js --runInBand \
+            --runTestsByPath tests/abc-stored-catalog-rls.integration.ts \
+            --json --outputFile="${RUNNER_TEMP}/rls-results.json"
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (r.numFailedTests > 0 || r.numPassedTests < 1 || r.numPendingTests > 0) {
+              throw new Error(`RLS proof not clean: passed=${r.numPassedTests} failed=${r.numFailedTests} pending/skipped=${r.numPendingTests}`);
+            }
+            const line = `ABC catalog live RLS proof: PASSED (${r.numPassedTests} tests, 0 skipped)`;
+            console.log(line);
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, line + "\n");
+          ' "${RUNNER_TEMP}/rls-results.json"
