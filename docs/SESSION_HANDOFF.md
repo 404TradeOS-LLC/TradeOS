@@ -12,6 +12,11 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Invoice notes field — 2026-12-15 (branch `feat/invoice-notes`)
+
+- Full-stack customer-facing invoice notes (Dec 14 dogfooding gap: the Crowell Condo #3 owner-supplies note had nowhere to go). Additive nullable `invoices.notes` migration `20261215010000_add_invoice_notes`; create/update API (max 2000 chars, blank stored null, notes-only draft edits allowed on estimate-linked/progress drafts too); new/edit form textarea; detail-page card; PDF Notes section when set. `/ready` schema guard now checks 42 pairs (added `invoices.notes`), so a database behind the migration reports not_ready instead of 500ing invoice reads — production migration approval click is same-day after merge, per the Dec 14 lesson.
+- Autonomy reconciliation: `NEW_WORK_REQUIRED` (zero open PRs; no open issue/PR covers invoice notes). Billy approved git/npm for this lane Dec 15 00:18 EST. Merge owned by hourly queue; staging proof owed after promotion (create draft with note, verify detail + PDF).
+
 ## Athena permit-filing intent
 
 - AIE-019 gap 7 distinguishes direct filing commands from advisory permit questions. Both kernel routing modes decline the unsupported action before generation. RO-044 pins the direct command.

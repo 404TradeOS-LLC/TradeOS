@@ -36,12 +36,14 @@ const createSchema = z.object({
   type: z.enum(["full", "progress"]).optional(),
   percentComplete: z.coerce.number().min(0).max(100).optional(),
   dueDate: z.string().optional(),
+  notes: z.string().max(2000).optional(),
   lineItems: z.array(lineItemSchema).optional(),
 });
 
 const updateSchema = z.object({
   lineItems: z.array(lineItemSchema).min(1).optional(),
   dueDate: z.string().nullable().optional(),
+  notes: z.string().max(2000).nullable().optional(),
 });
 
 export const invoicesController = {
