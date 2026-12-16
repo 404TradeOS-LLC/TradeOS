@@ -246,3 +246,63 @@ test("review regression: a competing open PR adding a different path does not bl
   const result=await createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl});
   assert.equal(result.ok,true);
 });
+
+test("Preview issue reads use the exact read-only GitHub Connect app identity", async () => {
+  const calls = [];
+  const result = await inspectIssue(910, {
+    vercelEnv: "preview",
+    readToken: "unused-legacy-fixture",
+    getConnectToken: async (...args) => {
+      assert.deepEqual(args, ["github/tradeos-forge-github", { subject: { type: "app" } }]);
+      return "mock-installation-token";
+    },
+    fetchImpl: async (url, { method, headers, redirect }) => {
+      calls.push({ url, method, authorization: headers.Authorization, redirect });
+      return { ok: true, json: async () => ({ number: 910, title: "Fixture" }) };
+    },
+  });
+  assert.equal(result.number, 910);
+  assert.equal(JSON.stringify(result).includes("mock-installation-token"), false);
+  assert.deepEqual(calls, [{
+    url: "https://api.github.com/repos/404TradeOS-LLC/TradeOS/issues/910",
+    method: "GET", authorization: "Bearer mock-installation-token", redirect: "error",
+  }]);
+});
+
+test("Preview fails closed without a Connect token and does not disclose SDK errors", async () => {
+  let requests = 0;
+  let tokens = 0;
+  const opts = {
+    vercelEnv: "preview", readToken: "unused-legacy-fixture",
+    getConnectToken: async () => { tokens++; throw Error("internal credential detail"); },
+    fetchImpl: async () => { requests++; throw Error("Should not send a request"); },
+  };
+  await assert.rejects(inspectIssue(0, opts), /^Error: Invalid issue$/);
+  assert.equal(tokens, 0);
+  await assert.rejects(inspectIssue(910, opts), /^Error: GitHub Connect read credential unavailable$/);
+  await assert.rejects(inspectIssue(910, { ...opts, getConnectToken: async () => "" }),
+    /^Error: GitHub Connect read credential unavailable$/);
+  assert.equal(requests, 0);
+});
+
+test("Production and local issue reads never use the Preview connector", async () => {
+  for (const vercelEnv of ["production", "development", ""]) {
+    await inspectIssue(910, {
+      vercelEnv, readToken: "mock-legacy-read",
+      getConnectToken: async () => assert.fail("The Preview connector must not be requested"),
+      fetchImpl: async (_url, { headers }) => {
+        assert.equal(headers.Authorization, "Bearer mock-legacy-read");
+        return { ok: true, json: async () => ({ number: 910 }) };
+      },
+    });
+  }
+});
+
+test("Preview cannot publish a draft even when legacy writes are configured", async () => {
+  const fake = fakeServer();
+  const result = await createDraft(input, {
+    vercelEnv: "preview", enabled: true, token: "mock-legacy-write", fetchImpl: fake.fetchImpl,
+  });
+  assert.deepEqual(result, { ok: false, reason: "WRITE_DISABLED" });
+  assert.equal(fake.calls.length, 0);
+});
