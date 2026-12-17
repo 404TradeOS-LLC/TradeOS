@@ -390,6 +390,22 @@ and org only from the execution context, and delegates to the
 transactional crew service so the canonical `CrewAssigned` event persists
 atomically with the assignment or the action rolls back. Crew-group
 creation remains a Dispatch UI action; the tool assigns existing groups
+
+The `tradeos.athena.tools.estimator.create-stated-total-estimate` tool
+(2026-12-17 chat discovery, §10/#1276) is a mutating estimator tool
+(`billing.write`, low risk, `draft_only`). Chat discovery is fail-closed
+and deterministic (`app/modules/athena-router/statedTotalRequest.ts`):
+only an exactly-parsed request — explicit project GUID or selected-scope
+project, explicit stated total, sequentially numbered lines each ending
+in an explicit amount, summing to the total to the cent — discovers the
+tool. No amount is model-extracted, inferred, scaled, or plugged;
+variance ≠ $0 and any ambiguity parse to null and stay on the denied
+mutate path, and the service re-checks variance before any write. The
+contractor's explicit numbers satisfy §12 confirmation (founder decision
+2026-12-17); lines stay labelled "Contractor-stated — confirm before
+quoting", the draft is review-gated, and the proposal send-gate is
+unchanged. Discovery grants nothing: the unchanged per-step permission,
+security-risk, confirmation, and action-engine gates still apply.
 or ad-hoc technician sets only, and every job/group/member id is resolved
 inside the caller's org under forced RLS.
 
