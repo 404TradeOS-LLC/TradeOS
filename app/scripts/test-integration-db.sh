@@ -46,4 +46,4 @@ DATABASE_ADMIN_URL="$TEST_DATABASE_ADMIN_URL" APP_DB_ROLE_PASSWORD="$APP_PASSWOR
 export TEST_IMPORTER_DATABASE_URL="postgresql://tradeos_importer:${IMPORTER_PASSWORD}@127.0.0.1:${PORT}/tradeos_test?schema=public"
 
 export DATABASE_URL="$TEST_DATABASE_URL"
-npx jest --config jest.integration.config.js --runInBand
+node --max-old-space-size=4096 ./node_modules/jest/bin/jest.js --config jest.integration.config.js --runInBand
