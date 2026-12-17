@@ -147,6 +147,7 @@ import { z } from "zod";
 import { createEstimateCreateTool } from "../modules/athena-tools/estimator/createEstimate.tool";
 import { createAssignCrewTool } from "../modules/athena-tools/scheduling/assignCrew.tool";
 import { createAssignTechnicianTool } from "../modules/athena-tools/dispatcher/assignTechnician.tool";
+import { createStatedTotalEstimateTool } from "../modules/athena-tools/estimator/createStatedTotalEstimate.tool";
 import { ApiError } from "../backend/middleware/errorHandler";
 import { getRolePermissions } from "../domain";
 
@@ -1354,6 +1355,109 @@ describe("AthenaKernelService", () => {
       expect(assignCrewToJob).toHaveBeenCalledWith(expect.objectContaining({ jobId, crewGroupId, orgId: "org-1" }));
       expect(result.success).toBe(true);
       expect(result.state).toBe("succeeded");
+    });
+
+    it("discovers create-stated-total-estimate from an explicit stated-total request and executes it through the unchanged gates", async () => {
+      const projectId = "33333333-3333-4333-8333-333333333333";
+      const createStatedTotal = jest.fn(async (input: { lines: { clauseIndex: number; description: string; quantity: number; unitOfMeasure: string; unitCost: number }[] }) => ({
+        estimate: { id: "estimate-1", orgId: "org-1", projectId, version: 1, status: "draft", totalPrice: 700 },
+        lines: input.lines.map((line) => ({ ...line, lineCost: line.unitCost, sourceKey: `athena:stated-total:v1:estimate-1:${line.clauseIndex}` })),
+        statedTotal: { amount: 700, currency: "USD", statedBy: "user-1", statedAt: "2026-12-17T00:00:00.000Z" },
+        variance: { stated: 700, sum: 700, difference: 0 },
+        athenaEvent: null,
+      }));
+      const toolRegistry = createAthenaToolRegistry();
+      toolRegistry.register(createStatedTotalEstimateTool({ estimateEngine: { createStatedTotal } as never }));
+
+      const message = [
+        `Create a stated-total estimate for project ${projectId} with a stated total of $700:`,
+        "1. Bathtub deep cleaning — $120",
+        "2. New flooring cleanup — $80",
+        "3. Cabinet painting — $60",
+        "4. Window cleaning, 11 windows inside/out — $165",
+        "5. Paint touch-ups and caulking — $155",
+        "6. Final detail cleaning — $80",
+        "7. Garage door wall switch install — $40",
+      ].join("\n");
+      const result = await new AthenaKernelService().handleRequest({
+        request: { message, requestSource: "http" },
+        actor: actor(),
+        requestId: "req-stated-total-discovery",
+        env: actionEnv,
+        toolRegistry,
+      });
+
+      expect(createStatedTotal).toHaveBeenCalledTimes(1);
+      expect(createStatedTotal).toHaveBeenCalledWith(expect.objectContaining({
+        orgId: "org-1",
+        projectId,
+        statedTotal: { amount: 700, currency: "USD" },
+        lines: expect.arrayContaining([expect.objectContaining({ clauseIndex: 5, unitCost: 155 })]),
+      }));
+      expect(result.success).toBe(true);
+      expect(result.state).toBe("succeeded");
+      expect(result.summary).toContain("Contractor-stated — confirm before quoting");
+    });
+
+    it("still discovers create-stated-total-estimate when a line mentions dispatch scheduling", async () => {
+      // Regression: interrogative-dispatch suppression zeroed candidate
+      // tools for the whole message, so a parsed mutate request whose
+      // line contained "when is the dispatch scheduled" was blocked.
+      // Suppression is scoped to read-only dispatch questions; a parsed
+      // mutation keeps its candidate.
+      const projectId = "33333333-3333-4333-8333-333333333333";
+      const createStatedTotal = jest.fn(async (input: { lines: { clauseIndex: number; description: string; quantity: number; unitOfMeasure: string; unitCost: number }[] }) => ({
+        estimate: { id: "estimate-1", orgId: "org-1", projectId, version: 1, status: "draft", totalPrice: 700 },
+        lines: input.lines.map((line) => ({ ...line, lineCost: line.unitCost, sourceKey: `athena:stated-total:v1:estimate-1:${line.clauseIndex}` })),
+        statedTotal: { amount: 700, currency: "USD", statedBy: "user-1", statedAt: "2026-12-17T00:00:00.000Z" },
+        variance: { stated: 700, sum: 700, difference: 0 },
+        athenaEvent: null,
+      }));
+      const toolRegistry = createAthenaToolRegistry();
+      toolRegistry.register(createStatedTotalEstimateTool({ estimateEngine: { createStatedTotal } as never }));
+
+      const message = [
+        `Create a stated-total estimate for project ${projectId} with a stated total of $700:`,
+        "1. Bathtub deep cleaning — $660",
+        "2. Confirm when is the dispatch scheduled to start — $40",
+      ].join("\n");
+      const result = await new AthenaKernelService().handleRequest({
+        request: { message, requestSource: "http" },
+        actor: actor(),
+        requestId: "req-stated-total-dispatch-line",
+        env: actionEnv,
+        toolRegistry,
+      });
+
+      expect(createStatedTotal).toHaveBeenCalledTimes(1);
+      expect(result.success).toBe(true);
+      expect(result.state).toBe("succeeded");
+    });
+
+    it("never discovers create-stated-total-estimate when the lines do not sum to the stated total", async () => {
+      const projectId = "33333333-3333-4333-8333-333333333333";
+      const createStatedTotal = jest.fn(async () => {
+        throw new Error("must not execute");
+      });
+      const toolRegistry = createAthenaToolRegistry();
+      toolRegistry.register(createStatedTotalEstimateTool({ estimateEngine: { createStatedTotal } as never }));
+
+      const message = [
+        `Create a stated-total estimate for project ${projectId} with a stated total of $700:`,
+        "1. Bathtub deep cleaning — $120",
+        "2. Paint touch-ups and caulking — $80",
+      ].join("\n");
+      const result = await new AthenaKernelService().handleRequest({
+        request: { message, requestSource: "http" },
+        actor: actor(),
+        requestId: "req-stated-total-variance",
+        env: actionEnv,
+        toolRegistry,
+      });
+
+      expect(createStatedTotal).not.toHaveBeenCalled();
+      expect(result.success).toBe(false);
+      expect(result.state).toBe("denied");
     });
 
     it("still denies an assign request without explicit identifiers - discovery fails closed", async () => {

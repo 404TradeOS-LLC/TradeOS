@@ -3,6 +3,7 @@ import { isInterrogativeDispatchQuestion } from "./dispatchQuestion";
 import { isEstimateLineRemovalRequest } from "./estimateRemoval";
 import { isPermitFilingRequest } from "./permitFiling";
 import { getPriceCheckSubject } from "./priceCheck";
+import { isStatedTotalEstimateRequest } from "./statedTotalRequest";
 import { AthenaRouterResult, AthenaRoutingStrategy } from "./types";
 
 // Deterministic, non-LLM intent classification (docs/athena/04-system-architecture/
@@ -62,6 +63,9 @@ function matchesAny(message: string, patterns: readonly RegExp[]): boolean {
 export function classifyAthenaIntent(message: string): AthenaRouterResult {
   if (isPermitFilingRequest(message)) {
     return { intent: "mutate_business_record", riskHint: "high", requestedContextIntents: [], reasonCode: "athena_router_permit_filing_matched" };
+  }
+  if (isStatedTotalEstimateRequest(message)) {
+    return { intent: "mutate_business_record", riskHint: "high", requestedContextIntents: [], reasonCode: "athena_router_stated_total_estimate_matched" };
   }
   if (isEstimateLineRemovalRequest(message)) {
     return { intent: "mutate_business_record", riskHint: "high", requestedContextIntents: [], reasonCode: "athena_router_estimate_line_removal_matched" };
