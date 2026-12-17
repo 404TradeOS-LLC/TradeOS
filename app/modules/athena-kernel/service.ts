@@ -601,8 +601,12 @@ export class AthenaKernelService {
         // the kernel returns those summaries instead of drafting — so
         // they are not discovered for this question. General dispatch
         // overview questions keep the tool path; explicitly supplied
-        // candidateTools are still honored as-is.
-        const candidateTools = input.candidateTools ?? (dispatchQuestion ? [] : selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor, codeQuery, mutateRequest));
+        // candidateTools are still honored as-is. The suppression is
+        // scoped to the read-only question: an exactly-parsed mutate
+        // request (e.g. a stated-total line that mentions dispatch
+        // scheduling) is a mutation, not a dispatch question, and its
+        // discovered candidate must not be zeroed by the phrase match.
+        const candidateTools = input.candidateTools ?? (dispatchQuestion && !mutateRequest ? [] : selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor, codeQuery, mutateRequest));
 
         if (codeLookup && (!codeQuery || !flags.actionEngineEnabled || candidateTools.length === 0)) {
           const reason = !codeQuery ? "code_reference_location_required" : "code_reference_lookup_unavailable";

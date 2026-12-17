@@ -67,4 +67,85 @@ describe("parseStatedTotalEstimateRequest", () => {
     // Free-form prose is not this grammar.
     expect(parseStatedTotalEstimateRequest("Create an estimate for the punch list, total labor $700")).toBeNull();
   });
+
+  it("refuses material-inclusive lines instead of persisting them as labor (design §4)", () => {
+    const oneLine = (description: string) =>
+      [
+        `Create a stated-total estimate for project ${PROJECT} with a stated total of $100:`,
+        `1. ${description} — $100`,
+      ].join("\n");
+    // Explicitly material-inclusive amounts are out of scope for v1.
+    expect(parseStatedTotalEstimateRequest(oneLine("Materials and labor"))).toBeNull();
+    expect(parseStatedTotalEstimateRequest(oneLine("Labor and materials"))).toBeNull();
+    expect(parseStatedTotalEstimateRequest(oneLine("Paint including contractor-supplied materials"))).toBeNull();
+    expect(parseStatedTotalEstimateRequest(oneLine("Paint, materials included"))).toBeNull();
+    expect(parseStatedTotalEstimateRequest(oneLine("Materials"))).toBeNull();
+    expect(parseStatedTotalEstimateRequest(oneLine("Paint and materials"))).toBeNull();
+    // Labor-only material wording still parses: owner-supplied
+    // materials are $0 by absence of material lines, and an explicit
+    // exclusion states the amount carries no materials.
+    expect(parseStatedTotalEstimateRequest(oneLine("Install owner-supplied materials"))).not.toBeNull();
+    expect(parseStatedTotalEstimateRequest(oneLine("Painting labor, owner-supplied materials and labor"))).not.toBeNull();
+    expect(parseStatedTotalEstimateRequest(oneLine("Painting labor excluding materials"))).not.toBeNull();
+    expect(parseStatedTotalEstimateRequest(oneLine("Remove materials and debris"))).not.toBeNull();
+  });
+
+  it("parses indented and heavily padded lines without regex backtracking", () => {
+    // Regression: the old whole-line regex partitioned thousands of
+    // spaces between \s+ and the description and took ~18s on a
+    // padded line with no amount. The deterministic split returns
+    // promptly either way; the assertion is the parse result, not a
+    // wall-clock threshold (a backtracking regression would hang the
+    // suite rather than pass it).
+    const padded = [
+      `Create a stated-total estimate for project ${PROJECT} with a stated total of $100:`,
+      `1.${" ".repeat(3000)}Painting labor — $100`,
+    ].join("\n");
+    expect(parseStatedTotalEstimateRequest(padded)?.lines[0]?.description).toBe("Painting labor");
+    const paddedNoAmount = [
+      `Create a stated-total estimate for project ${PROJECT} with a stated total of $100:`,
+      `1.${" ".repeat(3000)}Painting labor`,
+    ].join("\n");
+    expect(parseStatedTotalEstimateRequest(paddedNoAmount)).toBeNull();
+    const indented = FIXTURE.replace("1. Bathtub", "    1. Bathtub").replace("2. New", "\t2. New");
+    expect(parseStatedTotalEstimateRequest(indented)?.lines).toHaveLength(7);
+  });
+
+  it("rejects amounts that cannot retain exact cents or exceed downstream storage", () => {
+    const oneLine = (total: string, amount: string) =>
+      [
+        `Create a stated-total estimate for project ${PROJECT} with a stated total of $${total}:`,
+        `1. Painting labor — $${amount}`,
+      ].join("\n");
+    // A one-cent variance at float-precision limits is still variance.
+    expect(parseStatedTotalEstimateRequest(oneLine("90071992547409.93", "90071992547409.94"))).toBeNull();
+    // Overflow-range amounts refuse instead of becoming Infinity.
+    expect(parseStatedTotalEstimateRequest(oneLine("9".repeat(310), "9".repeat(310)))).toBeNull();
+    // Beyond Decimal(12,4) unitCost storage, even when total matches.
+    expect(parseStatedTotalEstimateRequest(oneLine("100,000,000.00", "100,000,000.00"))).toBeNull();
+    // Malformed comma grouping is not an amount.
+    expect(parseStatedTotalEstimateRequest(oneLine("1,00.00", "1,00.00"))).toBeNull();
+    // The largest storable line amount still parses exactly.
+    const maxLine = parseStatedTotalEstimateRequest(oneLine("99,999,999.99", "99,999,999.99"));
+    expect(maxLine?.statedTotal.amount).toBe(99999999.99);
+    expect(maxLine?.lines[0]?.unitCost).toBe(99999999.99);
+  });
+
+  it("refuses a description containing an embedded numbered marker", () => {
+    // The downstream scope-clause splitter starts a new clause at a
+    // mid-line marker, so "A 2. B" would misalign clause provenance.
+    const embedded = [
+      `Create a stated-total estimate for project ${PROJECT} with a stated total of $100:`,
+      "1. A 2. B — $50",
+      "2. C — $50",
+    ].join("\n");
+    expect(parseStatedTotalEstimateRequest(embedded)).toBeNull();
+    // Quantities and decimals are not markers.
+    const quantities = [
+      `Create a stated-total estimate for project ${PROJECT} with a stated total of $100:`,
+      "1. Window cleaning, 11 windows inside/out — $60",
+      "2. Touch-ups, 2.5 hours — $40",
+    ].join("\n");
+    expect(parseStatedTotalEstimateRequest(quantities)?.lines).toHaveLength(2);
+  });
 });
