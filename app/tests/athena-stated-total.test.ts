@@ -62,7 +62,7 @@ describe("stated-total scope parser", () => {
       [600, "SF"],
       [1, "EA"],
       [11, "EA"],
-      [5, "EA"],
+      [5, "HR"], // "up to 5 labor hrs" is hours, not a count of 5 items (#1456)
       [1, "EA"],
       [1, "EA"],
     ]);
