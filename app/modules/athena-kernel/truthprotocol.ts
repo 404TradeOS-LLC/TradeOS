@@ -721,6 +721,69 @@ function occurrenceNamesUnadmittedSubject(sentence: string, occurrence: SubjectO
 }
 
 /**
+ * Whether a sentence explicitly names a subject identifier that was
+ * not admitted, anywhere in the sentence — the synthetic sole-subject
+ * fallback must never bind such a sentence to the one admitted
+ * record, however well the value matches ("The dispatch is scheduled
+ * to start on <admitted date> for JOB-999", "It starts <date> for
+ * JOB-999"). Two checks, both over the admitted subject indexes
+ * (amount + date, so naming the admitted job in an amount sentence
+ * — or the admitted estimate in a date sentence — is not mistaken
+ * for an unadmitted subject):
+ * - any subject occurrence the existing unadmitted-subject rule
+ *   already refuses (an ambiguous shared alias, an alias extended by
+ *   a version/identifier suffix: "Estimate v9", "JOB-2026-000001-9");
+ * - any standalone identifier token (`JOB-999` shape: a word followed
+ *   by hyphen-number groups, not part of a longer hyphenated chain
+ *   such as a GUID) that is not an admitted canonical name or alias
+ *   (or a word of one — "JOB-2026-000001" inside the canonical
+ *   "JOB-2026-000001 Walkthrough"). An unadmitted identifier produces
+ *   no subject occurrence at all, so the occurrence check alone
+ *   cannot see it; the token check is what closes the named-later
+ *   form. It fails closed on other hyphen-number words ("phase-2")
+ *   in a subjectless sentence — the fallback simply does not fire.
+ */
+function sentenceNamesUnadmittedIdentifier(
+  sentence: string,
+  indexes: SubjectIndex[]
+): boolean {
+  const admittedKeys = new Set<string>();
+  for (const index of indexes) {
+    for (const occurrence of collectSubjectOccurrences(sentence, index)) {
+      if (occurrenceNamesUnadmittedSubject(sentence, occurrence)) return true;
+    }
+    for (const key of index.byKey.keys()) admittedKeys.add(key);
+    for (const key of index.ambiguousAliases) admittedKeys.add(key);
+  }
+  for (const match of sentence.matchAll(
+    /(?<![a-z0-9-])[a-z][a-z0-9]*(?:-\d+)+(?![a-z0-9-])/g
+  )) {
+    const token = match[0];
+    const admitted = [...admittedKeys].some(
+      (key) =>
+        key === token ||
+        key.startsWith(`${token} `) ||
+        key.includes(` ${token} `) ||
+        key.endsWith(` ${token}`)
+    );
+    if (!admitted) return true;
+  }
+  // The spaced form of an admitted identifier family ("for job 999",
+  // "for job #999" when JOB-2026-000001 is admitted): the admitted
+  // rendering is hyphenated, so a spaced prefix + number never names
+  // the admitted record.
+  const identifierPrefixes = new Set<string>();
+  for (const key of admittedKeys) {
+    const prefix = key.match(/^([a-z]+)-\d/)?.[1];
+    if (prefix) identifierPrefixes.add(prefix);
+  }
+  for (const prefix of identifierPrefixes) {
+    if (new RegExp(`\\b${prefix}\\s+#?\\d+\\b`).test(sentence)) return true;
+  }
+  return false;
+}
+
+/**
  * A genuinely subjectless continuation sentence — the only form the
  * sole-subject fallback may bind. It opens with a pronoun referring
  * back to the admitted record ("It started …", "It came to …"), a
@@ -735,14 +798,39 @@ function occurrenceNamesUnadmittedSubject(sentence: string, occurrence: SubjectO
  * scheduledStart was stripped because the draft opened "The
  * dispatch is scheduled to start …"). Verb adjacency is load-bearing:
  * "The dispatch for JOB-999 starts …" must not match, so a named
- * unadmitted job stays refused.
+ * unadmitted job stays refused — and an unadmitted job named later
+ * in the sentence is refused by `sentenceNamesUnadmittedIdentifier`
+ * before the fallback binds.
+ *
+ * The dispatch / scheduled-start openings are DATE-ONLY. They were
+ * added for the verified `scheduledStart` presentation; sharing them
+ * with the amount scanner let "The dispatch cost is $1,100.00." bind
+ * the estimate's `subtotalCost` at matching cents (PR #1459 review).
+ * Amount fallback keeps exactly its pre-existing openings ("the
+ * job/project total|cost …", field labels, pronouns); explicit
+ * estimate amounts bind by name as before.
  */
 const SUBJECTLESS_CONTINUATION_PATTERN =
-  /^(?:it|this|that|they)\b|^the (?:job|project|dispatch) (?:starts?|started|is|was|came|total|cost)\b|^the scheduled start (?:is|was)\b|^(?:the\s+)?(?:total|subtotal|cost|price|amount|balance due|amount due|grand total)\b|^(?:starts?|started|starting|begins?|began|beginning|ends?|ended|ending|due|scheduled|issued|start date|end date|due date|scheduled start)\b|^(?:on\s+)?(?:\d{4}-\d{2}-\d{2}|\$)/;
+  /^(?:it|this|that|they)\b|^the (?:job|project) (?:starts?|started|is|was|came|total|cost)\b|^(?:the\s+)?(?:total|subtotal|cost|price|amount|balance due|amount due|grand total)\b|^(?:starts?|started|starting|begins?|began|beginning|ends?|ended|ending|due|scheduled|issued|start date|end date|due date)\b|^(?:on\s+)?(?:\d{4}-\d{2}-\d{2}|\$)/;
+
+const SUBJECTLESS_DATE_CONTINUATION_PATTERN =
+  /^the dispatch (?:starts?|started|is|was)\b|^the scheduled start (?:is|was)\b|^scheduled start\b/;
 
 function isSubjectlessContinuation(sentence: string): boolean {
   const stripped = sentence.replace(/^[\s\-*•>#]+/, "").replace(/^\*\*/, "");
+  // Bare "scheduled start …" is a date-only opening; without this
+  // exclusion the pre-existing `scheduled` field-verb alternative
+  // would still let it bind an amount.
+  if (/^scheduled start\b/.test(stripped)) return false;
   return SUBJECTLESS_CONTINUATION_PATTERN.test(stripped);
+}
+
+function isSubjectlessDateContinuation(sentence: string): boolean {
+  const stripped = sentence.replace(/^[\s\-*•>#]+/, "").replace(/^\*\*/, "");
+  return (
+    SUBJECTLESS_CONTINUATION_PATTERN.test(stripped) ||
+    SUBJECTLESS_DATE_CONTINUATION_PATTERN.test(stripped)
+  );
 }
 
 /** "Name — $X.XX per UNIT": the canonical amount-claim value form. The
@@ -1709,6 +1797,10 @@ export function verifyDraftClaims(
             allSubjects.length === 1 &&
             distinctSubjects.length === 1 &&
             isSubjectlessContinuation(sentence) &&
+            !sentenceNamesUnadmittedIdentifier(sentence, [
+              amountSubjectIndex,
+              dateSubjectIndex,
+            ]) &&
             parseUnitAfterMoney(sentence.slice(tokenIndex + token.length)) === "" &&
             (amountClaimsBySubjectAndCents.get(`${distinctSubjects[0].canonicalKey}|${cents}`) ?? []).length > 0
           ) {
@@ -1835,7 +1927,11 @@ export function verifyDraftClaims(
           if (
             allSubjects.length === 1 &&
             distinctSubjects.length === 1 &&
-            isSubjectlessContinuation(sentence) &&
+            isSubjectlessDateContinuation(sentence) &&
+            !sentenceNamesUnadmittedIdentifier(sentence, [
+              amountSubjectIndex,
+              dateSubjectIndex,
+            ]) &&
             (dateClaimsBySubjectAndDate.get(`${distinctSubjects[0].canonicalKey}|${token.iso}`) ?? []).length > 0
           ) {
             bound = {

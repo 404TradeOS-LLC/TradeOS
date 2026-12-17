@@ -2262,6 +2262,83 @@ describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
     expect(result.ledger.asserted).toHaveLength(0);
   });
 
+  // PR #1459 review (Codex + CodeRabbit): the fabricated-amount case
+  // above only proves a mismatched figure stays invented. At matching
+  // cents the shared continuation pattern let a dispatch/scheduled-
+  // start opening bind the estimate's subtotalCost — a dispatch date
+  // opening must never verify an amount. The openings are date-only;
+  // pre-existing amount openings ("the job cost …") and explicit
+  // estimate amounts keep binding.
+  it("does not bind a matching-cents amount in a dispatch or scheduled-start opening", () => {
+    const claims = scopedClaims();
+
+    for (const draft of [
+      "The dispatch cost is $1,100.00.",
+      "The scheduled start is $1,100.00.",
+      "Scheduled start is $1,100.00.",
+    ]) {
+      const result = verify(draft, claims);
+      expect(result.verdict).toBe("refused");
+      expect(result.ledger.asserted).toHaveLength(0);
+      expect(
+        result.ledger.asserted.filter(
+          (entry) => entry.field === "subtotalCost" && entry.delivered
+        )
+      ).toHaveLength(0);
+    }
+
+    for (const draft of [
+      "Estimate v1 cost is $1,100.00.",
+      "The job cost is $1,100.00.",
+    ]) {
+      const result = verify(draft, claims);
+      expect(result.verdict).toBe("passed");
+      expect(result.ledger.asserted).toEqual([
+        expect.objectContaining({ field: "subtotalCost", delivered: true }),
+      ]);
+    }
+  });
+
+  // PR #1459 review (Codex + CodeRabbit): verb adjacency only guards
+  // an unadmitted job named inside the opening. Naming it later in
+  // the same sentence still sole-subject bound the admitted job's
+  // date. The synthetic fallback must refuse whenever the sentence
+  // explicitly names an unadmitted subject identifier anywhere —
+  // for every subjectless opening, not just the dispatch ones
+  // ("It starts … for JOB-999" is the same leak). Naming the
+  // admitted job later still binds explicitly.
+  it("refuses a subjectless opening naming an unadmitted job later in the sentence", () => {
+    const claims = scopedClaims();
+
+    for (const draft of [
+      "The dispatch is scheduled to start on 2026-11-24 for JOB-999.",
+      "The dispatch is for JOB-999 starting 2026-11-24.",
+      "The scheduled start is for JOB-999 on 2026-11-24.",
+      "It starts 2026-11-24 for JOB-999.",
+      "The dispatch is scheduled to start on 2026-11-24 for job 999.",
+    ]) {
+      const result = verify(draft, claims);
+      expect(result.verdict).toBe("refused");
+      expect(result.text).not.toContain("JOB-999");
+      expect(
+        result.ledger.asserted.filter((entry) => entry.field === "scheduledStart")
+      ).toHaveLength(0);
+    }
+
+    const amount = verify("It came to $1,100.00 in cost for JOB-999.", claims);
+    expect(amount.verdict).toBe("refused");
+    expect(amount.ledger.asserted).toHaveLength(0);
+
+    const admitted = verify(
+      "The dispatch is scheduled to start on 2026-11-24 for JOB-2026-000001.",
+      claims
+    );
+    expect(admitted.verdict).toBe("passed");
+    expect(admitted.ledger.asserted).toEqual([
+      expect.objectContaining({ field: "scheduledStart" }),
+    ]);
+  });
+
   it("does not sole-subject bind a dispatch opening when two jobs are admitted", () => {
     const claims = buildClaims({
       orgId: "org-1",
