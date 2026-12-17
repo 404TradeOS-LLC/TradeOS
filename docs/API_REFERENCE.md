@@ -1806,3 +1806,6 @@ existing validation. Well-formed UUIDs, authentication, authorization, and
 tenant scoping are unchanged.
 
 PDF rendering loads pdfkit lazily at render time (`app/modules/documents/pdfkit-loader.ts`, cached dynamic import; #1440 follow-up). No route, contract, lifecycle, or presentation change: a broken pdfkit/fontkit upgrade would fail only PDF endpoints instead of API cold start. pdfkit remains pinned at 0.20.2 and Dependabot ignores pdfkit `>0.20.2`.
+
+
+Note (2026-12-16): interrogative dispatch questions ("when is the dispatch …?", "what time is the dispatch …?") are read-only — `dispatch_overview` in the router classifier, `draft_response` in the kernel policy classifier — and the kernel assembles authorized dispatch context for them on both the router/planner and policy-only paths, scoped to a project GUID named in the message when no scope is attached. Imperative dispatching remains a denied mutation, except explicit-ID assignment (see docs/athena/SECURITY_MODEL.md). No route or contract change. See docs/athena/README.md.
