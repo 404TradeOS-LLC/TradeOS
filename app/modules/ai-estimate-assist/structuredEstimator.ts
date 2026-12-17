@@ -19,9 +19,11 @@ import {
   contentTokens,
   extractScopeExclusions,
   findAttachedScopeItem,
+  findQuantityForUnit,
   normalizeScopeLineUnit,
   parseScopeItems,
   parseStatedClauseAmount,
+  resolveStatedUnitCost,
   resolveCandidateQuantity,
   type ScopeExclusion,
   type ScopeItem,
@@ -130,21 +132,23 @@ export class StructuredAIEstimatorService {
     // clause-local top-1 is the founder-rate line for every Crowell
     // clause, while the whole-scope ranking buries them); any other scope
     // keeps the whole-scope ranking, with exclusions applied.
-    const candidateResults = (punchList
+    // A clause the contractor already priced ("… — $155") is its own
+    // priced line; a corpus candidate for the same clause would draft
+    // the same work twice (Dec 16 fixture: 7 stated lines + 6 corpus
+    // duplicates). Candidates attached to a stated clause are dropped
+    // BEFORE the candidate limit applies, so discarded duplicates
+    // cannot crowd an unpriced clause's match out of the limit.
+    const pricedCandidateResults = (punchList
       ? this.selectPunchListCandidates(wholeScopeCandidates, scopeItems, exclusions)
       : wholeScopeCandidates
           .filter((candidate) => !isExcludedCandidate(candidate.name, exclusions))
           .map((candidate) => ({ candidate, clause: null as ScopeItem | null }))
-    ).slice(0, punchList ? Math.min(Math.max(DEFAULT_DRAFT_LIMIT, scopeItems.length), MAX_PUNCH_LIST_CANDIDATES) : (input.limit ?? DEFAULT_DRAFT_LIMIT));
-
-    // A clause the contractor already priced ("… — $155") is its own
-    // priced line; a corpus candidate for the same clause would draft
-    // the same work twice (Dec 16 fixture: 7 stated lines + 6 corpus
-    // duplicates). Candidates attached to a stated clause are dropped.
-    const pricedCandidateResults = candidateResults.filter(({ candidate, clause }) => {
-      const attached = clause ?? findAttachedScopeItem(candidate.name, scopeItems);
-      return !attached?.stated;
-    });
+    )
+      .filter(({ candidate, clause }) => {
+        const attached = clause ?? findAttachedScopeItem(candidate.name, scopeItems);
+        return !attached?.stated;
+      })
+      .slice(0, punchList ? Math.min(Math.max(DEFAULT_DRAFT_LIMIT, scopeItems.length), MAX_PUNCH_LIST_CANDIDATES) : (input.limit ?? DEFAULT_DRAFT_LIMIT));
 
     const scopeLines = scopeItems.map((item) => toScopeDraftLineItem(item));
     const lineItems: StructuredEstimateDraftLineItem[] = [...scopeLines];
@@ -512,14 +516,12 @@ export class StructuredAIEstimatorService {
         // A scope line whose description carries the contractor's
         // stated amount applies at that price, re-derived server-side
         // from the description the reviewer accepted — never from a
-        // client-sent unit cost. A stated line total is preserved
-        // across quantity edits; a stated rate prices each unit.
+        // client-sent unit cost. Same precedence as draft generation
+        // (resolveStatedUnitCost): a stated line total governs and is
+        // preserved across quantity edits; a stated rate prices each
+        // unit only when no total was stated.
         const stated = parseStatedClauseAmount(description);
-        const statedUnitCost = stated
-          ? stated.lineTotal !== undefined
-            ? round2(stated.lineTotal / lineItem.quantity)
-            : stated.unitPrice
-          : undefined;
+        const statedUnitCost = stated ? resolveStatedUnitCost(stated, lineItem.quantity) : undefined;
         pendingApplies.push({
           draftLineItemId: lineItem.draftLineItemId,
           targetKind: null,
@@ -1340,15 +1342,25 @@ function toScopeDraftLineItem(item: ScopeItem): StructuredEstimateDraftLineItem 
   // price instead of landing as a $0 placeholder beside a corpus
   // duplicate. A stated line total with no stated rate is a job-priced
   // item (quantity 1 EA) — the clause's measurement ("~600 SF") is
-  // context, not a divisor. With a stated rate, the clause's own count
-  // is the quantity and the rate is the unit cost.
+  // context, not a divisor. With a stated rate, the quantity is the
+  // clause's own count — in the rate's unit when the rate names one
+  // ("Paint 600 SF using 5 labor hours at $40/hr" is 5 HR, never
+  // 600 SF × $40; no quantity in the rate's unit means 1 of that unit
+  // for the reviewer to adjust). Price precedence is shared with
+  // apply (resolveStatedUnitCost): a stated line total governs over
+  // the rate, so the reviewed line applies at the reviewed price.
   const stated = item.stated;
-  const quantity = stated && stated.unitPrice === undefined ? 1 : item.quantity;
-  const unitOfMeasure = stated && stated.unitPrice === undefined ? "EA" : item.unit;
-  const unitCost = stated
-    ? stated.unitPrice ?? round2((stated.lineTotal ?? 0) / quantity)
-    : 0;
-  const lineCost = stated?.lineTotal !== undefined && stated.unitPrice === undefined
+  let quantity = item.quantity;
+  let unitOfMeasure: string = item.unit;
+  if (stated?.unitPrice !== undefined && stated.unitPriceUnit) {
+    quantity = findQuantityForUnit(item.quantities, stated.unitPriceUnit) ?? 1;
+    unitOfMeasure = stated.unitPriceUnit;
+  } else if (stated && stated.unitPrice === undefined) {
+    quantity = 1;
+    unitOfMeasure = "EA";
+  }
+  const unitCost = stated ? resolveStatedUnitCost(stated, quantity) ?? 0 : 0;
+  const lineCost = stated?.lineTotal !== undefined
     ? round2(stated.lineTotal)
     : round2(unitCost * quantity);
   return {

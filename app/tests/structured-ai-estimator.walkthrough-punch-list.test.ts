@@ -460,3 +460,95 @@ describe("repeated cost-item matches keep separate clause identities (CodeRabbit
     );
   });
 });
+
+describe("stated-amount parsing edge cases (Codex review of #1456)", () => {
+  async function generateDraft(scopeOfWork: string) {
+    return new StructuredAIEstimatorService().generateDraft({
+      estimateId: "estimate-1",
+      orgId: "org-1",
+      scopeOfWork,
+    });
+  }
+
+  it("preserves thousands separators in unnumbered stated amounts", async () => {
+    const result = await generateDraft("Install 2 windows — $1,200, wash 3 windows — $45");
+
+    const scopeLines = result.lineItems.filter((line) => line.source === "scope-parse");
+    expect(scopeLines.map((line) => line.lineCost)).toEqual([1200, 45]);
+    expect(scopeLines[0]?.description).toContain("$1,200");
+  });
+
+  it("uses the stated line total over the rate in both draft and apply", async () => {
+    const draft = await generateDraft("1. Window cleaning: Wash 11 windows inside and out at $15 each — $150");
+    const windows = draft.lineItems.find((line) => line.source === "scope-parse");
+    // The trailing stated total ($150) governs, not 11 x $15 = $165, and
+    // apply must not silently re-price the reviewed line.
+    expect(windows?.quantity).toBe(11);
+    expect(windows?.unitCost).toBe(13.64);
+    expect(windows?.lineCost).toBe(150);
+
+    const result = await new StructuredAIEstimatorService().applyReviewedDraft({
+      estimateId: "estimate-1",
+      orgId: "org-1",
+      lineItems: [
+        {
+          draftLineItemId: windows!.draftLineItemId,
+          status: "accepted" as const,
+          quantity: windows!.quantity,
+          description: windows!.description,
+          unitOfMeasure: windows!.unitOfMeasure,
+        },
+      ],
+    });
+    expect(result.applied).toHaveLength(1);
+    expect(mockEstimateEngine.addLineItem).toHaveBeenCalledWith(
+      expect.objectContaining({ quantity: 11, unitCost: 13.64 })
+    );
+  });
+
+  it("matches a stated rate to the quantity in the rate's unit", async () => {
+    const result = await generateDraft("1. Paint touch-ups: Paint 600 SF using 5 labor hours at $40/hr");
+
+    const line = result.lineItems.find((item) => item.source === "scope-parse");
+    expect(line?.quantity).toBe(5);
+    expect(line?.unitOfMeasure).toBe("HR");
+    expect(line?.unitCost).toBe(40);
+    expect(line?.lineCost).toBe(200);
+  });
+
+  it("ignores amounts inside exclusion qualifiers", async () => {
+    const result = await generateDraft("1. Install 2 windows — $300; excluding $100 disposal");
+
+    const line = result.lineItems.find((item) => item.source === "scope-parse");
+    expect(line?.lineCost).toBe(300);
+    expect(line?.unitCost).toBe(300);
+  });
+
+  it("does not let stated-price duplicates crowd unpriced clauses out of the candidate limit", async () => {
+    // Twelve stated clauses (each also matching a corpus line) followed
+    // by one unpriced clause with a valid corpus match. The candidate
+    // limit is 12, so filtering stated duplicates only after slicing
+    // would discard the thirteenth clause's match.
+    const statedClauses = [
+      "Bathtub deep cleaning: Deep-clean the bathtub, remove heavy surface buildup, and rinse and wipe down the tub — $120",
+      "New flooring cleanup: Vacuum approximately 600 sq. ft. of new flooring to remove loose dust and debris, then damp-mop — $80",
+      "Cabinet painting: Clean and prep one 4-ft. cabinet, then prime and paint the doors white — $60",
+      "Window cleaning: Wash 11 accessible windows inside and out — $165",
+      "Paint touch-ups and caulking: Spot-touch up existing wall and trim paint throughout the unit and caulk minor gaps at agreed punch-list locations. Includes up to five labor hours — $155",
+      "Final detail cleaning: Wipe down counters, fixtures, trim, and other accessible surfaces — $80",
+      "Garage door wall switch and remotes: Install one compatible wall switch using existing wiring — $40",
+    ];
+    const scope = [
+      ...Array.from({ length: 12 }, (_, index) => `${index + 1}. ${statedClauses[index % statedClauses.length]}`),
+      "13. Wash 3 accessible windows inside and out.",
+    ].join("\n");
+
+    const result = await generateDraft(scope);
+
+    const knowledgeLines = result.lineItems.filter((line) => line.source === "knowledge-runtime");
+    expect(knowledgeLines).toHaveLength(1);
+    expect(knowledgeLines[0]?.description).toBe("Window Cleaning - Inside and Out, Per Window");
+    expect(knowledgeLines[0]?.quantity).toBe(3);
+    expect(knowledgeLines[0]?.unitCost).toBe(15);
+  });
+});

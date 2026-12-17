@@ -62,6 +62,15 @@ export interface StatedClauseAmount {
   lineTotal?: number;
   /** Per-unit rate the contractor stated ("$15 each"). */
   unitPrice?: number;
+  /**
+   * Unit the stated rate prices ("$40/hr" → HR), when the clause names
+   * one. The rate multiplies only a clause quantity in this unit —
+   * never the clause's primary measurement in some other unit ("Paint
+   * 600 SF using 5 labor hours at $40/hr" is 5 HR × $40, not 600 × $40).
+   * Absent for "each"/bare "per …" rates, which price the clause's own
+   * count.
+   */
+  unitPriceUnit?: ParsedScopeQuantity["unit"];
 }
 
 /**
@@ -75,22 +84,67 @@ export interface StatedClauseAmount {
 export function parseStatedClauseAmount(text: string): StatedClauseAmount | undefined {
   let lineTotal: number | undefined;
   let unitPrice: number | undefined;
-  for (const match of text.matchAll(/\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)/g)) {
+  let unitPriceUnit: ParsedScopeQuantity["unit"] | undefined;
+  // Amounts inside a limit/exclusion qualifier price work the job does
+  // NOT include ("Install 2 windows — $300; excluding $100 disposal"
+  // is a $300 line) — blank those spans, exactly as quantity
+  // extraction already does, so they can never become the line price.
+  const pricedText = blankLimitQualifierSpans(text);
+  for (const match of pricedText.matchAll(/\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)/g)) {
     const amount = Number(match[1].replace(/,/g, ""));
     // A $0 amount states no price; treating it as one would also let
     // suspicious quantity-less fragments ("… for $0") become lines.
     if (!Number.isFinite(amount) || amount <= 0) continue;
-    const before = text.slice(Math.max(0, (match.index ?? 0) - 24), match.index ?? 0);
+    const before = pricedText.slice(Math.max(0, (match.index ?? 0) - 24), match.index ?? 0);
     if (/\btotal\s*(?:is\s*)?$/i.test(before)) continue;
-    const after = text.slice((match.index ?? 0) + match[0].length, (match.index ?? 0) + match[0].length + 16);
-    if (/^\s*(?:each\b|\/\s*(?:hr|hour|ea|sf|lf)\b|per\s)/i.test(after)) {
+    const after = pricedText.slice((match.index ?? 0) + match[0].length, (match.index ?? 0) + match[0].length + 24);
+    const rate = /^\s*(?:each\b|\/\s*(hr|hour|ea|sf|lf|sq|cy)\b|per\s+(hr|hour|ea|sf|lf|sq|cy|square\s+feet|square\s+foot|linear\s+feet|linear\s+foot)\b|per\s)/i.exec(after);
+    if (rate) {
       unitPrice = amount;
+      unitPriceUnit = rateUnit(rate[1] ?? rate[2]);
     } else {
       lineTotal = amount;
     }
   }
   if (lineTotal === undefined && unitPrice === undefined) return undefined;
-  return { lineTotal, unitPrice };
+  return { lineTotal, unitPrice, unitPriceUnit };
+}
+
+/** The quantity unit a stated rate prices; undefined for "each"-style rates. */
+function rateUnit(token: string | undefined): ParsedScopeQuantity["unit"] | undefined {
+  switch (token?.toLowerCase().replace(/\s+/g, " ")) {
+    case "hr":
+    case "hour":
+      return "HR";
+    case "ea":
+      return "EA";
+    case "sf":
+    case "square feet":
+    case "square foot":
+      return "SF";
+    case "lf":
+    case "linear feet":
+    case "linear foot":
+      return "LF";
+    case "sq":
+      return "SQ";
+    case "cy":
+      return "CY";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The one stated-price precedence, shared by draft generation and
+ * apply so accepting a line never silently re-prices it: a stated
+ * line total governs (preserved across quantity edits, divided over
+ * the accepted quantity); a stated rate prices each unit only when
+ * the clause states no total.
+ */
+export function resolveStatedUnitCost(stated: StatedClauseAmount, quantity: number): number | undefined {
+  if (stated.lineTotal !== undefined) return round2(stated.lineTotal / quantity);
+  return stated.unitPrice;
 }
 
 /**
@@ -214,8 +268,12 @@ function splitScopeClauses(scopeOfWork: string): SplitScopeClause[] {
       appendOrPush(trimmed, true);
       return;
     }
-    for (const fragment of trimmed.split(/,+/)) {
-      const piece = fragment.trim();
+    // A comma inside a thousands-separated number ("Install 2 windows
+    // — $1,200, wash 3 windows — $45") is not an item separator:
+    // protect digit-group commas before splitting, restore after.
+    const protectedText = trimmed.replace(/(\d),(?=\d{3}\b)/g, "$1\u0000");
+    for (const fragment of protectedText.split(/,+/)) {
+      const piece = fragment.replace(/\u0000/g, ",").trim();
       if (piece) appendOrPush(piece, false);
     }
   };
@@ -389,6 +447,15 @@ function extractClauseQuantities(clause: string): ParsedScopeQuantity[] {
     // A bare number before a measurement word is a dimension, not a count
     // ("60 foot oak tree" is one tree, not 60 of anything).
     if (BARE_COUNT_EXCLUDED_WORDS.has(match[2])) continue;
+    // A filler word between the number and its unit ("5 labor hours")
+    // breaks the digit-unit adjacency extractQuantities needs, the
+    // same shape the word-number path below already handles ("five
+    // labor hours" → 5 HR). It is hours, not a count of 5 items.
+    const afterBareCount = remainder.slice((match.index ?? 0) + match[0].length);
+    if (["labor", "man", "work"].includes(match[2]) && /^\s+(?:hours?|hrs?)\b/.test(afterBareCount)) {
+      quantities.push({ type: "hours", value: parseBoundedQuantity(value), unit: "HR", sourceText: match[0] });
+      continue;
+    }
     quantities.push({ type: "count", value: parseBoundedQuantity(value), unit: "EA", sourceText: match[0] });
   }
 
@@ -426,10 +493,15 @@ function extractClauseQuantities(clause: string): ParsedScopeQuantity[] {
 // exceed 3 hours") or excluded work ("excluding 2 hours of touch-up").
 // "Up to five labor hours" is NOT blanked — it states the work amount
 // itself, and the Crowell touch-up line prices from it.
+// A qualifier span runs to the next clause separator; a comma inside
+// a thousands-separated amount ("excluding $1,200 disposal") is not a
+// separator, so digit-group commas stay inside the span.
+const QUALIFIER_SPAN = String.raw`(?:[^,.;]|,(?=\d))`;
 const LIMIT_QUALIFIER_PATTERNS: RegExp[] = [
-  /\b(?:no|not)\s+more\s+than\b[^,.;]*/gi,
-  /\bnot\s+to\s+exceed\b[^,.;]*/gi,
-  /\bexcluding\b[^,.;]*/gi,
+  new RegExp(String.raw`\b(?:no|not)\s+more\s+than\b${QUALIFIER_SPAN}*`, "gi"),
+  new RegExp(String.raw`\bnot\s+to\s+exceed\b${QUALIFIER_SPAN}*`, "gi"),
+  new RegExp(String.raw`\bexcluding\b${QUALIFIER_SPAN}*`, "gi"),
+  new RegExp(String.raw`\bno\s+(?=\$)${QUALIFIER_SPAN}*`, "gi"),
 ];
 
 function blankLimitQualifierSpans(text: string): string {
@@ -565,9 +637,9 @@ export interface ScopeExclusion {
 }
 
 const EXCLUSION_PATTERNS: RegExp[] = [
-  /\bno\s+([^,.;]+)/gi,
+  new RegExp(String.raw`\bno\s+(${QUALIFIER_SPAN}+)`, "gi"),
   /\b([^,.;]+?)\s+(?:are\s+|is\s+)?not included\b/gi,
-  /\bexcluding\s+([^,.;]+)/gi,
+  new RegExp(String.raw`\bexcluding\s+(${QUALIFIER_SPAN}+)`, "gi"),
 ];
 
 export function extractScopeExclusions(scopeItems: ScopeItem[]): ScopeExclusion[] {
