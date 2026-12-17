@@ -500,3 +500,6 @@ Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): Athena appr
 
 
 Note (2026-12-16): interrogative dispatch questions ("when is the dispatch …?", "what time is the dispatch …?") activate the dispatch context provider on both the router/planner path and the policy-only path (`ATHENA_ROUTER_PLANNER_ENABLED=false`); a project GUID named in the message scopes the provider read when no job/project scope is attached, so the requested project is not limited to the first page of organization jobs. Imperative dispatching remains a denied mutation, except explicit-ID assignment. See docs/athena/README.md.
+
+
+Note (2026-12-17): dispatch context claims now also present through dispatch-noun draft openings — "The dispatch is scheduled to start …" binds to the sole admitted job's verified `scheduledStart` in the truth protocol's subjectless-continuation whitelist, closing the Dec 17 staging 12b PARTIAL where the verified date was stripped as "(no matching record)". A named unadmitted job still refuses — in the opening or later in the sentence — and the dispatch/scheduled-start openings bind dates only, never amounts. See docs/athena/README.md.
