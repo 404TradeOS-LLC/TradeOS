@@ -49,6 +49,16 @@ authorized, read-only issue lookup. Record only deployment identity, issue
 identity and success/failure. Never print credentials. A passing unit test
 does not prove token exchange in Vercel.
 
+The no-model smoke is a bodyless `POST /eve/v1/forge/preview-issue-smoke`.
+Use only on a deployment protected by Vercel Authentication. The route also
+requires a verified Vercel OIDC bearer for the Forge Agent Preview project;
+do not pass tokens in query strings, logs, or chat. The route is disabled
+outside that project and environment. It calls the same Connect-backed
+reader for issue #910 and returns only its number and pass/fail. HTTP 200
+is a live read; 401 means caller authentication failed, and 503 means the
+read could not be verified. Capture the exact deployment and commit from
+Vercel metadata separately. Local tests do not establish live acceptance.
+
 For self-managed signed GitHub webhooks, the agent project separately requires
 `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, and `GITHUB_WEBHOOK_SECRET`.
 Configure these through approved Vercel project credentials, never a chat
