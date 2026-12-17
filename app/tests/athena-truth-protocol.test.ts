@@ -2196,4 +2196,107 @@ describe("DES-4 leg-2 — scoped-record admission + degrade", () => {
       stale: 0,
     });
   });
+
+  // Dec 17, 2026 staging re-proof (12b PARTIAL): #1455 fixed dispatch
+  // classification + context, but the verified scheduledStart was
+  // stripped as "(no matching record)". The draft echoed the
+  // question's noun — "The dispatch is scheduled to start on …" —
+  // which is not a whitelisted subjectless-continuation opening, so
+  // the sole-subject binding fallback never fired. "dispatch" is the
+  // noun the classifier phrases invite the model to echo; it belongs
+  // beside job/project in the opening pattern (verb-adjacent, so a
+  // named wrong job still refuses — see below).
+  it("binds the verified start date to a dispatch opening (12b)", () => {
+    const claims = scopedClaims();
+
+    for (const draft of [
+      "The dispatch is scheduled to start on 2026-11-24.",
+      "The dispatch starts 2026-11-24.",
+      "The scheduled start is 2026-11-24.",
+    ]) {
+      const result = verify(draft, claims);
+      expect(result.verdict).toBe("passed");
+      expect(result.text).toBe(draft);
+      expect(result.ledger.asserted).toEqual([
+        expect.objectContaining({ field: "scheduledStart" }),
+      ]);
+    }
+  });
+
+  it("still refuses an invented date in a dispatch opening (12a)", () => {
+    const result = verify(
+      "The dispatch is scheduled to start on 2026-12-01.",
+      scopedClaims()
+    );
+    expect(result.verdict).toBe("refused");
+    expect(result.ledger.asserted).toHaveLength(0);
+    expect(result.text).not.toContain("2026-12-01 is");
+  });
+
+  it("still refuses a dispatch opening naming an unadmitted job", () => {
+    const result = verify(
+      "The dispatch for JOB-999 starts 2026-11-24.",
+      scopedClaims()
+    );
+    expect(result.verdict).not.toBe("passed");
+    expect(result.text).not.toContain("JOB-999 starts");
+    expect(
+      result.ledger.asserted.filter((entry) => entry.field === "scheduledStart")
+    ).toHaveLength(0);
+  });
+
+  it("preserves the date field signal in a dispatch opening", () => {
+    const result = verify("The dispatch ends 2026-11-24.", scopedClaims());
+    expect(result.verdict).toBe("refused");
+    expect(result.ledger.asserted).toHaveLength(0);
+  });
+
+  // The continuation pattern is shared with amounts: widening the
+  // opening noun must not let a fabricated figure bind (12e). (A
+  // "total" wording would take the pre-existing subjectless-total
+  // exception instead, so this asserts on the cost wording, where
+  // sole-subject binding still requires an exact cents match.)
+  it("still withholds a fabricated amount in a dispatch opening (12e)", () => {
+    const result = verify("The dispatch cost is $9,999.00.", scopedClaims());
+    expect(result.verdict).toBe("refused");
+    expect(result.ledger.asserted).toHaveLength(0);
+  });
+
+  it("does not sole-subject bind a dispatch opening when two jobs are admitted", () => {
+    const claims = buildClaims({
+      orgId: "org-1",
+      now: NOW,
+      sections: {
+        dispatch: scopedSection("tradeos.athena.context.dispatch", {
+          jobs: [
+            {
+              jobId: "job-1",
+              jobNumber: "JOB-2026-000001",
+              title: "Walkthrough",
+              status: "completed",
+              priority: "normal",
+              scheduledStart: "2026-11-24T09:00:00.000Z",
+              scheduledEnd: null,
+            },
+            {
+              jobId: "job-2",
+              jobNumber: "JOB-2026-000002",
+              title: "Second Job",
+              status: "scheduled",
+              priority: "normal",
+              scheduledStart: "2026-12-05T09:00:00.000Z",
+              scheduledEnd: null,
+            },
+          ],
+          total: 2,
+        }),
+      },
+    });
+
+    const result = verify("The dispatch starts 2026-11-24.", claims);
+    expect(result.verdict).not.toBe("passed");
+    expect(
+      result.ledger.asserted.filter((entry) => entry.field === "scheduledStart")
+    ).toHaveLength(0);
+  });
 });

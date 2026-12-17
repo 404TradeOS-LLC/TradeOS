@@ -1809,3 +1809,6 @@ PDF rendering loads pdfkit lazily at render time (`app/modules/documents/pdfkit-
 
 
 Note (2026-12-16): interrogative dispatch questions ("when is the dispatch …?", "what time is the dispatch …?") are read-only — `dispatch_overview` in the router classifier, `draft_response` in the kernel policy classifier — and the kernel assembles authorized dispatch context for them on both the router/planner and policy-only paths, scoped to a project GUID named in the message when no scope is attached. Imperative dispatching remains a denied mutation, except explicit-ID assignment (see docs/athena/SECURITY_MODEL.md). No route or contract change. See docs/athena/README.md.
+
+
+Note (2026-12-17): truth-protocol presentation follow-up to #1455 — a draft sentence opening "The dispatch is scheduled to start …" / "The dispatch starts …" / "The scheduled start is …" now binds to the sole admitted job's verified `scheduledStart` claim (subjectless-continuation whitelist in `app/modules/athena-kernel/truthprotocol.ts`), instead of the verified date being stripped as "(no matching record)". Verb adjacency is preserved: "The dispatch for JOB-999 starts …" still refuses, as do invented dates and unverified prices. No route or contract change. See docs/athena/README.md.

@@ -729,9 +729,16 @@ function occurrenceNamesUnadmittedSubject(sentence: string, occurrence: SubjectO
  * other subject ("JOB-999 starts …", "The roofing job starts …")
  * names its own subject; when that subject is not admitted the
  * assertion stays unsupported, however well the value matches.
+ * "The dispatch …" is a generic-noun opening like "the job" — it is
+ * the noun the dispatch classifier phrases ("when is the dispatch")
+ * invite the model to echo (Dec 17, 2026 staging 12b: the verified
+ * scheduledStart was stripped because the draft opened "The
+ * dispatch is scheduled to start …"). Verb adjacency is load-bearing:
+ * "The dispatch for JOB-999 starts …" must not match, so a named
+ * unadmitted job stays refused.
  */
 const SUBJECTLESS_CONTINUATION_PATTERN =
-  /^(?:it|this|that|they)\b|^the (?:job|project) (?:starts?|started|is|was|came|total|cost)\b|^(?:the\s+)?(?:total|subtotal|cost|price|amount|balance due|amount due|grand total)\b|^(?:starts?|started|starting|begins?|began|beginning|ends?|ended|ending|due|scheduled|issued|start date|end date|due date)\b|^(?:on\s+)?(?:\d{4}-\d{2}-\d{2}|\$)/;
+  /^(?:it|this|that|they)\b|^the (?:job|project|dispatch) (?:starts?|started|is|was|came|total|cost)\b|^the scheduled start (?:is|was)\b|^(?:the\s+)?(?:total|subtotal|cost|price|amount|balance due|amount due|grand total)\b|^(?:starts?|started|starting|begins?|began|beginning|ends?|ended|ending|due|scheduled|issued|start date|end date|due date|scheduled start)\b|^(?:on\s+)?(?:\d{4}-\d{2}-\d{2}|\$)/;
 
 function isSubjectlessContinuation(sentence: string): boolean {
   const stripped = sentence.replace(/^[\s\-*•>#]+/, "").replace(/^\*\*/, "");
