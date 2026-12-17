@@ -46,6 +46,7 @@ related_code:
   - .github/workflows/workflow-health-report.yml
   - .github/workflows/rc-smoke.yml
   - .github/workflows/repair-rc-beta-vercel.yml
+  - .github/workflows/abc-catalog-rls-evidence.yml
 ---
 
 # TradeOS Engineering Command Center
@@ -675,3 +676,7 @@ The [crew GPS staging acceptance runbook](operations/staging-crew-gps.md) record
 ## ABC catalog capacity checkpoint
 
 Treat a database-capacity pause as an incomplete run. Restore verified headroom before resuming a saved item checkpoint against the same database; a new disposable workflow run cannot resume an old database. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md). Hierarchy seeding checkpoints per page (`hierarchy_checkpoint_page`, run 49282504286 stalled at 161/183), so a mid-seed stall resumes at the next seed page; before the first dispatch with those columns, an operator applies `app/scripts/sql/abc-layerbase-hierarchy-checkpoint.sql` to the Layerbase database (preflight fails closed otherwise).
+
+## ABC catalog live RLS proof — #1331 thread-11 (2026-12-15)
+
+The #1331 thread-11 live RLS proof now has a dispatchable runner: `.github/workflows/abc-catalog-rls-evidence.yml` (manual `workflow_dispatch` only, job gated to `main`, exact confirmation `RUN_ABC_CATALOG_RLS_EVIDENCE`). It runs only `app/tests/abc-stored-catalog-rls.integration.ts` — forced RLS and grant shape on the four catalog tables, shared-catalog reader access, reader write denial, and writer synthetic-row insert/update behind the transaction-local flag — against the Layerbase staging catalog, reading `ABC_CATALOG_READ_DATABASE_URL` and `ABC_CATALOG_WRITE_DATABASE_URL` from the `abc-sandbox` environment. Pass criteria are fail-closed: a missing secret fails the step before Jest runs, and the result check requires at least one passed test with zero failures and zero pending/skipped tests, so the suite's skip-without-URLs behavior can never read as a pass. This workflow is the deliberate #1271 §2 exception that lets the reader URL into a GitHub environment; it stays out of the import workflow. Current blocker: the reader secret is not yet placed in `abc-sandbox` (owner action), so the proof has not run — do not mark thread-11 closed until a green dispatch on `main` is recorded.

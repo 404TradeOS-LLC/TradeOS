@@ -18,8 +18,12 @@ import {
   buildScopeLineSourceKey,
   contentTokens,
   extractScopeExclusions,
+  findAttachedScopeItem,
+  findQuantityForUnit,
   normalizeScopeLineUnit,
   parseScopeItems,
+  parseStatedClauseAmount,
+  resolveStatedUnitCost,
   resolveCandidateQuantity,
   type ScopeExclusion,
   type ScopeItem,
@@ -128,16 +132,27 @@ export class StructuredAIEstimatorService {
     // clause-local top-1 is the founder-rate line for every Crowell
     // clause, while the whole-scope ranking buries them); any other scope
     // keeps the whole-scope ranking, with exclusions applied.
-    const candidateResults = (punchList
+    // A clause the contractor already priced ("… — $155") is its own
+    // priced line; a corpus candidate for the same clause would draft
+    // the same work twice (Dec 16 fixture: 7 stated lines + 6 corpus
+    // duplicates). Candidates attached to a stated clause are dropped
+    // BEFORE the candidate limit applies, so discarded duplicates
+    // cannot crowd an unpriced clause's match out of the limit.
+    const pricedCandidateResults = (punchList
       ? this.selectPunchListCandidates(wholeScopeCandidates, scopeItems, exclusions)
       : wholeScopeCandidates
           .filter((candidate) => !isExcludedCandidate(candidate.name, exclusions))
           .map((candidate) => ({ candidate, clause: null as ScopeItem | null }))
-    ).slice(0, punchList ? Math.min(Math.max(DEFAULT_DRAFT_LIMIT, scopeItems.length), MAX_PUNCH_LIST_CANDIDATES) : (input.limit ?? DEFAULT_DRAFT_LIMIT));
+    )
+      .filter(({ candidate, clause }) => {
+        const attached = clause ?? findAttachedScopeItem(candidate.name, scopeItems);
+        return !attached?.stated;
+      })
+      .slice(0, punchList ? Math.min(Math.max(DEFAULT_DRAFT_LIMIT, scopeItems.length), MAX_PUNCH_LIST_CANDIDATES) : (input.limit ?? DEFAULT_DRAFT_LIMIT));
 
     const scopeLines = scopeItems.map((item) => toScopeDraftLineItem(item));
     const lineItems: StructuredEstimateDraftLineItem[] = [...scopeLines];
-    for (const { candidate, clause } of candidateResults) {
+    for (const { candidate, clause } of pricedCandidateResults) {
       const lineItem = await this.toDraftLineItem(candidate, parsedScope, scopeItems, input.estimateId, input.orgId, clause);
       lineItems.push(lineItem);
     }
@@ -171,10 +186,10 @@ export class StructuredAIEstimatorService {
         ? "Verify the saved footing field note before including replacement in the estimate."
         : "Confirm existing footings at the site before pricing replacement."] : []),
       ...lineItems.flatMap((lineItem) => lineItem.reviewWarnings),
-      ...(scopeLines.length > 0
+      ...(scopeLines.some((line) => line.unitCost === 0)
         ? ["Scope lines have no pricing yet — add a unit price for each line in the estimate builder after applying."]
         : []),
-      ...(scopeLines.length > 0 && knowledgeLines.length > 0
+      ...(scopeLines.some((line) => line.unitCost === 0) && knowledgeLines.length > 0
         ? ["Review for overlap: scope lines and package suggestions may cover the same work — accept one or the other for the same work, not both."]
         : []),
       ...(resolvedCount === 0 && pricedCustomCount === 0 && scopeLines.length === 0 ? ["No generated line item is currently tied to an existing estimate target."] : []),
@@ -498,6 +513,15 @@ export class StructuredAIEstimatorService {
           continue;
         }
 
+        // A scope line whose description carries the contractor's
+        // stated amount applies at that price, re-derived server-side
+        // from the description the reviewer accepted — never from a
+        // client-sent unit cost. Same precedence as draft generation
+        // (resolveStatedUnitCost): a stated line total governs and is
+        // preserved across quantity edits; a stated rate prices each
+        // unit only when no total was stated.
+        const stated = parseStatedClauseAmount(description);
+        const statedUnitCost = stated ? resolveStatedUnitCost(stated, lineItem.quantity) : undefined;
         pendingApplies.push({
           draftLineItemId: lineItem.draftLineItemId,
           targetKind: null,
@@ -506,6 +530,7 @@ export class StructuredAIEstimatorService {
           description,
           sourceKey,
           unitOfMeasure,
+          unitCost: statedUnitCost,
         });
         continue;
       }
@@ -1312,6 +1337,32 @@ export function parseBoundedQuantity(value: string | number) {
  * match — the uncertainty lives in the pricing warning, not the wording.
  */
 function toScopeDraftLineItem(item: ScopeItem): StructuredEstimateDraftLineItem {
+  // Contractor-stated pricing: the clause priced itself ("… — $155",
+  // "11 windows at $15 each — $165"), so the scope line carries that
+  // price instead of landing as a $0 placeholder beside a corpus
+  // duplicate. A stated line total with no stated rate is a job-priced
+  // item (quantity 1 EA) — the clause's measurement ("~600 SF") is
+  // context, not a divisor. With a stated rate, the quantity is the
+  // clause's own count — in the rate's unit when the rate names one
+  // ("Paint 600 SF using 5 labor hours at $40/hr" is 5 HR, never
+  // 600 SF × $40; no quantity in the rate's unit means 1 of that unit
+  // for the reviewer to adjust). Price precedence is shared with
+  // apply (resolveStatedUnitCost): a stated line total governs over
+  // the rate, so the reviewed line applies at the reviewed price.
+  const stated = item.stated;
+  let quantity = item.quantity;
+  let unitOfMeasure: string = item.unit;
+  if (stated?.unitPrice !== undefined && stated.unitPriceUnit) {
+    quantity = findQuantityForUnit(item.quantities, stated.unitPriceUnit) ?? 1;
+    unitOfMeasure = stated.unitPriceUnit;
+  } else if (stated && stated.unitPrice === undefined) {
+    quantity = 1;
+    unitOfMeasure = "EA";
+  }
+  const unitCost = stated ? resolveStatedUnitCost(stated, quantity) ?? 0 : 0;
+  const lineCost = stated?.lineTotal !== undefined
+    ? round2(stated.lineTotal)
+    : round2(unitCost * quantity);
   return {
     draftLineItemId: `scope-item-${item.index}`,
     source: "scope-parse",
@@ -1322,19 +1373,25 @@ function toScopeDraftLineItem(item: ScopeItem): StructuredEstimateDraftLineItem 
     targetName: null,
     targetResolution: {
       status: "unresolved",
-      reason: "Taken from the described scope — no costbook target yet. Accept it as a custom line and price it in the estimate builder, or map it to a cost item or assembly during review.",
+      reason: stated
+        ? "Taken from the described scope at the contractor-stated amount — applies as a priced custom line. Contractor-stated — confirm before quoting."
+        : "Taken from the described scope — no costbook target yet. Accept it as a custom line and price it in the estimate builder, or map it to a cost item or assembly during review.",
       target: null,
     },
     description: item.text,
-    quantity: item.quantity,
-    unitOfMeasure: item.unit,
-    unitCost: 0,
-    lineCost: 0,
+    quantity,
+    unitOfMeasure,
+    unitCost,
+    lineCost,
     confidence: 100,
-    rationale: `Described in your scope as "${item.text}". Quantity ${item.quantity} ${item.unit} was read from that item alone — never borrowed from another item.`,
-    reviewWarnings: ["No pricing yet — add a unit price in the estimate builder after applying."],
+    rationale: stated
+      ? `Described in your scope as "${item.text}", priced at the amount stated there.`
+      : `Described in your scope as "${item.text}". Quantity ${item.quantity} ${item.unit} was read from that item alone — never borrowed from another item.`,
+    reviewWarnings: stated
+      ? ["Contractor-stated — confirm before quoting."]
+      : ["No pricing yet — add a unit price in the estimate builder after applying."],
     costBreakdown: null,
-    provenanceStatus: "placeholder",
+    provenanceStatus: stated ? "unverified-legacy" : "placeholder",
   };
 }
 

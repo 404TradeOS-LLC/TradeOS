@@ -1831,6 +1831,133 @@ describe("AthenaKernelService", () => {
   });
 });
 
+describe("interrogative dispatch question (2026-12-16 Row 12b, PR #1455 review)", () => {
+  beforeEach(() => {
+    executions.clear();
+    transitions.length = 0;
+    telemetryRows.length = 0;
+    generationRows.length = 0;
+    jest.clearAllMocks();
+  });
+
+  const projectId = "e9b97cc6-77ce-4dfb-8953-730f0ec7a810";
+  const message = `When is the dispatch scheduled to start for project ${projectId}?`;
+
+  function scopedDispatchRegistry() {
+    const listCalls: Array<Record<string, unknown>> = [];
+    const job = {
+      id: "job-row12b-1",
+      jobNumber: "JOB-2026-000777",
+      title: "Row 12b Project",
+      status: "scheduled",
+      priority: "normal",
+      scheduledStart: "2026-12-20T14:00:00.000Z",
+      scheduledEnd: "2026-12-20T16:00:00.000Z",
+      project: { name: "Row 12b Project" },
+      needsAttention: false,
+    };
+    const contextRegistry = createAthenaContextRegistry();
+    contextRegistry.register(
+      createDispatchProvider({}, {
+        async list(args: Record<string, unknown>) {
+          listCalls.push(args);
+          return { items: [job], page: 1, pageSize: 25, total: 1 };
+        },
+        async getById() {
+          throw new Error("not found");
+        },
+      } as never)
+    );
+    return { contextRegistry, listCalls };
+  }
+
+  function capturingProvider() {
+    let draftContext: { dispatch?: { data?: { jobs?: Array<{ scheduledStart: string | null }> } } } | undefined;
+    const generateDraft = jest.fn(async (input: Parameters<AthenaProviderAdapter["generateDraft"]>[0]) => {
+      draftContext = input.context as typeof draftContext;
+      return { text: "The dispatch start is in the schedule below.", provider: "fixture", model: "test" };
+    });
+    return { provider: { generateDraft }, draftContext: () => draftContext };
+  }
+
+  it("assembles project-scoped dispatch context on the policy-only path (router/planner flag off, the default)", async () => {
+    const { contextRegistry, listCalls } = scopedDispatchRegistry();
+    const { provider, draftContext } = capturingProvider();
+    const result = await new AthenaKernelService().handleRequest({
+      request: { message, requestSource: "http" },
+      actor: actor(),
+      requestId: "req-row12b-flag-off",
+      env: { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+      contextRegistry,
+      provider,
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.state).toBe("succeeded");
+    // The project named in the message scopes the provider read instead
+    // of the first page of organization jobs.
+    expect(listCalls).toHaveLength(1);
+    expect(listCalls[0]?.projectId).toBe(projectId);
+    expect(draftContext()?.dispatch?.data?.jobs?.[0]?.scheduledStart).toBe("2026-12-20T14:00:00.000Z");
+    expect(result.contextUsed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ providerId: "tradeos.athena.context.dispatch", itemCount: 1 }),
+      ])
+    );
+  });
+
+  it("answers from assembled dispatch context instead of general tool summaries when router and action engine are on", async () => {
+    const { contextRegistry, listCalls } = scopedDispatchRegistry();
+    const { provider, draftContext } = capturingProvider();
+    let toolCalls = 0;
+    const toolRegistry = createAthenaToolRegistry();
+    const summary = {
+      activeJobs: 5, unscheduledJobs: 0, scheduledToday: 3, overdueActionable: 0, needsAttention: 0,
+      timezone: { source: "organization", value: "America/Chicago" },
+      todayRangeUtc: { start: "2026-12-16T06:00:00.000Z", end: "2026-12-17T06:00:00.000Z" },
+      weekRangeUtc: { start: "2026-12-16T06:00:00.000Z", end: "2026-12-23T06:00:00.000Z" },
+      generatedAt: "2026-12-16T12:00:00.000Z",
+      scope: { source: "organization", role: "owner" },
+    } as DispatchSummaryDTO;
+    toolRegistry.register(createOptimizeDayTool({
+      jobs: {
+        getDispatchSummary: async () => { toolCalls += 1; return summary; },
+        getScheduleConflicts: async (): Promise<ScheduleConflictResultDTO> => ({ conflicts: [], overrideAllowed: true }),
+      },
+    }));
+    toolRegistry.register(createActiveJobsTool({
+      jobs: {
+        getDispatchSummary: async () => { toolCalls += 1; return summary; },
+        list: async (): Promise<PaginatedJobsDTO> => ({ items: [], page: 1, pageSize: 25, total: 0 }),
+      },
+    }));
+
+    const result = await new AthenaKernelService().handleRequest({
+      request: { message, requestSource: "http" },
+      actor: actor(),
+      requestId: "req-row12b-flag-on",
+      env: {
+        ...baseEnv,
+        ATHENA_ROUTER_PLANNER_ENABLED: "true",
+        ATHENA_ACTION_ENGINE_ENABLED: "true",
+        ATHENA_DRAFT_RESPONSES_ENABLED: "true",
+      } as NodeJS.ProcessEnv,
+      contextRegistry,
+      toolRegistry,
+      provider,
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.state).toBe("succeeded");
+    // The start-time question drafts from context; the count/status
+    // summary tools do not run and cannot mask the scheduled start.
+    expect(toolCalls).toBe(0);
+    expect(provider.generateDraft).toHaveBeenCalledTimes(1);
+    expect(listCalls[0]?.projectId).toBe(projectId);
+    expect(draftContext()?.dispatch?.data?.jobs?.[0]?.scheduledStart).toBe("2026-12-20T14:00:00.000Z");
+  });
+});
+
 describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
   beforeEach(() => {
     executions.clear();

@@ -42,6 +42,7 @@ related_code:
   - .github/workflows/workflow-health-report.yml
   - .github/workflows/rc-smoke.yml
   - .github/workflows/repair-rc-beta-vercel.yml
+  - .github/workflows/abc-catalog-rls-evidence.yml
   - .github/pull_request_template.md
   - .github/PULL_REQUEST_TEMPLATE/
   - .github/ISSUE_TEMPLATE/
@@ -1114,3 +1115,7 @@ The [crew GPS staging runner](operations/staging-crew-gps.md) operates from trus
 ## ABC import capacity evidence
 
 Operators must use a verified destination quota for ABC catalog imports. Lowering the free-space reserve does not authorize writes to staging or production, and a capacity pause does not satisfy the full-import gate. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md).
+
+## ABC catalog live RLS evidence workflow boundary — #1331 thread-11 (2026-12-15)
+
+`.github/workflows/abc-catalog-rls-evidence.yml` is the sole governed path for the #1331 thread-11 live RLS proof against the Layerbase staging catalog. It is dispatch-only (`workflow_dispatch`), the job runs only from `main`, dispatch requires the exact confirmation `RUN_ABC_CATALOG_RLS_EVIDENCE`, workflow permissions are `contents: read`, and both role URLs (`ABC_CATALOG_READ_DATABASE_URL`, `ABC_CATALOG_WRITE_DATABASE_URL`) come only from the `abc-sandbox` GitHub environment — never from repository or organization secrets, and never echoed. Design #1271 §2 keeps the reader URL out of the import workflow; this dedicated evidence workflow is the one deliberate exception, scoped to manual dispatch on `main` inside `abc-sandbox`. Widening that scope (another trigger, branch, environment, or workflow) requires a new reviewed governance change. The run fails closed: a missing secret fails the step, and any failed or pending/skipped test — or zero passed tests — fails the result check, so a skipped suite can never be recorded as a pass. Placing the reader secret in `abc-sandbox` is an owner action that has not happened yet; until it does and a dispatch passes on `main`, the proof is unrun and thread-11 stays open.

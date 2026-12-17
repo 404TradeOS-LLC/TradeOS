@@ -399,7 +399,7 @@ export const EVAL_ESTIMATE_CASES: EvalEstimateCase[] = [
       { quantity: 600, unit: "SF" },
       { quantity: 1, unit: "EA" },
       { quantity: 11, unit: "EA" },
-      { quantity: 5, unit: "EA" },
+      { quantity: 5, unit: "HR" },
       { quantity: 1, unit: "EA" },
       { quantity: 1, unit: "EA" },
     ],

@@ -32,6 +32,25 @@ import { tmpdir } from "node:os";
 const webRequire = createRequire(resolve("web/package.json"));
 let directory: string, css: string, mainClass: string;
 
+const UNSAFE_JS_CHAR_MAP: Record<string, string> = {
+  "<": "\\u003C",
+  ">": "\\u003E",
+  "/": "\\u002F",
+  "\\": "\\\\",
+  "\b": "\\b",
+  "\f": "\\f",
+  "\n": "\\n",
+  "\r": "\\r",
+  "\t": "\\t",
+  "\0": "\\0",
+  "\u2028": "\\u2028",
+  "\u2029": "\\u2029",
+};
+
+function escapeUnsafeChars(str: string): string {
+  return str.replace(/[<>\/\\\b\f\n\r\t\0\u2028\u2029]/g, (ch) => UNSAFE_JS_CHAR_MAP[ch]);
+}
+
 test.beforeAll(async () => {
   test.setTimeout(180_000);
   // The entry renders the layout's real <main> class, read from the layout
@@ -62,7 +81,7 @@ test.beforeAll(async () => {
   directory = mkdtempSync(join(tmpdir(), "tradeos-bottom-nav-"));
   writeFileSync(
     join(directory, "entry.tsx"),
-    `import React from 'react';import {createRoot} from 'react-dom/client';import {QueryClient, QueryClientProvider} from '@tanstack/react-query';import {AppNav} from '@/components/shared/app-nav';import {StickyTaskAction} from '@/components/shared/sticky-task-action';import {Button} from '@/components/ui/button';import {GlobalCommandPaletteProvider} from '@/components/shared/global-command-palette';const queryClient=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});function Shell(){return <QueryClientProvider client={queryClient}><GlobalCommandPaletteProvider><div className="flex flex-1 flex-col"><AppNav email="synthetic@example.test" currentRole="owner" currentOrgId="org-synthetic" workspaceMemberships={[]} /><main id="main-content" tabIndex={-1} className=${JSON.stringify(mainClass)}><div style={{height:1600}} aria-hidden="true" /><div className="flex flex-wrap gap-2"><Button type="button">Approve</Button><Button type="button" variant="outline">Reject</Button></div><StickyTaskAction label="Finalize estimate" onClick={()=>{}} /></main></div></GlobalCommandPaletteProvider></QueryClientProvider>;}createRoot(document.getElementById('root')).render(<Shell/>);`,
+    `import React from 'react';import {createRoot} from 'react-dom/client';import {QueryClient, QueryClientProvider} from '@tanstack/react-query';import {AppNav} from '@/components/shared/app-nav';import {StickyTaskAction} from '@/components/shared/sticky-task-action';import {Button} from '@/components/ui/button';import {GlobalCommandPaletteProvider} from '@/components/shared/global-command-palette';const queryClient=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});function Shell(){return <QueryClientProvider client={queryClient}><GlobalCommandPaletteProvider><div className="flex flex-1 flex-col"><AppNav email="synthetic@example.test" currentRole="owner" currentOrgId="org-synthetic" workspaceMemberships={[]} /><main id="main-content" tabIndex={-1} className=${escapeUnsafeChars(JSON.stringify(mainClass))}><div style={{height:1600}} aria-hidden="true" /><div className="flex flex-wrap gap-2"><Button type="button">Approve</Button><Button type="button" variant="outline">Reject</Button></div><StickyTaskAction label="Finalize estimate" onClick={()=>{}} /></main></div></GlobalCommandPaletteProvider></QueryClientProvider>;}createRoot(document.getElementById('root')).render(<Shell/>);`,
   );
   writeFileSync(
     join(directory, "next-link.tsx"),
