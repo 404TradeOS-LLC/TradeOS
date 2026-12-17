@@ -627,3 +627,6 @@ Owners and admins can view the deployed Source Authority Registry’s review sta
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): Athena approval `:approvalId` path parameters are UUID-gated at the router and return `400 Validation failed` when malformed, instead of reaching the database layer. No approval or tool-execution behavior changes for well-formed IDs.
+
+
+2026-12-16 staging acceptance (Row 12b) found the same family once more: "When is the dispatch scheduled to start for project …?" was denied 403 with empty `contextUsed` because bare "dispatch" is a mutation keyword and no read-only phrase matched. Interrogative dispatch phrases ("when is the dispatch", "what time is the dispatch", "dispatch scheduled") are now read-only in both classifiers, activating the dispatch context provider; imperative dispatching and create-estimate requests remain mutations. Guardrails unchanged: invented dates refused, unverified prices withheld/labelled.

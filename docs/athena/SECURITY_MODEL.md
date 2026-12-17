@@ -554,3 +554,6 @@ Accept one re-encoded JPEG of at most 700,000 base64 characters on authenticated
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters (including Athena `:approvalId` and customer-portal `:id`) are validated before controllers run and malformed values return `400 Validation failed`. This is input validation only; authentication, authorization, RLS, and tenant isolation are unchanged, and a well-formed foreign UUID still follows the existing access checks.
+
+
+Note (2026-12-16): interrogative dispatch questions ("when is the dispatch scheduled …?") classify as read-only `dispatch_overview` in both Athena classifiers, so the dispatch context provider attaches; imperative dispatching remains a denied mutation. See docs/athena/README.md.

@@ -497,3 +497,6 @@ A photo stays outside the assembled organization context and claim set. The kern
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): Athena approval `:approvalId` path parameters are UUID-gated at the router and return `400 Validation failed` when malformed, instead of reaching the database layer. No context, approval, or tool-execution behavior changes for well-formed IDs.
+
+
+Note (2026-12-16): interrogative dispatch questions ("when is the dispatch scheduled …?") classify as read-only `dispatch_overview` in both Athena classifiers, so the dispatch context provider attaches; imperative dispatching remains a denied mutation. See docs/athena/README.md.

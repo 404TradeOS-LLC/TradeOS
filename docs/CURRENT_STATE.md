@@ -3007,3 +3007,6 @@ promotion; staging re-verification owed after merge (e.g.
 `GET /api/v1/projects/undefined` returns 400).
 
 PDFKit loading is lazy (branch `fix/pdfkit-lazy-dependabot-ignore`, #1440 follow-up): invoice, contract, proposal, and estimate-materials renderers load pdfkit via cached dynamic import (`app/modules/documents/pdfkit-loader.ts`) only when a PDF is rendered, so a broken pdfkit/fontkit upgrade cannot take down the whole API at cold start — only PDF endpoints would fail. pdfkit stays pinned at 0.20.2 and Dependabot now ignores pdfkit `>0.20.2` for `/app` until the CJS runtime can load ESM fontkit. No route, schema, pricing, or tenant-access change.
+
+
+2026-12-16 staging acceptance (Row 12b) found the same family once more: "When is the dispatch scheduled to start for project …?" was denied 403 with empty `contextUsed` because bare "dispatch" is a mutation keyword and no read-only phrase matched. Interrogative dispatch phrases ("when is the dispatch", "what time is the dispatch", "dispatch scheduled") are now read-only in both classifiers, activating the dispatch context provider; imperative dispatching and create-estimate requests remain mutations. Guardrails unchanged: invented dates refused, unverified prices withheld/labelled.
