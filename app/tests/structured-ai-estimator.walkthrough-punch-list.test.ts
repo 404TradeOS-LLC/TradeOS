@@ -318,6 +318,83 @@ describe("StructuredAIEstimatorService walkthrough punch list (Dec 9)", () => {
   });
 });
 
+describe("contractor-stated per-line amounts (Dec 16 staging fixture, #1274)", () => {
+  // The exact scope run against staging on Dec 16, 2026 (Row 3 of the
+  // staging acceptance evidence). It produced 13 lines totalling $605:
+  // seven $0 placeholder duplicates of the scope text plus six corpus
+  // lines — windows at quantity 15 (the "$15 each" read as a count),
+  // the $155 touch-ups missing entirely. The contractor stated every
+  // line's amount, so the draft must be exactly those seven lines at
+  // those amounts, totalling $700.
+  const STATED_FIXTURE_SCOPE = [
+    "1. Bathtub deep cleaning (cleaning only) — $120",
+    "2. New flooring cleanup, vacuum + damp-mop, ~600 SF — $80",
+    "3. Cabinet painting, one 4-ft cabinet, prime + paint white — $60",
+    "4. Window cleaning, 11 windows inside/out at $15 each — $165",
+    "5. Paint touch-ups and caulking — $155",
+    "6. Final detail cleaning — $80",
+    "7. Garage door wall switch + remotes, install + sync + test — $40",
+  ].join("\n");
+
+  async function generateStatedDraft() {
+    return new StructuredAIEstimatorService().generateDraft({
+      estimateId: "estimate-1",
+      orgId: "org-1",
+      scopeOfWork: STATED_FIXTURE_SCOPE,
+    });
+  }
+
+  it("drafts exactly the seven stated lines at the stated amounts, totalling $700", async () => {
+    const result = await generateStatedDraft();
+
+    expect(result.lineItems).toHaveLength(7);
+    expect(result.lineItems.map((line) => line.lineCost)).toEqual([120, 80, 60, 165, 155, 80, 40]);
+    expect(result.subtotalCost).toBe(700);
+    // No $0 placeholder duplicates and no corpus duplicates of work the
+    // contractor already priced.
+    expect(result.lineItems.every((line) => line.unitCost > 0)).toBe(true);
+    expect(result.lineItems.filter((line) => line.source === "knowledge-runtime")).toHaveLength(0);
+    for (const line of result.lineItems) {
+      expect(line.reviewWarnings.join(" ")).toMatch(/Contractor-stated — confirm before quoting/);
+    }
+  });
+
+  it("reads the window count as 11, never the $15 rate as quantity 15", async () => {
+    const result = await generateStatedDraft();
+    const windows = result.lineItems.find((line) => /window/i.test(line.description));
+    expect(windows?.quantity).toBe(11);
+    expect(windows?.unitCost).toBe(15);
+    expect(windows?.lineCost).toBe(165);
+  });
+
+  it("includes the $155 paint touch-ups line", async () => {
+    const result = await generateStatedDraft();
+    const touchUps = result.lineItems.find((line) => /touch-up/i.test(line.description));
+    expect(touchUps).toBeDefined();
+    expect(touchUps?.lineCost).toBe(155);
+  });
+
+  it("applies the stated lines at their stated prices, not $0", async () => {
+    const draft = await generateStatedDraft();
+    const result = await new StructuredAIEstimatorService().applyReviewedDraft({
+      estimateId: "estimate-1",
+      orgId: "org-1",
+      lineItems: draft.lineItems.map((line) => ({
+        draftLineItemId: line.draftLineItemId,
+        status: "accepted" as const,
+        quantity: line.quantity,
+        description: line.description,
+        unitOfMeasure: line.unitOfMeasure,
+      })),
+    });
+
+    expect(result.applied).toHaveLength(7);
+    expect(result.skipped).toHaveLength(0);
+    const appliedUnitCosts = mockEstimateEngine.addLineItem.mock.calls.map((call) => call[0].unitCost);
+    expect(appliedUnitCosts).toEqual([120, 80, 60, 15, 155, 80, 40]);
+  });
+});
+
 describe("repeated cost-item matches keep separate clause identities (CodeRabbit #1371 thread 5)", () => {
   // Two window clauses match the same corpus record; the garage clause
   // also says "No window replacement" (thread 6: the exclusion names

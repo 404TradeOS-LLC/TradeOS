@@ -47,6 +47,50 @@ export interface ScopeItem {
   /** The clause's primary quantity (area first, then the first other). */
   quantity: number;
   unit: ParsedScopeQuantity["unit"];
+  /**
+   * Contractor-stated pricing written into the clause itself
+   * ("… — $155", "at $15 each — $165"), when present. A stated line
+   * total prices the whole described item; a stated unit price prices
+   * each unit of the clause's own quantity. Absent when the clause
+   * carries no dollar amount of its own.
+   */
+  stated?: StatedClauseAmount;
+}
+
+export interface StatedClauseAmount {
+  /** Whole-item amount the contractor stated for this clause. */
+  lineTotal?: number;
+  /** Per-unit rate the contractor stated ("$15 each"). */
+  unitPrice?: number;
+}
+
+/**
+ * Read the contractor-stated amount(s) out of one clause. A rate
+ * ("at $15 each", "$40/hr") is a unit price; any other dollar amount
+ * is the item's stated line total, with the last one winning (the
+ * trailing "— $165" after a rate). A scope-level total ("Contractor-
+ * stated total $700") is never a line amount. Returns undefined when
+ * the clause states no amount.
+ */
+export function parseStatedClauseAmount(text: string): StatedClauseAmount | undefined {
+  let lineTotal: number | undefined;
+  let unitPrice: number | undefined;
+  for (const match of text.matchAll(/\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)/g)) {
+    const amount = Number(match[1].replace(/,/g, ""));
+    // A $0 amount states no price; treating it as one would also let
+    // suspicious quantity-less fragments ("… for $0") become lines.
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const before = text.slice(Math.max(0, (match.index ?? 0) - 24), match.index ?? 0);
+    if (/\btotal\s*(?:is\s*)?$/i.test(before)) continue;
+    const after = text.slice((match.index ?? 0) + match[0].length, (match.index ?? 0) + match[0].length + 16);
+    if (/^\s*(?:each\b|\/\s*(?:hr|hour|ea|sf|lf)\b|per\s)/i.test(after)) {
+      unitPrice = amount;
+    } else {
+      lineTotal = amount;
+    }
+  }
+  if (lineTotal === undefined && unitPrice === undefined) return undefined;
+  return { lineTotal, unitPrice };
 }
 
 /**
@@ -87,13 +131,14 @@ export function parseScopeItems(scopeOfWork: string): ScopeItem[] {
     } catch {
       return;
     }
+    const stated = parseStatedClauseAmount(text);
     if (quantities.length === 0) {
-      if (!clause.numbered) return;
-      items.push({ index: clauseIndex + 1, text, quantities: [], quantity: 1, unit: "EA" });
+      if (!clause.numbered && !stated) return;
+      items.push({ index: clauseIndex + 1, text, quantities: [], quantity: 1, unit: "EA", stated });
       return;
     }
     const primary = selectPrimaryQuantity(quantities);
-    items.push({ index: clauseIndex + 1, text, quantities, quantity: primary.value, unit: primary.unit });
+    items.push({ index: clauseIndex + 1, text, quantities, quantity: primary.value, unit: primary.unit, stated });
   });
   return items;
 }
@@ -246,12 +291,13 @@ export function parseScopeItemsForStatedTotal(scopeOfWork: string): ScopeItem[] 
       if (previous) previous.text = `${previous.text} ${text}`;
       return;
     }
+    const stated = parseStatedClauseAmount(text);
     if (quantities.length === 0) {
-      items.push({ index: clauseIndex + 1, text, quantities: [], quantity: 1, unit: "EA" });
+      items.push({ index: clauseIndex + 1, text, quantities: [], quantity: 1, unit: "EA", stated });
       return;
     }
     const primary = selectPrimaryQuantity(quantities);
-    items.push({ index: clauseIndex + 1, text, quantities, quantity: primary.value, unit: primary.unit });
+    items.push({ index: clauseIndex + 1, text, quantities, quantity: primary.value, unit: primary.unit, stated });
   });
   return items;
 }
@@ -310,7 +356,13 @@ function extractClauseQuantities(clause: string): ParsedScopeQuantity[] {
   // Blank them before extraction so the qualifier text stays in the clause
   // but its quantity can never replace the work item's quantity: "Install
   // 2 windows; no more than 3 hours" is 2 EA, not 3 HR.
-  const quantityText = blankLimitQualifierSpans(lower);
+  // Dollar amounts are prices, never quantities: "$15 each" must not
+  // become a count of 15 (the Dec 16 staging fixture drafted 15
+  // windows at $15), and a trailing "— $165" is not 165 of anything.
+  const quantityText = blankLimitQualifierSpans(lower).replace(
+    /\$\s*\d+(?:,\d{3})*(?:\.\d{1,2})?/g,
+    (match) => " ".repeat(match.length)
+  );
   const quantities = extractQuantities(quantityText);
 
   // Blank out every consumed span so a bare count cannot double-count a
