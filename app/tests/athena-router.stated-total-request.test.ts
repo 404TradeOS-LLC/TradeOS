@@ -148,4 +148,52 @@ describe("parseStatedTotalEstimateRequest", () => {
     ].join("\n");
     expect(parseStatedTotalEstimateRequest(quantities)?.lines).toHaveLength(2);
   });
+
+  it("refuses an attached minus sign instead of silently dropping it", () => {
+    // "-$50" is a signed amount, not a separator: parsing it as +$50
+    // would flip a credit into a charge and still sum to the total.
+    // Negative lines are not this grammar, so refuse pre-discovery.
+    const credit = [
+      `Create a stated-total estimate for project ${PROJECT} with a stated total of $200:`,
+      "1. Credit for cleanup -$50",
+      "2. Painting labor — $150",
+    ].join("\n");
+    expect(parseStatedTotalEstimateRequest(credit)).toBeNull();
+    // Attached minus with no space before it refuses the same way.
+    expect(parseStatedTotalEstimateRequest(credit.replace("cleanup -$50", "cleanup-$50"))).toBeNull();
+    // A spaced hyphen is the documented separator and stays valid, as
+    // do attached en/em-dash separators (dashes, not minus signs).
+    const spacedHyphen = [
+      `Create a stated-total estimate for project ${PROJECT} with a stated total of $200:`,
+      "1. Painting labor - $50",
+      "2. Cleanup - $150",
+    ].join("\n");
+    expect(parseStatedTotalEstimateRequest(spacedHyphen)?.lines.map((line) => line.unitCost)).toEqual([50, 150]);
+    const attachedDashes = [
+      `Create a stated-total estimate for project ${PROJECT} with a stated total of $200:`,
+      "1. Painting labor —$50",
+      "2. Cleanup –$150",
+    ].join("\n");
+    expect(parseStatedTotalEstimateRequest(attachedDashes)?.lines.map((line) => line.unitCost)).toEqual([50, 150]);
+    // The header total refuses an attached minus the same way.
+    const negativeTotal = [
+      `Create a stated-total estimate for project ${PROJECT} with a stated total of -$200:`,
+      "1. Painting labor — $200",
+    ].join("\n");
+    expect(parseStatedTotalEstimateRequest(negativeTotal)).toBeNull();
+  });
+
+  it("refuses a description over the tool's 500-char limit instead of discovering then failing", () => {
+    // The create-stated-total tool caps line descriptions at 500 chars;
+    // a longer one would discover here and be rejected by the action
+    // engine. Refuse pre-discovery; never truncate contractor text.
+    const oneLine = (description: string) =>
+      [
+        `Create a stated-total estimate for project ${PROJECT} with a stated total of $100:`,
+        `1. ${description} — $100`,
+      ].join("\n");
+    expect(parseStatedTotalEstimateRequest(oneLine("A".repeat(501)))).toBeNull();
+    const atLimit = parseStatedTotalEstimateRequest(oneLine("A".repeat(500)));
+    expect(atLimit?.lines[0]?.description).toHaveLength(500);
+  });
 });

@@ -53,6 +53,15 @@ const LINE_PREFIX = /^(\d+)[.)][ \t]+/;
 const MAX_STATED_TOTAL_CENTS = 99_999_999_999_999n; // $999,999,999,999.99
 const MAX_LINE_CENTS = 9_999_999_999n; // $99,999,999.99
 
+// The create-stated-total tool caps a line description at 500 chars
+// (createStatedTotalEstimate.tool.ts). A longer description would
+// discover here and then be rejected by the action engine, so it
+// refuses pre-discovery instead; contractor text is never truncated
+// to fit. (The tool's 20,000-char scopeText cap needs no mirror: the
+// scope text is built from the message, and chat messages cap at
+// 4,000 chars, so it cannot be reached from here.)
+const MAX_DESCRIPTION_LENGTH = 500;
+
 export interface StatedTotalEstimateRequestLine {
   clauseIndex: number;
   description: string;
@@ -158,6 +167,13 @@ export function parseStatedTotalEstimateRequest(
     const rest = row.slice(prefix[0].length).trim();
     const amountStart = rest.lastIndexOf("$");
     if (amountStart < 0) return null;
+    // An attached minus ("-$50") is a sign, not a separator: stripping
+    // it below would silently flip a credit into a positive line that
+    // still sums to the total. Negative lines are not this grammar, so
+    // refuse. A spaced hyphen ("Painting labor - $50") and attached
+    // en/em dashes remain separators. (The header total already
+    // refuses "-$" — the header pattern requires whitespace before $.)
+    if (amountStart > 0 && rest[amountStart - 1] === "-") return null;
     const unitCostCents = parseAmountCents(rest.slice(amountStart + 1), MAX_LINE_CENTS);
     if (unitCostCents === null) return null;
     // Description is everything before the amount, minus one optional
@@ -170,7 +186,8 @@ export function parseStatedTotalEstimateRequest(
     // numbered marker ("A 2. B") is the same hazard: the downstream
     // scope-clause splitter starts a new clause at a mid-line marker,
     // so the supplied lines would no longer align 1:1 with clauses.
-    if (!description || description.includes(";") || description.includes("$")) return null;
+    if (!description || description.length > MAX_DESCRIPTION_LENGTH) return null;
+    if (description.includes(";") || description.includes("$")) return null;
     if (/(?:^|\s)\d+[.)]\s/.test(description)) return null;
     // Material-inclusive amounts refuse before discovery (design §4):
     // v1 is labor-only, and persisting them would misclassify material
