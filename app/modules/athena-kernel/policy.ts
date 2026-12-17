@@ -1,4 +1,5 @@
 import { getRolePermissions, normalizeRole } from "../../domain";
+import { isInterrogativeDispatchQuestion } from "../athena-router/dispatchQuestion";
 import { isEstimateLineRemovalRequest } from "../athena-router/estimateRemoval";
 import { isPermitFilingRequest } from "../athena-router/permitFiling";
 import { AthenaCapability, AthenaPermissionDecision } from "./types";
@@ -76,13 +77,14 @@ const mutationKeywordPattern = new RegExp(`\\b(?:${mutationKeywords.join("|")})\
 // mutations.
 // 2026-12-16 staging acceptance (Row 12b): interrogative dispatch
 // questions ("When is the dispatch scheduled to start …?") are read-only,
-// mirroring athena-router's dispatch-overview phrases. Imperative
-// dispatching matches none of these and stays a mutation.
-const readOnlySchedulePhrases: RegExp[] = [/\bmy schedule\b/i, /\bactive jobs\b/i, /\bwhen is the dispatch\b/i, /\bwhat time is the dispatch\b/i, /\bdispatch scheduled\b/i];
+// via the shared dispatchQuestion.ts check the router classifier uses.
+// Imperatives containing the same words ("Cancel the dispatch scheduled
+// for tomorrow") match neither and stay mutations.
+const readOnlySchedulePhrases: RegExp[] = [/\bmy schedule\b/i, /\bactive jobs\b/i];
 
 export function classifyAthenaCapability(message: string): AthenaCapability {
   if (isPermitFilingRequest(message)) return "mutate_business_record";
   if (isEstimateLineRemovalRequest(message)) return "mutate_business_record";
-  if (readOnlySchedulePhrases.some((pattern) => pattern.test(message))) return "draft_response";
+  if (readOnlySchedulePhrases.some((pattern) => pattern.test(message)) || isInterrogativeDispatchQuestion(message)) return "draft_response";
   return mutationKeywordPattern.test(message) ? "mutate_business_record" : "draft_response";
 }

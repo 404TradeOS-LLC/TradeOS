@@ -182,8 +182,12 @@ describe("classifyAthenaIntent", () => {
       expect(result.requestedContextIntents).toEqual(["dispatch_overview"]);
       expect(result.riskHint).toBe("low");
     }
-    // Imperative dispatching is still a mutation request.
+    // Imperative dispatching is still a mutation request — including
+    // imperatives that contain the words "dispatch scheduled" (PR #1455
+    // review: the bare phrase must not pull commands onto the read path).
     expect(classifyAthenaIntent("Dispatch the crew at 7").intent).toBe("mutate_business_record");
+    expect(classifyAthenaIntent("Cancel the dispatch scheduled for tomorrow").intent).toBe("mutate_business_record");
+    expect(classifyAthenaIntent("Dispatch scheduled crew at 7").intent).toBe("mutate_business_record");
     expect(classifyAthenaIntent("Create a stated-total draft estimate with a stated total of $700").intent).toBe("mutate_business_record");
   });
 

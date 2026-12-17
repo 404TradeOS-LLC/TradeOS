@@ -78,6 +78,10 @@ describe("athena kernel policy adapter", () => {
     it("does not treat interrogative dispatch questions as a mutation request (2026-12-16 Row 12b)", () => {
       expect(classifyAthenaCapability("When is the dispatch scheduled to start for project e9b97cc6-77ce-4dfb-8953-730f0ec7a810?")).toBe("draft_response");
       expect(classifyAthenaCapability("Dispatch the crew at 7")).toBe("mutate_business_record");
+      // Imperatives containing "dispatch scheduled" stay mutations
+      // (PR #1455 review) — only the interrogative forms are read-only.
+      expect(classifyAthenaCapability("Cancel the dispatch scheduled for tomorrow")).toBe("mutate_business_record");
+      expect(classifyAthenaCapability("Dispatch scheduled crew at 7")).toBe("mutate_business_record");
     });
 
     it("still treats scheduling new work as a mutation request", () => {

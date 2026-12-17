@@ -8,6 +8,7 @@ import { buildAthenaSecurityAuditEvent } from "../athena-audit/securityEvents";
 import type { AthenaAuditEvent, AthenaAuditEventType, AthenaSecurityAuditEventType, AthenaSecurityAuditOutcome } from "../athena-audit/types";
 import { assembleAthenaContext } from "../athena-context-engine/assembler";
 import type { AthenaContextRegistry } from "../athena-context-engine/registry";
+import type { AthenaContextSectionName } from "../athena-context-engine/types";
 import type { AthenaApprovalVerifier } from "../athena-action-engine/approval";
 import { executeAthenaAction } from "../athena-action-engine/engine";
 import type { AthenaActionOutcome } from "../athena-action-engine/types";
@@ -20,6 +21,7 @@ import { assertValidAthenaPlan } from "../athena-planner/resultValidation";
 import type { AthenaPlanCandidateTool } from "../athena-planner/types";
 import { evaluateAthenaPermission } from "../athena-permissions/policy";
 import { parseAssignCrewRequest, parseAssignTechnicianRequest } from "../athena-router/assignRequest";
+import { isInterrogativeDispatchQuestion, parseDispatchQuestionProjectId } from "../athena-router/dispatchQuestion";
 import { parseCodeReferenceQuery } from "../athena-router/codeReferences";
 import { jurisdictionKeysForLocation } from "../knowledge-runtime/documentSearch";
 import { routeAthenaRequest, toAthenaRouterResult } from "../athena-router/router";
@@ -433,112 +435,76 @@ export class AthenaKernelService {
         return clarification;
       }
 
-      if (!flags.routerPlannerEnabled || input.request.photo) {
-        const capability = input.request.photo ? "draft_response" : classifyAthenaCapability(message);
-        throwIfAborted();
-        await applyTransition("planning", "capability_classified", { capability });
-        throwIfAborted();
-        await applyTransition("policy_check", "plan_ready");
-        const policyStart = Date.now();
-        const decision = evaluateAthenaPolicy({ rawRole: input.actor.role, orgId: actor.orgId, userId: actor.userId, capability });
-        await emitSpan("approval", decision.decision === "allow" ? "ok" : "denied", Date.now() - policyStart, {
-          capability: decision.capability, reasonCode: decision.reasonCode, decision: decision.decision, deniedFields: decision.deniedFields,
-        });
-        if (decision.decision !== "allow") {
-          await recordSecurityAudit("privilege_denied", "denied", { capability, decision: decision.decision, reasonCode: decision.reasonCode });
-          await applyTransition("denied", decision.reasonCode);
-          const denied = this.buildDeniedResult(executionId, traceId, decision.reasonCode);
-          await executionStore.finalizeExecutionRecord({ executionId, safeSummary: denied.summary, safeErrorCode: denied.error?.code });
-          return denied;
-        }
-      } else {
-        const routing = routeAthenaRequest(message);
-        const routerDecision = routing.decision;
-        const routerResult = toAthenaRouterResult(routerDecision);
-        const codeLookup = routerResult.intent === "code_references";
-        const codeQuery = codeLookup ? parseCodeReferenceQuery(message) : null;
-        const assignCrew = routerResult.intent === "mutate_business_record" ? parseAssignCrewRequest(message, input.request.selectedScope?.jobId) : null;
-        const assignTechnician =
-          routerResult.intent === "mutate_business_record" && !assignCrew
-            ? parseAssignTechnicianRequest(message, input.request.selectedScope?.jobId)
-            : null;
-        const assignRequest = assignCrew
-          ? { toolId: ASSIGN_CREW_TOOL_ID, input: { ...assignCrew } }
-          : assignTechnician
-            ? { toolId: ASSIGN_TECHNICIAN_TOOL_ID, input: { ...assignTechnician } }
-            : null;
-        const toolRegistry = input.toolRegistry ?? createAthenaToolRegistry();
-        const candidateTools = input.candidateTools ?? selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor, codeQuery, assignRequest);
+      // 2026-12-16 Row 12b (PR #1455 review): an interrogative dispatch
+      // question ("When is the dispatch scheduled to start for project
+      // <guid>?") must be answered from the authorized dispatch context
+      // on BOTH paths. The policy-only path (router/planner flag off,
+      // the default) previously allowed the question but assembled no
+      // context, so the model had no schedule to answer from; and a
+      // project GUID named in the message was ignored, so the provider
+      // read only the first page of organization jobs. Carry the named
+      // project into the selected scope (an attached job/project scope
+      // still wins) — the provider resolves it through JobsService +
+      // RLS, so a project the actor cannot see yields no jobs.
+      const dispatchQuestion = !input.request.photo && isInterrogativeDispatchQuestion(message);
+      const messageProjectId = dispatchQuestion ? parseDispatchQuestionProjectId(message) : null;
+      if (messageProjectId && !context.selectedScope.projectId && !context.selectedScope.jobId) {
+        context = { ...context, selectedScope: { ...context.selectedScope, projectId: messageProjectId } };
+      }
 
-        if (codeLookup && (!codeQuery || !flags.actionEngineEnabled || candidateTools.length === 0)) {
-          const reason = !codeQuery ? "code_reference_location_required" : "code_reference_lookup_unavailable";
-          const clarification = !codeQuery
-            ? this.buildClarificationResult(executionId, traceId, "Which state is the job in? Include the county if you know it, for example Vigo County, IN.")
-            : this.buildClarificationResult(executionId, traceId, null, "Reviewed code references are unavailable for this request.");
-          await enterRoundTripState("needs_clarification", reason);
-          await executionStore.finalizeExecutionRecord({ executionId, safeSummary: clarification.summary });
-          return clarification;
-        }
-
-        // A14: assemble all requested context before planning/execution so the
-        // exact same authorized snapshot reaches tools and model generation.
-        // Mobile is explicit-only and is requested only for mobile/voice
-        // channels, so normal text dispatch requests do not pay for it.
-        const mobileInteraction = input.request.interaction?.channel === "mobile" || input.request.interaction?.channel === "voice";
-        // DES-4 D3: an attached job/estimate/customer grounds the turn
-        // even when the message text matches no keyword intent. The
-        // scope-derived intents ride as enrichment (admitted after the
-        // router's requested intents — see scopeDerivedContextIntents),
-        // while the union still drives the assembly gate and telemetry.
-        const enrichmentContextIntents = scopeDerivedContextIntents(context.selectedScope).filter(
-          (intent) => !routerResult.requestedContextIntents.includes(intent)
+      // Shared context assembly for the router/planner path and the
+      // policy-only dispatch-question path above, so both assemble the
+      // same authorized snapshot the same way (A14: one snapshot for
+      // tools and model generation; Fluid PR-4: reads run in their own
+      // short RLS session, never inside the provider wait).
+      const assembleRequestedContext = async (
+        requestedIntents: string[],
+        enrichmentIntents: string[],
+        explicitSections: AthenaContextSectionName[],
+        spanMetadata: Record<string, unknown> = {},
+      ): Promise<void> => {
+        throwIfAborted();
+        const liveContextStart = Date.now();
+        const contextRegistry = input.contextRegistry ?? createLiveAthenaContextRegistry();
+        const assemblyResult = await runInDatabaseTransaction(basePrisma, () =>
+          assembleAthenaContext(contextRegistry, {
+            orgId: actor.orgId,
+            actor: { userId: actor.userId, role: actor.role },
+            permissions: [...actor.permissions],
+            selectedScope: context.selectedScope,
+            interaction: safeInteraction(input.request),
+            featureFlags: [],
+            requestedIntents,
+            enrichmentIntents,
+            explicitSections,
+            clientSignal: controller.signal,
+            // AIE-002: thread the user's message through so query-aware
+            // providers (knowledge, costbook) return rows for this
+            // question instead of an unfiltered first page.
+            query: message,
+          })
         );
-        const requestedContextIntents = [...new Set([...routerResult.requestedContextIntents, ...enrichmentContextIntents])];
-        if (requestedContextIntents.length > 0 || mobileInteraction) {
-          throwIfAborted();
-          const liveContextStart = Date.now();
-          const contextRegistry = input.contextRegistry ?? createLiveAthenaContextRegistry();
-          // Fluid PR-4: context reads run in their own short RLS session from
-          // the chat controller's actor — never inside the provider wait.
-          const assemblyResult = await runInDatabaseTransaction(basePrisma, () =>
-            assembleAthenaContext(contextRegistry, {
-              orgId: actor.orgId,
-              actor: { userId: actor.userId, role: actor.role },
-              permissions: [...actor.permissions],
-              selectedScope: context.selectedScope,
-              interaction: safeInteraction(input.request),
-              featureFlags: [],
-              requestedIntents: routerResult.requestedContextIntents,
-              enrichmentIntents: enrichmentContextIntents,
-              explicitSections: mobileInteraction ? ["mobile"] : [],
-              clientSignal: controller.signal,
-              // AIE-002: thread the user's message through so query-aware
-              // providers (knowledge, costbook) return rows for this
-              // question instead of an unfiltered first page.
-              query: message,
-            })
-          );
-          context = { ...context, ...assemblyResult.sections };
-          contextUsed = assemblyResult.contextUsed;
-          await emitSpan("context", assemblyResult.stoppedByCriticalFailure ? "degraded" : "ok", Date.now() - liveContextStart, {
-            sectionsIncluded: Object.keys(assemblyResult.sections),
-            requestedIntents: requestedContextIntents,
-            explicitSections: mobileInteraction ? ["mobile"] : [],
-            routingStrategy: routerDecision.strategyId,
-            fallbackApplied: routerDecision.fallbackApplied,
-          });
-        }
+        context = { ...context, ...assemblyResult.sections };
+        contextUsed = assemblyResult.contextUsed;
+        await emitSpan("context", assemblyResult.stoppedByCriticalFailure ? "degraded" : "ok", Date.now() - liveContextStart, {
+          sectionsIncluded: Object.keys(assemblyResult.sections),
+          requestedIntents: [...new Set([...requestedIntents, ...enrichmentIntents])],
+          explicitSections,
+          ...spanMetadata,
+        });
+      };
 
-        // AIE-003 Slice 1 — build the claim set after assembly, before
-        // generateDraft (design §3.2). One budget decision, made once
-        // (§3.1): the same budget-admitted set goes to `buildClaims` and
-        // (inside the provider) to the renderer, so a budget-withheld
-        // section contributes zero claims and Gate 2 can never accept a
-        // value the model never received. Admission measures the untagged
-        // rendering (Slice 2), so the claim tags the provider adds never
-        // change the admitted set. The builder also receives the
-        // request's user-supplied facts. Claims are computed and attached
-        // only — not yet rendered or enforced.
+      // AIE-003 Slice 1 — build the claim set after assembly, before
+      // generateDraft (design §3.2). One budget decision, made once
+      // (§3.1): the same budget-admitted set goes to `buildClaims` and
+      // (inside the provider) to the renderer, so a budget-withheld
+      // section contributes zero claims and Gate 2 can never accept a
+      // value the model never received. Admission measures the untagged
+      // rendering (Slice 2), so the claim tags the provider adds never
+      // change the admitted set. The builder also receives the
+      // request's user-supplied facts. Claims are computed and attached
+      // only — not yet rendered or enforced.
+      const buildContextClaims = (codeQuery: ReturnType<typeof parseCodeReferenceQuery> | null): void => {
         const { admitted } = selectBudgetAdmittedSections(context);
         claims = buildClaims({
           sections: Object.fromEntries(admitted.map((entry) => [entry.key, entry.section])),
@@ -574,6 +540,95 @@ export class AthenaKernelService {
         // result paths below (tool-combined and draft) return this same
         // `contextUsed`, so the attachment happens once, here.
         contextUsed = attachClaimsToContextUsed(contextUsed, claims);
+      };
+
+      if (!flags.routerPlannerEnabled || input.request.photo) {
+        const capability = input.request.photo ? "draft_response" : classifyAthenaCapability(message);
+        throwIfAborted();
+        await applyTransition("planning", "capability_classified", { capability });
+        throwIfAborted();
+        await applyTransition("policy_check", "plan_ready");
+        const policyStart = Date.now();
+        const decision = evaluateAthenaPolicy({ rawRole: input.actor.role, orgId: actor.orgId, userId: actor.userId, capability });
+        await emitSpan("approval", decision.decision === "allow" ? "ok" : "denied", Date.now() - policyStart, {
+          capability: decision.capability, reasonCode: decision.reasonCode, decision: decision.decision, deniedFields: decision.deniedFields,
+        });
+        if (decision.decision !== "allow") {
+          await recordSecurityAudit("privilege_denied", "denied", { capability, decision: decision.decision, reasonCode: decision.reasonCode });
+          await applyTransition("denied", decision.reasonCode);
+          const denied = this.buildDeniedResult(executionId, traceId, decision.reasonCode);
+          await executionStore.finalizeExecutionRecord({ executionId, safeSummary: denied.summary, safeErrorCode: denied.error?.code });
+          return denied;
+        }
+        // Row 12b: with the router/planner flag off, an allowed dispatch
+        // question still gets its authorized dispatch context (scoped to
+        // a project named in the message when present) instead of a
+        // context-free draft. No tools run on this path.
+        if (dispatchQuestion) {
+          await assembleRequestedContext(["dispatch_overview"], [], []);
+          buildContextClaims(null);
+        }
+      } else {
+        const routing = routeAthenaRequest(message);
+        const routerDecision = routing.decision;
+        const routerResult = toAthenaRouterResult(routerDecision);
+        const codeLookup = routerResult.intent === "code_references";
+        const codeQuery = codeLookup ? parseCodeReferenceQuery(message) : null;
+        const assignCrew = routerResult.intent === "mutate_business_record" ? parseAssignCrewRequest(message, input.request.selectedScope?.jobId) : null;
+        const assignTechnician =
+          routerResult.intent === "mutate_business_record" && !assignCrew
+            ? parseAssignTechnicianRequest(message, input.request.selectedScope?.jobId)
+            : null;
+        const assignRequest = assignCrew
+          ? { toolId: ASSIGN_CREW_TOOL_ID, input: { ...assignCrew } }
+          : assignTechnician
+            ? { toolId: ASSIGN_TECHNICIAN_TOOL_ID, input: { ...assignTechnician } }
+            : null;
+        const toolRegistry = input.toolRegistry ?? createAthenaToolRegistry();
+        // Row 12b: a dispatch start-time question is answered by the
+        // draft from the assembled dispatch context (which carries each
+        // job's scheduledStart). The discovered dispatch-overview tools
+        // return general count/status summaries and, when they succeed,
+        // the kernel returns those summaries instead of drafting — so
+        // they are not discovered for this question. General dispatch
+        // overview questions keep the tool path; explicitly supplied
+        // candidateTools are still honored as-is.
+        const candidateTools = input.candidateTools ?? (dispatchQuestion ? [] : selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor, codeQuery, assignRequest));
+
+        if (codeLookup && (!codeQuery || !flags.actionEngineEnabled || candidateTools.length === 0)) {
+          const reason = !codeQuery ? "code_reference_location_required" : "code_reference_lookup_unavailable";
+          const clarification = !codeQuery
+            ? this.buildClarificationResult(executionId, traceId, "Which state is the job in? Include the county if you know it, for example Vigo County, IN.")
+            : this.buildClarificationResult(executionId, traceId, null, "Reviewed code references are unavailable for this request.");
+          await enterRoundTripState("needs_clarification", reason);
+          await executionStore.finalizeExecutionRecord({ executionId, safeSummary: clarification.summary });
+          return clarification;
+        }
+
+        // A14: assemble all requested context before planning/execution so the
+        // exact same authorized snapshot reaches tools and model generation.
+        // Mobile is explicit-only and is requested only for mobile/voice
+        // channels, so normal text dispatch requests do not pay for it.
+        const mobileInteraction = input.request.interaction?.channel === "mobile" || input.request.interaction?.channel === "voice";
+        // DES-4 D3: an attached job/estimate/customer grounds the turn
+        // even when the message text matches no keyword intent. The
+        // scope-derived intents ride as enrichment (admitted after the
+        // router's requested intents — see scopeDerivedContextIntents),
+        // while the union still drives the assembly gate and telemetry.
+        const enrichmentContextIntents = scopeDerivedContextIntents(context.selectedScope).filter(
+          (intent) => !routerResult.requestedContextIntents.includes(intent)
+        );
+        const requestedContextIntents = [...new Set([...routerResult.requestedContextIntents, ...enrichmentContextIntents])];
+        if (requestedContextIntents.length > 0 || mobileInteraction) {
+          await assembleRequestedContext(
+            routerResult.requestedContextIntents,
+            enrichmentContextIntents,
+            mobileInteraction ? ["mobile"] : [],
+            { routingStrategy: routerDecision.strategyId, fallbackApplied: routerDecision.fallbackApplied },
+          );
+        }
+
+        buildContextClaims(codeQuery);
 
         throwIfAborted();
         await applyTransition("planning", "intent_classified", { intent: routerResult.intent, routingStrategy: routerDecision.strategyId, fallbackApplied: routerDecision.fallbackApplied });
