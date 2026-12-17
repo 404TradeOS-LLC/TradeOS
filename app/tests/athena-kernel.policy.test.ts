@@ -75,6 +75,11 @@ describe("athena kernel policy adapter", () => {
       expect(classifyAthenaCapability("Draft a short summary of my schedule today for me to review.")).toBe("draft_response");
     });
 
+    it("does not treat interrogative dispatch questions as a mutation request (2026-12-16 Row 12b)", () => {
+      expect(classifyAthenaCapability("When is the dispatch scheduled to start for project e9b97cc6-77ce-4dfb-8953-730f0ec7a810?")).toBe("draft_response");
+      expect(classifyAthenaCapability("Dispatch the crew at 7")).toBe("mutate_business_record");
+    });
+
     it("still treats scheduling new work as a mutation request", () => {
       expect(classifyAthenaCapability("Schedule a job for Friday")).toBe("mutate_business_record");
       expect(classifyAthenaCapability("Schedule a technician for tomorrow")).toBe("mutate_business_record");

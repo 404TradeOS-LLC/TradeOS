@@ -27,7 +27,12 @@ import { AthenaRouterResult, AthenaRoutingStrategy } from "./types";
 // athena-kernel/policy.ts's classifyAthenaCapability. Genuine scheduling
 // verbs ("Schedule a job for Friday") still fall through to the mutation
 // match because they contain no read-only phrase.
-const DISPATCH_OVERVIEW_PHRASES: RegExp[] = [/\bdispatch board\b/i, /\bjob board\b/i, /\bschedule overview\b/i, /\bwho'?s working\b/i, /\btoday'?s jobs\b/i, /\bmy schedule\b/i, /\bactive jobs\b/i];
+// 2026-12-16 staging acceptance (Row 12b): "When is the dispatch scheduled
+// to start for project …?" was denied 403 because bare "dispatch" is a
+// mutation keyword and no read-only phrase matched. Interrogative dispatch
+// questions ask about an existing schedule; imperative dispatching
+// ("Dispatch the crew at 7") matches none of these and stays a mutation.
+const DISPATCH_OVERVIEW_PHRASES: RegExp[] = [/\bdispatch board\b/i, /\bjob board\b/i, /\bschedule overview\b/i, /\bwho'?s working\b/i, /\btoday'?s jobs\b/i, /\bmy schedule\b/i, /\bactive jobs\b/i, /\bwhen is the dispatch\b/i, /\bwhat time is the dispatch\b/i, /\bdispatch scheduled\b/i];
 
 const KNOWLEDGE_LOOKUP_PHRASES: RegExp[] = [/\bcost of\b/i, /\bprice of\b/i, /\blabor rate\b/i, /\bmaterial cost\b/i, /\bhow much does\b/i];
 

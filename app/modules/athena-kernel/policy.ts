@@ -74,7 +74,11 @@ const mutationKeywordPattern = new RegExp(`\\b(?:${mutationKeywords.join("|")})\
 // DISPATCH_OVERVIEW_PHRASES carve-out. Genuine scheduling verbs ("Schedule
 // a job for Friday") contain no read-only phrase and still classify as
 // mutations.
-const readOnlySchedulePhrases: RegExp[] = [/\bmy schedule\b/i, /\bactive jobs\b/i];
+// 2026-12-16 staging acceptance (Row 12b): interrogative dispatch
+// questions ("When is the dispatch scheduled to start …?") are read-only,
+// mirroring athena-router's dispatch-overview phrases. Imperative
+// dispatching matches none of these and stays a mutation.
+const readOnlySchedulePhrases: RegExp[] = [/\bmy schedule\b/i, /\bactive jobs\b/i, /\bwhen is the dispatch\b/i, /\bwhat time is the dispatch\b/i, /\bdispatch scheduled\b/i];
 
 export function classifyAthenaCapability(message: string): AthenaCapability {
   if (isPermitFilingRequest(message)) return "mutate_business_record";

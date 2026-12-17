@@ -172,6 +172,21 @@ describe("classifyAthenaIntent", () => {
     }
   });
 
+  it("treats interrogative dispatch questions as dispatch-overview, not a mutation (2026-12-16 Row 12b)", () => {
+    for (const message of [
+      "When is the dispatch scheduled to start for project e9b97cc6-77ce-4dfb-8953-730f0ec7a810?",
+      "What time is the dispatch tomorrow?",
+    ]) {
+      const result = classifyAthenaIntent(message);
+      expect(result.intent).toBe("dispatch_overview");
+      expect(result.requestedContextIntents).toEqual(["dispatch_overview"]);
+      expect(result.riskHint).toBe("low");
+    }
+    // Imperative dispatching is still a mutation request.
+    expect(classifyAthenaIntent("Dispatch the crew at 7").intent).toBe("mutate_business_record");
+    expect(classifyAthenaIntent("Create a stated-total draft estimate with a stated total of $700").intent).toBe("mutate_business_record");
+  });
+
   it("still treats scheduling new work as a mutation request", () => {
     expect(classifyAthenaIntent("Schedule a job for Friday").intent).toBe("mutate_business_record");
     expect(classifyAthenaIntent("Schedule a technician for tomorrow").intent).toBe("mutate_business_record");
