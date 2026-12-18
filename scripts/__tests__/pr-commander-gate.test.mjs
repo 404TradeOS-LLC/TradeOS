@@ -496,13 +496,15 @@ test("staging proof requires a canonical TradeOS Actions run URL", () => {
 });
 
 test("do-not-merge blocks even with valid staging proof", () => {
-  const snapshot = normalizeSnapshot(rawGhSnapshot({
-    labels: [...gatedLabels, { name: "do-not-merge" }],
-    stagingProof: { headSha: HEAD_A, runUrl: PROOF_RUN },
-  }));
-  const verdict = evaluateGate(snapshot);
-  assert.equal(verdict.verdict, "BLOCKED");
-  assert.match(verdict.founderItems.join(" "), /do-not-merge/);
+  for (const holdLabel of ["status:do-not-merge", "do-not-merge"]) {
+    const snapshot = normalizeSnapshot(rawGhSnapshot({
+      labels: [...gatedLabels, { name: holdLabel }],
+      stagingProof: { headSha: HEAD_A, runUrl: PROOF_RUN },
+    }));
+    const verdict = evaluateGate(snapshot);
+    assert.equal(verdict.verdict, "BLOCKED", holdLabel);
+    assert.match(verdict.founderItems.join(" "), /do-not-merge/);
+  }
 });
 
 test("unrelated labels leave armed and dry-run verdicts unchanged", () => {
