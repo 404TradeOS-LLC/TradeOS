@@ -10,10 +10,13 @@
  * NOTE: 11 research assemblies referenced SRC-0041–SRC-0050, which were not
  * in the sources files at import time. SRC-0041–SRC-0048 were registered on
  * 2026-11-21 (DEV-23, issue #518 S1) — each standard is named in the citing
- * assembly's own assumption text. SRC-0049 (demo-roofing-shingle-tearoff-2layers)
- * and SRC-0050 (demo-cabinet-kitchen-base-wall) remain unregistered: no repo text
- * names their intended source, so those two recipes stay install-blocked
- * (flagged for Billy) rather than guessing provenance.
+ * assembly's own assumption text. Resolved 2026-12-18 (issue #518, Billy's
+ * call): SRC-0050 (demo-cabinet-kitchen-base-wall) registered as the NKBA
+ * Kitchen Planning Guidelines Billy confirmed; the SRC-0049 citation on
+ * demo-roofing-shingle-tearoff-2layers was dropped at Billy's direction —
+ * that recipe now cites only SRC-0001/0002/0003, like its 1-layer sibling,
+ * rather than asserting an unconfirmed source. SRC-0049 stays unregistered
+ * and uncited. Both recipes are installable.
  */
 
 export interface TradeosAssemblyComponent {
@@ -2821,11 +2824,11 @@ export const TRADEOS_ASSEMBLIES: readonly TradeosAssembly[] = [
     { key: "labor_roof_tearoff_2layers", label: "2-Layer Roof Shingle Tear-Off & Fastener Extraction Labor", quantityPerUnit: 0.75,
       compatibleUnits: ["HR"], allowedCostItemKinds: ["labor"],
       optional: false, help: "Man-hours per SQ to strip 2 interlocked shingle layers, pry double-embedded nails, sweep deck, and move ground tarps.", calculationBasis: "1.0 SQ base / 1.33 SQ per man-hour = 0.75 HR/SQ",
-      assumption: "Significantly higher shovel resistance and nail density than single layer; pitch 4:12 to 7:12.", evidenceRefs: ["SRC-0001", "SRC-0002", "SRC-0049"] },
+      assumption: "Significantly higher shovel resistance and nail density than single layer; pitch 4:12 to 7:12.", evidenceRefs: ["SRC-0001", "SRC-0002"] },
     { key: "equip_dumpster_roofing_2layers", label: "2-Layer Shingle Debris Dumpster & Landfill Tonnage", quantityPerUnit: 0.265,
       compatibleUnits: ["TON"], allowedCostItemKinds: ["equipment", "subcontractor"],
       optional: false, help: "Tipping tonnage per square of 2-layer shingle tear-off.", calculationBasis: "Layer 1 (240 lbs) + Layer 2 (240 lbs) + 2 underlayment layers (30 lbs) + fasteners (6 lbs) = 516 lbs / 2000 lbs/ton x 1.03 moisture/debris factor = 0.2657 TON/SQ",
-      assumption: "Average double-layer weight of ~516 lbs per square.", evidenceRefs: ["SRC-0003", "SRC-0049"] },
+      assumption: "Average double-layer weight of ~516 lbs per square.", evidenceRefs: ["SRC-0003"] },
     { key: "mat_tarps_magnetic_sweep_2layers", label: "Heavy Ground Tarps & Magnetic Nail Sweeper Consumables", quantityPerUnit: 0.03,
       compatibleUnits: ["EA"], allowedCostItemKinds: ["material"],
       optional: false, help: "Allocated equipment wear and tear on ground tarps and magnetic nail sweeper for double debris volume.", calculationBasis: "1 setup amortized over 33 SQ typical roof job = 0.03 EA/SQ",
@@ -2835,7 +2838,7 @@ export const TRADEOS_ASSEMBLIES: readonly TradeosAssembly[] = [
     requiresLocalCalibration: true,
     includes: ["Prying and stripping 2 full layers of asphalt shingles and underlying felts", "Extracting double fastener density or driving flush into wood deck", "Broom sweeping plywood/OSB deck clean of asphalt granules", "Perimeter ground landscape tarp management and wheel magnetic nail sweeps"],
     excludes: ["Rotted plywood or OSB deck re-sheathing (separate assembly)", "Third layer or wood shake tear-off", "Fascia or gutter removal"],
-    evidenceRefs: ["SRC-0001", "SRC-0002", "SRC-0003", "SRC-0049"],
+    evidenceRefs: ["SRC-0001", "SRC-0002", "SRC-0003"],
     batch: "batch2",
   },
   {

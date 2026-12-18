@@ -80,9 +80,9 @@ describe("template measurement contracts across the catalog", () => {
       expect(assessment.valid).toBe(true);
       expect(assessment.reasons).toEqual([]);
     }
-    // The only blocked recipes remain the two source-blocked ones (S1), and
-    // their blocking reasons are source reasons only — the measurement
-    // contract adds no new install block anywhere in the catalog.
+    // No recipe is source-blocked since 2026-12-18 (#518: SRC-0050 registered,
+    // SRC-0049 citation dropped) — and the measurement contract adds no new
+    // install block anywhere in the catalog.
     for (const template of EXPANDED_ASSEMBLY_CATALOG) {
       if (!("blockingReasons" in template)) continue;
       for (const reason of template.blockingReasons as string[]) {
@@ -90,9 +90,9 @@ describe("template measurement contracts across the catalog", () => {
       }
     }
     expect(getExpandedCatalogTemplate("tradeos:demo-roofing-shingle-tearoff-2layers"))
-      .toMatchObject({ blockingReasons: [expect.stringContaining("SRC-0049")] });
+      .toMatchObject({ blockingReasons: [] });
     expect(getExpandedCatalogTemplate("tradeos:demo-cabinet-kitchen-base-wall"))
-      .toMatchObject({ blockingReasons: [expect.stringContaining("SRC-0050")] });
+      .toMatchObject({ blockingReasons: [] });
   });
 
   it("records the right output and component families per template", () => {
