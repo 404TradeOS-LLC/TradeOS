@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-11-27
+last_verified: 2026-12-18
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -18,6 +18,12 @@ related_code:
 ## Autonomous execution authorization — PR #979 (merged 2026-11-13, `e30b8d4a`)
 
 Founder-directed continuous execution means a coordinator may complete consecutive **independently eligible** bounded missions within the existing authorized workstream, running the canonical startup and completion flows separately for each. It does not promote blocked or unready numbered sprints, waive product decisions, or imply unattended execution without a configured runtime. The sole executable flow remains `docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md`; `AGENTS.md` explains tool recovery and standing routine-work authorization. Protected merges and releases retain their separate gates.
+
+## S052 completion and S056 readiness — 2026-12-18
+
+S052 — Customer and project vertical certification is DONE: the retained full non-production `s052` Beta Evidence run 50249491463 passed on staging 2026-12-18 (admin + inactive-membership denial, tenant isolation, capture at 1440/1024/768/390, artifact validation, credential scan), closing the evidence gate open since certification PR #637 merged. The owner-or-admin evidence-script amendment (PR #1466, Billy's choice over demoting the synthetic admin) and the reversible disabling of the older synthetic "Beta RC S052" org membership that won org resolution were the last two repairs; no production or real-customer data was touched and no secret value was read. S059 remains the sole outside-contractor beta evidence gate under Billy's Dec 14 decision (GO founder dogfooding, NO-GO outside beta until S052 + S059 close).
+
+S056 — Project-to-job scheduling and dispatch certification is promoted to `READY` by a governance-only readiness PR from current `main` `355dcd3e`. Its sole dependency S052 is DONE, making it the lowest-numbered `PLANNED` sprint with satisfied dependencies; live overlap found only draft #1452 (disjoint forge-agent scope) and no S056 branch or lane. S056 certifies the implemented scheduling contract — project job creation with service address, technician assignment and accept/decline, deterministic conflict preview, schedule/reschedule persistence, Dispatch/Field visibility, owner/dispatcher versus technician boundaries, cross-tenant denial — with a bounded `s056` Beta Evidence scenario and retained evidence at 1440/768/390. No second calendar/scheduling model, schema/migration, new lifecycle state, role/permission, auth/RBAC/RLS change, route optimization, GPS, notification, external-calendar sync, or production mutation is authorized by this promotion. See `docs/architecture/S056_PROJECT_JOB_SCHEDULING_DISPATCH_CERTIFICATION_PLAN.md`.
 
 ## S073 readiness — 2026-10-05
 

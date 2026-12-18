@@ -7,7 +7,10 @@ name: S059 authenticated browser evidence
 # capture and a credential scan gating artifact upload.
 #
 # See docs/architecture/S059_CERTIFICATION_EVIDENCE.md for the certification
-# step list, bearer-material rules, and the expiry-browser blocker (B6/E4).
+# step list, bearer-material rules, and the expiry cases (B6/E4, attempted
+# only when attempt_expired_fixtures is set; the script then provisions
+# already-expired fixture rows in-process against the verified staging
+# database and deletes them in cleanup — raw values never transit inputs).
 # See docs/architecture/S059_CUSTOMER_PORTAL_ACCESS_CERTIFICATION_PLAN.md
 # for the sprint plan. This workflow never dispatches itself and never
 # touches production: the RC-target guards refuse production hosts, the
@@ -48,6 +51,11 @@ on:
         required: false
         default: true
         type: boolean
+      attempt_expired_fixtures:
+        description: Attempt B6/E4 by provisioning expired fixture rows in-process (staging TEST Org only; requires the staging environment database secret)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -60,6 +68,10 @@ jobs:
   evidence:
     name: Customer portal evidence 1440/1024/768/390
     runs-on: ubuntu-latest
+    # Protected staging environment: supplies STAGING_DATABASE_ADMIN_URL
+    # for the opt-in B6/E4 expired-fixture provisioning. Branch policy
+    # allows main/staging dispatches; no reviewer gate.
+    environment: staging
     timeout-minutes: 35
     defaults:
       run:
@@ -86,8 +98,19 @@ jobs:
       BETA_EVIDENCE_DIR: ../artifacts/s059-browser-evidence
       BETA_FOREIGN_CUSTOMER_ID: ${{ secrets.BETA_RC_FOREIGN_CUSTOMER_ID }}
       BETA_FOREIGN_PROJECT_ID: ${{ secrets.BETA_RC_FOREIGN_PROJECT_ID }}
-      BETA_S052_ADMIN_EMAIL: ${{ secrets.BETA_RC_S052_ADMIN_EMAIL }}
-      BETA_S052_ADMIN_PASSWORD: ${{ secrets.BETA_RC_S052_ADMIN_PASSWORD }}
+      # A4 wrong-role probe identity: the synthetic S052 inactive member
+      # (technician). Before dispatch the operator records its prior
+      # state, then temporarily enables public.users.is_active AND
+      # activates its TEST Org technician membership (the provisioned
+      # fixture starts with is_active=false; login is rejected without
+      # it), restoring both to their prior values after the run. The
+      # script verifies the active role before attempting issuance and
+      # records NOT-APPLICABLE without mutating if the role holds
+      # documents.manage or no active TEST Org membership exists.
+      S059_LOW_PERMISSION_EMAIL: ${{ secrets.BETA_RC_S052_INACTIVE_EMAIL }}
+      S059_LOW_PERMISSION_PASSWORD: ${{ secrets.BETA_RC_S052_INACTIVE_PASSWORD }}
+      S059_ATTEMPT_EXPIRED_FIXTURES: ${{ inputs.attempt_expired_fixtures }}
+      S059_STAGING_DATABASE_ADMIN_URL: ${{ secrets.STAGING_DATABASE_ADMIN_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
