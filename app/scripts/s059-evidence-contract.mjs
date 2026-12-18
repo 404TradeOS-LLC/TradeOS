@@ -43,6 +43,7 @@ export const NEGATIVE_CASES = Object.freeze([
   Object.freeze({ caseId: "A5", step: "Issue unauthenticated", expectedStatus: 401, expectedPage: null }),
   Object.freeze({ caseId: "B2", step: "Open a malformed link", expectedStatus: null, expectedPage: "access-error" }),
   Object.freeze({ caseId: "B5", step: "Replay an already-redeemed link", expectedStatus: 410, expectedPage: "access-error" }),
+  Object.freeze({ caseId: "B6", step: "Redeem an expired access token", expectedStatus: 410, expectedPage: "access-error" }),
   Object.freeze({ caseId: "B7", step: "Redeem a token revoked before redemption", expectedStatus: 410, expectedPage: "access-error" }),
   Object.freeze({ caseId: "B8", step: "Cross-origin redemption POST", expectedStatus: 403, expectedPage: null }),
   Object.freeze({ caseId: "B9", step: "Redeem a malformed token", expectedStatus: [400, 401], expectedPage: null }),
@@ -53,6 +54,7 @@ export const NEGATIVE_CASES = Object.freeze([
   Object.freeze({ caseId: "C12", step: "Unauthenticated portal read", expectedStatus: 401, expectedPage: "access-required" }),
   Object.freeze({ caseId: "C13", step: "Wrong-principal session use", expectedStatus: 401, expectedPage: null }),
   Object.freeze({ caseId: "E3", step: "Read with a session whose token was revoked", expectedStatus: 401, expectedPage: "access-required" }),
+  Object.freeze({ caseId: "E4", step: "Read with an expired portal session", expectedStatus: 401, expectedPage: "access-required" }),
   Object.freeze({ caseId: "GAP-1", step: "Detail page after its session is revoked", expectedStatus: null, expectedPage: "access-required" }),
 ]);
 
@@ -62,25 +64,93 @@ export function expectedStatusForCase(caseId) {
   return found.expectedStatus;
 }
 
-// Expired-token / expired-session browser states cannot be produced against a
-// hosted deployment: the only token-creation path is the issue endpoint,
-// which always sets expiresAt = now + 7d, and there is no staging-DB write
-// path for this runner. These cases are recorded BLOCKED in report.json and
-// never fail the run. The substitute is live-PostgreSQL expiry evidence in
-// app/tests/s059.portal.integration.ts. Owner of the missing infrastructure:
-// Billy (staging-DB write access or a provisioned expired fixture).
+// Roles that lack `documents.manage` (app/domain/contracts.ts
+// rolePermissions): technician and its legacy alias viewer. Every other
+// role (owner/admin/dispatcher/estimator) holds it. The A4 probe verifies
+// the provisioned identity's TEST Org role against this list BEFORE
+// attempting issuance; a role holding documents.manage records
+// NOT-APPLICABLE without mutating, and a 201 from a confirmed
+// low-permission role is an authorization regression (FAIL), never
+// NOT-APPLICABLE.
+export const ROLES_WITHOUT_DOCUMENTS_MANAGE = Object.freeze(["technician", "viewer"]);
+
+export function isLowPermissionRole(role) {
+  return ROLES_WITHOUT_DOCUMENTS_MANAGE.includes(role);
+}
+
+// Expired-token / expired-session browser states (B6/E4) are attempted
+// only when the operator explicitly supplies expired-fixture provisioning:
+// the attempt flag plus a verified staging database admin URL (the
+// protected `staging` GitHub Environment secret, same identity check as
+// provision-staging-s052-identities.yml) on the staging data plane with
+// the TEST Org fixture. The capture script then generates the raw
+// token/session values in process, inserts already-expired rows carrying
+// only their SHA-256 digests for the run's synthetic customer, presents
+// them, and deletes the rows in cleanup. Raw values are never supplied
+// through workflow inputs, logs, or artifacts. Without those inputs the
+// cases stay BLOCKED (fail-closed) and never fail the run; the substitute
+// remains live-PostgreSQL expiry evidence in
+// app/tests/s059.portal.integration.ts. No TTL override or product
+// backdoor exists or is added: the fixture is a data-layer row.
 export const EXPIRED_BROWSER_BLOCKED = Object.freeze([
   Object.freeze({
     caseId: "B6",
     step: "Redeem an expired access token",
-    reason: "expired fixture requires staging-DB write access (owner: Billy)",
+    reason: "expired fixture not supplied (attempt flag + verified staging-DB write access required)",
   }),
   Object.freeze({
     caseId: "E4",
     step: "Read with an expired portal session",
-    reason: "expired fixture requires staging-DB write access (owner: Billy)",
+    reason: "expired fixture not supplied (attempt flag + verified staging-DB write access required)",
   }),
 ]);
+
+// Staging database identity check, mirroring
+// provision-staging-s052-identities.yml: direct host for the staging
+// project ref, or the us-east-2 pooler with a `<role>.<staging-ref>`
+// username, database `postgres`. Anything else (including production)
+// is refused before any fixture write.
+export function isStagingDatabaseUrl(value) {
+  if (typeof value !== "string" || value.trim() === "") return false;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (!["postgres:", "postgresql:"].includes(url.protocol)) return false;
+  if (url.pathname !== "/postgres") return false;
+  const directMatch =
+    url.hostname === `db.${STAGING_PROJECT_REF}.supabase.co` && (url.port === "" || url.port === "5432");
+  const poolerUsername = decodeURIComponent(url.username);
+  const poolerMatch =
+    url.hostname === "aws-0-us-east-2.pooler.supabase.com" &&
+    (url.port === "5432" || url.port === "6543") &&
+    /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-z0-9]{20}$/.test(poolerUsername) &&
+    poolerUsername.endsWith(`.${STAGING_PROJECT_REF}`);
+  return directMatch || poolerMatch;
+}
+
+// Fail-closed gate for B6/E4. Attempted only when every input is present
+// and consistent; otherwise BLOCKED with the exact missing input named.
+export function resolveExpiredFixtureMode({ attemptFlag, databaseUrl, useTestOrg, supabaseProjectRef }) {
+  if (attemptFlag !== "true") {
+    return { attempt: false, reason: "expired-fixture attempt flag not supplied" };
+  }
+  if (!useTestOrg) {
+    return { attempt: false, reason: "expired fixtures require the TEST Org fixture (use_test_org)" };
+  }
+  if (supabaseProjectRef !== STAGING_PROJECT_REF) {
+    return { attempt: false, reason: "expired fixtures require the staging data plane" };
+  }
+  if (!databaseUrl) {
+    return { attempt: false, reason: "staging database admin URL not supplied" };
+  }
+  if (!isStagingDatabaseUrl(databaseUrl)) {
+    return { attempt: false, reason: "supplied database URL is not a verified staging identity" };
+  }
+  return { attempt: true, reason: "expired fixtures provisioned in-process against verified staging" };
+}
 
 // Credential-scan patterns. These are the exact sources the workflow grep
 // applies to the uploaded bundle (S027/Beta pattern plus the portal cookie
