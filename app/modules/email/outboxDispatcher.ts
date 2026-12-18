@@ -274,6 +274,23 @@ export async function dispatchEmailOutbox(input: {
           logWarn("email_outbox.freeze_claim_lost", { kind: row.kind, attempts: row.attempts });
           continue;
         }
+        // Persistence took time: re-read the clock and recheck link
+        // expiry immediately before sending, so a link that expired
+        // during the freeze is dead-lettered, never sent. The persisted
+        // frozen request is unchanged.
+        const beforeSend = readNow();
+        if (Date.parse(payload.expiresAt) <= beforeSend.getTime()) {
+          const outcome = await input.store.fail({
+            id: row.id,
+            claimToken,
+            failureCode: "link_expired_before_dispatch",
+            retryable: false,
+            nextAttemptAt: beforeSend,
+          });
+          if (outcome === "dead_letter") summary.deadLettered += 1;
+          logWarn("email_outbox.link_expired_before_dispatch", { kind: row.kind, attempts: row.attempts });
+          continue;
+        }
       }
       const result = await sender.send(row.kind, payload, row.providerIdempotencyKey, env);
       if (!result.sent) {

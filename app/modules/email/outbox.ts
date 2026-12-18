@@ -265,7 +265,12 @@ export function classifyEmailOutboxFailure(error: unknown): EmailOutboxFailure {
       ? (error as { statusCode: number }).statusCode
       : undefined;
   if (statusCode !== undefined) {
-    if (statusCode === 408 || statusCode === 429 || statusCode >= 500) {
+    // A 409 whose provider code is unknown/unreadable may be the
+    // retry-safe concurrent conflict; retrying under the same
+    // Idempotency-Key with the frozen identical body cannot duplicate,
+    // and the attempt bound plus 24-hour window still cap it. Only an
+    // explicitly readable invalid_idempotent_request is terminal (above).
+    if (statusCode === 408 || statusCode === 409 || statusCode === 429 || statusCode >= 500) {
       return { code: `provider_http_${statusCode}`, retryable: true };
     }
     return { code: `provider_http_${statusCode}`, retryable: false };
