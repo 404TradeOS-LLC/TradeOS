@@ -101,10 +101,17 @@ describe("email outbox sealing (S074)", () => {
       code: "provider_invalid_idempotent_request",
       retryable: false,
     });
-    // Non-allowlisted provider values are dropped, never retained.
+    // Non-allowlisted provider values are dropped, never retained. A 409
+    // with an unknown/unreadable code stays retryable: it may be the
+    // concurrent conflict, and retrying the frozen identical body under
+    // the same Idempotency-Key cannot duplicate.
     const unknown = new EmailProviderError(409, "some_raw_provider_message");
     expect(unknown.providerCode).toBeUndefined();
-    expect(classifyEmailOutboxFailure(unknown)).toEqual({ code: "provider_http_409", retryable: false });
+    expect(classifyEmailOutboxFailure(unknown)).toEqual({ code: "provider_http_409", retryable: true });
+    expect(classifyEmailOutboxFailure(new EmailProviderError(409))).toEqual({
+      code: "provider_http_409",
+      retryable: true,
+    });
   });
 
   it("freezes the provider request from enqueue-time configuration", () => {
@@ -448,5 +455,32 @@ describe("email outbox dispatcher (S074)", () => {
     const summary = await dispatchEmailOutbox({ store, sender, env, now });
     expect(summary.sent).toBe(1);
     expect(sender.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("rechecks link expiry after persisting the frozen request", async () => {
+    const start = new Date("2026-12-18T12:00:00Z");
+    let clock = start.getTime();
+    const shortLived = { ...payload, expiresAt: new Date(start.getTime() + 100).toISOString() };
+    const dedupeKey = providerIdempotencyKeyFor("customer_portal_access", shortLived.token);
+    const sealed = sealEmailOutboxPayload("customer_portal_access", dedupeKey, shortLived, env);
+    const store = fakeStore([
+      claimedRow({
+        sealedPayload: sealed.sealedPayload,
+        sealKeyId: sealed.sealKeyId,
+        claimedAt: start.toISOString(),
+        firstAttemptAt: start.toISOString(),
+      }),
+    ]);
+    store.updateSealedPayload.mockImplementation(async () => {
+      clock = start.getTime() + 200;
+      return true;
+    });
+    const sender: EmailOutboxSender = { send: jest.fn(async () => ({ sent: true })) };
+    const summary = await dispatchEmailOutbox({ store, sender, env, now: () => new Date(clock) });
+    expect(sender.send).not.toHaveBeenCalled();
+    expect(summary.deadLettered).toBe(1);
+    expect(store.fail).toHaveBeenCalledWith(
+      expect.objectContaining({ failureCode: "link_expired_before_dispatch", retryable: false }),
+    );
   });
 });
