@@ -78,7 +78,7 @@ async function main() {
     // deployment's own /api/staging-runtime-identity + /health + /ready
     // and fails closed on any mismatch, so the configured value is no
     // longer consulted on the staging path. Only the explicit
-    // require_sha_correlation scenarios (s052/s053/beta_pdf) still assert
+    // require_sha_correlation scenarios (s052/s053/s056/beta_pdf) still assert
     // the configured value first, as defence in depth for those
     // certification paths.
     if (reportedSha && process.env.BETA_REQUIRE_SHA_CORRELATION === "true") {

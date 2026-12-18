@@ -356,7 +356,7 @@ The `repair-staging-supabase-auth.yml` workflow is the narrower staging issuer r
 
 
 
-The `beta-evidence.yml` workflow is the operator-triggered non-production release-evidence lane. Its default `canonical` scenario remains unchanged; opt-in `s052` certifies the existing Customer → ServiceAddress → Project vertical with exact-SHA correlation, dedicated synthetic admin/inactive identities, responsive owner/admin artifacts, and foreign Customer/Project denial, while opt-in `s053` certifies review-first Athena estimate behavior. Scenario-specific credentials remain GitHub secrets, missing fixtures fail closed during preflight/full execution, and no scenario authorizes Production mutations or weakened tenant/auth controls. See `docs/testing/BETA_EVIDENCE.md`.
+The `beta-evidence.yml` workflow is the operator-triggered non-production release-evidence lane. Its default `canonical` scenario remains unchanged; opt-in `s052` certifies the existing Customer → ServiceAddress → Project vertical with exact-SHA correlation, dedicated synthetic admin/inactive identities, responsive owner/admin artifacts, and foreign Customer/Project denial, while opt-in `s053` certifies review-first Athena estimate behavior and opt-in `s056` certifies project-to-job scheduling/dispatch with a dedicated synthetic technician and foreign-job fixture. Scenario-specific credentials remain GitHub secrets, missing fixtures fail closed during preflight/full execution, and no scenario authorizes Production mutations or weakened tenant/auth controls. See `docs/testing/BETA_EVIDENCE.md`.
 
 The `preview-smoke-check.yml` workflow is a diagnostic, non-required gate — see `docs/REPOSITORY_GOVERNANCE.md`'s "Preview smoke check workflow" section for its two triggers and known limitation.
 
