@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-15
+last_verified: 2026-12-18
 source_of_truth: true
 related_docs:
   - docs/TRADEOS_BIBLE.md
@@ -11,6 +11,14 @@ related_docs:
   - docs/REPOSITORY_GOVERNANCE.md
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
+
+## Lane sync — 2026-12-18 ~00:14 EST: main `3b04d575`, staging promoted to contain main, no READY sprint
+
+- Live state verified this run (`git ls-remote` + `gh pr list`): main `3b04d575` (#1462 governance gate-loosening package: superseded-PR close only with merged superseder + provable diff containment + cited comment; delete only "Demo — "-prefixed production records with logged list; undraft non-READY drafts for CI only with `status:do-not-merge` hold first). Staging was `d775a575` (1 behind main) at first verification; during this run another lane promoted it to `d0299286` (merge of main `3b04d575`, #1462 governance), verified live — staging now contains main, 0 behind. Sole open PR is draft #1452 (head `56771a02`, BEHIND 1, disjoint forge-agent scope), left draft pending the authenticated Preview Connect issue-read proof (#910 part); no rebase, undraft, or auto-merge.
+- Merges since the Dec 15 handoff entry, all non-numbered: #1450 (sprint-runner readiness record, `e4fd5590`), #1451 (dispatchable ABC RLS evidence workflow, `15e7fe2a`), #1453 (Node 24.x engines pin, `4618cb6d`), #1454 (semver dependabot, `2afa4622`), #1455 (Athena interrogative-dispatch read-only, `782c6165`), #1456 (punch-list stated amounts, #1274, `ff325ddf`), #1457 (CodeQL alert #48, `717ac5eb`), #1458 (integration Jest 4GB heap, `29c43769`), #1459 (Athena dispatch date binding, `4faab260`), #1460 (stated-total chat parser, §10/#1276, `2620b0ff`), #1461 (CodeRabbit follow-up risks doc, `86cf6622`), #1462 (governance loosening, `3b04d575`).
+- Staging acceptance closed Dec 17: punch-list re-proof PASS, Athena date re-proof PASS (12b/12a/12e), stated-total §10 acceptance PASS, weather-card forecast-unavailable PASS — all on staging `d775a575` before the #1462 docs commit.
+- Sprints unchanged: 0 READY (48 DONE / 12 IN_REVIEW / 27 PLANNED / 12 BLOCKED / 1 PARTLY DONE in `docs/SPRINT_BACKLOG.md`), none promotable. Founder-blocked, unchanged: S052 password secrets, S059 fixtures, #1331 reader-secret placement, #518 recipe sources, #910/Vercel Connect clearance, #759, #870 check 7. Beta posture unchanged: GO founder dogfooding, NO-GO outside-contractor beta until S052 + S059 evidence closes.
+- Next safe action: none for the numbered queue until founder-blocked evidence lands; hourly PR queue owns #1452 and this handoff PR's merge bar.
 
 ## Sprint runner — 2026-12-15 03:00 EST: no READY sprint; promotion check exhaustive, none promotable
 
