@@ -546,7 +546,7 @@ test("S052 evidence is opt-in, fixture-gated, and cannot pass without explicit r
   assert.match(s052Role, /requiredRoleViewportNames = \["1440", "1024", "768", "390"\]/);
   assert.doesNotMatch(s052Role, /BETA_S052_ROLE_VIEWPORTS/);
   assert.match(s052Role, /browser\.close\(\)\.catch\(\(\) => \{\}\)/);
-  assert.match(s052Role, /settings\?\.currentRole !== "admin"/);
+  assert.match(s052Role, /isAcceptedS052AdminRole\(settings\?\.currentRole\)/);
   assert.match(s052Role, /s052-admin/);
   assert.match(s052Role, /waitForURL\(\(url\) => createdCustomerIdFromUrl\(url\) !== null/);
   assert.match(s052Role, /const customerId = createdCustomerIdFromUrl\(page\.url\(\)\)/);

@@ -7,6 +7,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
 import { assertApprovedRcUrl } from "./lib/rc-target.mjs";
+import { isAcceptedS052AdminRole } from "./lib/s052-admin-role.mjs";
 import { createdProjectIdFromUrl } from "./lib/project-detail-url.mjs";
 import { createdCustomerIdFromUrl } from "./lib/customer-detail-url.mjs";
 import {
@@ -108,7 +109,9 @@ try {
 
       const settingsResponse = await context.request.get(new URL("/api/proxy/settings", parsedBaseUrl).toString());
       const settings = settingsResponse.status() === 200 ? await settingsResponse.json() : null;
-      if (settingsResponse.status() !== 200 || settings?.currentRole !== "admin") {
+      // Owner-or-admin per Billy's Dec 18, 2026 decision; member/inactive/
+      // foreign roles still refuse (see lib/s052-admin-role.mjs).
+      if (settingsResponse.status() !== 200 || !isAcceptedS052AdminRole(settings?.currentRole)) {
         throw new Error(`admin settings assertion failed: HTTP ${settingsResponse.status()}, role=${settings?.currentRole ?? "missing"}`);
       }
 
