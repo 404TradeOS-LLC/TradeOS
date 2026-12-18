@@ -12,13 +12,19 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S056 implementation — 2026-12-18 (branch `feat/s056-scheduling-dispatch-certification`)
+
+- Billy said "Start 56" after the 03:00 runner promoted S056 to `READY` (#1467, main `f62063b5`). Autonomy reconciliation `NEW_WORK_REQUIRED` (open PRs #1468 S059 and draft #1452 disjoint). Bounded `s056` Beta Evidence scenario implemented over existing contracts: `s056-dispatch-evidence.mjs` (owner creates customer/project/job with service address, schedule, technician assignment, deterministic conflict preview incl. adjacent-clear, schedule-into-conflict 409, reschedule persistence, dispatch, Dispatch/Field visibility at 1440/768/390, technician accept/decline + 403 boundary, cross-tenant denial), tenant-isolation foreign-job probes, validator + workflow wiring (SHA correlation forced), contract tests, owner docs. Focused jobs tests added (conflicts, override paths, assignment remove/update/list, technician 403 matrix, cross-tenant 404s) and one reproduced defect repaired: transactional PUT schedule now forwards `confirmDispatchReversal` (dispatched-job reschedule via PUT previously always 409).
+- S056 set `IN_REVIEW`. Retained full non-production `s056` evidence run owed before DONE: preflight fails closed until Billy provisions the synthetic technician identity (`BETA_RC_S056_TECHNICIAN_EMAIL`/`_PASSWORD`, active technician membership in the smoke org) and foreign-tenant job fixture (`BETA_RC_FOREIGN_JOB_ID`) plus the foreign owner identity (`BETA_RC_FOREIGN_OWNER_EMAIL`/`_PASSWORD`/`_ORG_ID`, positive control) and the `smoke_org_id` input. No schema/migration/policy change; production untouched.
+- Next safe action: queue merges at the bar; then provision fixtures, promote staging, dispatch Beta Evidence `mode=full, scenario=s056`, and mark DONE only on a retained PASS.
+
 ## S059 closeout — 2026-12-18 ~03:40 EST: evidence complete, S059 DONE
 
 - Billy approved the S059 closeout Dec 18 ~03:05 EST (Forge handles fixtures; staging/synthetic only, production untouched, no password created or handled). Amendment PR #1468 merged as main `f5d33b1a`: A4 accepts a low-permission identity (active synthetic technician in TEST Org, role verified via `/auth/memberships` before any mutation, issuance must 403 with token row count unchanged); B6/E4 attempted only with the opt-in `attempt_expired_fixtures` input (raw values generated in the runner process, digests only inserted as already-expired rows against the verified staging database identity, rows deleted and verified gone in cleanup), fail-closed BLOCKED otherwise. No TTL override or product backdoor.
 - Staging promoted `426350f4` → `72c5ec6e` (merge of main `f5d33b1a`, nine-file delta 137+/6− preserved, API alias repointed after lag, `/health` SHA verified, `/ready` 42 on the staging data plane; `BETA_RC_DEPLOYMENT_SHA` updated). Synthetic technician membership activated via staging PostgREST for the dispatch window and restored to disabled after (prior state verified both ways).
 - Full S059 browser-evidence run 50258352150 PASSED against staging `72c5ec6e`: 23/23 cases PASS, 0 blocked (A4/B6/E4 included), viewports 1440/1024/768/390, credential scan PASS, artifact retained 30 days. Recorded in `docs/architecture/S059_CERTIFICATION_EVIDENCE.md` §8; S059 marked DONE in `docs/SPRINT_BACKLOG.md`.
 - Beta posture: S052 + S059 both DONE — both outside-contractor beta evidence gates are closed. The beta GO decision remains Billy's (Dec 14 decision); nothing was sent to any outside contractor.
-- Next safe action: Billy's beta GO/NO-GO call; S056 remains the READY sprint for the runner queue.
+- Next safe action: Billy's beta GO/NO-GO call; S056 implementation is in review (#1469).
 
 ## Sprint runner — 2026-12-18 03:00 EST: S052 DONE on retained evidence; S056 promoted to READY
 
@@ -551,8 +557,8 @@ See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
 
 ## Next Eligible Sprint
 
-Sprint ID: S056
-Eligibility: S056 is `READY` (promoted 2026-12-18 by governance-only PR after S052 reached `DONE` on retained evidence run 50249491463) and is the next eligible sprint. S059 is `IN_REVIEW` and is the sole outside-contractor beta evidence gate.
-Dependencies: S056 depends on S052 (DONE 2026-12-18).
-Overlap check: Live open PRs rechecked 2026-12-18 ~03:00 EST (main `355dcd3e`): sole open PR is draft #1452 (forge-agent Preview Connect, disjoint scope); no S056 branch or lane exists.
-Startup prompt: Implement S056 per docs/architecture/S056_PROJECT_JOB_SCHEDULING_DISPATCH_CERTIFICATION_PLAN.md from a fresh worktree of main: bounded s056 Beta Evidence scenario over the existing jobs/schedule/dispatch contracts, retained evidence at 1440/768/390 before DONE.
+Sprint ID: NONE
+Eligibility: No numbered sprint is currently `READY`. S056 is `IN_REVIEW` (implementation PR #1469; retained `s056` evidence run owed before DONE after technician + foreign-job fixtures are provisioned). S059 evidence attempt merged as #1468; outside-beta gate state per its record.
+Dependencies: S057 depends on S056 (`IN_REVIEW`); other PLANNED sprints have unmet dependencies per backlog tail.
+Overlap check: Live open PRs rechecked 2026-12-18: draft #1469 (S056) and draft #1452 (forge-agent Preview Connect, disjoint).
+Startup prompt: After #1469 merges and fixtures are provisioned, promote staging and dispatch Beta Evidence mode=full scenario=s056; mark S056 DONE only on retained PASS, then run readiness promotion for the next sprint.
