@@ -122,7 +122,10 @@ REVOKE ALL ON SCHEMA tradeos_private FROM PUBLIC;
 -- Claim due rows for one dispatcher pass. Attempts increment at claim so a
 -- dispatcher that dies mid-send still counts against the bound; a sending
 -- row whose lease (5 minutes) expired is claimable again under the same
--- provider Idempotency-Key. Rows at the attempt bound are never claimed.
+-- provider Idempotency-Key. Rows at the attempt bound are never claimed;
+-- a sending row already at the bound whose lease expired (dispatcher died
+-- during its final attempt) is dead-lettered by the sweep below so the
+-- sealed payload is wiped instead of stuck in 'sending' forever.
 CREATE OR REPLACE FUNCTION tradeos_private.claim_email_outbox(
   p_limit integer,
   p_claim_token uuid,
@@ -146,6 +149,19 @@ BEGIN
   IF p_limit IS NULL OR p_limit < 1 OR p_limit > 200 OR p_claim_token IS NULL THEN
     RAISE EXCEPTION 'Invalid email outbox claim arguments' USING ERRCODE = '22023';
   END IF;
+  -- Recovery sweep: terminalize final-attempt claims whose dispatcher died
+  -- before completing or recording failure. Runs on every dispatcher pass
+  -- (including targeted ones) so no row stays 'sending' past its lease.
+  UPDATE public.email_outbox
+  SET status = 'dead_letter',
+      sealed_payload = NULL,
+      last_failure_code = 'claim_lease_expired',
+      claimed_at = NULL,
+      claim_token = NULL,
+      updated_at = now()
+  WHERE status = 'sending'
+    AND attempts >= 5
+    AND claimed_at < now() - interval '5 minutes';
   RETURN QUERY
   UPDATE public.email_outbox AS outbox
   SET status = 'sending',
