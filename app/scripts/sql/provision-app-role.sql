@@ -134,7 +134,7 @@ where to_regprocedure('tradeos_private.consume_abc_oauth_state(text,text)') is n
 -- The broad table grant above would re-grant SELECT/UPDATE/DELETE on
 -- every reprovision, so revoke them here on every run (same pattern as
 -- team_time_live_locations). Dispatch transitions go only through the
--- three reviewed SECURITY DEFINER wrappers.
+-- five reviewed SECURITY DEFINER wrappers.
 select format('revoke select, update, delete on table public.email_outbox from %I', :'role_name')
 where to_regclass('public.email_outbox') is not null
 \gexec
@@ -158,6 +158,20 @@ select format(
   :'role_name'
 )
 where to_regprocedure('tradeos_private.fail_email_outbox(uuid,uuid,text,boolean,timestamptz)') is not null
+\gexec
+
+select format(
+  'grant execute on function tradeos_private.release_email_outbox(uuid, uuid) to %I',
+  :'role_name'
+)
+where to_regprocedure('tradeos_private.release_email_outbox(uuid,uuid)') is not null
+\gexec
+
+select format(
+  'grant execute on function tradeos_private.update_email_outbox_sealed_payload(uuid, uuid, text, text) to %I',
+  :'role_name'
+)
+where to_regprocedure('tradeos_private.update_email_outbox_sealed_payload(uuid,uuid,text,text)') is not null
 \gexec
 
 -- AIE-011 §2 (CodeRabbit round on PR #1280): separate database roles

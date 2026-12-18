@@ -2,8 +2,11 @@ import { createHash } from "node:crypto";
 import { renderTradeOsEmail } from "./brand";
 import { waitUntil } from "@vercel/functions";
 import { logWarn } from "../../backend/logging";
+import type { EmailProviderRequest } from "./outbox";
 
 const RESEND_API_URL = "https://api.resend.com/emails";
+/** Provider send timeout; the outbox dispatcher budgets claim-lease time against it. */
+export const RESEND_SEND_TIMEOUT_MS = 10_000;
 const PASSWORD_RESET_PATH = "/reset-password";
 const TEAM_INVITE_PATH = "/invite/accept";
 const CUSTOMER_PORTAL_PATH = "/customer-portal/access";
@@ -74,13 +77,29 @@ export type EmailDispatchScheduler = (send: () => Promise<void>) => void;
  * outbox dispatcher can classify retryable vs terminal without parsing
  * messages or persisting provider response bodies.
  */
+/**
+ * The only provider error codes retained anywhere. Resend returns these in
+ * the error body's `name` field for idempotency conflicts:
+ * concurrent_idempotent_requests is documented safe to retry, while
+ * invalid_idempotent_request (same key, different body) is terminal. Every
+ * other provider value is dropped so raw provider messages never persist.
+ */
+export type EmailProviderErrorCode = "concurrent_idempotent_requests" | "invalid_idempotent_request";
+
+export function allowlistedEmailProviderErrorCode(value: unknown): EmailProviderErrorCode | undefined {
+  return value === "concurrent_idempotent_requests" || value === "invalid_idempotent_request" ? value : undefined;
+}
+
 export class EmailProviderError extends Error {
   readonly statusCode: number;
+  readonly providerCode?: EmailProviderErrorCode;
 
-  constructor(statusCode: number) {
+  constructor(statusCode: number, providerCode?: unknown) {
     super("Resend email request failed (" + statusCode + ")");
     this.name = "EmailProviderError";
     this.statusCode = statusCode;
+    const allowlisted = allowlistedEmailProviderErrorCode(providerCode);
+    if (allowlisted) this.providerCode = allowlisted;
   }
 }
 
@@ -135,86 +154,206 @@ export function scheduleEmailAfterResponse(response: ResponseLifecycle, send: ()
   }
 }
 
+/**
+ * Message construction for the three bearer-link kinds, shared by the
+ * direct send path and the S074 outbox provider-request freeze so both
+ * render the identical request representation from the same inputs.
+ */
+function passwordResetMessage(input: PasswordResetEmailInput, env: NodeJS.ProcessEnv): EmailMessage {
+  const resetUrl = buildActionUrl(PASSWORD_RESET_PATH, input.token, env);
+  const expiresAt = input.expiresAt.toISOString();
+
+  return {
+    to: input.to,
+    template: {
+      id: "tradeos-password-reset",
+      variables: { RESET_URL: resetUrl, EXPIRES_AT: expiresAt },
+    },
+    subject: "Reset your TradeOS password",
+    html: [
+      "<p>We received a request to reset your TradeOS password.</p>",
+      "<p><a href=\"" + escapeHtml(resetUrl) + "\">Reset your password</a></p>",
+      "<p>This link expires at " + escapeHtml(expiresAt) + ".</p>",
+      "<p>If you did not request this, you can safely ignore this email.</p>",
+    ].join(""),
+    text: [
+      "We received a request to reset your TradeOS password.",
+      "Reset your password: " + resetUrl,
+      "This link expires at " + expiresAt + ".",
+      "If you did not request this, you can safely ignore this email.",
+    ].join("\n\n"),
+    idempotencyKey: providerIdempotencyKeyFor("password_reset", input.token),
+  };
+}
+
+function teamInviteMessage(input: TeamInviteEmailInput, env: NodeJS.ProcessEnv): EmailMessage {
+  const inviteUrl = buildActionUrl(TEAM_INVITE_PATH, input.token, env);
+  const expiresAt = input.expiresAt.toISOString();
+  const role = input.role === "technician" ? "Technician" : "Dispatcher";
+
+  return {
+    to: input.to,
+    template: {
+      id: "tradeos-team-invitation",
+      variables: { ROLE: role, INVITE_URL: inviteUrl, EXPIRES_AT: expiresAt },
+    },
+    subject: "You have been invited to TradeOS",
+    html: [
+      "<p>You have been invited to join a TradeOS workspace as a " + escapeHtml(role) + ".</p>",
+      "<p><a href=\"" + escapeHtml(inviteUrl) + "\">Accept your TradeOS invitation</a></p>",
+      "<p>This invitation expires at " + escapeHtml(expiresAt) + ".</p>",
+    ].join(""),
+    text: [
+      "You have been invited to join a TradeOS workspace as a " + role + ".",
+      "Accept your invitation: " + inviteUrl,
+      "This invitation expires at " + expiresAt + ".",
+    ].join("\n\n"),
+    idempotencyKey: providerIdempotencyKeyFor("team_invite", input.token),
+  };
+}
+
+function customerPortalAccessMessage(input: CustomerPortalAccessEmailInput, env: NodeJS.ProcessEnv): EmailMessage {
+  const accessUrl = buildActionUrl(CUSTOMER_PORTAL_PATH, input.token, env);
+  const expiresAt = input.expiresAt.toISOString();
+
+  return {
+    to: input.to,
+    template: {
+      id: "tradeos-customer-portal-access",
+      variables: { PORTAL_URL: accessUrl, EXPIRES_AT: expiresAt },
+    },
+    subject: "Your TradeOS customer portal is ready",
+    html: [
+      "<p>Your contractor has shared a secure TradeOS project portal with you.</p>",
+      "<p><a href=\"" + escapeHtml(accessUrl) + "\">Open your customer portal</a></p>",
+      "<p>This private link expires at " + escapeHtml(expiresAt) + " and can only be used once.</p>",
+      "<p>If you were not expecting this, you can safely ignore this email.</p>",
+    ].join(""),
+    text: [
+      "Your contractor has shared a secure TradeOS project portal with you.",
+      "Open your customer portal: " + accessUrl,
+      "This private link expires at " + expiresAt + " and can only be used once.",
+      "If you were not expecting this, you can safely ignore this email.",
+    ].join("\n\n"),
+    idempotencyKey: providerIdempotencyKeyFor("customer_portal_access", input.token),
+  };
+}
+export type EmailOutboxKind = "password_reset" | "team_invite" | "customer_portal_access";
+
+/**
+ * Freeze the exact provider request body for one outbox row from the
+ * configuration in effect right now (sender identity, app base URL baked
+ * into the action link, template mode, rendered subject/body). Returns
+ * null when configuration is incomplete or invalid, in which case the
+ * dispatcher freezes the request from complete configuration before the
+ * first send instead — a request is never frozen from partial config.
+ */
+export function buildEmailProviderRequest(
+  kind: EmailOutboxKind,
+  input: { to: string; token: string; expiresAt: Date; role?: "dispatcher" | "technician" },
+  env: NodeJS.ProcessEnv = process.env,
+): EmailProviderRequest | null {
+  const from = env.EMAIL_FROM?.trim();
+  const baseUrl = env.APP_BASE_URL?.trim();
+  if (!from || !baseUrl) return null;
+  let parsedBaseUrl: URL;
+  try {
+    parsedBaseUrl = new URL(baseUrl);
+  } catch {
+    return null;
+  }
+  if (env.NODE_ENV === "production" && parsedBaseUrl.protocol !== "https:") return null;
+  const message =
+    kind === "password_reset"
+      ? passwordResetMessage(input, env)
+      : kind === "team_invite"
+        ? teamInviteMessage({ ...input, role: input.role ?? "dispatcher" }, env)
+        : customerPortalAccessMessage(input, env);
+  // Published Resend templates are opt-in (see send()); the frozen body
+  // captures whichever representation was in effect at freeze time.
+  if (env.RESEND_TEMPLATE_MODE === "dashboard") {
+    return {
+      from,
+      to: [message.to],
+      template: message.template as EmailProviderRequest["template"],
+    };
+  }
+  return {
+    from,
+    to: [message.to],
+    subject: message.subject,
+    html: renderTradeOsEmail(message.html),
+    text: message.text,
+  };
+}
+
+/**
+ * Send a previously frozen provider request byte-identically under the
+ * original Idempotency-Key. Only the API key comes from current
+ * configuration; sender, links, and body are the frozen representation.
+ */
+export async function sendEmailProviderRequest(
+  request: EmailProviderRequest,
+  idempotencyKey: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<EmailSendResult> {
+  const apiKey = env.RESEND_API_KEY?.trim();
+  if (!apiKey) {
+    if (env.NODE_ENV === "production") {
+      throw new Error("Transactional email is not configured");
+    }
+    logWarn("email.delivery_skipped", { missing: ["RESEND_API_KEY"] });
+    return { sent: false, skipped: true };
+  }
+  return postToResend(request, idempotencyKey, apiKey);
+}
+
+async function postToResend(body: unknown, idempotencyKey: string, apiKey: string): Promise<EmailSendResult> {
+  const response = await fetch(RESEND_API_URL, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + apiKey,
+      "Content-Type": "application/json",
+      "Idempotency-Key": idempotencyKey,
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(RESEND_SEND_TIMEOUT_MS),
+  });
+
+  if (!response.ok) {
+    // Retain only the allowlisted provider error code (idempotency
+    // conflict classification); the raw provider body is never persisted
+    // or logged.
+    let providerCode: unknown;
+    try {
+      const errorBody = (await response.json()) as { name?: unknown; code?: unknown };
+      providerCode = errorBody?.name ?? errorBody?.code;
+    } catch {
+      providerCode = undefined;
+    }
+    throw new EmailProviderError(response.status, providerCode);
+  }
+
+  const payload = (await response.json()) as ResendSendResponse;
+  return {
+    sent: true,
+    ...(typeof payload.id === "string" ? { providerMessageId: payload.id } : {}),
+  };
+}
+
 export class EmailService {
   async sendPasswordReset(input: PasswordResetEmailInput): Promise<EmailSendResult> {
-    const resetUrl = buildActionUrl(PASSWORD_RESET_PATH, input.token);
-    const expiresAt = input.expiresAt.toISOString();
-
-    return this.send({
-      to: input.to,
-      template: {
-        id: "tradeos-password-reset",
-        variables: { RESET_URL: resetUrl, EXPIRES_AT: expiresAt },
-      },
-      subject: "Reset your TradeOS password",
-      html: [
-        "<p>We received a request to reset your TradeOS password.</p>",
-        "<p><a href=\"" + escapeHtml(resetUrl) + "\">Reset your password</a></p>",
-        "<p>This link expires at " + escapeHtml(expiresAt) + ".</p>",
-        "<p>If you did not request this, you can safely ignore this email.</p>",
-      ].join(""),
-      text: [
-        "We received a request to reset your TradeOS password.",
-        "Reset your password: " + resetUrl,
-        "This link expires at " + expiresAt + ".",
-        "If you did not request this, you can safely ignore this email.",
-      ].join("\n\n"),
-      idempotencyKey: providerIdempotencyKeyFor("password_reset", input.token),
-    });
+    return this.send(passwordResetMessage(input, process.env));
   }
 
   async sendTeamInvite(input: TeamInviteEmailInput): Promise<EmailSendResult> {
-    const inviteUrl = buildActionUrl(TEAM_INVITE_PATH, input.token);
-    const expiresAt = input.expiresAt.toISOString();
-    const role = input.role === "technician" ? "Technician" : "Dispatcher";
-
-    return this.send({
-      to: input.to,
-      template: {
-        id: "tradeos-team-invitation",
-        variables: { ROLE: role, INVITE_URL: inviteUrl, EXPIRES_AT: expiresAt },
-      },
-      subject: "You have been invited to TradeOS",
-      html: [
-        "<p>You have been invited to join a TradeOS workspace as a " + escapeHtml(role) + ".</p>",
-        "<p><a href=\"" + escapeHtml(inviteUrl) + "\">Accept your TradeOS invitation</a></p>",
-        "<p>This invitation expires at " + escapeHtml(expiresAt) + ".</p>",
-      ].join(""),
-      text: [
-        "You have been invited to join a TradeOS workspace as a " + role + ".",
-        "Accept your invitation: " + inviteUrl,
-        "This invitation expires at " + expiresAt + ".",
-      ].join("\n\n"),
-      idempotencyKey: providerIdempotencyKeyFor("team_invite", input.token),
-    });
+    return this.send(teamInviteMessage(input, process.env));
   }
 
   async sendCustomerPortalAccess(input: CustomerPortalAccessEmailInput): Promise<EmailSendResult> {
-    const accessUrl = buildActionUrl(CUSTOMER_PORTAL_PATH, input.token);
-    const expiresAt = input.expiresAt.toISOString();
-
-    return this.send({
-      to: input.to,
-      template: {
-        id: "tradeos-customer-portal-access",
-        variables: { PORTAL_URL: accessUrl, EXPIRES_AT: expiresAt },
-      },
-      subject: "Your TradeOS customer portal is ready",
-      html: [
-        "<p>Your contractor has shared a secure TradeOS project portal with you.</p>",
-        "<p><a href=\"" + escapeHtml(accessUrl) + "\">Open your customer portal</a></p>",
-        "<p>This private link expires at " + escapeHtml(expiresAt) + " and can only be used once.</p>",
-        "<p>If you were not expecting this, you can safely ignore this email.</p>",
-      ].join(""),
-      text: [
-        "Your contractor has shared a secure TradeOS project portal with you.",
-        "Open your customer portal: " + accessUrl,
-        "This private link expires at " + expiresAt + " and can only be used once.",
-        "If you were not expecting this, you can safely ignore this email.",
-      ].join("\n\n"),
-      idempotencyKey: providerIdempotencyKeyFor("customer_portal_access", input.token),
-    });
+    return this.send(customerPortalAccessMessage(input, process.env));
   }
+
   async sendAthenaAlert(input: AthenaAlertEmailInput): Promise<EmailSendResult> {
     const firing = input.status === "active";
     const overviewUrl = buildAppUrl("/athena");
@@ -302,17 +441,11 @@ export class EmailService {
       throw new Error("APP_BASE_URL must use HTTPS in production");
     }
 
-    const response = await fetch(RESEND_API_URL, {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + apiKey,
-        "Content-Type": "application/json",
-        "Idempotency-Key": message.idempotencyKey,
-      },
-      // Published Resend templates are opt-in. Keep existing HTML/plain-text
-      // sends as the default until authenticated staging acceptance is recorded.
-      // Never retry a template failure as inline mail: that could send twice.
-      body: JSON.stringify(process.env.RESEND_TEMPLATE_MODE === "dashboard"
+    // Published Resend templates are opt-in. Keep existing HTML/plain-text
+    // sends as the default until authenticated staging acceptance is recorded.
+    // Never retry a template failure as inline mail: that could send twice.
+    return postToResend(
+      process.env.RESEND_TEMPLATE_MODE === "dashboard"
         ? {
             from,
             to: [message.to],
@@ -324,28 +457,19 @@ export class EmailService {
             subject: message.subject,
             html: renderTradeOsEmail(message.html),
             text: message.text,
-          }),
-      signal: AbortSignal.timeout(10_000),
-    });
-
-    if (!response.ok) {
-      throw new EmailProviderError(response.status);
-    }
-
-    const payload = (await response.json()) as ResendSendResponse;
-    return {
-      sent: true,
-      ...(typeof payload.id === "string" ? { providerMessageId: payload.id } : {}),
-    };
+          },
+      message.idempotencyKey,
+      apiKey as string,
+    );
   }
 }
 
 export const emailService = new EmailService();
 
-function buildAppUrl(path: string): string {
-  const baseUrl = process.env.APP_BASE_URL?.trim();
+function buildAppUrl(path: string, env: NodeJS.ProcessEnv = process.env): string {
+  const baseUrl = env.APP_BASE_URL?.trim();
   if (!baseUrl) {
-    if (process.env.NODE_ENV === "production") {
+    if (env.NODE_ENV === "production") {
       throw new Error("APP_BASE_URL is not configured");
     }
     return "http://localhost:3000" + path;
@@ -358,10 +482,10 @@ function buildAppUrl(path: string): string {
   return url.toString();
 }
 
-function buildActionUrl(path: string, token: string): string {
-  const baseUrl = process.env.APP_BASE_URL?.trim();
+function buildActionUrl(path: string, token: string, env: NodeJS.ProcessEnv = process.env): string {
+  const baseUrl = env.APP_BASE_URL?.trim();
   if (!baseUrl) {
-    if (process.env.NODE_ENV === "production") {
+    if (env.NODE_ENV === "production") {
       throw new Error("APP_BASE_URL is not configured");
     }
     return "http://localhost:3000" + path + "?token=" + encodeURIComponent(token);

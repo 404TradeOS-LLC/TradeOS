@@ -5,7 +5,7 @@ import { getDatabaseTransactionMaxWait } from "./requestSession";
 import { hashRecipientAddress, type OutboundEmailKind } from "../modules/email/deliveryJournal";
 import { sealEmailOutboxPayload, type EmailOutboxPayload } from "../modules/email/outbox";
 import type { ClaimedEmailOutboxRow, EmailOutboxStore } from "../modules/email/outboxDispatcher";
-import { providerIdempotencyKeyFor } from "../modules/email/service";
+import { buildEmailProviderRequest, providerIdempotencyKeyFor } from "../modules/email/service";
 
 /**
  * S074 email outbox persistence.
@@ -19,7 +19,8 @@ import { providerIdempotencyKeyFor } from "../modules/email/service";
  * EMAIL_OUTBOX_SEALING_KEY is absent, rolling the issuance back with it.
  *
  * Dispatch transitions go through narrow SECURITY DEFINER functions in
- * tradeos_private (claim / complete / fail), following the supplier-cron
+ * tradeos_private (claim / complete / fail / release / update-sealed),
+ * following the supplier-cron
  * rate-limit precedent. There is deliberately no switchable GUC widening
  * writes on this table — that pattern is issue #927's open P1 disposition
  * and is not inherited here. Tenant sessions have no SELECT/UPDATE/DELETE
@@ -42,7 +43,26 @@ export async function enqueueEmailOutbox(
   input: EnqueueEmailOutboxInput,
 ): Promise<{ id: string; dedupeKey: string }> {
   const dedupeKey = providerIdempotencyKeyFor(input.kind, input.payload.token);
-  const sealed = sealEmailOutboxPayload(input.kind, dedupeKey, input.payload);
+  // Freeze the exact provider request representation into the sealed
+  // payload at enqueue when configuration is complete, so retries send a
+  // byte-identical body under the original Idempotency-Key even if
+  // EMAIL_FROM / APP_BASE_URL / template mode change after an ambiguous
+  // provider result. When configuration is incomplete the dispatcher
+  // freezes it before the first send instead; issuance is not blocked on
+  // provider configuration, only on the sealing key.
+  const providerRequest = buildEmailProviderRequest(
+    input.kind,
+    {
+      to: input.payload.to,
+      token: input.payload.token,
+      expiresAt: new Date(input.payload.expiresAt),
+      role: input.payload.role,
+    },
+  );
+  const sealed = sealEmailOutboxPayload(input.kind, dedupeKey, {
+    ...input.payload,
+    ...(providerRequest ? { providerRequest } : {}),
+  });
   const id = randomUUID();
   await transaction.$executeRaw(Prisma.sql`
     insert into public.email_outbox (
@@ -77,6 +97,8 @@ interface ClaimRow {
   sealed_payload: string;
   seal_key_id: string;
   attempts: number;
+  claimed_at: Date;
+  first_attempt_at: Date | null;
 }
 
 export function createPrismaEmailOutboxStore(client: typeof basePrisma = basePrisma): EmailOutboxStore {
@@ -85,7 +107,7 @@ export function createPrismaEmailOutboxStore(client: typeof basePrisma = basePri
       const rows = await client.$queryRaw<ClaimRow[]>(Prisma.sql`
         select id::text as id, kind, org_id::text as org_id, dedupe_key,
                provider_idempotency_key, recipient_digest, sealed_payload,
-               seal_key_id, attempts
+               seal_key_id, attempts, claimed_at, first_attempt_at
         from tradeos_private.claim_email_outbox(
           ${limit}::integer,
           ${claimToken}::uuid,
@@ -102,6 +124,8 @@ export function createPrismaEmailOutboxStore(client: typeof basePrisma = basePri
         sealedPayload: row.sealed_payload,
         sealKeyId: row.seal_key_id,
         attempts: row.attempts,
+        claimedAt: new Date(row.claimed_at).toISOString(),
+        firstAttemptAt: row.first_attempt_at ? new Date(row.first_attempt_at).toISOString() : null,
       }));
     },
 
@@ -139,6 +163,28 @@ export function createPrismaEmailOutboxStore(client: typeof basePrisma = basePri
       `);
       const outcome = rows[0]?.outcome;
       return outcome === "pending" || outcome === "dead_letter" ? outcome : "not_claimed";
+    },
+
+    async release({ id, claimToken }) {
+      const rows = await client.$queryRaw<Array<{ released: boolean }>>(Prisma.sql`
+        select tradeos_private.release_email_outbox(
+          ${id}::uuid,
+          ${claimToken}::uuid
+        ) as released
+      `);
+      return rows[0]?.released === true;
+    },
+
+    async updateSealedPayload({ id, claimToken, sealedPayload, sealKeyId }) {
+      const rows = await client.$queryRaw<Array<{ updated: boolean }>>(Prisma.sql`
+        select tradeos_private.update_email_outbox_sealed_payload(
+          ${id}::uuid,
+          ${claimToken}::uuid,
+          ${sealedPayload},
+          ${sealKeyId}
+        ) as updated
+      `);
+      return rows[0]?.updated === true;
     },
   };
 }

@@ -1,5 +1,5 @@
 -- S074: durable authentication and portal email delivery (transactional
--- outbox). Additive only: one new table plus three narrow SECURITY DEFINER
+-- outbox). Additive only: one new table plus five narrow SECURITY DEFINER
 -- dispatch functions. No existing table is altered.
 --
 -- Bearer-material contract (founder decision 2026-12-18): the delivery
@@ -41,7 +41,16 @@
 -- backoff computed by the dispatcher, terminal dead_letter state with a
 -- bounded failure code. A claim lease lets a later dispatcher recover a
 -- row whose dispatcher died mid-send; the stable Idempotency-Key makes
--- that recovery send a provider replay, not a second email.
+-- that recovery send a provider replay, not a second email. The sealed
+-- payload also freezes the exact provider request representation (sender,
+-- action-link base, template mode, rendered body) so retries are
+-- byte-identical even if configuration changes after an ambiguous result.
+-- first_attempt_at records the first potentially-accepted attempt; the
+-- provider retains Idempotency-Keys for 24 hours, so the dispatcher
+-- dead-letters (idempotency_window_expired, payload wiped, no re-issue)
+-- rather than automatically resending outside that window. A dispatcher
+-- whose claim lease cannot cover another send releases unstarted rows
+-- back to pending with the attempt unburned (release_email_outbox).
 
 CREATE TABLE IF NOT EXISTS public.email_outbox (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -51,11 +60,12 @@ CREATE TABLE IF NOT EXISTS public.email_outbox (
   dedupe_key text NOT NULL CONSTRAINT email_outbox_dedupe_key_check CHECK (char_length(dedupe_key) BETWEEN 1 AND 256),
   provider_idempotency_key text NOT NULL CONSTRAINT email_outbox_provider_idempotency_key_check CHECK (char_length(provider_idempotency_key) BETWEEN 1 AND 256),
   recipient_digest text NOT NULL CONSTRAINT email_outbox_recipient_digest_check CHECK (recipient_digest ~ '^[0-9a-f]{64}$'),
-  sealed_payload text CONSTRAINT email_outbox_sealed_payload_check CHECK (sealed_payload IS NULL OR char_length(sealed_payload) BETWEEN 1 AND 8192),
+  sealed_payload text CONSTRAINT email_outbox_sealed_payload_check CHECK (sealed_payload IS NULL OR char_length(sealed_payload) BETWEEN 1 AND 16384),
   seal_key_id text NOT NULL CONSTRAINT email_outbox_seal_key_id_check CHECK (seal_key_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'),
   status text NOT NULL DEFAULT 'pending' CONSTRAINT email_outbox_status_check CHECK (status IN ('pending', 'sending', 'sent', 'dead_letter')),
   attempts integer NOT NULL DEFAULT 0 CONSTRAINT email_outbox_attempts_check CHECK (attempts BETWEEN 0 AND 5),
   next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  first_attempt_at timestamptz,
   claimed_at timestamptz,
   claim_token uuid,
   provider_message_id text CONSTRAINT email_outbox_provider_message_id_check CHECK (provider_message_id IS NULL OR char_length(provider_message_id) BETWEEN 1 AND 256),
@@ -139,7 +149,9 @@ CREATE OR REPLACE FUNCTION tradeos_private.claim_email_outbox(
   recipient_digest text,
   sealed_payload text,
   seal_key_id text,
-  attempts integer
+  attempts integer,
+  claimed_at timestamptz,
+  first_attempt_at timestamptz
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -166,6 +178,7 @@ BEGIN
   UPDATE public.email_outbox AS outbox
   SET status = 'sending',
       attempts = outbox.attempts + 1,
+      first_attempt_at = COALESCE(outbox.first_attempt_at, now()),
       claimed_at = now(),
       claim_token = p_claim_token,
       updated_at = now()
@@ -184,7 +197,8 @@ BEGIN
   )
   RETURNING outbox.id, outbox.kind, outbox.org_id, outbox.dedupe_key,
             outbox.provider_idempotency_key, outbox.recipient_digest,
-            outbox.sealed_payload, outbox.seal_key_id, outbox.attempts;
+            outbox.sealed_payload, outbox.seal_key_id, outbox.attempts,
+            outbox.claimed_at, outbox.first_attempt_at;
 END;
 $function$;
 REVOKE ALL ON FUNCTION tradeos_private.claim_email_outbox(integer, uuid, uuid) FROM PUBLIC;
@@ -279,3 +293,74 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION tradeos_private.fail_email_outbox(uuid, uuid, text, boolean, timestamptz) FROM PUBLIC;
+
+-- Release an unstarted claimed row back to pending without burning its
+-- attempt: the dispatcher stops starting sends when the remaining claim
+-- lease cannot cover another provider send, and the row must stay
+-- claimable by the next dispatch rather than failed or dead-lettered for
+-- dispatcher pacing. A first claim that never sent also clears
+-- first_attempt_at (no provider contact happened, so no idempotency
+-- window has started); a released retry keeps the original window.
+CREATE OR REPLACE FUNCTION tradeos_private.release_email_outbox(
+  p_id uuid,
+  p_claim_token uuid
+) RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+DECLARE
+  v_updated integer;
+BEGIN
+  IF p_id IS NULL OR p_claim_token IS NULL THEN
+    RAISE EXCEPTION 'Invalid email outbox release arguments' USING ERRCODE = '22023';
+  END IF;
+  UPDATE public.email_outbox
+  SET status = 'pending',
+      attempts = GREATEST(attempts - 1, 0),
+      first_attempt_at = CASE WHEN attempts <= 1 THEN NULL ELSE first_attempt_at END,
+      next_attempt_at = now(),
+      claimed_at = NULL,
+      claim_token = NULL,
+      updated_at = now()
+  WHERE id = p_id AND status = 'sending' AND claim_token = p_claim_token;
+  GET DIAGNOSTICS v_updated = ROW_COUNT;
+  RETURN v_updated = 1;
+END;
+$function$;
+REVOKE ALL ON FUNCTION tradeos_private.release_email_outbox(uuid, uuid) FROM PUBLIC;
+
+-- Persist a re-sealed payload for a claimed row before its first send.
+-- Used when provider configuration was incomplete at enqueue: the
+-- dispatcher freezes the exact provider request representation into the
+-- sealed payload and stores it here, so every retry re-sends that
+-- representation byte-identically. Only the claiming dispatcher may
+-- update, and only while the row is still sending under its claim.
+CREATE OR REPLACE FUNCTION tradeos_private.update_email_outbox_sealed_payload(
+  p_id uuid,
+  p_claim_token uuid,
+  p_sealed_payload text,
+  p_seal_key_id text
+) RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+DECLARE
+  v_updated integer;
+BEGIN
+  IF p_id IS NULL OR p_claim_token IS NULL
+     OR p_sealed_payload IS NULL OR char_length(p_sealed_payload) NOT BETWEEN 1 AND 16384
+     OR p_seal_key_id IS NULL OR p_seal_key_id !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' THEN
+    RAISE EXCEPTION 'Invalid email outbox sealed payload arguments' USING ERRCODE = '22023';
+  END IF;
+  UPDATE public.email_outbox
+  SET sealed_payload = p_sealed_payload,
+      seal_key_id = p_seal_key_id,
+      updated_at = now()
+  WHERE id = p_id AND status = 'sending' AND claim_token = p_claim_token;
+  GET DIAGNOSTICS v_updated = ROW_COUNT;
+  RETURN v_updated = 1;
+END;
+$function$;
+REVOKE ALL ON FUNCTION tradeos_private.update_email_outbox_sealed_payload(uuid, uuid, text, text) FROM PUBLIC;

@@ -3,10 +3,14 @@ import { Prisma, PrismaClient } from "@prisma/client";
 import { createPrismaEmailOutboxStore, enqueueEmailOutbox } from "../db/emailOutboxStore";
 import { getRequestDatabaseClient, runWithDatabaseSession } from "../db/requestSession";
 import { dispatchEmailOutbox } from "../modules/email/outboxDispatcher";
+import { unsealEmailOutboxPayload } from "../modules/email/outbox";
 import { EmailProviderError } from "../modules/email/service";
 
 // Test-only sealing key generated in the test environment.
 process.env.EMAIL_OUTBOX_SEALING_KEY = randomBytes(32).toString("base64");
+// Enqueue freezes the provider request from process configuration.
+process.env.EMAIL_FROM = "TradeOS <hello@example.com>";
+process.env.APP_BASE_URL = "https://example.com";
 const dispatchEnv = {
   ...process.env,
   RESEND_API_KEY: "test-only",
@@ -63,7 +67,10 @@ async function readOutbox(id: string) {
     user_id: string | null;
     last_failure_code: string | null;
     provider_message_id: string | null;
-  }>>`select status, attempts, sealed_payload, org_id::text as org_id, user_id::text as user_id, last_failure_code, provider_message_id from email_outbox where id = ${id}::uuid`;
+    first_attempt_at: Date | null;
+    dedupe_key: string;
+    seal_key_id: string;
+  }>>`select status, attempts, sealed_payload, org_id::text as org_id, user_id::text as user_id, last_failure_code, provider_message_id, first_attempt_at, dedupe_key, seal_key_id from email_outbox where id = ${id}::uuid`;
   return rows[0];
 }
 
@@ -217,5 +224,67 @@ describe("email outbox (real PostgreSQL, S074)", () => {
         });
       }),
     ).rejects.toThrow();
+  });
+
+  it("freezes the provider request in the sealed payload at enqueue", async () => {
+    const token = `invite-token-${randomUUID()}`;
+    const id = await enqueueInvite(orgA, token);
+    const row = await readOutbox(id);
+    const payload = unsealEmailOutboxPayload(
+      "team_invite",
+      row.dedupe_key,
+      row.sealed_payload!,
+      row.seal_key_id,
+      process.env,
+    );
+    expect(payload.providerRequest?.from).toBe("TradeOS <hello@example.com>");
+    expect(payload.providerRequest?.to).toEqual(["tech@example.com"]);
+    expect(payload.providerRequest?.text).toContain("https://example.com/invite/accept?token=");
+    expect(row.first_attempt_at).toBeNull();
+  });
+
+  it("releases an unstarted claim back to pending with the attempt unburned", async () => {
+    const id = await enqueueInvite(orgA, `invite-token-${randomUUID()}`);
+    const claimToken = randomUUID();
+    const claimed = await store.claimDue({ limit: 1, claimToken, onlyId: id });
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0].attempts).toBe(1);
+    expect(claimed[0].firstAttemptAt).not.toBeNull();
+    expect(await store.release({ id, claimToken })).toBe(true);
+    const row = await readOutbox(id);
+    expect(row.status).toBe("pending");
+    expect(row.attempts).toBe(0);
+    // Never sent: no idempotency window has started.
+    expect(row.first_attempt_at).toBeNull();
+    expect(row.sealed_payload).not.toBeNull();
+    // Immediately claimable by the next dispatch.
+    const sender = { send: async () => ({ sent: true, providerMessageId: `re_outbox_${id}` }) };
+    const summary = await dispatchEmailOutbox({ store, sender: sender as never, onlyId: id, env: dispatchEnv });
+    expect(summary.sent).toBe(1);
+  });
+
+  it("dead-letters a retry outside the 24-hour idempotency window without sending", async () => {
+    const id = await enqueueInvite(orgA, `invite-token-${randomUUID()}`);
+    // First potentially-accepted attempt was 25 hours ago (daily-cron
+    // cadence); the provider Idempotency-Key is no longer retained.
+    await admin.$executeRaw`
+      update email_outbox
+      set attempts = 1, first_attempt_at = now() - interval '25 hours',
+          next_attempt_at = now() - interval '1 second'
+      where id = ${id}::uuid`;
+    const sends: string[] = [];
+    const sender = {
+      send: async () => {
+        sends.push("sent");
+        return { sent: true, providerMessageId: `re_outbox_${id}` };
+      },
+    };
+    const summary = await dispatchEmailOutbox({ store, sender: sender as never, onlyId: id, env: dispatchEnv });
+    expect(sends).toHaveLength(0);
+    expect(summary.deadLettered).toBe(1);
+    const row = await readOutbox(id);
+    expect(row.status).toBe("dead_letter");
+    expect(row.sealed_payload).toBeNull();
+    expect(row.last_failure_code).toBe("idempotency_window_expired");
   });
 });

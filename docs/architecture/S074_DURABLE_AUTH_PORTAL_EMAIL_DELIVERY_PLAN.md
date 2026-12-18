@@ -199,8 +199,17 @@ evidence for any new table; focused unit and disposable-PostgreSQL
 integration tests with a fake provider; and required owner documentation.
 An additive migration for the outbox table is in scope through the normal
 protected-PR path (ADR-009 record, staging-apply gate, and Billy's
-production-environment approval click, which cannot be delegated and is
-same-day after merge per the Dec 14 lesson).
+production-environment approval click, which cannot be delegated).
+Production rollout order: the production migration workflow refuses
+non-main refs, so the migration cannot be applied from the PR branch
+before merge, while Vercel promotes production from `main`
+automatically. Merge therefore happens with the production alias
+held/rolled back on the previous deployment; Billy approves the
+production-environment migration run triggered by the merge; `/ready`
+is verified on the new deployment; only then is the new deployment
+promoted to the production alias. Serving merged code before the
+migration lands would make issuance insert into a missing
+`email_outbox` (fail-closed, but an avoidable outage).
 
 ## Founder-decision boundary
 
