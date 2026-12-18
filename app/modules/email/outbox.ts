@@ -36,12 +36,45 @@ import type { OutboundEmailKind } from "./deliveryJournal";
 
 export const EMAIL_OUTBOX_MAX_ATTEMPTS = 5;
 export const EMAIL_OUTBOX_BASE_DELAY_MS = 1_000;
+/** Claim lease granted by tradeos_private.claim_email_outbox (migration). */
+export const EMAIL_OUTBOX_CLAIM_LEASE_MS = 5 * 60_000;
+/**
+ * Resend retains an Idempotency-Key for 24 hours. A retry that would start
+ * after that window (measured from the first potentially-accepted attempt)
+ * can no longer be reconciled by idempotency replay and could duplicate a
+ * still-valid bearer link, so the dispatcher dead-letters instead of
+ * resending. No token is re-issued.
+ */
+export const EMAIL_OUTBOX_IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60_000;
+
+/**
+ * The exact provider request body frozen at enqueue (or, when provider
+ * configuration was incomplete at enqueue, frozen by the dispatcher before
+ * the first send). Retries re-send this representation byte-identically
+ * under the original Idempotency-Key: rebuilding from current configuration
+ * (EMAIL_FROM, APP_BASE_URL, RESEND_TEMPLATE_MODE) or current rendering
+ * code after an ambiguous result would pair the same key with a different
+ * body and draw a terminal invalid_idempotent_request from the provider.
+ */
+export interface EmailProviderRequest {
+  from: string;
+  to: string[];
+  subject?: string;
+  html?: string;
+  text?: string;
+  template?: {
+    id: "tradeos-password-reset" | "tradeos-team-invitation" | "tradeos-customer-portal-access";
+    variables: Record<string, string>;
+  };
+}
 
 export interface EmailOutboxPayload {
   to: string;
   token: string;
   expiresAt: string;
   role?: "dispatcher" | "technician";
+  /** Frozen provider request; absent only until first dispatch freezes it. */
+  providerRequest?: EmailProviderRequest;
 }
 
 export interface SealedEmailOutboxPayload {
@@ -157,15 +190,41 @@ export function unsealEmailOutboxPayload(
       typeof parsed.to !== "string" || parsed.to.length === 0 ||
       typeof parsed.token !== "string" || parsed.token.length === 0 ||
       typeof parsed.expiresAt !== "string" || !Number.isFinite(Date.parse(parsed.expiresAt)) ||
-      (parsed.role !== undefined && parsed.role !== "dispatcher" && parsed.role !== "technician")
+      (parsed.role !== undefined && parsed.role !== "dispatcher" && parsed.role !== "technician") ||
+      (parsed.providerRequest !== undefined && !isEmailProviderRequest(parsed.providerRequest))
     ) {
       throw new Error("bad sealed payload fields");
     }
-    return { to: parsed.to, token: parsed.token, expiresAt: parsed.expiresAt, ...(parsed.role ? { role: parsed.role } : {}) };
+    return {
+      to: parsed.to,
+      token: parsed.token,
+      expiresAt: parsed.expiresAt,
+      ...(parsed.role ? { role: parsed.role } : {}),
+      ...(parsed.providerRequest ? { providerRequest: parsed.providerRequest } : {}),
+    };
   } catch (error) {
     if (error instanceof EmailOutboxSealingError) throw error;
     throw new EmailOutboxSealingError("sealed_payload_invalid");
   }
+}
+
+function isEmailProviderRequest(value: unknown): value is EmailProviderRequest {
+  if (!value || typeof value !== "object") return false;
+  const request = value as Partial<EmailProviderRequest>;
+  if (typeof request.from !== "string" || request.from.length === 0 || request.from.length > 512) return false;
+  if (!Array.isArray(request.to) || request.to.length !== 1 || typeof request.to[0] !== "string" || request.to[0].length === 0) return false;
+  const inline =
+    typeof request.subject === "string" && request.subject.length > 0 &&
+    typeof request.html === "string" && request.html.length > 0 &&
+    typeof request.text === "string" && request.text.length > 0 &&
+    request.template === undefined;
+  const templated =
+    request.subject === undefined && request.html === undefined && request.text === undefined &&
+    request.template !== undefined &&
+    ["tradeos-password-reset", "tradeos-team-invitation", "tradeos-customer-portal-access"].includes(request.template.id) &&
+    typeof request.template.variables === "object" && request.template.variables !== null &&
+    Object.values(request.template.variables).every((variable) => typeof variable === "string");
+  return inline || templated;
 }
 
 /**
@@ -185,6 +244,21 @@ export function classifyEmailOutboxFailure(error: unknown): EmailOutboxFailure {
     // row retries within the bound instead of dead-lettering on first
     // sight; a corrupt payload can never succeed.
     return { code: error.code, retryable: error.code !== "sealed_payload_invalid" };
+  }
+  // Allowlisted provider error codes only (EmailProviderError drops every
+  // other value): Resend documents concurrent_idempotent_requests (409) as
+  // safe to retry — the original request is still in flight — while
+  // invalid_idempotent_request (409, same key with a different body) is
+  // terminal and must stay distinct so it is never retried into a duplicate.
+  const providerCode =
+    error && typeof error === "object" && typeof (error as { providerCode?: unknown }).providerCode === "string"
+      ? (error as { providerCode: string }).providerCode
+      : undefined;
+  if (providerCode === "concurrent_idempotent_requests") {
+    return { code: "provider_concurrent_idempotent_requests", retryable: true };
+  }
+  if (providerCode === "invalid_idempotent_request") {
+    return { code: "provider_invalid_idempotent_request", retryable: false };
   }
   const statusCode =
     error && typeof error === "object" && typeof (error as { statusCode?: unknown }).statusCode === "number"

@@ -13,7 +13,12 @@ import {
   type EmailOutboxSender,
   type EmailOutboxStore,
 } from "../modules/email/outboxDispatcher";
-import { EmailProviderError, providerIdempotencyKeyFor } from "../modules/email/service";
+import {
+  buildEmailProviderRequest,
+  sendEmailProviderRequest,
+  EmailProviderError,
+  providerIdempotencyKeyFor,
+} from "../modules/email/service";
 import { hashRecipientAddress } from "../modules/email/deliveryJournal";
 
 // Test-only sealing key generated in the test environment. Never a real
@@ -84,6 +89,97 @@ describe("email outbox sealing (S074)", () => {
     expect(classifyEmailOutboxFailure(new Error("socket hang up"))).toEqual({ code: "provider_unreachable", retryable: true });
   });
 
+  it("retries concurrent idempotent requests and dead-letters invalid ones distinctly", () => {
+    // Resend documents concurrent_idempotent_requests (409) as safe to
+    // retry; invalid_idempotent_request (same key, different body) is
+    // terminal. Neither may collapse into a generic provider_http_409.
+    expect(classifyEmailOutboxFailure(new EmailProviderError(409, "concurrent_idempotent_requests"))).toEqual({
+      code: "provider_concurrent_idempotent_requests",
+      retryable: true,
+    });
+    expect(classifyEmailOutboxFailure(new EmailProviderError(409, "invalid_idempotent_request"))).toEqual({
+      code: "provider_invalid_idempotent_request",
+      retryable: false,
+    });
+    // Non-allowlisted provider values are dropped, never retained.
+    const unknown = new EmailProviderError(409, "some_raw_provider_message");
+    expect(unknown.providerCode).toBeUndefined();
+    expect(classifyEmailOutboxFailure(unknown)).toEqual({ code: "provider_http_409", retryable: false });
+  });
+
+  it("freezes the provider request from enqueue-time configuration", () => {
+    const request = buildEmailProviderRequest(
+      "customer_portal_access",
+      { to: payload.to, token: payload.token, expiresAt: new Date(payload.expiresAt) },
+      env,
+    );
+    expect(request).toEqual(
+      expect.objectContaining({
+        from: "TradeOS <hello@example.com>",
+        to: [payload.to],
+        subject: "Your TradeOS customer portal is ready",
+      }),
+    );
+    expect(request?.text).toContain("https://example.com/customer-portal/access?token=");
+    // Incomplete configuration never freezes a partial request.
+    expect(
+      buildEmailProviderRequest(
+        "customer_portal_access",
+        { to: payload.to, token: payload.token, expiresAt: new Date(payload.expiresAt) },
+        { APP_BASE_URL: "https://example.com" } as NodeJS.ProcessEnv,
+      ),
+    ).toBeNull();
+    expect(
+      buildEmailProviderRequest(
+        "customer_portal_access",
+        { to: payload.to, token: payload.token, expiresAt: new Date(payload.expiresAt) },
+        { EMAIL_FROM: "TradeOS <hello@example.com>" } as NodeJS.ProcessEnv,
+      ),
+    ).toBeNull();
+  });
+
+  it("sends the frozen provider request byte-identically after configuration changes", async () => {
+    const request = buildEmailProviderRequest(
+      "team_invite",
+      { to: payload.to, token: payload.token, expiresAt: new Date(payload.expiresAt), role: "technician" },
+      env,
+    )!;
+    const originalFetch = globalThis.fetch;
+    const fetchMock = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({ id: "re_frozen" }) }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      const changedEnv = {
+        ...env,
+        EMAIL_FROM: "Changed <changed@example.com>",
+        APP_BASE_URL: "https://changed.example.com",
+        RESEND_TEMPLATE_MODE: "dashboard",
+      } as NodeJS.ProcessEnv;
+      const result = await sendEmailProviderRequest(request, "team-invite-key", changedEnv);
+      expect(result).toEqual({ sent: true, providerMessageId: "re_frozen" });
+      const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+      expect(init.body).toBe(JSON.stringify(request));
+      expect(JSON.parse(String(init.body)).from).toBe("TradeOS <hello@example.com>");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("retains only the allowlisted provider code from an error response", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = jest.fn(async () => ({
+      ok: false,
+      status: 409,
+      json: async () => ({ name: "concurrent_idempotent_requests", message: "raw provider detail" }),
+    })) as unknown as typeof fetch;
+    try {
+      await expect(
+        sendEmailProviderRequest({ from: "a@example.com", to: [payload.to], subject: "s", html: "<p>x</p>", text: "x" }, "k", env),
+      ).rejects.toEqual(expect.objectContaining({ statusCode: 409, providerCode: "concurrent_idempotent_requests" }));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("uses deterministic S038 exponential backoff", () => {
     const now = new Date("2026-12-18T12:00:00Z");
     expect(emailOutboxNextAttemptAt(1, now).getTime() - now.getTime()).toBe(2_000);
@@ -91,9 +187,18 @@ describe("email outbox sealing (S074)", () => {
   });
 });
 
+const frozenPayload = {
+  ...payload,
+  providerRequest: buildEmailProviderRequest(
+    "customer_portal_access",
+    { to: payload.to, token: payload.token, expiresAt: new Date(payload.expiresAt) },
+    env,
+  )!,
+};
+
 function claimedRow(overrides: Partial<ClaimedEmailOutboxRow> = {}): ClaimedEmailOutboxRow {
   const dedupeKey = providerIdempotencyKeyFor("customer_portal_access", payload.token);
-  const sealed = sealEmailOutboxPayload("customer_portal_access", dedupeKey, payload, env);
+  const sealed = sealEmailOutboxPayload("customer_portal_access", dedupeKey, frozenPayload, env);
   return {
     id: "10000000-0000-0000-0000-0000000000aa",
     kind: "customer_portal_access",
@@ -104,15 +209,25 @@ function claimedRow(overrides: Partial<ClaimedEmailOutboxRow> = {}): ClaimedEmai
     sealedPayload: sealed.sealedPayload,
     sealKeyId: sealed.sealKeyId,
     attempts: 1,
+    claimedAt: new Date().toISOString(),
+    firstAttemptAt: new Date().toISOString(),
     ...overrides,
   };
 }
 
 function fakeStore(rows: ClaimedEmailOutboxRow[]) {
-  const store: EmailOutboxStore & { complete: jest.Mock; fail: jest.Mock; claimDue: jest.Mock } = {
+  const store: EmailOutboxStore & {
+    complete: jest.Mock;
+    fail: jest.Mock;
+    claimDue: jest.Mock;
+    release: jest.Mock;
+    updateSealedPayload: jest.Mock;
+  } = {
     claimDue: jest.fn(async () => rows),
     complete: jest.fn(async () => true),
     fail: jest.fn(async (input: { retryable: boolean }) => (input.retryable ? "pending" : "dead_letter")),
+    release: jest.fn(async () => true),
+    updateSealedPayload: jest.fn(async () => true),
   };
   return store;
 }
@@ -123,7 +238,7 @@ describe("email outbox dispatcher (S074)", () => {
     const sender: EmailOutboxSender = { send: jest.fn(async () => ({ sent: true, providerMessageId: "re_123" })) };
     const summary = await dispatchEmailOutbox({ store, sender, env });
     expect(summary).toEqual(expect.objectContaining({ claimed: 1, sent: 1, deadLettered: 0 }));
-    expect(sender.send).toHaveBeenCalledWith("customer_portal_access", payload);
+    expect(sender.send).toHaveBeenCalledWith("customer_portal_access", frozenPayload, expect.any(String), env);
     expect(store.complete).toHaveBeenCalledWith(
       expect.objectContaining({
         providerMessageId: "re_123",
@@ -177,5 +292,161 @@ describe("email outbox dispatcher (S074)", () => {
     expect(summary.sent).toBe(0);
     expect(store.complete).not.toHaveBeenCalled();
     expect(store.fail).toHaveBeenCalledWith(expect.objectContaining({ failureCode: "provider_not_configured", retryable: true }));
+  });
+
+  it("retries a concurrent idempotent request instead of dead-lettering it", async () => {
+    const store = fakeStore([claimedRow()]);
+    const sender: EmailOutboxSender = {
+      send: jest.fn(async () => { throw new EmailProviderError(409, "concurrent_idempotent_requests"); }),
+    };
+    const summary = await dispatchEmailOutbox({ store, sender, env });
+    expect(summary.retryScheduled).toBe(1);
+    expect(summary.deadLettered).toBe(0);
+    expect(store.fail).toHaveBeenCalledWith(
+      expect.objectContaining({ failureCode: "provider_concurrent_idempotent_requests", retryable: true }),
+    );
+  });
+
+  it("freezes the provider request before the first send when enqueue config was incomplete", async () => {
+    const dedupeKey = providerIdempotencyKeyFor("customer_portal_access", payload.token);
+    const sealed = sealEmailOutboxPayload("customer_portal_access", dedupeKey, payload, env);
+    const store = fakeStore([
+      claimedRow({ sealedPayload: sealed.sealedPayload, sealKeyId: sealed.sealKeyId }),
+    ]);
+    const sender: EmailOutboxSender = { send: jest.fn(async () => ({ sent: true, providerMessageId: "re_1" })) };
+    const summary = await dispatchEmailOutbox({ store, sender, env });
+    expect(summary.sent).toBe(1);
+    expect(store.updateSealedPayload).toHaveBeenCalledTimes(1);
+    const persisted = store.updateSealedPayload.mock.calls[0][0] as { sealedPayload: string; sealKeyId: string };
+    const unsealed = unsealEmailOutboxPayload("customer_portal_access", dedupeKey, persisted.sealedPayload, persisted.sealKeyId, env);
+    expect(unsealed.providerRequest?.from).toBe("TradeOS <hello@example.com>");
+    expect(sender.send).toHaveBeenCalledWith(
+      "customer_portal_access",
+      expect.objectContaining({ providerRequest: expect.objectContaining({ from: "TradeOS <hello@example.com>" }) }),
+      dedupeKey,
+      env,
+    );
+  });
+
+  it("does not send when the freeze loses the claim", async () => {
+    const dedupeKey = providerIdempotencyKeyFor("customer_portal_access", payload.token);
+    const sealed = sealEmailOutboxPayload("customer_portal_access", dedupeKey, payload, env);
+    const store = fakeStore([
+      claimedRow({ sealedPayload: sealed.sealedPayload, sealKeyId: sealed.sealKeyId }),
+    ]);
+    store.updateSealedPayload.mockResolvedValue(false);
+    const sender: EmailOutboxSender = { send: jest.fn(async () => ({ sent: true })) };
+    const summary = await dispatchEmailOutbox({ store, sender, env });
+    expect(sender.send).not.toHaveBeenCalled();
+    expect(store.fail).not.toHaveBeenCalled();
+    expect(summary.sent).toBe(0);
+  });
+
+  it("stops starting sends when the claim lease is near expiry and releases unstarted rows", async () => {
+    const start = new Date("2026-12-18T12:00:00Z");
+    let clock = start.getTime();
+    const livePayload = { ...frozenPayload, expiresAt: new Date(start.getTime() + 60 * 60_000).toISOString() };
+    const dedupeKey = providerIdempotencyKeyFor("customer_portal_access", livePayload.token);
+    const sealed = sealEmailOutboxPayload("customer_portal_access", dedupeKey, livePayload, env);
+    const rows = [0, 1, 2].map((index) =>
+      claimedRow({
+        id: `10000000-0000-0000-0000-0000000000a${index}`,
+        sealedPayload: sealed.sealedPayload,
+        sealKeyId: sealed.sealKeyId,
+        claimedAt: start.toISOString(),
+        firstAttemptAt: start.toISOString(),
+      }),
+    );
+    const store = fakeStore(rows);
+    const sender: EmailOutboxSender = {
+      send: jest.fn(async () => {
+        // First send consumes nearly the whole 5-minute claim lease.
+        clock = start.getTime() + 5 * 60_000 - 10_000;
+        return { sent: true, providerMessageId: "re_1" };
+      }),
+    };
+    const summary = await dispatchEmailOutbox({ store, sender, env, now: () => new Date(clock) });
+    expect(summary.sent).toBe(1);
+    expect(summary.released).toBe(2);
+    expect(sender.send).toHaveBeenCalledTimes(1);
+    expect(store.release).toHaveBeenCalledTimes(2);
+    expect(store.fail).not.toHaveBeenCalled();
+  });
+
+  it("judges link expiry per row, not from the batch start time", async () => {
+    const start = new Date("2026-12-18T12:00:00Z");
+    let clock = start.getTime();
+    const rowFor = (expiresInMs: number, id: string) => {
+      const rowPayload = { ...frozenPayload, expiresAt: new Date(start.getTime() + expiresInMs).toISOString() };
+      const dedupeKey = providerIdempotencyKeyFor("customer_portal_access", rowPayload.token);
+      const sealed = sealEmailOutboxPayload("customer_portal_access", dedupeKey, rowPayload, env);
+      return claimedRow({
+        id,
+        sealedPayload: sealed.sealedPayload,
+        sealKeyId: sealed.sealKeyId,
+        claimedAt: start.toISOString(),
+        firstAttemptAt: start.toISOString(),
+      });
+    };
+    const store = fakeStore([
+      rowFor(60_000, "10000000-0000-0000-0000-0000000000b1"),
+      rowFor(30_000, "10000000-0000-0000-0000-0000000000b2"),
+    ]);
+    const sender: EmailOutboxSender = {
+      send: jest.fn(async () => {
+        clock = start.getTime() + 45_000;
+        return { sent: true, providerMessageId: "re_1" };
+      }),
+    };
+    const summary = await dispatchEmailOutbox({ store, sender, env, now: () => new Date(clock) });
+    expect(summary.sent).toBe(1);
+    expect(summary.deadLettered).toBe(1);
+    expect(sender.send).toHaveBeenCalledTimes(1);
+    expect(store.fail).toHaveBeenCalledWith(
+      expect.objectContaining({ failureCode: "link_expired_before_dispatch", retryable: false }),
+    );
+  });
+
+  it("dead-letters a retry outside the 24-hour idempotency window instead of resending", async () => {
+    const now = new Date("2026-12-20T12:00:00Z");
+    const livePayload = { ...frozenPayload, expiresAt: new Date(now.getTime() + 60 * 60_000).toISOString() };
+    const dedupeKey = providerIdempotencyKeyFor("customer_portal_access", livePayload.token);
+    const sealed = sealEmailOutboxPayload("customer_portal_access", dedupeKey, livePayload, env);
+    const store = fakeStore([
+      claimedRow({
+        sealedPayload: sealed.sealedPayload,
+        sealKeyId: sealed.sealKeyId,
+        attempts: 2,
+        claimedAt: now.toISOString(),
+        firstAttemptAt: new Date(now.getTime() - 25 * 60 * 60_000).toISOString(),
+      }),
+    ]);
+    const sender: EmailOutboxSender = { send: jest.fn(async () => ({ sent: true })) };
+    const summary = await dispatchEmailOutbox({ store, sender, env, now });
+    expect(sender.send).not.toHaveBeenCalled();
+    expect(summary.deadLettered).toBe(1);
+    expect(store.fail).toHaveBeenCalledWith(
+      expect.objectContaining({ failureCode: "idempotency_window_expired", retryable: false }),
+    );
+  });
+
+  it("still retries inside the 24-hour idempotency window", async () => {
+    const now = new Date("2026-12-19T11:00:00Z");
+    const livePayload = { ...frozenPayload, expiresAt: new Date(now.getTime() + 60 * 60_000).toISOString() };
+    const dedupeKey = providerIdempotencyKeyFor("customer_portal_access", livePayload.token);
+    const sealed = sealEmailOutboxPayload("customer_portal_access", dedupeKey, livePayload, env);
+    const store = fakeStore([
+      claimedRow({
+        sealedPayload: sealed.sealedPayload,
+        sealKeyId: sealed.sealKeyId,
+        attempts: 2,
+        claimedAt: now.toISOString(),
+        firstAttemptAt: new Date(now.getTime() - 23 * 60 * 60_000).toISOString(),
+      }),
+    ]);
+    const sender: EmailOutboxSender = { send: jest.fn(async () => ({ sent: true, providerMessageId: "re_1" })) };
+    const summary = await dispatchEmailOutbox({ store, sender, env, now });
+    expect(summary.sent).toBe(1);
+    expect(sender.send).toHaveBeenCalledTimes(1);
   });
 });

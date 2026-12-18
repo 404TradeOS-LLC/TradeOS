@@ -16,10 +16,27 @@ Dispatch (immediate after the issuance response, plus the daily
 `CRON_SECRET` bearer) re-sends the sealed original under the original
 provider `Idempotency-Key`; no token is ever re-issued on retry, so a
 portal retry can never revoke the link already returned to staff and an
-ambiguous provider result is reconciled by idempotency replay. Retry is
-bounded per S038 (five attempts, deterministic exponential backoff,
-terminal `dead_letter` with a bounded failure code; sealed payload wiped
-on completion and dead-letter). Completion writes the #927 journal row in
+ambiguous provider result is reconciled by idempotency replay. The exact
+provider request representation (sender identity, action-link base,
+template mode, rendered subject/body) is frozen into the sealed payload
+at enqueue — or by the dispatcher before the first send when
+enqueue-time configuration was incomplete — so a retry is byte-identical
+even if `EMAIL_FROM`, `APP_BASE_URL`, or template mode changes after an
+ambiguous result; only the API key comes from current configuration.
+Resend's `concurrent_idempotent_requests` (409, documented safe to
+retry) is classified retryable, while `invalid_idempotent_request`
+(same key, different body) dead-letters distinctly; only those two
+allowlisted provider codes are ever retained. Retry is bounded per S038
+(five attempts, deterministic exponential backoff, terminal
+`dead_letter` with a bounded failure code; sealed payload wiped on
+completion and dead-letter). The dispatcher reads the clock per row,
+stops starting sends when the five-minute claim lease cannot cover
+another provider send (unstarted rows are released back to `pending`
+with the attempt unburned), and dead-letters a retry that would start
+outside Resend's 24-hour Idempotency-Key retention window measured from
+the first potentially-accepted attempt (`idempotency_window_expired`,
+payload wiped, no re-issue) rather than risk duplicating a still-valid
+bearer link on the daily-cron cadence. Completion writes the #927 journal row in
 the same transaction. Tenant sessions cannot read or mutate outbox state
 (forced RLS, insert-only policy; dispatch transitions only through
 `tradeos_private` SECURITY DEFINER functions — no switchable GUC). Known
