@@ -15,6 +15,7 @@ import {
   selectViewports,
   validateEvidenceSet,
 } from "./lib/evidence-artifacts.mjs";
+import { isAcceptedS052AdminRole } from "./lib/s052-admin-role.mjs";
 
 const outDir = process.env.BETA_EVIDENCE_DIR || "../artifacts/beta-evidence";
 const summaryPath = process.env.GITHUB_STEP_SUMMARY;
@@ -229,7 +230,7 @@ if (scenario === "s052") {
     scenarioFailures.push("role evidence: inactive-membership bootstrap denial was not proven");
   }
   for (const requiredAdminViewport of ["1440", "1024", "768", "390"]) {
-    if (!(s052RoleEvidence?.admin ?? []).some((entry) => entry.viewport === requiredAdminViewport && entry.passed === true && entry.role === "admin")) {
+    if (!(s052RoleEvidence?.admin ?? []).some((entry) => entry.viewport === requiredAdminViewport && entry.passed === true && isAcceptedS052AdminRole(entry.role))) {
       scenarioFailures.push(`role evidence: admin happy path missing for ${requiredAdminViewport}px`);
     }
   }

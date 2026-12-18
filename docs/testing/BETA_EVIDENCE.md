@@ -384,7 +384,7 @@ The ordinary smoke identity is the **owner** path. At the required 1440, 1024, 7
 
 The scenario also runs `s052-role-evidence.mjs` with **dedicated synthetic identities**:
 
-- `BETA_RC_S052_ADMIN_EMAIL` / `BETA_RC_S052_ADMIN_PASSWORD` must resolve through `/api/proxy/settings` to the `admin` role in the same smoke organization. That identity creates its own Customer and Customer-linked Project at 1440, 1024, 768, and 390 and must pass the same responsive truth gate.
+- `BETA_RC_S052_ADMIN_EMAIL` / `BETA_RC_S052_ADMIN_PASSWORD` must resolve through `/api/proxy/settings` to the `owner` or `admin` role in the same smoke organization (owner-or-admin accepted per Billy's Dec 18, 2026 decision; member/inactive/foreign roles still refuse). That identity creates its own Customer and Customer-linked Project at 1440, 1024, 768, and 390 and must pass the same responsive truth gate.
 - `BETA_RC_S052_INACTIVE_EMAIL` / `BETA_RC_S052_INACTIVE_PASSWORD` must identify a prepared account whose organization membership is inactive. The evidence is valid only when protected settings access is denied and the identity never reaches the authenticated dashboard.
 
 The generic tenant-isolation probe remains authoritative for cross-tenant resources. S052 requires **both** `BETA_RC_FOREIGN_CUSTOMER_ID` and `BETA_RC_FOREIGN_PROJECT_ID`, each belonging to a separate synthetic tenant, and both API probes must return 403/404.
