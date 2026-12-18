@@ -78,6 +78,7 @@ const EXPECTED_MISSING_COLUMNS = [
   "job_crew_assignments.assignment_ids",
   "site_visit_crew_assignments.member_user_ids",
   "site_visit_crew_assignments.lead_user_id",
+  "email_outbox.sealed_payload",
 ];
 
 function adminUrl(): string {

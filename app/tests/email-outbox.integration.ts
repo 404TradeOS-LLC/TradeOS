@@ -35,8 +35,8 @@ function inSession<T>(userId: string, orgId: string, operation: () => Promise<T>
   );
 }
 
-async function enqueueInvite(orgId: string, token: string): Promise<string> {
-  return inSession(ownerA, orgId, async () => {
+async function enqueueInvite(orgId: string, token: string, sessionOrgId: string = orgId): Promise<string> {
+  return inSession(ownerA, sessionOrgId, async () => {
     const tx = getRequestDatabaseClient();
     if (!tx) throw new Error("request transaction missing");
     const outbox = await enqueueEmailOutbox(tx, {
@@ -94,7 +94,7 @@ describe("email outbox (real PostgreSQL, S074)", () => {
     expect(row.sealed_payload).not.toContain("tech@example.com");
 
     // Cross-org enqueue: session org A cannot write org B delivery state.
-    await expect(enqueueInvite(orgB, `invite-token-${randomUUID()}`)).rejects.toThrow();
+    await expect(enqueueInvite(orgB, `invite-token-${randomUUID()}`, orgA)).rejects.toThrow();
 
     // No tenant session can read delivery state or sealed payloads, even
     // its own org's (no SELECT policy; SELECT grant revoked).
