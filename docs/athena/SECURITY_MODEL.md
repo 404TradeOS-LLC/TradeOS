@@ -393,6 +393,22 @@ creation remains a Dispatch UI action; the tool assigns existing groups
 or ad-hoc technician sets only, and every job/group/member id is resolved
 inside the caller's org under forced RLS.
 
+The `tradeos.athena.tools.estimator.create-stated-total-estimate` tool
+(2026-12-17 chat discovery, §10/#1276) is a mutating estimator tool
+(`billing.write`, low risk, `draft_only`). Chat discovery is fail-closed
+and deterministic (`app/modules/athena-router/statedTotalRequest.ts`):
+only an exactly-parsed request — explicit project GUID or selected-scope
+project, explicit stated total, sequentially numbered lines each ending
+in an explicit amount, summing to the total to the cent — discovers the
+tool. No amount is model-extracted, inferred, scaled, or plugged;
+variance ≠ $0 and any ambiguity parse to null and stay on the denied
+mutate path, and the service re-checks variance before any write. The
+contractor's explicit numbers satisfy §12 confirmation (founder decision
+2026-12-17); lines stay labelled "Contractor-stated — confirm before
+quoting", the draft is review-gated, and the proposal send-gate is
+unchanged. Discovery grants nothing: the unchanged per-step permission,
+security-risk, confirmation, and action-engine gates still apply.
+
 ## A12.1 transactional event security invariant
 
 For the required canonical business events (the original six, plus CrewAssigned since 2026-12-14), event persistence now participates in the same database transaction as the authorized business mutation. This does not move authorization into the event layer: identity, organization scope, permissions, object-scope checks, approval policy, service validation, and forced RLS remain authoritative before and during the mutation. A required event-persistence failure rolls the authorized business mutation back; it never creates a permission bypass or cross-tenant fallback. Subscriber delivery remains asynchronous after commit.
