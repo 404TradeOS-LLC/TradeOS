@@ -82,7 +82,7 @@ LIVE-DB columns record what is already proven on current `main`.
 | A1 | `POST /api/v1/customer-portal/access-tokens` via `CustomerPortalLink` → `issueAccessToken` | Staff with `documents.manage` | 201; one-time link + `expiresAt` shown for copy; SHA-256 digest only persisted | Staff org + customer | BROWSER (staff issue + copy UI) + UNIT `customer-portal.service.test.ts` delivery/journal tests |
 | A2 | Same route/service | Staff with `documents.manage` | 409, customer must have an email; no token created | Staff org + customer | BROWSER (API probe) + LIVE-DB `s059.portal.integration.ts` "A2/A3" |
 | A3 | Same route/service | Staff with `documents.manage` | 404, customer not found (incl. other-org customer); no token created | Staff org | BROWSER (API probe) + LIVE-DB `s059.portal.integration.ts` "A2/A3" |
-| A4 | `ctrl.issue` `requirePermissions` | Staff without `documents.manage` | 403; no token created | Staff org | BROWSER (API probe) if a low-permission identity is provisioned, else NOT-APPLICABLE with reason — no such identity is provisioned today; no current-head test (policy text + RBAC doc only) |
+| A4 | `ctrl.issue` `requirePermissions` | Staff without `documents.manage` | 403; no token created | Staff org | BROWSER (API probe): the synthetic S052 inactive-member identity with its TEST Org technician membership activated for the dispatch window (restored to disabled after); the script verifies the active role via `/auth/memberships` before mutating and counts token rows before/after when fixture DB access is supplied; NOT-APPLICABLE with reason if no low-permission identity is provisioned |
 | A5 | `requireAuth` | Unauthenticated | 401; no token created | — | BROWSER (API probe); no current-head test |
 | A6 | Issue response handling | Staff browser | Raw token appears only in the staff copy UI for this issuance; never in logs, artifacts, or the delivery journal | Staff org | BROWSER (redaction check: link view never screenshotted while visible) + UNIT delivery-journal test |
 
@@ -95,7 +95,7 @@ LIVE-DB columns record what is already proven on current `main`.
 | B3 | `GET /customer-portal/access/confirm` | Unauthenticated customer | Renders "Open your project documents" + POST form; no bearer value in DOM; missing/invalid pending cookie → access-error | — | BROWSER + UNIT confirm-page test |
 | B4 | `POST /customer-portal/access/redeem` → `POST /api/v1/customer-portal/redeem` → `redeemAccessToken` | Unauthenticated customer (exact-origin POST) | 303 to `/customer-portal`; HttpOnly session cookie (`sameSite: lax`, `maxAge` = remaining 12 h); pending cookie cleared | Token's org+customer | BROWSER (flags checked in memory only) + UNIT atomic-consume test |
 | B5 | Replay — repeat B4 with the same link | Unauthenticated customer | Backend 410 → access-error; no session cookie; no second session row | Token's org+customer | BROWSER (access-error + API 410) + LIVE-DB `s059.portal.integration.ts` "B5" + UNIT CAS race test |
-| B6 | Expired link — B4 with a token whose `expiresAt` is past | Unauthenticated customer | Backend 410 → access-error; no session cookie | Token's org+customer | **BROWSER BLOCKED** — see §5. LIVE-DB `s059.portal.integration.ts` "B6" is the substitute; UNIT mocked expiry path |
+| B6 | Expired link — B4 with a token whose `expiresAt` is past | Unauthenticated customer | Backend 410 → access-error; no session cookie | Token's org+customer | BROWSER when `attempt_expired_fixtures` is supplied (in-process expired-row provisioning, §7), else **BLOCKED**; LIVE-DB `s059.portal.integration.ts` "B6" substitute; UNIT mocked expiry path |
 | B7 | Revoked link — B4 with a token revoked via E1 | Unauthenticated customer | Backend 410 → access-error; no session cookie | Token's org+customer | BROWSER (access-error + API 410) + LIVE-DB `s059.portal.integration.ts` "B7" + UNIT mocked path |
 | B8 | Cross-origin redeem POST — `shouldRejectProxyMutation` | Unauthenticated, foreign origin | 403 "Cross-origin portal redemption is not allowed"; no redemption attempted | — | BROWSER (forged-Origin probe, 403) + UNIT source-text test |
 | B9 | Malformed redemption — backend regex / Zod `token` 40–128 | Unauthenticated | 401 "Invalid access token" (short / bad charset); unknown well-formed token 410; no DB query for a malformed hash | — | BROWSER (API probe: short → 400/401, unknown → 410) + UNIT regex-gate test |
@@ -137,7 +137,7 @@ LIVE-DB columns record what is already proven on current `main`.
 | E1 | Staff revokes token — `POST /access-tokens/:id/revoke` → `revokeAccessToken` (API-only; no staff UI — see GAP-2) | Staff with `documents.manage` | 204; token `revokedAt` set; all sessions redeemed from it `revokedAt` set | Staff org + token | BROWSER (API 204s in the B7/E3 setup) + UNIT mocked revoke test |
 | E2 | Revoke unknown / other-org token | Staff with `documents.manage` | 404; nothing revoked | Staff org | API capture; no current-head test |
 | E3 | Use session after its token was revoked — `resolveSession` | Customer session (revoked) | 401; portal reads denied; detail page shows access-required state | Token's org+customer | BROWSER (API 401 + access-required page) + LIVE-DB `s059.portal.integration.ts` "E3" + UNIT mocked path |
-| E4 | Session expiry — `resolveSession` with `expiresAt` past | Customer session (expired) | 401; portal home shows "Portal access required" | Own org+customer | **BROWSER BLOCKED** — see §5. LIVE-DB `s059.portal.integration.ts` "E4" is the substitute; UNIT mocked expiry path |
+| E4 | Session expiry — `resolveSession` with `expiresAt` past | Customer session (expired) | 401; portal home shows "Portal access required" | Own org+customer | BROWSER when `attempt_expired_fixtures` is supplied (in-process expired-row provisioning, §7), else **BLOCKED**; LIVE-DB `s059.portal.integration.ts` "E4" substitute; UNIT mocked expiry path |
 | E5 | Customer soft-deleted after issuance — `resolveSession` customer check | Customer session | 401 "Customer portal identity is no longer active" | Own org+customer | LIVE-DB `s059.portal.integration.ts` "E5"; no other current-head test |
 | E6 | Customer hard-deleted — FK cascade | (DB) | Token + session rows cascade-deleted; further redeem/resolve fails 410/401 | Own org+customer | LIVE-DB capture (migration FK `on delete cascade`); no test exercises the cascade |
 | E7 | Revoke race — session touched concurrently with revocation | Customer session | 401 "revoked" when the touch CAS loses | Own org+customer | UNIT CAS touch-race test (mocked) |
@@ -242,28 +242,43 @@ LIVE-DB columns record what is already proven on current `main`.
   `requireCustomerPortalSession`, status mapping) is proven by the browser
   run's API probes plus the live-DB integration tests, not by supertest.
 
-## 7. Expiry-browser blocker (B6/E4)
+## 7. Expiry-browser cases (B6/E4) — provisioning mechanism
 
 True expired-token / expired-session browser states cannot be produced
-against a hosted deployment: the only token-creation path is the issue
-endpoint, which always sets `expiresAt = now + 7d`, and direct staging-DB
-writes need staging-DB write access, which this runner does not have.
-Playwright clock manipulation does not help — `redeemAccessToken` /
-`resolveSession` compare `expiresAt > now` server-side. Waiting out the
-real TTLs (7 days / 12 hours) is not viable inside a sprint run. No TTL
-override or test-only backdoor was added, and none should be: the TTLs are
-plain `Date` arithmetic on `expiresAt` columns, so the fixture is a
-data-layer row, not a code change.
+through the product surface: the only token-creation path is the issue
+endpoint, which always sets `expiresAt = now + 7d`, and Playwright clock
+manipulation does not help — `redeemAccessToken` / `resolveSession`
+compare `expiresAt > now` server-side. Waiting out the real TTLs (7 days
+/ 12 hours) is not viable inside a sprint run. No TTL override or
+test-only backdoor was added, and none should be: the TTLs are plain
+`Date` arithmetic on `expiresAt` columns, so the fixture is a data-layer
+row, not a code change.
 
-- **Missing infrastructure:** staging-DB write access (or a
-  Billy-provisioned expired fixture) for the hosted browser run.
-- **Owner:** Billy.
+Mechanism (2026-12-18, Billy-approved closeout): when the operator
+dispatches with `attempt_expired_fixtures=true`, the capture script
+provisions the expired rows itself, in-process, against the verified
+staging database identity (protected `staging` GitHub Environment
+secret `STAGING_DATABASE_ADMIN_URL`; direct-host or pooler identity for
+the staging project ref only — production identities are refused by
+`resolveExpiredFixtureMode` before any write, and the TEST Org fixture
+on the staging data plane is required). Raw token/session values are
+generated in the runner process, only their SHA-256 digests are
+inserted as already-expired rows for the run's synthetic customer, the
+values are presented (B6 browser confirm submit + API redeem expecting
+410 with no session row created; E4 expired session cookie expecting
+API 401 + access-required page), and the rows are deleted and verified
+gone in cleanup. Raw values never transit workflow inputs, logs, or the
+retained artifact. Without the attempt input (or with any input
+missing/inconsistent) B6/E4 stay BLOCKED, fail-closed, and do not fail
+the run.
+
 - **Substitute (live-PostgreSQL):** `app/tests/s059.portal.integration.ts`
   seeds genuinely expired rows in the disposable database and drives the
   real, unmodified `redeemAccessToken` / `resolveSession` paths: B6
   (expired token → 410, no session created, token stays unredeemed) and E4
-  (expired session → 401). The capture script records B6/E4 as BLOCKED with
-  this reason and its exit code is unaffected by them.
+  (expired session → 401).
+- S059 stays `IN_REVIEW` until a full run with A4 + B6 + E4 attempted
+  passes and is recorded in §8.
 
 ## 8. Run record (fill in on dispatch)
 

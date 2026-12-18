@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { chromium } from "playwright";
 import { VIEWPORTS, readPngDimensions } from "./beta-evidence/lib/evidence-artifacts.mjs";
 import { assertApprovedRcUrl, assertNonProductionDataPlane } from "./beta-evidence/lib/rc-target.mjs";
@@ -14,8 +14,10 @@ import {
   assertPortalPage,
   createReportSkeleton,
   expectedStatusForCase,
+  isLowPermissionRole,
   isValidPortalTokenShape,
   redactBearerMaterial,
+  resolveExpiredFixtureMode,
   sha256Hex,
 } from "./s059-evidence-contract.mjs";
 
@@ -28,8 +30,11 @@ import {
 //   Phase C — contract signing (synthetic signer name).
 //   Phase D — negative security evidence (replay, revoked, malformed,
 //     cross-customer, cross-tenant, unauthenticated, wrong-role, draft
-//     exclusion, cross-origin, GAP-1 session-revocation proof).
-//   Phase E — cleanup: revoke every token this run created; delete nothing.
+//     exclusion, cross-origin, GAP-1 session-revocation proof, and — only
+//     when expired-fixture provisioning is supplied — expired token B6 /
+//     expired session E4).
+//   Phase E — cleanup: revoke every token this run created; expired-fixture
+//     rows (B6/E4) are deleted and verified gone in Phase D cleanup.
 //
 // Bearer-material discipline (hard requirements, not guidance):
 // - Tokens exist only in process memory. They are never written to disk,
@@ -52,7 +57,7 @@ import {
 //   captures instead of re-redeeming per viewport. This keeps the session
 //   cookie inside a single cookie jar (never copied between contexts) and
 //   keeps the run inside the backend's 20-requests-per-15-minutes
-//   redeem/issue/revoke rate limit (planned total: 16).
+//   redeem/issue/revoke rate limit (planned total: 18 with B6 attempted).
 //
 // Fixtures are created at run time in the TEST Org (sanitized tenant)
 // through the shipped staff API via the authenticated browser context's
@@ -60,15 +65,26 @@ import {
 // use. Proposal acceptance via the staff accept endpoint is fixture setup
 // only (it creates the pending contract the signing step needs); it is not
 // S019 proposal-acceptance certification. Expired-token/session browser
-// cases (B6/E4) are NOT attempted: see EXPIRED_BROWSER_BLOCKED.
+// cases (B6/E4) are attempted only when expired-fixture provisioning is
+// supplied (attempt flag + verified staging database admin URL, TEST Org,
+// staging data plane — see resolveExpiredFixtureMode); the script then
+// generates the raw values in process, inserts already-expired rows
+// carrying only SHA-256 digests, and deletes the rows in cleanup. Raw
+// values are never supplied through inputs, logs, or the report. Without
+// those inputs B6/E4 stay BLOCKED (fail-closed). No TTL override or
+// product backdoor: the fixture is a data-layer row.
 //
 // Env: S059_BASE_URL, S059_EXPECTED_SHA, S059_SANITIZED_TENANT,
 // S059_ALLOW_MUTATIONS, S059_STORAGE_STATE_PATH, S059_EVIDENCE_DIR,
 // BETA_RC_SUPABASE_PROJECT_REF, BETA_SMOKE_ORG_ID, S059_USE_TEST_ORG
 // (default "true"), S059_REQUIRE_SHA_CORRELATION (default "true"),
 // BETA_FOREIGN_CUSTOMER_ID, BETA_FOREIGN_PROJECT_ID,
-// BETA_S052_ADMIN_EMAIL, BETA_S052_ADMIN_PASSWORD (both optional, only for
-// the wrong-role A4 probe).
+// S059_LOW_PERMISSION_EMAIL, S059_LOW_PERMISSION_PASSWORD (both optional,
+// only for the wrong-role A4 probe; the identity must hold an active
+// technician/viewer membership in the TEST Org — verified before any
+// mutation), S059_ATTEMPT_EXPIRED_FIXTURES and
+// S059_STAGING_DATABASE_ADMIN_URL (both optional, only for B6/E4; the URL
+// must verify as the staging database identity).
 
 const baseUrl = assertApprovedRcUrl(process.env.S059_BASE_URL).origin;
 const expectedSupabaseRef = assertNonProductionDataPlane(process.env.BETA_RC_SUPABASE_PROJECT_REF);
@@ -103,6 +119,19 @@ const report = createReportSkeleton({
   orgId: process.env.BETA_SMOKE_ORG_ID ?? null,
 });
 await fs.mkdir(outDir, { recursive: true });
+
+// B6/E4 gate: attempted only with explicit expired-fixture provisioning
+// inputs on the verified staging data plane; otherwise BLOCKED.
+const expiredFixtureMode = resolveExpiredFixtureMode({
+  attemptFlag: process.env.S059_ATTEMPT_EXPIRED_FIXTURES,
+  databaseUrl: process.env.S059_STAGING_DATABASE_ADMIN_URL,
+  useTestOrg,
+  supabaseProjectRef: expectedSupabaseRef,
+});
+report.expiredFixtures = { attempted: expiredFixtureMode.attempt, reason: expiredFixtureMode.reason };
+report.blocked = expiredFixtureMode.attempt
+  ? []
+  : EXPIRED_BROWSER_BLOCKED.map((entry) => ({ ...entry, status: "BLOCKED", reason: expiredFixtureMode.reason }));
 
 // Rate-limited calls (backend customerPortalRateLimit: 20 per 15 min per IP
 // across redeem + issue + revoke). Counted, never retried; a 429 fails the
@@ -181,6 +210,10 @@ const revokedTokenIds = [];
 // leaving live tokens behind for their 7-day TTL. It stays a no-op when
 // the staff page was never created.
 let runCleanup = async () => {};
+// Assigned inside the try once the fixture DB helper exists; the finally
+// path closes any open fixture connection so a fatal failure cannot leave
+// the process hanging on an open socket.
+let closeFixtureDbOuter = async () => {};
 
 try {
   // ---- Staff context: fixture creation through the shipped staff API. ----
@@ -229,6 +262,48 @@ try {
     assert.equal(response.status(), expectedStatus, `${method} /api/proxy/${suffix} returned ${response.status()} (expected ${expectedStatus})`);
     if (response.status() === 204) return null;
     return response.json();
+  }
+
+  // Staging-DB fixture access for B6/E4 (and the A4 no-token-created
+  // count). Only constructed when expired-fixture provisioning was
+  // supplied and verified as the staging identity; the connection string
+  // is never logged. Raw token/session values are generated in this
+  // process and only their SHA-256 digests are inserted.
+  let fixtureDb = null;
+  async function fixtureDbClient() {
+    assert.ok(expiredFixtureMode.attempt, "Fixture DB access requires supplied expired-fixture provisioning");
+    if (!fixtureDb) {
+      const { Client } = await import("pg");
+      const url = new URL(process.env.S059_STAGING_DATABASE_ADMIN_URL);
+      // Host identity was verified by resolveExpiredFixtureMode; TLS stays
+      // on, certificate verification is relaxed for the pooler endpoint
+      // (same posture as the app runtime's pooler connection).
+      url.searchParams.delete("sslmode");
+      fixtureDb = new Client({
+        connectionString: url.toString(),
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: 15_000,
+        statement_timeout: 15_000,
+      });
+      await fixtureDb.connect();
+    }
+    return fixtureDb;
+  }
+  async function closeFixtureDb() {
+    if (fixtureDb) {
+      const client = fixtureDb;
+      fixtureDb = null;
+      await client.end().catch(() => {});
+    }
+  }
+  closeFixtureDbOuter = closeFixtureDb;
+  async function countPortalTokens(customerId) {
+    const client = await fixtureDbClient();
+    const { rows } = await client.query(
+      "select count(*)::int as count from customer_portal_access_tokens where org_id = $1 and customer_id = $2",
+      [report.orgId, customerId],
+    );
+    return rows[0].count;
   }
 
   const suffix = `s059-${runId}`;
@@ -804,12 +879,16 @@ try {
     failCase("A5", error);
   }
 
-  // A4 wrong-role: only exercisable when a low-permission staff identity is
-  // provisioned. The S052 admin is an admin and therefore holds
-  // documents.manage, so a 201 from that identity proves the probe cannot
-  // run here — it is recorded NOT-APPLICABLE, never invented.
-  const wrongRoleEmail = process.env.BETA_S052_ADMIN_EMAIL;
-  const wrongRolePassword = process.env.BETA_S052_ADMIN_PASSWORD;
+  // A4 wrong-role: only exercisable when a low-permission staff identity
+  // is provisioned. The identity's active memberships are verified BEFORE
+  // the mutation via GET /api/proxy/auth/memberships (active only): it
+  // must hold technician/viewer in the TEST Org and no active membership
+  // anywhere holding documents.manage (app/domain/contracts.ts). A role
+  // holding documents.manage records NOT-APPLICABLE without attempting
+  // issuance; a 201 from a confirmed low-permission identity is an
+  // authorization regression and FAILs (the token is revoked first).
+  const wrongRoleEmail = process.env.S059_LOW_PERMISSION_EMAIL;
+  const wrongRolePassword = process.env.S059_LOW_PERMISSION_PASSWORD;
   if (wrongRoleEmail && wrongRolePassword) {
     try {
       const wrongRoleContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, baseURL: baseUrl });
@@ -830,33 +909,190 @@ try {
       await wrongRolePage.locator('[name="password"]').fill(wrongRolePassword);
       await wrongRolePage.getByRole("button", { name: "Sign in" }).click();
       await wrongRolePage.waitForURL(/\/(dashboard|finish-setup)(?:\?|$)/, { timeout: 60_000 });
-      countRateLimitedCall("issue:wrong-role");
-      const wrongRoleResponse = await wrongRolePage.request.post(new URL("/api/proxy/customer-portal/access-tokens", baseUrl).toString(), {
-        headers: sameOriginHeaders,
-        data: { customerId: customerA.id },
-      });
-      if (wrongRoleResponse.status() === 403) {
-        passCase("A4", "staff without documents.manage denied issue (403)");
-      } else if (wrongRoleResponse.status() === 201) {
-        const issued = await wrongRoleResponse.json();
-        // Register the token BEFORE revoking it: if the revoke fails, Phase
-        // E retries it from issuedTokens instead of leaking a live token.
-        issuedTokens.push({ id: issued.id, customerId: customerA.id, token: issued.token });
-        // The identity holds documents.manage after all; revoke the token
-        // it just created and record the probe as not applicable.
-        await revokeToken(issued.id, "wrong-role-cleanup");
-        recordCase("A4", "NOT-APPLICABLE", "The provisioned S052 admin holds documents.manage (issue returned 201); no technician/viewer identity is provisioned");
-        console.log("NOT-APPLICABLE A4: S052 admin holds documents.manage; token revoked");
+      assert.ok(report.orgId, "Cannot verify the wrong-role principal without the smoke org id (BETA_SMOKE_ORG_ID)");
+      const membershipsResponse = await wrongRolePage.request.get(new URL("/api/proxy/auth/memberships", baseUrl).toString());
+      assert.equal(membershipsResponse.status(), 200, `Wrong-role memberships lookup returned ${membershipsResponse.status()} (expected 200)`);
+      const memberships = await membershipsResponse.json();
+      assert.ok(Array.isArray(memberships), "Memberships lookup did not return an array");
+      const testOrgMembership = memberships.find((entry) => entry.orgId === report.orgId);
+      const privileged = memberships.find((entry) => !isLowPermissionRole(entry.role));
+      if (!testOrgMembership || privileged) {
+        const detail = !testOrgMembership
+          ? "The provisioned identity has no active TEST Org membership; wrong-role denial not attempted"
+          : `The provisioned identity holds role ${privileged.role}, which has documents.manage; no low-permission identity is provisioned`;
+        recordCase("A4", "NOT-APPLICABLE", detail);
+        console.log(`NOT-APPLICABLE A4: ${detail}`);
       } else {
-        throw new Error(`Wrong-role issue returned ${wrongRoleResponse.status()} (expected 403 or 201)`);
+        // No-token-created proof: count customer A's token rows before and
+        // after when fixture DB access was supplied; otherwise the 403
+        // body carrying no token is the recorded evidence.
+        const tokensBefore = expiredFixtureMode.attempt ? await countPortalTokens(customerA.id) : null;
+        countRateLimitedCall("issue:wrong-role");
+        const wrongRoleResponse = await wrongRolePage.request.post(new URL("/api/proxy/customer-portal/access-tokens", baseUrl).toString(), {
+          headers: sameOriginHeaders,
+          data: { customerId: customerA.id },
+        });
+        if (wrongRoleResponse.status() === 403) {
+          const body = await wrongRoleResponse.json().catch(() => ({}));
+          assert.ok(!body.token && !body.id, "Wrong-role denial must not return a token");
+          if (tokensBefore !== null) {
+            const tokensAfter = await countPortalTokens(customerA.id);
+            assert.equal(tokensAfter, tokensBefore, "Wrong-role denial must not create a token row");
+            passCase("A4", `active ${testOrgMembership.role} without documents.manage denied issue (403, token row count unchanged)`);
+          } else {
+            passCase("A4", `active ${testOrgMembership.role} without documents.manage denied issue (403, no token returned)`);
+          }
+        } else if (wrongRoleResponse.status() === 201) {
+          const issued = await wrongRoleResponse.json();
+          // Register the token BEFORE revoking it: if the revoke fails,
+          // Phase E retries it from issuedTokens instead of leaking a
+          // live token.
+          issuedTokens.push({ id: issued.id, customerId: customerA.id, token: issued.token });
+          await revokeToken(issued.id, "wrong-role-cleanup");
+          throw new Error(`Confirmed low-permission principal (role ${testOrgMembership.role}) issued a portal token (201) — authorization regression; token revoked`);
+        } else {
+          throw new Error(`Wrong-role issue returned ${wrongRoleResponse.status()} (expected 403)`);
+        }
       }
       await wrongRoleContext.close();
     } catch (error) {
       failCase("A4", error);
     }
   } else {
-    recordCase("A4", "NOT-APPLICABLE", "No low-permission staff identity is provisioned (BETA_RC_S052_ADMIN_* secrets absent); do not invent one");
+    recordCase("A4", "NOT-APPLICABLE", "No low-permission staff identity is provisioned (S059_LOW_PERMISSION_* absent); do not invent one");
     console.log("NOT-APPLICABLE A4: no low-permission staff identity provisioned");
+  }
+
+  // B6/E4 expired states: attempted only when expired-fixture
+  // provisioning was supplied (see resolveExpiredFixtureMode). Raw values
+  // are generated here, only digests inserted, rows deleted in cleanup.
+  // Without provisioning both stay BLOCKED in report.blocked.
+  if (expiredFixtureMode.attempt) {
+    const expiredTokenIds = [];
+    const expiredSessionIds = [];
+    try {
+      const client = await fixtureDbClient();
+      const past = (hours) => new Date(Date.now() - hours * 60 * 60 * 1000);
+      async function insertExpiredToken({ redeemedAt = null } = {}) {
+        const raw = randomBytes(32).toString("base64url");
+        assert.ok(isValidPortalTokenShape(raw), "Generated expired-fixture token has an invalid shape");
+        const { rows } = await client.query(
+          `insert into customer_portal_access_tokens (org_id, customer_id, token_hash, expires_at, redeemed_at)
+           values ($1, $2, $3, $4, $5) returning id`,
+          [report.orgId, customerA.id, sha256Hex(raw), past(1), redeemedAt],
+        );
+        expiredTokenIds.push(rows[0].id);
+        return { id: rows[0].id, raw };
+      }
+
+      // B6 expired link: browser confirm submit lands on access-error and
+      // the backend redeem answers 410; no session row is created and the
+      // token stays unredeemed.
+      try {
+        const expired = await insertExpiredToken();
+        const expiredContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, baseURL: baseUrl });
+        const expiredPage = await expiredContext.newPage();
+        const expiredAccessResponse = await expiredPage.goto(new URL(`/customer-portal/access?token=${expired.raw}`, baseUrl).toString(), {
+          waitUntil: "networkidle",
+          timeout: 60_000,
+        });
+        await expiredPage.waitForURL("**/customer-portal/access/confirm", { timeout: 30_000 });
+        countRateLimitedCall("redeem:expired-browser");
+        await expiredPage.getByRole("button", { name: "Continue to customer portal" }).click();
+        await expiredPage.waitForURL("**/customer-portal/access-error", { timeout: 30_000 });
+        const state = await metrics(expiredPage);
+        assertAccessErrorPage({ ...state, status: expiredAccessResponse?.status() ?? 0 });
+        await screenshot(expiredPage, "portal-expired-access-error-1440");
+        countRateLimitedCall("redeem:expired");
+        const expiredApi = await staffPage.request.post(new URL("/api/proxy/customer-portal/redeem", baseUrl).toString(), {
+          headers: sameOriginHeaders,
+          data: { token: expired.raw },
+        });
+        assert.equal(expiredApi.status(), expectedStatusForCase("B6"), `Expired redeem returned ${expiredApi.status()} (expected 410)`);
+        await expiredContext.close();
+        const { rows } = await client.query(
+          `select t.redeemed_at, (select count(*)::int from customer_portal_sessions s where s.access_token_id = t.id) as session_count
+           from customer_portal_access_tokens t where t.id = $1`,
+          [expired.id],
+        );
+        assert.equal(rows[0].redeemed_at, null, "Expired token must stay unredeemed");
+        assert.equal(rows[0].session_count, 0, "Expired redemption must not create a session row");
+        passCase("B6", "expired link denied (browser access-error + API 410, no session created)");
+      } catch (error) {
+        failCase("B6", error);
+      }
+
+      // E4 expired session: the expired session cookie (in memory only,
+      // context closed after, storage state never read) is denied by the
+      // API (401) and the portal home shows the access-required state.
+      try {
+        const expiredToken = await insertExpiredToken({ redeemedAt: past(2) });
+        const rawSession = randomBytes(32).toString("base64url");
+        assert.ok(isValidPortalTokenShape(rawSession), "Generated expired-fixture session has an invalid shape");
+        const { rows } = await client.query(
+          `insert into customer_portal_sessions (org_id, customer_id, access_token_id, session_hash, expires_at, last_seen_at)
+           values ($1, $2, $3, $4, $5, $6) returning id`,
+          [report.orgId, customerA.id, expiredToken.id, sha256Hex(rawSession), past(1), past(2)],
+        );
+        expiredSessionIds.push(rows[0].id);
+        const expiredSessionContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, baseURL: baseUrl });
+        await expiredSessionContext.addCookies([
+          { name: "tradeos_customer_portal_session", value: rawSession, url: baseUrl, httpOnly: true, sameSite: "Lax" },
+        ]);
+        const expiredSessionApi = await expiredSessionContext.request.get("/api/customer-portal/projects");
+        assert.equal(
+          expiredSessionApi.status(),
+          expectedStatusForCase("E4"),
+          `Expired session read returned ${expiredSessionApi.status()} (expected 401)`,
+        );
+        const expiredSessionPage = await expiredSessionContext.newPage();
+        await expiredSessionPage.goto(new URL("/customer-portal", baseUrl).toString(), { waitUntil: "networkidle", timeout: 60_000 });
+        const state = await metrics(expiredSessionPage);
+        assertAccessRequiredPage(state);
+        await screenshot(expiredSessionPage, "portal-expired-session-access-required-1440");
+        await expiredSessionContext.close();
+        passCase("E4", "expired session denied (API 401 + access-required page)");
+      } catch (error) {
+        failCase("E4", error);
+      }
+    } catch (error) {
+      // Fixture provisioning itself failed: both cases fail closed rather
+      // than silently reverting to BLOCKED after an explicit attempt.
+      failCase("B6", error);
+      failCase("E4", error);
+    } finally {
+      // Delete every expired-fixture row this run inserted (sessions
+      // first; token deletion cascades as a backstop) and verify.
+      try {
+        const client = await fixtureDbClient();
+        if (expiredSessionIds.length > 0) {
+          await client.query("delete from customer_portal_sessions where id = any($1::uuid[])", [expiredSessionIds]);
+        }
+        if (expiredTokenIds.length > 0) {
+          await client.query("delete from customer_portal_access_tokens where id = any($1::uuid[])", [expiredTokenIds]);
+          const { rows } = await client.query(
+            "select count(*)::int as count from customer_portal_access_tokens where id = any($1::uuid[])",
+            [expiredTokenIds],
+          );
+          assert.equal(rows[0].count, 0, "Expired-fixture token rows must be deleted in cleanup");
+        }
+        report.expiredFixtures = {
+          ...report.expiredFixtures,
+          tokenRowsInserted: expiredTokenIds.length,
+          sessionRowsInserted: expiredSessionIds.length,
+          cleanup: "deleted",
+        };
+        console.log(`Expired-fixture cleanup deleted ${expiredTokenIds.length} token row(s) and ${expiredSessionIds.length} session row(s)`);
+      } catch (error) {
+        const detail = redactBearerMaterial(error.message);
+        console.error(`Expired-fixture cleanup failed: ${detail}`);
+        report.cleanupFailures = [...(report.cleanupFailures ?? []), detail];
+      } finally {
+        await closeFixtureDb();
+      }
+    }
+  } else {
+    console.log(`BLOCKED B6/E4: ${expiredFixtureMode.reason}`);
   }
 
   // ---- Phase E: cleanup. Revoke every token this run created. ----
@@ -898,6 +1134,7 @@ try {
   }
   report.rateLimitedCalls = rateLimitedCalls;
 } finally {
+  await closeFixtureDbOuter().catch(() => {});
   await browser.close();
 }
 
@@ -905,7 +1142,9 @@ const failedViewports = report.viewports.filter((entry) => !entry.passed);
 const failedCases = report.cases.filter((entry) => entry.status === "FAIL");
 report.result =
   failedViewports.length === 0 && failedCases.length === 0 && !report.cleanupFailures ? "PASS" : "FAIL";
-report.blocked = EXPIRED_BROWSER_BLOCKED.map((entry) => ({ ...entry, status: "BLOCKED" }));
+report.blocked = expiredFixtureMode.attempt
+  ? []
+  : EXPIRED_BROWSER_BLOCKED.map((entry) => ({ ...entry, status: "BLOCKED", reason: expiredFixtureMode.reason }));
 await writeReport();
 console.log(`S059 browser evidence ${report.result}: ${report.viewports.length} viewports, ${report.cases.length} cases, ${report.blocked.length} blocked, ${rateLimitedCalls} rate-limited calls`);
 if (report.result !== "PASS") process.exitCode = 1;

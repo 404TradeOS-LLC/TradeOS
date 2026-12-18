@@ -16,9 +16,12 @@ import {
   assertPortalPage,
   createReportSkeleton,
   expectedStatusForCase,
+  isLowPermissionRole,
+  isStagingDatabaseUrl,
   isValidPortalTokenShape,
   matchesCredentialScan,
   redactBearerMaterial,
+  resolveExpiredFixtureMode,
   sha256Hex,
 } from "./s059-evidence-contract.mjs";
 
@@ -93,25 +96,76 @@ test("requires a real PDF content type", () => {
 test("covers every required negative case exactly once", () => {
   const ids = NEGATIVE_CASES.map((entry) => entry.caseId);
   assert.equal(new Set(ids).size, ids.length);
-  for (const id of ["A2", "A3", "A4", "A5", "B2", "B5", "B7", "B8", "B9", "C4", "C5", "C7", "C8", "C12", "C13", "E3", "GAP-1"]) {
+  for (const id of ["A2", "A3", "A4", "A5", "B2", "B5", "B6", "B7", "B8", "B9", "C4", "C5", "C7", "C8", "C12", "C13", "E3", "E4", "GAP-1"]) {
     assert.ok(ids.includes(id), `negative case ${id} is missing`);
   }
   assert.equal(expectedStatusForCase("B5"), 410);
   assert.deepEqual(expectedStatusForCase("B9"), [400, 401]);
   assert.equal(expectedStatusForCase("C4"), 404);
   assert.equal(expectedStatusForCase("B2"), null);
-  assert.throws(() => expectedStatusForCase("B6"), /Unknown negative case/);
+  assert.equal(expectedStatusForCase("B6"), 410);
+  assert.equal(expectedStatusForCase("E4"), 401);
+  assert.equal(expectedStatusForCase("A4"), 403);
+  assert.throws(() => expectedStatusForCase("ZZ"), /Unknown negative case/);
 });
 
-test("expired browser cases are BLOCKED, never a pass or a failure", () => {
+test("expired browser cases are BLOCKED without supplied provisioning, never a pass", () => {
   assert.deepEqual(
     EXPIRED_BROWSER_BLOCKED.map((entry) => entry.caseId),
     ["B6", "E4"],
   );
   for (const entry of EXPIRED_BROWSER_BLOCKED) {
-    assert.match(entry.reason, /staging-DB write access/);
-    assert.match(entry.reason, /Billy/);
+    assert.match(entry.reason, /expired fixture not supplied/);
   }
+});
+
+test("only technician and viewer lack documents.manage for the A4 probe", () => {
+  assert.equal(isLowPermissionRole("technician"), true);
+  assert.equal(isLowPermissionRole("viewer"), true);
+  for (const role of ["owner", "admin", "dispatcher", "estimator", "member", undefined, null]) {
+    assert.equal(isLowPermissionRole(role), false, `role ${role} must not be treated as low-permission`);
+  }
+});
+
+test("staging database identity accepts only the staging direct host or pooler", () => {
+  assert.equal(isStagingDatabaseUrl(`postgres://postgres:pw@db.${STAGING_PROJECT_REF}.supabase.co:5432/postgres`), true);
+  assert.equal(
+    isStagingDatabaseUrl(`postgres://postgres.${STAGING_PROJECT_REF}:pw@aws-0-us-east-2.pooler.supabase.com:6543/postgres?sslmode=require`),
+    true,
+  );
+  assert.equal(
+    isStagingDatabaseUrl("postgres://postgres.kssaceuetdjwfqnbzhly:pw@aws-0-us-east-2.pooler.supabase.com:6543/postgres"),
+    false,
+    "production pooler identity must be refused",
+  );
+  assert.equal(isStagingDatabaseUrl("postgres://postgres:pw@db.kssaceuetdjwfqnbzhly.supabase.co:5432/postgres"), false);
+  assert.equal(isStagingDatabaseUrl(`postgres://postgres:pw@db.${STAGING_PROJECT_REF}.supabase.co:5432/other`), false);
+  assert.equal(isStagingDatabaseUrl("not a url"), false);
+  assert.equal(isStagingDatabaseUrl(""), false);
+  assert.equal(isStagingDatabaseUrl(undefined), false);
+});
+
+test("expired-fixture mode fail-closes unless every input is supplied and consistent", () => {
+  const stagingUrl = `postgres://postgres.${STAGING_PROJECT_REF}:pw@aws-0-us-east-2.pooler.supabase.com:6543/postgres`;
+  const supplied = {
+    attemptFlag: "true",
+    databaseUrl: stagingUrl,
+    useTestOrg: true,
+    supabaseProjectRef: STAGING_PROJECT_REF,
+  };
+  assert.equal(resolveExpiredFixtureMode(supplied).attempt, true);
+  assert.equal(resolveExpiredFixtureMode({ ...supplied, attemptFlag: undefined }).attempt, false);
+  assert.equal(resolveExpiredFixtureMode({ ...supplied, attemptFlag: "false" }).attempt, false);
+  assert.equal(resolveExpiredFixtureMode({ ...supplied, useTestOrg: false }).attempt, false);
+  assert.equal(resolveExpiredFixtureMode({ ...supplied, supabaseProjectRef: "kssaceuetdjwfqnbzhly" }).attempt, false);
+  assert.equal(resolveExpiredFixtureMode({ ...supplied, databaseUrl: undefined }).attempt, false);
+  assert.equal(
+    resolveExpiredFixtureMode({
+      ...supplied,
+      databaseUrl: "postgres://postgres.kssaceuetdjwfqnbzhly:pw@aws-0-us-east-2.pooler.supabase.com:6543/postgres",
+    }).attempt,
+    false,
+  );
 });
 
 test("credential scan covers portal bearer material and matches nothing benign", () => {

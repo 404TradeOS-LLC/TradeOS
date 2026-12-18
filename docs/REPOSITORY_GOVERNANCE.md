@@ -686,10 +686,20 @@ customer browser contexts never share storage state; trace/video/HAR are off;
 screenshots start only after the clean `/access/confirm` URL loads; the
 credential scan (S027/Beta grep plus the portal cookie names and
 `x-tradeos-portal-session`) gates artifact upload, and the artifact is
-retained 30 days. Expired-token and expired-session browser states are
-recorded BLOCKED (they need staging-DB write access, owner: Billy); the
-substitute is live-PostgreSQL expiry evidence in
-`app/tests/s059.portal.integration.ts`. See
+retained 30 days. The job runs in the protected `staging` GitHub
+Environment (branch policy main/staging, no reviewer gate) solely so the
+opt-in `attempt_expired_fixtures` input can provision B6/E4 expired
+fixture rows in-process against the verified staging database identity
+and delete them in cleanup; raw token/session values are generated in
+the runner process, only SHA-256 digests are inserted, and nothing raw
+transits workflow inputs, logs, or artifacts. Without that input B6/E4
+are recorded BLOCKED (fail-closed); the substitute is live-PostgreSQL
+expiry evidence in `app/tests/s059.portal.integration.ts`. The A4
+wrong-role probe binds the synthetic S052 inactive-member identity; the
+operator activates its TEST Org technician membership for the dispatch
+window and restores it to disabled after, and the script verifies the
+active role before attempting issuance (NOT-APPLICABLE, no mutation, if
+the role holds `documents.manage`). See
 [testing/S059_CUSTOMER_PORTAL_EVIDENCE.md](testing/S059_CUSTOMER_PORTAL_EVIDENCE.md)
 for the capture contract and
 [architecture/S059_CERTIFICATION_EVIDENCE.md](architecture/S059_CERTIFICATION_EVIDENCE.md)

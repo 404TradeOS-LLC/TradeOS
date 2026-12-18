@@ -157,9 +157,15 @@ exclusion) at 1440/1024/768/390px. Deployment identity is proven through the
 Vercel API plus the API deployment's `/health` SHA and `/ready` data-plane
 project ref — it deliberately does not reuse S027's Vercel env-inventory
 assertion, which fails on current Preview/staging env metadata. Expired-token
-and expired-session browser states are BLOCKED on staging-DB write access
-(owner: Billy); the substitute is live-PostgreSQL expiry evidence in
-`app/tests/s059.portal.integration.ts`. See
+and expired-session browser states (B6/E4) are attempted only when the
+operator sets `attempt_expired_fixtures`: the capture script then provisions
+already-expired fixture rows in-process against the verified staging
+database (protected `staging` environment secret), presents them, and
+deletes the rows in cleanup; raw values never transit workflow inputs.
+Without that input they stay BLOCKED, with live-PostgreSQL expiry evidence
+in `app/tests/s059.portal.integration.ts` as the substitute. The A4
+wrong-role probe uses a provisioned active technician/viewer identity
+(role verified before any mutation). See
 [S059 certification evidence](architecture/S059_CERTIFICATION_EVIDENCE.md).
 This tooling does not change product behavior or complete S059 until a full
 exact-SHA non-production run passes with retained artifacts.
