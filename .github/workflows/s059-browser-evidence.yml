@@ -99,8 +99,11 @@ jobs:
       BETA_FOREIGN_CUSTOMER_ID: ${{ secrets.BETA_RC_FOREIGN_CUSTOMER_ID }}
       BETA_FOREIGN_PROJECT_ID: ${{ secrets.BETA_RC_FOREIGN_PROJECT_ID }}
       # A4 wrong-role probe identity: the synthetic S052 inactive member
-      # (technician). The operator activates its TEST Org technician
-      # membership before dispatch and restores it to disabled after; the
+      # (technician). Before dispatch the operator records its prior
+      # state, then temporarily enables public.users.is_active AND
+      # activates its TEST Org technician membership (the provisioned
+      # fixture starts with is_active=false; login is rejected without
+      # it), restoring both to their prior values after the run. The
       # script verifies the active role before attempting issuance and
       # records NOT-APPLICABLE without mutating if the role holds
       # documents.manage or no active TEST Org membership exists.

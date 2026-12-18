@@ -696,8 +696,10 @@ transits workflow inputs, logs, or artifacts. Without that input B6/E4
 are recorded BLOCKED (fail-closed); the substitute is live-PostgreSQL
 expiry evidence in `app/tests/s059.portal.integration.ts`. The A4
 wrong-role probe binds the synthetic S052 inactive-member identity; the
-operator activates its TEST Org technician membership for the dispatch
-window and restores it to disabled after, and the script verifies the
+operator records its prior state, temporarily enables
+`public.users.is_active` and activates its TEST Org technician
+membership for the dispatch window, and restores both afterward, and
+the script verifies the
 active role before attempting issuance (NOT-APPLICABLE, no mutation, if
 the role holds `documents.manage`). See
 [testing/S059_CUSTOMER_PORTAL_EVIDENCE.md](testing/S059_CUSTOMER_PORTAL_EVIDENCE.md)
