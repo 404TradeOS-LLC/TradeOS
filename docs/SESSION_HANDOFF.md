@@ -12,6 +12,14 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S059 closeout — 2026-12-18 ~03:40 EST: evidence complete, S059 DONE
+
+- Billy approved the S059 closeout Dec 18 ~03:05 EST (Forge handles fixtures; staging/synthetic only, production untouched, no password created or handled). Amendment PR #1468 merged as main `f5d33b1a`: A4 accepts a low-permission identity (active synthetic technician in TEST Org, role verified via `/auth/memberships` before any mutation, issuance must 403 with token row count unchanged); B6/E4 attempted only with the opt-in `attempt_expired_fixtures` input (raw values generated in the runner process, digests only inserted as already-expired rows against the verified staging database identity, rows deleted and verified gone in cleanup), fail-closed BLOCKED otherwise. No TTL override or product backdoor.
+- Staging promoted `426350f4` → `72c5ec6e` (merge of main `f5d33b1a`, nine-file delta 137+/6− preserved, API alias repointed after lag, `/health` SHA verified, `/ready` 42 on the staging data plane; `BETA_RC_DEPLOYMENT_SHA` updated). Synthetic technician membership activated via staging PostgREST for the dispatch window and restored to disabled after (prior state verified both ways).
+- Full S059 browser-evidence run 50258352150 PASSED against staging `72c5ec6e`: 23/23 cases PASS, 0 blocked (A4/B6/E4 included), viewports 1440/1024/768/390, credential scan PASS, artifact retained 30 days. Recorded in `docs/architecture/S059_CERTIFICATION_EVIDENCE.md` §8; S059 marked DONE in `docs/SPRINT_BACKLOG.md`.
+- Beta posture: S052 + S059 both DONE — both outside-contractor beta evidence gates are closed. The beta GO decision remains Billy's (Dec 14 decision); nothing was sent to any outside contractor.
+- Next safe action: Billy's beta GO/NO-GO call; S056 remains the READY sprint for the runner queue.
+
 ## Sprint runner — 2026-12-18 03:00 EST: S052 DONE on retained evidence; S056 promoted to READY
 
 - Main `355dcd3e` (#1466), staging `426350f4` contains main. No sprint was `READY` at run start (`node scripts/sprint-state-check.mjs`: READY=NONE). The stale status was S052: its retained full non-production evidence run 50249491463 PASSED on staging ~02:48 EST (admin + inactive-membership denial, tenant isolation, 1440/1024/768/390 capture, artifact validation, credential scan), so this governance-only PR marks S052 `DONE` with that evidence and promotes the lowest-numbered promotable `PLANNED` sprint, S056 (sole dependency S052; S046 BLOCKED deps, S050/S054 `IN_REVIEW` deps), to `READY` with plan `docs/architecture/S056_PROJECT_JOB_SCHEDULING_DISPATCH_CERTIFICATION_PLAN.md`, readiness contract, Bible and Command Center sections, and a recomputed Next Eligible Sprint tail. Validator after the change: "Validated 100 sprints; READY=S056."

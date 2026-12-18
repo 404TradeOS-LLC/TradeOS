@@ -1,7 +1,7 @@
 ---
-status: partial-evidence-recorded
+status: evidence-complete
 owner: platform
-last_verified: 2026-12-13
+last_verified: 2026-12-18
 source_of_truth: false
 related_docs:
   - docs/architecture/S059_CUSTOMER_PORTAL_ACCESS_CERTIFICATION_PLAN.md
@@ -21,14 +21,17 @@ related_code:
 
 # S059 — Customer Portal Access and Session Certification Evidence
 
-Status: **PARTIAL EVIDENCE RECORDED — certification still open**
-(2026-12-13). Authenticated browser run `49190693109` passed against
-staging `792280a0` (20 PASS, viewports 1440/1024/768/390, credential scan
-PASS). This does not complete S059: A4 wrong-role denial is still owed
-(the provisioned S052 admin holds `documents.manage`; no staff identity
-without it is provisioned) and B6/E4 expired-token/session browser states
-remain BLOCKED per §7 with live-PostgreSQL substitute evidence. S059
-stays `IN_REVIEW` until those cases pass. Run record in §8.
+Status: **EVIDENCE COMPLETE** (2026-12-18). Authenticated browser run
+`50258352150` passed against staging `72c5ec6e` with all 23 cases PASS
+and 0 blocked, including the three previously-owed checks: A4 wrong-role
+denial (active synthetic technician without `documents.manage` denied
+issuance, 403, token row count unchanged), B6 expired link (browser
+access-error + API 410, no session created), and E4 expired session
+(API 401 + access-required page). Viewports 1440/1024/768/390 all pass;
+credential scan PASS. The earlier partial run `49190693109` (2026-12-13,
+20 PASS, A4 NOT-APPLICABLE, B6/E4 BLOCKED) is retained in §8 for
+history. S059 evidence is closed; the outside-contractor beta GO
+decision remains Billy's.
 
 ## 1. What this certifies
 
@@ -277,8 +280,8 @@ the run.
   real, unmodified `redeemAccessToken` / `resolveSession` paths: B6
   (expired token → 410, no session created, token stays unredeemed) and E4
   (expired session → 401).
-- S059 stays `IN_REVIEW` until a full run with A4 + B6 + E4 attempted
-  passes and is recorded in §8.
+- A full run with A4 + B6 + E4 attempted passed 2026-12-18 and is
+  recorded in §8; S059 evidence is closed.
 
 ## 8. Run record (fill in on dispatch)
 
@@ -293,6 +296,24 @@ the run.
 | Artifact (`s059-browser-evidence`, 30 days) | uploaded, 29 files, report result PASS |
 | Credential scan | PASS (workflow scan step success) |
 | Result | PASS — 20 cases PASS (C1 C2 C11 D1 B5 B7 B2 B9 B8 C4 C8 C7 C5 E3 GAP-1 C12 C13 A2 A3 A5), A4 NOT-APPLICABLE (provisioned S052 admin holds `documents.manage`, issue 201, token revoked; wrong-role denial still owed), B6/E4 BLOCKED (§7 expiry fixture, live-DB substitute) — partial evidence, S059 stays IN_REVIEW, viewports 1440/1024/768/390 all pass |
+
+Closeout run (2026-12-18, Billy-approved; amendment PR #1468 merged as
+main `f5d33b1a`, staging promoted to `72c5ec6e` with the nine-file delta
+preserved, API alias repointed after lag, `/health` SHA verified,
+`/ready` 42 columns on the staging data plane):
+
+| Field | Value |
+| --- | --- |
+| Workflow run | 50258352150 (success) — https://github.com/404TradeOS-LLC/TradeOS/actions/runs/50258352150 |
+| Workflow head SHA | f5d33b1afc616e1a4bcdad38080f2ba59a7a8ec3 (main; dispatch inputs included `attempt_expired_fixtures=true`) |
+| Deployed SHA (Vercel + `/health`) | 72c5ec6e997fa513da09d8b3a5f6c8c7ba782faa |
+| Target base URL | https://tradeos-costbook-web-git-staging-billykshowalters.vercel.app |
+| Data-plane project ref (`/ready`) | qfbgdkbamfaasmtjfyru (staging), schema 42 columns |
+| Smoke tenant (label / org id) | TEST Org — Delete Me / d86d0874-6ba3-4b06-94b6-bd0ae99fe532 |
+| Artifact (`s059-browser-evidence`, 30 days) | uploaded, 31 files, report result PASS, 0 blocked |
+| Credential scan | PASS (workflow scan step success) |
+| Fixtures / cleanup | Synthetic technician membership activated for the dispatch window and restored to disabled after (prior state verified); expired-fixture rows (2 token, 1 session) inserted in-process with digests only, deleted and verified gone in cleanup; remaining customer-A rows are the spent UI token (redeemed) and revoked API tokens, per the §5 residual |
+| Result | PASS — 23 cases PASS (C1 C2 C11 D1 B5 B7 B2 B9 B8 C4 C8 C7 C5 E3 GAP-1 C12 C13 A2 A3 A5 A4 B6 E4), viewports 1440/1024/768/390 all pass, 19 rate-limited calls — S059 evidence complete |
 
 Dispatch (do not run from this document — the parent agent dispatches after
 this PR merges, because GitHub only accepts a `workflow_dispatch` for a
@@ -312,8 +333,7 @@ gh workflow run s059-browser-evidence.yml \
 
 Record the run id, workflow head SHA, deployed SHA, and artifact in the
 table above in a follow-up PR. The implementation PR merges on the merge
-bar before the browser run exists; S059 stays `IN_REVIEW` until the
-browser evidence (or its named blocker) is recorded.
+bar before the browser run exists.
 
 Preflight first (recommended): dispatch the Beta Evidence workflow in
 `preflight` mode for the same target to prove the smoke identity + data
