@@ -29,6 +29,7 @@ const mockTransactionClient = {
     update: jest.fn(),
   },
   organizationInvite: {
+    create: jest.fn(),
     updateMany: jest.fn(),
     findUnique: jest.fn(),
     update: jest.fn(),
@@ -60,30 +61,29 @@ const mockPrisma = {
 };
 
 const mockProvision = jest.fn();
-const mockSendPasswordReset = jest.fn().mockResolvedValue({ sent: true });
-const mockSendTeamInvite = jest.fn().mockResolvedValue({ sent: true });
-const mockRecordOutbound = jest.fn().mockResolvedValue({ created: true });
+// S074: issuance enqueues a sealed outbox row in the issuance transaction
+// and schedules immediate dispatch; provider send + journal correlation
+// are the dispatcher's contract (covered in email.outbox.test.ts).
+const mockEnqueueEmailOutbox = jest.fn(async () => ({ id: "outbox-1", dedupeKey: "dedupe-1" }));
+const mockDispatchOutboxRow = jest.fn(async () => ({ claimed: 1, sent: 1, retryScheduled: 0, deadLettered: 0, skippedConfiguration: false }));
 const mockScheduleEmailInBackground = jest.fn((send: () => Promise<void>) => setImmediate(() => void send()));
+process.env.EMAIL_OUTBOX_SEALING_KEY = Buffer.alloc(32, 7).toString("base64"); // test-only key
 
 jest.mock("../db/client", () => ({ basePrisma: mockBasePrisma, getAuthClient: jest.fn(() => mockAuthPrisma), prisma: mockPrisma }));
 jest.mock("../modules/email/service", () => ({
-  emailService: {
-    sendPasswordReset: mockSendPasswordReset,
-    sendTeamInvite: mockSendTeamInvite,
-  },
   scheduleEmailInBackground: mockScheduleEmailInBackground,
+}));
+jest.mock("../db/emailOutboxStore", () => ({
+  enqueueEmailOutbox: mockEnqueueEmailOutbox,
+  emailOutboxStore: {},
+}));
+jest.mock("../modules/email/outboxDispatcher", () => ({
+  dispatchEmailOutboxRowImmediately: mockDispatchOutboxRow,
 }));
 jest.mock("../modules/organization-provisioning/service", () => ({
   OrganizationProvisioningService: jest.fn().mockImplementation(() => ({ provision: mockProvision })),
 }));
-jest.mock("../db/resendDeliveryJournalStore", () => ({
-  resendDeliveryJournalStore: {
-    recordOutbound: mockRecordOutbound,
-    processVerifiedEvent: jest.fn(),
-  },
-}));
 
-import { createHash } from "node:crypto";
 import { hashPassword } from "../backend/auth/password";
 import { verifyAuthToken } from "../backend/auth/jwt";
 import { AuthService } from "../modules/auth/service";
@@ -398,13 +398,17 @@ describe("AuthService", () => {
 
     expect(result.success).toBe(true);
     expect(mockTransactionClient.passwordResetToken.create).toHaveBeenCalled();
-    expect(mockSendPasswordReset).toHaveBeenCalledWith(
+    // S074: sealed delivery intent enqueued atomically, user-wide (no org).
+    expect(mockEnqueueEmailOutbox).toHaveBeenCalledWith(
+      mockTransactionClient,
       expect.objectContaining({
-        to: "owner@example.com",
-        token: expect.any(String),
-        expiresAt: expect.any(Date),
+        kind: "password_reset",
+        orgId: null,
+        userId: "user-1",
+        payload: expect.objectContaining({ to: "owner@example.com", token: expect.any(String) }),
       })
     );
+    expect(mockDispatchOutboxRow).toHaveBeenCalledWith(expect.anything(), "outbox-1");
   });
 
   it("preserves the generic password-reset response when email delivery fails", async () => {
@@ -415,7 +419,7 @@ describe("AuthService", () => {
       fullName: "Owner",
       isActive: true,
     });
-    mockSendPasswordReset.mockRejectedValueOnce(new Error("provider unavailable"));
+    mockDispatchOutboxRow.mockRejectedValueOnce(new Error("provider unavailable"));
 
     const service = new AuthService();
     const result = await service.requestPasswordReset({ email: "owner@example.com" });
@@ -425,7 +429,7 @@ describe("AuthService", () => {
     expect(result.resetToken).toEqual(expect.any(String));
   });
 
-  it("records a sent password reset in the delivery journal without an org or plaintext recipient", async () => {
+  it("enqueues a password reset outbox row without an org (journal correlation is dispatcher completion)", async () => {
     mockTransactionClient.appUser.findUnique.mockResolvedValue({
       id: "user-1",
       authSubject: "local:abc",
@@ -433,23 +437,18 @@ describe("AuthService", () => {
       fullName: "Owner",
       isActive: true,
     });
-    mockSendPasswordReset.mockResolvedValueOnce({ sent: true, providerMessageId: "re_reset_123" });
-
     const service = new AuthService();
     const result = await service.requestPasswordReset({ email: "owner@example.com" });
     await waitForScheduledEmail();
-    await waitForScheduledEmail();
 
     expect(result.success).toBe(true);
-    expect(mockRecordOutbound).toHaveBeenCalledWith({
-      providerMessageId: "re_reset_123",
-      kind: "password_reset",
-      orgId: null,
-      recipientDigest: createHash("sha256").update("owner@example.com").digest("hex"),
-    });
+    expect(mockEnqueueEmailOutbox).toHaveBeenCalledWith(
+      mockTransactionClient,
+      expect.objectContaining({ kind: "password_reset", orgId: null, userId: "user-1" })
+    );
   });
 
-  it("keeps the generic password-reset response when delivery journaling fails", async () => {
+  it("keeps the generic password-reset response when immediate dispatch fails", async () => {
     mockTransactionClient.appUser.findUnique.mockResolvedValue({
       id: "user-1",
       authSubject: "local:abc",
@@ -457,16 +456,29 @@ describe("AuthService", () => {
       fullName: "Owner",
       isActive: true,
     });
-    mockSendPasswordReset.mockResolvedValueOnce({ sent: true, providerMessageId: "re_reset_123" });
-    mockRecordOutbound.mockRejectedValueOnce(new Error("connection refused"));
+    mockDispatchOutboxRow.mockRejectedValueOnce(new Error("connection refused"));
 
     const service = new AuthService();
     const result = await service.requestPasswordReset({ email: "owner@example.com" });
     await waitForScheduledEmail();
-    await waitForScheduledEmail();
 
     expect(result.success).toBe(true);
-    expect(mockRecordOutbound).toHaveBeenCalledTimes(1);
+    expect(mockDispatchOutboxRow).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed without issuing a reset link when the sealing key is absent, keeping the generic response", async () => {
+    const saved = process.env.EMAIL_OUTBOX_SEALING_KEY;
+    delete process.env.EMAIL_OUTBOX_SEALING_KEY;
+    try {
+      const service = new AuthService();
+      const result = await service.requestPasswordReset({ email: "owner@example.com" });
+      expect(result.success).toBe(true);
+      expect(result.resetToken).toBeUndefined();
+      expect(mockTransactionClient.passwordResetToken.create).not.toHaveBeenCalled();
+      expect(mockEnqueueEmailOutbox).not.toHaveBeenCalled();
+    } finally {
+      process.env.EMAIL_OUTBOX_SEALING_KEY = saved;
+    }
   });
 
   it("bootstrapSupabaseIdentity returns an existing user's membership without organizationName and without provisioning", async () => {
@@ -625,13 +637,13 @@ describe("AuthService", () => {
   });
 
   it("keeps the persisted invitation response when email delivery fails", async () => {
-    mockPrisma.organizationInvite.create.mockResolvedValue({
+    mockTransactionClient.organizationInvite.create.mockResolvedValue({
       id: "invite-1",
       email: "tech@example.com",
       role: "technician",
       expiresAt: new Date(Date.now() + 60_000),
     });
-    mockSendTeamInvite.mockRejectedValueOnce(new Error("provider unavailable"));
+    mockDispatchOutboxRow.mockRejectedValueOnce(new Error("provider unavailable"));
 
     const service = new AuthService();
     const result = await service.inviteTeamMember({
@@ -652,7 +664,7 @@ describe("AuthService", () => {
   });
 
   it("allows owners to create dispatcher and technician invites", async () => {
-    mockPrisma.organizationInvite.create.mockResolvedValue({
+    mockTransactionClient.organizationInvite.create.mockResolvedValue({
       id: "invite-1",
       email: "tech@example.com",
       role: "technician",
@@ -669,26 +681,26 @@ describe("AuthService", () => {
     await waitForScheduledEmail();
 
     expect(result.role).toBe("technician");
-    expect(mockPrisma.organizationInvite.create).toHaveBeenCalled();
-    expect(mockSendTeamInvite).toHaveBeenCalledWith(
+    expect(mockTransactionClient.organizationInvite.create).toHaveBeenCalled();
+    expect(mockEnqueueEmailOutbox).toHaveBeenCalledWith(
+      mockTransactionClient,
       expect.objectContaining({
-        to: "tech@example.com",
-        role: "technician",
-        token: expect.any(String),
-        expiresAt: expect.any(Date),
+        kind: "team_invite",
+        orgId: "org-1",
+        userId: null,
+        payload: expect.objectContaining({ to: "tech@example.com", role: "technician", token: expect.any(String) }),
       })
     );
+    expect(mockDispatchOutboxRow).toHaveBeenCalledWith(expect.anything(), "outbox-1");
   });
 
-  it("records a sent team invite in the delivery journal with the inviting org", async () => {
-    mockPrisma.organizationInvite.create.mockResolvedValue({
+  it("enqueues a team invite outbox row with the inviting org", async () => {
+    mockTransactionClient.organizationInvite.create.mockResolvedValue({
       id: "invite-1",
       email: "tech@example.com",
       role: "technician",
       expiresAt: new Date(Date.now() + 60_000),
     });
-    mockSendTeamInvite.mockResolvedValueOnce({ sent: true, providerMessageId: "re_invite_123" });
-
     const service = new AuthService();
     const result = await service.inviteTeamMember({
       orgId: "10000000-0000-0000-0000-000000000001",
@@ -697,15 +709,12 @@ describe("AuthService", () => {
       role: "technician",
     });
     await waitForScheduledEmail();
-    await waitForScheduledEmail();
 
     expect(result.role).toBe("technician");
-    expect(mockRecordOutbound).toHaveBeenCalledWith({
-      providerMessageId: "re_invite_123",
-      kind: "team_invite",
-      orgId: "10000000-0000-0000-0000-000000000001",
-      recipientDigest: createHash("sha256").update("tech@example.com").digest("hex"),
-    });
+    expect(mockEnqueueEmailOutbox).toHaveBeenCalledWith(
+      mockTransactionClient,
+      expect.objectContaining({ kind: "team_invite", orgId: "10000000-0000-0000-0000-000000000001", userId: null })
+    );
   });
 
   it("lists a user's active workspace memberships earliest-first with organization names", async () => {

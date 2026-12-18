@@ -1,6 +1,7 @@
 const mockTransaction = {
   $queryRaw: jest.fn(),
   customerPortalAccessToken: {
+    create: jest.fn(),
     findFirst: jest.fn(),
     updateMany: jest.fn(),
   },
@@ -32,23 +33,24 @@ jest.mock("../modules/invoices/service", () => ({ InvoicesService: jest.fn().moc
 jest.mock("../modules/contracts/service", () => ({ ContractsService: jest.fn().mockImplementation(() => ({})) }));
 jest.mock("../modules/closeout/service", () => ({ CloseoutService: jest.fn().mockImplementation(() => ({})) }));
 
-const mockSendCustomerPortalAccess = jest.fn();
-const mockRecordOutbound = jest.fn().mockResolvedValue({ created: true });
+// S074: issuance enqueues a sealed outbox row in the issuance transaction
+// and schedules immediate dispatch of that exact token (never re-issued).
+const mockEnqueueEmailOutbox = jest.fn(async () => ({ id: "outbox-1", dedupeKey: "dedupe-1" }));
+const mockDispatchOutboxRow = jest.fn(async () => ({ claimed: 1, sent: 1, retryScheduled: 0, deadLettered: 0, skippedConfiguration: false }));
 const mockScheduleEmailInBackground = jest.fn((send: () => Promise<void>) => {
   void send();
 });
 jest.mock("../modules/email/service", () => ({
-  emailService: { sendCustomerPortalAccess: mockSendCustomerPortalAccess },
   scheduleEmailInBackground: mockScheduleEmailInBackground,
 }));
-jest.mock("../db/resendDeliveryJournalStore", () => ({
-  resendDeliveryJournalStore: {
-    recordOutbound: mockRecordOutbound,
-    processVerifiedEvent: jest.fn(),
-  },
+jest.mock("../db/emailOutboxStore", () => ({
+  enqueueEmailOutbox: mockEnqueueEmailOutbox,
+  emailOutboxStore: {},
+}));
+jest.mock("../modules/email/outboxDispatcher", () => ({
+  dispatchEmailOutboxRowImmediately: mockDispatchOutboxRow,
 }));
 
-import { createHash } from "node:crypto";
 import { ApiError } from "../backend/middleware/errorHandler";
 import { CustomerPortalService, hashPortalSecret } from "../modules/customer-portal/service";
 
@@ -65,13 +67,11 @@ describe("CustomerPortalService", () => {
   it("schedules server-side delivery after issuing an access token", async () => {
     const expiresAt = new Date("2026-09-20T12:00:00.000Z");
     mockPrisma.customer.findFirst.mockResolvedValue({ id: "customer-a", email: "customer@example.com" });
-    mockPrisma.customerPortalAccessToken.create.mockResolvedValue({
+    mockTransaction.customerPortalAccessToken.create.mockResolvedValue({
       id: "access-1",
       customerId: "customer-a",
       expiresAt,
     });
-    mockSendCustomerPortalAccess.mockResolvedValue({ sent: true });
-
     const result = await new CustomerPortalService().issueAccessToken({
       orgId: "org-a",
       customerId: "customer-a",
@@ -79,40 +79,40 @@ describe("CustomerPortalService", () => {
     });
 
     expect(mockScheduleEmailInBackground).toHaveBeenCalledTimes(1);
-    expect(mockSendCustomerPortalAccess).toHaveBeenCalledWith({
-      to: "customer@example.com",
-      token: result.token,
-      expiresAt,
-    });
-    expect(mockPrisma.customerPortalAccessToken.create).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockEnqueueEmailOutbox).toHaveBeenCalledWith(
+      mockTransaction,
+      expect.objectContaining({
+        kind: "customer_portal_access",
+        orgId: "org-a",
+        userId: null,
+        payload: expect.objectContaining({ to: "customer@example.com", token: result.token }),
+      }),
+    );
+    expect(mockDispatchOutboxRow).toHaveBeenCalledWith(expect.anything(), "outbox-1");
+    expect(mockTransaction.customerPortalAccessToken.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ tokenHash: hashPortalSecret(result.token) }),
     }));
   });
 
-  it("records a sent portal access email in the delivery journal with the owning org", async () => {
+  it("enqueues a portal access outbox row with the owning org", async () => {
     const expiresAt = new Date("2026-09-20T12:00:00.000Z");
     mockPrisma.customer.findFirst.mockResolvedValue({ id: "customer-a", email: "customer@example.com" });
-    mockPrisma.customerPortalAccessToken.create.mockResolvedValue({
+    mockTransaction.customerPortalAccessToken.create.mockResolvedValue({
       id: "access-1",
       customerId: "customer-a",
       expiresAt,
     });
-    mockSendCustomerPortalAccess.mockResolvedValue({ sent: true, providerMessageId: "re_portal_123" });
-
     await new CustomerPortalService().issueAccessToken({
       orgId: "10000000-0000-0000-0000-000000000001",
       customerId: "customer-a",
       createdByUserId: "user-a",
     });
     await new Promise((resolve) => setImmediate(resolve));
-    await new Promise((resolve) => setImmediate(resolve));
 
-    expect(mockRecordOutbound).toHaveBeenCalledWith({
-      providerMessageId: "re_portal_123",
-      kind: "customer_portal_access",
-      orgId: "10000000-0000-0000-0000-000000000001",
-      recipientDigest: createHash("sha256").update("customer@example.com").digest("hex"),
-    });
+    expect(mockEnqueueEmailOutbox).toHaveBeenCalledWith(
+      mockTransaction,
+      expect.objectContaining({ kind: "customer_portal_access", orgId: "10000000-0000-0000-0000-000000000001", userId: null }),
+    );
   });
 
   it("atomically consumes an unused access token before creating a session", async () => {

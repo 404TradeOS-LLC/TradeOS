@@ -45,5 +45,8 @@ DATABASE_ADMIN_URL="$TEST_DATABASE_ADMIN_URL" APP_DB_ROLE_PASSWORD="$APP_PASSWOR
   bash "$SCRIPT_DIR/provision-app-role.sh"
 export TEST_IMPORTER_DATABASE_URL="postgresql://tradeos_importer:${IMPORTER_PASSWORD}@127.0.0.1:${PORT}/tradeos_test?schema=public"
 
+# S074: issuance enqueues sealed outbox rows and fails closed without a
+# sealing key; integration evidence uses a clearly test-only key.
+export EMAIL_OUTBOX_SEALING_KEY="$(node -e 'console.log(Buffer.alloc(32, 11).toString("base64"))')"
 export DATABASE_URL="$TEST_DATABASE_URL"
 node --max-old-space-size=4096 ./node_modules/jest/bin/jest.js --config jest.integration.config.js --runInBand
