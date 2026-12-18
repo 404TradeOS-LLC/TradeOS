@@ -600,7 +600,12 @@ test("S056 evidence is opt-in, fixture-gated, and cannot pass without explicit d
   assert.match(s056Dispatch, /s056-dispatch-report\.json/);
   assert.match(s056Dispatch, /browser\.close\(\)\.catch\(\(\) => \{\}\)/);
   assert.doesNotMatch(s056Dispatch, /storageState/);
-  assert.match(isolation, /scenario === "s056" && !foreignJobId/);
+  assert.match(isolation, /scenario === "s056" && \(!foreignJobId \|\| !foreignOwnerEmail/);
+  assert.match(isolation, /foreign job positive control/);
+  assert.match(workflow, /HAS_SMOKE_ORG_ID/);
+  assert.match(workflow, /smoke_org_id \(BETA_SMOKE_ORG_ID\) is required for s056/);
+  assert.match(validator, /foreign job positive control/);
+  assert.match(validator, /foreign job fixture existence and distinct tenant ownership were not proven/);
   assert.match(isolation, /foreign job schedule/);
   assert.match(isolation, /foreign job assignment/);
   assert.match(isolation, /headers: \{ origin: parsedBaseUrl\.origin \}/);

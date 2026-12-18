@@ -8,6 +8,7 @@ import { betaBrowserLaunchOptions, safeEvidenceError } from "./lib/browser-runti
 // a secondary UX signal, but API denial is required for PASS.
 
 import { verifyForeignProposalIsolation } from "./lib/foreign-proposal.mjs";
+import { verifyForeignJobFixture } from "./lib/foreign-job.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
@@ -40,8 +41,8 @@ if (!foreignProjectId && !foreignCustomerId && !foreignEstimateId) {
   );
 }
 
-if (scenario === "s056" && !foreignJobId) {
-  startupFailure("s056 requires BETA_FOREIGN_JOB_ID so foreign job read/schedule/assign denial can be proven explicitly.");
+if (scenario === "s056" && (!foreignJobId || !foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId)) {
+  startupFailure("s056 requires BETA_FOREIGN_JOB_ID plus dedicated foreign owner credentials and organization UUID so the foreign job fixture existence can be proven before its denial.");
 }
 
 if (scenario === "beta_pdf" && (!foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId || !foreignProposalId)) {
@@ -158,7 +159,7 @@ try {
   const context = await browser.newContext({ storageState, viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
   let foreignContext;
-  if (scenario === "beta_pdf") {
+  if (scenario === "beta_pdf" || scenario === "s056") {
     // Separate in-memory session; never persist or upload the foreign cookies.
     foreignContext = await browser.newContext();
     const foreignPage = await foreignContext.newPage();
@@ -174,6 +175,18 @@ try {
       // a login failure containing the dedicated foreign account password.
       throw new Error("Foreign fixture owner login failed; verify the dedicated nonproduction identity.");
     }
+  }
+
+  if (scenario === "s056") {
+    // Positive control first: a nonexistent job UUID 404s exactly like a
+    // real cross-tenant job, so denial probes are meaningless until the
+    // foreign owner session proves the fixture exists in a distinct tenant.
+    const fixtureProof = await verifyForeignJobFixture({ baseUrl: parsedBaseUrl.origin, jobId: foreignJobId,
+      expectedOwnerOrgId: foreignOwnerOrgId, smokeRequest: context.request, ownerRequest: foreignContext.request });
+    results.push({ name: "foreign job positive control", route: null,
+      apiRoute: `/api/proxy/jobs/${foreignJobId}`, apiStatus: fixtureProof.apiStatus,
+      pageStatus: 0, finalPath: null, deniedByApi: true, deniedByPageStatus: false,
+      deniedByRedirect: false, deniedByNotFoundUi: false, passed: true, fixtureProof });
   }
 
   for (const probe of probes) {

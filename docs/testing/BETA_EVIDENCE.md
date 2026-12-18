@@ -331,6 +331,7 @@ export BETA_EXPECTED_ENVIRONMENT=preview
 export BETA_SMOKE_EMAIL="<rc smoke identity>"
 export BETA_SMOKE_PASSWORD="<rc smoke password>"
 export BETA_SMOKE_ORG_LABEL="TradeOS Beta Smoke"
+export BETA_SMOKE_ORG_ID="<smoke organization UUID; required for s056>"
 export BETA_RC_SUPABASE_PROJECT_REF="<non-production project ref>"
 export BETA_RC_FOREIGN_PROJECT_ID="<a project id in another synthetic tenant>"
 
@@ -374,7 +375,7 @@ Actions → **Beta Evidence** → Run workflow.
 - `mode: full` captures the real evidence and creates records in the RC tenant.
 - `scenario: canonical` runs the established release workflow unchanged.
 - `scenario: s052` requires dedicated synthetic owner/admin/inactive fixtures, exact SHA correlation, and explicit Customer → ServiceAddress → Project persistence/denial proof. Until those scenario artifacts pass, validation fails closed.
-- `scenario: s056` requires the dedicated synthetic technician and foreign-job fixtures, exact SHA correlation, and explicit scheduling/dispatch proof. Until those scenario artifacts pass, validation fails closed.
+- `scenario: s056` requires the dedicated synthetic technician and foreign-job fixtures, the `smoke_org_id` input (`BETA_SMOKE_ORG_ID`; label-only tenant configuration cannot certify dispatch), the dedicated foreign owner identity (`BETA_RC_FOREIGN_OWNER_EMAIL` / `_PASSWORD` / `_ORG_ID`) so the foreign job fixture existence is proven by positive control before its read/schedule/assign denial is accepted, exact SHA correlation, and explicit scheduling/dispatch proof. Until those scenario artifacts pass, validation fails closed.
 - `scenario: s053` adds the review-first Athena certification checks and three extra
   truth/viewport-validated checkpoints (`s053-setup-required`, `s053-athena-review`,
   and `s053-athena-applied`) at every captured viewport. It forces deployment SHA
@@ -444,13 +445,21 @@ other identity. It must prove, in one run:
 - the foreign job fixture (`BETA_RC_FOREIGN_JOB_ID`, a job in a separate
   synthetic tenant) is denied 403/404 for read, schedule, and assignment,
   both in the dispatch script and in the generic tenant-isolation probes
-  (`foreign job`, `foreign job schedule`, `foreign job assignment`). The
-  ordinary foreign Customer/Project fixture requirement still applies.
+  (`foreign job`, `foreign job schedule`, `foreign job assignment`). A
+  nonexistent job UUID returns the same 404, so the tenant-isolation probe
+  first proves the fixture exists: the dedicated foreign owner identity
+  (`BETA_RC_FOREIGN_OWNER_EMAIL` / `_PASSWORD` / `_ORG_ID`) must load the
+  exact job in its verified distinct tenant (`foreign job positive
+  control`) before and after the smoke denial, and the validator refuses
+  PASS without that proof. The smoke organization ID (`smoke_org_id` /
+  `BETA_SMOKE_ORG_ID`) is likewise required for `s056` — label-only tenant
+  configuration cannot certify dispatch. The ordinary foreign
+  Customer/Project fixture requirement still applies.
 
 The dispatch script writes only masked identity metadata, synthetic record
 IDs, the probed window, and boolean checks to `s056-dispatch-report.json`.
 It never persists owner/technician storage state and never records
-credentials. Missing technician/foreign-job fixtures, a stale dispatch
+credentials. Missing technician/foreign-job/foreign-owner fixtures or smoke organization ID, a stale dispatch
 report, missing screenshots, missing exact SHA correlation, or any failed
 assertion keep S056 **NOT READY**; preflight reports missing fixtures as
 NOT READY and a full run refuses to start without them.

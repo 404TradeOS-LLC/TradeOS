@@ -239,6 +239,7 @@ jobs:
           HAS_S056_TECHNICIAN_EMAIL: ${{ secrets.BETA_RC_S056_TECHNICIAN_EMAIL != '' }}
           HAS_S056_TECHNICIAN_PASSWORD: ${{ secrets.BETA_RC_S056_TECHNICIAN_PASSWORD != '' }}
           HAS_FOREIGN_JOB: ${{ secrets.BETA_RC_FOREIGN_JOB_ID != '' }}
+          HAS_SMOKE_ORG_ID: ${{ inputs.smoke_org_id != '' }}
         run: |
           set -euo pipefail
           missing=0
@@ -271,6 +272,7 @@ jobs:
             echo "| BETA_RC_S056_TECHNICIAN_PASSWORD | ${HAS_S056_TECHNICIAN_PASSWORD} |"
             echo "| S056 technician identity | $([ "${HAS_S056_TECHNICIAN_EMAIL}" = "true" ] && [ "${HAS_S056_TECHNICIAN_PASSWORD}" = "true" ] && echo true || echo false) |"
             echo "| BETA_RC_FOREIGN_JOB_ID (required for s056) | ${HAS_FOREIGN_JOB} |"
+            echo "| smoke_org_id / BETA_SMOKE_ORG_ID (required for s056) | ${HAS_SMOKE_ORG_ID} |"
           } >> "$GITHUB_STEP_SUMMARY"
           for flag in "$HAS_EMAIL" "$HAS_PASSWORD" "$HAS_DATA_PLANE_REF"; do
             [ "$flag" = "true" ] || missing=1
@@ -286,7 +288,7 @@ jobs:
             [ "$HAS_FOREIGN_PROJECT" = "true" ] || missing=1
           fi
           if [ "$BETA_SCENARIO" = "s056" ]; then
-            for flag in "$HAS_S056_TECHNICIAN_EMAIL" "$HAS_S056_TECHNICIAN_PASSWORD" "$HAS_FOREIGN_JOB"; do
+            for flag in "$HAS_S056_TECHNICIAN_EMAIL" "$HAS_S056_TECHNICIAN_PASSWORD" "$HAS_FOREIGN_JOB" "$HAS_SMOKE_ORG_ID" "$HAS_FOREIGN_OWNER_EMAIL" "$HAS_FOREIGN_OWNER_PASSWORD" "$HAS_FOREIGN_OWNER_ORG"; do
               [ "$flag" = "true" ] || missing=1
             done
           fi
@@ -348,6 +350,14 @@ jobs:
             fi
             if [ -z "${BETA_FOREIGN_JOB_ID}" ]; then
               echo "::error::BETA_RC_FOREIGN_JOB_ID is required for the s056 cross-tenant job evidence."
+              fail=1
+            fi
+            if [ -z "${BETA_SMOKE_ORG_ID}" ]; then
+              echo "::error::smoke_org_id (BETA_SMOKE_ORG_ID) is required for s056; label-only tenant configuration cannot certify dispatch."
+              fail=1
+            fi
+            if [ -z "${BETA_FOREIGN_OWNER_EMAIL}" ] || [ -z "${BETA_FOREIGN_OWNER_PASSWORD}" ] || [ -z "${BETA_FOREIGN_OWNER_ORG_ID}" ]; then
+              echo "::error::BETA_RC_FOREIGN_OWNER_EMAIL, BETA_RC_FOREIGN_OWNER_PASSWORD, and BETA_RC_FOREIGN_OWNER_ORG_ID are required for s056 so the foreign job fixture existence can be proven before its denial."
               fail=1
             fi
           fi

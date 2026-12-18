@@ -322,6 +322,15 @@ if (scenario === "s056") {
     }
   }
 
+  const jobControl = (isolation?.probes ?? []).find((entry) => entry.name === "foreign job positive control");
+  const jobProof = jobControl?.fixtureProof;
+  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  if (jobControl?.passed !== true || jobProof?.fixtureVerified !== true || jobProof?.passed !== true ||
+      !uuid.test(jobProof?.jobId ?? "") || !uuid.test(jobProof?.smokeOrgId ?? "") || !uuid.test(jobProof?.ownerOrgId ?? "") ||
+      jobProof.ownerOrgId.toLowerCase() === jobProof.smokeOrgId.toLowerCase() || ![403, 404].includes(jobProof?.apiStatus)) {
+    scenarioFailures.push("tenant isolation: foreign job fixture existence and distinct tenant ownership were not proven");
+  }
+
   if (s056DispatchEvidence?.result !== "PASS") {
     scenarioFailures.push("dispatch evidence: S056 scheduling/dispatch report did not pass");
   }
