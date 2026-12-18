@@ -50,7 +50,9 @@ export const COMMANDER_MARKER = "<!-- tradeos-pr-commander -->";
 // Label applied (armed runs only) when a PR needs a genuine founder decision.
 export const FOUNDER_LABEL = "pr-commander:needs-founder";
 export const STAGING_PROOF_LABEL = "needs-staging-proof";
-const DO_NOT_MERGE_LABEL = "do-not-merge";
+// Canonical hold label is status:do-not-merge (.github/labels.yml); the bare
+// form is accepted too so a hold under either name blocks.
+const DO_NOT_MERGE_LABELS = ["status:do-not-merge", "do-not-merge"];
 
 // Repository variable that arms write-capable actions. The workflow and the
 // CLI treat anything other than exactly "true" as dry-run.
@@ -436,7 +438,7 @@ export function evaluateGate(snapshot, opts = {}) {
     if (rank[candidate] > rank[verdict]) verdict = candidate;
   };
 
-  if (snapshot?.labels?.includes(DO_NOT_MERGE_LABEL)) {
+  if (DO_NOT_MERGE_LABELS.some((label) => snapshot?.labels?.includes(label))) {
     reasons.push("GitHub has the do-not-merge hold label.");
     founderItems.push(`PR #${snapshot.number ?? "?"}: decide when to lift the do-not-merge hold.`);
     demote("BLOCKED");
