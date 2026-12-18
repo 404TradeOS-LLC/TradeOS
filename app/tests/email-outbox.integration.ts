@@ -159,6 +159,33 @@ describe("email outbox (real PostgreSQL, S074)", () => {
     expect(after.claimed).toBe(0);
   });
 
+  it("dead-letters a final-attempt claim whose dispatcher died before recording failure", async () => {
+    const id = await enqueueInvite(orgA, `invite-token-${randomUUID()}`);
+    // Simulate a dispatcher that claimed the fifth attempt and died: the
+    // row is 'sending' at the attempt bound with an expired lease.
+    await admin.$executeRaw`
+      update email_outbox
+      set status = 'sending', attempts = 5,
+          claimed_at = now() - interval '10 minutes',
+          claim_token = ${randomUUID()}::uuid
+      where id = ${id}::uuid`;
+    const sends: string[] = [];
+    const sender = {
+      send: async () => {
+        sends.push("sent");
+        return { sent: true, providerMessageId: `re_outbox_${id}` };
+      },
+    };
+    const summary = await dispatchEmailOutbox({ store, sender: sender as never, onlyId: id, env: dispatchEnv });
+    expect(summary.claimed).toBe(0);
+    expect(sends).toHaveLength(0);
+    const row = await readOutbox(id);
+    expect(row.status).toBe("dead_letter");
+    expect(row.attempts).toBe(5);
+    expect(row.sealed_payload).toBeNull();
+    expect(row.last_failure_code).toBe("claim_lease_expired");
+  });
+
   it("stores password-reset delivery state user-wide with no guessed tenant", async () => {
     const token = `reset-token-${randomUUID()}`;
     const id = await client.$transaction(async (tx) => {
