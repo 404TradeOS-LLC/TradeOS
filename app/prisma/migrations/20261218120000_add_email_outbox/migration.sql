@@ -152,16 +152,16 @@ BEGIN
   -- Recovery sweep: terminalize final-attempt claims whose dispatcher died
   -- before completing or recording failure. Runs on every dispatcher pass
   -- (including targeted ones) so no row stays 'sending' past its lease.
-  UPDATE public.email_outbox
+  UPDATE public.email_outbox AS expired
   SET status = 'dead_letter',
       sealed_payload = NULL,
       last_failure_code = 'claim_lease_expired',
       claimed_at = NULL,
       claim_token = NULL,
       updated_at = now()
-  WHERE status = 'sending'
-    AND attempts >= 5
-    AND claimed_at < now() - interval '5 minutes';
+  WHERE expired.status = 'sending'
+    AND expired.attempts >= 5
+    AND expired.claimed_at < now() - interval '5 minutes';
   RETURN QUERY
   UPDATE public.email_outbox AS outbox
   SET status = 'sending',
