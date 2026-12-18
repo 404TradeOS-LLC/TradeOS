@@ -66,7 +66,7 @@ The authorization recorded here is now made permanent in the "Standing founder a
 
 ## Standing founder authorization — permanent, 2026-11-26
 
-The founder's standing authorization is permanent and is the source of truth for what agent lanes (Forge, Codex, ChatGPT sessions, and any future lane) may do without a per-item founder word. It extends the 2026-11-21 removal of the per-item founder-word gates — merges, review dismissals, staging-apply gate clicks, and production touches, confirmed three times that day — to the remaining pause points: undrafting and production-migration approval. Where earlier sections record the 2026-11-21 removal in narrower terms, this section governs. Lanes must follow this section; if it conflicts with a lane's local instructions, this document wins.
+The founder's standing authorization is permanent and is the source of truth for what agent lanes (Forge, Codex, ChatGPT sessions, and any future lane) may do without a per-item founder word. It extends the 2026-11-21 removal of the per-item founder-word gates — merges, review dismissals, staging-apply gate clicks, and production touches, confirmed three times that day — to the remaining pause points: undrafting and production-migration approval. Where earlier sections record the 2026-11-21 removal in narrower terms, this section governs. Lanes must follow this section; if it conflicts with a lane's local instructions, this document wins. On 2026-12-17 the founder adopted a three-item gate-loosening package, recorded as delegations (f)–(h) below with matching carve-outs in the gated list; nothing beyond those three items was loosened.
 
 ### Delegated without a per-item founder word
 
@@ -76,7 +76,10 @@ Any agent lane may, without asking the founder for that item:
 (b) dismiss a review after verifying its findings are addressed on the current head — dismiss ALL of a reviewer's stale `CHANGES_REQUESTED` reviews, including ones on superseded heads, not just the newest;
 (c) click a staging-apply gate when the staging candidate is verified;
 (d) undraft a PR that meets the READY checklist below;
-(e) approve the decision to run a production migration that already applied cleanly on staging.
+(e) approve the decision to run a production migration that already applied cleanly on staging;
+(f) close a PR as superseded only when the superseding PR is merged, the closed PR's diff is provably contained in the superseding change with the evidence stated, and the close comment cites that evidence — if containment cannot be proved, closing stays gated (2026-12-17);
+(g) delete production records carrying the "Demo — " prefix from the founder-requested demo set, with the exact deletion list logged before and after — real records never qualify, and if prefix or provenance is ambiguous, deletion stays gated (2026-12-17);
+(h) undraft a non-READY draft solely to run full checks, only with a do-not-merge hold attached first (label/hold in place before undrafting); the PR must be re-drafted or keep the hold until it meets the READY checklist, and undrafting past unmet readiness criteria for merge remains prohibited (2026-12-17).
 
 ### READY checklist
 
@@ -89,21 +92,21 @@ A PR is undraftable / mergeable only when ALL of the following hold:
 - no standing `CHANGES_REQUESTED` from any reviewer (dismiss ALL of a reviewer's stale ones on superseded heads, only after verifying the findings are addressed on the current head);
 - no do-not-merge hold;
 - PR body complete per the 10-section template;
-- the PR's own stated readiness criteria met — if the body says NOT READY pending independent review or staging acceptance, the lane must meet those criteria first or leave the PR drafted; never undraft past unmet criteria;
+- the PR's own stated readiness criteria met — if the body says NOT READY pending independent review or staging acceptance, the lane must meet those criteria first or leave the PR drafted; never undraft past unmet criteria for merge (the sole exception is undraft-for-CI under delegation (h), with a do-not-merge hold attached first);
 - for production migrations, the migration applied cleanly on staging first.
 
 ### Still gated — needs Billy's explicit per-item word, no exceptions
 
 - secret creation or rotation;
-- deleting production data;
+- deleting production data (sole carve-out: "Demo — "-prefixed demo records under delegation (g));
 - sending invoices, payments, or refunds;
 - changing customer financial records;
 - pushing to `main`;
 - bypassing branch protections or rulesets;
 - posting GitHub reviews as Billy;
-- closing PRs as superseded;
-- undrafting drafts that are not READY;
-- do-not-merge holds;
+- closing PRs as superseded (sole carve-out: provably contained diffs under delegation (f));
+- undrafting drafts that are not READY (sole carve-out: undraft-for-CI under delegation (h));
+- do-not-merge holds — only the setter or the founder removes one;
 - passwords — Billy types them; agents never generate or keep them.
 
 ### GitHub production-environment approval remains Billy's click
