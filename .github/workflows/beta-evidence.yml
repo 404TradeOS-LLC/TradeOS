@@ -35,6 +35,7 @@ on:
           - canonical
           - s052
           - s053
+          - s056
           - beta_pdf
       rc_base_url:
         description: Approved non-production RC base URL (tradeos-costbook-web-*.vercel.app)
@@ -150,10 +151,10 @@ jobs:
       BETA_SMOKE_ORG_ID: ${{ inputs.smoke_org_id }}
       BETA_USE_TEST_ORG: ${{ inputs.use_test_org }}
       BETA_EXPECTED_SHA: ${{ inputs.expected_sha }}
-      BETA_REQUIRE_SHA_CORRELATION: ${{ inputs.scenario == 's052' || inputs.scenario == 's053' || inputs.scenario == 'beta_pdf' || inputs.require_sha_correlation }}
+      BETA_REQUIRE_SHA_CORRELATION: ${{ inputs.scenario == 's052' || inputs.scenario == 's053' || inputs.scenario == 's056' || inputs.scenario == 'beta_pdf' || inputs.require_sha_correlation }}
       BETA_RC_DEPLOYMENT_URL: ${{ vars.BETA_RC_DEPLOYMENT_URL }}
       # BETA_RC_DEPLOYMENT_SHA is consulted only when
-      # BETA_REQUIRE_SHA_CORRELATION is true (s052/s053/beta_pdf); the
+      # BETA_REQUIRE_SHA_CORRELATION is true (s052/s053/s056/beta_pdf); the
       # staging path ignores it and proves the SHA from live runtime
       # identity instead. The variable is set but updated only out-of-band.
       BETA_RC_DEPLOYMENT_SHA: ${{ vars.BETA_RC_DEPLOYMENT_SHA }}
@@ -173,6 +174,9 @@ jobs:
       BETA_FOREIGN_CUSTOMER_ID: ${{ secrets.BETA_RC_FOREIGN_CUSTOMER_ID }}
       BETA_FOREIGN_PROJECT_ID: ${{ secrets.BETA_RC_FOREIGN_PROJECT_ID }}
       BETA_FOREIGN_ESTIMATE_ID: ${{ secrets.BETA_RC_FOREIGN_ESTIMATE_ID }}
+      BETA_S056_TECHNICIAN_EMAIL: ${{ secrets.BETA_RC_S056_TECHNICIAN_EMAIL }}
+      BETA_S056_TECHNICIAN_PASSWORD: ${{ secrets.BETA_RC_S056_TECHNICIAN_PASSWORD }}
+      BETA_FOREIGN_JOB_ID: ${{ secrets.BETA_RC_FOREIGN_JOB_ID }}
       BETA_ALLOW_MUTATIONS: ${{ inputs.mode == 'full' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -232,6 +236,9 @@ jobs:
           HAS_S052_INACTIVE_PASSWORD: ${{ secrets.BETA_RC_S052_INACTIVE_PASSWORD != '' }}
           HAS_FOREIGN_CUSTOMER: ${{ secrets.BETA_RC_FOREIGN_CUSTOMER_ID != '' }}
           HAS_FOREIGN_PROJECT_S052: ${{ secrets.BETA_RC_FOREIGN_PROJECT_ID != '' }}
+          HAS_S056_TECHNICIAN_EMAIL: ${{ secrets.BETA_RC_S056_TECHNICIAN_EMAIL != '' }}
+          HAS_S056_TECHNICIAN_PASSWORD: ${{ secrets.BETA_RC_S056_TECHNICIAN_PASSWORD != '' }}
+          HAS_FOREIGN_JOB: ${{ secrets.BETA_RC_FOREIGN_JOB_ID != '' }}
         run: |
           set -euo pipefail
           missing=0
@@ -260,6 +267,10 @@ jobs:
             echo "| Beta PDF foreign Proposal | ${HAS_FOREIGN_PROPOSAL} |"
             echo "| S052 foreign Customer | ${HAS_FOREIGN_CUSTOMER} |"
             echo "| S052 foreign Project | ${HAS_FOREIGN_PROJECT_S052} |"
+            echo "| BETA_RC_S056_TECHNICIAN_EMAIL | ${HAS_S056_TECHNICIAN_EMAIL} |"
+            echo "| BETA_RC_S056_TECHNICIAN_PASSWORD | ${HAS_S056_TECHNICIAN_PASSWORD} |"
+            echo "| S056 technician identity | $([ "${HAS_S056_TECHNICIAN_EMAIL}" = "true" ] && [ "${HAS_S056_TECHNICIAN_PASSWORD}" = "true" ] && echo true || echo false) |"
+            echo "| BETA_RC_FOREIGN_JOB_ID (required for s056) | ${HAS_FOREIGN_JOB} |"
           } >> "$GITHUB_STEP_SUMMARY"
           for flag in "$HAS_EMAIL" "$HAS_PASSWORD" "$HAS_DATA_PLANE_REF"; do
             [ "$flag" = "true" ] || missing=1
@@ -273,6 +284,11 @@ jobs:
             [ "$HAS_FOREIGN_ESTIMATE" = "true" ] || missing=1
           else
             [ "$HAS_FOREIGN_PROJECT" = "true" ] || missing=1
+          fi
+          if [ "$BETA_SCENARIO" = "s056" ]; then
+            for flag in "$HAS_S056_TECHNICIAN_EMAIL" "$HAS_S056_TECHNICIAN_PASSWORD" "$HAS_FOREIGN_JOB"; do
+              [ "$flag" = "true" ] || missing=1
+            done
           fi
           if [ "$BETA_SCENARIO" = "beta_pdf" ]; then
             for flag in "$HAS_FOREIGN_CUSTOMER" "$HAS_FOREIGN_PROJECT_S052" "$HAS_FOREIGN_ESTIMATE" "$HAS_FOREIGN_PROPOSAL" "$HAS_FOREIGN_OWNER_EMAIL" "$HAS_FOREIGN_OWNER_PASSWORD" "$HAS_FOREIGN_OWNER_ORG"; do
@@ -322,6 +338,16 @@ jobs:
             fi
             if [ -z "${BETA_FOREIGN_CUSTOMER_ID}" ] || [ -z "${BETA_FOREIGN_PROJECT_ID}" ]; then
               echo "::error::BETA_RC_FOREIGN_CUSTOMER_ID and BETA_RC_FOREIGN_PROJECT_ID are both required for the s052 cross-tenant evidence."
+              fail=1
+            fi
+          fi
+          if [ "$BETA_SCENARIO" = "s056" ]; then
+            if [ -z "${BETA_S056_TECHNICIAN_EMAIL}" ] || [ -z "${BETA_S056_TECHNICIAN_PASSWORD}" ]; then
+              echo "::error::BETA_RC_S056_TECHNICIAN_EMAIL and BETA_RC_S056_TECHNICIAN_PASSWORD are required for the s056 technician dispatch evidence."
+              fail=1
+            fi
+            if [ -z "${BETA_FOREIGN_JOB_ID}" ]; then
+              echo "::error::BETA_RC_FOREIGN_JOB_ID is required for the s056 cross-tenant job evidence."
               fail=1
             fi
           fi
@@ -378,6 +404,10 @@ jobs:
       - name: Capture S052 admin and inactive-membership evidence
         if: ${{ inputs.mode == 'full' && inputs.scenario == 's052' }}
         run: node scripts/beta-evidence/s052-role-evidence.mjs
+
+      - name: Capture S056 scheduling and dispatch evidence
+        if: ${{ inputs.mode == 'full' && inputs.scenario == 's056' }}
+        run: node scripts/beta-evidence/s056-dispatch-evidence.mjs
 
       - name: Validate artifacts and write metadata
         if: ${{ always() && inputs.mode == 'full' }}

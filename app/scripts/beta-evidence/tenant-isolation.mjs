@@ -20,6 +20,7 @@ const foreignCustomerId = process.env.BETA_FOREIGN_CUSTOMER_ID;
 const foreignProjectId = process.env.BETA_FOREIGN_PROJECT_ID;
 const foreignEstimateId = process.env.BETA_FOREIGN_ESTIMATE_ID;
 const foreignProposalId = process.env.BETA_FOREIGN_PROPOSAL_ID;
+const foreignJobId = process.env.BETA_FOREIGN_JOB_ID;
 const foreignOwnerEmail = process.env.BETA_FOREIGN_OWNER_EMAIL;
 const foreignOwnerPassword = process.env.BETA_FOREIGN_OWNER_PASSWORD;
 const foreignOwnerOrgId = process.env.BETA_FOREIGN_OWNER_ORG_ID;
@@ -37,6 +38,10 @@ if (!foreignProjectId && !foreignCustomerId && !foreignEstimateId) {
     "At least one of BETA_FOREIGN_CUSTOMER_ID, BETA_FOREIGN_PROJECT_ID, or BETA_FOREIGN_ESTIMATE_ID is required. " +
       "Tenant isolation cannot be proven without a known foreign resource identifier.",
   );
+}
+
+if (scenario === "s056" && !foreignJobId) {
+  startupFailure("s056 requires BETA_FOREIGN_JOB_ID so foreign job read/schedule/assign denial can be proven explicitly.");
 }
 
 if (scenario === "beta_pdf" && (!foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId || !foreignProposalId)) {
@@ -98,6 +103,34 @@ const probes = [
   scenario === "beta_pdf" && foreignProposalId
     ? { name: "foreign proposal PDF", route: null, apiRoute: `/api/documents/proposals/${foreignProposalId}/pdf`, method: "GET" }
     : null,
+  // S056: the foreign job must be unreachable for read, schedule, and
+  // assignment. There is no browser job-detail route, so these are
+  // API-boundary probes only. The assignment probe uses a syntactically
+  // valid non-member user id: the service resolves the org-scoped job
+  // before checking assignability, so a foreign job is denied 403/404
+  // without ever creating an assignment if the fixture were misprovisioned
+  // into the smoke tenant (that case fails closed with 409 instead).
+  scenario === "s056" && foreignJobId
+    ? { name: "foreign job", route: null, apiRoute: `/api/proxy/jobs/${foreignJobId}`, method: "GET" }
+    : null,
+  scenario === "s056" && foreignJobId
+    ? {
+        name: "foreign job schedule",
+        route: null,
+        apiRoute: `/api/proxy/jobs/${foreignJobId}/schedule`,
+        method: "PUT",
+        body: { scheduledStart: "2030-01-01T10:00:00.000Z", scheduledEnd: "2030-01-01T12:00:00.000Z" },
+      }
+    : null,
+  scenario === "s056" && foreignJobId
+    ? {
+        name: "foreign job assignment",
+        route: null,
+        apiRoute: `/api/proxy/jobs/${foreignJobId}/assignments`,
+        method: "POST",
+        body: { userId: "00000000-0000-4000-8000-000000000000", assignmentRole: "technician" },
+      }
+    : null,
 ].filter(Boolean);
 
 // A configuration that supplies only BETA_FOREIGN_ESTIMATE_ID satisfies the
@@ -153,6 +186,11 @@ try {
     const apiResponse = fixtureProof ? { status: () => fixtureProof.apiStatus } : await context.request.fetch(new URL(probe.apiRoute, parsedBaseUrl).toString(), {
       method: probe.method ?? "GET",
       ...(probe.body ? { data: probe.body } : {}),
+      // The shipped proxy rejects mutations with a missing or foreign
+      // Origin (S059 lesson); without the same-origin value a mutation
+      // probe would be denied by the origin guard instead of proving the
+      // backend tenant boundary.
+      ...((probe.method ?? "GET") === "GET" ? {} : { headers: { origin: parsedBaseUrl.origin } }),
       timeout: 60_000,
     });
     const apiStatus = apiResponse.status();

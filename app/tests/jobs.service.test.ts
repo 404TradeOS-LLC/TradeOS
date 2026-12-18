@@ -1996,4 +1996,558 @@ describe("JobsService", () => {
       );
     });
   });
+
+  // S056 scheduling/dispatch certification coverage: conflict preview,
+  // conflict override paths on schedule, assignment basics, the
+  // technician permission matrix, and cross-tenant denial.
+  describe("S056 scheduling and dispatch certification", () => {
+    const owner = { userId: "owner-1", orgId: "org-1", role: "owner" } as const;
+    const dispatcher = { userId: "dispatcher-1", orgId: "org-1", role: "dispatcher" } as const;
+    const technician = { userId: "tech-1", orgId: "org-1", role: "technician" } as const;
+
+    const conflictRow = {
+      userId: "tech-1",
+      user: { fullName: "Tech One" },
+      jobId: "job-99",
+      job: {
+        id: "job-99",
+        jobNumber: "JOB-2026-000099",
+        title: "Conflicting Job",
+        scheduledStart: new Date("2026-07-17T13:30:00.000Z"),
+        scheduledEnd: new Date("2026-07-17T14:30:00.000Z"),
+      },
+    };
+
+    function assignmentRow(overrides: Record<string, unknown> = {}) {
+      return {
+        id: "assignment-1",
+        orgId: "org-1",
+        jobId: "job-1",
+        userId: "tech-1",
+        assignmentRole: "technician",
+        isLead: false,
+        assignedAt: new Date("2026-07-15T12:00:00.000Z"),
+        assignedById: "dispatcher-1",
+        acceptedAt: null,
+        declinedAt: null,
+        removedAt: null,
+        createdAt: new Date("2026-07-15T12:00:00.000Z"),
+        updatedAt: new Date("2026-07-15T12:00:00.000Z"),
+        user: { id: "tech-1", fullName: "Tech One", email: "tech@example.com" },
+        ...overrides,
+      };
+    }
+
+    describe("getScheduleConflicts", () => {
+      it("reports technician-mode overlaps and excludes jobs that merely touch the window edges", async () => {
+        // The mock emulates Prisma applying the half-open where clause
+        // (scheduledStart < windowEnd, scheduledEnd > windowStart) and
+        // the orderBy, so a job ending exactly at the window start or
+        // starting exactly at the window end is not a conflict, while
+        // genuinely overlapping jobs are. The where/orderBy assertions
+        // below pin the query that makes the real database do this.
+        const candidate = (jobId: string, start: string, end: string) => ({
+          userId: "tech-1",
+          user: { fullName: "Tech One" },
+          jobId,
+          job: {
+            id: jobId,
+            jobNumber: `JOB-2026-${jobId}`,
+            title: `Job ${jobId}`,
+            scheduledStart: new Date(start),
+            scheduledEnd: new Date(end),
+          },
+        });
+        const candidates = [
+          candidate("job-inside", "2026-07-16T13:30:00.000Z", "2026-07-16T14:30:00.000Z"),
+          candidate("job-adjacent-after", "2026-07-16T15:00:00.000Z", "2026-07-16T16:00:00.000Z"),
+          candidate("job-overlap-before", "2026-07-16T12:00:00.000Z", "2026-07-16T14:00:00.000Z"),
+          candidate("job-adjacent-before", "2026-07-16T11:00:00.000Z", "2026-07-16T13:00:00.000Z"),
+        ];
+        mockDb.jobAssignment.findMany.mockImplementation(async (query: any) =>
+          candidates
+            .filter(
+              (row) =>
+                row.job.scheduledStart < query.where.job.scheduledStart.lt &&
+                row.job.scheduledEnd > query.where.job.scheduledEnd.gt
+            )
+            .sort((a, b) => a.job.scheduledStart.getTime() - b.job.scheduledStart.getTime())
+        );
+        const service = new JobsService(mockDb as never);
+
+        const result = await service.getScheduleConflicts({
+          orgId: "org-1",
+          actor: dispatcher,
+          technicianId: "tech-1",
+          scheduledFrom: new Date("2026-07-16T13:00:00.000Z"),
+          scheduledTo: new Date("2026-07-16T15:00:00.000Z"),
+        });
+
+        expect(result.conflicts.map((conflict) => conflict.conflictingJobId)).toEqual([
+          "job-overlap-before",
+          "job-inside",
+        ]);
+        expect(result.conflicts[0]).toMatchObject({
+          type: "technician_overlap",
+          technicianId: "tech-1",
+          technicianName: "Tech One",
+          conflictingScheduledStart: "2026-07-16T12:00:00.000Z",
+          conflictingScheduledEnd: "2026-07-16T14:00:00.000Z",
+        });
+        const query = mockDb.jobAssignment.findMany.mock.calls[0][0];
+        expect(query.where).toMatchObject({
+          orgId: "org-1",
+          userId: { in: ["tech-1"] },
+          removedAt: null,
+          declinedAt: null,
+          job: {
+            archivedAt: null,
+            scheduledStart: { lt: new Date("2026-07-16T15:00:00.000Z") },
+            scheduledEnd: { gt: new Date("2026-07-16T13:00:00.000Z") },
+          },
+        });
+        // Deterministic ordering is enforced by the query, not by chance.
+        expect(query.orderBy).toEqual([{ userId: "asc" }, { job: { scheduledStart: "asc" } }]);
+      });
+
+      it("does not flag back-to-back jobs in the org-wide preview, but flags a real overlap", async () => {
+        const row = (jobId: string, start: string, end: string) => ({
+          userId: "tech-1",
+          user: { fullName: "Tech One" },
+          jobId,
+          job: {
+            id: jobId,
+            jobNumber: `JOB-2026-${jobId}`,
+            title: `Job ${jobId}`,
+            scheduledStart: new Date(start),
+            scheduledEnd: new Date(end),
+          },
+        });
+        mockDb.jobAssignment.findMany.mockResolvedValue([
+          row("job-a", "2026-07-16T09:00:00.000Z", "2026-07-16T11:00:00.000Z"),
+          // Starts exactly when job-a ends: adjacent, not a conflict.
+          row("job-b", "2026-07-16T11:00:00.000Z", "2026-07-16T13:00:00.000Z"),
+          row("job-c", "2026-07-16T12:30:00.000Z", "2026-07-16T14:00:00.000Z"),
+        ]);
+        const service = new JobsService(mockDb as never);
+
+        const result = await service.getScheduleConflicts({
+          orgId: "org-1",
+          actor: owner,
+          scheduledFrom: new Date("2026-07-16T08:00:00.000Z"),
+          scheduledTo: new Date("2026-07-16T17:00:00.000Z"),
+        });
+
+        expect(result.conflicts).toHaveLength(1);
+        expect(result.conflicts[0]).toMatchObject({
+          technicianId: "tech-1",
+          conflictingJobId: "job-c",
+        });
+        const query = mockDb.jobAssignment.findMany.mock.calls[0][0];
+        expect(query.where.orgId).toBe("org-1");
+        expect(query.orderBy).toEqual([{ userId: "asc" }, { job: { scheduledStart: "asc" } }]);
+      });
+
+      it.each([
+        ["owner", true],
+        ["admin", true],
+        ["dispatcher", false],
+      ] as const)("reports overrideAllowed for a %s actor as %s", async (role, overrideAllowed) => {
+        mockDb.jobAssignment.findMany.mockResolvedValue([]);
+        const service = new JobsService(mockDb as never);
+
+        const result = await service.getScheduleConflicts({
+          orgId: "org-1",
+          actor: { userId: "actor-1", role },
+          technicianId: "tech-1",
+          scheduledFrom: new Date("2026-07-16T13:00:00.000Z"),
+          scheduledTo: new Date("2026-07-16T15:00:00.000Z"),
+        });
+
+        expect(result).toEqual({ conflicts: [], overrideAllowed });
+      });
+
+      it.each([
+        ["equal bounds", "2026-07-16T13:00:00.000Z", "2026-07-16T13:00:00.000Z"],
+        ["reversed bounds", "2026-07-16T15:00:00.000Z", "2026-07-16T13:00:00.000Z"],
+      ])("rejects an invalid range (%s) with 400 before querying", async (_label, from, to) => {
+        const service = new JobsService(mockDb as never);
+
+        await expect(
+          service.getScheduleConflicts({
+            orgId: "org-1",
+            actor: dispatcher,
+            technicianId: "tech-1",
+            scheduledFrom: new Date(from),
+            scheduledTo: new Date(to),
+          })
+        ).rejects.toMatchObject({
+          statusCode: 400,
+          message: "scheduledTo must be later than scheduledFrom",
+        });
+        expect(mockDb.jobAssignment.findMany).not.toHaveBeenCalled();
+      });
+
+      it("forbids a technician from reading the conflict preview", async () => {
+        const service = new JobsService(mockDb as never);
+
+        await expect(
+          service.getScheduleConflicts({
+            orgId: "org-1",
+            actor: technician,
+            technicianId: "tech-1",
+            scheduledFrom: new Date("2026-07-16T13:00:00.000Z"),
+            scheduledTo: new Date("2026-07-16T15:00:00.000Z"),
+          })
+        ).rejects.toMatchObject({ statusCode: 403 });
+        expect(mockDb.jobAssignment.findMany).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("schedule conflict enforcement and override", () => {
+      // applySchedule reads the job's assignments (select userId) and then
+      // collects conflicts (include user/job) through the same delegate.
+      function mockAssignedJobWithConflict() {
+        mockDb.job.findFirst.mockResolvedValue({ ...scheduledJob });
+        mockDb.jobAssignment.findMany.mockImplementation(async (query: any) =>
+          query.select ? [{ userId: "tech-1" }] : [conflictRow]
+        );
+      }
+
+      const conflictingWindow = {
+        scheduledStart: new Date("2026-07-17T13:00:00.000Z"),
+        scheduledEnd: new Date("2026-07-17T15:00:00.000Z"),
+      };
+
+      it("rejects rescheduling into a technician conflict with 409 schedule_conflict and no write", async () => {
+        mockAssignedJobWithConflict();
+        const service = new JobsService(mockDb as never);
+
+        await expect(
+          service.reschedule("job-1", { orgId: "org-1", actor: dispatcher, ...conflictingWindow })
+        ).rejects.toMatchObject({
+          statusCode: 409,
+          message: "Schedule conflict detected",
+          details: {
+            code: "schedule_conflict",
+            conflicts: [
+              expect.objectContaining({
+                type: "technician_overlap",
+                technicianId: "tech-1",
+                conflictingJobId: "job-99",
+              }),
+            ],
+          },
+        });
+        expect(mockDb.job.update).not.toHaveBeenCalled();
+        expect(mockDb.activityEvent.create).not.toHaveBeenCalled();
+      });
+
+      it("lets an owner override a schedule conflict with a reason and records the override", async () => {
+        mockAssignedJobWithConflict();
+        mockDb.job.update.mockResolvedValue({ ...scheduledJob, ...conflictingWindow });
+        const service = new JobsService(mockDb as never);
+
+        const job = await service.schedule("job-1", {
+          orgId: "org-1",
+          actor: owner,
+          ...conflictingWindow,
+          overrideConflict: true,
+          overrideReason: "Customer can only do this slot",
+        });
+
+        expect(job.status).toBe("scheduled");
+        expect(mockDb.job.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              status: "scheduled",
+              scheduledStart: conflictingWindow.scheduledStart,
+              scheduledEnd: conflictingWindow.scheduledEnd,
+            }),
+          })
+        );
+        expect(mockDb.activityEvent.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              eventType: "job.schedule_conflict_overridden",
+              description: "Customer can only do this slot",
+              metadataJson: {
+                conflicts: [expect.objectContaining({ conflictingJobId: "job-99" })],
+              },
+            }),
+          })
+        );
+      });
+
+      it("rejects an owner override without a reason with 400 and no write", async () => {
+        mockAssignedJobWithConflict();
+        const service = new JobsService(mockDb as never);
+
+        await expect(
+          service.schedule("job-1", {
+            orgId: "org-1",
+            actor: owner,
+            ...conflictingWindow,
+            overrideConflict: true,
+            overrideReason: "   ",
+          })
+        ).rejects.toMatchObject({
+          statusCode: 400,
+          message: "An override reason is required when overriding schedule conflicts",
+        });
+        expect(mockDb.job.update).not.toHaveBeenCalled();
+        expect(mockDb.activityEvent.create).not.toHaveBeenCalled();
+      });
+
+      it("forbids a dispatcher from overriding a schedule conflict even with a reason", async () => {
+        mockAssignedJobWithConflict();
+        const service = new JobsService(mockDb as never);
+
+        await expect(
+          service.schedule("job-1", {
+            orgId: "org-1",
+            actor: dispatcher,
+            ...conflictingWindow,
+            overrideConflict: true,
+            overrideReason: "Force it through",
+          })
+        ).rejects.toMatchObject({
+          statusCode: 403,
+          message: "Only owners and admins can override schedule conflicts",
+        });
+        expect(mockDb.job.update).not.toHaveBeenCalled();
+        expect(mockDb.activityEvent.create).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("assignment list/update/remove basics", () => {
+      it("lists active assignments lead-first with an org-scoped query", async () => {
+        mockDb.jobAssignment.findMany.mockResolvedValue([
+          assignmentRow({ id: "assignment-1", assignmentRole: "lead", isLead: true }),
+          assignmentRow({
+            id: "assignment-2",
+            userId: "tech-2",
+            user: { id: "tech-2", fullName: "Tech Two", email: "tech2@example.com" },
+          }),
+        ]);
+        const service = new JobsService(mockDb as never);
+
+        const assignments = await service.listAssignments("job-1", "org-1", dispatcher);
+
+        expect(assignments.map((assignment) => assignment.id)).toEqual(["assignment-1", "assignment-2"]);
+        expect(assignments[0]).toMatchObject({
+          userId: "tech-1",
+          assignmentRole: "lead",
+          isLead: true,
+          user: { id: "tech-1", fullName: "Tech One", email: "tech@example.com" },
+        });
+        expect(mockDb.jobAssignment.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { jobId: "job-1", orgId: "org-1", removedAt: null, declinedAt: null },
+            orderBy: [{ isLead: "desc" }, { createdAt: "asc" }],
+          })
+        );
+      });
+
+      it("updates an assignment's role and lead flag and records the change", async () => {
+        mockDb.jobAssignment.findFirst.mockResolvedValue(assignmentRow());
+        mockDb.jobAssignment.update.mockResolvedValue(
+          assignmentRow({ assignmentRole: "lead", isLead: true })
+        );
+        const service = new JobsService(mockDb as never);
+
+        const updated = await service.updateAssignment("job-1", "assignment-1", {
+          orgId: "org-1",
+          actor: dispatcher,
+          assignmentRole: "lead",
+          isLead: true,
+        });
+
+        expect(updated).toMatchObject({ id: "assignment-1", assignmentRole: "lead", isLead: true });
+        expect(mockDb.jobAssignment.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { id: "assignment-1" },
+            data: { assignmentRole: "lead", isLead: true },
+          })
+        );
+        expect(mockDb.activityEvent.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              eventType: "job.updated",
+              metadataJson: expect.objectContaining({
+                assignmentId: "assignment-1",
+                previousAssignmentRole: "technician",
+                nextAssignmentRole: "lead",
+                previousIsLead: false,
+                nextIsLead: true,
+              }),
+            }),
+          })
+        );
+      });
+
+      it("returns 404 updating an assignment that does not exist on the job", async () => {
+        mockDb.jobAssignment.findFirst.mockResolvedValue(null);
+        const service = new JobsService(mockDb as never);
+
+        await expect(
+          service.updateAssignment("job-1", "assignment-missing", {
+            orgId: "org-1",
+            actor: dispatcher,
+            isLead: true,
+          })
+        ).rejects.toMatchObject({ statusCode: 404 });
+        expect(mockDb.jobAssignment.update).not.toHaveBeenCalled();
+      });
+
+      it("soft-removes an assignment and records the removal", async () => {
+        mockDb.jobAssignment.findFirst.mockResolvedValue(assignmentRow());
+        mockDb.jobAssignment.update.mockResolvedValue(assignmentRow({ removedAt: new Date() }));
+        const service = new JobsService(mockDb as never);
+
+        await service.removeAssignment("job-1", "assignment-1", {
+          orgId: "org-1",
+          actor: dispatcher,
+        });
+
+        expect(mockDb.jobAssignment.update).toHaveBeenCalledWith({
+          where: { id: "assignment-1" },
+          data: { removedAt: expect.any(Date) },
+        });
+        expect(mockDb.activityEvent.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              eventType: "job.assignment_removed",
+              metadataJson: { assignmentId: "assignment-1", userId: "tech-1" },
+            }),
+          })
+        );
+      });
+
+      it("returns 404 removing an assignment that does not exist on the job", async () => {
+        mockDb.jobAssignment.findFirst.mockResolvedValue(null);
+        const service = new JobsService(mockDb as never);
+
+        await expect(
+          service.removeAssignment("job-1", "assignment-missing", {
+            orgId: "org-1",
+            actor: dispatcher,
+          })
+        ).rejects.toMatchObject({ statusCode: 404 });
+        expect(mockDb.jobAssignment.update).not.toHaveBeenCalled();
+        expect(mockDb.activityEvent.create).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("technician permission matrix", () => {
+      it.each([
+        [
+          "create",
+          (service: JobsService) =>
+            service.create({
+              orgId: "org-1",
+              actor: technician,
+              projectId: "project-1",
+              customerId: "customer-1",
+              serviceAddressId: "address-1",
+              title: "Tech-created job",
+              jobType: "HVAC Service",
+            }),
+        ],
+        [
+          "schedule",
+          (service: JobsService) =>
+            service.schedule("job-1", {
+              orgId: "org-1",
+              actor: technician,
+              scheduledStart: new Date("2026-07-17T13:00:00.000Z"),
+              scheduledEnd: new Date("2026-07-17T15:00:00.000Z"),
+            }),
+        ],
+        [
+          "assign",
+          (service: JobsService) =>
+            service.addAssignment("job-1", {
+              orgId: "org-1",
+              actor: technician,
+              userId: "tech-2",
+              assignmentRole: "technician",
+            }),
+        ],
+        [
+          "remove assignment",
+          (service: JobsService) =>
+            service.removeAssignment("job-1", "assignment-1", {
+              orgId: "org-1",
+              actor: technician,
+            }),
+        ],
+        [
+          "dispatch",
+          (service: JobsService) =>
+            service.dispatch("job-1", { orgId: "org-1", actor: technician }),
+        ],
+      ] as const)("forbids a technician from %s with 403 before any database work", async (_label, act) => {
+        const service = new JobsService(mockDb as never);
+
+        await expect(act(service)).rejects.toMatchObject({
+          statusCode: 403,
+          message: "You do not have permission to perform this action",
+        });
+        expect(mockDb.job.findFirst).not.toHaveBeenCalled();
+        expect(mockDb.job.create).not.toHaveBeenCalled();
+        expect(mockDb.job.update).not.toHaveBeenCalled();
+        expect(mockDb.jobAssignment.create).not.toHaveBeenCalled();
+        expect(mockDb.jobAssignment.update).not.toHaveBeenCalled();
+        expect(mockDb.activityEvent.create).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("cross-tenant denial", () => {
+      // The org-scoped lookup returns nothing for another tenant's job,
+      // so every entry point answers the same 404 as a missing job and
+      // never leaks existence across organizations.
+      it.each([
+        ["get", (service: JobsService) => service.getById("org-1", "job-foreign", dispatcher)],
+        [
+          "schedule",
+          (service: JobsService) =>
+            service.schedule("job-foreign", {
+              orgId: "org-1",
+              actor: dispatcher,
+              scheduledStart: new Date("2026-07-17T13:00:00.000Z"),
+              scheduledEnd: new Date("2026-07-17T15:00:00.000Z"),
+            }),
+        ],
+        [
+          "assign",
+          (service: JobsService) =>
+            service.addAssignment("job-foreign", {
+              orgId: "org-1",
+              actor: dispatcher,
+              userId: "tech-1",
+              assignmentRole: "technician",
+            }),
+        ],
+        [
+          "dispatch",
+          (service: JobsService) =>
+            service.dispatch("job-foreign", { orgId: "org-1", actor: dispatcher }),
+        ],
+      ] as const)("returns 404 for a foreign-tenant job on %s with an org-scoped lookup", async (_label, act) => {
+        mockDb.job.findFirst.mockResolvedValue(null);
+        const service = new JobsService(mockDb as never);
+
+        await expect(act(service)).rejects.toMatchObject({ statusCode: 404 });
+        expect(mockDb.job.findFirst).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: expect.objectContaining({ id: "job-foreign", orgId: "org-1" }),
+          })
+        );
+        expect(mockDb.job.update).not.toHaveBeenCalled();
+        expect(mockDb.jobAssignment.create).not.toHaveBeenCalled();
+        expect(mockDb.activityEvent.create).not.toHaveBeenCalled();
+      });
+    });
+  });
 });

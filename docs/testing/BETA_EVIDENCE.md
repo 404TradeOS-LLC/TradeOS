@@ -20,7 +20,7 @@ staging evidence at all: on the staging path the resolver no longer
 consults the variable — it is set but updated only out-of-band (no workflow
 sets it), and a stale value used to fail every staging push before any live
 check ran. The variable is still consulted, as defence in depth, when
-`require_sha_correlation` is set (`s052`, `s053`, `beta_pdf`): if it is
+`require_sha_correlation` is set (`s052`, `s053`, `s056`, `beta_pdf`): if it is
 supplied there and conflicts, the resolver still refuses it.
 `rc-target.json` records `shaCorrelationSource=live-staging-web-api`. Preview correlation retains its
 existing configured-metadata path. This is live configuration/source binding,
@@ -37,6 +37,15 @@ pricing → save/reload → finalize → proposal → contract → invoice — s
 reproducibly, and legibly across desktop, small desktop, tablet, and mobile.
 
 The workflow also supports an opt-in `s052` scenario for Customer → ServiceAddress → Project certification. It is certification-only: it reuses the shipped Customer/Project contracts and requires dedicated synthetic owner, admin, inactive-membership, and foreign-tenant fixtures. Missing fixtures are **NOT READY**, never a reason to substitute a founder account or weaken tenant checks. A full S052 result must carry exact deployment-SHA correlation and explicit passing evidence for owner/admin Customer→Project persistence plus inactive-membership denial before the validator can report scenario PASS.
+
+The workflow also supports an opt-in `s056` scenario for project-to-job
+scheduling and dispatch certification. It is certification-only: it reuses the
+shipped Job/schedule/assignment contracts and requires a dedicated synthetic
+technician fixture plus a foreign-tenant job fixture. Missing fixtures are
+**NOT READY**, never a reason to substitute a founder account or weaken tenant
+checks. A full S056 result must carry exact deployment-SHA correlation and
+explicit passing dispatch evidence before the validator can report scenario
+PASS. See the S056 certification scenario section below.
 
 The workflow also supports an opt-in `s053` scenario. That scenario keeps the
 canonical workflow intact but adds Scope → Athena → explicit human review →
@@ -102,6 +111,7 @@ resolve RC target  ->  authenticate  ->  capture per viewport  ->  validate  -> 
 | Authenticate | `auth-setup.mjs` | Real login through the shipped form; validate the session; write storage state outside the repo |
 | Capture | `capture-evidence.mjs` | Drive the canonical workflow at one viewport, asserting business meaning and capturing checkpoints |
 | S052 roles | `s052-role-evidence.mjs` | For `s052` only, prove dedicated admin Customer→Project behavior at 1440/1024/768/390 and inactive-membership denial without persisting role storage state |
+| S056 dispatch | `s056-dispatch-evidence.mjs` | For `s056` only, prove job creation/schedule/assignment/conflicts/reschedule/dispatch, technician Field visibility and permission boundaries, and foreign-job denial at 1440/768/390 without persisting technician storage state |
 | Isolate | `tenant-isolation.mjs` | Prove the smoke identity cannot read another tenant's resources |
 | Validate | `validate-artifacts.mjs` | Verify the artifact bundle, emit `metadata.json` and the Actions summary |
 | Orchestrate | `run.mjs` | Local entrypoint (`npm run beta:evidence`) |
@@ -284,6 +294,9 @@ the foreign-resource ids surfaces as the tenant-isolation probe refusing to run.
 | `BETA_RC_S052_ADMIN_PASSWORD` | `BETA_S052_ADMIN_PASSWORD` | secret | `s052-role-evidence.mjs` | `s052` full runs |
 | `BETA_RC_S052_INACTIVE_EMAIL` | `BETA_S052_INACTIVE_EMAIL` | secret | `s052-role-evidence.mjs` | `s052` full runs |
 | `BETA_RC_S052_INACTIVE_PASSWORD` | `BETA_S052_INACTIVE_PASSWORD` | secret | `s052-role-evidence.mjs` | `s052` full runs |
+| `BETA_RC_S056_TECHNICIAN_EMAIL` | `BETA_S056_TECHNICIAN_EMAIL` | secret | `s056-dispatch-evidence.mjs` | `s056` full runs |
+| `BETA_RC_S056_TECHNICIAN_PASSWORD` | `BETA_S056_TECHNICIAN_PASSWORD` | secret | `s056-dispatch-evidence.mjs` | `s056` full runs |
+| `BETA_RC_FOREIGN_JOB_ID` | `BETA_FOREIGN_JOB_ID` | secret | `s056-dispatch-evidence.mjs`, `tenant-isolation.mjs` | `s056` full runs |
 | `BETA_RC_SUPABASE_PROJECT_REF` | `BETA_RC_SUPABASE_PROJECT_REF` | secret | `resolve-rc-target.mjs` | full runs |
 | `BETA_RC_FOREIGN_PROJECT_ID` | `BETA_FOREIGN_PROJECT_ID` | secret | `tenant-isolation.mjs` | full runs (or `_CUSTOMER_ID`) |
 | `BETA_RC_FOREIGN_CUSTOMER_ID` | `BETA_FOREIGN_CUSTOMER_ID` | secret | `tenant-isolation.mjs` | full runs (or `_PROJECT_ID`) |
@@ -338,6 +351,7 @@ npm run beta:evidence -- --viewport=390
 export BETA_EXPECTED_SHA="<exact deployed commit SHA>"
 npm run beta:evidence -- --scenario=s052 --allow-mutations
 npm run beta:evidence -- --scenario=s053 --allow-mutations
+npm run beta:evidence -- --scenario=s056 --allow-mutations
 npm run beta:evidence -- --headed
 npm run beta:evidence -- --skip-isolation
 npm run beta:evidence -- --help
@@ -360,6 +374,7 @@ Actions → **Beta Evidence** → Run workflow.
 - `mode: full` captures the real evidence and creates records in the RC tenant.
 - `scenario: canonical` runs the established release workflow unchanged.
 - `scenario: s052` requires dedicated synthetic owner/admin/inactive fixtures, exact SHA correlation, and explicit Customer → ServiceAddress → Project persistence/denial proof. Until those scenario artifacts pass, validation fails closed.
+- `scenario: s056` requires the dedicated synthetic technician and foreign-job fixtures, exact SHA correlation, and explicit scheduling/dispatch proof. Until those scenario artifacts pass, validation fails closed.
 - `scenario: s053` adds the review-first Athena certification checks and three extra
   truth/viewport-validated checkpoints (`s053-setup-required`, `s053-athena-review`,
   and `s053-athena-applied`) at every captured viewport. It forces deployment SHA
@@ -392,6 +407,53 @@ The generic tenant-isolation probe remains authoritative for cross-tenant resour
 Missing role identities, foreign fixtures, exact SHA correlation, responsive screenshots, or any required assertion makes the scenario fail. Preflight reports missing fixtures as **NOT READY**. Do not substitute a founder/developer personal account or weaken the tenant/auth guards to make the run pass.
 
 The role script writes only masked identity metadata and synthetic record IDs to `s052-role-report.json`. It never persists admin/inactive storage state and never records credentials. Missing role fixtures, stale role reports, missing foreign Customer/Project fixtures, missing screenshots, or any failed assertion keep S052 **NOT READY**.
+
+## S056 certification scenario
+
+The `s056` scenario certifies the already-shipped project-to-job scheduling
+and dispatch vertical (plan:
+`docs/architecture/S056_PROJECT_JOB_SCHEDULING_DISPATCH_CERTIFICATION_PLAN.md`).
+It does not create a new scheduling model, job lifecycle, role, or permission.
+
+The canonical capture runs unchanged; the scenario additionally runs
+`s056-dispatch-evidence.mjs` after the tenant-isolation probe. The smoke
+identity is the **owner/dispatcher** path and a dedicated synthetic
+**technician** fixture (`BETA_RC_S056_TECHNICIAN_EMAIL` /
+`BETA_RC_S056_TECHNICIAN_PASSWORD`) must already be an active assignable
+technician member of the smoke organization — the script resolves it through
+`/api/proxy/crew-groups/assignable-members` and refuses to substitute any
+other identity. It must prove, in one run:
+
+- Customer, ServiceAddress, and Project creation through the shipped API
+  proxy contracts, then job creation from that project persisting the exact
+  `serviceAddressId`;
+- scheduling the job and assigning the technician in a conflict-free window
+  inside the organization's today (tomorrow only if today is fully booked
+  for that technician), probed through `GET /api/proxy/schedule/conflicts`;
+- deterministic conflict preview: an overlapping window reports the scheduled
+  job and the exactly-adjacent window reports no conflict;
+- scheduling a second assigned job into the occupied window is refused with
+  HTTP 409 and leaves that job unscheduled (no silent override);
+- the technician accepts the first assignment, declines the second, cannot
+  see the unassigned second job (API 403/404 and list absence), and a
+  technician schedule mutation is refused with HTTP 403;
+- rescheduling persists across a fresh authenticated read, dispatch moves
+  the job to `dispatched`, and the job is visible in the Dispatch queue and
+  in the assigned technician's Field view at 1440, 768, and 390
+  (`s056-dispatch` / `s056-field` screenshots);
+- the foreign job fixture (`BETA_RC_FOREIGN_JOB_ID`, a job in a separate
+  synthetic tenant) is denied 403/404 for read, schedule, and assignment,
+  both in the dispatch script and in the generic tenant-isolation probes
+  (`foreign job`, `foreign job schedule`, `foreign job assignment`). The
+  ordinary foreign Customer/Project fixture requirement still applies.
+
+The dispatch script writes only masked identity metadata, synthetic record
+IDs, the probed window, and boolean checks to `s056-dispatch-report.json`.
+It never persists owner/technician storage state and never records
+credentials. Missing technician/foreign-job fixtures, a stale dispatch
+report, missing screenshots, missing exact SHA correlation, or any failed
+assertion keep S056 **NOT READY**; preflight reports missing fixtures as
+NOT READY and a full run refuses to start without them.
 
 ## S053 certification scenario
 
@@ -472,6 +534,7 @@ beta-evidence/
   auth-setup-report.json
   tenant-isolation-report.json
   s052-role-report.json          # present for s052 scenario
+  s056-dispatch-report.json      # present for s056 scenario
   1440/ screenshots/ capture-report.json workflow-records.json
   1024/ ...
   768/  ...
@@ -597,7 +660,7 @@ The evidence capture now reads the exact Customer ID from either valid form cont
 
 ## Invited PDF beta scenario — 2026-11-06
 
-`beta_pdf` reuses the canonical runner and S053 review-first AI checks, then manual estimating, pricing, finalization and Proposal snapshot checks. It requires exact SHA correlation and foreign Customer, Project, Estimate, Athena draft/apply, and Proposal PDF denial. It downloads the saved Proposal through the authenticated document route, retains synthetic `proposal.pdf` plus a run/Proposal/hash receipt at each width, verifies Proposal snapshot reload, and stops before Send/Accept/Contract/Invoice. Canonical/s052/s053 keep their downstream behavior.
+`beta_pdf` reuses the canonical runner and S053 review-first AI checks, then manual estimating, pricing, finalization and Proposal snapshot checks. It requires exact SHA correlation and foreign Customer, Project, Estimate, Athena draft/apply, and Proposal PDF denial. It downloads the saved Proposal through the authenticated document route, retains synthetic `proposal.pdf` plus a run/Proposal/hash receipt at each width, verifies Proposal snapshot reload, and stops before Send/Accept/Contract/Invoice. Canonical/s052/s053/s056 keep their downstream behavior.
 
 Configure new GitHub secret `BETA_RC_FOREIGN_PROPOSAL_ID` (runtime `BETA_FOREIGN_PROPOSAL_ID`) in addition to the existing foreign fixtures. Dispatch `scenario=beta_pdf` in the existing workflow; preflight checks configuration without claiming evidence. Local: `npm run beta:evidence -- --scenario=beta_pdf --allow-mutations`. Missing fixtures, uncorrelated SHA, stale report identities, wrong scenario, missing/changed PDF or failed denials prevent PASS. A partial width remains PARTIAL.
 

@@ -70,6 +70,7 @@ const target = await readJsonIfPresent(path.join(outDir, "rc-target.json"));
 const auth = await readJsonIfPresent(path.join(outDir, "auth-setup-report.json"));
 const isolation = await readJsonIfPresent(path.join(outDir, "tenant-isolation-report.json"));
 const s052RoleEvidence = await readJsonIfPresent(path.join(outDir, "s052-role-report.json"));
+const s056DispatchEvidence = await readJsonIfPresent(path.join(outDir, "s056-dispatch-report.json"));
 
 const viewportReports = {};
 for (const viewport of viewports) {
@@ -105,7 +106,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s056", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -300,6 +301,82 @@ if (scenario === "s052") {
   }
 }
 
+if (scenario === "s056") {
+  if (target?.shaCorrelated !== true) {
+    scenarioFailures.push("deployment identity: S056 certification requires exact SHA correlation");
+  }
+
+  for (const probeName of ["foreign customer", "foreign job", "foreign job schedule", "foreign job assignment"]) {
+    const probe = (isolation?.probes ?? []).find((entry) => entry.name === probeName);
+    // The generic foreign-resource gate accepts a foreign customer OR
+    // project fixture; either denial satisfies the non-job probe.
+    if (probeName === "foreign customer") {
+      const projectProbe = (isolation?.probes ?? []).find((entry) => entry.name === "foreign project");
+      if (!probe?.passed && !projectProbe?.passed) {
+        scenarioFailures.push("tenant isolation: foreign customer/project denial was not proven");
+      }
+      continue;
+    }
+    if (!probe?.passed) {
+      scenarioFailures.push(`tenant isolation: ${probeName} denial was not proven`);
+    }
+  }
+
+  if (s056DispatchEvidence?.result !== "PASS") {
+    scenarioFailures.push("dispatch evidence: S056 scheduling/dispatch report did not pass");
+  }
+  if (expectedRunId && s056DispatchEvidence?.runId !== expectedRunId) {
+    scenarioFailures.push("dispatch evidence: S056 dispatch report is stale or belongs to another run");
+  }
+  for (const checkName of [
+    "ownerIdentityVerified",
+    "technicianIdentityVerified",
+    "customerProjectAddressCreated",
+    "jobCreatedWithServiceAddress",
+    "jobScheduled",
+    "technicianAssigned",
+    "conflictPreviewOverlap",
+    "conflictPreviewAdjacentClear",
+    "conflictingScheduleRefused409",
+    "assignmentAccepted",
+    "assignmentDeclined",
+    "technicianScheduleMutationForbidden403",
+    "technicianUnassignedJobHidden",
+    "reschedulePersisted",
+    "jobDispatched",
+    "dispatchPageContainsJob",
+    "fieldViewContainsJob",
+    "foreignJobReadDenied",
+    "foreignJobScheduleDenied",
+    "foreignJobAssignDenied",
+  ]) {
+    if (s056DispatchEvidence?.checks?.[checkName] !== true) {
+      scenarioFailures.push(`dispatch evidence: S056 check "${checkName}" did not pass`);
+    }
+  }
+
+  const capturedByName = new Map(captured.map((entry) => [entry.file, entry]));
+  // The dispatch script always captures 1440/768/390; a targeted run only
+  // collects its selected viewports, so require the intersection (the full
+  // matrix run requires all three).
+  for (const requiredViewport of ["1440", "768", "390"].filter((name) =>
+    viewports.some((viewport) => viewport.name === name),
+  )) {
+    const viewport = VIEWPORTS.find((entry) => entry.name === requiredViewport);
+    for (const [sequence, checkpointName] of [["09a", "s056-dispatch"], ["09b", "s056-field"]]) {
+      const file = screenshotFileName(requiredViewport, sequence, checkpointName);
+      const actual = capturedByName.get(file);
+      if (!actual) {
+        scenarioFailures.push(`${requiredViewport}: missing S056 scenario screenshot ${file}`);
+      } else if (!Number.isFinite(actual.bytes) || actual.bytes <= 0) {
+        scenarioFailures.push(`${requiredViewport}: empty S056 scenario screenshot ${file}`);
+      } else if (actual.width !== viewport?.width) {
+        scenarioFailures.push(`${requiredViewport}: S056 scenario screenshot ${file} has width ${actual.width}, expected ${viewport?.width}`);
+      }
+    }
+  }
+}
+
 const scenarioResult = scenarioFailures.length === 0 ? "PASS" : "FAIL";
 
 const downstreamReported = viewports.some((viewport) =>
@@ -339,6 +416,7 @@ const metadata = {
     artifacts: artifactResult,
     scenario: scenarioResult,
     s052RoleEvidence: scenario === "s052" ? (s052RoleEvidence?.result ?? "FAIL") : null,
+    s056DispatchEvidence: scenario === "s056" ? (s056DispatchEvidence?.result ?? "FAIL") : null,
     viewports: Object.fromEntries(viewports.map((viewport) => [viewport.width, viewportResult(viewport.name)])),
   },
   screenshotCount: captured.length,

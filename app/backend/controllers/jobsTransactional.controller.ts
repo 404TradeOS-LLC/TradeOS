@@ -15,6 +15,12 @@ const scheduleSchema = z.object({
   estimatedDurationMinutes: z.coerce.number().int().positive().optional(),
   overrideConflict: z.boolean().optional(),
   overrideReason: z.string().trim().optional(),
+  // DEV-22(c): rescheduling a dispatched job reverses its dispatch; the
+  // caller must confirm the reversal explicitly. Mirrors the base
+  // controller's scheduleSchema — without this field the transactional
+  // PUT /jobs/:jobId/schedule route (the one actually mounted) could
+  // never confirm, so every dispatched-job reschedule 409'd.
+  confirmDispatchReversal: z.boolean().optional(),
   expectedUpdatedAt: z.string().datetime().optional(),
 });
 
@@ -48,6 +54,7 @@ export const jobsController = {
         estimatedDurationMinutes: body.estimatedDurationMinutes,
         overrideConflict: body.overrideConflict,
         overrideReason: body.overrideReason,
+        confirmDispatchReversal: body.confirmDispatchReversal,
         expectedUpdatedAt: body.expectedUpdatedAt ? new Date(body.expectedUpdatedAt) : undefined,
       })
     );
