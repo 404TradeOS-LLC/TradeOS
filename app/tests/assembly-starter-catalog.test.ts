@@ -114,17 +114,15 @@ describe("expanded research assembly catalog", () => {
     }
     const pending = TRADEOS_RESEARCH_CATALOG.filter((item) => item.blockingReasons.length);
     // DEV-23 (#518 S1): SRC-0041–SRC-0048 registered, so 9 of the 11 formerly
-    // blocked recipes are installable. Only the two whose intended source no
-    // repo text names stay blocked: SRC-0049 (roofing tear-off) and SRC-0050
-    // (cabinet demo). Their provenance is Billy's call, not a guess.
-    expect(pending.map((item) => item.id).sort()).toEqual([
-      "tradeos:demo-cabinet-kitchen-base-wall",
-      "tradeos:demo-roofing-shingle-tearoff-2layers",
-    ]);
+    // blocked recipes became installable. Resolved 2026-12-18 (#518, Billy's
+    // call): SRC-0050 registered as the NKBA Kitchen Planning Guidelines Billy
+    // confirmed, and the SRC-0049 citation dropped at his direction (roofing
+    // tear-off cites SRC-0001/0002/0003 only). No research recipe is blocked.
+    expect(pending).toEqual([]);
     expect(getExpandedCatalogTemplate("tradeos:demo-roofing-shingle-tearoff-2layers"))
-      .toMatchObject({ blockingReasons: [expect.stringContaining("SRC-0049")] });
+      .toMatchObject({ blockingReasons: [] });
     expect(getExpandedCatalogTemplate("tradeos:demo-cabinet-kitchen-base-wall"))
-      .toMatchObject({ blockingReasons: [expect.stringContaining("SRC-0050")] });
+      .toMatchObject({ blockingReasons: [] });
     for (const id of [
       "tradeos:earthwork-trench-excavation-mini",
       "tradeos:subbase-aggregate-granular-compaction",

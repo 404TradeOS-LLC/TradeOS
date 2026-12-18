@@ -125,8 +125,11 @@ export const TRADEOS_ASSEMBLY_SOURCES: readonly TradeosAssemblySource[] = [
   // SRC-0041–SRC-0048 registered 2026-11-21 (DEV-23, issue #518 S1). Each standard
   // is named in the citing assembly's own assumption text (tradeosAssemblies.ts);
   // no edition years or document URLs are asserted beyond the publisher homepage,
-  // because the research corpus records none. SRC-0049/SRC-0050 stay unregistered:
-  // no repo text names their intended source (see tradeosAssemblies.ts header).
+  // because the research corpus records none. SRC-0050 registered 2026-12-18
+  // (issue #518): NKBA Kitchen Planning Guidelines, confirmed by Billy as the
+  // intended source for demo-cabinet-kitchen-base-wall. SRC-0049 stays
+  // unregistered and uncited — Billy directed dropping that citation rather
+  // than asserting an unconfirmed source (see tradeosAssemblies.ts header).
   { sourceId: "SRC-0041", sourceName: "Caterpillar Performance Handbook (Earthmoving Production)",
     sourceOrganization: "Caterpillar Inc.",
     sourceDocumentTitle: "Caterpillar Performance Handbook", sourceUrl: "https://www.cat.com/" },
@@ -151,6 +154,9 @@ export const TRADEOS_ASSEMBLY_SOURCES: readonly TradeosAssemblySource[] = [
   { sourceId: "SRC-0048", sourceName: "CLFMI Chain Link Fence Product Manual",
     sourceOrganization: "Chain Link Fence Manufacturers Institute (CLFMI)",
     sourceDocumentTitle: "CLFMI Product Manual: Chain Link Fence Fabric, Framework & Fittings Specifications", sourceUrl: "https://chainlinkinfo.org/" },
+  { sourceId: "SRC-0050", sourceName: "NKBA Kitchen Planning Guidelines",
+    sourceOrganization: "National Kitchen & Bath Association (NKBA)",
+    sourceDocumentTitle: "NKBA Kitchen Planning Guidelines", sourceUrl: "https://nkba.org/" },
   { sourceId: "SRC-0051", sourceName: "Weyerhaeuser Trus Joist TJI Specifier's Guide & APA PRI-400",
     sourceOrganization: "Weyerhaeuser / APA - The Engineered Wood Association",
     sourceDocumentTitle: "Trus Joist TJI Joist Specifier's Guide (TJ-4000) & APA PRI-400 Performance Rated I-Joists", sourceUrl: "https://www.weyerhaeuser.com/woodproducts/engineered-lumber/trus-joist-tji-joists/" },

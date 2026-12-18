@@ -21,6 +21,7 @@ const mockPrisma = {
 jest.mock("../db/client", () => ({ prisma: mockPrisma, basePrisma: mockPrisma }));
 
 import { AssembliesDatabaseService } from "../modules/assemblies-database/service";
+import * as tradeosCatalogAdapter from "../modules/assemblies-database/tradeosCatalogAdapter";
 
 describe("AssembliesDatabaseService", () => {
   beforeEach(() => {
@@ -241,11 +242,21 @@ describe("AssembliesDatabaseService", () => {
     });
 
     it("rejects unresolved research source evidence before accessing tenant data", async () => {
-      await expect(new AssembliesDatabaseService().installStarterCatalogAssembly({
-        orgId: "org-1",
-        templateId: "tradeos:demo-cabinet-kitchen-base-wall",
-        componentMappings: [{ componentKey: "unused", costItemId: "11111111-1111-4111-8111-111111111111" }],
-      })).rejects.toThrow(/Research assembly cannot be installed.*SRC-0050/);
+      // No catalog recipe is source-blocked since 2026-12-18 (#518 resolved:
+      // SRC-0050 registered, SRC-0049 citation dropped), so stub a blocked
+      // template to keep the fail-closed guard itself under test.
+      const real = tradeosCatalogAdapter.getExpandedCatalogTemplate("tradeos:demo-cabinet-kitchen-base-wall")!;
+      const spy = jest.spyOn(tradeosCatalogAdapter, "getExpandedCatalogTemplate")
+        .mockReturnValue({ ...real, blockingReasons: ["Missing research source references: SRC-9999"] } as typeof real);
+      try {
+        await expect(new AssembliesDatabaseService().installStarterCatalogAssembly({
+          orgId: "org-1",
+          templateId: "tradeos:demo-cabinet-kitchen-base-wall",
+          componentMappings: [{ componentKey: "unused", costItemId: "11111111-1111-4111-8111-111111111111" }],
+        })).rejects.toThrow(/Research assembly cannot be installed.*SRC-9999/);
+      } finally {
+        spy.mockRestore();
+      }
       expect(mockPrisma.$transaction).not.toHaveBeenCalled();
       expect(mockPrisma.assembly.create).not.toHaveBeenCalled();
     });
