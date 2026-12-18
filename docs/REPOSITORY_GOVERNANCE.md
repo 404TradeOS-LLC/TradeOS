@@ -79,7 +79,7 @@ Any agent lane may, without asking the founder for that item:
 (e) approve the decision to run a production migration that already applied cleanly on staging;
 (f) close a PR as superseded only when the superseding PR is merged, the closed PR's diff is provably contained in the superseding change with the evidence stated, and the close comment cites that evidence — if containment cannot be proved, closing stays gated (2026-12-17);
 (g) delete production records carrying the "Demo — " prefix from the founder-requested demo set, with the exact deletion list logged before and after — real records never qualify, and if prefix or provenance is ambiguous, deletion stays gated (2026-12-17);
-(h) undraft a non-READY draft solely to run full checks, only with a do-not-merge hold attached first (label/hold in place before undrafting); the PR must be re-drafted or keep the hold until it meets the READY checklist, and undrafting past unmet readiness criteria for merge remains prohibited (2026-12-17).
+(h) undraft a non-READY draft solely to run full checks, only with the `status:do-not-merge` hold label attached first (label in place before undrafting); the PR must be re-drafted or keep the hold until every other READY criterion is met, at which point the lane that set the hold under this delegation may remove it without a founder word; undrafting past unmet readiness criteria for merge remains prohibited (2026-12-17).
 
 ### READY checklist
 
@@ -106,7 +106,7 @@ A PR is undraftable / mergeable only when ALL of the following hold:
 - posting GitHub reviews as Billy;
 - closing PRs as superseded (sole carve-out: provably contained diffs under delegation (f));
 - undrafting drafts that are not READY (sole carve-out: undraft-for-CI under delegation (h));
-- do-not-merge holds — only the setter or the founder removes one;
+- do-not-merge holds — only the setter or the founder removes one (the setter removing its own delegation-(h) hold once every other READY criterion is met needs no founder word; anyone else removing a hold stays gated);
 - passwords — Billy types them; agents never generate or keep them.
 
 ### GitHub production-environment approval remains Billy's click
