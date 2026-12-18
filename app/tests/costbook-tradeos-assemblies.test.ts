@@ -53,8 +53,10 @@ describe('TradeOS assembly library', () => {
   });
 
   it('carries original sources and new kitchen installation guidance with unique IDs', () => {
-    expect(TRADEOS_ASSEMBLY_SOURCES).toHaveLength(71);
-    expect(new Set(TRADEOS_ASSEMBLY_SOURCES.map((row) => row.sourceId)).size).toBe(71);
+    expect(TRADEOS_ASSEMBLY_SOURCES).toHaveLength(72);
+    expect(new Set(TRADEOS_ASSEMBLY_SOURCES.map((row) => row.sourceId)).size).toBe(72);
+    expect(getTradeosAssemblySource('SRC-0050')?.sourceOrganization)
+      .toBe('National Kitchen & Bath Association (NKBA)');
     expect(getTradeosAssemblySource('SRC-0069')?.sourceOrganization).toBe('The Home Depot');
     expect(getTradeosAssemblySource('SRC-0070')?.sourceOrganization).toBe('Formica Group');
     expect(getTradeosAssemblySource('SRC-0071')?.sourceOrganization).toBe('JELD-WEN');
