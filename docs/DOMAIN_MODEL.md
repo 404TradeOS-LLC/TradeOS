@@ -152,6 +152,33 @@ A first-class scheduled field-execution record stored in `Job`.
 - The inbox processor has no caller on `main` until the #923 signed webhook route wiring lands; the outbound journal is live from the journal PR. No webhook is registered by this change, and the staging migration is applied only under a separate approval.
 
 
+## EmailOutbox
+
+`EmailOutbox` is the S074 transactional delivery intent for the three
+bearer-link emails (migration `20261218120000_add_email_outbox`). Like the
+journal tables it is a raw-SQL table, not a Prisma model, accessed through
+`app/db/emailOutboxStore.ts`.
+
+- One row per issuance, written in the issuance transaction: `kind` is
+  `password_reset` (user-wide: `user_id` set, `org_id` NULL, never a guessed
+  tenant), `team_invite`, or `customer_portal_access` (both org-scoped).
+- `dedupe_key` is unique and equals the provider Idempotency-Key derived
+  from the token digest; retries re-send the sealed original under that
+  same key and never re-issue a token.
+- The payload (recipient, raw token, expiry, invite role) is stored only
+  as AES-256-GCM ciphertext (`sealed_payload`, `seal_key_id` for rotation)
+  under the dedicated `EMAIL_OUTBOX_SEALING_KEY`; `recipient_digest` is a
+  SHA-256 hex digest. The sealed payload is wiped on `sent` and
+  `dead_letter`.
+- `status` moves `pending` → `sending` → `sent`, or back to `pending`
+  with deterministic backoff, terminally `dead_letter` at the S038
+  five-attempt bound with a bounded `last_failure_code`. Completion writes
+  the `EmailDeliveryMessage` journal row in the same transaction.
+- Forced RLS with an insert-only tenant policy (org match, or user match
+  under login-lookup for resets); no tenant SELECT/UPDATE/DELETE.
+  Dispatch transitions run only through `tradeos_private` SECURITY
+  DEFINER functions — no switchable GUC.
+
 ## CodesPermitTask and CodesFeeReview
 
 `CodesPermitTask` and `CodesFeeReview` are the Codes & Permits execution records (issue #946, TODO 5; migration `20261110000000_add_codes_permit_tasks_fee_reviews`). They extend the read-only advisory pilot (#945) and must not be confused with generic `ProjectTask` field tasks.

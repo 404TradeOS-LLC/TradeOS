@@ -1,5 +1,5 @@
 ---
-status: ready
+status: in_review
 owner: platform
 last_verified: 2026-12-18
 source_of_truth: true
@@ -36,6 +36,49 @@ a transactional outbox or an approved equivalent.
 
 This promotion is governance-only. It authorizes no implementation, schema,
 provider, or environment change by itself.
+
+## Founder decision and implementation record (2026-12-18)
+
+Billy decided the bearer-material question on 2026-12-18: **dedicated
+sealing key, placed by Billy himself.** The implementation PR records and
+follows this contract:
+
+- Env var `EMAIL_OUTBOX_SEALING_KEY` (base64-encoded 32 bytes), placed by
+  Billy himself in staging (Preview/staging) and production on the
+  `tradeos-costbook` Vercel project. Agents never generate, read, place, or
+  print the value; no key material appears in the repo or test fixtures
+  beyond clearly test-only keys generated in the test environment.
+- AES-256-GCM via `node:crypto`, `seal_key_id` column for rotation
+  (`EMAIL_OUTBOX_SEALING_KEY_PREVIOUS` holds the prior key during drain),
+  fail-closed when the key is absent: no plaintext fallback, no silent
+  secret reuse, no HKDF from `AUTH_JWT_SECRET`. Without the key, no
+  invite/reset/portal link is issued (password-reset keeps its generic
+  response, checked before account lookup).
+- Portal links: no re-issue-on-retry for any kind. The provider
+  `Idempotency-Key` identity is stable across retries (stored at issuance,
+  derived from the token digest); an ambiguous provider result is
+  reconciled by idempotency replay of that same key before any new token
+  could be sent, and dispatch never mints a new token.
+- Transactional outbox (`email_outbox`) written in the issuance
+  transaction, idempotent dispatch, S038 bounded retry/dead-letter, #927
+  journal correlation inside completion, redaction (recipient digest
+  only, sealed payload wiped on completion/dead-letter), forced RLS with
+  insert-only tenant policy and `tradeos_private` SECURITY DEFINER
+  dispatch functions (no switchable GUC — #927's P1 is not inherited).
+- Daily-cron vs 30-minute reset-TTL gap: immediate after-response
+  dispatch is the common case; the daily Hobby-plan cron is the retry
+  backstop, and a reset row that only becomes dispatchable after expiry
+  dead-letters as `link_expired_before_dispatch` rather than sending a
+  dead link. TTL policy is unchanged.
+- No production webhook/SMTP/provider/DNS change, no suppression
+  activation, no real-customer sends, no production data touches.
+  Staging/synthetic only for acceptance.
+
+S074 is `IN_REVIEW` with the implementation PR; `DONE` still requires the
+retained non-production evidence below, which is owed until Billy places
+`EMAIL_OUTBOX_SEALING_KEY` in staging and the synthetic staging proof runs.
+The PR must not merge before Billy places the key in staging and
+production, because issuance fails closed without it by design.
 
 ## Readiness reconciliation
 

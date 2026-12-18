@@ -12,6 +12,11 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S074 implementation — 2026-12-18 (branch `feat/s074-durable-email-outbox`)
+
+- Billy decided the bearer-material question Dec 18: dedicated sealing key, he places it himself. Implementation: transactional `email_outbox` (migration `20261218120000_add_email_outbox`) written in the issuance transaction for team invite, password recovery (user-wide, no org), and portal access; AES-256-GCM sealed payloads under `EMAIL_OUTBOX_SEALING_KEY` with `seal_key_id` rotation, fail-closed when absent (no plaintext fallback, no HKDF from `AUTH_JWT_SECRET`); stable provider Idempotency-Key across retries, no re-issue-on-retry (portal staff link never revoked); S038 five-attempt bounded retry/dead-letter; #927 journal correlation inside completion; forced RLS insert-only tenant policy + `tradeos_private` SECURITY DEFINER claim/complete/fail (no switchable GUC, #927 P1 not inherited); immediate after-response dispatch + daily `GET /api/cron/email-outbox-dispatch` backstop, with the daily-cron vs 30-minute reset-TTL gap documented (`link_expired_before_dispatch`, TTL unchanged). Overlap `NEW_WORK_REQUIRED` (sole open PR draft #1452 disjoint).
+- S074 marked `IN_REVIEW`, not `DONE`. Names-only Vercel check Dec 18: `EMAIL_OUTBOX_SEALING_KEY` absent in all environments on `tradeos-costbook`, so synthetic staging proof is owed and the PR carries a do-not-merge hold until Billy places the key in Preview (staging) and Production (issuance fails closed without it by design). After placement: merge at the bar, staging migration apply + synthetic invite/reset/portal dispatch proof, Billy's production-environment approval click for the production migration (same-day), then retained evidence before DONE. No production webhook/SMTP/DNS change, suppression activation, or real-customer send.
+
 ## S074 readiness promotion — 2026-12-18 ~06:20 EST: S059 DONE, S074 promoted to READY
 
 - Billy said "Continue TradeOS" Dec 18 06:19 EST. Main `7eb45800` (#1469 S056 implementation merged), staging current per parent verification. No sprint was `READY` at run start (`node scripts/sprint-state-check.mjs`: READY=NONE). S052 + S059 are both DONE (runs 50249491463 and 50258352150), so the lowest-numbered `PLANNED` sprint with all dependencies DONE is S074 (sole dependency S059; S046 BLOCKED deps, S050/S054/S055/S057/S058/S060/S065/S070 `IN_REVIEW`/`PLANNED` deps). This governance-only PR promotes S074 to `READY` with plan `docs/architecture/S074_DURABLE_AUTH_PORTAL_EMAIL_DELIVERY_PLAN.md`, readiness contract, Bible and Command Center sections, and a recomputed Next Eligible Sprint tail in the backlog and below.
@@ -564,8 +569,8 @@ See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
 
 ## Next Eligible Sprint
 
-Sprint ID: S074
-Eligibility: S074 is `READY` (promoted 2026-12-18 by governance-only PR after S059 reached `DONE` on retained evidence run 50258352150) and is the next eligible sprint. S052 + S059 both DONE; beta GO decision remains Billy's. S056 is `IN_REVIEW` (implementation merged as PR #1469; retained `s056` evidence run owed before DONE after technician + foreign-job fixtures are provisioned).
-Dependencies: S074 depends on S059 (DONE 2026-12-18).
-Overlap check: Live open PRs rechecked 2026-12-18 ~06:20 EST (main `7eb45800`): sole open PR is draft #1452 (forge-agent Preview Connect, disjoint scope); no S074 branch or lane exists. Issue #927 overlap reconciled in the S074 plan.
-Startup prompt: Implement S074 per docs/architecture/S074_DURABLE_AUTH_PORTAL_EMAIL_DELIVERY_PLAN.md from a fresh worktree of main: transactional outbox or approved equivalent for invitation/recovery/portal-access email, idempotent dispatch, bounded retry/dead-letter, redaction, safe provider failure. No production webhook/SMTP enablement, secrets, or suppression activation without Billy's explicit word.
+Sprint ID: NONE
+Eligibility: No numbered sprint is currently `READY`. S074 is `IN_REVIEW` (implementation PR on branch `feat/s074-durable-email-outbox`, held do-not-merge until Billy places `EMAIL_OUTBOX_SEALING_KEY` in staging and production; retained synthetic staging evidence owed before DONE). S052 + S059 both DONE; beta GO decision remains Billy's. S056 is `IN_REVIEW` (retained `s056` evidence run owed).
+Dependencies: S074 depends on S059 (DONE 2026-12-18); nearest promotion candidates have unmet dependencies (S057 on S056 IN_REVIEW; S076 on S060 PLANNED; S081 on S053 IN_REVIEW + S058 PLANNED).
+Overlap check: Live open PRs rechecked 2026-12-18 (main `25c01f31`): sole open PR is draft #1452 (forge-agent Preview Connect, disjoint scope) plus the S074 implementation PR from this lane. Issue #927 overlap reconciled in the S074 plan.
+Startup prompt: After Billy places EMAIL_OUTBOX_SEALING_KEY (staging Preview/staging + Production, distinct values, tradeos-costbook), remove the S074 PR do-not-merge hold, let the queue merge at the bar, apply the staging migration, and run synthetic invite/reset/portal dispatch proof; production migration approval is Billy's click, same-day after merge. Do not mark S074 DONE without retained staging evidence.

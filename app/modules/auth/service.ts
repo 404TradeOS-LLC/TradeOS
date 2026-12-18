@@ -25,10 +25,11 @@ import {
   getDatabaseTransactionTimeout,
   runInDatabaseTransaction,
 } from "../../db/requestSession";
-import { logError } from "../../backend/logging";
-import { emailService, EmailDispatchScheduler, scheduleEmailInBackground } from "../email/service";
-import { hashRecipientAddress, recordOutboundDeliveryMessage } from "../email/deliveryJournal";
-import { resendDeliveryJournalStore } from "../../db/resendDeliveryJournalStore";
+import { logError, logWarn } from "../../backend/logging";
+import { EmailDispatchScheduler, scheduleEmailInBackground } from "../email/service";
+import { isEmailOutboxSealingConfigured } from "../email/outbox";
+import { dispatchEmailOutboxRowImmediately } from "../email/outboxDispatcher";
+import { emailOutboxStore, enqueueEmailOutbox } from "../../db/emailOutboxStore";
 
 const INVALID_CREDENTIALS = "Invalid email or password";
 const REFRESH_TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30;
@@ -298,6 +299,15 @@ export class AuthService {
   ): Promise<PasswordResetRequestResult> {
     const normalizedEmail = input.email.toLowerCase();
 
+    // S074 fail-closed, checked before the account lookup so the generic
+    // response cannot leak whether the email exists: without the dedicated
+    // sealing key no reset link is issued at all (no plaintext fallback,
+    // no issued link without a durable delivery record).
+    if (!isEmailOutboxSealingConfigured()) {
+      logWarn("auth.password_reset_sealing_not_configured");
+      return { success: true };
+    }
+
     const reset = await authTransaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
@@ -316,32 +326,29 @@ export class AuthService {
           expiresAt,
         },
       });
-      return { token: rawToken, to: user.email, expiresAt };
+      // Transactional outbox (S074): delivery intent commits atomically
+      // with issuance. Password-reset identity is user-wide by design, so
+      // the outbox row carries no org and never guesses a tenant. The
+      // payload is sealed; the raw token is not retained at rest.
+      const outbox = await enqueueEmailOutbox(transaction, {
+        kind: "password_reset",
+        orgId: null,
+        userId: user.id,
+        payload: { to: user.email, token: rawToken, expiresAt: expiresAt.toISOString() },
+      });
+      return { token: rawToken, outboxId: outbox.id };
     });
 
     if (reset) {
+      // Immediate dispatch is the common case (the reset TTL is 30
+      // minutes; the daily cron is only the retry backstop). Provider
+      // failure never changes the generic reset response: the outbox row
+      // carries the retry/dead-letter state.
       scheduleDelivery(async () => {
         try {
-          const result = await emailService.sendPasswordReset(reset);
-          // Password-reset identity is user-wide by design: the reset lookup
-          // intentionally supports users outside a single preselected
-          // organization, so the journal row carries no org. Never guess a
-          // tenant here. Recording is best-effort: a journal failure must
-          // never change the generic reset response.
-          if (result.providerMessageId) {
-            try {
-              await recordOutboundDeliveryMessage(resendDeliveryJournalStore, {
-                providerMessageId: result.providerMessageId,
-                kind: "password_reset",
-                orgId: null,
-                recipientDigest: hashRecipientAddress(reset.to),
-              });
-            } catch (error) {
-              logError("auth.password_reset_journal_failed", { error: errorName(error) });
-            }
-          }
+          await dispatchEmailOutboxRowImmediately(emailOutboxStore, reset.outboxId);
         } catch (error) {
-          logError("auth.password_reset_email_failed", { error: errorName(error) });
+          logError("auth.password_reset_dispatch_failed", { error: errorName(error) });
         }
       });
     }
@@ -406,39 +413,40 @@ export class AuthService {
     }
 
     const rawToken = createOpaqueToken();
-    const invite = await prisma.organizationInvite.create({
-      data: {
+    // Transactional outbox (S074): the invite row and its sealed delivery
+    // intent commit atomically (inside the request transaction when one is
+    // active). Sealing fails closed without EMAIL_OUTBOX_SEALING_KEY, so
+    // no invite is issued without a durable delivery record.
+    const { invite, outboxId } = await runInDatabaseTransaction(basePrisma, async (transaction) => {
+      const created = await transaction.organizationInvite.create({
+        data: {
+          orgId: input.orgId,
+          invitedByUserId: input.invitedByUserId,
+          email: input.email.toLowerCase(),
+          role: input.role,
+          tokenHash: hashOpaqueToken(rawToken),
+          expiresAt: new Date(Date.now() + INVITE_TTL_MS),
+        },
+      });
+      const outbox = await enqueueEmailOutbox(transaction, {
+        kind: "team_invite",
         orgId: input.orgId,
-        invitedByUserId: input.invitedByUserId,
-        email: input.email.toLowerCase(),
-        role: input.role,
-        tokenHash: hashOpaqueToken(rawToken),
-        expiresAt: new Date(Date.now() + INVITE_TTL_MS),
-      },
+        userId: null,
+        payload: {
+          to: created.email,
+          role: created.role as "dispatcher" | "technician",
+          token: rawToken,
+          expiresAt: created.expiresAt.toISOString(),
+        },
+      });
+      return { invite: created, outboxId: outbox.id };
     });
 
     scheduleDelivery(async () => {
       try {
-        const result = await emailService.sendTeamInvite({
-          to: invite.email,
-          role: invite.role as "dispatcher" | "technician",
-          token: rawToken,
-          expiresAt: invite.expiresAt,
-        });
-        if (result.providerMessageId) {
-          try {
-            await recordOutboundDeliveryMessage(resendDeliveryJournalStore, {
-              providerMessageId: result.providerMessageId,
-              kind: "team_invite",
-              orgId: input.orgId,
-              recipientDigest: hashRecipientAddress(invite.email),
-            });
-          } catch (error) {
-            logError("auth.team_invite_journal_failed", { error: errorName(error) });
-          }
-        }
+        await dispatchEmailOutboxRowImmediately(emailOutboxStore, outboxId);
       } catch (error) {
-        logError("auth.team_invite_email_failed", { error: errorName(error) });
+        logError("auth.team_invite_dispatch_failed", { error: errorName(error) });
       }
     });
 

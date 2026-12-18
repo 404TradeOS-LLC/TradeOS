@@ -292,7 +292,9 @@ Client components use the same-origin proxy route so bearer tokens stay out of b
 - `SUPPLIER_PRICE_SYNC_JOBS`
   Explicit JSON array of `{ orgId, userId, supplierId, label? }` targets. Required by both the one-shot runner and the Vercel Cron route.
 - `CRON_SECRET`
-  Required for the Vercel Cron route. Use a high-entropy server-only value; Vercel sends it as `Authorization: Bearer <CRON_SECRET>`.
+  Required for the Vercel Cron routes (supplier-price-sync, athena-observability-alerts, email-outbox-dispatch). Use a high-entropy server-only value; Vercel sends it as `Authorization: Bearer <CRON_SECRET>`.
+- `EMAIL_OUTBOX_SEALING_KEY`
+  Required for S074 durable invite/recovery/portal email delivery: base64-encoded 32 bytes, server-only, dedicated to sealing outbox payloads (AES-256-GCM, `seal_key_id` recorded per row for rotation; `EMAIL_OUTBOX_SEALING_KEY_PREVIOUS` may hold the prior key during rotation drain). Billy places the staging (Preview/staging) and production values himself before the S074 migration/code deploy reaches each environment — issuance fails closed without it, by design. Agents never generate, read, place, or print the value.
 - `SUPPLIER_PRICE_SYNC_CRON_SCHEDULE`
   Optional and used only by long-lived Node deployments. If this and `SUPPLIER_PRICE_SYNC_JOBS` are set, the long-lived process starts the in-process scheduler.
 

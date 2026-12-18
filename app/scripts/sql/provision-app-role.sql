@@ -128,6 +128,38 @@ select format(
 where to_regprocedure('tradeos_private.consume_abc_oauth_state(text,text)') is not null
 \gexec
 
+-- S074 email outbox. The runtime role may only INSERT delivery intent
+-- inside the issuance transaction (forced RLS gates the row shape); it
+-- must never read sealed payloads or mutate delivery state directly.
+-- The broad table grant above would re-grant SELECT/UPDATE/DELETE on
+-- every reprovision, so revoke them here on every run (same pattern as
+-- team_time_live_locations). Dispatch transitions go only through the
+-- three reviewed SECURITY DEFINER wrappers.
+select format('revoke select, update, delete on table public.email_outbox from %I', :'role_name')
+where to_regclass('public.email_outbox') is not null
+\gexec
+
+select format(
+  'grant execute on function tradeos_private.claim_email_outbox(integer, uuid, uuid) to %I',
+  :'role_name'
+)
+where to_regprocedure('tradeos_private.claim_email_outbox(integer,uuid,uuid)') is not null
+\gexec
+
+select format(
+  'grant execute on function tradeos_private.complete_email_outbox(uuid, uuid, text, text, uuid, text) to %I',
+  :'role_name'
+)
+where to_regprocedure('tradeos_private.complete_email_outbox(uuid,uuid,text,text,uuid,text)') is not null
+\gexec
+
+select format(
+  'grant execute on function tradeos_private.fail_email_outbox(uuid, uuid, text, boolean, timestamptz) to %I',
+  :'role_name'
+)
+where to_regprocedure('tradeos_private.fail_email_outbox(uuid,uuid,text,boolean,timestamptz)') is not null
+\gexec
+
 -- AIE-011 §2 (CodeRabbit round on PR #1280): separate database roles
 -- for the document runtime and the document importer. The runtime
 -- role must have no effective mutation grants on

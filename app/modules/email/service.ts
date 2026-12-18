@@ -69,6 +69,45 @@ interface ResendSendResponse {
 
 export type EmailDispatchScheduler = (send: () => Promise<void>) => void;
 
+/**
+ * Bounded provider failure. Carries only the HTTP status so the S074
+ * outbox dispatcher can classify retryable vs terminal without parsing
+ * messages or persisting provider response bodies.
+ */
+export class EmailProviderError extends Error {
+  readonly statusCode: number;
+
+  constructor(statusCode: number) {
+    super("Resend email request failed (" + statusCode + ")");
+    this.name = "EmailProviderError";
+    this.statusCode = statusCode;
+  }
+}
+
+/**
+ * Stable provider Idempotency-Key identity for one issued bearer token.
+ * The S074 outbox stores this exact value at issuance and every retry
+ * re-sends under it, so an ambiguous provider result is reconciled by
+ * idempotency replay — never by minting a new token (which would change
+ * the key and, for portal links, revoke the staff-issued link).
+ */
+export function providerIdempotencyKeyFor(
+  kind: "password_reset" | "team_invite" | "customer_portal_access",
+  token: string,
+): string {
+  const prefix = {
+    password_reset: "password-reset-",
+    team_invite: "team-invite-",
+    customer_portal_access: "customer-portal-access-",
+  }[kind];
+  return prefix + digest(token);
+}
+
+/** Names-only configuration check; never exposes values. */
+export function isTransactionalEmailConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.RESEND_API_KEY?.trim() && env.EMAIL_FROM?.trim() && env.APP_BASE_URL?.trim());
+}
+
 interface ResponseLifecycle {
   once(event: "finish", listener: () => void): unknown;
 }
@@ -120,7 +159,7 @@ export class EmailService {
         "This link expires at " + expiresAt + ".",
         "If you did not request this, you can safely ignore this email.",
       ].join("\n\n"),
-      idempotencyKey: "password-reset-" + digest(input.token),
+      idempotencyKey: providerIdempotencyKeyFor("password_reset", input.token),
     });
   }
 
@@ -146,7 +185,7 @@ export class EmailService {
         "Accept your invitation: " + inviteUrl,
         "This invitation expires at " + expiresAt + ".",
       ].join("\n\n"),
-      idempotencyKey: "team-invite-" + digest(input.token),
+      idempotencyKey: providerIdempotencyKeyFor("team_invite", input.token),
     });
   }
 
@@ -173,7 +212,7 @@ export class EmailService {
         "This private link expires at " + expiresAt + " and can only be used once.",
         "If you were not expecting this, you can safely ignore this email.",
       ].join("\n\n"),
-      idempotencyKey: "customer-portal-access-" + digest(input.token),
+      idempotencyKey: providerIdempotencyKeyFor("customer_portal_access", input.token),
     });
   }
   async sendAthenaAlert(input: AthenaAlertEmailInput): Promise<EmailSendResult> {
@@ -290,7 +329,7 @@ export class EmailService {
     });
 
     if (!response.ok) {
-      throw new Error("Resend email request failed (" + response.status + ")");
+      throw new EmailProviderError(response.status);
     }
 
     const payload = (await response.json()) as ResendSendResponse;
