@@ -107,8 +107,22 @@ The implementation must derive its contract from current code, not memory:
 2. Resolve the bearer-material problem explicitly and record the choice in
    the implementation PR: the raw token exists only at issuance, so a
    retryable outbox either seals the delivery payload so no plaintext token
-   or action link is retained at rest or in logs, or re-issues on retry
-   (new token, prior token revoked) so only digests persist. Plaintext
+   or action link is retained at rest or in logs, or — only where the
+   constraints below allow — re-issues on retry (new token, prior token
+   revoked) so only digests persist. Two constraints bind either option:
+   (a) provider request identity must stay stable across an ambiguous
+   retry — each existing email method derives its provider
+   `Idempotency-Key` from the token digest, so a re-issued token changes
+   the key and cannot establish whether a timed-out first request was
+   accepted; a retry after an ambiguous result must preserve the original
+   provider request identity or reconcile that result before any new
+   token is sent; and (b) a delivery retry must never revoke a portal
+   token already returned to staff by the issuance API (the staff-issued
+   link is built from it and redemption rejects revoked tokens), so
+   re-issue-on-retry is forbidden for portal links unless the
+   issuance-semantics founder decision below changes that contract —
+   portal delivery therefore requires the sealed-payload option or stops
+   for that decision. Plaintext
    bearer retention in the outbox, journal, logs, or evidence artifacts is
    forbidden under either option. If neither option fits inside this
    scope, record the exact blocker and stop for founder review.
