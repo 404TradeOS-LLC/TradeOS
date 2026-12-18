@@ -21,6 +21,7 @@ const mockPrisma = {
 jest.mock("../db/client", () => ({ prisma: mockPrisma, basePrisma: mockPrisma }));
 
 import { AssembliesDatabaseService } from "../modules/assemblies-database/service";
+import * as tradeosCatalogAdapter from "../modules/assemblies-database/tradeosCatalogAdapter";
 
 describe("AssembliesDatabaseService.suggestCatalogMappingReuse (DEV-17 S9)", () => {
   beforeEach(() => {
@@ -57,11 +58,21 @@ describe("AssembliesDatabaseService.suggestCatalogMappingReuse (DEV-17 S9)", () 
   });
 
   it("rejects a source-blocked research template with 422", async () => {
-    await expect(service.suggestCatalogMappingReuse({
-      orgId: "org-1",
-      templateId: "tradeos:demo-roofing-shingle-tearoff-2layers",
-      sourceAssemblyId: "assembly-1",
-    })).rejects.toMatchObject({ statusCode: 422 });
+    // No catalog recipe is source-blocked since 2026-12-18 (#518 resolved:
+    // SRC-0050 registered, SRC-0049 citation dropped), so stub a blocked
+    // template to keep the fail-closed guard itself under test.
+    const real = tradeosCatalogAdapter.getExpandedCatalogTemplate("tradeos:demo-roofing-shingle-tearoff-2layers")!;
+    const spy = jest.spyOn(tradeosCatalogAdapter, "getExpandedCatalogTemplate")
+      .mockReturnValue({ ...real, blockingReasons: ["Missing research source references: SRC-9999"] } as typeof real);
+    try {
+      await expect(service.suggestCatalogMappingReuse({
+        orgId: "org-1",
+        templateId: "tradeos:demo-roofing-shingle-tearoff-2layers",
+        sourceAssemblyId: "assembly-1",
+      })).rejects.toMatchObject({ statusCode: 422 });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("rejects a missing source assembly with 404", async () => {

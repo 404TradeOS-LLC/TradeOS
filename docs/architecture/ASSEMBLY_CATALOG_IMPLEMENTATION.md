@@ -158,21 +158,21 @@ owed after promotion; the PR discussion contains no staging result.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-## Source-blocked recipes (2 of 107)
-
-| Recipe | CSI | NAHB phase | Missing source |
-|---|---|---|---|
-| `tradeos:demo-roofing-shingle-tearoff-2layers` | 02 | 1000 | SRC-0049 (unregistered — no repo text names its intended source) |
-| `tradeos:demo-cabinet-kitchen-base-wall` | 02 | 1000 | SRC-0050 (unregistered — same) |
+## Source-blocked recipes (0 of 107)
 
 History: 11 research recipes originally cited SRC-0041–SRC-0050 with none of
 them registered. PR #1018 (issue #518 S1, squash `1d1e23fe`, merged
 2026-11-22) registered SRC-0041–SRC-0048 from the standard named in each citing
 assembly's own assumption text (publisher homepage URL only; no edition years
 or document URLs asserted beyond that, because the research corpus records
-none). SRC-0049/SRC-0050 remain unregistered deliberately: their intended
-source is Billy's call, not a guess. The two blocked recipes render in browse
-with a visible "Research evidence pending" alert and are not installable.
+none). The last two were Billy's call, resolved 2026-12-18 (issue #518):
+SRC-0050 (`tradeos:demo-cabinet-kitchen-base-wall`) registered as the NKBA
+Kitchen Planning Guidelines Billy confirmed; the SRC-0049 citation on
+`tradeos:demo-roofing-shingle-tearoff-2layers` dropped at Billy's direction —
+that recipe cites SRC-0001/0002/0003 only, like its 1-layer sibling, and
+SRC-0049 stays unregistered and uncited rather than asserting an unconfirmed
+source. No recipe is source-blocked; the fail-closed install guard (422 on
+`blockingReasons`) remains for future registry drift.
 
 ## API
 
@@ -217,8 +217,8 @@ with a visible "Research evidence pending" alert and are not installable.
 - [x] Expand the catalog trade by trade beyond the initial 14: 88 research
   recipes activated (#771), 2 kitchen-gap recipes (#773), 3 openings/appliance
   recipes (#774). All 93 carry evidence refs and install through the same
-  tenant-mapping pipeline; 2 remain install-blocked on SRC-0049/SRC-0050 (see
-  above). "Reviewed" still applies only to the 14 starters — the 93 research
+  tenant-mapping pipeline; the last 2 source blocks resolved 2026-12-18
+  (see above). "Reviewed" still applies only to the 14 starters — the 93 research
   recipes are explicitly unreviewed.
 - [x] Add formal measurement contracts and takeoff derivation for assemblies
   (issue #518 S8, PR #1035, squash `efdc5364`, merged 2026-11-23): five
