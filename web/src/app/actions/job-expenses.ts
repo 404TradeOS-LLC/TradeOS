@@ -110,7 +110,13 @@ export async function addJobExpenseAction(_previous: JobExpenseActionState, form
         contentType: receiptMetadata.contentType, upsert: false,
       });
       if (error) throw new Error(error.message);
-    } catch {
+    } catch (error) {
+      console.error("addJobExpenseAction: receipt Storage upload failed", {
+        orgId: expense.orgId, jobId: values.jobId, expenseId: expense.id,
+        errorName: error instanceof Error ? error.name : typeof error,
+        errorMessage: error instanceof Error ? error.message : String(error),
+        errorStack: error instanceof Error ? error.stack : undefined,
+      });
       return { error: "Expense saved, but receipt upload failed. Retry this form to attach the receipt without duplicating the expense." };
     }
     try {
@@ -121,7 +127,13 @@ export async function addJobExpenseAction(_previous: JobExpenseActionState, form
           receiptContentType: receiptMetadata.contentType, receiptSizeBytes: receiptMetadata.sizeBytes,
         }),
       });
-    } catch {
+    } catch (error) {
+      console.error("addJobExpenseAction: receipt confirmation failed", {
+        orgId: expense.orgId, jobId: values.jobId, expenseId: expense.id,
+        errorName: error instanceof Error ? error.name : typeof error,
+        errorMessage: error instanceof Error ? error.message : String(error),
+        errorStack: error instanceof Error ? error.stack : undefined,
+      });
       // The API may have committed the metadata despite a network error. Do not
       // delete the uploaded object; that would break a committed receipt link.
       return { error: "Expense saved; receipt confirmation is uncertain. Retry this form to check and finish attaching the receipt." };
