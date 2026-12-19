@@ -1,4 +1,4 @@
-import { logError, logInfo, sanitizeLogMeta } from "../backend/logging";
+import { errorLogFields, logError, logInfo, sanitizeLogMeta } from "../backend/logging";
 
 describe("structured logging safety", () => {
   afterEach(() => jest.restoreAllMocks());
@@ -24,6 +24,26 @@ describe("structured logging safety", () => {
       url: "/invite?token=[REDACTED]&orgId=org-1",
       message: "See ?code=[REDACTED]",
     });
+  });
+
+  it("redacts connection strings and sensitive KEY=value pairs inside error messages", () => {
+    const fields = errorLogFields(new Error("connect failed DATABASE_URL=postgres://user:pass@host:5432/db token=abc123 Bearer xyz789"));
+    const serialized = JSON.stringify(sanitizeLogMeta({ ...fields }));
+    expect(serialized).not.toContain("pass@host");
+    expect(serialized).not.toContain("abc123");
+    expect(serialized).not.toContain("xyz789");
+    expect(serialized).toContain("connect failed");
+    expect(fields.errorClass).toBe("Error");
+  });
+
+  it("bounds error message and stack length in log fields", () => {
+    const err = new Error("x".repeat(5_000));
+    const fields = errorLogFields(err);
+    expect(typeof fields.error).toBe("object");
+    if (typeof fields.error === "object") {
+      expect(fields.error.message.length).toBeLessThanOrEqual(1_000);
+      expect((fields.error.stack ?? "").length).toBeLessThanOrEqual(4_000);
+    }
   });
 
   it("does not emit sensitive values through logInfo or logError", () => {

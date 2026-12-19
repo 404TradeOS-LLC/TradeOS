@@ -792,4 +792,53 @@ describe("athena action engine - executeAthenaAction", () => {
       expect(executeCount).toBe(2);
     });
   });
+
+  it("logs the original cause when a tool throws unknown, keeping the public shape", async () => {
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const registry = createAthenaToolRegistry();
+      registry.register({
+        ...createEchoFixtureTool({ id: "tradeos.athena.fixture.throws-logged" }),
+        async execute() { throw new Error("engine fixture cause"); },
+      });
+      const outcome = await executeAthenaAction({ toolRegistry: registry }, buildRequest({ toolId: "tradeos.athena.fixture.throws-logged", permissionDecision: allowDecision({ capability: "tradeos.athena.fixture.throws-logged" }) }));
+      expect(outcome.result.state).toBe("failed");
+      expect(outcome.result.toolResult.error?.code).toBe("athena_action_unknown_error");
+      expect(outcome.audit.reasonCode).toBe("unexpected_error");
+      expect(JSON.stringify(outcome.result)).not.toContain("engine fixture cause");
+      const lines = errorSpy.mock.calls.map((c) => String(c[0]));
+      const line = lines.find((l) => l.includes("athena_action.unexpected_error"));
+      expect(line).toBeDefined();
+      expect(line).toContain("engine fixture cause");
+      expect(line).toContain('"orgId":"org-1"');
+    } finally { errorSpy.mockRestore(); }
+  });
+
+  it("warn-logs a best-effort idempotency completion failure without masking the domain outcome", async () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const registry = createAthenaToolRegistry();
+      registry.register({
+        ...createEchoFixtureTool({ id: "tradeos.athena.fixture.conflict-logged" }),
+        idempotency: "optional",
+        async execute() { throw new ApiError(409, "already has an active assignment"); },
+      });
+      const store = createInMemoryAthenaIdempotencyStore();
+      store.complete = async () => { throw new Error("completion write failed: fixture"); };
+      const outcome = await executeAthenaAction(
+        { toolRegistry: registry, idempotencyStore: store },
+        buildRequest({ toolId: "tradeos.athena.fixture.conflict-logged", idempotencyKey: "key-logged", permissionDecision: allowDecision({ capability: "tradeos.athena.fixture.conflict-logged" }) })
+      );
+      expect(outcome.result.state).toBe("failed");
+      expect(outcome.result.toolResult.error?.code).toBe("athena_action_conflict");
+      expect(outcome.audit.reasonCode).toBe("domain_conflict");
+      const warnLines = warnSpy.mock.calls.map((c) => String(c[0]));
+      const line = warnLines.find((l) => l.includes("athena_action.idempotency_completion_failed"));
+      expect(line).toBeDefined();
+      expect(line).toContain("completion write failed: fixture");
+      const errorLines = errorSpy.mock.calls.map((c) => String(c[0]));
+      expect(errorLines.some((l) => l.includes("athena_action.unexpected_error"))).toBe(false);
+    } finally { warnSpy.mockRestore(); errorSpy.mockRestore(); }
+  });
 });

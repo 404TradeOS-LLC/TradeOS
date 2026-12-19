@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { errorLogFields, logError, logWarn } from "../../backend/logging";
 
 export const BACKGROUND_RETRY_MAX_ATTEMPTS = 5;
 export const BACKGROUND_RETRY_BASE_DELAY_MS = 1_000;
@@ -46,13 +47,30 @@ export function classifyBackgroundFailure(error: unknown, context: BackgroundAtt
   const nextAttemptAt = retryable
     ? new Date(now.getTime() + BACKGROUND_RETRY_BASE_DELAY_MS * 2 ** context.attempt).toISOString()
     : null;
-  return {
+  const failure: BackgroundFailure = {
     code: safeCode(error),
     retryable,
     attempt: context.attempt,
     correlationId: context.correlationId,
     nextAttemptAt,
   };
+  // Audit Step 3 (finding 8): the returned classification keeps its safe
+  // code-only shape (callers may surface it), but the sanitized original
+  // cause is logged here — the one conversion point every background
+  // caller passes through — so cron failures are diagnosable. Retryable
+  // failures warn; terminal failures error. Retry semantics unchanged.
+  const log = retryable ? logWarn : logError;
+  log("background_job.failed", {
+    orgId: context.orgId,
+    jobName: context.jobName,
+    correlationId: context.correlationId,
+    attempt: context.attempt,
+    code: failure.code,
+    retryable,
+    nextAttemptAt,
+    ...errorLogFields(error),
+  });
+  return failure;
 }
 
 export async function executeBackgroundAttempt<T>(input: Omit<BackgroundAttemptContext, "correlationId" | "attempt"> & Partial<Pick<BackgroundAttemptContext, "correlationId" | "attempt">>, operation: (context: BackgroundAttemptContext) => Promise<T>, now = new Date()): Promise<BackgroundAttemptOutcome<T>> {

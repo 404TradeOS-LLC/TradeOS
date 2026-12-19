@@ -7,11 +7,21 @@ interface LogMeta {
 const SENSITIVE_KEY = /(?:authorization|cookie|password|secret|token|api[_-]?key|database[_-]?url|request[_-]?body|response[_-]?body|raw[_-]?body|body)/i;
 const BEARER_VALUE = /\bBearer\s+[^\s,]+/gi;
 const SENSITIVE_QUERY_VALUE = /([?&](?:access_token|api[_-]?key|code|password|refresh_token|secret|token)=)[^&#\s]*/gi;
+// Error messages routinely embed connection strings and KEY=value pairs
+// (e.g. a Prisma/driver failure quoting DATABASE_URL=postgres://user:pass@…).
+// Those survive key-based redaction because they live inside a message
+// string, so scrub the value shapes directly.
+const CONNECTION_STRING_VALUE = /\b(postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^\s"']+/gi;
+const URL_USERINFO_VALUE = /(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s:]+:[^/@\s]+@/gi;
+const SENSITIVE_ASSIGNMENT_VALUE = /\b([A-Za-z0-9_]*(?:password|secret|token|api[_-]?key|database[_-]?url|private[_-]?key)[A-Za-z0-9_]*)\s*=\s*[^\s,;&#"']+/gi;
 
 function sanitizeString(value: string): string {
   return value
     .replace(BEARER_VALUE, "Bearer [REDACTED]")
-    .replace(SENSITIVE_QUERY_VALUE, "$1[REDACTED]");
+    .replace(SENSITIVE_QUERY_VALUE, "$1[REDACTED]")
+    .replace(CONNECTION_STRING_VALUE, "$1://[REDACTED]")
+    .replace(URL_USERINFO_VALUE, "$1[REDACTED]@")
+    .replace(SENSITIVE_ASSIGNMENT_VALUE, "$1=[REDACTED]");
 }
 
 function sanitizeValue(value: unknown, seen: WeakSet<object>, depth: number): unknown {
@@ -51,6 +61,32 @@ function writeLog(level: LogLevel, message: string, meta: LogMeta = {}): void {
     return;
   }
   console.log(line);
+}
+
+// Bounded, sanitizer-ready fields for logging an original error at a
+// conversion point (where a safe reason code replaces it for callers and
+// audit). Error class/message/stack only — never prompt/response content,
+// customer data, or arbitrary error properties, which could carry payloads.
+// Message and stack are truncated so a pathological error cannot flood the
+// log line; sanitizeLogMeta scrubs token-like values inside them at write.
+const MAX_ERROR_MESSAGE_LENGTH = 1_000;
+const MAX_ERROR_STACK_LENGTH = 4_000;
+
+export function errorLogFields(error: unknown): {
+  errorClass: string;
+  error: { name: string; message: string; stack?: string } | string;
+} {
+  if (error instanceof Error) {
+    return {
+      errorClass: error.name,
+      error: {
+        name: error.name,
+        message: error.message.slice(0, MAX_ERROR_MESSAGE_LENGTH),
+        ...(error.stack ? { stack: error.stack.slice(0, MAX_ERROR_STACK_LENGTH) } : {}),
+      },
+    };
+  }
+  return { errorClass: typeof error, error: String(error).slice(0, MAX_ERROR_MESSAGE_LENGTH) };
 }
 
 export function logInfo(message: string, meta?: LogMeta): void {

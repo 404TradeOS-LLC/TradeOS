@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { errorLogFields, logError, logWarn } from "../../backend/logging";
 import type { AthenaToolCategory, AthenaToolCompensationPolicy, AthenaToolResult } from "../athena-tool-registry/types";
 import type { AthenaToolRegistry } from "../athena-tool-registry/registry";
 import { assertValidAthenaToolResult } from "../athena-tool-registry/resultEnvelope";
@@ -394,9 +395,21 @@ export async function executeAthenaAction<TInput = unknown, TData = unknown>(dep
     const completeFailureBestEffort = async (outcome: AthenaActionOutcome<TData>): Promise<void> => {
       try {
         await completeIfDedupeEligible(outcome);
-      } catch {
+      } catch (error) {
         // Intentionally swallowed — see above. The original dispatch
-        // error is the caller-visible result.
+        // error is the caller-visible result. Audit Step 3: the swallow
+        // stays, but the completion failure is now visible at warn.
+        logWarn("athena_action.idempotency_completion_failed", {
+          orgId: request.orgId,
+          toolId: request.toolId,
+          toolVersion: toolVersionForAudit,
+          requestId: request.requestId,
+          traceId: request.traceId,
+          executionId: request.executionId,
+          actionId,
+          reasonCode: outcome.audit.reasonCode,
+          ...errorLogFields(error),
+        });
       }
     };
 
@@ -448,14 +461,44 @@ export async function executeAthenaAction<TInput = unknown, TData = unknown>(dep
         throw dispatchError;
       }
       transition("failed");
-      const dispatchError = athenaActionDomainError(error, correlationId) ?? athenaActionUnexpectedError(correlationId);
+      const domainError = athenaActionDomainError(error, correlationId);
+      if (!domainError) {
+        // Audit Step 3 (finding 4): unknown tool failures keep the safe
+        // reason code for caller/audit; the cause goes to the log only.
+        // Mapped domain errors (caller-correctable 4xx) are not logged as
+        // unexpected — their safe summary already reaches the caller.
+        logError("athena_action.unexpected_error", {
+          site: "tool_execute",
+          orgId: request.orgId,
+          toolId: request.toolId,
+          toolVersion: toolVersionForAudit,
+          requestId: request.requestId,
+          traceId: request.traceId,
+          executionId: request.executionId,
+          actionId,
+          reasonCode: "unexpected_error",
+          ...errorLogFields(error),
+        });
+      }
+      const dispatchError = domainError ?? athenaActionUnexpectedError(correlationId);
       await completeFailureBestEffort(buildOutcome(buildToolFailureResult(dispatchError.publicError, request.traceId, request.executionId), dispatchError.reasonCode));
       throw dispatchError;
     }
 
     try {
       assertValidAthenaToolResult(raw);
-    } catch {
+    } catch (error) {
+      logError("athena_action.invalid_result", {
+        orgId: request.orgId,
+        toolId: request.toolId,
+        toolVersion: toolVersionForAudit,
+        requestId: request.requestId,
+        traceId: request.traceId,
+        executionId: request.executionId,
+        actionId,
+        reasonCode: "invalid_result_envelope",
+        ...errorLogFields(error),
+      });
       transition("failed");
       const dispatchError = athenaActionInvalidResultError(correlationId);
       await completeFailureBestEffort(buildOutcome(buildToolFailureResult(dispatchError.publicError, request.traceId, request.executionId), dispatchError.reasonCode));
@@ -478,6 +521,23 @@ export async function executeAthenaAction<TInput = unknown, TData = unknown>(dep
     await completeIfDedupeEligible(outcome);
     return outcome;
   } catch (error) {
+    if (!(error instanceof AthenaActionDispatchError)) {
+      // Unknown failure outside tool execution (registry/approval/
+      // idempotency seams): log the cause before it collapses to the
+      // reason code. Dispatch errors were logged at conversion.
+      logError("athena_action.unexpected_error", {
+        site: "execute",
+        orgId: request.orgId,
+        toolId: request.toolId,
+        toolVersion: toolVersionForAudit,
+        requestId: request.requestId,
+        traceId: request.traceId,
+        executionId: request.executionId,
+        actionId,
+        reasonCode: "unexpected_error",
+        ...errorLogFields(error),
+      });
+    }
     const dispatchError = error instanceof AthenaActionDispatchError ? error : athenaActionUnexpectedError(correlationId);
     // "awaiting_approval" is a legitimate non-terminal resting state reached
     // deliberately above (missing/invalid approval) - only force a genuinely
