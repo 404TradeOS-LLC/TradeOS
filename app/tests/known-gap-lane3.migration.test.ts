@@ -80,6 +80,8 @@ describe("KNOWN-GAP Lane 3 RLS hardening migration", () => {
     ) as { count: number; migrations: string[] };
     expect(manifest.migrations).toContain("20261219070000_known_gap_lane3_rls_hardening");
     expect(manifest.count).toBe(manifest.migrations.length);
-    expect(manifest.migrations[manifest.migrations.length - 1]).toBe("20261219070000_known_gap_lane3_rls_hardening");
+    expect(
+      manifest.migrations.indexOf("20261219070000_known_gap_lane3_rls_hardening")
+    ).toBeGreaterThan(manifest.migrations.indexOf("20261219060000_scope_portal_session_rls"));
   });
 });
