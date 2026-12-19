@@ -48,12 +48,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   } catch (error) {
     // A failed exchange never creates a customer session or reports bearer
     // material. Log the underlying error (never the token) so a backend
-    // outage is distinguishable from a bad token.
-    console.error("customer-portal redeem: backend exchange failed", {
-      errorName: error instanceof Error ? error.name : typeof error,
-      errorMessage: error instanceof Error ? error.message : String(error),
-      errorStack: error instanceof Error ? error.stack : undefined,
-    });
+    // outage is distinguishable from a bad token. JSON parse errors can
+    // embed response-body excerpts in their message/stack, so for those log
+    // only the name and a fixed description.
+    if (error instanceof SyntaxError) {
+      console.error("customer-portal redeem: backend exchange failed", {
+        errorName: error.name,
+        errorMessage: "Malformed backend redemption response",
+      });
+    } else {
+      console.error("customer-portal redeem: backend exchange failed", {
+        errorName: error instanceof Error ? error.name : typeof error,
+        errorMessage: error instanceof Error ? error.message : String(error),
+        errorStack: error instanceof Error ? error.stack : undefined,
+      });
+    }
   }
   const result = buildPortalRedirect(request, session ? "/customer-portal" : "/customer-portal/access-error");
 

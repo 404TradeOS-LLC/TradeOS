@@ -41,6 +41,7 @@ function loadRoute(fetchImpl: () => Promise<unknown>) {
     process,
     URL,
     Error,
+    SyntaxError,
     fetch: fetchImpl,
     console: { error: (...args: unknown[]) => loggedErrors.push(args) },
     require(specifier: string) {
@@ -86,4 +87,21 @@ test("backend 5xx still redirects to access-error and logs the status", async ()
   assert.equal(loggedErrors[0][0], "customer-portal redeem: backend exchange failed");
   const context = loggedErrors[0][1] as Record<string, unknown>;
   assert.equal(context.status, 503);
+});
+
+test("malformed backend JSON logs no response-body excerpt", async () => {
+  const { loggedErrors, post } = loadRoute(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => {
+      throw new SyntaxError('Unexpected token in JSON: {"sessionToken":"excerpt-must-not-log"}');
+    },
+  }));
+  const result = await post();
+  assert.equal(result.status, 303);
+  assert.match(result.location ?? "", /\/customer-portal\/access-error$/);
+  assert.equal(loggedErrors.length, 1);
+  const context = loggedErrors[0][1] as Record<string, unknown>;
+  assert.equal(context.errorName, "SyntaxError");
+  assert.equal(JSON.stringify(loggedErrors).includes("excerpt-must-not-log"), false);
 });
