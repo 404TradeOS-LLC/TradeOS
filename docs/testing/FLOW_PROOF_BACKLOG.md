@@ -205,9 +205,15 @@ production writes.
 - [ ] **Closeout workspace** (c). Proof needed: synthetic staging
   closeout workspace end to end. Blocker: none known.
 - [ ] **Proposal email delivery** (d as email) — "send" is in-app
-  status today. Proof needed: after S074, synthetic staging proposal
-  email delivered with working link. Blocker: S074 sealing key
-  (Billy), #1472 merge.
+  status today (`ProposalsService.send()`/`resend()` update status
+  and record events only). This is **not** unblocked by S074: the
+  S074 plan limits durable delivery to team invitations, password
+  recovery, and portal-access email and explicitly forbids
+  proposal/invoice delivery expansion. Proof needed: none until
+  proposal-email delivery is separately decided and implemented;
+  then synthetic staging proposal email delivered with working
+  link. Blocker: feature not implemented; needs its own scope
+  decision (the S074 sealing key / #1472 merge do not cover it).
 - [ ] **Change-order portal approve** (d) — per ADR-010 not built.
   Proof needed: none until built. Blocker: feature not built.
 - [ ] **Stripe billing / webhooks** (c). Proof needed: synthetic
