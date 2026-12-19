@@ -51,7 +51,7 @@ test("site-photo intake tracks persisted metadata ids so partial writes can be c
 
 test("site-photo intake deletes persisted metadata before removing its storage object", () => {
   const source = readCreateSiteVisitActionSource();
-  const catchIndex = source.indexOf("} catch (err) {");
+  const catchIndex = source.indexOf("} catch (err) {", source.indexOf("persistedPhotoFiles.push"));
   assert.notEqual(catchIndex, -1, "expected a failure compensation block");
 
   const catchSource = source.slice(catchIndex);
@@ -70,11 +70,11 @@ test("site-photo intake preserves storage when metadata compensation fails", () 
 
 test("cleanup failures cannot replace the original intake error", () => {
   const source = readCreateSiteVisitActionSource();
-  const catchIndex = source.indexOf("} catch (err) {");
+  const catchIndex = source.indexOf("} catch (err) {", source.indexOf("persistedPhotoFiles.push"));
   const catchSource = source.slice(catchIndex);
 
   assert.match(catchSource, /try \{[\s\S]*const \{ error: removeError \} = await supabase\.storage\.from\(bucket\)\.remove\(\[\.\.\.storagePathsToRemove\]\)[\s\S]*\} catch \(cleanupError\) \{/);
-  assert.match(catchSource, /return \{ error: err instanceof ApiClientError \? err\.message : \"Something went wrong\.\" \}/);
+  assert.match(catchSource, /return \{ error: actionErrorMessage\(err, \{ action: "createSiteVisitAction", projectId \}\) \}/);
 });
 
 test("document upload proves project visibility before creating a storage object", () => {

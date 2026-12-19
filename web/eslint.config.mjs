@@ -16,28 +16,20 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
   ]),
-  // Bug-class audit Dec 19, 2026, finding 1 (fix-order Step 2a): server
+  // Bug-class audit Dec 19, 2026, finding 1 (fix-order Steps 2a/2b): server
   // actions/routes must not swallow errors or return "Something went
   // wrong" without a server log (shared helper:
-  // web/src/lib/action-errors.ts).
-  //
-  // Shrinking-exemption mechanism: the rule is warn-level across all
-  // server actions/routes, and error-level only on surfaces already
-  // migrated to the helper. TODO(Step 2b): migrate the remaining surfaces
-  // (contracts, closeout, customers, auth, field, portal, job-expenses,
-  // projects, onboarding, and route handlers), move each file into the
-  // error-level list below as it migrates, then delete the warn block.
+  // web/src/lib/action-errors.ts). Step 2a migrated invoices/proposals at
+  // error level with a warn-level shrinking exemption elsewhere; Step 2b
+  // migrated the remaining surfaces (projects, onboarding, auth, contracts,
+  // customers, closeout, field, customer-portal, job-expenses,
+  // invoice-payment-reconciliation, composite-import route), so the rule
+  // is now error-level across all server actions/routes with no exemption
+  // list. Parse/validation fallbacks on client input stay exempt via a
+  // reasoned eslint-disable-next-line at the site.
   {
     files: ["src/app/actions/**/*.ts", "src/app/**/route.ts"],
     ignores: ["**/*.test.ts"],
-    plugins: { tradeos: tradeosPlugin },
-    rules: {
-      "tradeos/no-silent-action-error": "warn",
-    },
-  },
-  {
-    // Migrated in Step 2a — silent failures here are CI errors.
-    files: ["src/app/actions/invoices.ts", "src/app/actions/proposals.ts"],
     plugins: { tradeos: tradeosPlugin },
     rules: {
       "tradeos/no-silent-action-error": "error",

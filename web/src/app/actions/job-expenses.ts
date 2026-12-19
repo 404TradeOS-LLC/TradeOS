@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { apiFetch, ApiClientError, type JobExpense } from "@/lib/api";
+import { apiFetch, type JobExpense } from "@/lib/api";
+import { actionErrorMessage } from "@/lib/action-errors";
 import { dollarsToCents, expenseReturnPath } from "@/lib/job-expenses";
 import {
   buildExpenseReceiptPath, EXPENSE_RECEIPT_BUCKET,
@@ -94,7 +95,7 @@ export async function addJobExpenseAction(_previous: JobExpenseActionState, form
       }),
     });
   } catch (error) {
-    return { error: error instanceof ApiClientError ? error.message : "Unable to save this expense." };
+    return { error: actionErrorMessage(error, { action: "addJobExpenseAction", jobId: values.jobId }, { fallbackMessage: "Unable to save this expense." }) };
   }
 
   if (receipt && bytes && receiptMetadata && !expense.receiptStoragePath) {
@@ -158,7 +159,7 @@ export async function updateJobExpenseAction(_previous: JobExpenseActionState, f
       }),
     });
   } catch (error) {
-    return { error: error instanceof ApiClientError ? error.message : "Unable to update expense." };
+    return { error: actionErrorMessage(error, { action: "updateJobExpenseAction", jobId: values.jobId, expenseId: values.expenseId }, { fallbackMessage: "Unable to update expense." }) };
   }
   updatedJob(values.jobId, returnProjectIdFrom(formData));
 }
@@ -176,7 +177,7 @@ export async function voidJobExpenseAction(_previous: JobExpenseActionState, for
       method: "DELETE", token, body: JSON.stringify({ reason }),
     });
   } catch (error) {
-    return { error: error instanceof ApiClientError ? error.message : "Unable to void expense." };
+    return { error: actionErrorMessage(error, { action: "voidJobExpenseAction", jobId, expenseId }, { fallbackMessage: "Unable to void expense." }) };
   }
   updatedJob(jobId, returnProjectIdFrom(formData));
 }

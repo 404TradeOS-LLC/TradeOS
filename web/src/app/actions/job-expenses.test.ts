@@ -5,6 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import * as jobExpenses from "../../lib/job-expenses.ts";
 import * as receipts from "../../lib/job-expense-receipts.ts";
+import * as actionErrors from "../../lib/action-errors.ts";
 
 // Bug-class audit Dec 19, 2026, finding 2: receipt upload and confirmation
 // failures were discarded by bare catches, so a saved expense could lose its
@@ -29,7 +30,7 @@ function loadAction(input: { uploadError?: Error; confirmError?: Error }) {
     File,
     FormData,
     Error,
-    console: { error: (...args: unknown[]) => loggedErrors.push(args) },
+    console: { error: (...args: unknown[]) => loggedErrors.push(args), warn: (...args: unknown[]) => loggedErrors.push(args) },
     require(specifier: string) {
       if (specifier === "next/cache") return { revalidatePath: () => undefined };
       if (specifier === "next/navigation") {
@@ -38,6 +39,7 @@ function loadAction(input: { uploadError?: Error; confirmError?: Error }) {
       if (specifier === "@/lib/job-expenses") return jobExpenses;
       if (specifier === "@/lib/job-expense-receipts") return receipts;
       if (specifier === "@/lib/session") return { getSessionToken: async () => "session-fixture" };
+      if (specifier === "@/lib/action-errors") return actionErrors;
       if (specifier === "@/lib/api") return {
         ApiClientError: class extends Error {},
         apiFetch: async (url: string) => {

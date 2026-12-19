@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ApiClientError, apiFetch } from "@/lib/api";
 import { shouldRejectProxyMutation } from "@/lib/proxy-origin";
 import { getSessionToken } from "@/lib/session";
+import { logActionError } from "@/lib/action-errors";
 
 const MAX_BATCH_SIZE = 500;
 
@@ -18,6 +19,8 @@ export async function POST(request: Request) {
   let body: unknown;
   try {
     body = await request.json();
+    // Parse fallback on client input (audit logging standard exempt).
+    // eslint-disable-next-line tradeos/no-silent-action-error
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
@@ -46,6 +49,9 @@ export async function POST(request: Request) {
     );
     return NextResponse.json(result);
   } catch (error) {
+    // Log first: the helper suppresses domain 4xx, so unexpected API
+    // errors (5xx, malformed 2xx) are recorded before either return.
+    logActionError(error, { action: "compositeImportRoute" });
     if (error instanceof ApiClientError) {
       return NextResponse.json(
         { error: error.message, details: error.details ?? null },

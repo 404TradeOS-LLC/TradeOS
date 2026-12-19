@@ -176,3 +176,47 @@ test("migrated invoice and proposal actions route generic errors through the hel
     "record payment reports through the helper so unexpected errors log",
   );
 });
+
+test("fallbackMessage preserves site-specific user messages byte-for-byte and still logs", () => {
+  let message = "";
+  const { errors } = captureConsole(() => {
+    message = actionErrorMessage(new TypeError("fetch failed"), { action: "transitionFieldJobAction", jobId: "job-1" }, {
+      fallbackMessage: "Unable to update this job.",
+    });
+  });
+  assert.equal(message, "Unable to update this job.");
+  assert.equal(errors.length, 1);
+  assert.equal(JSON.parse(errors[0]).action, "transitionFieldJobAction");
+});
+
+test("Step 2b surfaces route errors through the helper with no silent ternary left", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const migrated = [
+    "../app/actions/projects.ts",
+    "../app/actions/onboarding.ts",
+    "../app/actions/auth.ts",
+    "../app/actions/contracts.ts",
+    "../app/actions/customers.ts",
+    "../app/actions/closeout.ts",
+    "../app/actions/field.ts",
+    "../app/actions/customer-portal.ts",
+    "../app/actions/job-expenses.ts",
+    "../app/actions/invoice-payment-reconciliation.ts",
+    "../app/api/costbook/composite-import/route.ts",
+  ];
+  for (const file of migrated) {
+    const source = fs.readFileSync(path.join(here, file), "utf8");
+    assert.ok(
+      !/instanceof ApiClientError \? (?:err|error)\.message :/.test(source),
+      `${file} must not keep a silent ApiClientError ternary`,
+    );
+    assert.ok(
+      source.includes("actionErrorMessage(") || source.includes("logActionError("),
+      `${file} uses the shared helper`,
+    );
+  }
+  // Enforcement is error-level everywhere now: no warn exemption block.
+  const config = fs.readFileSync(path.join(here, "../../eslint.config.mjs"), "utf8");
+  assert.ok(config.includes('"tradeos/no-silent-action-error": "error"'));
+  assert.ok(!config.includes('"tradeos/no-silent-action-error": "warn"'), "warn exemption removed in Step 2b");
+});

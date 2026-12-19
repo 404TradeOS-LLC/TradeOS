@@ -13,7 +13,9 @@
 // This module is intentionally self-contained (no `@/` imports): the web
 // suite runs under plain `node --test`, where `@/` aliases do not resolve,
 // so the classification and matching logic must be directly executable
-// here rather than imported from `@/lib/api`.
+// here rather than imported from `@/lib/api`. The shared action-error
+// helper is imported relatively for the same reason (it has no imports).
+import { logActionError } from "../../lib/action-errors.ts";
 
 export interface RecordedPaymentAttempt {
   amount: number;
@@ -113,7 +115,10 @@ export async function reconcileRecordedPayment(
   try {
     const invoice = await fetchInvoice();
     return findMatchingRecordedPayment(invoice.payments ?? [], attempt, now, attemptStartedAt);
-  } catch {
+  } catch (err) {
+    // Best-effort swallow (still unconfirmed): warn-log so a failing
+    // reconciliation read leaves a record (audit logging standard).
+    logActionError(err, { action: "reconcileRecordedPayment" }, { level: "warn", logDomainErrors: true });
     return null;
   }
 }

@@ -1,6 +1,7 @@
 "use server";
 
-import { issueCustomerPortalAccessToken, ApiClientError } from "@/lib/api";
+import { issueCustomerPortalAccessToken } from "@/lib/api";
+import { actionErrorMessage } from "@/lib/action-errors";
 import { getSessionToken } from "@/lib/session";
 
 export type CustomerPortalLinkActionState = {
@@ -20,7 +21,7 @@ export async function issueCustomerPortalLinkAction(customerId: string): Promise
     return { link, expiresAt: issued.expiresAt };
   } catch (error) {
     return {
-      error: error instanceof ApiClientError ? error.message : "The customer portal link could not be created.",
+      error: actionErrorMessage(error, { action: "issueCustomerPortalLinkAction", customerId }, { fallbackMessage: "The customer portal link could not be created." }),
     };
   }
 }

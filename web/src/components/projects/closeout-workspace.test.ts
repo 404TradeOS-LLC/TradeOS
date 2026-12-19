@@ -77,7 +77,7 @@ test("closeout tab shows start-closeout when no record exists and surfaces the b
   assert.match(forms, /Closeout starts once a job on this project is completed/);
   const actions = await read(actionsUrl);
   assert.match(actions, /createCloseoutAction/);
-  assert.match(actions, /err instanceof ApiClientError \? err\.message/);
+  assert.match(actions, /actionErrorMessage\(err, \{ action, projectId \}\)/);
 });
 
 test("punch list renders create form and resolve/verify/reopen actions", async () => {
@@ -143,7 +143,8 @@ test("closeout actions call the API contract through the existing server path", 
   assert.match(actions, /markCloseoutReadyAction\(_prev: FormActionState, formData: FormData\)/);
   assert.match(actions, /recordCloseoutHandoffAction\(_prev: FormActionState, formData: FormData\)/);
   assert.match(actions, /deleteWarrantyAction\(_prev: FormActionState, formData: FormData\)/);
-  assert.match(actions, /return actionError\(err\)/);
+  assert.match(actions, /return actionError\(err, "\w+", projectId\)/);
+  assert.match(actions, /actionErrorMessage\(err, \{ action, projectId \}\)/);
   assert.match(actions, /\/warranties/);
   assert.match(actions, /redirect\(`\/projects\/\$\{projectId\}\?tab=closeout`\)/);
   assert.doesNotMatch(actions, /fetch\(|clientFetch/);

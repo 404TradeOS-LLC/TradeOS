@@ -1,5 +1,6 @@
 // Shared web server-action error handling (bug-class audit Dec 19, 2026,
-// finding 1 + logging standard; fix-order Step 2a).
+// finding 1 + logging standard; fix-order Steps 2a/2b — all web server
+// actions/routes migrated, ESLint rule error-level with no exemptions).
 //
 // Before this helper, money/customer actions converted every non-API error
 // to "Something went wrong." with no server log anywhere — the exact

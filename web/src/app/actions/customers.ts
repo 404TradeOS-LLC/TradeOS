@@ -2,7 +2,8 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { apiFetch, ApiClientError, listCustomers, type Customer } from "@/lib/api";
+import { apiFetch, listCustomers, type Customer } from "@/lib/api";
+import { actionErrorMessage } from "@/lib/action-errors";
 import { getSessionToken } from "@/lib/session";
 import { parseServiceAddressForm } from "@/lib/service-address-form";
 import { runCreateCustomerWorkflow, type CreateCustomerResult } from "./create-customer-workflow";
@@ -26,7 +27,7 @@ async function mutateServiceAddress(method: "POST" | "PATCH" | "DELETE", formDat
       ...(input ? { body: JSON.stringify(input) } : {}),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Could not save service address." };
+    return { error: actionErrorMessage(err, { action: "mutateServiceAddress", customerId, addressId: addressId || undefined }, { fallbackMessage: "Could not save service address." }) };
   }
 
   revalidatePath(`/customers/${customerId}`);
@@ -68,7 +69,7 @@ export async function createCustomerAction(_prev: FormActionState, formData: For
       revalidatePath(`/customers/${customer.id}`);
       redirect(`/customers/${customer.id}`);
     },
-    onError: (err) => err instanceof ApiClientError ? err.message : "Something went wrong.",
+    onError: (err) => actionErrorMessage(err, { action: "createCustomerAction" }),
   });
 }
 
@@ -98,7 +99,7 @@ export async function updateCustomerAction(_prev: FormActionState, formData: For
       }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "updateCustomerAction", customerId: id }) };
   }
 
   revalidatePath("/customers");
