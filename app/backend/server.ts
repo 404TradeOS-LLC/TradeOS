@@ -17,6 +17,7 @@ import { buildHealthPayload, checkReadiness } from "./health";
 import { adminUiRouter } from "./routes/adminUi.routes";
 import { davisBaconSyncCronRouter } from "./routes/davisBaconSyncCron.routes";
 import { athenaObservabilityAlertsCronRouter } from "./routes/athenaObservabilityAlertsCron.routes";
+import { emailOutboxCronRouter } from "./routes/emailOutboxCron.routes";
 import { costbookCodesIngestionRouter, costbookRouter, costbookStoredCatalogRouter } from "./routes/costbook.routes";
 import { costDatabaseRouter } from "./routes/costDatabase.routes";
 import { laborDatabaseRouter } from "./routes/laborDatabase.routes";
@@ -102,6 +103,7 @@ export function createServer() {
   app.use("/api/cron", supplierPriceSyncCronRouter);
   app.use("/api/cron", davisBaconSyncCronRouter);
   app.use("/api/cron", athenaObservabilityAlertsCronRouter);
+  app.use("/api/cron", emailOutboxCronRouter);
 
   app.use("/admin", adminUiRouter);
   app.use("/api/v1/platform", organizationProvisioningRouter);
