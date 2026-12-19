@@ -142,7 +142,7 @@ export function DispatchWorkQueueTable({ jobs, isFiltered, total, timezone, canM
 
       <div className="grid gap-3 lg:hidden">
         {jobs.map((job) => (
-          <article key={job.id} className="rounded-2xl border border-border/60 bg-background/80 p-4">
+          <article key={job.id} className="min-w-0 rounded-2xl border border-border/60 bg-background/80 p-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="truncate font-medium text-foreground">{job.customer?.name ?? "No customer linked"}</div>
