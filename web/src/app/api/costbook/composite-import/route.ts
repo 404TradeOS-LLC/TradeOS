@@ -49,13 +49,15 @@ export async function POST(request: Request) {
     );
     return NextResponse.json(result);
   } catch (error) {
+    // Log first: the helper suppresses domain 4xx, so unexpected API
+    // errors (5xx, malformed 2xx) are recorded before either return.
+    logActionError(error, { action: "compositeImportRoute" });
     if (error instanceof ApiClientError) {
       return NextResponse.json(
         { error: error.message, details: error.details ?? null },
         { status: error.status }
       );
     }
-    logActionError(error, { action: "compositeImportRoute" });
     return NextResponse.json({ error: "Composite benchmark import failed" }, { status: 500 });
   }
 }

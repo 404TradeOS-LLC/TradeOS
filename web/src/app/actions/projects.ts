@@ -378,7 +378,7 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
         });
 
         if (uploadError) {
-          console.error("createSiteVisitAction: project photo Storage upload failed", uploadError);
+          // No inner log: the outer catch logs once via actionErrorMessage.
           throw new Error(uploadError.message);
         }
 
@@ -490,7 +490,7 @@ export async function uploadProjectDocumentAction(_prev: FormActionState, formDa
     });
 
     if (uploadError) {
-      console.error("uploadProjectDocumentAction: document Storage upload failed", uploadError);
+      // No inner log: the outer catch logs once via actionErrorMessage.
       throw new Error(uploadError.message);
     }
     storageUploaded = true;
