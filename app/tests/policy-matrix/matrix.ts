@@ -112,18 +112,6 @@ export interface PolicyMatrixCell {
 }
 
 export const KNOWN_GAPS = {
-  "GAP-PORTAL-ESTIMATES":
-    "Portal session can select every estimate/estimate line in the org (org-scoped policy, no customer restriction), including other customers' estimates. Expected: own-customer scope like proposals/contracts.",
-  "GAP-PORTAL-PAYMENTS":
-    "Portal session can select every payment in the org (org-scoped policy, no customer restriction). Expected: own-customer scope.",
-  "GAP-PORTAL-BILLING":
-    "Portal session can select the org billing row (Stripe customer/subscription ids, plan, status). Expected: staff-only.",
-  "GAP-PORTAL-EMAIL-JOURNAL":
-    "Portal session can select the org email delivery journal (messages/events). Expected: staff/webhook only.",
-  "GAP-PORTAL-ATHENA-MEMORY":
-    "Portal session can select organization-scope Athena memories. Expected: staff-only.",
-  "GAP-PORTAL-SETTINGS":
-    "Portal session can select organization_settings and settings_asset_uploads metadata. Brand assets are customer-facing by design; raw settings_json exposure to portal sessions needs an intent decision.",
   "GAP-FOREIGN-TOTP":
     "user_totp_credentials policies allow current_app_can_administer() with no org binding: a foreign org owner/admin/dispatcher session can select/update/delete any user's TOTP credential row (secret_encrypted). Expected: self, or same-org owner/admin at most.",
   "GAP-FOREIGN-RESET":
@@ -481,6 +469,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "athena_memories_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "athena_memories_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "athena_memories_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "athena_memories_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
@@ -488,7 +477,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     coverage: "behavioral",
     targetNote: "target/insert: organization-scope memory for org A (insert reaches partial-unique constraint when allowed)",
     cells: {
-      select: row("0AAAAAA00A00AA", {"portal":"GAP-PORTAL-ATHENA-MEMORY"}),
+      select: row("0AAAAAA00000AA"),
       insert: row("ECCCEEEEEEEECC"),
       update: row("0AAA00000000AA"),
       delete: row("0000000000000A"),
@@ -960,6 +949,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "email_delivery_events_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "email_delivery_events_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "email_delivery_events_webhook_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "email_delivery_events_webhook_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
@@ -967,7 +957,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     coverage: "behavioral",
     targetNote: "target/insert: org A delivery event",
     cells: {
-      select: row("0AAAAAA00A0AAA", {"portal":"GAP-PORTAL-EMAIL-JOURNAL"}),
+      select: row("0AAAAAA0000AAA"),
       insert: row("EEEEEEEEEEEAEA"),
       update: row("0000000000000A"),
       delete: row("0000000000000A"),
@@ -978,6 +968,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "email_delivery_messages_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "email_delivery_messages_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "email_delivery_messages_webhook_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "email_delivery_messages_webhook_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
@@ -986,7 +977,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     coverage: "behavioral",
     targetNote: "target/insert: org A delivery message",
     cells: {
-      select: row("0AAAAAA00A0AAA", {"portal":"GAP-PORTAL-EMAIL-JOURNAL"}),
+      select: row("0AAAAAA0000AAA"),
       insert: row("EEEEEEEEEEEAEA"),
       update: row("00000000000A0A"),
       delete: row("0000000000000A"),
@@ -1008,13 +999,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "estimate_line_items_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "estimate_line_items_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "estimate_line_items_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
-      select: row("0AAAAAA00A00AA", {"portal":"GAP-PORTAL-ESTIMATES"}),
+      select: row("0AAAAAA00A00AA"),
       insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
       update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
       delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
@@ -1037,13 +1029,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "estimates_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "estimates_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "estimates_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
-      select: row("0AAAAAA00A00AA", {"portal":"GAP-PORTAL-ESTIMATES"}),
+      select: row("0AAAAAA00A00AA"),
       insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
       update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
       delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
@@ -1260,13 +1253,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "organization_billing_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "organization_billing_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "organization_billing_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
     targetNote: "target/insert: org A billing row (insert reaches org-unique constraint when allowed)",
     cells: {
-      select: row("0AAAAAA00A00AA", {"portal":"GAP-PORTAL-BILLING"}),
+      select: row("0AAAAAA00000AA"),
       insert: row("ECCCEEEEEEEECC"),
       update: row("0AAA00000000AA"),
       delete: row("0AAA00000000AA"),
@@ -1338,13 +1332,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "organization_settings_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "organization_settings_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "organization_settings_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
     targetNote: "target/insert: org A settings (insert reaches org-unique constraint when allowed)",
     cells: {
-      select: row("0AAAAAA00A00AA", {"portal":"GAP-PORTAL-SETTINGS"}),
+      select: row("0AAAAAA00000AA"),
       insert: row("ECCCEEEEEEEECC"),
       update: row("0AAA00000000AA"),
       delete: row("0AAA00000000AA"),
@@ -1391,13 +1386,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "payments_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "payments_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "payments_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
-      select: row("0AAAAAA00A00AA", {"portal":"GAP-PORTAL-PAYMENTS"}),
+      select: row("0AAAAAA00A00AA"),
       insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
       update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
       delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
@@ -1593,13 +1589,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "settings_asset_uploads_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "settings_asset_uploads_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "settings_asset_uploads_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
-      select: row("0AAAAAA00A00AA", {"portal":"GAP-PORTAL-SETTINGS"}),
+      select: row("0AAAAAA00A00AA"),
       insert: row("EAAAEEEEEEEEAA"),
       update: row("0AAA00000000AA"),
       delete: row("0AAA00000000AA"),
