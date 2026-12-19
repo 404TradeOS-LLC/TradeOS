@@ -176,23 +176,24 @@ test("report renders a surface | expected | actual diff table", () => {
 });
 
 test("code defaults stay pinned to the audited shape (split-brain guard)", () => {
-  // Every web read of the bucket env var must default to project-files, and
-  // the public flag must parse fail-closed (only literal "true" is public).
-  // If Step 5 pins these in code, update this guard in the same PR.
+  // Step 5 closed the split-brain by removal: the bucket is pinned in code
+  // (PROJECT_FILES_BUCKET) and no web surface reads the bucket/public env
+  // vars anymore, so a deployment cannot diverge from the audited shape.
   const readSites = [
     "web/src/lib/storage.ts",
     "web/src/app/actions/projects.ts",
     "web/src/app/api/project-files/[projectId]/[fileId]/route.ts",
+    "web/src/lib/storage-visibility.ts",
   ];
   for (const file of readSites) {
     const source = fs.readFileSync(file, "utf8");
-    const reads = source.match(/process\.env\.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET[^\n]*/g) ?? [];
-    assert.ok(reads.length > 0, `${file} should read the bucket env var`);
-    for (const read of reads) {
-      assert.match(read, /\?\? "project-files"/, `${file}: bucket read must default to project-files: ${read}`);
-    }
+    assert.ok(
+      !/process\.env\.(NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET|SUPABASE_STORAGE_BUCKET_PUBLIC)/.test(source),
+      `${file} must not read the storage bucket env vars (pinned in code, Step 5)`,
+    );
   }
   const visibility = fs.readFileSync("web/src/lib/storage-visibility.ts", "utf8");
+  assert.match(visibility, /PROJECT_FILES_BUCKET = "project-files"/);
   assert.match(visibility, /=== "true"/);
 });
 
