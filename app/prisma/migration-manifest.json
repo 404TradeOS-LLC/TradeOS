@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 102,
+  "count": 103,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",
@@ -105,6 +105,7 @@
     "20261214140000_add_abc_hierarchy_checkpoint",
     "20261214160000_add_site_visit_crew_assignments",
     "20261214180000_add_site_visit_crew_assignment_lead_snapshot",
-    "20261215010000_add_invoice_notes"
+    "20261215010000_add_invoice_notes",
+    "20261219070000_known_gap_lane3_rls_hardening"
   ]
 }
