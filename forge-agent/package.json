@@ -16,8 +16,10 @@
     "smoke:signed": "node scripts/signed-webhook-smoke.mjs"
   },
   "dependencies": {
-    "eve": "1.0.0-rc.3",
+    "@vercel/connect": "2.10.0",
+    "@vercel/oidc": "5.1.0",
     "ai": "7.0.162",
+    "eve": "1.0.0-rc.3",
     "zod": "4.6.7"
   }
 }

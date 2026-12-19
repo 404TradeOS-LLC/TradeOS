@@ -2,8 +2,14 @@ import { REPO, READY_LABEL, validateDraft } from "./policy.js";
 
 const PREFIX = "/repos/" + REPO;
 const HOST = "https://api.github.com";
+const PREVIEW_CONNECTOR = "github/tradeos-forge-github";
 
-export async function githubRequest(path, { method = "GET", token, body, fetchImpl = fetch } = {}) {
+async function getGithubConnectToken(connector, params, options) {
+  const { getToken } = await import("@vercel/connect");
+  return getToken(connector, params, options);
+}
+
+export async function githubRequest(path, { method = "GET", token, body, fetchImpl = fetch, redirect } = {}) {
   if (typeof path !== "string" || !path.startsWith(PREFIX + "/") ||
     path.includes("..") || path.includes("%") || path.includes("://")) throw Error("Unscoped GitHub API request");
   const headers = {
@@ -14,7 +20,7 @@ export async function githubRequest(path, { method = "GET", token, body, fetchIm
   if (token) headers.Authorization = "Bearer " + token;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetchImpl(HOST + path, {
-    method, headers,
+    method, headers, redirect,
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(10000),
   });
@@ -29,10 +35,34 @@ export async function githubRequest(path, { method = "GET", token, body, fetchIm
 
 export async function inspectIssue(number, {
   readToken = process.env.FORGE_GITHUB_READ_TOKEN,
+  vercelEnv = process.env.VERCEL_ENV,
+  vercelToken,
+  getConnectToken = getGithubConnectToken,
   fetchImpl = fetch,
 } = {}) {
   if (!Number.isSafeInteger(number) || number < 1) throw Error("Invalid issue");
-  const result = await githubRequest(PREFIX + "/issues/" + number, { token: readToken, fetchImpl });
+  // Preview is the only environment bound to the private, single-installation
+  // connector. Never substitute a legacy credential if that binding fails.
+  let token = readToken;
+  if (vercelEnv === "preview") {
+    try {
+      // When the caller supplies the deployment's verified OIDC token, the
+      // Connect exchange presents exactly that identity; otherwise the SDK
+      // fetches the deployment token itself. Either way the exchange runs
+      // server-side as this deployment, never as an external caller.
+      token = await getConnectToken(
+        PREVIEW_CONNECTOR,
+        { subject: { type: "app" } },
+        vercelToken ? { vercelToken } : undefined,
+      );
+      if (typeof token !== "string" || !token.trim()) throw Error("Empty credential");
+    } catch {
+      throw Error("GitHub Connect read credential unavailable");
+    }
+  }
+  const result = await githubRequest(PREFIX + "/issues/" + number, {
+    token, fetchImpl, redirect: vercelEnv === "preview" ? "error" : undefined,
+  });
   if (result.number !== number || result.pull_request) throw Error("GitHub issue identity mismatch");
   return {
     repository: REPO, number, state: result.state,
@@ -47,11 +77,12 @@ export async function inspectIssue(number, {
 
 export async function createDraft(input, {
   enabled = process.env.FORGE_WRITE_ENABLED === "true",
+  vercelEnv = process.env.VERCEL_ENV,
   token = process.env.FORGE_GITHUB_WRITE_TOKEN,
   fetchImpl = fetch,
 } = {}) {
   // A disabled or unconfigured agent cannot perform even one write.
-  if (!enabled || !token) return { ok: false, reason: "WRITE_DISABLED" };
+  if (vercelEnv === "preview" || !enabled || !token) return { ok: false, reason: "WRITE_DISABLED" };
   const plan = validateDraft(input);
   const api = (path, options = {}) => githubRequest(PREFIX + path, {
     ...options, token, fetchImpl,
