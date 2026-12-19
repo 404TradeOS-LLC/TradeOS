@@ -19,6 +19,7 @@ import {
   cleanupUploadedProjectFileAfterMetadataFailure,
   deleteAuthorizedProjectFileStorage,
 } from "@/lib/projectFileStorageWorkflow";
+import { hasPermission } from "@/domain";
 import { FormActionState } from "./customers";
 import { parseZonedDateTimeLocal } from "@/lib/site-visit-scheduling";
 
@@ -323,6 +324,12 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
   const bucket = process.env.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET ?? "project-files";
   const uploadedEntries: Array<{ path: string; fileName: string }> = [];
   const persistedPhotoFiles: Array<{ id: string; path: string }> = [];
+  // Paths whose metadata POST was attempted but whose outcome is unknown
+  // (the POST may have committed before its response was lost). Their
+  // objects must be preserved: deleting one would leave committed metadata
+  // pointing at missing bytes. Same rule as
+  // cleanupUploadedProjectFileAfterMetadataFailure.
+  const uncertainMetadataPaths = new Set<string>();
 
   try {
     await apiFetch(
@@ -376,6 +383,7 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
 
     for (const entry of uploadedEntries) {
       const fileUrl = buildStorageObjectUrl(bucket, entry.path, isPublicStorageBucket());
+      uncertainMetadataPaths.add(entry.path);
       const persistedFile = await apiFetch<ProjectFile>(`/api/v1/projects/${projectId}/files`, {
         method: "POST",
         token: token ?? undefined,
@@ -386,10 +394,13 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
           storagePath: entry.path,
         }),
       });
+      uncertainMetadataPaths.delete(entry.path);
       persistedPhotoFiles.push({ id: persistedFile.id, path: entry.path });
     }
   } catch (err) {
-    const storagePathsToRemove = new Set(uploadedEntries.map((entry) => entry.path));
+    const storagePathsToRemove = new Set(
+      uploadedEntries.map((entry) => entry.path).filter((path) => !uncertainMetadataPaths.has(path))
+    );
 
     for (const persistedFile of persistedPhotoFiles) {
       try {
@@ -446,6 +457,16 @@ export async function uploadProjectDocumentAction(_prev: FormActionState, formDa
 
   try {
     await apiFetch<ProjectFile[]>(`/api/v1/projects/${projectId}/files`, { token });
+
+    // The list preflight above proves only crm.read. The Storage upload below
+    // is privileged (service-role), so require the same crm.write permission
+    // the metadata POST enforces BEFORE creating the object -- otherwise a
+    // read-only role could repeatedly orphan objects the cleanup helper
+    // deliberately preserves on ambiguous metadata failure.
+    const { currentRole } = await getOrganizationSettings(token);
+    if (!hasPermission(currentRole, "crm.write")) {
+      return { error: "You do not have permission to upload project documents." };
+    }
 
     const supabase = createSupabaseAdminClient();
     const fileBuffer = await file.arrayBuffer();

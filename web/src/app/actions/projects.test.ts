@@ -156,3 +156,18 @@ test("project-file storage mutations use the service-role admin client, not the 
     assert.match(readActionSource(action), /createSupabaseAdminClient\(\)/, `${action} must use the admin storage client`);
   }
 });
+
+test("document upload requires crm.write before the privileged storage upload", () => {
+  const source = readActionSource("uploadProjectDocumentAction");
+  const gateIndex = source.indexOf('hasPermission(currentRole, "crm.write")');
+  const uploadIndex = source.indexOf("supabase.storage.from(bucket).upload");
+  assert.notEqual(gateIndex, -1, "expected crm.write gate");
+  assert.ok(gateIndex < uploadIndex, "write permission must be proven before the admin Storage upload");
+});
+
+test("intake cleanup preserves photos whose metadata outcome is uncertain", () => {
+  const source = readCreateSiteVisitActionSource();
+  assert.match(source, /uncertainMetadataPaths\.add\(entry\.path\)/);
+  assert.match(source, /uncertainMetadataPaths\.delete\(entry\.path\)/);
+  assert.match(source, /filter\(\(path\) => !uncertainMetadataPaths\.has\(path\)\)/);
+});
