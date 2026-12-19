@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { apiFetch, ApiClientError, getInvoice, Invoice } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
+import { actionErrorMessage, logActionError } from "@/lib/action-errors";
 import { FormActionState } from "./customers";
 import {
   isUnconfirmedPaymentError,
@@ -69,6 +70,7 @@ export async function createInvoiceAction(formData: FormData): Promise<CreateInv
   } catch (err) {
     if (err instanceof ApiClientError && [400, 401, 403, 404, 422].includes(err.status)) return { error: err.message };
     if (err instanceof ApiClientError && err.status === 409) return { error: err.message, unconfirmed: true };
+    logActionError(err, { action: "createInvoiceAction", projectId });
     return { error: "Could not confirm whether the draft was saved.", unconfirmed: true };
   }
 
@@ -112,7 +114,7 @@ export async function updateInvoiceAction(_prev: FormActionState, formData: Form
       }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "updateInvoiceAction", invoiceId, projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}/invoices/${invoiceId}`);
@@ -166,8 +168,14 @@ export async function recordInvoicePaymentAction(_prev: FormActionState, formDat
           token: token ?? undefined,
           body: JSON.stringify({ reason: message }),
         });
-      } catch {
-        // The original failure is what the form reports.
+      } catch (recordErr) {
+        // Best-effort: the original failure is what the form reports, but
+        // the failed recording itself must leave a server record.
+        logActionError(
+          recordErr,
+          { action: "recordInvoicePaymentAction.recordFailure", invoiceId: id, projectId },
+          { level: "warn", logDomainErrors: true },
+        );
       }
     }
     revalidatePath(`/projects/${projectId}/invoices/${id}`);
@@ -206,6 +214,7 @@ export async function recordInvoicePaymentAction(_prev: FormActionState, formDat
     // a recorded payment failed and never tells the contractor to record
     // it again. Only a confirmed HTTP rejection records a failure.
     if (isUnconfirmedPaymentError(err)) {
+      logActionError(err, { action: "recordInvoicePaymentAction", invoiceId: id, projectId, unconfirmed: true });
       const recorded = await reconcileRecordedPayment(() => getInvoice(token ?? "", id), { amount, paymentDate, method, }, new Date(), attemptStartedAt);
       if (recorded) {
         revalidatePath(`/projects/${projectId}/invoices/${id}`);
@@ -217,7 +226,7 @@ export async function recordInvoicePaymentAction(_prev: FormActionState, formDat
         unconfirmed: true,
       };
     }
-    return recordFailure(err instanceof ApiClientError ? err.message : "Something went wrong.");
+    return recordFailure(actionErrorMessage(err, { action: "recordInvoicePaymentAction", invoiceId: id, projectId }));
   }
 
   revalidatePath(`/projects/${projectId}/invoices/${id}`);
