@@ -198,7 +198,10 @@ test("recordInvoicePaymentAction surfaces the backend's ApiClientError message i
   const catchBody = fnSource.slice(catchIndex);
   // DES-7 (d): a confirmed API error is recorded as a Payment Failure
   // first, and the recorded message is what the form reports.
-  assert.match(catchBody, /return recordFailure\(err instanceof ApiClientError \? err\.message : "Something went wrong\."\);/);
+  // Step 2a: the shared helper preserves that contract (ApiClientError
+  // message passthrough, generic fallback) and logs unexpected errors;
+  // the helper behavior itself is executed in lib/action-errors.test.ts.
+  assert.match(catchBody, /return recordFailure\(actionErrorMessage\(err, \{ action: "recordInvoicePaymentAction", invoiceId: id, projectId \}\)\);/);
   // DES-7 (d) round-2: that recordFailure path is reached only for
   // confirmed rejections — unconfirmed errors reconcile first (below).
   assert.ok(catchBody.indexOf("isUnconfirmedPaymentError(err)") < catchBody.indexOf("return recordFailure("), "unconfirmed errors must be classified before any failure is recorded");
