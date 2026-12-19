@@ -5,12 +5,13 @@ import { ApiError } from "../../backend/middleware/errorHandler";
 import { MaterialDatabaseService } from "../material-database/service";
 import { hasAnyPermission, normalizeRole } from "../../domain";
 
-// Roles the database predicate current_app_can_administer() admits (owner,
-// admin). The app.provisioning flag bypasses RLS policies gated on that
-// predicate, so the database-verified membership check in
-// upsertOrganizationMember must require the same administrator set: a
-// permission check alone also admits dispatcher and estimator via
-// company.manage/settings.manage.
+// Team administration (team.manage) is owner/admin only. The
+// app.provisioning flag bypasses RLS policies gated on it, so the
+// database-verified membership check in upsertOrganizationMember must
+// require this administrator set: a permission check alone also admits
+// dispatcher and estimator via company.manage/settings.manage. The
+// membership write RLS policy enforces the same set at the DB layer
+// (KNOWN-GAP Lane 3, GAP-DISPATCHER-TEAM).
 const administratorRoles: readonly string[] = ["owner", "admin"];
 
 import { runInDatabaseTransaction } from "../../db/requestSession";
@@ -291,6 +292,7 @@ export class AdminDashboardService {
 
   async updateOrganizationMember(orgId: string, membershipId: string, input: UpdateOrganizationMemberInput, actor: AuthContext): Promise<OrganizationMemberDTO> {
     this.assertActorMatchesOrg(actor, orgId);
+    this.assertTeamManager(actor);
     const existing = await prisma.organizationMembership.findFirst({ where: { id: membershipId, orgId }, include: { user: true } });
     if (!existing) throw new ApiError(404, `Membership ${membershipId} not found`);
     if (!input.role && !input.status) {
@@ -322,6 +324,7 @@ export class AdminDashboardService {
 
   async removeOrganizationMember(orgId: string, membershipId: string, actor: AuthContext): Promise<void> {
     this.assertActorMatchesOrg(actor, orgId);
+    this.assertTeamManager(actor);
     const existing = await prisma.organizationMembership.findFirst({ where: { id: membershipId, orgId }, include: { user: true } });
     if (!existing) throw new ApiError(404, `Membership ${membershipId} not found`);
     await this.assertCanManageMembership(actor, orgId, existing, existing.role as OrganizationMemberRole, "disabled");
@@ -337,6 +340,16 @@ export class AdminDashboardService {
   private async assertOrganizationExists(orgId: string): Promise<void> {
     const row = await prisma.organization.findUnique({ where: { id: orgId } });
     if (!row) throw new ApiError(404, `Organization ${orgId} not found`);
+  }
+
+  private assertTeamManager(actor: AuthContext): void {
+    // requireOrgAdmin admits dispatcher/estimator through
+    // company.manage/settings.manage; membership role/status changes
+    // are team.manage (owner/admin) and must fail closed here with a
+    // 403 instead of reaching the RLS policy as a zero-row update.
+    if (!administratorRoles.includes(actor.role)) {
+      throw new ApiError(403, "Team management requires an organization owner or admin");
+    }
   }
 
   private assertActorMatchesOrg(actor: AuthContext, orgId: string): void {
