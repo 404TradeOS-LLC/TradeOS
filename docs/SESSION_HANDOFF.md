@@ -12,6 +12,12 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Audit Step 8 — flow-proof backlog recorded (2026-12-19)
+
+- Billy approved the Dec 19 bug-class audit fix order Dec 19, 2026 01:59 EST. Step 1 merged (#1474, main `82228681`); Steps 2a/3/4/5/7 open as #1475/#1476/#1477/#1478/#1480 (CI-green, awaiting queue; #1475 BEHIND); Step 2b waits on #1475; Step 6 staging proofs run after merges/promotion; #1472 (S074) held untouched on the founder-placed sealing key.
+- Step 8 deliverable: `docs/testing/FLOW_PROOF_BACKLOG.md` — tracked checklist from audit Sweep 4/5: proven (a) flows with evidence dates (documents upload now proven: staging synthetic JPG/PDF Dec 19 ~00:17 EST and production Condo #3 attach verified Dec 19 ~00:31 EST, recorded as distinct proofs), partial (b) and tests-only/none (c/d) flows each with exact proof needed and blocker, the Step 6 storage-proof queue, the Step 7 Suite A KNOWN-GAP findings (#1480, pending merge) as tracked security items requiring fix decisions with DB-vs-app reachability assessment, Suite B remaining work, and the evidence-only update rule (a skip is not a pass). Docs-only; no code, schema, policy, or production change; no ADR required (no architecture or policy decision taken — gaps are recorded, not resolved).
+- Next safe action: queue merges the open step PRs at the bar; then Step 2b, staging promotion, and the Step 6 proofs per the backlog §3. KNOWN-GAP fix decisions (§4) need reachability assessment before fix PRs.
+
 ## S074 readiness promotion — 2026-12-18 ~06:20 EST: S059 DONE, S074 promoted to READY
 
 - Billy said "Continue TradeOS" Dec 18 06:19 EST. Main `7eb45800` (#1469 S056 implementation merged), staging current per parent verification. No sprint was `READY` at run start (`node scripts/sprint-state-check.mjs`: READY=NONE). S052 + S059 are both DONE (runs 50249491463 and 50258352150), so the lowest-numbered `PLANNED` sprint with all dependencies DONE is S074 (sole dependency S059; S046 BLOCKED deps, S050/S054/S055/S057/S058/S060/S065/S070 `IN_REVIEW`/`PLANNED` deps). This governance-only PR promotes S074 to `READY` with plan `docs/architecture/S074_DURABLE_AUTH_PORTAL_EMAIL_DELIVERY_PLAN.md`, readiness contract, Bible and Command Center sections, and a recomputed Next Eligible Sprint tail in the backlog and below.
