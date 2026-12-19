@@ -140,3 +140,19 @@ test("site visit capture strictly parses arrival and departure in org timezone",
   assert.match(source, /Departure must be at or after arrival/);
   assert.match(source, /scheduledVisitId \? "PATCH" : "POST"/);
 });
+
+test("project-file storage mutations use the service-role admin client, not the user-token client", () => {
+  // The project-files bucket is private and carries no Storage RLS policies
+  // granting authenticated inserts/deletes (Dec 18, 2026 dogfooding: every
+  // Documents upload failed with an RLS denial swallowed as "Something went
+  // wrong"). Like settings assets, expense receipts, and the project-file
+  // download proxy, mutations must go through createSupabaseAdminClient after
+  // the API has authorized the session's project access.
+  const source = readProjectsActionsSource();
+  assert.match(source, /import \{ createSupabaseAdminClient \} from "@\/lib\/supabase\/admin";/);
+  assert.doesNotMatch(source, /createClient as createSupabaseClient/);
+  assert.doesNotMatch(source, /await createSupabaseClient\(\)/);
+  for (const action of ["createSiteVisitAction", "uploadProjectDocumentAction", "deleteProjectFileAction"]) {
+    assert.match(readActionSource(action), /createSupabaseAdminClient\(\)/, `${action} must use the admin storage client`);
+  }
+});

@@ -4,7 +4,14 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { apiFetch, ApiClientError, Estimate, getOrganizationSettings, ProjectFile } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
-import { createClient as createSupabaseClient } from "@/lib/supabase/server";
+// Project-file Storage mutations go through the service-role admin client:
+// the private project-files bucket carries no Storage RLS policies granting
+// authenticated inserts/deletes, so the user-token client is denied outright
+// (founder dogfooding, Dec 18, 2026: every Documents upload failed). Each
+// action below authorizes first through the API (session + tenant-scoped
+// project access) before touching Storage -- the same pattern settings
+// assets, expense receipts, and the project-file download proxy already use.
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { buildStorageObjectUrl, isPublicStorageBucket } from "@/lib/storage";
 import { buildProjectFilePath, isSafeProjectId } from "@/lib/projectFileStorage";
 import { buildProjectIntentDestination, resolveNewProjectCreateIntent } from "@/lib/universal-create";
@@ -348,7 +355,7 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
     );
 
     if (photoFiles.length > 0) {
-      const supabase = await createSupabaseClient();
+      const supabase = createSupabaseAdminClient();
 
       for (const file of photoFiles) {
         const filePath = buildProjectFilePath(projectId, file.name);
@@ -359,6 +366,7 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
         });
 
         if (uploadError) {
+          console.error("createSiteVisitAction: project photo Storage upload failed", uploadError);
           throw new Error(uploadError.message);
         }
 
@@ -396,7 +404,7 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
 
     if (storagePathsToRemove.size > 0) {
       try {
-        const supabase = await createSupabaseClient();
+        const supabase = createSupabaseAdminClient();
         await supabase.storage.from(bucket).remove([...storagePathsToRemove]);
       } catch {
         // Cleanup is best-effort and must never mask the original intake error.
@@ -439,7 +447,7 @@ export async function uploadProjectDocumentAction(_prev: FormActionState, formDa
   try {
     await apiFetch<ProjectFile[]>(`/api/v1/projects/${projectId}/files`, { token });
 
-    const supabase = await createSupabaseClient();
+    const supabase = createSupabaseAdminClient();
     const fileBuffer = await file.arrayBuffer();
     const { error: uploadError } = await supabase.storage.from(bucket).upload(storagePath, fileBuffer, {
       contentType: file.type || undefined,
@@ -447,6 +455,7 @@ export async function uploadProjectDocumentAction(_prev: FormActionState, formDa
     });
 
     if (uploadError) {
+      console.error("uploadProjectDocumentAction: document Storage upload failed", uploadError);
       throw new Error(uploadError.message);
     }
     storageUploaded = true;
@@ -470,7 +479,7 @@ export async function uploadProjectDocumentAction(_prev: FormActionState, formDa
           storagePath,
           listProjectFiles: () => apiFetch<ProjectFile[]>(`/api/v1/projects/${projectId}/files`, { token }),
           removeStorage: async (path) => {
-            const supabase = await createSupabaseClient();
+            const supabase = createSupabaseAdminClient();
             const { error: cleanupError } = await supabase.storage.from(bucket).remove([path]);
             if (cleanupError) throw new Error(cleanupError.message);
           },
@@ -663,7 +672,7 @@ export async function deleteProjectFileAction(formData: FormData): Promise<void>
           token,
         }),
       removeStorage: async (storagePath) => {
-        const supabase = await createSupabaseClient();
+        const supabase = createSupabaseAdminClient();
         const { error: removeError } = await supabase.storage.from(bucket).remove([storagePath]);
         if (removeError) throw new Error(removeError.message);
       },
