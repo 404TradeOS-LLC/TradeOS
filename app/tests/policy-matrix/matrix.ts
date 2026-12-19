@@ -112,10 +112,6 @@ export interface PolicyMatrixCell {
 }
 
 export const KNOWN_GAPS = {
-  "GAP-FOREIGN-TOTP":
-    "user_totp_credentials policies allow current_app_can_administer() with no org binding: a foreign org owner/admin/dispatcher session can select/update/delete any user's TOTP credential row (secret_encrypted). Expected: self, or same-org owner/admin at most.",
-  "GAP-FOREIGN-RESET":
-    "password_reset_tokens policies allow current_app_can_administer() with no org binding: a foreign org owner/admin/dispatcher session can select/update any user's reset token hashes. Expected: self / login-lookup plane only.",
 } as const;
 
 export type KnownGapId = keyof typeof KNOWN_GAPS;
@@ -1367,9 +1363,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     coverage: "behavioral",
     targetNote: "target: owner reset token; insert: token for session user (owner for non-staff planes)",
     cells: {
-      select: row("0AAA000A00A0AA", {"foreign":"GAP-FOREIGN-RESET"}),
+      select: row("0A00000000A00A"),
       insert: row("EAAAAAAAEEAEAA"),
-      update: row("0AAA000A00A0AA", {"foreign":"GAP-FOREIGN-RESET"}),
+      update: row("0A00000000A00A"),
       delete: row("0000000000000A"),
     },
   },
@@ -1782,10 +1778,10 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     coverage: "behavioral",
     targetNote: "target: owner TOTP credential; insert: credential for session user (owner for non-staff planes)",
     cells: {
-      select: row("0AAA000A0000AA", {"foreign":"GAP-FOREIGN-TOTP"}),
+      select: row("0A00000000000A"),
       insert: row("ECAAAAAAEEEEAC"),
-      update: row("0AAA000A0000AA", {"foreign":"GAP-FOREIGN-TOTP"}),
-      delete: row("0AAA000A0000AA", {"foreign":"GAP-FOREIGN-TOTP"}),
+      update: row("0A00000000000A"),
+      delete: row("0A00000000000A"),
     },
   },
   {
