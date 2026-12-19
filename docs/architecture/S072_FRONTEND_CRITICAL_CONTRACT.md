@@ -104,6 +104,7 @@ code path that names the column.
 | `job_crew_assignments.assignment_ids` | ROUTE crew assign/remove on jobs | `crew-groups/service.ts` snapshots/reads the composed assignment ids | `20261214040000_add_crew_groups` |
 | `site_visit_crew_assignments.member_user_ids` | ROUTE crew assign/list on site visits | `crew-groups/service.ts` snapshots/reads member ids | `20261214160000_add_site_visit_crew_assignments` |
 | `site_visit_crew_assignments.lead_user_id` | ROUTE crew assign/list on site visits | `crew-groups/service.ts` lead snapshot read/write | `20261214180000_add_site_visit_crew_assignment_lead_snapshot` |
+| `email_outbox.sealed_payload` | ROUTE invite/password-reset/portal issuance | `db/emailOutboxStore.ts` enqueue writes sealed payload in issuance transaction (S074) | `20261219160000_add_email_outbox` |
 
 ## Caveat: expense pairs are route-justified, not matrix-justified
 

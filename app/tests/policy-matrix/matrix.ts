@@ -972,6 +972,16 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     },
   },
   {
+    table: "email_outbox",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "email_outbox_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S074 sealed email outbox: insert-only tenant policy, dispatch via tradeos_private SECURITY DEFINER functions; behavioral coverage in app/tests/email-outbox.integration.ts, matrix cells pending.",
+  },
+  {
     table: "equipment",
     rls: true,
     forceRls: true,

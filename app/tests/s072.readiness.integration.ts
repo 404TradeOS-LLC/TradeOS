@@ -78,6 +78,7 @@ const EXPECTED_MISSING_COLUMNS = [
   "job_crew_assignments.assignment_ids",
   "site_visit_crew_assignments.member_user_ids",
   "site_visit_crew_assignments.lead_user_id",
+  "email_outbox.sealed_payload",
 ];
 
 function adminUrl(): string {
@@ -221,7 +222,7 @@ describe("S072 schema drift and readiness gate on disposable PostgreSQL", () => 
     expect(payload.status).toBe("not_ready");
     expect(payload.checks.database.status).toBe("ok");
     expect(payload.checks.schema.status).toBe("error");
-    expect(payload.checks.schema.checkedColumns).toBe(42);
+    expect(payload.checks.schema.checkedColumns).toBe(43);
     expect(payload.checks.schema.missingColumns).toEqual(EXPECTED_MISSING_COLUMNS);
   }, 60_000);
 
@@ -269,7 +270,7 @@ describe("S072 schema drift and readiness gate on disposable PostgreSQL", () => 
     const payload = await readinessAgainst(appUrl());
     expect(payload.status).toBe("ready");
     expect(payload.checks.database.status).toBe("ok");
-    expect(payload.checks.schema).toEqual({ status: "ok", checkedColumns: 42 });
+    expect(payload.checks.schema).toEqual({ status: "ok", checkedColumns: 43 });
     const strict = ledgerCli("tradeos_test");
     expect(strict.status).toBe(0);
     expect(strict.output).toContain("Migration ledger matches the repository manifest.");

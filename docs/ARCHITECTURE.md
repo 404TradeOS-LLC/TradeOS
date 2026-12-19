@@ -154,6 +154,15 @@ The closeout and warranty workspace (`app/modules/closeout/`, S069) follows the 
 Route groups are mounted centrally in `app/backend/server.ts`.
 
 Transactional email is an external adapter boundary owned by `app/modules/email/service.ts`:
+S074 adds a transactional outbox (`email_outbox`, `app/modules/email/outbox.ts`,
+`app/modules/email/outboxDispatcher.ts`, `app/db/emailOutboxStore.ts`) for the
+three bearer-link emails: issuance and sealed delivery intent commit
+atomically, dispatch is idempotent under the original provider
+Idempotency-Key with S038 bounded retry/dead-letter, completion records #927
+journal correlation in the same transaction, and no plaintext bearer material
+is retained at rest (AES-256-GCM under the dedicated
+`EMAIL_OUTBOX_SEALING_KEY`, `seal_key_id` for rotation, fail-closed when
+absent).
 
 - the API key is read only at send time on the server and is never included in browser bundles
 - Resend is called over HTTPS with a verified sender, plain-text plus escaped HTML bodies, and deterministic idempotency keys

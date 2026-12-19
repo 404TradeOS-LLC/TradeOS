@@ -119,6 +119,10 @@ export const FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS = [
   ["job_crew_assignments", "assignment_ids"],
   ["site_visit_crew_assignments", "member_user_ids"],
   ["site_visit_crew_assignments", "lead_user_id"],
+  // S074: invite/recovery/portal issuance writes the sealed email outbox
+  // row in the issuance transaction; a database without the outbox
+  // migration fails those journeys per-call, so readiness must say so.
+  ["email_outbox", "sealed_payload"],
 ] as const;
 
 type SchemaColumn = { table_name: string; column_name: string };
