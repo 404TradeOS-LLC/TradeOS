@@ -210,3 +210,25 @@ test("week board renders scheduled site visits alongside jobs and tasks (#1401)"
   assert.match(board, /href=\{`\/projects\/\$\{visit\.projectId\}\?tab=site-visits`\}/);
   assert.match(board, /href=\{`\/projects\/\$\{visit\.projectId\}\/jobs\/\$\{visit\.jobId\}`\}/);
 });
+
+test("dispatch grid items can shrink below truncate min-content at 390px (S056 responsive gate)", async () => {
+  const table = await readSource("./dispatch-work-queue-table.tsx");
+  const board = await readSource("./schedule-board.tsx");
+
+  // The mobile work-queue card is a grid item whose header holds nowrap
+  // `truncate` strings (customer/project/job title) beside a shrink-0
+  // status badge. Without min-w-0 the card's automatic minimum size is
+  // that min-content, so a long customer name widened /dispatch past a
+  // 390px viewport (scrollWidth 485 in Beta Evidence run 50548058839)
+  // instead of truncating. The schedule board's planning tray and group
+  // sections are the same grid-item pattern and carry the same guard.
+  assert.match(
+    table,
+    /<article key=\{job\.id\} className="min-w-0 rounded-2xl border border-border\/60 bg-background\/80 p-4">/
+  );
+  assert.match(board, /<aside className="min-w-0 border-b border-border\/70/);
+  assert.equal(
+    board.match(/<section key=\{group\.key\} className="min-w-0 border-t border-border\/70/g)?.length,
+    2
+  );
+});
