@@ -114,6 +114,27 @@ export function isGeneratedSettingsAssetStoragePath(
   return isGeneratedSettingsAssetObjectName(assetKey, storagePath.slice(prefix.length));
 }
 
+// Declared brand-asset bucket (audit finding 10): the same private
+// project-files bucket every other storage path hardcodes.
+export const SETTINGS_ASSET_STORAGE_BUCKET = "project-files";
+
+// Re-pinning check for DB-sourced storage locations: the recorded
+// storageBucket/storagePath are treated as untrusted at proxy/delete time.
+// Only the declared bucket plus a generated path under the session org's own
+// brand-assets prefix for this exact asset slot may reach the service-role
+// client.
+export function isPinnedSettingsAssetStorageLocation(
+  orgId: string,
+  assetKey: SettingsAssetKey,
+  storageBucket: string,
+  storagePath: string
+): boolean {
+  return (
+    storageBucket === SETTINGS_ASSET_STORAGE_BUCKET &&
+    isGeneratedSettingsAssetStoragePath(orgId, assetKey, storagePath)
+  );
+}
+
 export const SETTINGS_ASSET_CLEANUP_GRACE_MS = 24 * 60 * 60 * 1000;
 
 export interface SettingsAssetStorageEntry {

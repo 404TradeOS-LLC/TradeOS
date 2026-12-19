@@ -73,7 +73,7 @@ test("cleanup failures cannot replace the original intake error", () => {
   const catchIndex = source.indexOf("} catch (err) {");
   const catchSource = source.slice(catchIndex);
 
-  assert.match(catchSource, /try \{[\s\S]*supabase\.storage\.from\(bucket\)\.remove\(\[\.\.\.storagePathsToRemove\]\)[\s\S]*\} catch \{/);
+  assert.match(catchSource, /try \{[\s\S]*const \{ error: removeError \} = await supabase\.storage\.from\(bucket\)\.remove\(\[\.\.\.storagePathsToRemove\]\)[\s\S]*\} catch \(cleanupError\) \{/);
   assert.match(catchSource, /return \{ error: err instanceof ApiClientError \? err\.message : \"Something went wrong\.\" \}/);
 });
 

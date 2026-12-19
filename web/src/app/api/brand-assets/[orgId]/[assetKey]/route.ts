@@ -1,7 +1,11 @@
 import { getOrganizationSettings, getSettingsAssetUpload, type SettingsAssetKey } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { isAllowedSettingsAssetKey } from "@/lib/settingsAssetUpload";
+import {
+  isAllowedSettingsAssetKey,
+  isPinnedSettingsAssetStorageLocation,
+  SETTINGS_ASSET_STORAGE_BUCKET,
+} from "@/lib/settingsAssetUpload";
 
 // Server-only proxy for private-bucket brand assets. This is the ONLY path
 // through which a browser ever sees asset bytes -- the "project-files"
@@ -43,8 +47,16 @@ export async function GET(
     return Response.json({ error: "Not found" }, { status: 404 });
   }
 
+  // DB storageBucket/storagePath are untrusted (audit finding 10): re-pin to
+  // the declared bucket and this org's generated brand-asset path before any
+  // service-role touch.
+  if (!isPinnedSettingsAssetStorageLocation(sessionOrgId, typedAssetKey, record.storageBucket, record.storagePath)) {
+    console.error("brand-assets proxy: refused unpinned storage location", { assetKey: typedAssetKey });
+    return Response.json({ error: "Not found" }, { status: 404 });
+  }
+
   const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase.storage.from(record.storageBucket).download(record.storagePath);
+  const { data, error } = await supabase.storage.from(SETTINGS_ASSET_STORAGE_BUCKET).download(record.storagePath);
   if (error || !data) {
     console.error("brand-assets proxy: failed to download object", record.storagePath, error);
     return Response.json({ error: "Not found" }, { status: 404 });

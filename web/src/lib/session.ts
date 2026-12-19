@@ -22,7 +22,14 @@ export async function getSessionToken(): Promise<string | null> {
     const supabase = await createClient();
     const {
       data: { session },
+      error,
     } = await supabase.auth.getSession();
+    // Audit finding 11: an auth outage must not read as plain logged-out.
+    // AuthSessionMissingError is the normal no-session shape; anything else
+    // is logged (never the token) and still fails closed to null.
+    if (error && error.name !== "AuthSessionMissingError") {
+      console.error("getSessionToken: supabase.auth.getSession failed", error);
+    }
     return session?.access_token ?? null;
   } catch {
     // Supabase is not configured (local development) and no local session
@@ -46,7 +53,11 @@ export async function getSession(): Promise<SessionClaims | null> {
     const supabase = await createClient();
     const {
       data: { user },
+      error,
     } = await supabase.auth.getUser();
+    if (error && error.name !== "AuthSessionMissingError") {
+      console.error("getSession: supabase.auth.getUser failed", error);
+    }
 
     if (!user) return null;
     return {
@@ -141,5 +152,8 @@ export async function clearSessionCookie(): Promise<void> {
   }
 
   const supabase = await createClient();
-  await supabase.auth.signOut();
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    console.error("clearSessionCookie: supabase.auth.signOut failed", error);
+  }
 }

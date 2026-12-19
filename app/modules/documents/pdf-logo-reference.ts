@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { logWarn } from "../../backend/logging";
 
 /**
  * Write-side companion to the PDF logo loader
@@ -163,7 +164,10 @@ export async function verifyOwnedPdfLogoObject(
       body: JSON.stringify({ prefix: directory, search: objectName, limit: 5 }),
       signal: AbortSignal.timeout(4000),
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      logWarn("pdf_logo.reference_verify_failed", { status: response.status });
+      return null;
+    }
     const items: unknown = await response.json();
     if (!Array.isArray(items)) return null;
     const match = items.find((item) => {
@@ -182,7 +186,12 @@ export async function verifyOwnedPdfLogoObject(
     if (!(PDF_LOGO_CONTENT_TYPES as readonly string[]).includes(contentType)) return null;
     if (size < PDF_LOGO_MIN_BYTES || size > PDF_LOGO_MAX_BYTES) return null;
     return { contentType, sizeBytes: size };
-  } catch {
+  } catch (error) {
+    // Audit finding 11: log the cause (name only — no secret/path/tenant
+    // details); unverifiable still clears the slot, shape unchanged.
+    logWarn("pdf_logo.reference_verify_failed", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
     return null;
   }
 }

@@ -81,8 +81,7 @@ Before testing:
   `web/.env.example`. Never copy secret values into an issue, pull request,
   terminal transcript, or browser screenshot.
 - Treat `NEXT_PUBLIC_*` values as browser-visible. Keep
-  `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET_PUBLIC`, and
-  `BACKEND_API_URL` server-only.
+  `SUPABASE_SERVICE_ROLE_KEY` and `BACKEND_API_URL` server-only.
 - Ensure the Supabase URL and service-role key belong to the same Supabase
   project. A mismatched pair can make privileged Storage operations target
   the wrong project.
