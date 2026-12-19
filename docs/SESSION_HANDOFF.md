@@ -12,6 +12,12 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S056 DONE on retained evidence — 2026-12-19
+
+- Beta Evidence run 50548058839 failed S056 at 18/20: the 390px Dispatch queue capture (`/dispatch?view=all&q=…`) overflowed horizontally (scrollWidth 485 > clientWidth 390), so Dispatch/Field visibility was unproven. Root cause was the mobile work-queue card in `dispatch-work-queue-table.tsx` — a grid item without `min-w-0` sizing to its nowrap `truncate` min-content beside the shrink-0 status badge — not the schedule board. PR #1490 added `min-w-0` to the card, the planning-tray aside, and both board group sections, pinned by a contract test; merged as main `56367a31` after exact-head CI green with zero review threads.
+- Staging promoted to `efe0808854dd48e5f2ee91284491dda91409e3f1` with the nine-file staging delta preserved exactly (137+/6−). Deployment guard count was 72 used that day (warn level, below the 80 hold). Staging orchestrator run 50550098436 refused because the backend staging alias still served the previous SHA after its 5-minute poll; after ~15 minutes of alias lag both staging aliases were manually repointed to the `efe08088` deployments, `/health` SHA and `/ready` (schema 43) verified, and `BETA_RC_DEPLOYMENT_SHA` updated to the staging SHA.
+- Retained full `s056` Beta Evidence run 50551630512 PASSED 20/20 on staging (synthetic TEST Org), including Dispatch and Field visibility at 1440/768/390. S056 is DONE in `docs/SPRINT_BACKLOG.md`. Beta posture unchanged: founder dogfooding only until Billy reopens outside-contractor beta. No production, customer, or money action was taken; the S074 sealing-key format issue on staging did not touch this scenario (no email path).
+
 ## Audit Step 8 — flow-proof backlog recorded (2026-12-19)
 
 - Billy approved the Dec 19 bug-class audit fix order Dec 19, 2026 01:59 EST. Step 1 merged (#1474, main `82228681`); Steps 2a/3/4/5/7 open as #1475/#1476/#1477/#1478/#1480 (CI-green, awaiting queue; #1475 BEHIND); Step 2b waits on #1475; Step 6 staging proofs run after merges/promotion; #1472 (S074) held untouched on the founder-placed sealing key.
