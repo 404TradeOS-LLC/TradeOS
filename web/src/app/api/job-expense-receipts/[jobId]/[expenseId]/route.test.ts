@@ -11,12 +11,18 @@ const EXPENSE = "33333333-3333-4333-8333-333333333333";
 const OBJECT = "44444444-4444-4444-8444-444444444444";
 const path = receipts.buildExpenseReceiptPath(ORG, JOB, EXPENSE, "application/pdf", OBJECT);
 
-async function loadRoute(input: { token: string | null; expense?: Record<string, unknown>; deny?: boolean }) {
+async function loadRoute(input: {
+  token: string | null;
+  expense?: Record<string, unknown>;
+  deny?: boolean;
+  downloadError?: Error;
+}) {
   const source = await readFile(new URL("./route.ts", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const calls: string[] = [];
+  const loggedErrors: unknown[][] = [];
   const exports: Record<string, unknown> = {};
   const fakeExpense = {
     id: EXPENSE, jobId: JOB, orgId: ORG,
@@ -33,6 +39,7 @@ async function loadRoute(input: { token: string | null; expense?: Record<string,
   }
   vm.runInNewContext(compiled, {
     exports, Response, Request, Blob, encodeURIComponent,
+    console: { error: (...args: unknown[]) => loggedErrors.push(args) },
     require(specifier: string) {
       if (specifier === "@/lib/job-expense-receipts") return receipts;
       if (specifier === "@/lib/session") return { getSessionToken: async () => input.token };
@@ -53,6 +60,7 @@ async function loadRoute(input: { token: string | null; expense?: Record<string,
             calls.push("bucket:" + bucket);
             return { download: async (key: string) => {
               calls.push("download:" + key);
+              if (input.downloadError) return { data: null, error: input.downloadError };
               return { data: new Blob([new Uint8Array([37, 80, 68, 70, 45, 49])]), error: null };
             } };
           } } };
@@ -64,6 +72,7 @@ async function loadRoute(input: { token: string | null; expense?: Record<string,
   const GET = exports.GET as (request: Request, context: { params: Promise<{ jobId: string; expenseId: string }> }) => Promise<Response>;
   return {
     calls,
+    loggedErrors,
     get: () => GET(new Request("https://tradeos.example/receipt"), {
       params: Promise.resolve({ jobId: JOB, expenseId: EXPENSE }),
     }),
@@ -99,4 +108,15 @@ test("valid authorized receipt is private and downloaded from the exact path", a
   assert.equal(result.headers.get("Content-Type"), "application/octet-stream");
   assert.ok(route.calls.includes("download:" + path));
   assert.deepEqual(new Uint8Array(await result.arrayBuffer()), new Uint8Array([37, 80, 68, 70, 45, 49]));
+});
+
+test("a Storage download error still returns 404 but is logged server-side", async () => {
+  const storageError = new Error("synthetic storage outage");
+  const route = await loadRoute({ token: "auth", downloadError: storageError });
+  const result = await route.get();
+  assert.equal(result.status, 404);
+  assert.equal(route.loggedErrors.length, 1);
+  assert.equal(route.loggedErrors[0][0], "job-expense-receipts proxy: failed to download authorized object");
+  assert.equal(route.loggedErrors[0][1], path);
+  assert.equal(route.loggedErrors[0][2], storageError);
 });

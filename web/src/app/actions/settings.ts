@@ -7,6 +7,7 @@ import {
   buildSettingsAssetStoragePath,
   generateSettingsAssetObjectName,
   isAllowedSettingsAssetKey,
+  isPinnedSettingsAssetStorageLocation,
   validateSettingsAssetUpload,
 } from "@/lib/settingsAssetUpload";
 import { hasAnyPermission } from "@/domain";
@@ -100,7 +101,7 @@ export async function uploadSettingsAssetAction(formData: FormData): Promise<Upl
       return { error: "Upload failed. Please try again." };
     }
 
-    let previousStoragePath: string | null = null;
+    let previous: { storageBucket: string; storagePath: string } | null = null;
     try {
       const result = await recordSettingsAssetUpload(token, {
         assetKey: typedAssetKey,
@@ -109,7 +110,7 @@ export async function uploadSettingsAssetAction(formData: FormData): Promise<Upl
         contentType,
         sizeBytes: file.size,
       });
-      previousStoragePath = result.previous?.storagePath ?? null;
+      previous = result.previous;
     } catch (err) {
       // The new object is uploaded but not yet recorded as current -- it is
       // an orphan, not a corrupted active asset (the previous metadata row,
@@ -117,20 +118,29 @@ export async function uploadSettingsAssetAction(formData: FormData): Promise<Upl
       // failure; do not delete anything the metadata service doesn't confirm
       // is superseded.
       console.error("uploadSettingsAssetAction: failed to persist asset metadata", err);
-      await supabase.storage
-        .from(SETTINGS_ASSET_BUCKET)
-        .remove([storagePath])
-        .catch((cleanupErr) => console.error("uploadSettingsAssetAction: orphan cleanup also failed", cleanupErr));
+      // remove() resolves with { error } instead of throwing (audit finding
+      // 11): the previous .catch() log could never fire.
+      const { error: cleanupError } = await supabase.storage.from(SETTINGS_ASSET_BUCKET).remove([storagePath]);
+      if (cleanupError) {
+        console.error("uploadSettingsAssetAction: orphan cleanup also failed", cleanupError);
+      }
       return { error: "Upload failed. Please try again." };
     }
 
-    if (previousStoragePath && previousStoragePath !== storagePath) {
-      const { error: removeError } = await supabase.storage.from(SETTINGS_ASSET_BUCKET).remove([previousStoragePath]);
-      if (removeError) {
-        // The new asset is already the recorded current one -- this is a
-        // reportable orphan-cleanup failure, not a failed upload. Never fail
-        // the request for this; the user's upload succeeded.
-        console.error("uploadSettingsAssetAction: failed to delete superseded object", previousStoragePath, removeError);
+    if (previous && previous.storagePath !== storagePath) {
+      // DB-sourced location is untrusted (audit finding 10): only delete a
+      // pinned own-org generated object; anything else is left for
+      // reconciliation rather than service-role deleted on trust.
+      if (!isPinnedSettingsAssetStorageLocation(orgId, typedAssetKey, previous.storageBucket, previous.storagePath)) {
+        console.error("uploadSettingsAssetAction: refused to delete unpinned superseded object", { assetKey: typedAssetKey });
+      } else {
+        const { error: removeError } = await supabase.storage.from(SETTINGS_ASSET_BUCKET).remove([previous.storagePath]);
+        if (removeError) {
+          // The new asset is already the recorded current one -- this is a
+          // reportable orphan-cleanup failure, not a failed upload. Never fail
+          // the request for this; the user's upload succeeded.
+          console.error("uploadSettingsAssetAction: failed to delete superseded object", previous.storagePath, removeError);
+        }
       }
     }
 
@@ -166,13 +176,20 @@ export async function removeSettingsAssetAction(assetKey: string): Promise<Remov
   const typedAssetKey = assetKey as SettingsAssetKey;
 
   try {
-    const { currentRole } = await getOrganizationSettings(token);
+    const { orgId, currentRole } = await getOrganizationSettings(token);
     if (!hasAnyPermission(currentRole, ["team.manage", "company.manage", "settings.manage"])) {
       return { error: "Admin access required." };
     }
 
     const { cleared } = await clearSettingsAssetUpload(token, typedAssetKey);
     if (!cleared) return { ok: true }; // nothing was set; already in the desired state
+
+    // DB-sourced location is untrusted (audit finding 10): re-pin before the
+    // service-role delete. Metadata is already cleared either way.
+    if (!isPinnedSettingsAssetStorageLocation(orgId, typedAssetKey, cleared.storageBucket, cleared.storagePath)) {
+      console.error("removeSettingsAssetAction: refused to delete unpinned storage object", { assetKey: typedAssetKey });
+      return { ok: true };
+    }
 
     const supabase = createSupabaseAdminClient();
     const { error: removeError } = await supabase.storage.from(SETTINGS_ASSET_BUCKET).remove([cleared.storagePath]);

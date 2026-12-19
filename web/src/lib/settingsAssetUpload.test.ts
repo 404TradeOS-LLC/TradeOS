@@ -13,6 +13,7 @@ import {
   isSafeOrgId,
   validateSettingsAssetUpload,
   selectSettingsAssetCleanupCandidates,
+  isPinnedSettingsAssetStorageLocation,
 } from "./settingsAssetUpload.ts";
 
 const validFile = { size: 1024, type: "image/png" };
@@ -247,4 +248,36 @@ test("the brand-assets proxy route verifies the requested orgId matches the sess
   const source = fs.readFileSync(routePath, "utf8");
 
   assert.match(source, /sessionOrgId\s*!==\s*orgId/);
+});
+
+
+test("isPinnedSettingsAssetStorageLocation accepts only the declared bucket + own-org generated path (audit finding 10)", () => {
+  const goodPath = `organizations/${ORG_ID}/brand-assets/logoUrl-33333333-3333-4333-8333-333333333333`;
+  assert.equal(isPinnedSettingsAssetStorageLocation(ORG_ID, "logoUrl", "project-files", goodPath), true);
+  // DB bucket/path are untrusted: any divergence is refused before service-role use.
+  assert.equal(isPinnedSettingsAssetStorageLocation(ORG_ID, "logoUrl", "other-bucket", goodPath), false);
+  assert.equal(
+    isPinnedSettingsAssetStorageLocation(ORG_ID, "logoUrl", "project-files",
+      "organizations/22222222-2222-4222-8222-222222222222/brand-assets/logoUrl-33333333-3333-4333-8333-333333333333"),
+    false
+  );
+  assert.equal(isPinnedSettingsAssetStorageLocation(ORG_ID, "logoUrl", "project-files", `${ORG_ID}/x.jpg`), false);
+  assert.equal(isPinnedSettingsAssetStorageLocation(ORG_ID, "darkLogoUrl", "project-files", goodPath), false);
+});
+
+test("brand-assets proxy and settings delete re-pin bucket/path before service-role touch (audit finding 10)", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const routeSource = fs.readFileSync(
+    path.join(here, "..", "app", "api", "brand-assets", "[orgId]", "[assetKey]", "route.ts"), "utf8");
+  assert.match(routeSource, /isPinnedSettingsAssetStorageLocation\(sessionOrgId, typedAssetKey, record\.storageBucket, record\.storagePath\)/);
+  assert.doesNotMatch(routeSource, /\.from\(record\.storageBucket\)/);
+
+  const actionsSource = readSettingsActionsSource();
+  assert.match(actionsSource, /isPinnedSettingsAssetStorageLocation\(orgId, typedAssetKey/);
+});
+
+test("settings orphan cleanup checks the remove {error} instead of a dead .catch (audit finding 11)", () => {
+  const source = readSettingsActionsSource();
+  assert.doesNotMatch(source, /\.remove\(\[storagePath\]\)\s*\.catch\(/);
+  assert.match(source, /orphan cleanup also failed/);
 });

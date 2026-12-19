@@ -1,5 +1,6 @@
 import { prisma } from "../../db/client";
 import { validatePdfLogoBytes } from "./pdf-logo";
+import { logWarn } from "../../backend/logging";
 
 /**
  * Reads only the active private asset for the authenticated organization's
@@ -45,7 +46,12 @@ export async function loadOrganizationPdfLogo(orgId?: string): Promise<Buffer | 
       cache: "no-store",
       signal: AbortSignal.timeout(4000),
     });
-    if (!response.ok || !response.body) return null;
+    if (!response.ok || !response.body) {
+      // Audit finding 11: name the failure server-side (status only — never
+      // secret, path, or tenant details); fallback shape unchanged.
+      logWarn("pdf_logo.storage_fetch_failed", { status: response.status });
+      return null;
+    }
     const responseType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
     if (responseType !== row.contentType) return null;
     const length = response.headers.get("content-length");
@@ -71,8 +77,11 @@ export async function loadOrganizationPdfLogo(orgId?: string): Promise<Buffer | 
     if (row.contentType === "image/png" && !bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return null;
     if (row.contentType === "image/jpeg" && !(bytes[0] === 255 && bytes[1] === 216)) return null;
     return validatePdfLogoBytes(bytes);
-  } catch {
+  } catch (error) {
     // Never include secret, path, response body or tenant details in error logs.
+    logWarn("pdf_logo.load_failed", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
     return null;
   }
 }

@@ -2,6 +2,7 @@ import { Pool, type PoolClient } from "pg";
 import { Prisma } from "@prisma/client";
 import { basePrisma } from "../../db/client";
 import { getCurrentDatabaseSessionActor, getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
+import { logError } from "../../backend/logging";
 
 /**
  * Server-only ABC catalog read service (issue #735, design
@@ -1026,7 +1027,14 @@ export class AbcStoredCatalogService {
         };
       });
       return { items: enriched, pricingStatus: "ok" };
-    } catch {
+    } catch (error) {
+      // Audit finding 11: log the cause server-side; return shape unchanged
+      // and no price is ever invented — gaps stay gaps.
+      logError("abc_stored_catalog.pricing_enrichment_failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+        errorMessage: error instanceof Error ? error.message : String(error),
+        itemCount: items.length,
+      });
       return {
         items: items.map((item) => ({ ...item, priceStatus: "pricing-unavailable" as const, pricing: null })),
         pricingStatus: "pricing-unavailable",

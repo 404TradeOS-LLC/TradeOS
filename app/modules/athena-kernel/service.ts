@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { normalizeRole } from "../../domain";
+import { errorLogFields, logError, logWarn } from "../../backend/logging";
 import type { DomainPermission } from "../../domain";
 import { basePrisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
@@ -242,6 +243,10 @@ export class AthenaKernelService {
     const canonicalRole = normalizeRole(input.actor.role);
     const actor: AthenaActorContext = { ...input.actor, role: canonicalRole };
     const kernelStart = Date.now();
+    // Audit Step 3 (findings 4/8): identifiers already in scope for every
+    // error-conversion / best-effort-swallow log in this request. Never
+    // message, prompt, response, or customer content.
+    const logContext = { orgId: actor.orgId, requestId: input.requestId, traceId, executionId };
 
     const requestDeadlineMs = parsePositiveIntEnv(env.ATHENA_REQUEST_DEADLINE_MS, DEFAULT_REQUEST_DEADLINE_MS);
     const providerDeadlineMs = parsePositiveIntEnv(env.ATHENA_PROVIDER_DEADLINE_MS, DEFAULT_PROVIDER_DEADLINE_MS);
@@ -380,7 +385,10 @@ export class AthenaKernelService {
           cost: record.cost,
           metadata: record.metadata,
         });
-      } catch {}
+      } catch (error) {
+        // Best-effort span drop stays; now visible at warn (finding 8).
+        logWarn("athena_kernel.telemetry_span_dropped", { ...logContext, spanType, status, ...errorLogFields(error) });
+      }
     };
 
     // Fluid PR-5: one bounded write per collection, after the response is
@@ -394,7 +402,10 @@ export class AthenaKernelService {
       try {
         if (input.auditStore.recordMany) await input.auditStore.recordMany(events);
         else for (const event of events) await input.auditStore.record(event);
-      } catch {}
+      } catch (error) {
+        // Audit gaps must not be invisible (finding 8); swallow preserved.
+        logWarn("athena_kernel.audit_flush_failed", { ...logContext, eventCount: events.length, ...errorLogFields(error) });
+      }
     };
 
     const flushTelemetrySpans = async () => {
@@ -402,7 +413,9 @@ export class AthenaKernelService {
       const spans = spanBuffer.splice(0, spanBuffer.length);
       try {
         await executionStore.persistTelemetryRecords(spans);
-      } catch {}
+      } catch (error) {
+        logWarn("athena_kernel.telemetry_flush_failed", { ...logContext, spanCount: spans.length, ...errorLogFields(error) });
+      }
     };
 
     try {
@@ -533,7 +546,10 @@ export class AthenaKernelService {
         // failure (C013 documents a safe validation error).
         try {
           for (const claim of claims) assertValidAthenaClaim(claim);
-        } catch {
+        } catch (error) {
+          // Validator detail stays internal (client sees the safe summary);
+          // the cause goes to the server log (finding 4, validators).
+          logError("athena_kernel.claim_validation_failed", { ...logContext, ...errorLogFields(error) });
           throw athenaValidationError("Athena could not validate the response before sending it.");
         }
         // AIE-005 Slice 4 — `contextUsed` upgrade (design §9): each entry
@@ -656,7 +672,8 @@ export class AthenaKernelService {
         // validator above).
         try {
           assertValidAthenaPlan(plan);
-        } catch {
+        } catch (error) {
+          logError("athena_kernel.plan_validation_failed", { ...logContext, planId: plan.planId, ...errorLogFields(error) });
           throw athenaValidationError("Athena could not validate the response before sending it.");
         }
         await recordAudit("tools_considered", { intent: routerResult.intent, toolIds: candidateTools.map((tool) => tool.toolId), planId: plan.planId, stepCount: plan.steps.length });
@@ -880,7 +897,8 @@ export class AthenaKernelService {
                 for (const candidate of candidates) await memoryService.remember(candidate);
               });
               await emitSpan("memory", "ok", Date.now() - memoryStart, { planId: plan.planId, stepId: step.stepId, candidateCount: candidates.length });
-            } catch {
+            } catch (error) {
+              logWarn("athena_kernel.memory_extraction_failed", { ...logContext, planId: plan.planId, stepId: step.stepId, toolId: step.toolId, ...errorLogFields(error) });
               await emitSpan("memory", "degraded", Date.now() - memoryStart, { planId: plan.planId, stepId: step.stepId });
             }
           }
@@ -904,7 +922,8 @@ export class AthenaKernelService {
           if (registryFactClaims.length > 0) {
             try {
               for (const claim of registryFactClaims) assertValidAthenaClaim(claim);
-            } catch {
+            } catch (error) {
+              logError("athena_kernel.registry_claim_validation_failed", { ...logContext, ...errorLogFields(error) });
               throw athenaValidationError("Athena could not validate the response before sending it.");
             }
             claims.push(...registryFactClaims);
@@ -985,19 +1004,28 @@ export class AthenaKernelService {
           safeSummary: isExpired ? "Athena did not have time to respond. Please try again." : "This Athena request was cancelled.",
           correlationId: traceId,
         };
-        await this.safeApplyTerminal(applyTransition, finalState, error.reason);
+        await this.safeApplyTerminal(applyTransition, finalState, error.reason, logContext);
         await executionStore.finalizeExecutionRecord({ executionId, safeSummary: toolError.safeSummary, safeErrorCode: toolError.code });
         return this.buildErrorResult(executionId, traceId, finalState, toolError);
       }
+      if (!(error instanceof AthenaKernelError)) {
+        // Finding 4: unknown errors collapse to athena_unknown_error for
+        // the caller/audit; log the original cause first. Known kernel
+        // errors already carry their code into telemetry/finalize.
+        logError("athena_kernel.unexpected_error", { ...logContext, reasonCode: "athena_unknown_error", ...errorLogFields(error) });
+      }
       const toolError = normalizeAthenaError(error, traceId);
       const finalState: AthenaKernelState = "failed";
-      await this.safeApplyTerminal(applyTransition, finalState, toolError.code);
+      await this.safeApplyTerminal(applyTransition, finalState, toolError.code, logContext);
       await executionStore.finalizeExecutionRecord({ executionId, safeSummary: toolError.safeSummary, safeErrorCode: toolError.code });
       return this.buildErrorResult(executionId, traceId, finalState, toolError);
     } finally {
       clearTimeout(deadlineTimer);
       input.clientSignal?.removeEventListener("abort", onClientAbort);
-      const finalRecord = await executionStore.getExecutionRecord(executionId).catch(() => null);
+      const finalRecord = await executionStore.getExecutionRecord(executionId).catch((error: unknown) => {
+        logWarn("athena_kernel.execution_record_lookup_failed", { ...logContext, ...errorLogFields(error) });
+        return null;
+      });
       const finalState = (finalRecord?.state as AthenaKernelState | undefined) ?? state;
       const kernelStatus: "ok" | "error" | "denied" = finalState === "denied" ? "denied" : finalState === "succeeded" || finalState === "needs_clarification" ? "ok" : "error";
       await emitSpan("kernel", kernelStatus, Date.now() - kernelStart, { finalState, requestSource: input.request.requestSource, canonicalRole });
@@ -1010,8 +1038,19 @@ export class AthenaKernelService {
     }
   }
 
-  private async safeApplyTerminal(applyTransition: (to: AthenaKernelState, reasonCode: string) => Promise<void>, to: AthenaKernelState, reasonCode: string): Promise<void> {
-    try { await applyTransition(to, reasonCode); } catch {}
+  private async safeApplyTerminal(
+    applyTransition: (to: AthenaKernelState, reasonCode: string) => Promise<void>,
+    to: AthenaKernelState,
+    reasonCode: string,
+    logContext: { orgId: string; requestId: string; traceId: string; executionId: string }
+  ): Promise<void> {
+    try {
+      await applyTransition(to, reasonCode);
+    } catch (error) {
+      // Finding 8: terminal-transition persist failure stays swallowed
+      // (the error result still returns) but is now visible at warn.
+      logWarn("athena_kernel.terminal_transition_failed", { ...logContext, toState: to, reasonCode, ...errorLogFields(error) });
+    }
   }
 
   private buildClarificationResult(
@@ -1290,8 +1329,10 @@ export class AthenaKernelService {
             input.abort,
             input.getCancellationReason
           );
-        } catch {
-          // Swallowed deliberately: see the comment above.
+        } catch (persistError) {
+          // Swallowed deliberately: see the comment above. Warn-logged so
+          // a lost chargeable-usage row is visible (finding 8 shape).
+          logWarn("athena_kernel.generation_persist_failed", { orgId: input.orgId, failureCode: error.code, ...errorLogFields(persistError) });
         }
       }
       if (error instanceof AthenaAbortedError) throw error;

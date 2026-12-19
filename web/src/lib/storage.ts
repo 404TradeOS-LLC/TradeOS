@@ -2,7 +2,9 @@ import "server-only";
 
 import type { ProjectFile } from "@/lib/api";
 import { buildProjectFileAccessUrl } from "@/lib/project-file-access";
-import { isPublicStorageBucketValue } from "@/lib/storage-visibility";
+import { PROJECT_FILES_BUCKET } from "@/lib/storage-visibility";
+
+export { PROJECT_FILES_BUCKET };
 
 export interface ProjectFileAsset extends ProjectFile {
   accessUrl: string;
@@ -10,7 +12,11 @@ export interface ProjectFileAsset extends ProjectFile {
 }
 
 export function isPublicStorageBucket() {
-  return isPublicStorageBucketValue(process.env.SUPABASE_STORAGE_BUCKET_PUBLIC);
+  // Pinned private (audit finding 10): the declared bucket is private and
+  // every read goes through the authenticated proxy. The former
+  // SUPABASE_STORAGE_BUCKET_PUBLIC opt-in could silently switch reads to
+  // unauthenticated public URLs; it is no longer read.
+  return false;
 }
 
 export function buildStorageObjectUrl(bucket: string, path: string, isPublicBucket: boolean) {
@@ -24,7 +30,7 @@ export function buildStorageObjectUrl(bucket: string, path: string, isPublicBuck
 }
 
 export function resolveProjectFileAssets(projectId: string, projectFiles: ProjectFile[]): ProjectFileAsset[] {
-  const bucket = process.env.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET ?? "project-files";
+  const bucket = PROJECT_FILES_BUCKET;
   const isPublicBucket = isPublicStorageBucket();
 
   return projectFiles.map((file) => {

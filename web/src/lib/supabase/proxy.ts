@@ -97,7 +97,12 @@ export async function updateSession(request: NextRequest) {
     }
   );
 
-  const { data } = await supabase.auth.getClaims();
+  const { data, error } = await supabase.auth.getClaims();
+  // Audit finding 11: log auth failures (never tokens/claims) so an outage
+  // is distinguishable from a plain logged-out redirect below.
+  if (error && error.name !== "AuthSessionMissingError") {
+    console.error("updateSession: supabase.auth.getClaims failed", error);
+  }
 
   if (!data?.claims.sub) {
     const loginUrl = request.nextUrl.clone();

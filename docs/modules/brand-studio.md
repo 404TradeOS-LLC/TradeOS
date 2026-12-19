@@ -15,7 +15,7 @@ related_code:
 
 ## Private SettingsAssetUpload to PDFKit logo bridge — pending acceptance
 
-The backend PDF reader uses only organization-scoped current `SettingsAssetUpload(orgId, logoUrl)` metadata, the private `project-files` bucket, and a server-only Supabase credential. Arbitrary BrandAsset URLs and untrusted request-body image bytes are excluded. It checks bucket, generated name and organization prefix, expected MIME, size, actual signature/dimensions, no redirects and bounded read. The existing text company name remains on any failure. This is a protected runtime dependency requiring reviewed environment configuration and tenant PDF validation before production acceptance.
+The backend PDF reader uses only organization-scoped current `SettingsAssetUpload(orgId, logoUrl)` metadata, the private `project-files` bucket, and a server-only Supabase credential. Arbitrary BrandAsset URLs and untrusted request-body image bytes are excluded. It checks bucket, generated name and organization prefix, expected MIME, size, actual signature/dimensions, no redirects and bounded read. The existing text company name remains on any failure. Audit Step 5: PDF-logo fetch/verify failures log reason/status only server-side (never secret, path, or tenant details); fallback unchanged. This is a protected runtime dependency requiring reviewed environment configuration and tenant PDF validation before production acceptance.
 
 ## Trusted logo bytes in PDF renderers — bridge implemented; staging acceptance pending
 

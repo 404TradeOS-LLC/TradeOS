@@ -137,6 +137,49 @@ describe("Resend signed webhook ingress", () => {
     expect(journalWrite).toHaveBeenCalledTimes(1);
   });
 
+  it("logs a structured error when the signing secret is not configured, without the secret value", async () => {
+    delete process.env.RESEND_WEBHOOK_SECRET;
+    const logger = jest.spyOn(logging, "logError").mockImplementation(() => undefined);
+    // Mount the router directly: the shared server router's rate limiter is
+    // exhausted by the rate-limit test above.
+    const app = express();
+    app.use(express.raw({ type: "application/json", limit: "64kb" }));
+    app.use(createResendWebhookRouter());
+    const response = await request(app)
+      .post("/")
+      .set(signedHeaders(body))
+      .set("Content-Type", "application/json")
+      .send(body);
+    expect(response.status).toBe(503);
+    expect(logger).toHaveBeenCalledTimes(1);
+    expect(logger).toHaveBeenCalledWith("email.resend_webhook_not_configured", { reason: "secret_missing" });
+  });
+
+  it("logs journal failures with event type and error, without the payload body", async () => {
+    process.env.RESEND_WEBHOOK_SECRET = secret;
+    const logger = jest.spyOn(logging, "logError").mockImplementation(() => undefined);
+    const journalWrite = jest.fn(() => Promise.reject(new Error("synthetic database outage")));
+    const store = { recordOutbound: jest.fn(), processVerifiedEvent: journalWrite } as never;
+    const app = express();
+    app.use(express.raw({ type: "application/json", limit: "64kb" }));
+    app.use(createResendWebhookRouter(store));
+    const response = await request(app)
+      .post("/")
+      .set(signedHeaders(body))
+      .set("Content-Type", "application/json")
+      .send(body);
+    expect(response.status).toBe(503);
+    expect(logger).toHaveBeenCalledTimes(1);
+    const [eventName, meta] = logger.mock.calls[0] as [string, Record<string, unknown>];
+    expect(eventName).toBe("email.resend_webhook_journal_failed");
+    expect(meta.eventType).toBe("email.delivered");
+    expect(meta.eventId).toBe("msg_tradeos_test");
+    expect(meta.retryable).toBe(true);
+    expect(JSON.stringify(meta)).toContain("synthetic database outage");
+    expect(JSON.stringify(meta)).not.toContain("email_demo");
+    expect(JSON.stringify(meta)).not.toContain(secret);
+  });
+
   it("acknowledges an already committed signed event when logging fails", async () => {
     process.env.RESEND_WEBHOOK_SECRET = secret;
     const journalWrite = jest.fn(() => Promise.resolve({ duplicate: false, matched: false, orgId: null }));

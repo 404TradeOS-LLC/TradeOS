@@ -39,8 +39,16 @@ export async function GET(
 
   const { data, error } = await createSupabaseAdminClient()
     .storage.from(EXPENSE_RECEIPT_BUCKET).download(expense.receiptStoragePath);
-  if (error || !data || data.size < 1 || data.size > MAX_EXPENSE_RECEIPT_BYTES ||
+  if (error || !data) {
+    console.error("job-expense-receipts proxy: failed to download authorized object", expense.receiptStoragePath, error);
+    return Response.json({ error: "Not found" }, { status: 404 });
+  }
+  if (data.size < 1 || data.size > MAX_EXPENSE_RECEIPT_BYTES ||
       data.size !== expense.receiptSizeBytes) {
+    console.error(
+      "job-expense-receipts proxy: authorized object size does not match receipt metadata",
+      expense.receiptStoragePath, data.size, expense.receiptSizeBytes,
+    );
     return Response.json({ error: "Not found" }, { status: 404 });
   }
   return new Response(data.stream(), {

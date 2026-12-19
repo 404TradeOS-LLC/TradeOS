@@ -133,7 +133,7 @@ describe("web auth proxy", () => {
   it("redirects unauthenticated requests before app routes render", () => {
     const proxySource = readFileSync(resolve(dirname, "proxy.ts"), "utf8");
 
-    assert.match(proxySource, /const \{ data \} = await supabase\.auth\.getClaims\(\)/);
+    assert.match(proxySource, /const \{ data, error \} = await supabase\.auth\.getClaims\(\)/);
     assert.match(proxySource, /if \(!data\?\.claims\.sub\)/);
     assert.match(proxySource, /NextResponse\.redirect\(loginUrl\)/);
   });

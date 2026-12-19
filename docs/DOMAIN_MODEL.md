@@ -54,6 +54,7 @@ An authenticated identity stored in `AppUser`.
 
 - organization access is not implied by user existence
 - organization access comes through `OrganizationMembership`
+- user rows are created only on the provisioning plane (organization provisioning, invite accept, verified owner/admin member creation); direct staff-session inserts are denied by RLS, membership writes are owner/admin (or provisioning), and user updates require self, provisioning, or owner/admin of the target user's organization (migration `20261219070000_known_gap_lane3_rls_hardening`)
 
 ## Authentication control records
 
@@ -62,6 +63,7 @@ An authenticated identity stored in `AppUser`.
 - invitation ownership (`orgId`, email, role, token, inviter, and expiry) is immutable after creation; invite acceptance may update only lifecycle fields such as status and acceptance time
 - refresh-token ownership (`orgId`, user, membership, token, and expiry) is immutable after creation; rotation may update only usage, revocation, and replacement metadata
 - password-reset-token ownership (`userId`, token, and expiry) is immutable after creation; reset completion may update only consumption metadata
+- `UserTotpCredential` rows are self-only under forced RLS and `PasswordResetToken` rows are self-or-login-lookup only (migration `20261219080000_bind_totp_and_reset_token_rls`); no owner/admin/dispatcher session of any organization can read or write another user's credential or reset-token rows
 - customer portal access-token ownership (`orgId`, customer, token digest, and expiry) is immutable after creation; redemption may update only consumption metadata
 - customer portal session ownership (`orgId`, customer, access token, session digest, and expiry) is immutable after creation; portal activity may update only the last-seen timestamp
 
@@ -79,6 +81,7 @@ A company-scoped account or homeowner record stored in `Customer`.
 - customers can have many projects, service addresses, equipment assets, service agreements, and jobs
 - tenant customer listing/search is service-owned: `CrmService.listCustomers` always excludes soft-deleted rows, supports database-side case-insensitive name/email/phone search, and enforces a bounded result count before rows are loaded
 - public customer access is represented by a `CustomerPortalAccessToken` and short-lived `CustomerPortalSession`; neither is a staff membership or canonical role
+- a portal session's database visibility is own-customer only: restrictive SELECT policies (migration `20261219060000_scope_portal_session_rls`) scope estimates, estimate lines, and payments through the owning project/invoice to the session customer, deny organization billing, the email delivery journal, Athena memories, and raw organization settings, and preserve only the `logoUrl` brand-asset upload row portal PDF rendering reads
 
 ## Service Address
 

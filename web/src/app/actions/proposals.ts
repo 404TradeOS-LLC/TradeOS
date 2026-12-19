@@ -3,9 +3,10 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
-import { apiFetch, apiFetchWithResponse, ApiClientError, Proposal } from "@/lib/api";
+import { apiFetch, apiFetchWithResponse, Proposal } from "@/lib/api";
 import { customerPortalApiFetch } from "@/lib/customer-portal-session";
 import { getSessionToken } from "@/lib/session";
+import { actionErrorMessage, logActionError } from "@/lib/action-errors";
 import {
   buildEstimateReviewUrl,
   buildNoMatchConfirmationDescription,
@@ -106,6 +107,7 @@ export async function createProposalAction(_prev: CreateProposalActionState, for
     proposal = result.data;
     replayed = result.headers.get("Idempotency-Replayed") === "true";
   } catch (err) {
+    logActionError(err, { action: "createProposalAction", projectId, estimateId });
     const { outcome, message } = classifyProposalCreateError(err);
     // A known rejection is an inline error only: the server definitively
     // said no, so there is nothing to check and no retry to offer.
@@ -170,7 +172,7 @@ export async function confirmProposalStatusCheckAction(
       }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "confirmProposalStatusCheckAction", projectId, estimateId }) };
   }
 
   revalidatePath(`/projects/${projectId}`);
@@ -221,7 +223,7 @@ export async function updateProposalAction(_prev: FormActionState, formData: For
       }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "updateProposalAction", proposalId, projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${proposalId}`);
@@ -282,7 +284,7 @@ async function mutateProposalSelection(
       }
     );
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "mutateProposalSelection", proposalId, projectId, selectionId, method }) };
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${proposalId}`);
@@ -351,7 +353,7 @@ async function mutateProposalAllowance(
       }
     );
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "mutateProposalAllowance", proposalId, projectId, allowanceId, method }) };
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${proposalId}`);
@@ -381,7 +383,7 @@ export async function sendProposalAction(_prev: FormActionState, formData: FormD
   try {
     await apiFetch(`/api/v1/proposals/${id}/send`, { method: "POST", token: token ?? undefined });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "sendProposalAction", proposalId: id, projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${id}`);
@@ -396,7 +398,7 @@ export async function resendProposalAction(_prev: FormActionState, formData: For
   try {
     await apiFetch(`/api/v1/proposals/${id}/resend`, { method: "POST", token: token ?? undefined });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "resendProposalAction", proposalId: id, projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${id}`);
@@ -412,7 +414,7 @@ export async function markProposalViewedAction(_prev: FormActionState, formData:
   try {
     await apiFetch(`/api/v1/proposals/${id}/mark-viewed`, { method: "POST", token: token ?? undefined });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "markProposalViewedAction", proposalId: id, projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${id}`);
@@ -464,7 +466,7 @@ export async function acceptProposalAction(_prev: FormActionState, formData: For
       body: JSON.stringify({ signerName, signatureDataUrl }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "acceptProposalAction", proposalId: id, projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${id}`);
@@ -523,7 +525,7 @@ export async function acceptOfflineProposalAction(_prev: FormActionState, formDa
       body: JSON.stringify({ channel, note, confirmed }),
     });
   } catch (error) {
-    return { error: error instanceof ApiClientError ? error.message : "Unable to record offline acceptance." };
+    return { error: actionErrorMessage(error, { action: "acceptOfflineProposalAction", proposalId, projectId }, { fallbackMessage: "Unable to record offline acceptance." }) };
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${proposalId}`);
@@ -551,6 +553,9 @@ function isValidSignatureDataUrl(value: string): boolean {
   if (!match) return false;
   try {
     return atob(match[2]).length > 0;
+    // Parse fallback on customer-supplied input: exempt from action-error
+    // logging per the audit standard (domain/parse fallbacks).
+    // eslint-disable-next-line tradeos/no-silent-action-error
   } catch {
     return false;
   }
@@ -581,7 +586,7 @@ export async function acceptPortalProposalAction(_prev: FormActionState, formDat
       }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError || err instanceof Error ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "acceptPortalProposalAction", proposalId: id, projectId }, { passthroughErrorMessage: true }) };
   }
 
   revalidatePath(`/customer-portal/proposals/${id}`);
@@ -609,7 +614,7 @@ export async function declinePortalProposalAction(_prev: FormActionState, formDa
       body: JSON.stringify({ reason: reason || undefined, expectedUpdatedAt }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError || err instanceof Error ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "declinePortalProposalAction", proposalId: id, projectId }, { passthroughErrorMessage: true }) };
   }
 
   revalidatePath(`/customer-portal/proposals/${id}`);
@@ -626,7 +631,7 @@ export async function rejectProposalAction(_prev: FormActionState, formData: For
   try {
     await apiFetch(`/api/v1/proposals/${id}/reject`, { method: "POST", token: token ?? undefined });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "rejectProposalAction", proposalId: id, projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${id}`);
@@ -648,7 +653,7 @@ export async function duplicateProposalAction(_prev: FormActionState, formData: 
       token: token ?? undefined,
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "duplicateProposalAction", proposalId: id, projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}`);

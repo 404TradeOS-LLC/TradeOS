@@ -306,8 +306,9 @@ The Vercel deployment does not start `node-cron`. Its production schedule is dec
 
 ### Frontend storage-related
 
-- `NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET`
-- `SUPABASE_STORAGE_BUCKET_PUBLIC`
+- None. The private `project-files` bucket is pinned in code (audit Step 5);
+  the former `NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET` /
+  `SUPABASE_STORAGE_BUCKET_PUBLIC` overrides are no longer read.
 
 ## Local deployment flow
 

@@ -2447,3 +2447,98 @@ describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
     expect(generationRows.filter((row) => row.status === "failed")).toHaveLength(0);
   });
 });
+
+describe("AthenaKernelService error logging (audit Step 3)", () => {
+  beforeEach(() => {
+    executions.clear();
+    transitions.length = 0;
+    telemetryRows.length = 0;
+    generationRows.length = 0;
+    jest.clearAllMocks();
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it("logs the original cause for an unknown provider error, keeping the safe envelope", async () => {
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const generateDraft = jest.fn(async () => { throw new Error("provider exploded: fixture cause"); });
+    const result = await new AthenaKernelService().handleRequest({
+      request: { message: "What is the status of this project this week?", requestSource: "http" },
+      actor: actor(),
+      requestId: "req-unknown-logged",
+      env: { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+      provider: { generateDraft },
+    });
+    expect(result.success).toBe(false);
+    expect(result.state).toBe("failed");
+    expect(result.error?.code).toBe("athena_unknown_error");
+    expect(JSON.stringify(result)).not.toContain("provider exploded");
+    const lines = errorSpy.mock.calls.map((c) => String(c[0]));
+    const line = lines.find((l) => l.includes("athena_kernel.unexpected_error"));
+    expect(line).toBeDefined();
+    expect(line).toContain("provider exploded: fixture cause");
+    expect(line).toContain('"orgId":"org-1"');
+    expect(line).toContain('"requestId":"req-unknown-logged"');
+  });
+
+  it("warn-logs an audit flush failure and still returns the draft result", async () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const auditStore = {
+      record: jest.fn(async () => undefined),
+      recordMany: jest.fn(async () => { throw new Error("audit store unavailable: fixture"); }),
+    };
+    const result = await new AthenaKernelService().handleRequest({
+      request: { message: "What is the status of this project this week?", requestSource: "http" },
+      actor: actor(),
+      requestId: "req-audit-flush",
+      env: { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+      auditStore,
+    });
+    expect(result.success).toBe(true);
+    expect(auditStore.recordMany).toHaveBeenCalled();
+    const lines = warnSpy.mock.calls.map((c) => String(c[0]));
+    const line = lines.find((l) => l.includes("athena_kernel.audit_flush_failed"));
+    expect(line).toBeDefined();
+    expect(line).toContain("audit store unavailable: fixture");
+  });
+
+  it("warn-logs a telemetry flush failure and still returns the draft result", async () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    athenaTelemetryRecordCreateMany.mockRejectedValueOnce(new Error("telemetry store unavailable: fixture"));
+    const result = await new AthenaKernelService().handleRequest({
+      request: { message: "What is the status of this project this week?", requestSource: "http" },
+      actor: actor(),
+      requestId: "req-telemetry-flush",
+      env: { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+    });
+    expect(result.success).toBe(true);
+    const lines = warnSpy.mock.calls.map((c) => String(c[0]));
+    const line = lines.find((l) => l.includes("athena_kernel.telemetry_flush_failed"));
+    expect(line).toBeDefined();
+    expect(line).toContain("telemetry store unavailable: fixture");
+  });
+
+  it("warn-logs a terminal transition persist failure without masking the failure result", async () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+    // Always reject: runInDatabaseTransaction retries the callback once,
+    // so a single rejection would be absorbed before safeApplyTerminal.
+    athenaExecutionTransitionCreate.mockRejectedValue(new Error("transition persist failed: fixture"));
+    const generateDraft = jest.fn(async () => { throw new Error("provider exploded again"); });
+    const result = await new AthenaKernelService().handleRequest({
+      request: { message: "What is the status of this project this week?", requestSource: "http" },
+      actor: actor(),
+      requestId: "req-terminal-transition",
+      env: { ...baseEnv, ATHENA_DRAFT_RESPONSES_ENABLED: "true" } as NodeJS.ProcessEnv,
+      provider: { generateDraft },
+    });
+    athenaExecutionTransitionCreate.mockImplementation(async ({ data }: { data: { executionId: string; fromState: string; toState: string; reasonCode: string } }) => {
+      transitions.push(data);
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.code).toBe("athena_unknown_error");
+    const lines = warnSpy.mock.calls.map((c) => String(c[0]));
+    const line = lines.find((l) => l.includes("athena_kernel.terminal_transition_failed"));
+    expect(line).toBeDefined();
+    expect(line).toContain("transition persist failed: fixture");
+  });
+});
