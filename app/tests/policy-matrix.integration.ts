@@ -264,12 +264,11 @@ describe("session issuance planes behind the matrix columns", () => {
     ).rejects.toMatchObject({ code: "42501" });
   });
 
-  it("records portal cross-customer evidence for the known gaps", async () => {
-    // GAP-PORTAL-ESTIMATES / GAP-PORTAL-PAYMENTS / GAP-PORTAL-BILLING:
-    // a portal session for customer A can currently select another
-    // customer's estimate and payment, and the org billing row. Asserted
-    // as actual behavior with the gap tags in matrix.ts; fixing the
-    // policies flips these to 0 and removes the tags.
+  it("portal session cannot select other-customer estimates/payments or org billing", async () => {
+    // Closed GAP-PORTAL-ESTIMATES / GAP-PORTAL-PAYMENTS / GAP-PORTAL-BILLING
+    // (migration 20261219060000_scope_portal_session_rls): a portal session
+    // for customer A selects zero other-customer estimates/payments and
+    // zero org billing rows.
     const visible = await inAppTransaction(portalGucs(), async (client) => {
       const estimate = await client.query(`select 1 from estimates where id = $1`, [
         ctx.estimateOtherCustomer,
@@ -293,14 +292,15 @@ describe("session issuance planes behind the matrix columns", () => {
         otherProject: otherProject.rowCount,
       };
     });
-    expect(visible).toEqual({ estimate: 1, payment: 1, billing: 1, otherProject: 0 });
+    expect(visible).toEqual({ estimate: 0, payment: 0, billing: 0, otherProject: 0 });
   });
 
   it("records portal athena_events insert evidence", async () => {
     // athena_events insert allows actor_type='user' when actor_id equals
     // app.user_id; a portal session's user_id is the customer id, so a
     // portal session can insert Athena events for the org. Recorded as
-    // evidence alongside GAP-PORTAL-ATHENA-MEMORY; the matrix cell uses
+    // evidence (portal Athena-memory reads are now denied by
+    // 20261219060000_scope_portal_session_rls); the matrix cell uses
     // an owner-actor insert (denied) to keep cell semantics uniform.
     const inserted = await inAppTransaction(portalGucs(), async (client) => {
       const result = await client.query(
