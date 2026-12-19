@@ -18,6 +18,9 @@ const mockPrisma = {
   changeOrderBilling: {
     groupBy: jest.fn(),
   },
+  projectFile: {
+    create: jest.fn(),
+  },
 };
 
 jest.mock("../db/client", () => ({ prisma: mockPrisma }));
@@ -26,7 +29,7 @@ jest.mock("../modules/intelligence/service", () => ({
   ActivityTimelineService: jest.fn().mockImplementation(() => ({ record: recordActivityMock })),
 }));
 
-import { projectsController } from "../backend/controllers/projects.controller";
+import { projectFilesController, projectsController } from "../backend/controllers/projects.controller";
 
 function mockReqRes(orgId: string, id: string) {
   const req = {
@@ -294,5 +297,77 @@ describe("projectsController.updateStatus", () => {
 
     await expect(projectsController.updateStatus(req, res)).rejects.toMatchObject({ statusCode: 409 });
     expect(mockPrisma.project.update).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("projectFilesController.create storage containment (audit finding 9)", () => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  const otherProjectId = "22222222-2222-4222-8222-222222222222";
+  const storagePath = `${projectId}/33333333-3333-4333-8333-333333333333-photo.jpg`;
+  const fileUrl = `https://example.supabase.co/storage/v1/object/authenticated/project-files/${storagePath}`;
+
+  function fileReqRes(body: Record<string, unknown>) {
+    const { req, res } = mockReqRes("org-1", projectId);
+    req.body = body;
+    (res as unknown as { status: jest.Mock }).status = jest.fn().mockReturnValue(res);
+    return { req, res };
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockPrisma.project.findFirst.mockResolvedValue({ id: projectId, orgId: "org-1" });
+    mockPrisma.projectFile.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: "file-1",
+      ...data,
+    }));
+    recordActivityMock.mockResolvedValue(undefined);
+  });
+
+  it("accepts the generated project-file path with its matching storage URL", async () => {
+    const { req, res } = fileReqRes({ fileType: "photo", fileName: "photo.jpg", fileUrl, storagePath });
+    await projectFilesController.create(req, res);
+    expect(mockPrisma.projectFile.create).toHaveBeenCalledWith({
+      data: { projectId, fileType: "photo", fileName: "photo.jpg", fileUrl, storagePath },
+    });
+  });
+
+  it("rejects a storagePath belonging to another project", async () => {
+    const crossPath = `${otherProjectId}/33333333-3333-4333-8333-333333333333-photo.jpg`;
+    const { req, res } = fileReqRes({
+      fileType: "photo",
+      fileName: "photo.jpg",
+      fileUrl: `https://example.supabase.co/storage/v1/object/authenticated/project-files/${crossPath}`,
+      storagePath: crossPath,
+    });
+    await expect(projectFilesController.create(req, res)).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockPrisma.projectFile.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects arbitrary and traversal storagePaths", async () => {
+    for (const badPath of ["organizations/org-1/brand-assets/logoUrl-x", `${projectId}/../secret`, `${projectId}/photo.jpg`]) {
+      const { req, res } = fileReqRes({ fileType: "photo", fileName: "photo.jpg", fileUrl, storagePath: badPath });
+      await expect(projectFilesController.create(req, res)).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(mockPrisma.projectFile.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a stored fileUrl that is not the matching storage object URL", async () => {
+    for (const badUrl of [
+      "https://evil.example/phish",
+      `https://example.supabase.co/storage/v1/object/authenticated/other-bucket/${storagePath}`,
+      `https://example.supabase.co/storage/v1/object/authenticated/project-files/${otherProjectId}/x.jpg`,
+      `http://example.supabase.co/storage/v1/object/authenticated/project-files/${storagePath}`,
+    ]) {
+      const { req, res } = fileReqRes({ fileType: "photo", fileName: "photo.jpg", fileUrl: badUrl, storagePath });
+      await expect(projectFilesController.create(req, res)).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(mockPrisma.projectFile.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects metadata without a storagePath (no stored-URL injection via legacy shape)", async () => {
+    const { req, res } = fileReqRes({ fileType: "photo", fileName: "photo.jpg", fileUrl: "https://evil.example/phish" });
+    await expect(projectFilesController.create(req, res)).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockPrisma.projectFile.create).not.toHaveBeenCalled();
   });
 });

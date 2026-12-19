@@ -12,7 +12,7 @@ import { getSessionToken } from "@/lib/session";
 // project access) before touching Storage -- the same pattern settings
 // assets, expense receipts, and the project-file download proxy already use.
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { buildStorageObjectUrl, isPublicStorageBucket } from "@/lib/storage";
+import { buildStorageObjectUrl, isPublicStorageBucket, PROJECT_FILES_BUCKET } from "@/lib/storage";
 import { buildProjectFilePath, isSafeProjectId } from "@/lib/projectFileStorage";
 import { buildProjectIntentDestination, resolveNewProjectCreateIntent } from "@/lib/universal-create";
 import {
@@ -321,7 +321,7 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
     return { error: "Departure must be at or after arrival." };
   }
 
-  const bucket = process.env.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET ?? "project-files";
+  const bucket = PROJECT_FILES_BUCKET;
   const uploadedEntries: Array<{ path: string; fileName: string }> = [];
   const persistedPhotoFiles: Array<{ id: string; path: string }> = [];
   // Paths whose metadata POST was attempted but whose outcome is unknown
@@ -416,9 +416,17 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
     if (storagePathsToRemove.size > 0) {
       try {
         const supabase = createSupabaseAdminClient();
-        await supabase.storage.from(bucket).remove([...storagePathsToRemove]);
-      } catch {
+        // remove() resolves with { error } instead of throwing (audit
+        // finding 11): check it, or a failed cleanup orphans objects
+        // invisibly. Uncertain-outcome paths are already excluded above;
+        // that preservation must not regress.
+        const { error: removeError } = await supabase.storage.from(bucket).remove([...storagePathsToRemove]);
+        if (removeError) {
+          console.error("createSiteVisitAction: intake photo cleanup remove failed", removeError);
+        }
+      } catch (cleanupError) {
         // Cleanup is best-effort and must never mask the original intake error.
+        console.error("createSiteVisitAction: intake photo cleanup failed", cleanupError);
       }
     }
 
@@ -451,7 +459,7 @@ export async function uploadProjectDocumentAction(_prev: FormActionState, formDa
     return { error: "Each document must be 12MB or smaller." };
   }
 
-  const bucket = process.env.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET ?? "project-files";
+  const bucket = PROJECT_FILES_BUCKET;
   const storagePath = buildProjectFilePath(projectId, file.name);
   let storageUploaded = false;
 
@@ -675,7 +683,7 @@ export async function deleteProjectFileAction(formData: FormData): Promise<void>
   if (!token) throw new Error("Authentication is required.");
   const projectId = String(formData.get("projectId") ?? "");
   const fileId = String(formData.get("fileId") ?? "");
-  const bucket = process.env.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET ?? "project-files";
+  const bucket = PROJECT_FILES_BUCKET;
 
   if (!isSafeProjectId(projectId) || !isSafeProjectId(fileId)) {
     throw new Error("Invalid project file reference.");

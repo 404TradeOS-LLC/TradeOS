@@ -109,3 +109,40 @@ test("private project-file access is session- and project-authorized before Stor
   assert.doesNotMatch(routeSource, /data\.arrayBuffer\(\)/);
   assert.match(routeSource, /Cache-Control["']:\s*["']private, no-store["']/);
 });
+
+
+test("project-files bucket is pinned in code; no env override read remains (audit finding 10)", () => {
+  for (const file of allFiles) {
+    assert.doesNotMatch(
+      readSource(file),
+      /process\.env\.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET/,
+      `${path.relative(srcRoot, file)} still reads the bucket env override`
+    );
+    assert.doesNotMatch(
+      readSource(file),
+      /process\.env\.SUPABASE_STORAGE_BUCKET_PUBLIC/,
+      `${path.relative(srcRoot, file)} still reads the public-bucket env override`
+    );
+  }
+});
+
+test("Supabase auth/session {error} results are logged server-side (audit finding 11)", () => {
+  const proxySource = readSource(path.join(srcRoot, "lib", "supabase", "proxy.ts"));
+  assert.match(proxySource, /getClaims\(\)/);
+  assert.match(proxySource, /console\.error\([^)]*getClaims/);
+
+  const sessionSource = readSource(path.join(srcRoot, "lib", "session.ts"));
+  assert.match(sessionSource, /console\.error\([^)]*getSession/);
+  assert.match(sessionSource, /console\.error\([^)]*getUser/);
+  assert.match(sessionSource, /console\.error\([^)]*signOut/);
+
+  const teamTimeSource = readSource(path.join(srcRoot, "app", "api", "team-time", "route.ts"));
+  assert.match(teamTimeSource, /console\.error\([^)]*getUser/);
+  assert.match(teamTimeSource, /console\.error\([^)]*getSession/);
+});
+
+test("intake cleanup checks the storage-remove {error} and logs it (audit finding 11)", () => {
+  const source = readSource(path.join(srcRoot, "app", "actions", "projects.ts"));
+  assert.match(source, /const \{ error: removeError \} = await supabase\.storage\.from\(bucket\)\.remove\(\[\.\.\.storagePathsToRemove\]\)/);
+  assert.match(source, /console\.error\([^)]*intake[^)]*removeError|console\.error\([^)]*removeError[^)]*\)/);
+});

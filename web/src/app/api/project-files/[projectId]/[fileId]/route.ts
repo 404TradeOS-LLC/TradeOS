@@ -2,6 +2,7 @@ import { ApiClientError, getProject } from "@/lib/api";
 import { isGeneratedProjectFileStoragePath } from "@/lib/projectFileStorage";
 import { getSessionToken } from "@/lib/session";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { PROJECT_FILES_BUCKET } from "@/lib/storage-visibility";
 
 const MAX_PROJECT_PHOTO_BYTES = 6 * 1024 * 1024;
 const MAX_PROJECT_DOCUMENT_BYTES = 12 * 1024 * 1024;
@@ -29,7 +30,7 @@ export async function GET(
     return Response.json({ error: "Not found" }, { status: 404 });
   }
 
-  const bucket = process.env.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET ?? "project-files";
+  const bucket = PROJECT_FILES_BUCKET;
   const supabase = createSupabaseAdminClient();
   const { data, error } = await supabase.storage.from(bucket).download(file.storagePath);
   if (error || !data) {

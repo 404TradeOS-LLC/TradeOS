@@ -874,7 +874,11 @@ describe("application-level price join", () => {
       findProductsBySku: jest.fn(async () => { throw new Error("supabase down"); }),
     });
     const service = serviceWith(pool, store);
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
     const enriched = await service.enrichItems("org-1", ["supplier-1"], items());
+    // Audit finding 11: the cause is logged server-side, shape unchanged.
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("abc_stored_catalog.pricing_enrichment_failed"));
+    errorSpy.mockRestore();
     expect(enriched.pricingStatus).toBe("pricing-unavailable");
     expect(enriched.items[0].priceStatus).toBe("pricing-unavailable");
     expect(enriched.items[0].pricing).toBeNull();

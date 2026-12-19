@@ -23,8 +23,8 @@ For auth and Storage-backed uploads, also set:
 
 - `NEXT_PUBLIC_SUPABASE_URL`
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
-- `NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET` when uploads are used
-- `SUPABASE_STORAGE_BUCKET_PUBLIC=false` when server-rendered pages must use signed URLs from `storagePath`
+- (Storage bucket is pinned in code to the private `project-files` bucket;
+  no bucket env vars are read.)
 
 ## Current Route Surface
 

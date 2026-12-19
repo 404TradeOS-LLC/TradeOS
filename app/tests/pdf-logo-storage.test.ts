@@ -36,6 +36,14 @@ describe("authenticated organization PDF logo retrieval", () => {
     expect(options.redirect).toBe("error");
     expect(options.headers).toEqual(expect.objectContaining({ Authorization: "Bearer test-server-secret" }));
   });
+  it("logs the failure cause server-side and still falls back to null (audit finding 11)", async () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    fetchMock.mockRejectedValueOnce(new Error("network down"));
+    expect(await loadOrganizationPdfLogo(orgId)).toBeNull();
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("pdf_logo.load_failed"));
+    expect(warnSpy.mock.calls.flat().join(" ")).not.toContain("test-server-secret");
+    warnSpy.mockRestore();
+  });
   it("refuses missing org identity, mismatched org, or other-organization object paths without network access", async () => {
     expect(await loadOrganizationPdfLogo(undefined)).toBeNull();
     mockPrisma.settingsAssetUpload.findUnique.mockResolvedValueOnce({ ...row, orgId: otherOrg });

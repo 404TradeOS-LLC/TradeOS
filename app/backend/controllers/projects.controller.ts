@@ -114,6 +114,63 @@ const projectFileSchema = z.object({
   storagePath: z.string().optional(),
 });
 
+// Audit finding 9 (Step 5): project-file metadata create must not accept an
+// arbitrary storagePath/fileUrl. Download/delete already refuse cross-project
+// paths, but a stored arbitrary URL was rendered for legacy-shaped rows
+// (stored-URL injection within the org). The only legitimate producers
+// (Documents upload, intake photos in web/src/app/actions/projects.ts) always
+// send the server-generated path `<projectId>/<uuid>-<sanitized-name>` in the
+// declared private bucket plus its matching Supabase object URL, so create
+// now requires exactly that shape for this project. No in-repo caller posts
+// legacy URL-only metadata.
+const GENERATED_PROJECT_FILE_OBJECT_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[a-zA-Z0-9._-]+$/;
+
+function assertProjectFileStorageContainment(
+  projectId: string,
+  input: { fileUrl: string; storagePath?: string }
+): void {
+  const reject = () => {
+    throw new ApiError(400, "Project file storage location is not valid for this project.");
+  };
+  const { storagePath } = input;
+  if (!storagePath || !storagePath.startsWith(`${projectId}/`)) reject();
+  if (!GENERATED_PROJECT_FILE_OBJECT_PATTERN.test(storagePath!.slice(projectId.length + 1))) reject();
+
+  let url: URL;
+  try {
+    url = new URL(input.fileUrl);
+  } catch {
+    return reject();
+  }
+  const expectedPathnames = new Set([
+    `/storage/v1/object/authenticated/project-files/${storagePath}`,
+    `/storage/v1/object/public/project-files/${storagePath}`,
+  ]);
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    !url.hostname.endsWith(".supabase.co") ||
+    !expectedPathnames.has(url.pathname)
+  ) {
+    reject();
+  }
+  // When the backend knows its Supabase origin, the URL must be that origin,
+  // not merely some Supabase project.
+  const configuredOrigin = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (configuredOrigin) {
+    try {
+      if (new URL(configuredOrigin).origin !== url.origin) reject();
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      // Unparseable configured origin: the shape checks above still apply.
+    }
+  }
+}
+
 // Combines whatever scope-bearing text exists for a project/site-visit into
 // one string for buildProjectIntake()'s keyword classifier — simpleScope is
 // the primary signal, but notes/transcript often contain trade-identifying
@@ -624,10 +681,12 @@ export const projectFilesController = {
     const project = await prisma.project.findFirst({ where: { id: req.params.id, orgId: requireOrgId(req) } });
     if (!project) throw new ApiError(404, `Project ${req.params.id} not found`);
 
+    const input = projectFileSchema.parse(req.body);
+    assertProjectFileStorageContainment(project.id, input);
     const file = await prisma.projectFile.create({
       data: {
         projectId: project.id,
-        ...projectFileSchema.parse(req.body),
+        ...input,
       },
     });
     await activityService.record({
