@@ -45,6 +45,34 @@ describe("structured logging safety", () => {
     expect(serialized).toContain("auth failed");
   });
 
+  it("keeps query/fragment text that merely looks like URL userinfo intact", () => {
+    expect(sanitizeLogMeta({ url: "https://host.example/path?next=user:pass@example.com" })).toEqual({
+      url: "https://host.example/path?next=user:pass@example.com",
+    });
+    expect(sanitizeLogMeta({ url: "https://user:pass@host.example/path" })).toEqual({
+      url: "https://[REDACTED]@host.example/path",
+    });
+  });
+
+  it("redacts a credential straddling the truncation bound", () => {
+    const credential = "S".repeat(22);
+    const message = `${"x".repeat(970)} token="${credential}"`;
+    expect(message.length).toBe(1_001);
+    const fields = errorLogFields(new Error(message));
+    expect(JSON.stringify(fields)).not.toContain(credential);
+  });
+
+  it("never throws on unserializable or hostile error values", () => {
+    expect(errorLogFields(Object.create(null))).toEqual({ errorClass: "unknown", error: "[unserializable error]" });
+    expect(errorLogFields({ toString: null })).toEqual({ errorClass: "unknown", error: "[unserializable error]" });
+    const hostile = new Error("boom");
+    Object.defineProperty(hostile, "message", { get() { throw new Error("getter"); } });
+    expect(errorLogFields(hostile)).toEqual({ errorClass: "unknown", error: "[unserializable error]" });
+    const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(() => logError("hostile.meta", { value: 10n as unknown as string })).not.toThrow();
+    expect(error.mock.calls[0]?.[0]).toContain("logSerializationFailed");
+  });
+
   it("bounds error message and stack length in log fields", () => {
     const err = new Error("x".repeat(5_000));
     const fields = errorLogFields(err);
