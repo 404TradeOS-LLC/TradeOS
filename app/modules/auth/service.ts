@@ -746,6 +746,10 @@ function createOpaqueToken(): string {
 }
 
 function hashOpaqueToken(token: string): string {
+  // SHA-256 is the correct storage hash here: the input is a 256-bit
+  // server-generated opaque token (createOpaqueToken), not a human
+  // password, so a slow password KDF would add cost without security.
+  // codeql[js/insufficient-password-hash]
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
