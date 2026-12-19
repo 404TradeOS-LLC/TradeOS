@@ -12,13 +12,17 @@
  * common case; this route is the retry backstop and is also invocable
  * on demand with the CRON_SECRET bearer.
  *
- * Cadence gap, documented not hidden: the Vercel Hobby plan only accepts
- * daily cron expressions, so app/vercel.json schedules this route once
- * daily. A password-reset row whose immediate dispatch fails may only be
- * retried by this backstop after its 30-minute link TTL has passed; the
- * dispatcher dead-letters it with `link_expired_before_dispatch` instead
- * of sending a dead link, and the user re-requests. TTL policy is
- * unchanged by S074; tighten the schedule when the team moves to Pro.
+ * Cadence (Billy, 2026-12-19 16:00 EST): the Vercel Hobby plan only
+ * accepts daily legacy Cron expressions (more frequent fails the
+ * deployment), so app/vercel.json schedules this route once daily as
+ * the platform backstop, and the GitHub Actions workflow
+ * email-outbox-dispatch.yml calls it every 10 minutes so a
+ * password-reset row whose immediate dispatch fails is retried inside
+ * its 30-minute link TTL. That workflow needs the repo-level GitHub
+ * secret CRON_SECRET (same value as Vercel's; Billy places it) and
+ * records BLOCKED until then. Rows first retried after expiry still
+ * dead-letter with `link_expired_before_dispatch` instead of sending a
+ * dead link. TTL policy is unchanged by S074.
  *
  * The response carries counts only — never recipient plaintext, tokens,
  * action links, or provider response bodies.

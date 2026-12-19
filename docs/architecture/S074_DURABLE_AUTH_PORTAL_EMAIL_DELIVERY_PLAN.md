@@ -65,11 +65,20 @@ follows this contract:
   only, sealed payload wiped on completion/dead-letter), forced RLS with
   insert-only tenant policy and `tradeos_private` SECURITY DEFINER
   dispatch functions (no switchable GUC — #927's P1 is not inherited).
-- Daily-cron vs 30-minute reset-TTL gap: immediate after-response
-  dispatch is the common case; the daily Hobby-plan cron is the retry
-  backstop, and a reset row that only becomes dispatchable after expiry
-  dead-letters as `link_expired_before_dispatch` rather than sending a
-  dead link. TTL policy is unchanged.
+- Retry cadence (Billy decided 2026-12-19 16:00 EST, Forge
+  recommendation: more frequent dispatch inside the 30-minute reset
+  TTL): immediate after-response dispatch is the common case; Vercel
+  Hobby legacy Cron is limited to once per day (a more frequent
+  expression fails the deployment), so `app/vercel.json` keeps the
+  daily `0 12 * * *` backstop and the GitHub Actions workflow
+  `email-outbox-dispatch.yml` calls the dispatch endpoint every
+  10 minutes (`*/10 * * * *`). The workflow requires the repo-level
+  GitHub secret `CRON_SECRET` (same value Billy configured in Vercel;
+  agents never handle it) and records BLOCKED with a warning until he
+  places it — rollout does not block on that placement. A reset row
+  first retried after expiry still dead-letters as
+  `link_expired_before_dispatch` rather than sending a dead link. TTL
+  policy is unchanged.
 - No production webhook/SMTP/provider/DNS change, no suppression
   activation, no real-customer sends, no production data touches.
   Staging/synthetic only for acceptance.
