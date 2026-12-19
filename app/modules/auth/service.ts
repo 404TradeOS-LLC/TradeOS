@@ -97,11 +97,16 @@ export class AuthService {
       const valid = await verifyPassword(input.password, user.passwordHash);
       if (!valid) throw new ApiError(401, INVALID_CREDENTIALS);
 
+      // Identity is established once the password verifies. Bind
+      // app.user_id before the TOTP scaffold check: credential RLS is
+      // self-only (migration 20261219060000_bind_totp_and_reset_token_rls),
+      // so checking under the login-lookup flag alone would silently
+      // see zero rows and bypass an enabled credential.
+      await transaction.$queryRaw(Prisma.sql`select set_config('app.user_id', ${user.id}, true)`);
+
       if (await this.hasPendingTotp(transaction, user.id)) {
         throw new ApiError(501, "TOTP 2FA is scaffolded but not enabled in this sprint");
       }
-
-      await transaction.$queryRaw(Prisma.sql`select set_config('app.user_id', ${user.id}, true)`);
 
       const membership = await transaction.organizationMembership.findFirst({
         where: { userId: user.id, status: "active" },
@@ -741,6 +746,9 @@ function createOpaqueToken(): string {
 }
 
 function hashOpaqueToken(token: string): string {
+  // SHA-256 is the correct storage hash here: the input is a 256-bit
+  // server-generated opaque token (createOpaqueToken), not a human
+  // password, so a slow password KDF would add cost without security.
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 

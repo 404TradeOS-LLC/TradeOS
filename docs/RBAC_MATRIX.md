@@ -169,6 +169,7 @@ See `docs/athena/roadmap/A12-business-tool-rollout-implementation-plan.md` secti
 - compatibility values may still appear in stored memberships but are normalized during auth/session resolution
 - legacy `estimator` retains existing compatibility permissions and has read-only Costbook access through `costbook.read`; it does not receive `costbook.write` or `costbook.manage`
 - S042 adds no role or permission. Logout uses the caller's resolved user identity to revoke that user's local refresh sessions; password reset and inactive-account rejection apply the same lifecycle revocation without widening organization access.
+- KNOWN-GAP Lane 1 adds no role or permission and removes a database-layer allowance: TOTP credentials are self-only and password-reset tokens are self-or-login-lookup only under forced RLS, so owner/admin/dispatcher administer sessions no longer reach another user's credential rows at the DB layer (migration `20261219060000_bind_totp_and_reset_token_rls`)
 
 ## A12.1 transactional event authorization
 
