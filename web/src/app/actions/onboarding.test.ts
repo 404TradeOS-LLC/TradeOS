@@ -109,7 +109,7 @@ test("skip action persists an org-scoped skip via the API and returns to the das
   // set ONLY when the persist fails (Codex P2, PR #1105): without the
   // fallback bypass, a failed skip bounces the user from the dashboard
   // back to /onboarding in a loop.
-  const catchIndex = source.indexOf("} catch {");
+  const catchIndex = source.indexOf("} catch (err) {");
   assert.notEqual(catchIndex, -1, "expected a failure path");
   const cookieIndex = source.indexOf("ONBOARDING_SKIPPED_COOKIE");
   assert.ok(cookieIndex > catchIndex, "the fallback cookie is set only on persist failure");

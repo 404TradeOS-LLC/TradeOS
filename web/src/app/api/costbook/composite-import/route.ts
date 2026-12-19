@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ApiClientError, apiFetch } from "@/lib/api";
 import { shouldRejectProxyMutation } from "@/lib/proxy-origin";
 import { getSessionToken } from "@/lib/session";
+import { logActionError } from "@/lib/action-errors";
 
 const MAX_BATCH_SIZE = 500;
 
@@ -18,6 +19,8 @@ export async function POST(request: Request) {
   let body: unknown;
   try {
     body = await request.json();
+    // Parse fallback on client input (audit logging standard exempt).
+    // eslint-disable-next-line tradeos/no-silent-action-error
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
@@ -52,6 +55,7 @@ export async function POST(request: Request) {
         { status: error.status }
       );
     }
+    logActionError(error, { action: "compositeImportRoute" });
     return NextResponse.json({ error: "Composite benchmark import failed" }, { status: 500 });
   }
 }

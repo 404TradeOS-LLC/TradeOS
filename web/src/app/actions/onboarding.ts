@@ -5,13 +5,13 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import {
   apiFetch,
-  ApiClientError,
   completeOnboarding,
   saveOnboardingProgress,
   skipOnboarding,
   type Estimate,
 } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
+import { actionErrorMessage, logActionError } from "@/lib/action-errors";
 import {
   deriveProjectNameFromScope,
   MAX_SCOPE_TEXT_LENGTH,
@@ -87,7 +87,7 @@ export async function completeFirstEstimateOnboarding(
     });
     projectId = project.id;
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "completeFirstEstimateOnboarding" }) };
   }
 
   let estimate: Estimate;
@@ -97,7 +97,10 @@ export async function completeFirstEstimateOnboarding(
       token,
       body: JSON.stringify({ projectId }),
     });
-  } catch {
+  } catch (err) {
+    // Best-effort swallow: log at warn so the failed estimate create leaves
+    // a record (audit logging standard).
+    logActionError(err, { action: "completeFirstEstimateOnboarding.estimateCreate", projectId }, { level: "warn", logDomainErrors: true });
     // The Project is already saved. A retry of this form would create a
     // duplicate, and the Estimate POST may have committed despite the error.
     redirect(`/projects/${projectId}?estimateStart=review`);
@@ -110,7 +113,8 @@ export async function completeFirstEstimateOnboarding(
       laborRateCents: value.laborRateCents,
       region: value.region,
     });
-  } catch {
+  } catch (err) {
+    logActionError(err, { action: "completeFirstEstimateOnboarding.completeOnboarding", projectId }, { level: "warn", logDomainErrors: true });
     // Best-effort: the draft estimate is the completion record. A failed
     // state write leaves the org resumable (in_progress) rather than
     // blocking the first estimate.
@@ -140,7 +144,8 @@ export async function skipFirstEstimateOnboarding(): Promise<void> {
   if (token) {
     try {
       await skipOnboarding(token);
-    } catch {
+    } catch (err) {
+      logActionError(err, { action: "skipFirstEstimateOnboarding" }, { level: "warn", logDomainErrors: true });
       // Fallback bypass: the persisted skip failed, so preserve the
       // escape with the cookie the dashboard gate already honors.
       const cookieStore = await cookies();
@@ -201,7 +206,8 @@ export async function saveOnboardingProgressAction(formData: FormData): Promise<
       ...(region === null ? {} : region.length > 0 ? { region } : { region: null }),
     });
     return { ok: true };
-  } catch {
+  } catch (err) {
+    logActionError(err, { action: "saveOnboardingProgressAction" }, { level: "warn", logDomainErrors: true });
     return { ok: false };
   }
 }

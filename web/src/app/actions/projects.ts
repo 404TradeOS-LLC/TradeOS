@@ -22,6 +22,7 @@ import {
 import { hasPermission } from "@/domain";
 import { FormActionState } from "./customers";
 import { parseZonedDateTimeLocal } from "@/lib/site-visit-scheduling";
+import { actionErrorMessage, logActionError } from "@/lib/action-errors";
 
 const MAX_PROJECT_PHOTOS = 4;
 const MAX_STANDARD_UPLOAD_BYTES = 6 * 1024 * 1024;
@@ -54,7 +55,7 @@ export async function createProjectAction(_prev: FormActionState, formData: Form
     });
     projectId = project.id;
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "createProjectAction", customerId: customerId || undefined }) };
   }
 
   revalidatePath("/projects");
@@ -67,7 +68,8 @@ export async function createProjectAction(_prev: FormActionState, formData: Form
         token: token ?? undefined,
         body: JSON.stringify({ projectId }),
       });
-    } catch {
+    } catch (err) {
+      logActionError(err, { action: "createProjectAction.estimateCreate", projectId }, { level: "warn", logDomainErrors: true });
       // The Project is already saved. A retry of this form would create a
       // duplicate, and the Estimate POST may have committed despite the error.
       redirect(`/projects/${projectId}?estimateStart=review`);
@@ -119,7 +121,7 @@ export async function updateProjectAction(_prev: FormActionState, formData: Form
       }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "updateProjectAction", projectId: id }) };
   }
 
   revalidatePath(`/projects/${id}`);
@@ -143,6 +145,9 @@ export async function updateProjectStatusAction(formData: FormData): Promise<voi
       body: JSON.stringify({ status }),
     });
   } catch (err) {
+    // 409 is a domain rejection shown as a fixed notice; anything else is
+    // unexpected and must leave a server record.
+    logActionError(err, { action: "updateProjectStatusAction", projectId: id });
     statusError = err instanceof ApiClientError && err.status === 409 ? "transition" : "failed";
   }
 
@@ -214,7 +219,7 @@ export async function scheduleSiteVisitAction(_prev: FormActionState, formData: 
       }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Could not schedule the site visit." };
+    return { error: actionErrorMessage(err, { action: "scheduleSiteVisitAction", projectId }, { fallbackMessage: "Could not schedule the site visit." }) };
   }
 
   revalidatePath(`/projects/${projectId}`);
@@ -246,7 +251,7 @@ export async function rescheduleSiteVisitAction(_prev: FormActionState, formData
       body: JSON.stringify({ scheduledAt: parsed.iso }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Could not reschedule the site visit." };
+    return { error: actionErrorMessage(err, { action: "rescheduleSiteVisitAction", projectId, siteVisitId }, { fallbackMessage: "Could not reschedule the site visit." }) };
   }
 
   revalidatePath(`/projects/${projectId}`);
@@ -315,7 +320,7 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
       if (!departureAtIso) return { error: `Enter a valid departure date and time in ${timeZone}.` };
     }
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Could not load organization timezone." };
+    return { error: actionErrorMessage(err, { action: "createSiteVisitAction.organizationTimeZone", projectId }, { fallbackMessage: "Could not load organization timezone." }) };
   }
   if (arrivalAtIso && departureAtIso && Date.parse(departureAtIso) < Date.parse(arrivalAtIso)) {
     return { error: "Departure must be at or after arrival." };
@@ -408,7 +413,8 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
           method: "DELETE",
           token: token ?? undefined,
         });
-      } catch {
+      } catch (deleteErr) {
+        logActionError(deleteErr, { action: "createSiteVisitAction.persistedPhotoDelete", projectId, fileId: persistedFile.id }, { level: "warn", logDomainErrors: true });
         storagePathsToRemove.delete(persistedFile.path);
       }
     }
@@ -430,7 +436,7 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
       }
     }
 
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "createSiteVisitAction", projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}`);
@@ -517,7 +523,7 @@ export async function uploadProjectDocumentAction(_prev: FormActionState, formDa
         console.error("uploadProjectDocumentAction: confirmed-orphan storage cleanup failed", cleanupError);
       }
     }
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "uploadProjectDocumentAction", projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}`);
@@ -550,7 +556,7 @@ export async function createProjectTaskAction(_prev: FormActionState, formData: 
       }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "createProjectTaskAction", projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}`);
@@ -613,7 +619,7 @@ export async function createChangeOrderAction(_prev: FormActionState, formData: 
       }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "createChangeOrderAction", projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}`);
@@ -643,7 +649,7 @@ export async function addChangeOrderLineItemAction(_prev: FormActionState, formD
       }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "addChangeOrderLineItemAction", projectId, changeOrderId }) };
   }
 
   revalidatePath(`/projects/${projectId}`);
@@ -740,7 +746,7 @@ export async function assignProjectTaskAction(_previous: { error?: string; saved
       token, method: "PATCH", body: JSON.stringify({ jobId, assignedUserId, expectedUpdatedAt }),
     });
     if (result.id !== taskId || result.projectId !== projectId || result.jobId !== jobId || result.assignedUserId !== assignedUserId) return { error: "Assignment could not be confirmed. Refresh the source before trying again." };
-  } catch (error) { return { error: error instanceof ApiClientError ? error.message : "Assignment failed. Refresh before trying again." }; }
+  } catch (error) { return { error: actionErrorMessage(error, { action: "assignProjectTaskAction", projectId, taskId }, { fallbackMessage: "Assignment failed. Refresh before trying again." }) }; }
   for (const path of [`/projects/${projectId}`, "/dashboard", "/dashboard/work", "/dashboard/needs-you", "/field"]) revalidatePath(path);
   return { saved: true };
 }

@@ -83,7 +83,8 @@ test("loginAction does not blindly redirect to /dashboard when bootstrap fails f
   // AuthActionState (staying on /login) rather than falling through to an
   // unconditional redirect("/dashboard") after a failed bootstrap call —
   // that fallthrough is exactly what produced the incident.
-  const catchIndex = loginFnSource.indexOf("} catch (err) {");
+  const bootstrapIndex = loginFnSource.lastIndexOf("bootstrapOrganization(accessToken");
+  const catchIndex = loginFnSource.indexOf("} catch (err) {", bootstrapIndex);
   assert.notEqual(catchIndex, -1, "expected a catch block around the bootstrapOrganization call");
   const catchSource = loginFnSource.slice(catchIndex);
   const catchBlockEnd = catchSource.indexOf("\n  }\n");
@@ -417,9 +418,9 @@ test("loginAction rejects a wrong password by surfacing Supabase's error rather 
   // session — either path still returns { error } rather than redirecting
   // to /dashboard when both fail.
   const errorBlock = afterSignIn.slice(errorCheckIndex);
-  const catchIndex = errorBlock.indexOf("} catch {");
+  const catchIndex = errorBlock.indexOf("} catch (err) {");
   assert.notEqual(catchIndex, -1);
-  const catchBlock = errorBlock.slice(catchIndex, catchIndex + 100);
+  const catchBlock = errorBlock.slice(catchIndex, catchIndex + 300);
   assert.match(catchBlock, /return\s*\{\s*error:\s*error\.message\s*\}/);
 });
 

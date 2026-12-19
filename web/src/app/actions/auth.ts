@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { apiFetch, ApiClientError, selectWorkspace } from "@/lib/api";
 import { clearLocalSessionCookies, clearSessionCookie, getSessionToken, setLocalSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
+import { actionErrorMessage, logActionError } from "@/lib/action-errors";
 
 export type AuthActionState = { error?: string; success?: string; recoveryError?: boolean } | undefined;
 
@@ -31,6 +32,10 @@ function recoveryRedirectUrl(): string | null {
     const url = new URL(APP_URL);
     if (process.env.NODE_ENV !== "development" && url.protocol !== "https:") return null;
     return url.origin + "/auth/confirm";
+    // Parse fallback on deployment configuration (audit logging standard
+    // exempt): a malformed APP_URL means recovery is unconfigured, which
+    // the caller already surfaces as a configuration error.
+    // eslint-disable-next-line tradeos/no-silent-action-error
   } catch {
     return null;
   }
@@ -80,7 +85,7 @@ export async function signupAction(_prev: AuthActionState, formData: FormData): 
   try {
     await bootstrapOrganization(session.access_token, organizationName, fullName || undefined);
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Unable to finish account setup." };
+    return { error: actionErrorMessage(err, { action: "signupAction.bootstrapOrganization" }, { fallbackMessage: "Unable to finish account setup." }) };
   }
 
   redirect("/dashboard");
@@ -141,7 +146,7 @@ export async function resetPasswordAction(_prev: AuthActionState, formData: Form
         body: JSON.stringify({ token, password }),
       });
     } catch (err) {
-      return { error: err instanceof ApiClientError ? err.message : "Unable to reset your password. Please try again." };
+      return { error: actionErrorMessage(err, { action: "resetPasswordAction" }, { fallbackMessage: "Unable to reset your password. Please try again." }) };
     }
   } else {
     const cookieStore = await cookies();
@@ -209,7 +214,7 @@ export async function acceptInviteAction(_prev: AuthActionState, formData: FormD
       body: JSON.stringify({ token, password, fullName: fullName || undefined }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Unable to accept this invitation. Please try again." };
+    return { error: actionErrorMessage(err, { action: "acceptInviteAction" }, { fallbackMessage: "Unable to accept this invitation. Please try again." }) };
   }
 
   await setLocalSession(session.token, session.refreshToken);
@@ -244,7 +249,10 @@ export async function loginAction(_prev: AuthActionState, formData: FormData): P
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
-    } catch {
+    } catch (err) {
+      // Domain 4xx (bad credentials) stays unlogged; an unexpected backend
+      // or transport failure must not read as a wrong password silently.
+      logActionError(err, { action: "loginAction.localLogin" });
       return { error: "Email or password is incorrect." };
     }
     await setLocalSession(localOnlySession.token, localOnlySession.refreshToken);
@@ -263,7 +271,8 @@ export async function loginAction(_prev: AuthActionState, formData: FormData): P
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
-    } catch {
+    } catch (err) {
+      logActionError(err, { action: "loginAction.localFallback" });
       return { error: error.message };
     }
     await setLocalSession(localSession.token, localSession.refreshToken);
@@ -312,9 +321,8 @@ export async function loginAction(_prev: AuthActionState, formData: FormData): P
     // 409 case, etc.) must not be silently converted into a broken
     // dashboard visit — surface it here instead, on the login screen, where
     // the user can retry.
-    console.error("Post-login organization bootstrap check failed:", err);
     return {
-      error: err instanceof ApiClientError ? err.message : "Something went wrong finishing sign-in. Please try again.",
+      error: actionErrorMessage(err, { action: "loginAction.bootstrapOrganization" }, { fallbackMessage: "Something went wrong finishing sign-in. Please try again." }),
     };
   }
 
@@ -351,7 +359,7 @@ export async function finishSetupAction(_prev: AuthActionState, formData: FormDa
     // organization rather than creating a second one.
     await bootstrapOrganization(session.access_token, organizationName, fullName);
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Unable to finish account setup. Please try again." };
+    return { error: actionErrorMessage(err, { action: "finishSetupAction" }, { fallbackMessage: "Unable to finish account setup. Please try again." }) };
   }
 
   redirect("/dashboard");
@@ -377,7 +385,7 @@ export async function switchWorkspaceAction(orgId: string): Promise<{ error?: st
   try {
     session = await selectWorkspace(token, orgId);
   } catch (error) {
-    return { error: error instanceof ApiClientError ? error.message : "Could not switch workspaces." };
+    return { error: actionErrorMessage(error, { action: "switchWorkspaceAction", orgId }, { fallbackMessage: "Could not switch workspaces." }) };
   }
 
   await setLocalSession(session.token, session.refreshToken);
