@@ -1,4 +1,5 @@
 import type { CanonicalRole } from "../../domain";
+import { errorLogFields, logError } from "../../backend/logging";
 import type { AthenaAIContext } from "../athena-kernel/types";
 import {
   AthenaToolDispatchError,
@@ -243,12 +244,35 @@ export async function dispatchAthenaTool<TInput = unknown, TData = unknown>(regi
       if (error instanceof AthenaToolAbortedError) {
         throw error.reason === "timeout" ? athenaToolTimeoutError(correlationId) : athenaToolCancelledError(correlationId);
       }
+      // Audit Step 3 (finding 4): the caller/audit keep the safe reason
+      // code; the original cause goes to the server log only.
+      logError("athena_tool_dispatch.unexpected_error", {
+        site: "tool_execute",
+        orgId: request.orgId,
+        toolId: request.toolId,
+        version: request.version,
+        requestId: request.requestId,
+        traceId: request.traceId,
+        executionId: request.executionId,
+        reasonCode: "unexpected_error",
+        ...errorLogFields(error),
+      });
       throw athenaToolUnexpectedError(correlationId);
     }
 
     try {
       assertValidAthenaToolResult(raw);
-    } catch {
+    } catch (error) {
+      logError("athena_tool_dispatch.invalid_result", {
+        orgId: request.orgId,
+        toolId: request.toolId,
+        version: request.version,
+        requestId: request.requestId,
+        traceId: request.traceId,
+        executionId: request.executionId,
+        reasonCode: "invalid_result_envelope",
+        ...errorLogFields(error),
+      });
       throw athenaToolInvalidResultError(correlationId);
     }
 
@@ -283,6 +307,22 @@ export async function dispatchAthenaTool<TInput = unknown, TData = unknown>(regi
     };
     return { result: boundResult, audit };
   } catch (error) {
+    if (!(error instanceof AthenaToolDispatchError)) {
+      // Unknown failure outside tool execution (registry/policy/security
+      // seams): log the cause before it collapses to the reason code.
+      // Dispatch errors were already logged at their conversion point.
+      logError("athena_tool_dispatch.unexpected_error", {
+        site: "dispatch",
+        orgId: request.orgId,
+        toolId: request.toolId,
+        version: request.version,
+        requestId: request.requestId,
+        traceId: request.traceId,
+        executionId: request.executionId,
+        reasonCode: "unexpected_error",
+        ...errorLogFields(error),
+      });
+    }
     const dispatchError = error instanceof AthenaToolDispatchError ? error : athenaToolUnexpectedError(correlationId);
     const audit: AthenaToolDispatchAudit = {
       reasonCode: dispatchError.reasonCode,

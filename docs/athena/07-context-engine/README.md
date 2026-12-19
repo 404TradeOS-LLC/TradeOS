@@ -503,3 +503,5 @@ Note (2026-12-16): interrogative dispatch questions ("when is the dispatch …?"
 
 
 Note (2026-12-17): dispatch context claims now also present through dispatch-noun draft openings — "The dispatch is scheduled to start …" binds to the sole admitted job's verified `scheduledStart` in the truth protocol's subjectless-continuation whitelist, closing the Dec 17 staging 12b PARTIAL where the verified date was stripped as "(no matching record)". A named unadmitted job still refuses — in the opening or later in the sentence — and the dispatch/scheduled-start openings bind dates only, never amounts. See docs/athena/README.md.
+
+Note (2026-12-19, bug-class audit Step 3): kernel claim/plan validation failures and audit/telemetry flush failures now server-log the sanitized cause with org/request context before the unchanged safe validation error or best-effort swallow. Context assembly, admission, and claim semantics are unchanged, and no prompt/response or customer content is logged. See docs/CURRENT_STATE.md.

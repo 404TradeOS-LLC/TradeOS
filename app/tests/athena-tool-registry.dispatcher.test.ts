@@ -294,4 +294,46 @@ describe("athena tool dispatcher", () => {
     expect(outcome.result.error?.code).toBe("athena_tool_invalid_result");
     expect(outcome.audit.reasonCode).toBe("invalid_result_envelope");
   });
+
+  it("logs the original cause when a tool throws, keeping the public unknown-error shape", async () => {
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const registry = createAthenaToolRegistry();
+      registry.register({
+        ...createEchoFixtureTool({ id: "tradeos.athena.fixture.throws-logged" }),
+        async execute() { throw new Error("tool exploded: fixture cause"); },
+      });
+
+      const outcome = await dispatchAthenaTool(registry, buildRequest({ toolId: "tradeos.athena.fixture.throws-logged" }));
+
+      expect(outcome.result.success).toBe(false);
+      expect(outcome.result.error?.code).toBe("athena_tool_unknown_error");
+      expect(outcome.audit.reasonCode).toBe("unexpected_error");
+      expect(JSON.stringify(outcome)).not.toContain("tool exploded");
+      const lines = errorSpy.mock.calls.map((c) => String(c[0]));
+      const line = lines.find((l) => l.includes("athena_tool_dispatch.unexpected_error"));
+      expect(line).toBeDefined();
+      expect(line).toContain("tool exploded: fixture cause");
+      expect(line).toContain('"orgId":"org-1"');
+      expect(line).toContain('"toolId":"tradeos.athena.fixture.throws-logged"');
+    } finally { errorSpy.mockRestore(); }
+  });
+
+  it("logs the validator cause for a malformed tool result", async () => {
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const registry = createAthenaToolRegistry();
+      registry.register({
+        ...createEchoFixtureTool({ id: "tradeos.athena.fixture.broken-logged" }),
+        async execute() { return { success: true } as never; },
+      });
+
+      const outcome = await dispatchAthenaTool(registry, buildRequest({ toolId: "tradeos.athena.fixture.broken-logged" }));
+
+      expect(outcome.result.error?.code).toBe("athena_tool_invalid_result");
+      expect(outcome.audit.reasonCode).toBe("invalid_result_envelope");
+      const lines = errorSpy.mock.calls.map((c) => String(c[0]));
+      expect(lines.some((l) => l.includes("athena_tool_dispatch.invalid_result"))).toBe(true);
+    } finally { errorSpy.mockRestore(); }
+  });
 });
