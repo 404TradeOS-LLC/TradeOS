@@ -1762,6 +1762,8 @@ Refresh rotation records the replacement refresh-row UUID in `replaced_by_id`, w
 
 ### Administrative member upsert
 
+Team membership writes are owner/admin only at both layers (KNOWN-GAP Lane 3, Dec 19, 2026): member update/remove fail closed `403` for dispatcher/estimator actors even though the admin-dashboard controller gate also admits `company.manage`/`settings.manage` holders, and the `organization_memberships` write policy requires owner/admin or the provisioning plane (dispatcher membership reads for dispatch/crew pickers are unchanged). Crew-group writes likewise align with the service manager set owner/admin/dispatcher at the DB layer; the legacy estimator role keeps `dispatch.manage` at the permission layer but crew writes deny consistently.
+
 `POST /api/v1/admin/organizations/:id/members` retains its existing request and response shapes. The service verifies the active administrator membership before provisioning a new application user under forced RLS. Adding an existing identity from another organization attaches a membership without changing its global email, name or active flag. User/membership/audit writes are atomic; denied actor or organization checks do not enable provisioning. See [the shared administrative provisioning boundary](ARCHITECTURE.md#administrative-membership-provisioning-boundary).
 ## Staff-recorded offline acceptance — proposed
 

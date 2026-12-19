@@ -54,6 +54,7 @@ An authenticated identity stored in `AppUser`.
 
 - organization access is not implied by user existence
 - organization access comes through `OrganizationMembership`
+- user rows are created only on the provisioning plane (organization provisioning, invite accept, verified owner/admin member creation); direct staff-session inserts are denied by RLS, membership writes are owner/admin (or provisioning), and user updates require self, provisioning, or owner/admin of the target user's organization (migration `20261219070000_known_gap_lane3_rls_hardening`)
 
 ## Authentication control records
 
