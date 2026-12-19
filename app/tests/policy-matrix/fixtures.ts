@@ -87,10 +87,13 @@ export async function seedPolicyMatrixFixtures(
     noMember: id(),
     spare: id(),
   };
+  // Must match the auth_subject values seeded below (`pm-${key}-${id}`),
+  // or session-issuance assertions pass for the wrong reason (unknown
+  // user instead of membership rejection).
   const authSubjects = {
     owner: `pm-owner-${users.owner}`,
     disabled: `pm-disabled-${users.disabled}`,
-    noMember: `pm-nomember-${users.noMember}`,
+    noMember: `pm-noMember-${users.noMember}`,
   };
   const customerA = id();
   const customerA2 = id();

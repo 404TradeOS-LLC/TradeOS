@@ -75,5 +75,7 @@ is **Suite B**, deliberately separate:
 - App-layer companion: foreign/read-only calls to the file proxies and
   upload actions must 404/403 before any service-role touch.
 
-Until Suite B lands, the Step 4 scheduled bucket/policy verification
-check covers bucket existence/privacy/policy inventory drift.
+Until Suite B lands, Storage drift coverage depends on the Step 4
+scheduled bucket/policy verification check (PR #1477, in flight at the
+time of writing); before it merges, no scheduled Storage bucket/policy
+drift check exists.

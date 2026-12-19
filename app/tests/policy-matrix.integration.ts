@@ -52,15 +52,25 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  await ctx.cleanup();
-  const remaining = await adminPool.query(
-    `select count(*)::int as n from organizations where id = any($1)`,
-    [[ctx.orgA, ctx.orgB]]
-  );
-  expect(remaining.rows[0].n).toBe(0);
-  await appPool.end();
-  await adminPool.end();
-  await appPrisma.$disconnect();
+  try {
+    if (ctx) {
+      await ctx.cleanup();
+      const remaining = await adminPool.query(
+        `select count(*)::int as n from organizations where id = any($1)`,
+        [[ctx.orgA, ctx.orgB]]
+      );
+      expect(remaining.rows[0].n).toBe(0);
+    }
+  } finally {
+    // Attempt every close even if cleanup or another close fails, so a
+    // teardown failure cannot strand pools and hang the suite; the
+    // original failure still propagates.
+    await Promise.allSettled([
+      appPool.end(),
+      adminPool.end(),
+      appPrisma.$disconnect(),
+    ]);
+  }
 }, 60_000);
 
 describe("policy matrix completeness guard", () => {
@@ -174,12 +184,20 @@ describe("session issuance planes behind the matrix columns", () => {
     // resolveAuthContext is the staff session issuer: a disabled member
     // and a user with no membership must both be refused, which is why
     // their DB-layer matrix column is anon-equivalent (no GUCs).
+    // Message matters: "does not belong" proves the user was found and
+    // rejected at the membership boundary, not merely unknown.
     await expect(
       resolveAuthContext({ sub: ctx.authSubjects.disabled, orgId: ctx.orgA })
-    ).rejects.toMatchObject({ statusCode: 403 });
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      message: expect.stringContaining("does not belong"),
+    });
     await expect(
       resolveAuthContext({ sub: ctx.authSubjects.noMember, orgId: ctx.orgA })
-    ).rejects.toMatchObject({ statusCode: 403 });
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      message: expect.stringContaining("does not belong"),
+    });
     // Control: the active owner resolves.
     const owner = await resolveAuthContext({
       sub: ctx.authSubjects.owner,
@@ -413,7 +431,16 @@ async function runCell(
     return rowCount > 0 ? "allow" : "deny-zero";
   } catch (error) {
     const code = (error as { code?: string }).code;
-    if (code === "42501") return "deny-error";
+    // 42501 is also ordinary insufficient-privilege (e.g. a missing table
+    // grant); only the RLS-specific diagnostic counts as a policy denial,
+    // anything else surfaces as an error so a grant regression cannot
+    // masquerade as an expected deny-error cell.
+    if (
+      code === "42501" &&
+      /row-level security/i.test((error as Error).message)
+    ) {
+      return "deny-error";
+    }
     // 23505 unique / 23503 FK / 23001 FK RESTRICT: the policy allowed the
     // statement and a constraint stopped it.
     if (code === "23505" || code === "23503" || code === "23001") {
