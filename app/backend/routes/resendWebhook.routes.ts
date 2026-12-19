@@ -1,6 +1,6 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
-import { logInfo, logWarn } from "../logging";
+import { logError, logInfo, logWarn } from "../logging";
 import { verifyResendWebhook, type ResendWebhookHeaders } from "../../modules/email/webhook";
 import {
   processVerifiedResendDeliveryEvent,
@@ -35,6 +35,10 @@ router.post("/", resendWebhookRateLimit, async (req, res) => {
   // A missing or malformed signing secret means the endpoint is not provisioned.
   // Fail closed rather than accidentally accepting unsigned delivery notices.
   if (!secret || !secret.startsWith("whsec_")) {
+    // Log the provisioning condition only; never the secret value.
+    logError("email.resend_webhook_not_configured", {
+      reason: secret ? "secret_malformed" : "secret_missing",
+    });
     res.status(503).json({ error: "Resend webhook is not configured" });
     return;
   }
@@ -67,6 +71,17 @@ router.post("/", resendWebhookRateLimit, async (req, res) => {
       rawPayload: req.body,
     });
   } catch (error) {
+    // Event type/id and the error only; never the payload body or recipient.
+    const cause = error instanceof RetryableDeliveryError ? error.cause : undefined;
+    logError("email.resend_webhook_journal_failed", {
+      eventType: event.type,
+      eventId: req.header("svix-id"),
+      retryable: error instanceof RetryableDeliveryError,
+      error: error instanceof Error
+        ? { name: error.name, message: error.message, stack: error.stack }
+        : String(error),
+      causeMessage: cause instanceof Error ? cause.message : undefined,
+    });
     if (error instanceof RetryableDeliveryError) {
       // Do not expose database/provider details. Resend will retry this event.
       res.status(503).json({ error: "Resend webhook could not be durably recorded" });
