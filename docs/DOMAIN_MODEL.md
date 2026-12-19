@@ -63,6 +63,7 @@ An authenticated identity stored in `AppUser`.
 - invitation ownership (`orgId`, email, role, token, inviter, and expiry) is immutable after creation; invite acceptance may update only lifecycle fields such as status and acceptance time
 - refresh-token ownership (`orgId`, user, membership, token, and expiry) is immutable after creation; rotation may update only usage, revocation, and replacement metadata
 - password-reset-token ownership (`userId`, token, and expiry) is immutable after creation; reset completion may update only consumption metadata
+- `UserTotpCredential` rows are self-only under forced RLS and `PasswordResetToken` rows are self-or-login-lookup only (migration `20261219080000_bind_totp_and_reset_token_rls`); no owner/admin/dispatcher session of any organization can read or write another user's credential or reset-token rows
 - customer portal access-token ownership (`orgId`, customer, token digest, and expiry) is immutable after creation; redemption may update only consumption metadata
 - customer portal session ownership (`orgId`, customer, access token, session digest, and expiry) is immutable after creation; portal activity may update only the last-seen timestamp
 
