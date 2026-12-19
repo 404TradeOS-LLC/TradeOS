@@ -302,7 +302,7 @@ export function ScheduleBoard({
 
   return (
     <div className="grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
-      <aside className="border-b border-border/70 pb-5 lg:sticky lg:top-20 lg:self-start lg:border-b-0 lg:border-r lg:pb-0 lg:pr-5" aria-labelledby="unscheduled-heading">
+      <aside className="min-w-0 border-b border-border/70 pb-5 lg:sticky lg:top-20 lg:self-start lg:border-b-0 lg:border-r lg:pb-0 lg:pr-5" aria-labelledby="unscheduled-heading">
         <div className="flex items-end justify-between gap-3">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Planning tray</p>
@@ -372,7 +372,7 @@ export function ScheduleBoard({
         ) : weekGroups ? (
           <div className="grid gap-4">
             {weekGroups.map((group) => (
-              <section key={group.key} className="border-t border-border/70 pt-4 first:border-t-0 first:pt-0">
+              <section key={group.key} className="min-w-0 border-t border-border/70 pt-4 first:border-t-0 first:pt-0">
                 <div className="flex items-center justify-between gap-3 pb-1">
                   <h3 className="font-heading text-base font-semibold">{group.label}</h3>
                   <span className="text-xs text-muted-foreground">
@@ -407,7 +407,7 @@ export function ScheduleBoard({
         ) : (
           <div className="grid gap-4">
             {groups.map((group) => (
-              <section key={group.key} className="border-t border-border/70 pt-4 first:border-t-0 first:pt-0">
+              <section key={group.key} className="min-w-0 border-t border-border/70 pt-4 first:border-t-0 first:pt-0">
                 <div className="flex items-center justify-between gap-3 pb-1">
                   <h3 className="font-heading text-base font-semibold">{group.label}</h3>
                   <span className="text-xs text-muted-foreground">{group.jobs.length} job{group.jobs.length === 1 ? "" : "s"}</span>
