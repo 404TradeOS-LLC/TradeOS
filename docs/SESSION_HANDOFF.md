@@ -12,6 +12,13 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S074 readiness promotion — 2026-12-18 ~06:20 EST: S059 DONE, S074 promoted to READY
+
+- Billy said "Continue TradeOS" Dec 18 06:19 EST. Main `7eb45800` (#1469 S056 implementation merged), staging current per parent verification. No sprint was `READY` at run start (`node scripts/sprint-state-check.mjs`: READY=NONE). S052 + S059 are both DONE (runs 50249491463 and 50258352150), so the lowest-numbered `PLANNED` sprint with all dependencies DONE is S074 (sole dependency S059; S046 BLOCKED deps, S050/S054/S055/S057/S058/S060/S065/S070 `IN_REVIEW`/`PLANNED` deps). This governance-only PR promotes S074 to `READY` with plan `docs/architecture/S074_DURABLE_AUTH_PORTAL_EMAIL_DELIVERY_PLAN.md`, readiness contract, Bible and Command Center sections, and a recomputed Next Eligible Sprint tail in the backlog and below.
+- Overlap: sole open PR draft #1452 (forge-agent Preview Connect, disjoint), left draft; no S074 branch or lane. Classification `NEW_WORK_REQUIRED`. Adjacent issue #927 reconciled in the plan: inbound journal/inbox merged (#931/#957/#1418); P1 journal-RLS disposition, signed staging webhook acceptance, and production webhook activation remain gated and undecided here. S074 bounds only the outbound side: transactional outbox or approved equivalent for invitation/recovery/portal-access email, idempotent dispatch, bounded retry/dead-letter, redaction with no plaintext bearer retention, safe provider failure. Explicitly not authorized: production webhook/SMTP enablement, secrets, suppression activation, auth-policy/TTL change, real-customer sends.
+- Beta posture unchanged: both outside-beta evidence gates closed; GO decision remains Billy's (Dec 14: GO founder dogfooding, NO-GO outside beta until he reopens it). S056 stays `IN_REVIEW` until its retained evidence run passes after fixture provisioning.
+- Next safe action: queue merges this promotion at the bar; then implement S074 from a fresh worktree of main per its plan. Do not merge this PR from the promotion lane.
+
 ## S056 implementation — 2026-12-18 (branch `feat/s056-scheduling-dispatch-certification`)
 
 - Billy said "Start 56" after the 03:00 runner promoted S056 to `READY` (#1467, main `f62063b5`). Autonomy reconciliation `NEW_WORK_REQUIRED` (open PRs #1468 S059 and draft #1452 disjoint). Bounded `s056` Beta Evidence scenario implemented over existing contracts: `s056-dispatch-evidence.mjs` (owner creates customer/project/job with service address, schedule, technician assignment, deterministic conflict preview incl. adjacent-clear, schedule-into-conflict 409, reschedule persistence, dispatch, Dispatch/Field visibility at 1440/768/390, technician accept/decline + 403 boundary, cross-tenant denial), tenant-isolation foreign-job probes, validator + workflow wiring (SHA correlation forced), contract tests, owner docs. Focused jobs tests added (conflicts, override paths, assignment remove/update/list, technician 403 matrix, cross-tenant 404s) and one reproduced defect repaired: transactional PUT schedule now forwards `confirmDispatchReversal` (dispatched-job reschedule via PUT previously always 409).
@@ -583,8 +590,8 @@ See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
 
 ## Next Eligible Sprint
 
-Sprint ID: NONE
-Eligibility: No numbered sprint is currently `READY`. S056 is `IN_REVIEW` (implementation PR #1469; retained `s056` evidence run owed before DONE after technician + foreign-job fixtures are provisioned). S059 evidence attempt merged as #1468; outside-beta gate state per its record.
-Dependencies: S057 depends on S056 (`IN_REVIEW`); other PLANNED sprints have unmet dependencies per backlog tail.
-Overlap check: Live open PRs rechecked 2026-12-18: draft #1469 (S056) and draft #1452 (forge-agent Preview Connect, disjoint).
-Startup prompt: After #1469 merges and fixtures are provisioned, promote staging and dispatch Beta Evidence mode=full scenario=s056; mark S056 DONE only on retained PASS, then run readiness promotion for the next sprint.
+Sprint ID: S074
+Eligibility: S074 is `READY` (promoted 2026-12-18 by governance-only PR after S059 reached `DONE` on retained evidence run 50258352150) and is the next eligible sprint. S052 + S059 both DONE; beta GO decision remains Billy's. S056 is `IN_REVIEW` (implementation merged as PR #1469; retained `s056` evidence run owed before DONE after technician + foreign-job fixtures are provisioned).
+Dependencies: S074 depends on S059 (DONE 2026-12-18).
+Overlap check: Live open PRs rechecked 2026-12-18 ~06:20 EST (main `7eb45800`): sole open PR is draft #1452 (forge-agent Preview Connect, disjoint scope); no S074 branch or lane exists. Issue #927 overlap reconciled in the S074 plan.
+Startup prompt: Implement S074 per docs/architecture/S074_DURABLE_AUTH_PORTAL_EMAIL_DELIVERY_PLAN.md from a fresh worktree of main: transactional outbox or approved equivalent for invitation/recovery/portal-access email, idempotent dispatch, bounded retry/dead-letter, redaction, safe provider failure. No production webhook/SMTP enablement, secrets, or suppression activation without Billy's explicit word.

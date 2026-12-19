@@ -56,7 +56,7 @@ function fakeServer({ moved=false, label=true, overlap=false, existing=false,
 
 test("missing write configuration causes zero requests",async()=>{
   const fake=fakeServer();
-  const result=await createDraft(input,{enabled:false,token:"mock",fetchImpl:fake.fetchImpl});
+  const result=await createDraft(input,{vercelEnv:"development",enabled:false,token:"mock",fetchImpl:fake.fetchImpl});
   assert.equal(result.reason,"WRITE_DISABLED");
   assert.equal(fake.calls.length,0);
 });
@@ -64,14 +64,14 @@ test("missing write configuration causes zero requests",async()=>{
 test("moving base SHA, missing label and duplicate PR prevent any write",async()=>{
   for(const options of [{moved:true},{label:false},{overlap:true}]){
     const fake=fakeServer(options);
-    await assert.rejects(()=>createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl}));
+    await assert.rejects(()=>createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl}));
     assert.equal(fake.calls.filter(x=>x.method!=="GET").length,0);
   }
 });
 
 test("authorized pilot can only create a draft, never merge",async()=>{
   const fake=fakeServer();
-  const result=await createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl});
+  const result=await createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl});
   assert.equal(result.ok,true);
   assert.equal(result.draft,true);
   assert.equal(result.headSha,commitSha);
@@ -96,14 +96,14 @@ test("github client cannot target another repository or host",async()=>{
 });
 
 test("issue inspection rejects PR objects masquerading as issue",async()=>{
-  await assert.rejects(()=>inspectIssue(910,{
+  await assert.rejects(()=>inspectIssue(910,{vercelEnv:"development",
     fetchImpl:async()=>({ok:true,status:200,json:async()=>({number:910,pull_request:{url:"x"}})}),
   }),/identity mismatch/);
 });
 
 test("existing docs/forge file must be rejected before any write", async () => {
   const fake = fakeServer({existing:true});
-  await assert.rejects(() => createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl}), /already exists/);
+  await assert.rejects(() => createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl}), /already exists/);
   assert.ok(fake.calls.some(c=>c.path.includes("/contents/docs/forge/safe.md?ref="+mainSha)));
   assert.equal(fake.calls.filter(c=>c.method!=="GET").length,0);
 });
@@ -112,20 +112,20 @@ test("existing docs/forge file must be rejected before any write", async () => {
 test("review regression: closing keywords block duplicate issue drafts", async () => {
   for(const overlapText of ["Fixes #910","RESOLVED #910","close #910","Fixed #910"]) {
     const fake=fakeServer({overlapText});
-    await assert.rejects(() => createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl}), /Overlapping/);
+    await assert.rejects(() => createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl}), /Overlapping/);
     assert.equal(fake.calls.filter(c=>c.method!=="GET").length,0);
   }
 });
 
 test("review regression: truncated issue bodies are flagged and cannot be drafted", async () => {
   const truncated=fakeServer({longBody:true});
-  const issue=await inspectIssue(910,{fetchImpl:truncated.fetchImpl});
+  const issue=await inspectIssue(910,{vercelEnv:"development",fetchImpl:truncated.fetchImpl});
   assert.equal(issue.body.length,12000);
   assert.equal(issue.bodyTruncated,true);
   const complete=fakeServer();
-  const normal=await inspectIssue(910,{fetchImpl:complete.fetchImpl});
+  const normal=await inspectIssue(910,{vercelEnv:"development",fetchImpl:complete.fetchImpl});
   assert.equal(normal.bodyTruncated,false);
-  await assert.rejects(()=>createDraft(input,{enabled:true,token:"mock",fetchImpl:truncated.fetchImpl}),/truncated|too long|exceeds/i);
+  await assert.rejects(()=>createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:truncated.fetchImpl}),/truncated|too long|exceeds/i);
   assert.equal(truncated.calls.filter(c=>c.method!=="GET").length,0);
 });
 
@@ -137,14 +137,14 @@ test("review regression: encoded traversal cannot escape GitHub repository",asyn
 
 test("review regression: a definitively rejected draft preserves its branch for reconciliation",async()=>{
   const fake=fakeServer({pullFailure:"422"});
-  await assert.rejects(()=>createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/422/);
+  await assert.rejects(()=>createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/422/);
   assert.equal(fake.calls.filter(c=>c.method==="DELETE").length,0);
   assert.ok(fake.calls.some(c=>c.path.includes("/pulls?head=")));
 });
 
 test("review regression: uncertain draft failure preserves its branch for reconciliation",async()=>{
   const fake=fakeServer({pullFailure:"timeout"});
-  await assert.rejects(()=>createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/connection lost|reconcil/i);
+  await assert.rejects(()=>createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/connection lost|reconcil/i);
   assert.equal(fake.calls.filter(c=>c.method==="DELETE").length,0);
 });
 
@@ -157,14 +157,14 @@ test("write tool must retain explicit human approval",async()=>{
 
 test("definitive rejection does not delete a branch with an existing PR",async()=>{
   const fake=fakeServer({pullFailure:"422",matchingOpenPr:true});
-  const result=await createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl});
+  const result=await createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl});
   assert.equal(result.number,999);
   assert.equal(fake.calls.filter(c=>c.method==="DELETE").length,0);
 });
 
 test("ambiguous publication failure can reconcile an already-created draft",async()=>{
   const fake=fakeServer({pullFailure:"timeout",matchingOpenPr:true});
-  const result=await createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl});
+  const result=await createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl});
   assert.equal(result.draft,true);
   assert.equal(fake.calls.filter(c=>c.method==="DELETE").length,0);
 });
@@ -174,7 +174,7 @@ test("transient HTTP errors never trigger branch deletion", async () => {
   for (const pullFailure of ["429", "500"]) {
     const fake = fakeServer({ pullFailure });
     await assert.rejects(
-      () => createDraft(input, { enabled: true, token: "mock", fetchImpl: fake.fetchImpl }),
+      () => createDraft(input, { vercelEnv: "development", enabled: true, token: "mock", fetchImpl: fake.fetchImpl }),
       new RegExp(pullFailure)
     );
     assert.equal(fake.calls.filter(c => c.method === "DELETE").length, 0);
@@ -185,26 +185,26 @@ test("transient HTTP errors never trigger branch deletion", async () => {
 test("qualified and colon-separated closing references prevent duplicate drafts",async()=>{
   for(const overlapText of ["Fixes 404TradeOS-LLC/TradeOS#910","Closes: #910","Resolves: 404TradeOS-LLC/TradeOS#910"]){
     const fake=fakeServer({overlapText});
-    await assert.rejects(()=>createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/Overlapping/);
+    await assert.rejects(()=>createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/Overlapping/);
     assert.equal(fake.calls.filter(c=>c.method!=="GET").length,0);
   }
 });
 
 test("a draft targeting another base cannot reconcile an ambiguous publication",async()=>{
   const fake=fakeServer({pullFailure:"timeout",matchingOpenPr:true,wrongBase:true});
-  await assert.rejects(()=>createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/connection lost/);
+  await assert.rejects(()=>createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/connection lost/);
   assert.equal(fake.calls.filter(c=>c.method==="DELETE").length,0);
 });
 
 test("definitive rejection preserves the branch when PR inventory is empty",async()=>{
   const fake=fakeServer({pullFailure:"422"});
-  await assert.rejects(()=>createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/422/);
+  await assert.rejects(()=>createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/422/);
   assert.equal(fake.calls.filter(c=>c.method==="DELETE").length,0);
 });
 
 test("review regression: a preserved branch with the identical tree is reused instead of a duplicate commit",async()=>{
   const fake=fakeServer({preservedBranch:true});
-  const result=await createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl});
+  const result=await createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl});
   assert.equal(result.ok,true);
   assert.equal(result.headSha,commitSha);
   // No fresh commit was created: commit SHAs are timestamp-dependent, so a
@@ -215,7 +215,7 @@ test("review regression: a preserved branch with the identical tree is reused in
 
 test("review regression: a preserved branch with different content is rejected, not reused",async()=>{
   const fake=fakeServer({preservedBranch:true,preservedTreeMismatch:true});
-  await assert.rejects(()=>createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/422/);
+  await assert.rejects(()=>createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/422/);
   // The fresh commit has a distinct SHA from the preserved head, so the
   // duplicate ref creation is rejected and no PR is created.
   assert.equal(fake.calls.filter(c=>c.path.endsWith("/git/commits")&&c.method==="POST").length,1);
@@ -225,7 +225,7 @@ test("review regression: a preserved branch with different content is rejected, 
 test("review regression: transient reconciliation lookup failures propagate instead of masking the cause",async()=>{
   for(const options of [{branchLookupFailure:"500"},{preservedBranch:true,commitLookupFailure:"500"}]){
     const fake=fakeServer(options);
-    await assert.rejects(()=>createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/500/);
+    await assert.rejects(()=>createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/500/);
     // The deterministic tree may already exist, but no commit, branch, or PR
     // is created when reconciliation cannot be trusted.
     assert.equal(fake.calls.filter(c=>c.path.endsWith("/git/commits")&&c.method==="POST").length,0);
@@ -236,13 +236,88 @@ test("review regression: transient reconciliation lookup failures propagate inst
 
 test("review regression: a competing open PR adding the same docs/forge path blocks publication",async()=>{
   const fake=fakeServer({competingPr:{number:123,files:[{filename:"docs/forge/safe.md"}]}});
-  await assert.rejects(()=>createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/Overlapping/);
+  await assert.rejects(()=>createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl}),/Overlapping/);
   assert.equal(fake.calls.filter(c=>c.method!=="GET").length,0);
   assert.ok(fake.calls.some(c=>c.path.includes("/pulls/123/files")));
 });
 
 test("review regression: a competing open PR adding a different path does not block publication",async()=>{
   const fake=fakeServer({competingPr:{number:123,files:[{filename:"docs/forge/other.md"}]}});
-  const result=await createDraft(input,{enabled:true,token:"mock",fetchImpl:fake.fetchImpl});
+  const result=await createDraft(input,{vercelEnv:"development",enabled:true,token:"mock",fetchImpl:fake.fetchImpl});
   assert.equal(result.ok,true);
+});
+
+test("Preview issue reads use the exact read-only GitHub Connect app identity", async () => {
+  const calls = [];
+  const result = await inspectIssue(910, {
+    vercelEnv: "preview",
+    readToken: "unused-legacy-fixture",
+    getConnectToken: async (...args) => {
+      assert.deepEqual(args, ["github/tradeos-forge-github", { subject: { type: "app" } }, undefined]);
+      return "mock-installation-token";
+    },
+    fetchImpl: async (url, { method, headers, redirect }) => {
+      calls.push({ url, method, authorization: headers.Authorization, redirect });
+      return { ok: true, json: async () => ({ number: 910, title: "Fixture" }) };
+    },
+  });
+  assert.equal(result.number, 910);
+  assert.equal(JSON.stringify(result).includes("mock-installation-token"), false);
+  assert.deepEqual(calls, [{
+    url: "https://api.github.com/repos/404TradeOS-LLC/TradeOS/issues/910",
+    method: "GET", authorization: "Bearer mock-installation-token", redirect: "error",
+  }]);
+});
+
+test("Preview Connect exchange presents the supplied verified deployment token", async () => {
+  const result = await inspectIssue(910, {
+    vercelEnv: "preview",
+    vercelToken: "mock-deployment-oidc",
+    getConnectToken: async (...args) => {
+      assert.deepEqual(args, ["github/tradeos-forge-github", { subject: { type: "app" } },
+        { vercelToken: "mock-deployment-oidc" }]);
+      return "mock-installation-token";
+    },
+    fetchImpl: async () => ({ ok: true, json: async () => ({ number: 910, title: "Fixture" }) }),
+  });
+  assert.equal(result.number, 910);
+  assert.equal(JSON.stringify(result).includes("mock-deployment-oidc"), false);
+});
+
+test("Preview fails closed without a Connect token and does not disclose SDK errors", async () => {
+  let requests = 0;
+  let tokens = 0;
+  const opts = {
+    vercelEnv: "preview", readToken: "unused-legacy-fixture",
+    getConnectToken: async () => { tokens++; throw Error("internal credential detail"); },
+    fetchImpl: async () => { requests++; throw Error("Should not send a request"); },
+  };
+  await assert.rejects(inspectIssue(0, opts), /^Error: Invalid issue$/);
+  assert.equal(tokens, 0);
+  await assert.rejects(inspectIssue(910, opts), /^Error: GitHub Connect read credential unavailable$/);
+  await assert.rejects(inspectIssue(910, { ...opts, getConnectToken: async () => "" }),
+    /^Error: GitHub Connect read credential unavailable$/);
+  assert.equal(requests, 0);
+});
+
+test("Production and local issue reads never use the Preview connector", async () => {
+  for (const vercelEnv of ["production", "development", ""]) {
+    await inspectIssue(910, {
+      vercelEnv, readToken: "mock-legacy-read",
+      getConnectToken: async () => assert.fail("The Preview connector must not be requested"),
+      fetchImpl: async (_url, { headers }) => {
+        assert.equal(headers.Authorization, "Bearer mock-legacy-read");
+        return { ok: true, json: async () => ({ number: 910 }) };
+      },
+    });
+  }
+});
+
+test("Preview cannot publish a draft even when legacy writes are configured", async () => {
+  const fake = fakeServer();
+  const result = await createDraft(input, {
+    vercelEnv: "preview", enabled: true, token: "mock-legacy-write", fetchImpl: fake.fetchImpl,
+  });
+  assert.deepEqual(result, { ok: false, reason: "WRITE_DISABLED" });
+  assert.equal(fake.calls.length, 0);
 });

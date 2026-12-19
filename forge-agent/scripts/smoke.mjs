@@ -22,6 +22,13 @@ const env = { ...process.env, HOST: "127.0.0.1", PORT: String(port), FORGE_WRITE
 for (const key of ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_WEBHOOK_SECRET",
   "FORGE_GITHUB_WRITE_TOKEN", "FORGE_GITHUB_READ_TOKEN"]) delete env[key];
 
+// Run this local process as a synthetic Preview only to exercise the real
+// deployed HTTP route's unauthenticated denial. No real token is needed.
+delete env.VERCEL_OIDC_TOKEN;
+env.VERCEL = "1";
+env.VERCEL_ENV = "preview";
+env.VERCEL_PROJECT_ID = "prj_b0tmOrJMfK3l3XTqmuVu6O5ATtHw";
+
 const child = spawn(process.execPath, [entrypoint], {
   cwd: root, env, stdio: ["ignore", "ignore", "pipe"],
 });
@@ -59,6 +66,7 @@ try {
   const restricted = [
     ["/eve/v1/info", { method: "GET" }],
     ["/eve/v1/session", { method: "POST" }],
+    ["/eve/v1/forge/preview-issue-smoke", { method: "POST" }],
     ["/eve/v1/github", {
       method: "POST",
       headers: {
@@ -75,7 +83,7 @@ try {
     });
     assert.equal(response.status, 401, path + " must fail closed without authentication");
   }
-  console.log("Eve smoke PASS: health 200, protected info/session 401, unsigned GitHub webhook 401");
+  console.log("Eve smoke PASS: health 200, protected info/session/issue smoke 401, unsigned GitHub webhook 401");
 } finally {
   child.kill("SIGTERM");
   if (child.exitCode === null && child.signalCode === null) {

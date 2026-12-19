@@ -35,7 +35,36 @@ workflows, settings and migrations) are rejected. It can create a **draft PR**
 and nothing that merges or promotes it. Hosted CI and release approval
 remain separate gates.
 
-Optional read-only issue access uses `FORGE_GITHUB_READ_TOKEN`.
+Vercel Preview reads issues using the private Vercel Connect app installation
+`github/tradeos-forge-github` (Vercel OIDC, only `404TradeOS-LLC/TradeOS`).
+Connect is bound only to this project's Preview environment; installation
+permissions are read-only and event triggers are disabled. Preview fails closed
+when Connect cannot issue a token; it does not fall back to a legacy token,
+and draft publication is disabled there even if legacy write settings exist.
+Other environments retain their existing optional `FORGE_GITHUB_READ_TOKEN`
+path. Do not enable a wider binding to work around an OIDC or token error.
+
+For runtime acceptance, use a protected Preview of the exact PR head and an
+authorized, read-only issue lookup. Record only deployment identity, issue
+identity and success/failure. Never print credentials. A passing unit test
+does not prove token exchange in Vercel.
+
+The no-model smoke is a bodyless `POST /eve/v1/forge/preview-issue-smoke`.
+Use only on a deployment protected by Vercel Authentication. Caller
+authentication matches the Eve session channel: a Vercel OIDC bearer for
+this project (for example the operator development token from
+`vercel env pull`, presented through the deployment-protection bypass);
+do not pass tokens in query strings, logs, or chat. The Connect exchange
+itself runs as the deployment: the route fetches the deployment's own
+Vercel OIDC token server-side, verifies its preview subject, project, and
+environment, and fails closed if that identity is absent or mismatched.
+The route is disabled outside that project and environment. It calls the
+same Connect-backed reader for issue #910 and returns only its number,
+state, title, and pass/fail. HTTP 200 is a live read; 401 means caller
+authentication failed, and 503 means the deployment identity or the read
+could not be verified. Capture the exact deployment and commit from
+Vercel metadata separately. Local tests do not establish live acceptance.
+
 For self-managed signed GitHub webhooks, the agent project separately requires
 `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, and `GITHUB_WEBHOOK_SECRET`.
 Configure these through approved Vercel project credentials, never a chat
