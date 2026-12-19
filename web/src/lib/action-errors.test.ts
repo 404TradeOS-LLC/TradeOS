@@ -87,6 +87,25 @@ test("ApiClientError 5xx passes its message through and logs once with status", 
   assert.equal(record.errorName, "ApiClientError");
 });
 
+test("malformed 2xx ApiClientError passes its message through and logs (not a domain rejection)", () => {
+  let message = "";
+  const { errors } = captureConsole(() => {
+    message = actionErrorMessage(new FakeApiClientError("Invalid response from server", 201), {
+      action: "recordInvoicePaymentAction",
+      invoiceId: "inv-1",
+    });
+    assert.equal(
+      logActionError(new FakeApiClientError("Invalid response from server", 200), {
+        action: "createProposalAction",
+      }),
+      true,
+    );
+  });
+  assert.equal(message, "Invalid response from server");
+  assert.equal(errors.length, 2);
+  assert.equal(JSON.parse(errors[0]).status, 201);
+});
+
 test("custom fallback message is preserved for unexpected errors", () => {
   let message = "";
   const { errors } = captureConsole(() => {

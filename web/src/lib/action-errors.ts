@@ -10,7 +10,9 @@
 // - Domain ApiClientError 4xx: message passes through, NO log. The backend
 //   definitively rejected the request and owns that record; logging every
 //   validation/conflict rejection would bury real failures.
-// - ApiClientError 5xx: message passes through (unchanged behavior) AND one
+// - ApiClientError outside 400-499 (5xx, or a malformed 2xx response that
+//   apiFetch surfaces with its successful status): message passes through
+//   (unchanged behavior) AND one
 //   structured log line is emitted, because the web action context (which
 //   action, which entity) exists nowhere else.
 // - Any other error (network, malformed response, coding error, non-Error
@@ -71,6 +73,11 @@ function asApiClientError(error: unknown): ApiClientErrorLike | null {
   return { name: record.name, message: record.message, status: record.status };
 }
 
+/** Only a definitive 4xx rejection is a domain error; 5xx and malformed 2xx are unexpected. */
+function isDomainStatus(status: number): boolean {
+  return status >= 400 && status <= 499;
+}
+
 function sanitize(value: string, maxLength: number): string {
   return value
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
@@ -110,7 +117,7 @@ export function logActionError(
   options: LogActionErrorOptions = {},
 ): boolean {
   const apiError = asApiClientError(error);
-  if (apiError && apiError.status < 500 && !options.logDomainErrors) return false;
+  if (apiError && isDomainStatus(apiError.status) && !options.logDomainErrors) return false;
   emitLog(error, context, options.level ?? "error");
   return true;
 }
@@ -127,7 +134,7 @@ export function actionErrorMessage(
 ): string {
   const apiError = asApiClientError(error);
   if (apiError) {
-    if (apiError.status >= 500) emitLog(error, context, "error");
+    if (!isDomainStatus(apiError.status)) emitLog(error, context, "error");
     return apiError.message;
   }
   emitLog(error, context, "error");
