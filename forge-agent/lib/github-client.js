@@ -4,9 +4,9 @@ const PREFIX = "/repos/" + REPO;
 const HOST = "https://api.github.com";
 const PREVIEW_CONNECTOR = "github/tradeos-forge-github";
 
-async function getGithubConnectToken(connector, params) {
+async function getGithubConnectToken(connector, params, options) {
   const { getToken } = await import("@vercel/connect");
-  return getToken(connector, params);
+  return getToken(connector, params, options);
 }
 
 export async function githubRequest(path, { method = "GET", token, body, fetchImpl = fetch, redirect } = {}) {
@@ -36,6 +36,7 @@ export async function githubRequest(path, { method = "GET", token, body, fetchIm
 export async function inspectIssue(number, {
   readToken = process.env.FORGE_GITHUB_READ_TOKEN,
   vercelEnv = process.env.VERCEL_ENV,
+  vercelToken,
   getConnectToken = getGithubConnectToken,
   fetchImpl = fetch,
 } = {}) {
@@ -45,7 +46,15 @@ export async function inspectIssue(number, {
   let token = readToken;
   if (vercelEnv === "preview") {
     try {
-      token = await getConnectToken(PREVIEW_CONNECTOR, { subject: { type: "app" } });
+      // When the caller supplies the deployment's verified OIDC token, the
+      // Connect exchange presents exactly that identity; otherwise the SDK
+      // fetches the deployment token itself. Either way the exchange runs
+      // server-side as this deployment, never as an external caller.
+      token = await getConnectToken(
+        PREVIEW_CONNECTOR,
+        { subject: { type: "app" } },
+        vercelToken ? { vercelToken } : undefined,
+      );
       if (typeof token !== "string" || !token.trim()) throw Error("Empty credential");
     } catch {
       throw Error("GitHub Connect read credential unavailable");

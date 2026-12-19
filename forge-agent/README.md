@@ -50,13 +50,19 @@ identity and success/failure. Never print credentials. A passing unit test
 does not prove token exchange in Vercel.
 
 The no-model smoke is a bodyless `POST /eve/v1/forge/preview-issue-smoke`.
-Use only on a deployment protected by Vercel Authentication. The route also
-requires a verified Vercel OIDC bearer for the Forge Agent Preview project;
-do not pass tokens in query strings, logs, or chat. The route is disabled
-outside that project and environment. It calls the same Connect-backed
-reader for issue #910 and returns only its number and pass/fail. HTTP 200
-is a live read; 401 means caller authentication failed, and 503 means the
-read could not be verified. Capture the exact deployment and commit from
+Use only on a deployment protected by Vercel Authentication. Caller
+authentication matches the Eve session channel: a Vercel OIDC bearer for
+this project (for example the operator development token from
+`vercel env pull`, presented through the deployment-protection bypass);
+do not pass tokens in query strings, logs, or chat. The Connect exchange
+itself runs as the deployment: the route fetches the deployment's own
+Vercel OIDC token server-side, verifies its preview subject, project, and
+environment, and fails closed if that identity is absent or mismatched.
+The route is disabled outside that project and environment. It calls the
+same Connect-backed reader for issue #910 and returns only its number,
+state, title, and pass/fail. HTTP 200 is a live read; 401 means caller
+authentication failed, and 503 means the deployment identity or the read
+could not be verified. Capture the exact deployment and commit from
 Vercel metadata separately. Local tests do not establish live acceptance.
 
 For self-managed signed GitHub webhooks, the agent project separately requires

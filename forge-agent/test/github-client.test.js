@@ -253,7 +253,7 @@ test("Preview issue reads use the exact read-only GitHub Connect app identity", 
     vercelEnv: "preview",
     readToken: "unused-legacy-fixture",
     getConnectToken: async (...args) => {
-      assert.deepEqual(args, ["github/tradeos-forge-github", { subject: { type: "app" } }]);
+      assert.deepEqual(args, ["github/tradeos-forge-github", { subject: { type: "app" } }, undefined]);
       return "mock-installation-token";
     },
     fetchImpl: async (url, { method, headers, redirect }) => {
@@ -267,6 +267,21 @@ test("Preview issue reads use the exact read-only GitHub Connect app identity", 
     url: "https://api.github.com/repos/404TradeOS-LLC/TradeOS/issues/910",
     method: "GET", authorization: "Bearer mock-installation-token", redirect: "error",
   }]);
+});
+
+test("Preview Connect exchange presents the supplied verified deployment token", async () => {
+  const result = await inspectIssue(910, {
+    vercelEnv: "preview",
+    vercelToken: "mock-deployment-oidc",
+    getConnectToken: async (...args) => {
+      assert.deepEqual(args, ["github/tradeos-forge-github", { subject: { type: "app" } },
+        { vercelToken: "mock-deployment-oidc" }]);
+      return "mock-installation-token";
+    },
+    fetchImpl: async () => ({ ok: true, json: async () => ({ number: 910, title: "Fixture" }) }),
+  });
+  assert.equal(result.number, 910);
+  assert.equal(JSON.stringify(result).includes("mock-deployment-oidc"), false);
 });
 
 test("Preview fails closed without a Connect token and does not disclose SDK errors", async () => {
