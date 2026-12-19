@@ -116,14 +116,6 @@ export const KNOWN_GAPS = {
     "user_totp_credentials policies allow current_app_can_administer() with no org binding: a foreign org owner/admin/dispatcher session can select/update/delete any user's TOTP credential row (secret_encrypted). Expected: self, or same-org owner/admin at most.",
   "GAP-FOREIGN-RESET":
     "password_reset_tokens policies allow current_app_can_administer() with no org binding: a foreign org owner/admin/dispatcher session can select/update any user's reset token hashes. Expected: self / login-lookup plane only.",
-  "GAP-TECHNICIAN-WRITE":
-    "current_app_can_write() includes technician, so at the DB layer a technician session can insert/update/delete customers, projects, files, estimates, proposals, contracts, change orders, invoices, payments and site visits — broader than app RBAC (technician: crm.read/billing.read/notes.write). App permission gates are the only boundary; DB layer does not backstop them for technician.",
-  "GAP-DISPATCHER-TEAM":
-    "current_app_can_administer() includes dispatcher, so a dispatcher session can insert/update/delete organization memberships at the DB layer — broader than app RBAC (team.manage is owner/admin).",
-  "GAP-USERS-INSERT-FOREIGN":
-    "users_insert_policy allows current_app_can_administer() with no org binding on the new row: any org's owner/admin/dispatcher session can insert arbitrary user rows. Expected: provisioning plane / same-org admin flow only.",
-  "GAP-ESTIMATOR-CREW-MEMBER":
-    "crew_group_members write policies list estimator, but their membership EXISTS subquery is filtered by organization_memberships RLS, which estimator cannot see for other users (estimator is not current_app_can_administer()). Estimator crew-member insert/update therefore fails with an RLS error unless the member is the estimator themself. Functional gap, fail-closed.",
 } as const;
 
 export type KnownGapId = keyof typeof KNOWN_GAPS;
@@ -591,9 +583,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -619,9 +611,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -744,9 +736,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -819,9 +811,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target: technician crew member; insert: viewer as crew member",
     cells: {
       select: row("0AAAAAA00000AA"),
-      insert: row("EAAAEEEEEEEEAA", {"estimator":"GAP-ESTIMATOR-CREW-MEMBER"}),
-      update: row("0AAAE0000000AA", {"estimator":"GAP-ESTIMATOR-CREW-MEMBER"}),
-      delete: row("0AAAA0000000AA"),
+      insert: row("EAAAEEEEEEEEAA"),
+      update: row("0AAA00000000AA"),
+      delete: row("0AAA00000000AA"),
     },
   },
   {
@@ -839,9 +831,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00000AA"),
-      insert: row("EAAAAEEEEEEEAA"),
-      update: row("0AAAA0000000AA"),
-      delete: row("0AAAA0000000AA"),
+      insert: row("EAAAEEEEEEEEAA"),
+      update: row("0AAA00000000AA"),
+      delete: row("0AAA00000000AA"),
     },
   },
   {
@@ -906,9 +898,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -1007,9 +999,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -1037,9 +1029,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -1077,9 +1069,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -1095,9 +1087,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -1309,9 +1301,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target: technician membership in org A; insert: spare user into org A",
     cells: {
       select: row("0AAA0A000000AA"),
-      insert: row("EAAAEEEEEEEEAA", {"dispatcher":"GAP-DISPATCHER-TEAM"}),
-      update: row("0AAA00000000AA", {"dispatcher":"GAP-DISPATCHER-TEAM"}),
-      delete: row("0AAA00000000AA", {"dispatcher":"GAP-DISPATCHER-TEAM"}),
+      insert: row("EAAEEEEEEEEEAA"),
+      update: row("0AA000000000AA"),
+      delete: row("0AA000000000AA"),
     },
   },
   {
@@ -1394,9 +1386,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -1425,9 +1417,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -1456,9 +1448,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -1510,9 +1502,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -1628,9 +1620,9 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target/insert: org A row (insert: new org A row)",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAAEEEEEEAA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      update: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
-      delete: row("0AAAAA000000AA", {"technician":"GAP-TECHNICIAN-WRITE"}),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
     },
   },
   {
@@ -1810,8 +1802,8 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target: org A owner user; insert: brand-new user",
     cells: {
       select: row("0AAA000000A0AA"),
-      insert: row("EAAAEEEAEEEEAA", {"foreign":"GAP-USERS-INSERT-FOREIGN"}),
-      update: row("0AAA00000000AA"),
+      insert: row("EEEEEEEEEEEEEA"),
+      update: row("0AA000000000AA"),
       delete: row("0000000000000C"),
     },
   },

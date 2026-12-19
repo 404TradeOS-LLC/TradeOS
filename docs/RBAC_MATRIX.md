@@ -103,6 +103,8 @@ Project status changes (`PATCH /api/v1/projects/:id/status`) require `crm.write`
 
 - Background/operator jobs identify their actor by user and organization, not by a supplied role. `runWithBackgroundDatabaseSession` re-verifies active membership, derives the role, and now passes that resolved `AuthContext` to the operation callback. Jones & Sons candidate ingestion still requires `costbook.write`, while the existing Costbook candidate RLS write policy remains an independent database enforcement layer.
 
+KNOWN-GAP Lane 3 (2026-12-19, migration `20261219070000_known_gap_lane3_rls_hardening`) aligns the DB layer with the matrix above without changing any permission grant: technician sessions can no longer insert/update/delete customers, projects, project files, estimates, proposals, contracts, change orders, invoices, payments or site visits through RLS (operations-writer predicate owner/admin/dispatcher/estimator; technician notes/activity writes preserved); dispatcher sessions can no longer write organization memberships or other users' rows (team administration is owner/admin at both the service and RLS layers, dispatcher membership reads for dispatch/crew pickers preserved); user creation is provisioning-plane only; and crew write policies use the service manager set owner/admin/dispatcher, so legacy estimator crew writes deny consistently. Dispatcher company/settings/brand writes through `current_app_can_administer()` are unchanged.
+
 ## Assigned-technician restrictions
 
 Jobs have extra scope restrictions beyond the shared permission map:

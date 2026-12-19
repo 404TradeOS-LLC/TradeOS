@@ -480,6 +480,8 @@ Supplier feed endpoint maps, scheduled organization IDs and internal operation i
 
 The existing member-upsert endpoint now resolves and creates application users using a scoped transaction-local provisioning context. Its module-specific mapping remains `authSubject` → application user → organization membership, with audit snapshots stored alongside the membership write. Attaching an existing foreign identity preserves its global profile. Authorization and transaction guarantees are maintained in the [shared architecture boundary](../ARCHITECTURE.md#administrative-membership-provisioning-boundary); no schema, RLS policy or role grant changes are part of this repair.
 
+Team administration boundary (KNOWN-GAP Lane 3, Dec 19, 2026): membership create/update/remove require an owner/admin actor — the service fails closed `403` for dispatcher/estimator and the `organization_memberships` write policy requires owner/admin or provisioning; `users` rows are created only on the provisioning plane and updated only by self, provisioning, or an owner/admin of the target user's organization. Dispatcher company/settings/brand writes and membership reads are unchanged.
+
 ## ABC catalog capacity and recovery
 
 Supply the destination quota through `ABC_CATALOG_DB_CAPACITY_BYTES`. The default free-space reserve is 256 MiB. If a run pauses, free space and resume using the same database and run ID. [Import runbook and evidence](../architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](../operations/ABC_SUPPLY_CATALOG_IMPORT.md).
