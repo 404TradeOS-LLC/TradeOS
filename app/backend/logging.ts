@@ -13,7 +13,7 @@ const SENSITIVE_QUERY_VALUE = /([?&](?:access_token|api[_-]?key|code|password|re
 // string, so scrub the value shapes directly.
 const CONNECTION_STRING_VALUE = /\b(postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^\s"']+/gi;
 const URL_USERINFO_VALUE = /(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s:]+:[^/@\s]+@/gi;
-const SENSITIVE_ASSIGNMENT_VALUE = /\b([A-Za-z0-9_]*(?:password|secret|token|api[_-]?key|database[_-]?url|private[_-]?key)[A-Za-z0-9_]*)\s*=\s*[^\s,;&#"']+/gi;
+const SENSITIVE_ASSIGNMENT_VALUE = /\b([A-Za-z0-9_]*(?:password|secret|token|api[_-]?key|database[_-]?url|private[_-]?key)[A-Za-z0-9_]*)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s,;&#"']+)/gi;
 
 function sanitizeString(value: string): string {
   return value

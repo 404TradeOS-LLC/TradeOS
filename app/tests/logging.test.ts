@@ -36,6 +36,15 @@ describe("structured logging safety", () => {
     expect(fields.errorClass).toBe("Error");
   });
 
+  it("redacts quoted sensitive assignment values in error messages", () => {
+    const fields = errorLogFields(new Error(`auth failed token="quoted-secret" password='single-secret' api_key="key with spaces"`));
+    const serialized = JSON.stringify(sanitizeLogMeta({ ...fields }));
+    expect(serialized).not.toContain("quoted-secret");
+    expect(serialized).not.toContain("single-secret");
+    expect(serialized).not.toContain("key with spaces");
+    expect(serialized).toContain("auth failed");
+  });
+
   it("bounds error message and stack length in log fields", () => {
     const err = new Error("x".repeat(5_000));
     const fields = errorLogFields(err);
