@@ -1,0 +1,139 @@
+name: Storage bucket/policy verification
+
+# Read-only verification of the Supabase Storage shape the Dec 19, 2026
+# bug-class audit (finding 3) found dashboard-only and unverified from the
+# repo: bucket `project-files` exists, public=false, is the only bucket,
+# RLS enabled on storage.objects/storage.buckets, and ZERO Storage RLS
+# policies (deny-all; service-role only after app authorization). A
+# dashboard change flipping the bucket public or adding a policy would
+# silently expose every project file; this check fails loud instead.
+# Also asserts the env split-brain surface (finding 10) for any
+# NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET / SUPABASE_STORAGE_BUCKET_PUBLIC
+# values provisioned as GitHub variables (names/presence and
+# match/mismatch only — values are never printed). Vercel env values are
+# not readable from GitHub Actions; code defaults are pinned by
+# scripts/__tests__/storage-bucket-policy-verify.test.mjs, and removing
+# the env override entirely is Step 5 hardening input.
+#
+# Fail-closed: absent secret, unverifiable database identity, or a failed
+# read-only query is BLOCKED (non-zero exit), never a skip-as-pass.
+# One SELECT only, default_transaction_read_only=on; no writes anywhere.
+# Not wired into /ready (no contract change).
+#
+# Targets, separately:
+# - staging: nightly schedule + dispatch, existing staging-environment
+#   secret STAGING_DATABASE_ADMIN_URL (no approval gate on that
+#   environment; branch policy main/staging).
+# - production (scheduled): the production environment requires owner
+#   approval per run, so it cannot verify unattended. The scheduled job
+#   therefore reads a repo-level secret,
+#   PRODUCTION_STORAGE_VERIFY_DATABASE_URL, which the owner must provision
+#   (ideally a read-only role). Until then it fails BLOCKED every night by
+#   design — production storage state is NOT verified on schedule.
+# - production (dispatch): workflow_dispatch with include_production=true
+#   uses the existing production-environment secret DATABASE_ADMIN_URL
+#   behind the owner's environment approval click.
+
+on:
+  schedule:
+    - cron: "7 8 * * *"
+  workflow_dispatch:
+    inputs:
+      include_production:
+        description: Also verify production (requires production environment approval)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storage-bucket-policy-verify
+  cancel-in-progress: false
+
+jobs:
+  verify-staging:
+    name: Verify staging storage bucket/policy state
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 10
+    env:
+      STAGING_DATABASE_ADMIN_URL: ${{ secrets.STAGING_DATABASE_ADMIN_URL }}
+      NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET: ${{ vars.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET }}
+      SUPABASE_STORAGE_BUCKET_PUBLIC: ${{ vars.SUPABASE_STORAGE_BUCKET_PUBLIC }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Verify staging (read-only, fail closed)
+        run: |
+          node scripts/storage-bucket-policy-verify.mjs \
+            --target staging \
+            --expected-ref qfbgdkbamfaasmtjfyru \
+            --database-url-env STAGING_DATABASE_ADMIN_URL
+
+  verify-production-scheduled:
+    name: Verify production storage bucket/policy state (scheduled)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PRODUCTION_STORAGE_VERIFY_DATABASE_URL: ${{ secrets.PRODUCTION_STORAGE_VERIFY_DATABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET: ${{ vars.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET }}
+      SUPABASE_STORAGE_BUCKET_PUBLIC: ${{ vars.SUPABASE_STORAGE_BUCKET_PUBLIC }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Verify production (read-only, fail closed)
+        run: |
+          node scripts/storage-bucket-policy-verify.mjs \
+            --target production \
+            --expected-ref kssaceuetdjwfqnbzhly \
+            --database-url-env PRODUCTION_STORAGE_VERIFY_DATABASE_URL
+
+  verify-production-dispatch:
+    name: Verify production storage bucket/policy state (dispatch, owner-approved)
+    if: github.event_name == 'workflow_dispatch' && inputs.include_production
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    env:
+      DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
+      NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET: ${{ vars.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET }}
+      SUPABASE_STORAGE_BUCKET_PUBLIC: ${{ vars.SUPABASE_STORAGE_BUCKET_PUBLIC }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Verify production (read-only, fail closed)
+        run: |
+          node scripts/storage-bucket-policy-verify.mjs \
+            --target production \
+            --expected-ref kssaceuetdjwfqnbzhly \
+            --database-url-env DATABASE_ADMIN_URL
