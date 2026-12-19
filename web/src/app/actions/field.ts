@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { apiFetch, ApiClientError } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
+import { actionErrorMessage } from "@/lib/action-errors";
 import { getSessionToken } from "@/lib/session";
 
 import { withJobRevision } from "@/lib/job-revision";
@@ -32,6 +33,9 @@ export async function transitionFieldJobAction(_previous: FieldActionState, form
   let payload: ReturnType<typeof withJobRevision>;
   try {
     payload = withJobRevision(formData.get("expectedUpdatedAt"), reason ? { reason } : {});
+    // Validation fallback: withJobRevision throws only for a missing/invalid
+    // revision form field (parse fallback, audit logging standard exempt).
+    // eslint-disable-next-line tradeos/no-silent-action-error
   } catch {
     return { error: "Job revision is unavailable. Refresh this workspace before saving." };
   }
@@ -43,7 +47,7 @@ export async function transitionFieldJobAction(_previous: FieldActionState, form
       body: JSON.stringify(payload),
     });
   } catch (error) {
-    return { error: error instanceof ApiClientError ? error.message : "Unable to update this job." };
+    return { error: actionErrorMessage(error, { action: "transitionFieldJobAction", jobId }, { fallbackMessage: "Unable to update this job." }) };
   }
 
   revalidatePath("/field");
@@ -66,7 +70,7 @@ export async function addFieldJobNoteAction(_previous: FieldActionState, formDat
       body: JSON.stringify({ body }),
     });
   } catch (error) {
-    return { error: error instanceof ApiClientError ? error.message : "Unable to save this note." };
+    return { error: actionErrorMessage(error, { action: "addFieldJobNoteAction", jobId }, { fallbackMessage: "Unable to save this note." }) };
   }
 
   revalidatePath("/field");

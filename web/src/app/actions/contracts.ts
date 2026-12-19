@@ -3,7 +3,8 @@
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { apiFetch, ApiClientError, Contract } from "@/lib/api";
+import { apiFetch, type Contract } from "@/lib/api";
+import { actionErrorMessage } from "@/lib/action-errors";
 import { getSessionToken } from "@/lib/session";
 import { customerPortalApiFetch } from "@/lib/customer-portal-session";
 import { FormActionState } from "./customers";
@@ -21,7 +22,7 @@ export async function createContractAction(_prev: FormActionState, formData: For
       body: JSON.stringify({ proposalId }),
     });
   } catch (err) {
-    return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "createContractAction", proposalId, projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${proposalId}`);
@@ -61,7 +62,7 @@ export async function signContractAction(_prev: FormActionState, formData: FormD
       await apiFetch(`/api/v1/contracts/${id}/sign`, request);
     }
   } catch (err) {
-    return { error: err instanceof ApiClientError || err instanceof Error ? err.message : "Something went wrong." };
+    return { error: actionErrorMessage(err, { action: "signContractAction", contractId: id, projectId }, { passthroughErrorMessage: true }) };
   }
 
   revalidatePath(`/projects/${projectId}/contracts/${id}`);

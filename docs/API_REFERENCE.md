@@ -589,6 +589,7 @@ A selection carries `label` (1–120 chars), nullable `detail` (≤ 500 chars), 
 Mounted route groups from `app/backend/server.ts`:
 
 - `/api/cron/supplier-price-sync` — Vercel/platform cron boundary, not a user JWT route. `GET` requires `Authorization: Bearer <CRON_SECRET>`, is IP-rate-limited, parses only the explicit `SUPPLIER_PRICE_SYNC_JOBS` targets, and returns non-2xx when configuration or any target fails. Each target still enters the existing membership-derived background database session; the route does not discover tenants or bypass RLS.
+- `/api/cron/email-outbox-dispatch` — Vercel/platform cron boundary, not a user JWT route. `GET` requires `Authorization: Bearer <CRON_SECRET>`, is IP-rate-limited, and runs one bounded S074 outbox dispatch pass (claim due invite/recovery/portal rows, send sealed originals under their original provider Idempotency-Keys, record completion with #927 journal correlation or bounded retry/dead-letter). Returns counts only; non-2xx when `CRON_SECRET`, sealing, or provider configuration is missing (rows stay pending, attempts unburned).
 
 - `/api/v1/account`
 - `/api/v1/auth`

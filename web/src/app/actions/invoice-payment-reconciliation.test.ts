@@ -111,12 +111,25 @@ test("reconcileRecordedPayment returns null when no payment matches the attempt"
 });
 
 test("reconcileRecordedPayment returns null when the reconciliation read itself fails — still unconfirmed, never a failure", async () => {
-  const recorded = await reconcileRecordedPayment(
-    async () => {
-      throw new TypeError("fetch failed");
-    },
-    attempt,
-    now,
-  );
+  const warns: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => warns.push(args.map(String).join(" "));
+  let recorded;
+  try {
+    recorded = await reconcileRecordedPayment(
+      async () => {
+        throw new TypeError("fetch failed");
+      },
+      attempt,
+      now,
+    );
+  } finally {
+    console.warn = originalWarn;
+  }
   assert.equal(recorded, null);
+  // Step 2b: the best-effort swallow warn-logs instead of discarding.
+  assert.equal(warns.length, 1);
+  const record = JSON.parse(warns[0]);
+  assert.equal(record.event, "web_action_unexpected_error");
+  assert.equal(record.action, "reconcileRecordedPayment");
 });

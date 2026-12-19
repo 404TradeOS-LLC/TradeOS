@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import * as createIntents from "../../lib/universal-create.ts";
+import * as actionErrors from "../../lib/action-errors.ts";
 
 const compiled = ts.transpileModule(readFileSync(new URL("./projects.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -25,6 +26,7 @@ function actionWithTransport(transport: (path: string) => Promise<unknown>) {
       if (specifier === "next/cache") return { revalidatePath: () => undefined };
       if (specifier === "@/lib/session") return { getSessionToken: async () => "session-fixture" };
       if (specifier === "@/lib/universal-create") return createIntents;
+      if (specifier === "@/lib/action-errors") return actionErrors;
       if (specifier === "@/lib/api") return {
         ApiClientError: class extends Error {},
         apiFetch: async (path: string, options: { body: string; token: string }) => {

@@ -1,0 +1,77 @@
+name: Email outbox dispatch (S074 cadence)
+
+# S074 cadence decision (Billy, 2026-12-19 16:00 EST, Forge recommendation):
+# retry dispatch more frequently than the daily Vercel Cron backstop so a
+# password-reset row whose immediate after-response dispatch fails is
+# retried inside its 30-minute link TTL instead of dead-lettering as
+# link_expired_before_dispatch.
+#
+# Why GitHub Actions and not Vercel Cron: the Vercel Hobby plan limits
+# legacy Cron Jobs to once per day (a more frequent expression fails the
+# deployment), so app/vercel.json keeps the daily "0 12 * * *" entry as
+# the platform backstop and this workflow provides the 10-minute retry
+# cadence by calling the same CRON_SECRET-authorized endpoint.
+#
+# Secret: requires the repo-level GitHub secret CRON_SECRET holding the
+# same value Billy configured in Vercel (agents never create, read, or
+# handle the value; names-only checks only). Until Billy places it, each
+# scheduled run records BLOCKED in its summary with a warning annotation
+# and exits 0 — deliberately not 144 failing runs a day, and never
+# reported as a successful dispatch. The daily Vercel Cron and immediate
+# after-response dispatch keep working regardless.
+#
+# The endpoint response carries counts only (no recipient plaintext,
+# tokens, links, or provider bodies); this workflow prints it verbatim.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Dispatch target"
+        required: false
+        type: choice
+        options:
+          - production
+          - staging
+        default: production
+
+permissions:
+  contents: read
+
+concurrency:
+  group: email-outbox-dispatch
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Dispatch due email outbox rows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call dispatch endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          TARGET: ${{ inputs.target || 'production' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET:-}" ]; then
+            echo "::warning title=S074 dispatch BLOCKED::Repo secret CRON_SECRET is not provisioned; 10-minute retry cadence is inactive (daily Vercel Cron backstop still applies). Billy places the same value configured in Vercel as the repo-level GitHub secret CRON_SECRET."
+            {
+              echo "## S074 email outbox dispatch — BLOCKED"
+              echo ""
+              echo "Repo-level GitHub secret \`CRON_SECRET\` is not provisioned, so the 10-minute retry cadence did not run. This is not a successful dispatch. Daily Vercel Cron backstop and immediate after-response dispatch are unaffected."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          case "$TARGET" in
+            production) BASE="https://api.404tradeos.com" ;;
+            staging) BASE="https://tradeos-costbook-git-staging-billykshowalters.vercel.app" ;;
+            *) echo "unknown target: $TARGET" >&2; exit 1 ;;
+          esac
+          echo "Dispatching via $BASE (target: $TARGET)"
+          curl -fsS --max-time 60 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$BASE/api/cron/email-outbox-dispatch"
+          echo ""

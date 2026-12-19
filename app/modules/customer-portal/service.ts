@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { basePrisma, prisma } from "../../db/client";
-import { getDatabaseTransactionMaxWait } from "../../db/requestSession";
+import { getDatabaseTransactionMaxWait, runInDatabaseTransaction } from "../../db/requestSession";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { ContractsService } from "../contracts/service";
 import { InvoicesService } from "../invoices/service";
@@ -9,9 +9,9 @@ import { ProposalsService } from "../proposals/service";
 import { CloseoutService } from "../closeout/service";
 import type { CloseoutChecklist, GetCloseoutResult, ProjectCloseoutDTO, WarrantyRecordDTO } from "../closeout/types";
 import { logError } from "../../backend/logging";
-import { emailService, scheduleEmailInBackground } from "../email/service";
-import { hashRecipientAddress, recordOutboundDeliveryMessage } from "../email/deliveryJournal";
-import { resendDeliveryJournalStore } from "../../db/resendDeliveryJournalStore";
+import { scheduleEmailInBackground } from "../email/service";
+import { dispatchEmailOutboxRowImmediately } from "../email/outboxDispatcher";
+import { emailOutboxStore, enqueueEmailOutbox } from "../../db/emailOutboxStore";
 
 export const CUSTOMER_PORTAL_SESSION_HEADER = "x-tradeos-portal-session";
 export const CUSTOMER_PORTAL_ACCESS_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -130,32 +130,36 @@ export class CustomerPortalService {
 
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + CUSTOMER_PORTAL_ACCESS_TOKEN_TTL_MS);
-    const row = await prisma.customerPortalAccessToken.create({
-      data: {
+    // Transactional outbox (S074): the access-token row and its sealed
+    // delivery intent commit atomically. Dispatch re-sends this exact
+    // token under the original provider Idempotency-Key; it never
+    // re-issues, so a delivery retry can never revoke the link returned
+    // to staff below. Sealing fails closed without
+    // EMAIL_OUTBOX_SEALING_KEY, so no link is issued without a durable
+    // delivery record.
+    const { row, outboxId } = await runInDatabaseTransaction(basePrisma, async (transaction) => {
+      const created = await transaction.customerPortalAccessToken.create({
+        data: {
+          orgId: input.orgId,
+          customerId: customer.id,
+          tokenHash: hashPortalSecret(token),
+          expiresAt,
+          createdByUserId: input.createdByUserId,
+        },
+      });
+      const outbox = await enqueueEmailOutbox(transaction, {
+        kind: "customer_portal_access",
         orgId: input.orgId,
-        customerId: customer.id,
-        tokenHash: hashPortalSecret(token),
-        expiresAt,
-        createdByUserId: input.createdByUserId,
-      },
+        userId: null,
+        payload: { to: customerEmail, token, expiresAt: created.expiresAt.toISOString() },
+      });
+      return { row: created, outboxId: outbox.id };
     });
     scheduleEmailInBackground(async () => {
       try {
-        const result = await emailService.sendCustomerPortalAccess({ to: customerEmail, token, expiresAt: row.expiresAt });
-        if (result.providerMessageId) {
-          try {
-            await recordOutboundDeliveryMessage(resendDeliveryJournalStore, {
-              providerMessageId: result.providerMessageId,
-              kind: "customer_portal_access",
-              orgId: input.orgId,
-              recipientDigest: hashRecipientAddress(customerEmail),
-            });
-          } catch (error) {
-            logError("customer_portal.access_email_journal_failed", { error: error instanceof Error ? error.name : "UnknownError" });
-          }
-        }
+        await dispatchEmailOutboxRowImmediately(emailOutboxStore, outboxId);
       } catch (error) {
-        logError("customer_portal.access_email_failed", { error: error instanceof Error ? error.name : "UnknownError" });
+        logError("customer_portal.access_email_dispatch_failed", { error: error instanceof Error ? error.name : "UnknownError" });
       }
     });
     return { id: row.id, customerId: row.customerId, expiresAt: row.expiresAt, token };

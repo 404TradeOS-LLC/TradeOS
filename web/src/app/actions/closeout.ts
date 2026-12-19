@@ -2,7 +2,8 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { apiFetch, ApiClientError } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
+import { actionErrorMessage } from "@/lib/action-errors";
 import { getSessionToken } from "@/lib/session";
 import { FormActionState } from "./customers";
 
@@ -11,8 +12,8 @@ function closeoutRedirect(projectId: string): never {
   redirect(`/projects/${projectId}?tab=closeout`);
 }
 
-function actionError(err: unknown): { error: string } {
-  return { error: err instanceof ApiClientError ? err.message : "Something went wrong." };
+function actionError(err: unknown, action: string, projectId: string): { error: string } {
+  return { error: actionErrorMessage(err, { action, projectId }) };
 }
 
 export async function createCloseoutAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
@@ -27,7 +28,7 @@ export async function createCloseoutAction(_prev: FormActionState, formData: For
   } catch (err) {
     // A 409 surfaces the backend's own reason (closeout already exists, or
     // no completed job on the project) — shown to the contractor verbatim.
-    return actionError(err);
+    return actionError(err, "createCloseoutAction", projectId);
   }
 
   closeoutRedirect(projectId);
@@ -45,7 +46,7 @@ export async function markCloseoutReadyAction(_prev: FormActionState, formData: 
   } catch (err) {
     // A 409 surfaces the backend's own reason (checklist not ready, or the
     // closeout is not a draft) — shown to the contractor verbatim.
-    return actionError(err);
+    return actionError(err, "markCloseoutReadyAction", projectId);
   }
 
   closeoutRedirect(projectId);
@@ -61,7 +62,7 @@ export async function recordCloseoutHandoffAction(_prev: FormActionState, formDa
       token: token ?? undefined,
     });
   } catch (err) {
-    return actionError(err);
+    return actionError(err, "recordCloseoutHandoffAction", projectId);
   }
 
   closeoutRedirect(projectId);
@@ -99,7 +100,7 @@ export async function createPunchItemAction(_prev: FormActionState, formData: Fo
       }),
     });
   } catch (err) {
-    return actionError(err);
+    return actionError(err, "createPunchItemAction", projectId);
   }
 
   closeoutRedirect(projectId);
@@ -116,7 +117,7 @@ async function transitionPunchItem(_prev: FormActionState, formData: FormData, t
       token: token ?? undefined,
     });
   } catch (err) {
-    return actionError(err);
+    return actionError(err, "transitionPunchItem", projectId);
   }
 
   closeoutRedirect(projectId);
@@ -170,7 +171,7 @@ export async function createWarrantyAction(_prev: FormActionState, formData: For
       }),
     });
   } catch (err) {
-    return actionError(err);
+    return actionError(err, "createWarrantyAction", projectId);
   }
 
   closeoutRedirect(projectId);
@@ -187,7 +188,7 @@ export async function deleteWarrantyAction(_prev: FormActionState, formData: For
       token: token ?? undefined,
     });
   } catch (err) {
-    return actionError(err);
+    return actionError(err, "deleteWarrantyAction", projectId);
   }
 
   closeoutRedirect(projectId);
