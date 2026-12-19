@@ -417,4 +417,23 @@ describe("AdminDashboardService membership management", () => {
       )
     ).rejects.toThrow("Only owners can assign owner memberships");
   });
+
+  it("denies membership update/remove to dispatcher and estimator (team.manage is owner/admin)", async () => {
+    // GAP-DISPATCHER-TEAM: requireOrgAdmin admits dispatcher/estimator via
+    // company.manage/settings.manage, and update/remove previously had no
+    // actor-role check, so a dispatcher could change roles or disable
+    // members through the API. The service now fails closed before any
+    // membership read or write, matching the RLS write policy.
+    const service = new AdminDashboardService();
+    for (const role of ["dispatcher", "estimator", "technician"] as const) {
+      const actor = { userId: `actor-${role}`, orgId: "org-1", role };
+      await expect(service.updateOrganizationMember("org-1", "membership-1", { role: "admin" }, actor)).rejects.toThrow(
+        "Team management requires an organization owner or admin"
+      );
+      await expect(service.removeOrganizationMember("org-1", "membership-1", actor)).rejects.toThrow(
+        "Team management requires an organization owner or admin"
+      );
+    }
+    expect(mockPrisma.organizationMembership.update).not.toHaveBeenCalled();
+  });
 });
