@@ -16,12 +16,54 @@ variables → Actions:
   least-privilege option, so treat this token as production-grade:
   set an expiry, and rotate it by replacing the repo secret.
 - `GITHUBPAT_TOKEN` — a fine-grained personal access token scoped to
-  `404TradeOS-LLC/TradeOS` only, with repository permission
-  **Secrets: Read and write** (and nothing else). Set an expiry.
+  `404TradeOS-LLC/TradeOS` only, with repository permissions
+  **Secrets: Read and write** and **Environments: Read and write**
+  (and nothing else). Both are required: writing an *environment*
+  secret (the Layerbase reader URL below) needs the Environments
+  permission — Secrets alone does not cover it. Set an expiry. If the
+  token was created with Secrets only, edit it to add Environments
+  before dispatching the Layerbase rotation; the workflow preflight
+  (below) fails closed, rotating nothing, until it can.
 
 Agents never create, read, or handle either token value; names-only
 checks only. Until both exist, dispatches fail closed naming the
 missing secret.
+
+For the Layerbase reader rotation (`ABC_CATALOG_READ_DATABASE_URL`,
+below), Billy placed the Layerbase API key (`sk_...`) on 2026-12-20 as
+the **`abc-sandbox` environment secret `LAYERBASETOKENS`** (verified
+names-only). That environment is the correct scope — it already holds
+the ABC catalog writer URL — so the Layerbase target runs as a separate
+job declaring `environment: abc-sandbox`, while the Vercel/GitHub job
+never does. The environment's protection is a main-only branch policy
+with no required reviewers (verified 2026-12-20), so a dispatch from
+`main` does not wait for an approval click. Do not move or re-place the
+key. Whether it is database-scoped or account-scoped is unknown; the
+job handles both (below).
+
+Two non-secret identifiers may optionally be supplied as repo
+**variables** (Settings → Secrets and variables → Actions → Variables;
+repo secrets of the same names also work):
+
+- `LAYERBASE_API_URL` — the per-server API base URL from the ABC
+  catalog database's Connect panel, HTTP API tab.
+- `LAYERBASE_DATABASE_ID` — the database UUID from the same tab.
+
+When absent, the job discovers them: it probes Layerbase-operated API
+hosts only (`https://cedar.cloud.layerbase.dev`, derived from the
+database's own hostname, then the documented shared
+`https://cloud.layerbase.dev`), requiring the unauthenticated
+`GET /health` to identify a Layerbase API server before the key is sent
+(a key sent to the wrong Layerbase server returns 401). `GET /v1/me`
+then reveals the key scope: an account key lists databases and the ABC
+catalog DB is matched by exact hostname; a database-scoped key answers
+with its `scopeId` or 403s outside its database path — in that last
+case the UUID cannot be discovered and the dispatch fails closed
+naming `LAYERBASE_DATABASE_ID` as the one identifier Billy must supply.
+Before rotating, the resolved database's hostname is cross-checked
+against the ABC catalog host. `GITHUBPAT_TOKEN` (above) must also
+exist with both permissions: it writes the resulting `abc-sandbox`
+environment secret, which requires Environments write.
 
 ## Dispatching a rotation
 
@@ -29,12 +71,16 @@ Actions → "Secret rotation (CI-generated)" → Run workflow, from
 `main` (branch dispatches are refused). Inputs:
 
 - `secret_name` — allowlist only: `EMAIL_OUTBOX_SEALING_KEY`,
-  `CRON_SECRET`. Extend the allowlist only by PR.
+  `CRON_SECRET`, `ABC_CATALOG_READ_DATABASE_URL`. Extend the allowlist
+  only by PR.
 - `target` — `vercel-preview-staging` (Preview, git branch `staging`),
-  `vercel-production`, `github-repo`, or a `+github-repo` sync target
-  that places the same generated value in both.
+  `vercel-production`, `github-repo`, a `+github-repo` sync target that
+  places the same generated value in both, or
+  `layerbase-abc-sandbox-env` (valid only for
+  `ABC_CATALOG_READ_DATABASE_URL`; every other combination is refused).
 - `format` — `base64-32-bytes` (required for the sealing key:
   canonical base64 of 32 bytes) or `hex-32-bytes` (64 hex chars;
+  required for the Layerbase reader so the password is URL-safe;
   `CRON_SECRET` is an opaque bearer compared constant-time, either
   format works).
 - `confirmation` — exactly `ROTATE_<secret_name>`.
@@ -86,6 +132,60 @@ repo secret, so sync those two together:
    `vercel-preview-staging+github-repo` combination for `CRON_SECRET`
    during input validation, before any value is generated.
 
+## ABC_CATALOG_READ_DATABASE_URL procedure (Layerbase reader, #1331)
+
+Billy approved 2026-12-20. This sets the `abc-sandbox` **environment**
+secret `ABC_CATALOG_READ_DATABASE_URL` to
+`postgres://tradeos_abc_catalog_reader:<generated>@tradeos-abc-catalog-staging-bald-dust.cedar.cloud.layerbase.dev:5432/tradeos_abc_catalog_staging?sslmode=verify-full`
+without anyone seeing the password. (The writer role cannot do this:
+it is SELECT/INSERT/UPDATE only and the import preflight asserts it is
+not `rolcreaterole` — hence the Layerbase API key path.)
+
+One dispatch does the whole flow, in order:
+
+1. Validates inputs and that `LAYERBASETOKENS` (abc-sandbox
+   environment) and `GITHUBPAT_TOKEN` (repo) are provisioned — fails
+   closed naming anything missing. Before the password changes, it
+   also preflights environment-secret write capability: it test-writes
+   and deletes a harmless dummy `abc-sandbox` environment secret
+   (`ROTATION_PREFLIGHT_DELETE_ME`, never the real reader URL) with
+   `GITHUBPAT_TOKEN`. If that fails — e.g. the PAT lacks Environments
+   write — the dispatch fails closed naming the exact permission to
+   add, and nothing is rotated.
+2. Generates a hex-32-bytes password and masks it and the full URL,
+   then resolves the Layerbase API server + database UUID (overrides
+   or discovery, see setup above) and cross-checks the database
+   hostname. Resolution failure rotates nothing and names the
+   identifier(s) Billy must supply.
+3. `ALTER ROLE tradeos_abc_catalog_reader WITH LOGIN PASSWORD ...` via
+   `POST /v1/databases/<uuid>/query`.
+4. `POST /v1/databases/<uuid>/pooler/sync-users` so the pooler accepts
+   the new password.
+5. Proves the password end-to-end: `psql` as the reader over
+   `sslmode=verify-full` (system CA), `SELECT current_user` must return
+   `tradeos_abc_catalog_reader` (retried briefly for pooler
+   propagation).
+6. Only after that proof, stores the URL as the `abc-sandbox`
+   environment secret (`gh secret set --env abc-sandbox`, value on
+   stdin) and verifies the name is listed. This job declares
+   `environment: abc-sandbox` to read `LAYERBASETOKENS`, but maps only
+   that secret and `GITHUBPAT_TOKEN` into its env; the environment's
+   other secrets are never referenced, and the Vercel/GitHub rotation
+   job never declares the environment.
+
+Dispatch inputs: `secret_name=ABC_CATALOG_READ_DATABASE_URL`,
+`target=layerbase-abc-sandbox-env`, `format=hex-32-bytes`,
+`confirmation=ROTATE_ABC_CATALOG_READ_DATABASE_URL`, from `main`.
+
+If any step after the `ALTER ROLE` fails, the run error states the
+password was rotated but the secret was not stored — just re-dispatch
+the same inputs; each dispatch generates a fresh password, so the flow
+is idempotent and self-healing. After a successful rotation, dispatch
+the #1331 RLS evidence workflow (it runs in `abc-sandbox` and reads the
+new secret) to close the live-RLS proof. Re-running this rotation later
+is also how the reader password is rotated again; nothing else needs
+updating because the only consumer reads the environment secret.
+
 ## Guardrails and limits
 
 - Dispatch from `main` only; `contents: read` permissions; no checkout,
@@ -95,7 +195,9 @@ repo secret, so sync those two together:
   first.
 - `VERCELTOKEN` and `GITHUBPAT_TOKEN` are themselves secrets Billy
   places and rotates manually; if either leaks, revoke it first, then
-  rotate everything it could have touched.
+  rotate everything it could have touched. Same for
+  `LAYERBASETOKENS`: revoke it in Layerbase, place a fresh key in the
+  `abc-sandbox` environment, then re-dispatch the reader rotation.
 - This workflow does not weaken the passwords hard gate: human
   passwords are still Billy's to type. It covers machine secrets on
   the allowlist only.
