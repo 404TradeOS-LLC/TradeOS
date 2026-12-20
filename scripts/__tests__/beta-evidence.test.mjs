@@ -685,6 +685,11 @@ test("S057 evidence is opt-in, fixture-gated, and cannot pass without explicit f
   // note.body.id is always undefined (run 50682046113 ownerSeesAllWorkAndNote).
   assert.doesNotMatch(s057Field, /note\.body\.id/);
   assert.match(s057Field, /entry\.id === note\.id && entry\.authorUserId === technicianUserId/);
+  // The completed-context capture must not expect the CSS-uppercased
+  // eyebrow label in innerText (run 50684433017); it asserts the
+  // sentence-case completion line from the same section.
+  assert.doesNotMatch(s057Field, /"Field complete"/);
+  assert.match(s057Field, /"Field work is complete\."/);
   assert.match(s057Field, /__tradeosLoginFilmFinished/);
   assert.match(s057Field, /fullPage: true/);
   assert.match(s057Field, /s057-field-assigned/);
