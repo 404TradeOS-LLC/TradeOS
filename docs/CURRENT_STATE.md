@@ -101,6 +101,10 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## S057 mobile field execution certification — DONE (2026-12-20)
+
+Retained full non-production `s057` Beta Evidence run 50688110226 PASSED 30/30 on staging `ab861af1` against the synthetic TEST Org, certifying the technician's mobile field day end to end (assigned-only visibility, 390/768 job context and completed context, lifecycle success/refusal matrix, visible pause refusal, attributable notes, retry safety, audit events, role separation). Three earlier runs failed on evidence-script defects only — route-announcer alert selector (PR #1497), note-id read (PR #1498), CSS-uppercased completion label (PR #1499) — each repaired with contract tests and re-promoted to staging with the nine-file delta preserved. No product behavior changed. S057 is DONE (see `docs/SPRINT_BACKLOG.md`); beta posture unchanged, founder dogfooding only.
+
 ## S056 dispatch 390px horizontal-overflow fix (2026-12-19, branch `fix/s056-dispatch-390-overflow`)
 
 Beta Evidence run 50548058839 failed the S056 responsive gate on `/dispatch?view=all&q=…` at 390px (scrollWidth 485 > clientWidth 390; 18/20 checks true, Dispatch/Field visibility unproven). Root cause: the mobile work-queue card in `dispatch-work-queue-table.tsx` is a grid item without `min-w-0`, so its automatic minimum size was the min-content of its nowrap `truncate` customer/project/job strings beside the shrink-0 status badge — a long customer name widened the page instead of truncating. The card, the schedule board's planning-tray aside, and both board group sections (same grid-item pattern) now carry `min-w-0`; a contract test in `dispatch-workspace-contract.test.ts` pins the guard. No backend, schema, auth, or money behavior changed. The fix merged as PR #1490 (`56367a31`), staging was promoted to `efe08088` (nine-file delta preserved, aliases manually repointed after ~15 minutes of lag, `/ready` schema 43), and retained full `s056` Beta Evidence run 50551630512 PASSED 20/20 on staging including Dispatch and Field visibility at 390px. S056 is DONE (see `docs/SPRINT_BACKLOG.md`).
