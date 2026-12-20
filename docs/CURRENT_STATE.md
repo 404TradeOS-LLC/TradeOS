@@ -103,7 +103,7 @@ related_code:
 
 ## S074 durable auth/portal email delivery — DONE (2026-12-20)
 
-CI-generated secret rotation (Billy approved; values generated/masked in-job, never seen) closed the sealing-key gate: staging sealing key run 50688624187, production sealing key run 50689138533, `CRON_SECRET` production+GitHub sync run 50689437060 — all SUCCESS (fix PR #1501 merged as main `1acb36c4`). Staging redeployed at `ab861af1` (`/ready` 43); retained synthetic proof PASS — invite 201, reset 200, portal 201, three `email_outbox` rows sent with provider IDs, sealed payload cleared. Production redeployed after each rotation (`/ready` 43); dispatch run 50689763787 `status ok, skippedConfiguration false` — 10-minute cadence live. S074 is DONE (see `docs/SPRINT_BACKLOG.md`); no customer records touched.
+CI-generated secret rotation (Billy approved; values generated/masked in-job, never seen) closed the sealing-key gate: staging sealing key run 50688624187, production sealing key run 50689138533, `CRON_SECRET` production+GitHub sync run 50689437060 — all SUCCESS (fix PR #1501 merged as main `1acb36c4`). Staging redeployed at `ab861af1` (`/ready` 43); retained synthetic proof PASS — invite 201, reset 200, portal 201, three `email_outbox` rows sent with provider IDs, sealed payload cleared. Production redeployed after each rotation (`/ready` 43); manual dispatch run 50689763787 `status ok, skippedConfiguration false`; first post-sync scheduled run 50691002487 succeeded 2026-12-20 22:51 UTC (scheduled spacing not yet observed at 10 minutes). S074 is DONE (see `docs/SPRINT_BACKLOG.md`); no customer records touched.
 
 ## S057 mobile field execution certification — DONE (2026-12-20)
 
