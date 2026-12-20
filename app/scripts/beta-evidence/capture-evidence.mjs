@@ -340,13 +340,18 @@ async function runS053Certification(projectId, estimateId) {
   }
 
   const setupDraft = await generateAthenaDraft(setupScope);
-  await page.getByText("Setup required", { exact: true }).waitFor({ timeout: 60_000 });
+  // Current contract: an unmapped scope fails safe as a review-gated draft —
+  // "Setup required" when nothing is reviewable (blocked), or "Needs review"
+  // when only unresolved reference-priced custom lines are offered. Either
+  // way nothing may carry a resolved Costbook target or write silently.
+  await page.getByText(/^(Setup required|Needs review)$/).first().waitFor({ timeout: 60_000 });
   const setupText = await page.locator("body").innerText();
   assertBusiness(
     "unmapped Athena scope fails safe as setup required",
-    /Setup required/i.test(setupText) && setupDraft.validation?.status === "blocked" &&
+    /(Setup required|Needs review)/i.test(setupText) &&
+      ["blocked", "needs_review"].includes(setupDraft.validation?.status) &&
       Array.isArray(setupDraft.lineItems) && setupDraft.lineItems.every((line) => !line.targetId),
-    "expected a blocked setup-required draft for the unmapped certification scope",
+    `expected a blocked/needs-review draft with no resolved targets for the unmapped certification scope; validation=${setupDraft.validation?.status}`,
   );
   const afterSetupDraft = await readEstimateDetail(estimateId);
   assertBusiness(
