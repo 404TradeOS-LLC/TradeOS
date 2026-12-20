@@ -16,8 +16,14 @@ variables → Actions:
   least-privilege option, so treat this token as production-grade:
   set an expiry, and rotate it by replacing the repo secret.
 - `GITHUBPAT_TOKEN` — a fine-grained personal access token scoped to
-  `404TradeOS-LLC/TradeOS` only, with repository permission
-  **Secrets: Read and write** (and nothing else). Set an expiry.
+  `404TradeOS-LLC/TradeOS` only, with repository permissions
+  **Secrets: Read and write** and **Environments: Read and write**
+  (and nothing else). Both are required: writing an *environment*
+  secret (the Layerbase reader URL below) needs the Environments
+  permission — Secrets alone does not cover it. Set an expiry. If the
+  token was created with Secrets only, edit it to add Environments
+  before dispatching the Layerbase rotation; the workflow preflight
+  (below) fails closed, rotating nothing, until it can.
 
 Agents never create, read, or handle either token value; names-only
 checks only. Until both exist, dispatches fail closed naming the
@@ -56,7 +62,8 @@ case the UUID cannot be discovered and the dispatch fails closed
 naming `LAYERBASE_DATABASE_ID` as the one identifier Billy must supply.
 Before rotating, the resolved database's hostname is cross-checked
 against the ABC catalog host. `GITHUBPAT_TOKEN` (above) must also
-exist: it writes the resulting `abc-sandbox` environment secret.
+exist with both permissions: it writes the resulting `abc-sandbox`
+environment secret, which requires Environments write.
 
 ## Dispatching a rotation
 
@@ -138,7 +145,13 @@ One dispatch does the whole flow, in order:
 
 1. Validates inputs and that `LAYERBASETOKENS` (abc-sandbox
    environment) and `GITHUBPAT_TOKEN` (repo) are provisioned — fails
-   closed naming anything missing.
+   closed naming anything missing. Before the password changes, it
+   also preflights environment-secret write capability: it test-writes
+   and deletes a harmless dummy `abc-sandbox` environment secret
+   (`ROTATION_PREFLIGHT_DELETE_ME`, never the real reader URL) with
+   `GITHUBPAT_TOKEN`. If that fails — e.g. the PAT lacks Environments
+   write — the dispatch fails closed naming the exact permission to
+   add, and nothing is rotated.
 2. Generates a hex-32-bytes password and masks it and the full URL,
    then resolves the Layerbase API server + database UUID (overrides
    or discovery, see setup above) and cross-checks the database
