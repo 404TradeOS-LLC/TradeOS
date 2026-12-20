@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-18
+last_verified: 2026-12-20
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -156,6 +156,10 @@ Governance-only readiness promotion from current `main` `f9b2262a` on the founde
 ## S048 implementation — IN_REVIEW 2026-11-28
 
 Implementation from current `main` `355f0ff3`, branch `feat/s048-beta-tenant-onboarding`. Documentation/operations only, no code change: the five S048 artifacts in `docs/operations/` (onboarding checklist with 18 ordered steps and owner + evidence per step; support path — founder is support owner, hello@404tradeos.com / 812-562-8504, business-day triage, no faster SLA confirmed; feedback capture — governed GitHub issue queue, business-day triage, 7-day expansion window; rollback plan — production-SHA target, triggers, stop-invitations/export/suspend/revoke procedure, no bulk delete, no code rollback across incompatible schema; execution record with founder-owned fields marked PENDING). Merged as PR #1172 (squash `aabe94af`, 2026-11-28 03:28:31 EST). Note: the squash commit message still says "16 ordered steps" (first-commit text); the landed docs carry 18 steps after the review-fix commit — message quirk only, content is correct. Review findings verified against current code and repaired on the head: production provisioning gated on the founder's GO/CONDITIONAL GO for the exact release; step 6 requires the `rc-smoke.yml` + `beta-evidence.yml` `mode: full` dispatches; Supabase Auth identity + password-reset credential step before provisioning; verified suspension action named (`PATCH .../members/:membershipId` `{"status": "disabled"}`, blocks login + refresh, 1-hour access-JWT window stated). Live deployment evidence verified 2026-11-28 ~03:02 EST: production API serves `355f0ff3` (= current `main`), `/ready` green, DB project `kssaceuetdjwfqnbzhly`, schema ok; staging serves `e99b0c89` (environment `preview`) — correcting the earlier "staging still serves `6b1bc94f`" note. S048 moves to `IN_REVIEW` on merge; full acceptance still owed — the Dec 1 onboarding execution and the founder-only confirmations (contractor business name/contact, consent/limitations/data policy, support-contact confirmation, retention/deletion policy, rollback-target approval). No sprint is READY while S048 is IN_REVIEW; S046 stays PLANNED (S039/S045 BLOCKED), S072 stays PLANNED (depends on S071, IN_REVIEW), S050 stays PLANNED (depends on S048, IN_REVIEW, not DONE).
+
+## S057 readiness — READY 2026-12-20
+
+Governance-only promotion from current `main` `8b687c23` (2026-12-20 03:00 sprint runner). S056 is DONE (retained `s056` run 50551630512 PASSED 20/20 on staging `efe08088`, recorded by PR #1491); S074 is `IN_REVIEW` (implementation merged as PR #1472; retained synthetic staging evidence owed). S057 — Mobile field execution certification — is promoted `PLANNED` → `READY`: sole dependency S056 DONE, the only promotable sprint (exhaustive dependency check over every `PLANNED` sprint); live overlap rechecked 2026-12-20 found zero open PRs, no S057 branch or lane. S057 certifies the implemented contract (Job lifecycle in `app/modules/jobs/lifecycle.ts`, field routes incl. notes and assigned task status, assignment-scoped Field workspace; S032/S056/S066 already landed the behavior) via a bounded `s057` Beta Evidence scenario per `docs/architecture/S057_MOBILE_FIELD_EXECUTION_CERTIFICATION_PLAN.md`, retained at 390/768. No schema/migration, lifecycle, role/permission, auth/RBAC/RLS, offline, or production change is authorized by this promotion. S057 is the next eligible sprint; implementation is the next lane.
 
 ## S056 completion — DONE 2026-12-19
 

@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-18
+last_verified: 2026-12-20
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -18,6 +18,12 @@ related_code:
 ## Autonomous execution authorization — PR #979 (merged 2026-11-13, `e30b8d4a`)
 
 Founder-directed continuous execution means a coordinator may complete consecutive **independently eligible** bounded missions within the existing authorized workstream, running the canonical startup and completion flows separately for each. It does not promote blocked or unready numbered sprints, waive product decisions, or imply unattended execution without a configured runtime. The sole executable flow remains `docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md`; `AGENTS.md` explains tool recovery and standing routine-work authorization. Protected merges and releases retain their separate gates.
+
+## S056 completion and S057 readiness — 2026-12-20
+
+S056 — Project-to-job scheduling and dispatch certification is DONE: the retained full non-production `s056` Beta Evidence run 50551630512 passed 20/20 on staging `efe08088` on 2026-12-19 (job creation with service address, assignment accept/decline, deterministic conflict preview, reschedule persistence, Dispatch/Field visibility at 1440/768/390, foreign-job denial), after PR #1490 repaired the 390px Dispatch queue overflow; recorded by PR #1491 (main `8b687c23`). S074 is `IN_REVIEW` (implementation merged as PR #1472 on 2026-12-19 after Billy placed `EMAIL_OUTBOX_SEALING_KEY`; retained synthetic staging evidence still owed before DONE). Beta posture unchanged: founder dogfooding only until Billy reopens outside-contractor beta.
+
+S057 — Mobile field execution certification is promoted to `READY` by a governance-only readiness PR from current `main` `8b687c23`. Its sole dependency S056 is DONE, making it the only `PLANNED` sprint with satisfied dependencies; live overlap found zero open PRs and no S057 branch or lane. S057 certifies the implemented field contract — assigned-work visibility, travel/arrival/pause/resume/completion lifecycle actions and their ineligible-state refusals, field notes, retry-safe errors, assignment scoping, audit events, owner/technician separation — with a bounded `s057` Beta Evidence scenario and retained evidence at 390/768. No new lifecycle state or transition, schema/migration, role/permission, auth/RBAC/RLS change, offline cache/sync claim, GPS, notification, timekeeping, or production mutation is authorized by this promotion. See `docs/architecture/S057_MOBILE_FIELD_EXECUTION_CERTIFICATION_PLAN.md`.
 
 ## S052 completion and S056 readiness — 2026-12-18
 
