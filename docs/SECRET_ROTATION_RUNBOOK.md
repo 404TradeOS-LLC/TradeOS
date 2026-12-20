@@ -82,7 +82,9 @@ repo secret, so sync those two together:
 3. Staging `CRON_SECRET` (Athena test-alert proof) is a separate
    value: dispatch `CRON_SECRET` → `vercel-preview-staging` only —
    never sync staging into the GitHub repo secret, which would break
-   the production dispatch cadence.
+   the production dispatch cadence. The workflow refuses the
+   `vercel-preview-staging+github-repo` combination for `CRON_SECRET`
+   during input validation, before any value is generated.
 
 ## Guardrails and limits
 
