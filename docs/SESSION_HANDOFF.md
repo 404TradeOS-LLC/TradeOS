@@ -12,6 +12,12 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S074 DONE on retained staging evidence — 2026-12-20
+
+- CI-generated secret rotation executed per `docs/SECRET_ROTATION_RUNBOOK.md` (Billy authorized; values generated/masked in-job, never seen by agents/humans): staging sealing key run 50688624187, production sealing key run 50689138533, `CRON_SECRET` production+GitHub sync run 50689437060 — all SUCCESS. Fix PR #1501 (Vercel upsert confirmed by `updatedAt` advance after run 50686660075 failed closed on response shape) merged as main `1acb36c4`.
+- Staging redeployed at `ab861af1`, alias repointed, `/ready` 43; synthetic proof PASS (invite 201, reset 200, portal 201, three outbox rows sent with provider IDs, sealed payload cleared). Production redeployed after each rotation, `/ready` 43. Dispatch run 50689763787: `status ok, skippedConfiguration false` — 10-minute cadence live.
+- S074 is DONE in `docs/SPRINT_BACKLOG.md`. No customer records touched; synthetic staging fixtures only.
+
 ## S057 DONE on retained evidence — 2026-12-20
 
 - Implementation merged as PR #1494 (main `e68ced6f`); staging promoted to `1ab0a8b0` (nine-file delta exactly 137+/6−). Run 50679405560 failed `fieldUiRefusedActionVisible` (`alert=""`, job stayed `on_site`, API 400): the bare `[role="alert"]:visible` locator matched the empty Next.js route announcer. PR #1497 scoped it to the exact refusal copy (s052 pattern) + contract test; merged `815771eb`; staging `45b6dd0f`. Run 50682046113 reached 27/30, failing `ownerSeesAllWorkAndNote` (owner read HTTP 200; script read the note id off the note text string). PR #1498 fixed the read + contract test; merged `4a6af5d5`; staging `680bc5a7`. Run 50684433017 reached 28/30, failing the completed-context capture (completion eyebrow is CSS-uppercased in `innerText`). PR #1499 asserts the sentence-case completion line + contract test; merged `9de4e753` after rebases over #1495/#1496; staging `ab861af1` (also carries #1495/#1496). Every promotion: guard count checked first (41, 47, 51 deployments/24h — below the 80 hold), explicit refspec push, `ls-remote` verified, nine-file delta exact, backend staging alias manually repointed after alias lag, `/health` SHA + `/ready` schema 43 + web runtime identity verified, `BETA_RC_DEPLOYMENT_SHA` updated, dispatch `mode=full, scenario=s057, target_environment=staging, use_test_org=true` with the TEST Org `smoke_org_id` and staging `expected_sha`.
