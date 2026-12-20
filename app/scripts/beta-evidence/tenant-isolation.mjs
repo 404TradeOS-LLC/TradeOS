@@ -41,8 +41,10 @@ if (!foreignProjectId && !foreignCustomerId && !foreignEstimateId) {
   );
 }
 
-if (scenario === "s056" && (!foreignJobId || !foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId)) {
-  startupFailure("s056 requires BETA_FOREIGN_JOB_ID plus dedicated foreign owner credentials and organization UUID so the foreign job fixture existence can be proven before its denial.");
+// S057 reuses the S056 foreign-job fixture and positive control unchanged.
+const needsForeignJobFixture = scenario === "s056" || scenario === "s057";
+if (needsForeignJobFixture && (!foreignJobId || !foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId)) {
+  startupFailure("s056/s057 requires BETA_FOREIGN_JOB_ID plus dedicated foreign owner credentials and organization UUID so the foreign job fixture existence can be proven before its denial.");
 }
 
 if (scenario === "beta_pdf" && (!foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId || !foreignProposalId)) {
@@ -104,17 +106,17 @@ const probes = [
   scenario === "beta_pdf" && foreignProposalId
     ? { name: "foreign proposal PDF", route: null, apiRoute: `/api/documents/proposals/${foreignProposalId}/pdf`, method: "GET" }
     : null,
-  // S056: the foreign job must be unreachable for read, schedule, and
+  // S056/S057: the foreign job must be unreachable for read, schedule, and
   // assignment. There is no browser job-detail route, so these are
   // API-boundary probes only. The assignment probe uses a syntactically
   // valid non-member user id: the service resolves the org-scoped job
   // before checking assignability, so a foreign job is denied 403/404
   // without ever creating an assignment if the fixture were misprovisioned
   // into the smoke tenant (that case fails closed with 409 instead).
-  scenario === "s056" && foreignJobId
+  needsForeignJobFixture && foreignJobId
     ? { name: "foreign job", route: null, apiRoute: `/api/proxy/jobs/${foreignJobId}`, method: "GET" }
     : null,
-  scenario === "s056" && foreignJobId
+  needsForeignJobFixture && foreignJobId
     ? {
         name: "foreign job schedule",
         route: null,
@@ -123,13 +125,33 @@ const probes = [
         body: { scheduledStart: "2030-01-01T10:00:00.000Z", scheduledEnd: "2030-01-01T12:00:00.000Z" },
       }
     : null,
-  scenario === "s056" && foreignJobId
+  needsForeignJobFixture && foreignJobId
     ? {
         name: "foreign job assignment",
         route: null,
         apiRoute: `/api/proxy/jobs/${foreignJobId}/assignments`,
         method: "POST",
         body: { userId: "00000000-0000-4000-8000-000000000000", assignmentRole: "technician" },
+      }
+    : null,
+  // S057: the foreign job must also refuse field execution and field notes,
+  // not only office reads/schedule/assignment.
+  scenario === "s057" && foreignJobId
+    ? {
+        name: "foreign job field action",
+        route: null,
+        apiRoute: `/api/proxy/jobs/${foreignJobId}/start-travel`,
+        method: "POST",
+        body: {},
+      }
+    : null,
+  scenario === "s057" && foreignJobId
+    ? {
+        name: "foreign job note",
+        route: null,
+        apiRoute: `/api/proxy/jobs/${foreignJobId}/notes`,
+        method: "POST",
+        body: { body: "S057 foreign note probe" },
       }
     : null,
 ].filter(Boolean);
@@ -159,7 +181,7 @@ try {
   const context = await browser.newContext({ storageState, viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
   let foreignContext;
-  if (scenario === "beta_pdf" || scenario === "s056") {
+  if (scenario === "beta_pdf" || needsForeignJobFixture) {
     // Separate in-memory session; never persist or upload the foreign cookies.
     foreignContext = await browser.newContext();
     const foreignPage = await foreignContext.newPage();
@@ -177,7 +199,7 @@ try {
     }
   }
 
-  if (scenario === "s056") {
+  if (needsForeignJobFixture) {
     // Positive control first: a nonexistent job UUID 404s exactly like a
     // real cross-tenant job, so denial probes are meaningless until the
     // foreign owner session proves the fixture exists in a distinct tenant.
