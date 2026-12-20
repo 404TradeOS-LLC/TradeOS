@@ -384,14 +384,17 @@ async function runS053Certification(projectId, estimateId) {
     const acceptCount = await acceptButtons.count();
     if (acceptCount === 0) continue;
 
-    for (let index = 0; index < acceptCount; index += 1) {
-      await acceptButtons.nth(index).click();
-      if (await applyButton.isEnabled()) {
-        resolvedScope = candidateScope;
-        break;
-      }
+    // Accept every reviewed suggestion, not just the first: the leading
+    // scope-parsed line is placeholder-priced, so stopping there would
+    // apply a $0 custom line and never prove pricing refresh. Accepted
+    // buttons relabel, so always click the first remaining "Accept".
+    for (let accepted = 0; accepted < 20 && (await acceptButtons.count()) > 0; accepted += 1) {
+      await acceptButtons.first().click();
     }
-    if (resolvedScope) break;
+    if (await applyButton.isEnabled()) {
+      resolvedScope = candidateScope;
+      break;
+    }
   }
 
   assertBusiness(
