@@ -20,7 +20,7 @@ staging evidence at all: on the staging path the resolver no longer
 consults the variable — it is set but updated only out-of-band (no workflow
 sets it), and a stale value used to fail every staging push before any live
 check ran. The variable is still consulted, as defence in depth, when
-`require_sha_correlation` is set (`s052`, `s053`, `s056`, `beta_pdf`): if it is
+`require_sha_correlation` is set (`s052`, `s053`, `s056`, `s057`, `beta_pdf`): if it is
 supplied there and conflicts, the resolver still refuses it.
 `rc-target.json` records `shaCorrelationSource=live-staging-web-api`. Preview correlation retains its
 existing configured-metadata path. This is live configuration/source binding,
@@ -46,6 +46,16 @@ technician fixture plus a foreign-tenant job fixture. Missing fixtures are
 checks. A full S056 result must carry exact deployment-SHA correlation and
 explicit passing dispatch evidence before the validator can report scenario
 PASS. See the S056 certification scenario section below.
+
+The workflow also supports an opt-in `s057` scenario for mobile field
+execution certification. It is certification-only: it reuses the shipped Job
+lifecycle, field-note, and assignment-scoped Field workspace contracts plus
+the S056 synthetic technician and foreign-tenant job fixtures unchanged (no
+new fixture secret). Missing fixtures are **NOT READY**, never a reason to
+substitute a founder account or weaken tenant checks. A full S057 result
+must carry exact deployment-SHA correlation and explicit passing field
+evidence at 390/768 before the validator can report scenario PASS. See the
+S057 certification scenario section below.
 
 The workflow also supports an opt-in `s053` scenario. That scenario keeps the
 canonical workflow intact but adds Scope → Athena → explicit human review →
@@ -112,6 +122,7 @@ resolve RC target  ->  authenticate  ->  capture per viewport  ->  validate  -> 
 | Capture | `capture-evidence.mjs` | Drive the canonical workflow at one viewport, asserting business meaning and capturing checkpoints |
 | S052 roles | `s052-role-evidence.mjs` | For `s052` only, prove dedicated admin Customer→Project behavior at 1440/1024/768/390 and inactive-membership denial without persisting role storage state |
 | S056 dispatch | `s056-dispatch-evidence.mjs` | For `s056` only, prove job creation/schedule/assignment/conflicts/reschedule/dispatch, technician Field visibility and permission boundaries, and foreign-job denial at 1440/768/390 without persisting technician storage state |
+| S057 field | `s057-field-evidence.mjs` | For `s057` only, prove assigned-only Field visibility and readable job context at 390/768 (1440 extra), permitted/refused lifecycle actions, attributable field notes, retry-safe errors, audit events, assignment/cross-tenant scoping, and owner/technician role separation without persisting technician storage state |
 | Isolate | `tenant-isolation.mjs` | Prove the smoke identity cannot read another tenant's resources |
 | Validate | `validate-artifacts.mjs` | Verify the artifact bundle, emit `metadata.json` and the Actions summary |
 | Orchestrate | `run.mjs` | Local entrypoint (`npm run beta:evidence`) |
@@ -294,9 +305,9 @@ the foreign-resource ids surfaces as the tenant-isolation probe refusing to run.
 | `BETA_RC_S052_ADMIN_PASSWORD` | `BETA_S052_ADMIN_PASSWORD` | secret | `s052-role-evidence.mjs` | `s052` full runs |
 | `BETA_RC_S052_INACTIVE_EMAIL` | `BETA_S052_INACTIVE_EMAIL` | secret | `s052-role-evidence.mjs` | `s052` full runs |
 | `BETA_RC_S052_INACTIVE_PASSWORD` | `BETA_S052_INACTIVE_PASSWORD` | secret | `s052-role-evidence.mjs` | `s052` full runs |
-| `BETA_RC_S056_TECHNICIAN_EMAIL` | `BETA_S056_TECHNICIAN_EMAIL` | secret | `s056-dispatch-evidence.mjs` | `s056` full runs |
-| `BETA_RC_S056_TECHNICIAN_PASSWORD` | `BETA_S056_TECHNICIAN_PASSWORD` | secret | `s056-dispatch-evidence.mjs` | `s056` full runs |
-| `BETA_RC_FOREIGN_JOB_ID` | `BETA_FOREIGN_JOB_ID` | secret | `s056-dispatch-evidence.mjs`, `tenant-isolation.mjs` | `s056` full runs |
+| `BETA_RC_S056_TECHNICIAN_EMAIL` | `BETA_S056_TECHNICIAN_EMAIL` | secret | `s056-dispatch-evidence.mjs`, `s057-field-evidence.mjs` | `s056`/`s057` full runs |
+| `BETA_RC_S056_TECHNICIAN_PASSWORD` | `BETA_S056_TECHNICIAN_PASSWORD` | secret | `s056-dispatch-evidence.mjs`, `s057-field-evidence.mjs` | `s056`/`s057` full runs |
+| `BETA_RC_FOREIGN_JOB_ID` | `BETA_FOREIGN_JOB_ID` | secret | `s056-dispatch-evidence.mjs`, `s057-field-evidence.mjs`, `tenant-isolation.mjs` | `s056`/`s057` full runs |
 | `BETA_RC_SUPABASE_PROJECT_REF` | `BETA_RC_SUPABASE_PROJECT_REF` | secret | `resolve-rc-target.mjs` | full runs |
 | `BETA_RC_FOREIGN_PROJECT_ID` | `BETA_FOREIGN_PROJECT_ID` | secret | `tenant-isolation.mjs` | full runs (or `_CUSTOMER_ID`) |
 | `BETA_RC_FOREIGN_CUSTOMER_ID` | `BETA_FOREIGN_CUSTOMER_ID` | secret | `tenant-isolation.mjs` | full runs (or `_PROJECT_ID`) |
@@ -331,7 +342,7 @@ export BETA_EXPECTED_ENVIRONMENT=preview
 export BETA_SMOKE_EMAIL="<rc smoke identity>"
 export BETA_SMOKE_PASSWORD="<rc smoke password>"
 export BETA_SMOKE_ORG_LABEL="TradeOS Beta Smoke"
-export BETA_SMOKE_ORG_ID="<smoke organization UUID; required for s056>"
+export BETA_SMOKE_ORG_ID="<smoke organization UUID; required for s056/s057>"
 export BETA_RC_SUPABASE_PROJECT_REF="<non-production project ref>"
 export BETA_RC_FOREIGN_PROJECT_ID="<a project id in another synthetic tenant>"
 
@@ -353,6 +364,7 @@ export BETA_EXPECTED_SHA="<exact deployed commit SHA>"
 npm run beta:evidence -- --scenario=s052 --allow-mutations
 npm run beta:evidence -- --scenario=s053 --allow-mutations
 npm run beta:evidence -- --scenario=s056 --allow-mutations
+npm run beta:evidence -- --scenario=s057 --allow-mutations
 npm run beta:evidence -- --headed
 npm run beta:evidence -- --skip-isolation
 npm run beta:evidence -- --help
@@ -376,6 +388,7 @@ Actions → **Beta Evidence** → Run workflow.
 - `scenario: canonical` runs the established release workflow unchanged.
 - `scenario: s052` requires dedicated synthetic owner/admin/inactive fixtures, exact SHA correlation, and explicit Customer → ServiceAddress → Project persistence/denial proof. Until those scenario artifacts pass, validation fails closed.
 - `scenario: s056` requires the dedicated synthetic technician and foreign-job fixtures, the `smoke_org_id` input (`BETA_SMOKE_ORG_ID`; label-only tenant configuration cannot certify dispatch), the dedicated foreign owner identity (`BETA_RC_FOREIGN_OWNER_EMAIL` / `_PASSWORD` / `_ORG_ID`) so the foreign job fixture existence is proven by positive control before its read/schedule/assign denial is accepted, exact SHA correlation, and explicit scheduling/dispatch proof. Until those scenario artifacts pass, validation fails closed.
+- `scenario: s057` requires the same dedicated synthetic technician and foreign-job fixtures, `smoke_org_id`, and foreign owner positive control as `s056` (fixture secret names unchanged), exact SHA correlation, and explicit mobile field execution proof (assigned-only visibility, lifecycle success/refusal, notes, retry safety, audit events, role separation) at 390/768. Until those scenario artifacts pass, validation fails closed.
 - `scenario: s053` adds the review-first Athena certification checks and three extra
   truth/viewport-validated checkpoints (`s053-setup-required`, `s053-athena-review`,
   and `s053-athena-applied`) at every captured viewport. It forces deployment SHA
@@ -464,6 +477,76 @@ report, missing screenshots, missing exact SHA correlation, or any failed
 assertion keep S056 **NOT READY**; preflight reports missing fixtures as
 NOT READY and a full run refuses to start without them.
 
+## S057 certification scenario
+
+The `s057` scenario certifies the already-shipped mobile field execution
+vertical (plan:
+`docs/architecture/S057_MOBILE_FIELD_EXECUTION_CERTIFICATION_PLAN.md`): the
+assigned technician's day from dispatched work through travel, arrival,
+notes, pause/resume, completion, and failure recovery. It does not create a
+new lifecycle, offline mode, field persistence model, role, or permission.
+
+The canonical capture runs unchanged; the scenario additionally runs
+`s057-field-evidence.mjs` after the tenant-isolation probe, reusing the S056
+fixtures unchanged — the dedicated synthetic **technician**
+(`BETA_RC_S056_TECHNICIAN_EMAIL` / `BETA_RC_S056_TECHNICIAN_PASSWORD`, active
+assignable technician member of the smoke organization), the foreign job
+fixture (`BETA_RC_FOREIGN_JOB_ID`) with its foreign-owner positive control,
+and the `smoke_org_id` input. No new fixture secret is introduced. It must
+prove, in one run:
+
+- the owner schedules, assigns, and dispatches a run-scoped job (with an
+  unassigned sibling job in the same org), and the technician accepts the
+  assignment;
+- assignment scoping: the technician's job list contains the assigned job
+  and not the unassigned sibling, the unassigned job read is denied
+  403/404, the Field workspace does not render the unassigned job even via
+  a direct `/field?job=` deep link, and field actions/notes on the
+  unassigned job are denied;
+- readable job context in the Field workspace at 390 and 768 (1440 extra):
+  job title, customer, project, service address, work briefing, and the
+  next permitted action (`s057-field-assigned` screenshots), plus the
+  completed context with the field note at 390/768
+  (`s057-field-completed`);
+- permitted lifecycle actions succeed from eligible states, driven through
+  the shipped Field UI at the acceptance widths (390: start travel, pause,
+  complete, and the field note; 768: arrive, resume) with API reads
+  verifying each persisted state — and are refused with HTTP 409 from
+  ineligible states (arrive/pause/resume/complete from dispatched;
+  complete from paused), leaving the job status unchanged; a reasonless
+  pause in the Field UI renders a visible alert and does not move the job;
+  retained Field screenshots are full-page so the briefing and notes below
+  the fold are inside the image;
+- retry-safe errors: a repeated `start-travel`, a stale-`expectedUpdatedAt`
+  `arrive`, a reasonless `pause` (HTTP 400), and a repeated `complete` all
+  fail closed without corrupting state or duplicating audit events;
+- a field note posted by the technician persists through the notes endpoint
+  and the job detail payload, attributed to the technician
+  (`authorUserId`), and is visible to the owner;
+- audit events: exactly one `job.travel_started`, `job.arrived`,
+  `job.paused`, `job.resumed`, and `job.completed` activity event, each
+  attributed to the technician with previous/new status metadata;
+- cross-tenant denial: the foreign job is invisible and non-actionable for
+  both the technician (read, start-travel, note) and the smoke owner
+  (read), with the foreign-owner positive control proving the fixture
+  exists in a distinct tenant before denial is accepted; the generic
+  tenant-isolation probes additionally deny `foreign job field action` and
+  `foreign job note`;
+- owner/technician role separation: technician schedule, dispatch, cancel,
+  reopen, and assignment mutations are refused with HTTP 403 even on the
+  technician's own job, while the owner sees all org work including the
+  unassigned job and the technician's note.
+
+The field script writes only masked identity metadata, synthetic record IDs,
+the probed window, and boolean checks to `s057-field-report.json`. It never
+persists owner/technician storage state and never records credentials.
+Missing technician/foreign-job/foreign-owner fixtures or smoke organization
+ID, a stale field report, missing screenshots, missing exact SHA
+correlation, or any failed assertion keep S057 **NOT READY**; preflight
+reports missing fixtures as NOT READY and a full run refuses to start
+without them. S057 is DONE only on a retained full non-production `s057`
+run passing every check.
+
 ## S053 certification scenario
 
 The `s053` scenario is intended for S053 browser certification, not for
@@ -544,6 +627,7 @@ beta-evidence/
   tenant-isolation-report.json
   s052-role-report.json          # present for s052 scenario
   s056-dispatch-report.json      # present for s056 scenario
+  s057-field-report.json         # present for s057 scenario
   1440/ screenshots/ capture-report.json workflow-records.json
   1024/ ...
   768/  ...

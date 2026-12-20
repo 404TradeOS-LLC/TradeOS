@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-18
+last_verified: 2026-12-20
 source_of_truth: true
 related_docs:
   - docs/TRADEOS_BIBLE.md
@@ -11,6 +11,23 @@ related_docs:
   - docs/REPOSITORY_GOVERNANCE.md
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
+
+## S057 implementation — 2026-12-20 (branch `feat/s057-mobile-field-execution-certification`)
+
+- Billy said "Start 57" after the sprint runner promoted S057 to `READY` (#1492/#1493, main `dcbf1b7a`). Autonomy reconciliation `NEW_WORK_REQUIRED` (zero open PRs; no S057 remote branch or live lane; queue zero verified Dec 20). Bounded `s057` Beta Evidence scenario implemented over existing contracts: `s057-field-evidence.mjs` (30 checks — owner schedules/assigns/dispatches a run-scoped job plus an unassigned sibling; technician assigned-only visibility incl. Field deep-link hiding, readable job context at 390/768 with 1440 extra, lifecycle success from eligible states and 409 refusal from ineligible states, pause-reason 400, attributable field note, repeated/stale-action retry safety, exactly one audit event per transition, unassigned and cross-tenant invisibility/non-actionability, technician manager-action 403 matrix, owner visibility), tenant-isolation foreign-job field-action/note probes with the S056 positive control, validator + workflow wiring (exact SHA correlation forced), contract tests, and focused jobs lifecycle/service/controller tests. Fixtures/secrets reused unchanged from S056 (synthetic technician, foreign job/owner, TEST Org `smoke_org_id`); no new secret, lifecycle state, schema/migration, role/permission, or auth/RBAC/RLS change; production untouched; S074 email path not touched.
+- S057 set `IN_REVIEW`, not `DONE`. Next safe action: queue merges at the bar; then promote staging (nine-file delta exactly 137+/6−), update `BETA_RC_DEPLOYMENT_SHA`, dispatch Beta Evidence `mode=full, scenario=s057, target_environment=staging, use_test_org=true` with the TEST Org `smoke_org_id` and staging `expected_sha`, retain the artifact, and mark DONE only on a retained PASS. Beta posture unchanged: founder dogfooding only until Billy reopens outside-contractor beta.
+
+## S057 promoted to READY — 2026-12-20 (sprint runner)
+
+- Main `8b687c23` (PR #1491, S056 DONE docs, merged 2026-12-19). No sprint was `READY` at run start (`node scripts/sprint-state-check.mjs`: READY=NONE); zero open PRs; no S057 remote branch or live lane. Exhaustive dependency check over every `PLANNED` sprint: S057 is the only one with all `Dependencies:` DONE (sole dependency S056, DONE 2026-12-19 on retained run 50551630512, 20/20 on staging `efe08088`).
+- This governance-only PR promotes S057 — Mobile field execution certification — to `READY` with plan `docs/architecture/S057_MOBILE_FIELD_EXECUTION_CERTIFICATION_PLAN.md`, readiness contract, Bible and Command Center sections, and a recomputed Next Eligible Sprint tail in the backlog and below. S057 certifies the implemented field contract (Job lifecycle travel/arrive/pause/resume/complete, notes, assignment-scoped Field workspace) via a bounded `s057` Beta Evidence scenario at 390/768; no schema/migration, lifecycle, role/permission, auth/RBAC/RLS, offline, or production change is authorized.
+- S074 remains `IN_REVIEW` (implementation merged as PR #1472 on 2026-12-19; retained synthetic staging evidence still owed before DONE). Beta posture unchanged: founder dogfooding only until Billy reopens outside-contractor beta. Next safe action: implement S057 per its plan (evidence scenario + contract tests), then the retained staging run before DONE.
+
+## S056 DONE on retained evidence — 2026-12-19
+
+- Beta Evidence run 50548058839 failed S056 at 18/20: the 390px Dispatch queue capture (`/dispatch?view=all&q=…`) overflowed horizontally (scrollWidth 485 > clientWidth 390), so Dispatch/Field visibility was unproven. Root cause was the mobile work-queue card in `dispatch-work-queue-table.tsx` — a grid item without `min-w-0` sizing to its nowrap `truncate` min-content beside the shrink-0 status badge — not the schedule board. PR #1490 added `min-w-0` to the card, the planning-tray aside, and both board group sections, pinned by a contract test; merged as main `56367a31` after exact-head CI green with zero review threads.
+- Staging promoted to `efe0808854dd48e5f2ee91284491dda91409e3f1` with the nine-file staging delta preserved exactly (137+/6−). Deployment guard count was 72 used that day (warn level, below the 80 hold). Staging orchestrator run 50550098436 refused because the backend staging alias still served the previous SHA after its 5-minute poll; after ~15 minutes of alias lag both staging aliases were manually repointed to the `efe08088` deployments, `/health` SHA and `/ready` (schema 43) verified, and `BETA_RC_DEPLOYMENT_SHA` updated to the staging SHA.
+- Retained full `s056` Beta Evidence run 50551630512 PASSED 20/20 on staging (synthetic TEST Org), including Dispatch and Field visibility at 1440/768/390. S056 is DONE in `docs/SPRINT_BACKLOG.md`. Beta posture unchanged: founder dogfooding only until Billy reopens outside-contractor beta. No production, customer, or money action was taken; the S074 sealing-key format issue on staging did not touch this scenario (no email path).
 
 ## Audit Step 8 — flow-proof backlog recorded (2026-12-19)
 
@@ -601,7 +618,7 @@ See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
 ## Next Eligible Sprint
 
 Sprint ID: NONE
-Eligibility: No numbered sprint is currently `READY`. S074 is `IN_REVIEW` (implementation PR on branch `feat/s074-durable-email-outbox`, held do-not-merge until Billy places `EMAIL_OUTBOX_SEALING_KEY` in staging and production; retained synthetic staging evidence owed before DONE). S052 + S059 both DONE; beta GO decision remains Billy's. S056 is `IN_REVIEW` (retained `s056` evidence run owed).
-Dependencies: S074 depends on S059 (DONE 2026-12-18); nearest promotion candidates have unmet dependencies (S057 on S056 IN_REVIEW; S076 on S060 PLANNED; S081 on S053 IN_REVIEW + S058 PLANNED).
-Overlap check: Live open PRs rechecked 2026-12-18 (main `25c01f31`): sole open PR is draft #1452 (forge-agent Preview Connect, disjoint scope) plus the S074 implementation PR from this lane. Issue #927 overlap reconciled in the S074 plan.
-Startup prompt: After Billy places EMAIL_OUTBOX_SEALING_KEY (staging Preview/staging + Production, distinct values, tradeos-costbook), remove the S074 PR do-not-merge hold and merge at the bar while holding/rolling back the production alias on the previous deployment (both migration workflows refuse non-main refs and the feature branch is not auto-deployed, so neither staging nor production migration can run from the PR branch first, and staging proof is not a pre-merge gate without a separately approved staging-only path); dispatch the staging migration workflow from `main`, promote staging, and run synthetic invite/reset/portal dispatch proof; have Billy approve the production-environment migration run triggered by the merge, verify `/ready` (43 pairs) on the new deployment, and only then promote it to the production alias. Do not mark S074 DONE without retained staging evidence.
+Eligibility: No numbered sprint is `READY`; S057 is `IN_REVIEW` (implementation 2026-12-20, branch `feat/s057-mobile-field-execution-certification`; retained full non-production `s057` run owed before DONE). No sprint is `READY`; no other `PLANNED` sprint has all dependencies DONE. S074 is `IN_REVIEW` (implementation merged as PR #1472; retained synthetic staging evidence owed before DONE). S052 + S059 + S056 all DONE; beta GO decision remains Billy's (founder dogfooding only).
+Dependencies: S057 depends on S056 (DONE 2026-12-19). Nearest later candidates have unmet dependencies (S058 on S053/S054/S057; S076 on S060 PLANNED; S081 on S053 IN_REVIEW + S058 PLANNED).
+Overlap check: Live open PRs rechecked 2026-12-20 (main `8b687c23`): zero open PRs; no S057 remote branch; no live S057 lane.
+Startup prompt: Merge the S057 implementation PR at the bar, promote staging (nine-file delta exactly 137+/6−), update `BETA_RC_DEPLOYMENT_SHA`, dispatch the retained full non-production `s057` Beta Evidence run (`mode=full, scenario=s057, target_environment=staging, use_test_org=true`, TEST Org `smoke_org_id`, staging `expected_sha`), and mark S057 DONE only on a passing retained run. Stop for founder review if passing evidence needs a new lifecycle state, schema/migration, role/permission, auth/RBAC/RLS change, or offline policy.

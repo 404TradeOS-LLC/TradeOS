@@ -1770,6 +1770,146 @@ describe("JobsService", () => {
       expect(release).toBeLessThan(fallbackRead);
     });
 
+
+    it("S057: records exactly one audit event per field transition across the full technician day", async () => {
+      // dispatched -> traveling -> on_site -> paused -> on_site -> completed,
+      // each step by the assigned technician, each writing its audit event
+      // with actor and previous/new status metadata.
+      mockDb.job.findFirst
+        .mockResolvedValueOnce(rowWith("dispatched"))
+        .mockResolvedValueOnce(rowWith("traveling"))
+        .mockResolvedValueOnce(rowWith("on_site"))
+        .mockResolvedValueOnce(rowWith("paused"))
+        .mockResolvedValueOnce(rowWith("on_site"));
+      mockDb.job.update
+        .mockResolvedValueOnce(rowWith("traveling"))
+        .mockResolvedValueOnce(rowWith("on_site", { actualStart: new Date("2026-07-16T13:10:00.000Z") }))
+        .mockResolvedValueOnce(rowWith("paused"))
+        .mockResolvedValueOnce(rowWith("on_site"))
+        .mockResolvedValueOnce(rowWith("completed", {
+          actualStart: new Date("2026-07-16T13:10:00.000Z"),
+          actualEnd: new Date("2026-07-16T15:05:00.000Z"),
+          completedAt: new Date("2026-07-16T15:05:00.000Z"),
+          completedById: "tech-1",
+        }));
+      assignedTechnician();
+      const service = new JobsService(mockDb as never);
+
+      await service.startTravel("job-1", { orgId: "org-1", actor: techActor });
+      await service.arrive("job-1", { orgId: "org-1", actor: techActor });
+      await service.pause("job-1", { orgId: "org-1", actor: techActor, reason: "Waiting on parts" });
+      await service.resume("job-1", { orgId: "org-1", actor: techActor });
+      const completed = await service.complete("job-1", { orgId: "org-1", actor: techActor });
+
+      expect(completed.status).toBe("completed");
+      expect(completed.completedById).toBe("tech-1");
+      const events = mockDb.activityEvent.create.mock.calls.map(
+        (call: [{ data: { eventType: string; actorUserId: string; metadataJson: unknown } }]) => call[0].data
+      );
+      expect(events.map((event: { eventType: string }) => event.eventType)).toEqual([
+        "job.travel_started",
+        "job.arrived",
+        "job.paused",
+        "job.resumed",
+        "job.completed",
+      ]);
+      expect(events.every((event: { actorUserId: string }) => event.actorUserId === "tech-1")).toBe(true);
+      expect(events.map((event: { metadataJson: unknown }) => event.metadataJson)).toEqual([
+        { previousStatus: "dispatched", newStatus: "traveling" },
+        { previousStatus: "traveling", newStatus: "on_site" },
+        { previousStatus: "on_site", newStatus: "paused" },
+        { previousStatus: "paused", newStatus: "on_site" },
+        { previousStatus: "on_site", newStatus: "completed" },
+      ]);
+    });
+
+    it("S057: refuses a stale-revision field action with 409 and no update or activity", async () => {
+      mockDb.job.findFirst.mockResolvedValue(rowWith("traveling"));
+      assignedTechnician();
+      const service = new JobsService(mockDb as never);
+
+      await expect(
+        service.arrive("job-1", {
+          orgId: "org-1",
+          actor: techActor,
+          expectedUpdatedAt: new Date("2026-07-14T11:59:59.000Z"),
+        })
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(mockDb.job.update).not.toHaveBeenCalled();
+      expect(mockDb.activityEvent.create).not.toHaveBeenCalled();
+    });
+
+    it("S057: refuses a repeated complete with 409 and no second update or activity", async () => {
+      mockDb.job.findFirst.mockResolvedValue(rowWith("completed", {
+        completedAt: new Date("2026-07-16T15:05:00.000Z"),
+        completedById: "tech-1",
+      }));
+      assignedTechnician();
+      const service = new JobsService(mockDb as never);
+
+      await expect(
+        service.complete("job-1", { orgId: "org-1", actor: techActor })
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        message: "Job job-1 cannot transition from completed to completed",
+      });
+      expect(mockDb.job.update).not.toHaveBeenCalled();
+      expect(mockDb.activityEvent.create).not.toHaveBeenCalled();
+    });
+
+    it("S057: forbids technician manager actions (dispatch, cancel, reopen, schedule) with 403", async () => {
+      const service = new JobsService(mockDb as never);
+
+      await expect(
+        service.dispatch("job-1", { orgId: "org-1", actor: techActor })
+      ).rejects.toMatchObject({ statusCode: 403 });
+      await expect(
+        service.cancel("job-1", { orgId: "org-1", actor: techActor, reason: "No longer needed" })
+      ).rejects.toMatchObject({ statusCode: 403 });
+      await expect(
+        service.reopen("job-1", { orgId: "org-1", actor: techActor })
+      ).rejects.toMatchObject({ statusCode: 403, message: "Only owners and admins can reopen completed jobs" });
+      await expect(
+        service.schedule("job-1", {
+          orgId: "org-1",
+          actor: techActor,
+          scheduledStart: new Date("2026-07-17T13:00:00.000Z"),
+          scheduledEnd: new Date("2026-07-17T15:00:00.000Z"),
+        })
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(mockDb.job.update).not.toHaveBeenCalled();
+      expect(mockDb.activityEvent.create).not.toHaveBeenCalled();
+    });
+
+    it("S057: surfaces field notes on the detail payload with author attribution", async () => {
+      mockDb.job.findFirst.mockResolvedValue(rowWith("on_site"));
+      mockDb.comment.findMany.mockResolvedValue([
+        {
+          id: "note-1",
+          body: "Component replaced, site left clean.",
+          authorUserId: "tech-1",
+          createdAt: new Date("2026-07-16T14:00:00.000Z"),
+          updatedAt: new Date("2026-07-16T14:00:00.000Z"),
+        },
+      ]);
+      const service = new JobsService(mockDb as never);
+
+      const detail = await service.getById("org-1", "job-1", { userId: "tech-1", role: "technician" });
+
+      expect(mockDb.comment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { orgId: "org-1", entityType: "job", entityId: "job-1" } })
+      );
+      expect(detail.notes).toEqual([
+        {
+          id: "note-1",
+          body: "Component replaced, site left clean.",
+          authorUserId: "tech-1",
+          createdAt: "2026-07-16T14:00:00.000Z",
+          updatedAt: "2026-07-16T14:00:00.000Z",
+        },
+      ]);
+    });
+
     describe("optimistic-concurrency guard (expectedUpdatedAt)", () => {
       const staleToken = new Date("2026-07-13T12:00:00.000Z");
 
