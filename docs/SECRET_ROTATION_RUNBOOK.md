@@ -11,11 +11,11 @@ a 44-character value that was not canonical base64 of 32 bytes).
 Place two repo secrets in GitHub → repo → Settings → Secrets and
 variables → Actions:
 
-- `VERCEL_TOKEN` — a Vercel access token for the `billykshowalters`
+- `VERCELTOKEN` — a Vercel access token for the `billykshowalters`
   team. Vercel tokens are account/team-scoped; there is no per-project
   least-privilege option, so treat this token as production-grade:
   set an expiry, and rotate it by replacing the repo secret.
-- `GH_SECRETS_PAT` — a fine-grained personal access token scoped to
+- `GITHUBPAT_TOKEN` — a fine-grained personal access token scoped to
   `404TradeOS-LLC/TradeOS` only, with repository permission
   **Secrets: Read and write** (and nothing else). Set an expiry.
 
@@ -91,7 +91,7 @@ repo secret, so sync those two together:
 - Ambiguous existing Vercel scope (e.g. an unscoped Preview entry for
   the same key) fails closed — rescope/remove it in the dashboard
   first.
-- `VERCEL_TOKEN` and `GH_SECRETS_PAT` are themselves secrets Billy
+- `VERCELTOKEN` and `GITHUBPAT_TOKEN` are themselves secrets Billy
   places and rotates manually; if either leaks, revoke it first, then
   rotate everything it could have touched.
 - This workflow does not weaken the passwords hard gate: human
