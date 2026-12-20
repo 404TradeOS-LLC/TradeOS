@@ -522,6 +522,63 @@ describe("jobsController", () => {
     await expect(jobsController.createFromAcceptedProposal(req, responseDouble())).rejects.toThrow();
     expect(createFromAcceptedProposal).not.toHaveBeenCalled();
   });
+  it("S057: creates a field note attributed to the assigned technician after the scoped job read", async () => {
+    getById.mockResolvedValue({ id: "job-1" });
+    const { prisma } = jest.requireMock("../db/client") as {
+      prisma: { comment: { create: jest.Mock; findMany: jest.Mock } };
+    };
+    prisma.comment.create.mockResolvedValue({
+      id: "note-1",
+      orgId: "org-1",
+      entityType: "job",
+      entityId: "job-1",
+      body: "Component replaced, site left clean.",
+      authorUserId: "tech-1",
+    });
+    const req = {
+      params: { jobId: "job-1" },
+      body: { body: "Component replaced, site left clean." },
+      orgId: "org-1",
+      auth: { userId: "tech-1", orgId: "org-1", role: "technician" },
+    } as any;
+    const res = responseDouble();
+
+    await jobsController.addNote(req, res);
+
+    // The assignment-scoped detail read gates the write: an unassigned or
+    // foreign job 404s there before any note row exists.
+    expect(getById).toHaveBeenCalledWith("org-1", "job-1", (req as any).auth);
+    expect(prisma.comment.create).toHaveBeenCalledWith({
+      data: {
+        orgId: "org-1",
+        entityType: "job",
+        entityId: "job-1",
+        body: "Component replaced, site left clean.",
+        authorUserId: "tech-1",
+      },
+    });
+    expect((res as any).status).toHaveBeenCalledWith(201);
+  });
+
+  it("S057: refuses field notes when the scoped job read denies the technician", async () => {
+    const denied = Object.assign(new Error("Job job-1 not found"), { statusCode: 404 });
+    getById.mockRejectedValue(denied);
+    const { prisma } = jest.requireMock("../db/client") as {
+      prisma: { comment: { create: jest.Mock; findMany: jest.Mock } };
+    };
+    const req = {
+      params: { jobId: "job-1" },
+      body: { body: "Unassigned note probe" },
+      orgId: "org-1",
+      auth: { userId: "tech-1", orgId: "org-1", role: "technician" },
+    } as any;
+
+    await expect(jobsController.addNote(req, responseDouble())).rejects.toMatchObject({ statusCode: 404 });
+    await expect(jobsController.listNotes(req, responseDouble())).rejects.toMatchObject({ statusCode: 404 });
+    expect(prisma.comment.create).not.toHaveBeenCalled();
+    expect(prisma.comment.findMany).not.toHaveBeenCalled();
+  });
+
 });
 
 function responseDouble() {
