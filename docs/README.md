@@ -38,8 +38,8 @@ related_code:
   - .github/workflows/preview-database-url-drift.yml  # drift issues are filed unlabeled (the type:bug/area:backend labels do not exist as GitHub labels)
   - .github/workflows/storage-bucket-policy-verify.yml  # nightly read-only bucket/policy assertion; scheduled production BLOCKED until owner provisions PRODUCTION_STORAGE_VERIFY_DATABASE_URL
   - .github/workflows/email-outbox-dispatch.yml  # S074 10-minute retry cadence (Billy Dec 19); records BLOCKED until owner places repo secret CRON_SECRET; daily Vercel Cron backstop
-  - .github/workflows/secret-rotation.yml  # CI-generated secret rotation (Billy Dec 20); allowlist only, dispatch from main, values never seen by agents/humans; Vercel upsert confirmed by updatedAt advance; see docs/SECRET_ROTATION_RUNBOOK.md
-  - docs/SECRET_ROTATION_RUNBOOK.md  # one-time token placement + sealing-key/CRON_SECRET rotation procedures
+  - .github/workflows/secret-rotation.yml  # CI-generated secret rotation (Billy Dec 20); allowlist only incl. Layerbase reader -> abc-sandbox env secret, dispatch from main, values never seen by agents/humans; Vercel upsert confirmed by updatedAt advance; see docs/SECRET_ROTATION_RUNBOOK.md
+  - docs/SECRET_ROTATION_RUNBOOK.md  # one-time token placement + sealing-key/CRON_SECRET/Layerbase-reader rotation procedures
   - .github/workflows/sprint-governance.yml
   - .github/workflows/migration-safety.yml
   - .github/workflows/provision-staging-s052-identities.yml
