@@ -681,6 +681,10 @@ test("S057 evidence is opt-in, fixture-gated, and cannot pass without explicit f
     /getByRole\("alert"\)\.filter\(\{\s*hasText: \/\^Add a reason before pausing the job\\\.\$\/,\s*\}\)/,
   );
   assert.doesNotMatch(s057Field, /locator\('\[role="alert"\]:visible'\)/);
+  // `note` is the notes-list entry; note.body is its text string, so
+  // note.body.id is always undefined (run 50682046113 ownerSeesAllWorkAndNote).
+  assert.doesNotMatch(s057Field, /note\.body\.id/);
+  assert.match(s057Field, /entry\.id === note\.id && entry\.authorUserId === technicianUserId/);
   assert.match(s057Field, /__tradeosLoginFilmFinished/);
   assert.match(s057Field, /fullPage: true/);
   assert.match(s057Field, /s057-field-assigned/);
