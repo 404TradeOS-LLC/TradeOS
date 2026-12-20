@@ -772,9 +772,14 @@ try {
       waitUntil: "networkidle",
       timeout: 60_000,
     });
+    // The completion section's eyebrow label is CSS-uppercased, so
+    // innerText carries it in all caps and a case-sensitive title-case
+    // expectation can never match (run 50684433017, job title present,
+    // 28/30). Assert the sentence-case line from the same
+    // completed-only section instead.
     await captureSurface(technicianPage, viewport, "09d", "s057-field-completed", [
       jobTitle,
-      "Field complete",
+      "Field work is complete.",
       noteBody,
     ]);
     checks[`fieldCompletedContext${viewport.name}`] = true;
