@@ -753,14 +753,17 @@ try {
   // Role separation, owner side: the owner sees all work in the org,
   // including the unassigned job and the technician's field note.
   const ownerUnassigned = await api(ownerContext, "GET", `/api/proxy/jobs/${unassignedJobId}`);
+  // `note` is the notes-list entry itself, so its id is note.id; its body
+  // field is the note text string (reading an id off that string was
+  // always undefined and failed this check on run 50682046113 despite
+  // the owner read returning 200).
+  const ownerSeesNote = (ownerDetail.body?.notes ?? []).some(
+    (entry) => entry.id === note.id && entry.authorUserId === technicianUserId,
+  );
   check(
     "ownerSeesAllWorkAndNote",
-    ownerUnassigned.status === 200 &&
-      ownerUnassigned.body?.id === unassignedJobId &&
-      (ownerDetail.body?.notes ?? []).some(
-        (entry) => entry.id === note.body.id && entry.authorUserId === technicianUserId,
-      ),
-    `owner visibility assertion failed: unassigned read HTTP ${ownerUnassigned.status}`,
+    ownerUnassigned.status === 200 && ownerUnassigned.body?.id === unassignedJobId && ownerSeesNote,
+    `owner visibility assertion failed: unassigned read HTTP ${ownerUnassigned.status}, owner detail HTTP ${ownerDetail.status}, ownerSeesNote=${ownerSeesNote}`,
   );
 
   // Completed Field context at the acceptance widths.
