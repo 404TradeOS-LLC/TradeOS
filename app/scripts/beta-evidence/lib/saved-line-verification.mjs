@@ -24,11 +24,13 @@ export function matchesReviewedSavedLine({ acknowledgement, reviewed, saved }) {
   const savedDescription = String(saved.description ?? "").trim();
   const acknowledgedDescription = String(acknowledgement.description ?? "").trim();
 
+  // Scope-parsed and reference-priced suggestions apply as custom lines:
+  // no reviewed target, and the saved row must carry neither target id.
   const targetMatches = reviewed.targetKind === "assembly"
     ? saved.assemblyId === reviewed.targetId
     : reviewed.targetKind === "costItem"
       ? saved.costItemId === reviewed.targetId
-      : false;
+      : !reviewed.targetKind && !reviewed.targetId && !saved.assemblyId && !saved.costItemId;
 
   return reviewed.status === "accepted" &&
     Boolean(acknowledgement.lineItemId) &&

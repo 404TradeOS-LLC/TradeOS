@@ -1312,6 +1312,18 @@ test("S053 saved-line evidence compares the persisted row with the reviewed requ
   assert.equal(renderedVerifiedRowMatches("Deck framing\\n1.2346 LF · saved line matched the reviewed assembly", acknowledgement), true);
   assert.equal(renderedVerifiedRowMatches("Different line\\n1.2346 LF", acknowledgement), false);
   assert.equal(renderedVerifiedRowMatches("Deck framing\\n11.2346 LF", acknowledgement), false);
+  // Scope-parsed / reference-priced suggestions apply as custom lines with
+  // no target on either side; a saved row carrying a target must not match.
+  assert.equal(matchesReviewedSavedLine({
+    acknowledgement,
+    reviewed: { ...reviewed, targetKind: null, targetId: null },
+    saved: { ...saved, assemblyId: null, costItemId: null },
+  }), true);
+  assert.equal(matchesReviewedSavedLine({
+    acknowledgement,
+    reviewed: { ...reviewed, targetKind: null, targetId: null },
+    saved,
+  }), false);
   assert.equal(matchesReviewedSavedLine({ acknowledgement, reviewed, saved: { ...saved, assemblyId: "other" } }), false);
   assert.equal(matchesReviewedSavedLine({ acknowledgement, reviewed, saved: { ...saved, description: "Other" } }), false);
   assert.equal(matchesReviewedSavedLine({ acknowledgement, reviewed, saved: { ...saved, quantity: 1.2345 } }), false);
