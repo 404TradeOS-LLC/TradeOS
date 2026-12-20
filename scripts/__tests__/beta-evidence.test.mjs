@@ -658,13 +658,23 @@ test("S057 evidence is opt-in, fixture-gated, and cannot pass without explicit f
     "ownerSeesAllWorkAndNote",
     "fieldCompletedContext390",
     "fieldCompletedContext768",
+    "fieldUiLifecycle390",
+    "fieldUiLifecycle768",
+    "fieldUiRefusedActionVisible",
   ]) {
     assert.match(s057Field, new RegExp(checkName), `s057 script missing check ${checkName}`);
     assert.match(validator, new RegExp(`"${checkName}"`), `validator missing S057 check ${checkName}`);
   }
-  for (const route of ["start-travel", "arrive", "pause", "resume", "complete", "notes"]) {
+  for (const route of ["start-travel", "arrive", "pause", "complete", "notes"]) {
     assert.ok(s057Field.includes(`/api/proxy/jobs/\${jobId}/${route}`), `s057 script missing route ${route}`);
   }
+  // Permitted transitions are driven through the Field UI at 390/768, with
+  // a visible refused action; login waits out the entry film like auth-setup.
+  for (const button of ["Start travel", "Arrived", "Pause work", "Resume work", "Complete job", "Add note"]) {
+    assert.ok(s057Field.includes(`"${button}"`), `s057 script missing Field UI action ${button}`);
+  }
+  assert.match(s057Field, /__tradeosLoginFilmFinished/);
+  assert.match(s057Field, /fullPage: true/);
   assert.match(s057Field, /s057-field-assigned/);
   assert.match(s057Field, /s057-field-completed/);
   assert.match(s057Field, /s057-field-report\.json/);

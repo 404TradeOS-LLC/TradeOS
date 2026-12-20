@@ -103,6 +103,9 @@ const checks = {
   ownerSeesAllWorkAndNote: false,
   fieldCompletedContext390: false,
   fieldCompletedContext768: false,
+  fieldUiLifecycle390: false,
+  fieldUiLifecycle768: false,
+  fieldUiRefusedActionVisible: false,
 };
 
 const report = {
@@ -152,7 +155,39 @@ async function api(context, method, route, data) {
 
 async function signIn(page, email, password, label) {
   try {
+    // Watch the login-film intro from the start of navigation (same
+    // readiness handling as auth-setup.mjs): the default-motion film holds
+    // .entry-content inert for four seconds, and filling during that
+    // interval does not populate React credential state.
+    await page.addInitScript(() => {
+      const noteIntroState = () => {
+        const entry = document.querySelector(".entry-content");
+        if (!entry) return;
+        if (entry.hasAttribute("inert")) {
+          window.__tradeosLoginFilmSeen = true;
+        } else if (window.__tradeosLoginFilmSeen === true) {
+          window.__tradeosLoginFilmFinished = true;
+        }
+      };
+      new MutationObserver(noteIntroState).observe(document, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["inert"],
+      });
+      noteIntroState();
+    });
     await page.goto(new URL("/login", parsedBaseUrl).toString(), { waitUntil: "networkidle", timeout: 60_000 });
+    await page.waitForFunction(
+      () => {
+        const el = document.querySelector(".entry-content");
+        if (!el || el.hasAttribute("inert")) return false;
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return true;
+        return window.__tradeosLoginFilmFinished === true;
+      },
+      undefined,
+      { timeout: 30_000 },
+    );
     await page.locator('[name="email"]').fill(email);
     await page.locator('[name="password"]').fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
@@ -192,8 +227,26 @@ async function captureSurface(page, viewport, sequence, checkpointName, expected
   const screenshotDir = path.join(outDir, viewport.name, "screenshots");
   await fs.mkdir(screenshotDir, { recursive: true });
   const file = screenshotFileName(viewport.name, sequence, checkpointName);
-  await page.screenshot({ path: path.join(screenshotDir, file), fullPage: false });
+  // Full-page capture: the briefing and field notes sit below the fold at
+  // 390/768, and the retained image must itself contain the context the
+  // check claims, not only the DOM text behind it.
+  await page.screenshot({ path: path.join(screenshotDir, file), fullPage: true });
   report.screenshots.push({ viewport: viewport.name, checkpoint: checkpointName, file });
+}
+
+// Drive one lifecycle transition through the shipped Field UI at the given
+// width, so 390/768 browser evidence proves the controls themselves work —
+// not only the API behind them. The server action redirects back to the
+// job with updated=1 on success and renders a visible alert on refusal.
+async function uiFieldAction(page, viewport, jobId, buttonName) {
+  await page.setViewportSize({ width: viewport.width, height: viewport.height });
+  await page.goto(new URL(`/field?job=${jobId}`, parsedBaseUrl).toString(), {
+    waitUntil: "networkidle",
+    timeout: 60_000,
+  });
+  await page.getByRole("button", { name: buttonName, exact: true }).click();
+  await page.waitForURL(/\/field\?job=[^&]+&updated=1/, { timeout: 60_000 });
+  await page.waitForLoadState("networkidle");
 }
 
 const suffix = String(runId).replace(/[^a-zA-Z0-9-]/g, "-");
@@ -465,15 +518,21 @@ try {
     `ineligible actions from dispatched were not all refused 409 (${ineligible.join(", ")}); status=${afterIneligible.body?.status ?? "missing"}`,
   );
 
-  // Start travel from dispatched, then prove a repeat and a stale-revision
-  // write both fail closed without moving the job.
-  const traveling = await api(technicianContext, "POST", `/api/proxy/jobs/${jobId}/start-travel`, {
-    expectedUpdatedAt: dispatchedRevision,
-  });
+  // Permitted lifecycle actions are driven through the shipped Field UI at
+  // the acceptance widths (390: start travel, pause, complete; 768: arrive,
+  // resume), with API reads verifying each persisted state. API probes below
+  // keep covering refusal, retry, and scoping contracts.
+  const viewport390 = evidenceViewports.find((viewport) => viewport.name === "390");
+  const viewport768 = evidenceViewports.find((viewport) => viewport.name === "768");
+
+  // Start travel from dispatched through the 390px Field UI, then prove a
+  // repeat and a stale-revision write both fail closed without moving it.
+  await uiFieldAction(technicianPage, viewport390, jobId, "Start travel");
+  const traveling = await api(technicianContext, "GET", `/api/proxy/jobs/${jobId}`);
   check(
     "startTravelSucceeds",
     traveling.status === 200 && traveling.body?.status === "traveling",
-    `start-travel assertion failed: HTTP ${traveling.status}`,
+    `start-travel assertion failed: HTTP ${traveling.status}, status=${traveling.body?.status ?? "missing"}`,
   );
 
   const repeatedTravel = await api(technicianContext, "POST", `/api/proxy/jobs/${jobId}/start-travel`, {});
@@ -494,11 +553,12 @@ try {
     `stale-revision arrive returned HTTP ${staleArrive.status}, expected 409 with status traveling`,
   );
 
-  const arrived = await api(technicianContext, "POST", `/api/proxy/jobs/${jobId}/arrive`, {});
+  await uiFieldAction(technicianPage, viewport768, jobId, "Arrived");
+  const arrived = await api(technicianContext, "GET", `/api/proxy/jobs/${jobId}`);
   check(
     "arriveSucceeds",
     arrived.status === 200 && arrived.body?.status === "on_site" && typeof arrived.body?.actualStart === "string",
-    `arrive assertion failed: HTTP ${arrived.status}`,
+    `arrive assertion failed: HTTP ${arrived.status}, status=${arrived.body?.status ?? "missing"}`,
   );
 
   const pauseNoReason = await api(technicianContext, "POST", `/api/proxy/jobs/${jobId}/pause`, {});
@@ -509,34 +569,61 @@ try {
     `pause without reason returned HTTP ${pauseNoReason.status}, expected 400 with status on_site`,
   );
 
-  // Field note persists and is attributable to the technician, through both
-  // the notes endpoint and the job detail payload the Field workspace reads.
-  const note = await api(technicianContext, "POST", `/api/proxy/jobs/${jobId}/notes`, { body: noteBody });
+  // Browser-driven refused action at 390px: pausing without a reason in the
+  // Field UI renders a visible alert and leaves the job on site.
+  await technicianPage.setViewportSize({ width: viewport390.width, height: viewport390.height });
+  await technicianPage.goto(new URL(`/field?job=${jobId}`, parsedBaseUrl).toString(), {
+    waitUntil: "networkidle",
+    timeout: 60_000,
+  });
+  await technicianPage.getByRole("button", { name: "Pause work", exact: true }).click();
+  const pauseAlert = technicianPage.locator('[role="alert"]:visible').first();
+  await pauseAlert.waitFor({ state: "visible", timeout: 30_000 });
+  const pauseAlertText = (await pauseAlert.innerText()).trim();
+  const afterUiPauseRefusal = await api(technicianContext, "GET", `/api/proxy/jobs/${jobId}`);
+  check(
+    "fieldUiRefusedActionVisible",
+    /add a reason before pausing/i.test(pauseAlertText) && afterUiPauseRefusal.body?.status === "on_site",
+    `UI pause refusal was not visible or moved the job: alert="${pauseAlertText}", status=${afterUiPauseRefusal.body?.status ?? "missing"}`,
+  );
+
+  // Field note through the 390px Field UI; it must persist and be
+  // attributable to the technician through both the notes endpoint and the
+  // job detail payload the Field workspace reads.
+  await technicianPage.getByLabel("Job note", { exact: true }).fill(noteBody);
+  await technicianPage.getByRole("button", { name: "Add note", exact: true }).click();
+  await technicianPage.waitForURL(/\/field\?job=[^&]+&updated=1/, { timeout: 60_000 });
+  await technicianPage.waitForLoadState("networkidle");
   const notesList = await api(technicianContext, "GET", `/api/proxy/jobs/${jobId}/notes`);
+  const note = (Array.isArray(notesList.body) ? notesList.body : []).find((entry) => entry.body === noteBody);
   const detailWithNote = await api(technicianContext, "GET", `/api/proxy/jobs/${jobId}`);
   check(
     "fieldNotePersistsAttributable",
-    note.status === 201 &&
-      uuidPattern.test(note.body?.id ?? "") &&
-      note.body?.authorUserId === technicianUserId &&
-      notesList.status === 200 &&
-      (Array.isArray(notesList.body) ? notesList.body : []).some(
-        (entry) => entry.id === note.body.id && entry.body === noteBody && entry.authorUserId === technicianUserId,
-      ) &&
+    notesList.status === 200 &&
+      Boolean(note) &&
+      uuidPattern.test(note.id ?? "") &&
+      note.authorUserId === technicianUserId &&
       (detailWithNote.body?.notes ?? []).some(
-        (entry) => entry.id === note.body.id && entry.authorUserId === technicianUserId,
+        (entry) => entry.id === note.id && entry.authorUserId === technicianUserId,
       ),
-    `field note assertion failed: create HTTP ${note.status}, list HTTP ${notesList.status}`,
+    `field note assertion failed: list HTTP ${notesList.status}`,
   );
-  report.records.noteId = note.body.id;
+  report.records.noteId = note.id;
 
-  const paused = await api(technicianContext, "POST", `/api/proxy/jobs/${jobId}/pause`, {
-    reason: "S057 certification pause: waiting on a part",
+  // Pause with a reason through the 390px Field UI.
+  await technicianPage.goto(new URL(`/field?job=${jobId}`, parsedBaseUrl).toString(), {
+    waitUntil: "networkidle",
+    timeout: 60_000,
   });
+  await technicianPage.getByLabel("Pause reason", { exact: true }).fill("S057 certification pause: waiting on a part");
+  await technicianPage.getByRole("button", { name: "Pause work", exact: true }).click();
+  await technicianPage.waitForURL(/\/field\?job=[^&]+&updated=1/, { timeout: 60_000 });
+  await technicianPage.waitForLoadState("networkidle");
+  const paused = await api(technicianContext, "GET", `/api/proxy/jobs/${jobId}`);
   check(
     "pauseSucceeds",
     paused.status === 200 && paused.body?.status === "paused",
-    `pause assertion failed: HTTP ${paused.status}`,
+    `pause assertion failed: HTTP ${paused.status}, status=${paused.body?.status ?? "missing"}`,
   );
 
   const completeFromPaused = await api(technicianContext, "POST", `/api/proxy/jobs/${jobId}/complete`, {});
@@ -547,14 +634,17 @@ try {
     `complete from paused returned HTTP ${completeFromPaused.status}, expected 409 with status paused`,
   );
 
-  const resumed = await api(technicianContext, "POST", `/api/proxy/jobs/${jobId}/resume`, {});
+  await uiFieldAction(technicianPage, viewport768, jobId, "Resume work");
+  const resumed = await api(technicianContext, "GET", `/api/proxy/jobs/${jobId}`);
   check(
     "resumeSucceeds",
     resumed.status === 200 && resumed.body?.status === "on_site",
-    `resume assertion failed: HTTP ${resumed.status}`,
+    `resume assertion failed: HTTP ${resumed.status}, status=${resumed.body?.status ?? "missing"}`,
   );
+  checks.fieldUiLifecycle768 = true;
 
-  const completed = await api(technicianContext, "POST", `/api/proxy/jobs/${jobId}/complete`, {});
+  await uiFieldAction(technicianPage, viewport390, jobId, "Complete job");
+  const completed = await api(technicianContext, "GET", `/api/proxy/jobs/${jobId}`);
   check(
     "completeSucceeds",
     completed.status === 200 &&
@@ -562,8 +652,9 @@ try {
       completed.body?.completedById === technicianUserId &&
       typeof completed.body?.completedAt === "string" &&
       typeof completed.body?.actualEnd === "string",
-    `complete assertion failed: HTTP ${completed.status}`,
+    `complete assertion failed: HTTP ${completed.status}, status=${completed.body?.status ?? "missing"}`,
   );
+  checks.fieldUiLifecycle390 = true;
 
   const repeatedComplete = await api(technicianContext, "POST", `/api/proxy/jobs/${jobId}/complete`, {});
   const afterRepeatedComplete = await api(technicianContext, "GET", `/api/proxy/jobs/${jobId}`);

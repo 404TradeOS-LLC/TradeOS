@@ -508,12 +508,15 @@ prove, in one run:
   next permitted action (`s057-field-assigned` screenshots), plus the
   completed context with the field note at 390/768
   (`s057-field-completed`);
-- permitted lifecycle actions succeed from eligible states —
-  `start-travel` from dispatched, `arrive` from traveling, `pause` (reason
-  required) and `complete` from on_site, `resume` from paused — and are
-  refused with HTTP 409 from ineligible states (arrive/pause/resume/
-  complete from dispatched; complete from paused), leaving the job status
-  unchanged;
+- permitted lifecycle actions succeed from eligible states, driven through
+  the shipped Field UI at the acceptance widths (390: start travel, pause,
+  complete, and the field note; 768: arrive, resume) with API reads
+  verifying each persisted state — and are refused with HTTP 409 from
+  ineligible states (arrive/pause/resume/complete from dispatched;
+  complete from paused), leaving the job status unchanged; a reasonless
+  pause in the Field UI renders a visible alert and does not move the job;
+  retained Field screenshots are full-page so the briefing and notes below
+  the fold are inside the image;
 - retry-safe errors: a repeated `start-travel`, a stale-`expectedUpdatedAt`
   `arrive`, a reasonless `pause` (HTTP 400), and a repeated `complete` all
   fail closed without corrupting state or duplicating audit events;

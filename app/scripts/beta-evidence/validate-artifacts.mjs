@@ -451,6 +451,9 @@ if (scenario === "s057") {
     "ownerSeesAllWorkAndNote",
     "fieldCompletedContext390",
     "fieldCompletedContext768",
+    "fieldUiLifecycle390",
+    "fieldUiLifecycle768",
+    "fieldUiRefusedActionVisible",
   ]) {
     if (s057FieldEvidence?.checks?.[checkName] !== true) {
       scenarioFailures.push(`field evidence: S057 check "${checkName}" did not pass`);
