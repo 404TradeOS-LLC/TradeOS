@@ -673,6 +673,14 @@ test("S057 evidence is opt-in, fixture-gated, and cannot pass without explicit f
   for (const button of ["Start travel", "Arrived", "Pause work", "Resume work", "Complete job", "Add note"]) {
     assert.ok(s057Field.includes(`"${button}"`), `s057 script missing Field UI action ${button}`);
   }
+  // The pause-refusal alert must be scoped by its exact product copy:
+  // Next.js renders an empty route-announcer alert that a bare
+  // [role="alert"]:visible .first() matches first (run 50679405560).
+  assert.match(
+    s057Field,
+    /getByRole\("alert"\)\.filter\(\{\s*hasText: \/\^Add a reason before pausing the job\\\.\$\/,\s*\}\)/,
+  );
+  assert.doesNotMatch(s057Field, /locator\('\[role="alert"\]:visible'\)/);
   assert.match(s057Field, /__tradeosLoginFilmFinished/);
   assert.match(s057Field, /fullPage: true/);
   assert.match(s057Field, /s057-field-assigned/);
