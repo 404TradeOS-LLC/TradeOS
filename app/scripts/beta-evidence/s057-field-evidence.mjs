@@ -577,7 +577,13 @@ try {
     timeout: 60_000,
   });
   await technicianPage.getByRole("button", { name: "Pause work", exact: true }).click();
-  const pauseAlert = technicianPage.locator('[role="alert"]:visible').first();
+  // Next.js also renders an empty route-announcer alert
+  // (#__next-route-announcer__), which a bare [role="alert"]:visible
+  // .first() matches ahead of the product alert (run 50679405560).
+  // Match only the explicit pause-refusal copy, as s052 does.
+  const pauseAlert = technicianPage.getByRole("alert").filter({
+    hasText: /^Add a reason before pausing the job\.$/,
+  });
   await pauseAlert.waitFor({ state: "visible", timeout: 30_000 });
   const pauseAlertText = (await pauseAlert.innerText()).trim();
   const afterUiPauseRefusal = await api(technicianContext, "GET", `/api/proxy/jobs/${jobId}`);
