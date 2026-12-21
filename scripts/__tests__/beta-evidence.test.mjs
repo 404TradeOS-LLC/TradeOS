@@ -1645,6 +1645,12 @@ test("S067 evidence is opt-in, fixture-gated, and cannot pass without explicit s
     assert.match(validator, new RegExp(`"${checkName}"`), `validator missing S067 check ${checkName}`);
   }
   assert.ok(s067ScheduleVisit.includes('a[href="/projects/${projectId}/intake?job=${jobId}"]'));
+  // Soft-navigation landing must wait for the rendered linked-Job
+  // section, not networkidle on the prefetched loading shell
+  // (run 50909342731, same pattern as S066 run 50908133187).
+  assert.match(s067ScheduleVisit, /waitForFunction\(/);
+  assert.match(s067ScheduleVisit, /linked intake did not forward the Job context/);
+  assert.match(s067ScheduleVisit, /landed="\$\{intakeExcerpt\}"/);
   assert.ok(s067ScheduleVisit.includes("/dispatch?mode=week"));
   assert.ok(s067ScheduleVisit.includes("Finish Visit will keep this capture linked to the Job."));
   assert.ok(s067ScheduleVisit.includes("Project-only visit"));
