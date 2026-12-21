@@ -101,6 +101,10 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## S058 invoice/payment certification — implementation (2026-12-21)
+
+Bounded `s058` Beta Evidence scenario built for the READY S058 sprint (invoice readiness/creation/issue, partial/full payment, derived overdue, voiding, permission failures, staff/customer presentation, foreign-invoice denial; staging synthetics only). Reproduced defect repaired in `CrmService.createPayment`: payments on paid/voided invoices and recorded payments exceeding the remaining balance now refuse `409` under the invoice row lock (concurrent final payment fails closed; no overpayment). S058 is not DONE until the retained full `s058` staging run passes after merge + staging promotion.
+
 ## Project Documents multi-file upload (2026-12-21, branch `feat/documents-multi-upload`)
 
 Project Documents accepts several photos/PDFs in one selection (picker `multiple`, drag-drop assigns dropped files, batch capped at 25, each file capped at 4MB by the server-action request limit, sent one bounded request per file) and attaches them in one pass with a per-file uploaded/failed list, replacing the 25 one-at-a-time uploads the Condo #3 photos took Dec 19. The batch authorizes once before the first file — session, tenant-scoped project-file preflight, and `crm.write` — then reuses the existing per-file Storage + metadata path with the same orphan cleanup, so gates are exactly as strong as single-file upload (which still works as a batch of one). Batch sequencing lives in `web/src/lib/project-document-upload-batch.ts` with executable tests (batch success, per-file failure not hiding successes, single-file, authorization refusal uploading nothing). Staging proof with synthetic files owed after merge + promotion.
