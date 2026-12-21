@@ -47,6 +47,7 @@ related_code:
   - .github/workflows/rc-smoke.yml
   - .github/workflows/repair-rc-beta-vercel.yml
   - .github/workflows/abc-catalog-rls-evidence.yml
+  - .github/workflows/logo-backfill-staging-evidence.yml
 ---
 
 # TradeOS Engineering Command Center
@@ -720,3 +721,4 @@ Treat a database-capacity pause as an incomplete run. Restore verified headroom 
 ## ABC catalog live RLS proof — #1331 thread-11 (2026-12-15)
 
 The #1331 thread-11 live RLS proof now has a dispatchable runner: `.github/workflows/abc-catalog-rls-evidence.yml` (manual `workflow_dispatch` only, job gated to `main`, exact confirmation `RUN_ABC_CATALOG_RLS_EVIDENCE`). It runs only `app/tests/abc-stored-catalog-rls.integration.ts` — forced RLS and grant shape on the four catalog tables, shared-catalog reader access, reader write denial, and writer synthetic-row insert/update behind the transaction-local flag — against the Layerbase staging catalog, reading `ABC_CATALOG_READ_DATABASE_URL` and `ABC_CATALOG_WRITE_DATABASE_URL` from the `abc-sandbox` environment. Pass criteria are fail-closed: a missing secret fails the step before Jest runs, and the result check requires at least one passed test with zero failures and zero pending/skipped tests, so the suite's skip-without-URLs behavior can never read as a pass. This workflow is the deliberate #1271 §2 exception that lets the reader URL into a GitHub environment; it stays out of the import workflow. Current blocker: the reader secret is not yet placed in `abc-sandbox` (owner action), so the proof has not run — do not mark thread-11 closed until a green dispatch on `main` is recorded.
+The #870 check 7 logo backfill dry run now has a governed staging operator shell: `.github/workflows/logo-backfill-staging-evidence.yml` (manual `workflow_dispatch` only, job gated to `main`, exact confirmation `RUN_870_LOGO_BACKFILL_DRY_RUN`, runs inside the `staging` environment). It proves the database identity is the staging project `qfbgdkbamfaasmtjfyru` before running anything, probes the org's logo state read-only, then runs `app/scripts/backfill-pdf-logo-references.ts` without `--apply` and asserts `writes=false`, plus the focused PDF-logo suites. `SUPABASE_SERVICE_ROLE_KEY` is deliberately absent from the staging environment, so a storage-URL-only logo reports `skippedUnverified`; TLS is `sslmode=require` (verify-full failed closed on dispatch 50735623451; Supabase CA pinning is separate hardening); see the governance boundary section before widening scope.

@@ -58,8 +58,9 @@ and the session records it cites.
     Partially Paid). This proves the production path on a real
     record; it is not a synthetic fixture and must not be repeated as
     a test procedure on customer records.
-  - Still owed from this flow family: documents download/delete
-    (Step 6 queue, §3).
+  - Documents download proved Dec 21, 2026 (Step 6, §3); documents
+    delete still owed — no delete control exists on the documents
+    tab (§2 partial, §3).
 - [x] **Onboarding at 390px** — staging proof on record (audit
   Sweep 4).
 - [x] **Customer and project CRUD** — staging proof on record.
@@ -85,6 +86,47 @@ and the session records it cites.
 - [x] **Costbook search** — staging proof on record.
 - [x] **Two-tenant isolation reads** — staging proof on record
   (foreign-tenant synthetic org).
+- [x] **Job expense receipts upload / download** — PASS on staging
+  Dec 21, 2026, synthetic TEST Org fixture `STEP6-b01cd588 Delete
+  Me`, staging API SHA `d8f43f0b` (`/health` before/after, `/ready`
+  green, schema 43). Real UI expense+receipt submit, receipt path in
+  own org/job/expense namespace, proxy download byte-identical
+  (attachment + nosniff + CSP sandbox), wrong-job 404, unauthenticated
+  401, invalid-bytes receipt rejected with visible form error and no
+  persisted expense. Expense voided in cleanup; storage object
+  orphaned by design (void has no storage-delete path) and recorded
+  for the synthetic sweep. Open legs, not claimed: foreign-org
+  identity and the storage-error logged-5xx/404 leg (§3). Was (c).
+- [x] **Logo / settings-asset upload + PDF logo; brand-asset
+  proxy** — PASS on staging Dec 21, 2026, synthetic TEST Org,
+  staging API SHA `d8f43f0b`. Real Brand Studio logo upload,
+  `logoUrl` = own-org `/api/brand-assets/<org>/logoUrl`, proxy
+  download byte-identical, unauthenticated 401, foreign-org path
+  404, synthetic invoice PDF embeds the logo image XObject,
+  external-URL logo renders the PDF with no image (company-name
+  fallback, never fetched), SVG upload rejected with `logoUrl`
+  unchanged. Cleanup note: the external-URL save cleared the asset
+  slot by design, so restoring the prior `logoUrl` string alone left
+  the proxy 404; the logo was re-uploaded and the proxy verified
+  200 byte-identical (TEST Org logo image is now the Step 6 fixture
+  image). Open leg, not claimed: non-admin upload denial (§3).
+  #870 check 7 remains separately blocked. Was (c).
+- [x] **Intake photo save / delete** — PASS on staging Dec 21,
+  2026, synthetic TEST Org fixture `STEP6-87094e8f Delete Me`,
+  staging API SHA `d8f43f0b`. Real UI intake save with two photos,
+  both persisted and byte-identical via the project-files proxy,
+  UI "Delete photo" removed exactly one, survivor still downloads
+  byte-identical, deleted photo proxy 404. Survivor metadata removed
+  in cleanup; its storage object orphaned and recorded. Open leg,
+  not claimed: uncertain-path preservation (fault injection; unit
+  coverage only, §3). Was (c).
+- [x] **Documents download** — PASS on staging Dec 21, 2026,
+  synthetic TEST Org fixture `STEP6-ffd68771 Delete Me`, staging
+  API SHA `d8f43f0b`. Real UI upload fixture, proxy download
+  byte-identical with inline disposition + nosniff + CSP sandbox +
+  `private, no-store`, cross-project file id 404, unauthenticated
+  401. Documents delete is **not** proved — see §2/§3. Was (c) as
+  part of "Documents download / delete".
 
 ## 2. Partial (b) and tests-only / none (c/d) flows
 
@@ -170,6 +212,18 @@ production writes.
 - [ ] **Settings save** (b) — partial. Proof needed: synthetic
   staging settings save round-trip across the main sections,
   including a rejected invalid value. Blocker: none known.
+- [ ] **Documents delete** (b) — download proved Dec 21, 2026 (§1,
+  §3); delete partial. Finding Dec 21: the project documents tab
+  has **no delete control** for non-photo files (live button
+  inventory: "More", "Upload document"; only the photo panel
+  exposes `deleteProjectFileAction`). Metadata DELETE via API
+  returned 204 and the proxy then 404s, but that orphans the
+  storage object; storage removal through `deleteProjectFileAction`
+  is proved for photos (§1 intake), not for a document. Proof
+  needed: a documents-tab delete control (product gap) exercised
+  end to end — metadata and storage object both gone — plus
+  read-only-identity denial. Was (c) as "Documents download /
+  delete".
 
 ### Tests only (c) / none (d)
 
@@ -189,16 +243,6 @@ production writes.
 - [ ] **Customer import** (c). Proof needed: synthetic staging import
   with valid, duplicate, and malformed rows; counts and errors
   verified. Blocker: none known.
-- [ ] **Documents download / delete** (c) — Step 6 queue (§3).
-- [ ] **Intake photo save / delete** (c) — Step 6 queue (§3).
-- [ ] **Job expense receipts upload / download** (c) — Step 6
-  queue (§3).
-- [ ] **Logo / settings-asset upload + PDF logo** (c) — Step 6
-  queue (§3); #870 check 7 (backfill dry run) separately blocked on
-  a staging-configured operator shell (Billy).
-- [ ] **Brand-asset proxy** (c) — covered by the §3 logo item's
-  download leg. Proof needed: synthetic staging brand-asset fetch
-  via proxy, foreign-org path denied. Blocker: none known.
 - [ ] **Project tasks / notes** (c). Proof needed: synthetic staging
   task and note create/edit/complete round-trip. Blocker: none
   known.
@@ -237,34 +281,51 @@ signed-in permission path, no customer records. Record per flow:
 date, staging SHA, fixture ids, steps, result, and cleanup
 verification. A flow flips to (a) in §1 only when that record exists.
 
-- [ ] **Receipts upload** — job expense with receipt image/PDF
-  uploaded, attach confirmed, expense shows receipt. Include a
-  forced-failure case proving the Step 1 logging now records the
-  error (no silent orphan).
-- [ ] **Receipts download** — receipt fetched through the proxy
-  route; foreign-org and wrong-job requests denied (404/403) before
-  any storage touch; storage error surfaces as a logged 5xx, not a
-  bare 404 (Step 1 fix).
-- [ ] **Logo / settings-asset upload** — admin uploads logo and a
-  brand asset; assets render in settings and via the brand-asset
-  proxy; non-admin upload denied; foreign-org proxy path denied.
-- [ ] **PDF logo** — invoice/proposal PDF generated on staging shows
-  the uploaded logo via the storage-reference path (#870 design);
-  external-URL logo falls back to company name; SVG logo rejected
-  for PDF in v1. (#870 check 7 backfill dry run remains separately
-  blocked on Billy's staging operator shell.)
-- [ ] **Documents download** — uploaded document downloaded through
-  the project-files proxy with correct content type; foreign-org
-  and cross-project file ids denied.
-- [ ] **Documents delete** — document deleted, metadata and storage
-  object both gone, list no longer shows it; delete by a read-only
-  identity denied.
-- [ ] **Intake photo save** — site-visit intake with photos saved
-  end to end (the path #1473 also broke), photos visible on the
-  project after reload.
-- [ ] **Intake photo delete / cleanup** — photo removed via intake
-  cleanup; uncertain-path preservation behavior verified (cleanup
-  must not delete objects it cannot attribute).
+**Run record Dec 21, 2026** (order c→d→a→b): staging API
+`/health` SHA `d8f43f0b5f694015bd580982444a20344fb2246a` before and
+after every proof (unchanged; staging not promoted by this lane),
+`/ready` green (schema 43) throughout. Synthetic TEST Org fixtures
+only, real signed-in UI legs for uploads/deletes. Result files
+(operator workspace): `c-documents-ffd68771.json` (download PASS,
+delete FAIL — no UI control), `d-intake-87094e8f.json` PASS,
+`a-receipts-b01cd588.json` PASS, `b-logo-pdf-ac5c7bcf.json` PASS.
+Cleanup: expenses voided, survivor/document metadata deleted,
+TEST Org logo re-uploaded after slot-clear (see §1); storage
+objects with no delete path (receipt, intake survivor, document)
+recorded as orphans for the logged synthetic sweep, and
+TAG-labelled customer/project fixtures remain for the same sweep.
+Legs named "open" below were not run (fixtures for non-admin /
+read-only / foreign-org identities not provisioned; fault
+injection not attempted) and are not claimed as passes.
+
+- [x] **Receipts upload** — PASS Dec 21, 2026 (§1). Forced-failure
+  leg: invalid receipt bytes rejected with the visible form error
+  "Receipt content does not match the supplied file format" and no
+  expense persisted; server-log line confirmation not recorded.
+- [x] **Receipts download** — PASS Dec 21, 2026 (§1): proxy
+  byte-identical, wrong-job 404, unauthenticated 401. Open legs:
+  foreign-org identity, storage-error logged-5xx/404 behavior.
+- [x] **Logo / settings-asset upload** — PASS Dec 21, 2026 (§1):
+  admin upload renders via brand-asset proxy, foreign-org path
+  404. Open leg: non-admin upload denied.
+- [x] **PDF logo** — PASS Dec 21, 2026 (§1): invoice PDF embeds
+  the uploaded logo via the storage-reference path; external-URL
+  logo falls back to company name with no image; SVG rejected.
+  (#870 check 7 backfill dry run remains separately blocked on
+  Billy's staging operator shell.)
+- [x] **Documents download** — PASS Dec 21, 2026 (§1): proxy
+  byte-identical, cross-project 404, unauthenticated 401. Open
+  leg: foreign-org identity.
+- [ ] **Documents delete** — NOT proved Dec 21, 2026: no delete
+  control exists on the documents tab for non-photo files (see
+  §2 partial). Metadata DELETE + proxy 404 verified; storage
+  object orphaned. Read-only denial not run.
+- [x] **Intake photo save** — PASS Dec 21, 2026 (§1): two photos
+  saved end to end via intake, byte-identical via proxy.
+- [x] **Intake photo delete / cleanup** — PASS Dec 21, 2026 (§1):
+  exactly one photo removed, survivor intact, deleted proxy 404.
+  Open leg: uncertain-path preservation (fault injection; unit
+  coverage only).
 
 ## 4. Policy-matrix KNOWN-GAP findings (Step 7 Suite A, #1480)
 
@@ -410,7 +471,10 @@ backlog tracks to completion:
 - [ ] Athena mutating-tool staging proofs (§2).
 - [ ] Portal remainder proofs when the customer-only shell / CO /
   offline-signature work merges (§2).
-- [ ] Step 6 storage proofs (§3) after merges and staging promotion.
+- [ ] Step 6 storage proofs (§3) — run Dec 21, 2026: receipts,
+  logo/PDF, intake, and documents download proved (§1); documents
+  delete remains, blocked on a documents-tab delete control (§2),
+  plus the open denial/fault-injection legs named in §3.
 - [ ] KNOWN-GAP fix decisions (§4), each with the DB-vs-app
   reachability assessment recorded before the fix PR.
 - [ ] Suite B (§5).

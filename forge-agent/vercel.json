@@ -1,4 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "npm run verify && npm run build:smoke && npm run smoke && npm run smoke:signed && npm run build"
+  "buildCommand": "npm run verify && npm run build:smoke && npm run smoke && npm run smoke:signed && npm run build",
+  "git": {
+    "deploymentEnabled": {
+      "**": false,
+      "feat/forge-*": true,
+      "main": true
+    }
+  },
+  "ignoreCommand": "sh vercel-ignore-build.sh"
 }

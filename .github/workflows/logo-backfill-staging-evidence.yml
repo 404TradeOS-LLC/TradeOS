@@ -1,0 +1,184 @@
+name: Logo backfill staging evidence (#870 check 7)
+
+# Dispatch-only, staging-only evidence for issue #870 check 7: the PDF logo
+# storage-reference backfill dry run from an application shell configured
+# for staging. This workflow is that shell: it runs inside the GitHub
+# `staging` environment where the staging secrets live, proves the database
+# identity is the staging project (qfbgdkbamfaasmtjfyru) before running
+# anything, and can never select production.
+#
+# Dry-run only: the backfill is invoked without --apply and this workflow
+# asserts writes=false in its summary. No secret values are printed; the
+# constructed app-role DATABASE_URL is masked and never echoed.
+#
+# TLS posture: sslmode=require, matching every other staging workflow and
+# the app runtime. verify-full was tried first (dispatch 50735623451) and
+# failed closed: the Supabase pooler certificate chains to the Supabase
+# root CA, which is not in the runner's system roots and is only
+# downloadable from the Supabase dashboard (Database Settings > SSL
+# Configuration, prod-ca-2021.crt); Prisma 6 also does not support
+# sslmode=verify-full. Pinning that CA is a separate hardening change.
+#
+# SUPABASE_SERVICE_ROLE_KEY is intentionally absent from the staging
+# environment. Without it, a logo recorded only as a storage URL cannot be
+# metadata-verified and the dry run reports it skippedUnverified; proxy,
+# external, and empty logo states plan correctly without it. The read-only
+# state probe runs first so the summary can be matched against the org's
+# actual logo state, per docs/operations/870-logo-staging-acceptance.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type RUN_870_LOGO_BACKFILL_DRY_RUN to run"
+        required: true
+        type: string
+      org_id:
+        description: "Staging organization UUID (default: TEST Org)"
+        required: false
+        type: string
+        default: "d86d0874-6ba3-4b06-94b6-bd0ae99fe532"
+      user_id:
+        description: "Staging owner/admin application user UUID"
+        required: false
+        type: string
+        default: "70c938f8-0b55-434b-8015-be6f2f0d094f"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: logo-backfill-staging-evidence
+  cancel-in-progress: false
+
+jobs:
+  check7:
+    name: "#870 check 7 backfill dry run (staging)"
+    # Trusted-main only: branch code never runs with staging secrets.
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'RUN_870_LOGO_BACKFILL_DRY_RUN'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 20
+    env:
+      STAGING_PROJECT_REF: qfbgdkbamfaasmtjfyru
+      ORG_ID: ${{ inputs.org_id }}
+      USER_ID: ${{ inputs.user_id }}
+    steps:
+      - name: Prove staging identity and construct app-role DATABASE_URL
+        shell: bash
+        env:
+          DATABASE_ADMIN_URL: ${{ secrets.STAGING_DATABASE_ADMIN_URL }}
+          APP_DB_ROLE_PASSWORD: ${{ secrets.STAGING_APP_DB_ROLE_PASSWORD }}
+          APP_DB_ROLE_NAME: ${{ vars.STAGING_APP_DB_ROLE_NAME }}
+        run: |
+          set -euo pipefail
+          test -n "${DATABASE_ADMIN_URL:-}" || { echo "::error::STAGING_DATABASE_ADMIN_URL is not set in the staging GitHub Environment."; exit 1; }
+          test -n "${APP_DB_ROLE_PASSWORD:-}" || { echo "::error::STAGING_APP_DB_ROLE_PASSWORD is not set in the staging GitHub Environment."; exit 1; }
+          test -n "${APP_DB_ROLE_NAME:-}" || { echo "::error::STAGING_APP_DB_ROLE_NAME is not set in the staging GitHub Environment."; exit 1; }
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from "node:fs";
+          const ref = process.env.STAGING_PROJECT_REF;
+          let url;
+          try { url = new URL(process.env.DATABASE_ADMIN_URL); }
+          catch { console.error("STAGING_DATABASE_ADMIN_URL is not a valid PostgreSQL URL."); process.exit(1); }
+          const directHost = `db.${ref}.supabase.co`;
+          const poolerHost = "aws-0-us-east-2.pooler.supabase.com";
+          const poolerUsername = decodeURIComponent(url.username);
+          const directMatch = url.hostname === directHost && (url.port === "" || url.port === "5432");
+          const poolerMatch = url.hostname === poolerHost &&
+            (url.port === "5432" || url.port === "6543") &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-z0-9]{20}$/.test(poolerUsername) &&
+            poolerUsername.endsWith("." + ref);
+          if (!["postgres:", "postgresql:"].includes(url.protocol) ||
+              url.pathname !== "/postgres" || !(directMatch || poolerMatch)) {
+            console.error("Refusing to run: STAGING_DATABASE_ADMIN_URL is not a verified staging database identity.");
+            process.exit(1);
+          }
+          console.log(`Verified staging database identity: project ref ${ref}, host ${url.hostname}; credentials were not printed.`);
+          // App-role URL for the backfill script (RLS session as tradeos_app).
+          const app = new URL(url.toString());
+          app.username = poolerMatch
+            ? `${process.env.APP_DB_ROLE_NAME}.${ref}`
+            : process.env.APP_DB_ROLE_NAME;
+          app.password = process.env.APP_DB_ROLE_PASSWORD;
+          app.searchParams.set("sslmode", "require");
+          if (poolerMatch) {
+            app.port = "6543";
+            app.searchParams.set("pgbouncer", "true");
+            app.searchParams.set("connection_limit", "1");
+          }
+          const appUrl = app.toString();
+          console.log(`::add-mask::${appUrl}`);
+          appendFileSync(process.env.GITHUB_ENV, `DATABASE_URL=${appUrl}\n`);
+          appendFileSync(process.env.GITHUB_ENV, `SUPABASE_URL=https://${ref}.supabase.co\n`);
+          NODE
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Read-only logo state probe (expected summary baseline)
+        shell: bash
+        env:
+          DATABASE_ADMIN_URL: ${{ secrets.STAGING_DATABASE_ADMIN_URL }}
+          PGSSLMODE: require
+        run: |
+          set -euo pipefail
+          PSQL_ADMIN_URL="${DATABASE_ADMIN_URL%%\?*}"
+          psql "$PSQL_ADMIN_URL" -X -v ON_ERROR_STOP=1 -v org="$ORG_ID" -At <<'SQL'
+          SELECT 'org_name=' || name FROM organizations WHERE id = :'org';
+          SELECT 'profile_logo_kind=' || CASE
+            WHEN logo_url IS NULL OR btrim(logo_url) = '' THEN 'empty'
+            WHEN logo_url LIKE '/api/brand-assets/%' THEN 'proxy'
+            WHEN logo_url LIKE '%/storage/v1/object/%' THEN 'storage-url'
+            ELSE 'external-or-other' END
+            FROM brand_profiles WHERE organization_id = :'org';
+          SELECT 'slot_row=' || CASE WHEN count(*) = 0 THEN 'absent'
+            ELSE 'present bucket=' || max(storage_bucket) ||
+                 ' path=' || max(storage_path) ||
+                 ' content_type=' || max(content_type) ||
+                 ' size_bytes=' || max(size_bytes) END
+            FROM settings_asset_uploads
+            WHERE org_id = :'org' AND asset_key = 'logoUrl';
+          SELECT 'logo_brand_assets=' || count(*) FROM brand_assets
+            WHERE organization_id = :'org' AND type IN ('logo', 'primary-logo');
+          SQL
+
+      - name: Install app dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: "Check 7: backfill dry run (no --apply, writes asserted false)"
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          summary="$(npx ts-node scripts/backfill-pdf-logo-references.ts --org-id "$ORG_ID" --user-id "$USER_ID" | tail -n 1)"
+          echo "backfill_summary=$summary"
+          SUMMARY="$summary" node --input-type=module <<'NODE'
+          const s = JSON.parse(process.env.SUMMARY);
+          if (s.status !== "dry-run" || s.writes !== false) {
+            console.error("Refusing evidence: backfill did not report a dry run with writes=false.");
+            process.exit(1);
+          }
+          console.log("Dry-run invariant holds: status=dry-run, writes=false. Nothing was written.");
+          NODE
+
+      - name: "Four logo cases: focused suites (storage ref, PDF by reference, external fallback, SVG rejection)"
+        working-directory: app
+        run: >-
+          node --max-old-space-size=4096 ./node_modules/jest/bin/jest.js --runInBand
+          tests/pdf-logo-reference.test.ts
+          tests/pdf-logo-storage.test.ts
+          tests/pdf-logo.test.ts
+          tests/documents.pdf-company-name.test.ts
+          tests/proposal-pdf-branding.test.ts

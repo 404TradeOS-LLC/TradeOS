@@ -7,5 +7,13 @@
       "schedule": "15 13 * * *"
     }
   ],
-  "buildCommand": "npm run check && npm test"
+  "buildCommand": "npm run check && npm test",
+  "git": {
+    "deploymentEnabled": {
+      "**": false,
+      "feat/forge-*": true,
+      "main": true
+    }
+  },
+  "ignoreCommand": "sh vercel-ignore-build.sh"
 }

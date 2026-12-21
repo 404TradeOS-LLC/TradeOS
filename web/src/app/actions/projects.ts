@@ -23,10 +23,19 @@ import { hasPermission } from "@/domain";
 import { FormActionState } from "./customers";
 import { parseZonedDateTimeLocal } from "@/lib/site-visit-scheduling";
 import { actionErrorMessage, logActionError } from "@/lib/action-errors";
+import {
+  MAX_DOCUMENTS_PER_BATCH,
+  runDocumentUploadBatch,
+  summarizeDocumentUploadResults,
+  type DocumentUploadResult,
+} from "@/lib/project-document-upload-batch";
 
 const MAX_PROJECT_PHOTOS = 4;
 const MAX_STANDARD_UPLOAD_BYTES = 6 * 1024 * 1024;
-const MAX_DOCUMENT_UPLOAD_BYTES = 12 * 1024 * 1024;
+// Bounded by the server-action request limit (web/next.config.ts
+// bodySizeLimit 4.25mb, under the hosted function payload cap): the client
+// sends one file per request, so each document must fit that request.
+const MAX_DOCUMENT_UPLOAD_BYTES = 4 * 1024 * 1024;
 
 export async function createProjectAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
   const token = await getSessionToken();
@@ -446,88 +455,139 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
   redirect(jobId ? `/projects/${projectId}/intake?job=${encodeURIComponent(jobId)}` : `/projects/${projectId}/intake`);
 }
 
-export async function uploadProjectDocumentAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+export type ProjectDocumentUploadState =
+  | {
+      error?: string;
+      uploadMessage?: string;
+      uploadResults?: DocumentUploadResult[];
+    }
+  | undefined;
+
+export async function uploadProjectDocumentAction(
+  _prev: ProjectDocumentUploadState,
+  formData: FormData,
+): Promise<ProjectDocumentUploadState> {
   const token = await getSessionToken();
   if (!token) return { error: "Authentication is required." };
   const projectId = String(formData.get("projectId") ?? "");
   const fileType = String(formData.get("fileType") ?? "document").trim();
-  const file = formData.get("file");
+  // One selection may carry several files under the same field name; a
+  // single-file selection is just a batch of one.
+  const files = formData.getAll("file").filter((entry): entry is File => entry instanceof File);
 
   if (!isSafeProjectId(projectId)) {
     return { error: "Invalid project." };
   }
 
-  if (!(file instanceof File) || file.size === 0) {
-    return { error: "Select a file to upload." };
+  if (files.length === 0 || files.every((file) => file.size === 0)) {
+    return { error: "Select at least one file to upload." };
   }
 
-  if (file.size > MAX_DOCUMENT_UPLOAD_BYTES) {
-    return { error: "Each document must be 12MB or smaller." };
+  if (files.length > MAX_DOCUMENTS_PER_BATCH) {
+    return { error: `Select ${MAX_DOCUMENTS_PER_BATCH} or fewer files at a time.` };
   }
 
   const bucket = PROJECT_FILES_BUCKET;
-  const storagePath = buildProjectFilePath(projectId, file.name);
-  let storageUploaded = false;
 
+  let results: DocumentUploadResult[];
   try {
-    await apiFetch<ProjectFile[]>(`/api/v1/projects/${projectId}/files`, { token });
+    results = await runDocumentUploadBatch(files, {
+      authorize: async () => {
+        await apiFetch<ProjectFile[]>(`/api/v1/projects/${projectId}/files`, { token });
 
-    // The list preflight above proves only crm.read. The Storage upload below
-    // is privileged (service-role), so require the same crm.write permission
-    // the metadata POST enforces BEFORE creating the object -- otherwise a
-    // read-only role could repeatedly orphan objects the cleanup helper
-    // deliberately preserves on ambiguous metadata failure.
-    const { currentRole } = await getOrganizationSettings(token);
-    if (!hasPermission(currentRole, "crm.write")) {
-      return { error: "You do not have permission to upload project documents." };
-    }
+        // The list preflight above proves only crm.read. The Storage upload
+        // below is privileged (service-role), so require the same crm.write
+        // permission the metadata POST enforces BEFORE creating any object --
+        // otherwise a read-only role could repeatedly orphan objects the
+        // cleanup helper deliberately preserves on ambiguous metadata
+        // failure. The batch authorizes once, before the first file, so
+        // every file in the batch sits behind the same gates as a
+        // single-file upload.
+        const { currentRole } = await getOrganizationSettings(token);
+        if (!hasPermission(currentRole, "crm.write")) {
+          throw new Error("You do not have permission to upload project documents.");
+        }
+      },
+      uploadOne: async (file) => {
+        if (file.size === 0) {
+          throw new Error("This file is empty.");
+        }
+        if (file.size > MAX_DOCUMENT_UPLOAD_BYTES) {
+          throw new Error("Each document must be 4MB or smaller.");
+        }
 
-    const supabase = createSupabaseAdminClient();
-    const fileBuffer = await file.arrayBuffer();
-    const { error: uploadError } = await supabase.storage.from(bucket).upload(storagePath, fileBuffer, {
-      contentType: file.type || undefined,
-      upsert: false,
-    });
+        const storagePath = buildProjectFilePath(projectId, file.name);
+        let storageUploaded = false;
+        try {
+          const supabase = createSupabaseAdminClient();
+          const fileBuffer = await file.arrayBuffer();
+          const { error: uploadError } = await supabase.storage.from(bucket).upload(storagePath, fileBuffer, {
+            contentType: file.type || undefined,
+            upsert: false,
+          });
 
-    if (uploadError) {
-      // No inner log: the outer catch logs once via actionErrorMessage.
-      throw new Error(uploadError.message);
-    }
-    storageUploaded = true;
+          if (uploadError) {
+            throw new Error(uploadError.message);
+          }
+          storageUploaded = true;
 
-    const fileUrl = buildStorageObjectUrl(bucket, storagePath, isPublicStorageBucket());
-    await apiFetch(`/api/v1/projects/${projectId}/files`, {
-      method: "POST",
-      token: token ?? undefined,
-      body: JSON.stringify({
-        fileType,
-        fileUrl,
-        fileName: file.name,
-        storagePath,
-      }),
+          const fileUrl = buildStorageObjectUrl(bucket, storagePath, isPublicStorageBucket());
+          await apiFetch(`/api/v1/projects/${projectId}/files`, {
+            method: "POST",
+            token,
+            body: JSON.stringify({
+              fileType,
+              fileUrl,
+              fileName: file.name,
+              storagePath,
+            }),
+          });
+        } catch (err) {
+          if (storageUploaded) {
+            try {
+              await cleanupUploadedProjectFileAfterMetadataFailure({
+                projectId,
+                storagePath,
+                listProjectFiles: () => apiFetch<ProjectFile[]>(`/api/v1/projects/${projectId}/files`, { token }),
+                removeStorage: async (path) => {
+                  const supabase = createSupabaseAdminClient();
+                  const { error: cleanupError } = await supabase.storage.from(bucket).remove([path]);
+                  if (cleanupError) throw new Error(cleanupError.message);
+                },
+              });
+            } catch (cleanupError) {
+              console.error("uploadProjectDocumentAction: confirmed-orphan storage cleanup failed", cleanupError);
+            }
+          }
+          throw err;
+        }
+      },
+      describeError: (err) =>
+        err instanceof Error &&
+        (err.message === "This file is empty." || err.message === "Each document must be 4MB or smaller.")
+          ? err.message
+          : actionErrorMessage(err, { action: "uploadProjectDocumentAction", projectId }),
     });
   } catch (err) {
-    if (storageUploaded) {
-      try {
-        await cleanupUploadedProjectFileAfterMetadataFailure({
-          projectId,
-          storagePath,
-          listProjectFiles: () => apiFetch<ProjectFile[]>(`/api/v1/projects/${projectId}/files`, { token }),
-          removeStorage: async (path) => {
-            const supabase = createSupabaseAdminClient();
-            const { error: cleanupError } = await supabase.storage.from(bucket).remove([path]);
-            if (cleanupError) throw new Error(cleanupError.message);
-          },
-        });
-      } catch (cleanupError) {
-        console.error("uploadProjectDocumentAction: confirmed-orphan storage cleanup failed", cleanupError);
-      }
-    }
-    return { error: actionErrorMessage(err, { action: "uploadProjectDocumentAction", projectId }) };
+    // Authorization (session project visibility / crm.write) failed before
+    // any file was touched, or the batch itself could not run.
+    return {
+      error:
+        err instanceof Error && err.message === "You do not have permission to upload project documents."
+          ? err.message
+          : actionErrorMessage(err, { action: "uploadProjectDocumentAction", projectId }),
+    };
   }
 
-  revalidatePath(`/projects/${projectId}`);
-  redirect(`/projects/${projectId}?tab=documents`);
+  const summary = summarizeDocumentUploadResults(results);
+  if (summary.uploaded > 0) {
+    revalidatePath(`/projects/${projectId}`);
+  }
+  return {
+    ...(summary.failed > 0 ? { error: summary.message } : {}),
+    uploadMessage: summary.message,
+    uploadResults: results,
+  };
 }
 
 export async function createProjectTaskAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {

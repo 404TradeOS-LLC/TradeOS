@@ -101,6 +101,10 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Project Documents multi-file upload (2026-12-21, branch `feat/documents-multi-upload`)
+
+Project Documents accepts several photos/PDFs in one selection (picker `multiple`, drag-drop assigns dropped files, batch capped at 25, each file capped at 4MB by the server-action request limit, sent one bounded request per file) and attaches them in one pass with a per-file uploaded/failed list, replacing the 25 one-at-a-time uploads the Condo #3 photos took Dec 19. The batch authorizes once before the first file — session, tenant-scoped project-file preflight, and `crm.write` — then reuses the existing per-file Storage + metadata path with the same orphan cleanup, so gates are exactly as strong as single-file upload (which still works as a batch of one). Batch sequencing lives in `web/src/lib/project-document-upload-batch.ts` with executable tests (batch success, per-file failure not hiding successes, single-file, authorization refusal uploading nothing). Staging proof with synthetic files owed after merge + promotion.
+
 ## S074 durable auth/portal email delivery — DONE (2026-12-20)
 
 CI-generated secret rotation (Billy approved; values generated/masked in-job, never seen) closed the sealing-key gate: staging sealing key run 50688624187, production sealing key run 50689138533, `CRON_SECRET` production+GitHub sync run 50689437060 — all SUCCESS (fix PR #1501 merged as main `1acb36c4`). Staging redeployed at `ab861af1` (`/ready` 43); retained synthetic proof PASS — invite 201, reset 200, portal 201, three `email_outbox` rows sent with provider IDs, sealed payload cleared. Production redeployed after each rotation (`/ready` 43); manual dispatch run 50689763787 `status ok, skippedConfiguration false`; first post-sync scheduled run 50691002487 succeeded 2026-12-20 22:51 UTC (scheduled spacing not yet observed at 10 minutes). S074 is DONE (see `docs/SPRINT_BACKLOG.md`); no customer records touched.
