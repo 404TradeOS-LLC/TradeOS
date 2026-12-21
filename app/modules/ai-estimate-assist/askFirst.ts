@@ -111,7 +111,7 @@ export function assessScopeFollowUpQuestions(
 
   if (/\b(?:roof|shingles?|re-?roof)\b/i.test(text)) {
     const roof = segmentsFor(text, /\b(?:roof|shingles?|re-?roof)\b/i);
-    if (!hasUnitIn(roof, "sq|squares?|sf|sq\.?\s*ft|square\s+(?:feet|foot)")) {
+    if (!hasUnitIn(roof, "sq|squares?|sf|sq\\.?\\s*ft|square\\s+(?:feet|foot)")) {
       add(
         "roof-area.v1",
         "How large is the roof — squares or footprint dimensions?",
@@ -129,7 +129,7 @@ export function assessScopeFollowUpQuestions(
 
   if (/\b(?:concrete|slab|driveway|patio)\b/i.test(text)) {
     const concrete = segmentsFor(text, /\b(?:concrete|slab|driveway|patio)\b/i);
-    if (!hasAreaIn(concrete) && !hasUnitIn(concrete, "cy|cubic\s+yards?")) {
+    if (!hasAreaIn(concrete) && !hasUnitIn(concrete, "cy|cubic\\s+yards?")) {
       add(
         "concrete-area.v1",
         "What are the slab dimensions (length × width)?",
@@ -147,7 +147,7 @@ export function assessScopeFollowUpQuestions(
 
   if (/\bfence\b/i.test(text)) {
     const fence = segmentsFor(text, /\bfence\b/i);
-    if (!hasUnitIn(fence, "lf|linear\s+(?:feet|foot)")) {
+    if (!hasUnitIn(fence, "lf|linear\\s+(?:feet|foot)")) {
       add(
         "fence-length.v1",
         "How many linear feet of fence?",
