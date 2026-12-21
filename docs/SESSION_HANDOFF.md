@@ -607,8 +607,8 @@ See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
 
 ## Next Eligible Sprint
 
-Sprint ID: NONE
-Eligibility: No numbered sprint is `READY`; S057 is `DONE` (2026-12-20, retained run 50688110226 PASSED 30/30 on staging `ab861af1`). No sprint is `READY`; no other `PLANNED` sprint has all dependencies DONE. S074 is `DONE` (2026-12-20, retained synthetic staging proof PASS after CI-generated secret rotation; see S074 DONE section above). S052 + S059 + S056 all DONE; beta GO decision remains Billy's (founder dogfooding only).
-Dependencies: S057 depends on S056 (DONE 2026-12-19). Nearest later candidates have unmet dependencies (S058 on S053/S054/S057; S076 on S060 PLANNED; S081 on S053 IN_REVIEW + S058 PLANNED).
-Overlap check: Live open PRs rechecked 2026-12-20 (main `8b687c23`): zero open PRs; no S057 remote branch; no live S057 lane.
-Startup prompt: No numbered sprint is READY (S057 and S074 are DONE 2026-12-20). Do not implement a PLANNED sprint without its own readiness promotion; work the open PR queue and unblocked plan items instead, and re-check sprint eligibility (nearest candidates S058 on S053/S054, S076 on S060, S081 on S053/S058) before promoting anything.
+Sprint ID: S054
+Eligibility: S054 is `READY` (promoted 2026-12-20; dependencies S052/S053/S059 DONE — S053 retained run 50698075151 PASS on staging `34604938`). Auto-start applies: begin implementation without waiting for Billy.
+Dependencies: S052 DONE, S053 DONE, S059 DONE.
+Overlap check: Live open PRs rechecked 2026-12-20: zero open PRs before this governance PR; no S054 branch or lane.
+Startup prompt: Implement S054 per `docs/architecture/S054_PROPOSAL_CUSTOMER_ACCEPTANCE_CERTIFICATION_PLAN.md` — bounded `s054` Beta Evidence scenario, staging promotion nine-file delta exact, retained full run PASS before DONE. Then promote S058.
