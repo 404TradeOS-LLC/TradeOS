@@ -17,4 +17,5 @@ fi
 git diff --quiet "$VERCEL_GIT_PREVIOUS_SHA" "$VERCEL_GIT_COMMIT_SHA" -- \
   ':(top)forge-worker/**' \
   ':(top,exclude)forge-worker/test/**' \
+  ':(top,exclude)forge-worker/*.md' \
   ':(top,exclude)forge-worker/**/*.md'

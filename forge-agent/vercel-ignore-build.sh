@@ -14,7 +14,13 @@ git cat-file -e "$VERCEL_GIT_PREVIOUS_SHA^{commit}" 2>/dev/null || exit 1
 if [ "$VERCEL_GIT_PREVIOUS_SHA" = "$VERCEL_GIT_COMMIT_SHA" ]; then
   exit 1
 fi
+# agent/instructions.md is the runtime system prompt, not documentation, so
+# it stays a build input despite the markdown exclusion below (an exclude
+# pathspec cannot be re-included, hence this pre-check).
+git diff --quiet "$VERCEL_GIT_PREVIOUS_SHA" "$VERCEL_GIT_COMMIT_SHA" -- \
+  ':(top)forge-agent/agent/instructions.md' || exit 1
 git diff --quiet "$VERCEL_GIT_PREVIOUS_SHA" "$VERCEL_GIT_COMMIT_SHA" -- \
   ':(top)forge-agent/**' \
   ':(top,exclude)forge-agent/test/**' \
+  ':(top,exclude)forge-agent/*.md' \
   ':(top,exclude)forge-agent/**/*.md'

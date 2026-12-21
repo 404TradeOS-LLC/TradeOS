@@ -226,3 +226,39 @@ test("backend previews skip on evidence-script-only changes", () => {
   // Staging still always builds for SHA coherence.
   assert.equal(runIgnoredBuildStep(state, { VERCEL_GIT_COMMIT_REF: "staging" }), 1);
 });
+
+test("backend previews build when the knowledge-vendoring script changes", () => {
+  const state = fixture();
+  mkdirSync(join(state.cwd, "app", "scripts"), { recursive: true });
+  writeFileSync(join(state.cwd, "app", "scripts", "vendor-knowledge-engine.js"), "// vendor\n");
+  git(state.cwd, "add", ".");
+  git(state.cwd, "commit", "--quiet", "-m", "vendor script only");
+  state.commitSha = git(state.cwd, "rev-parse", "HEAD");
+  assert.equal(runIgnoredBuildStep(state), 1);
+});
+
+test("root-level markdown and test files skip previews in every project", () => {
+  const state = fixture();
+  writeFileSync(join(state.cwd, "app", "README.md"), "docs\n");
+  writeFileSync(join(state.cwd, "app", "root.test.tsx"), "// test\n");
+  writeFileSync(join(state.cwd, "web", "README.md"), "docs\n");
+  writeFileSync(join(state.cwd, "web", "root.test.ts"), "// test\n");
+  writeFileSync(join(state.cwd, "forge-agent", "README.md"), "docs\n");
+  writeFileSync(join(state.cwd, "forge-worker", "README.md"), "docs\n");
+  git(state.cwd, "add", ".");
+  git(state.cwd, "commit", "--quiet", "-m", "root docs and tests only");
+  state.commitSha = git(state.cwd, "rev-parse", "HEAD");
+  for (const dir of ["app", "web", "forge-agent", "forge-worker"]) {
+    assert.equal(runIgnoredBuildStep(state, {}, dir), 0, dir);
+  }
+});
+
+test("forge-agent previews build when the system prompt changes", () => {
+  const state = fixture();
+  mkdirSync(join(state.cwd, "forge-agent", "agent"), { recursive: true });
+  writeFileSync(join(state.cwd, "forge-agent", "agent", "instructions.md"), "prompt\n");
+  git(state.cwd, "add", ".");
+  git(state.cwd, "commit", "--quiet", "-m", "system prompt only");
+  state.commitSha = git(state.cwd, "rev-parse", "HEAD");
+  assert.equal(runIgnoredBuildStep(state, {}, "forge-agent"), 1);
+});

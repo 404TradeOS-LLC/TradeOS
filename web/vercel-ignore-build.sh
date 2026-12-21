@@ -21,6 +21,9 @@ git diff --quiet "$VERCEL_GIT_PREVIOUS_SHA" "$VERCEL_GIT_COMMIT_SHA" -- \
   ':(top)web/**' \
   ':(top)app/domain/**' \
   ':(top,exclude)web/scripts/**' \
+  ':(top,exclude)web/*.test.ts' \
+  ':(top,exclude)web/*.test.tsx' \
   ':(top,exclude)web/**/*.test.ts' \
   ':(top,exclude)web/**/*.test.tsx' \
+  ':(top,exclude)web/*.md' \
   ':(top,exclude)web/**/*.md'
