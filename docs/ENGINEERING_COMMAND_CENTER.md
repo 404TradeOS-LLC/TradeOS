@@ -214,6 +214,8 @@ Re-check (2026-11-26, 03:00 sprint runner, main `4f51fa84`): dependencies still 
 
 Update 2026-11-27: the founder decision is resolved (beta starts Dec 1, Mike Lockler) and S048 is promoted to READY by governance-only PR; see the S048 readiness section above. S048 is the next eligible sprint.
 
+Update 2026-12-21: founder confirmations approved by Billy ~00:40 EST (business 404 TradeOS; contact/support hello@404tradeos.com; consent/data policy, retention/deletion, rollback target recorded in the execution record). Dec 1 founder-as-tester onboarding executed in fact; Dec 18 posture founder dogfooding only, outside beta HOLD. S048 stays IN_REVIEW pending a passing `rc-smoke.yml` dispatch queued behind S054/S068/S069 evidence.
+
 Update 2026-11-30: tester CHANGED — Billy is the Dec 1 tester himself (founder's word 2026-11-28 ~20:01 EST, tap "Just me instead of Mike"), in a fresh isolated contractor account (email recorded privately by the founder); Mike Lockler's onboarding is deferred, not cancelled — he is first in line for the outside-contractor proof (Gate B), which stays open until a real outsider onboards. S048 stays IN_REVIEW; the Nov 26/27 record naming Mike as the tester is superseded.
 
 
