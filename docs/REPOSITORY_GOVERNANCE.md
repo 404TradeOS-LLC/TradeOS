@@ -43,6 +43,7 @@ related_code:
   - .github/workflows/rc-smoke.yml
   - .github/workflows/repair-rc-beta-vercel.yml
   - .github/workflows/abc-catalog-rls-evidence.yml
+  - .github/workflows/logo-backfill-staging-evidence.yml
   - .github/pull_request_template.md
   - .github/PULL_REQUEST_TEMPLATE/
   - .github/ISSUE_TEMPLATE/
@@ -1149,3 +1150,7 @@ Operators must use a verified destination quota for ABC catalog imports. Lowerin
 ## ABC catalog live RLS evidence workflow boundary — #1331 thread-11 (2026-12-15)
 
 `.github/workflows/abc-catalog-rls-evidence.yml` is the sole governed path for the #1331 thread-11 live RLS proof against the Layerbase staging catalog. It is dispatch-only (`workflow_dispatch`), the job runs only from `main`, dispatch requires the exact confirmation `RUN_ABC_CATALOG_RLS_EVIDENCE`, workflow permissions are `contents: read`, and both role URLs (`ABC_CATALOG_READ_DATABASE_URL`, `ABC_CATALOG_WRITE_DATABASE_URL`) come only from the `abc-sandbox` GitHub environment — never from repository or organization secrets, and never echoed. Design #1271 §2 keeps the reader URL out of the import workflow; this dedicated evidence workflow is the one deliberate exception, scoped to manual dispatch on `main` inside `abc-sandbox`. Widening that scope (another trigger, branch, environment, or workflow) requires a new reviewed governance change. The run fails closed: a missing secret fails the step, and any failed or pending/skipped test — or zero passed tests — fails the result check, so a skipped suite can never be recorded as a pass. Placing the reader secret in `abc-sandbox` is an owner action that has not happened yet; until it does and a dispatch passes on `main`, the proof is unrun and thread-11 stays open.
+
+## Logo backfill staging evidence workflow boundary — #870 check 7 (2026-12-21)
+
+`.github/workflows/logo-backfill-staging-evidence.yml` is the governed operator shell for #870 check 7 (the PDF logo storage-reference backfill dry run in `docs/operations/870-logo-staging-acceptance.md`). It is dispatch-only, runs only from `main`, requires the exact confirmation `RUN_870_LOGO_BACKFILL_DRY_RUN`, workflow permissions are `contents: read`, and the job runs inside the `staging` GitHub environment. Before anything runs it proves the database identity is the staging project `qfbgdkbamfaasmtjfyru` (direct host or pooler with project-ref username) and refuses otherwise; it can never select production. The backfill is invoked without `--apply` and the run asserts `writes=false` in the summary, so the evidence run writes nothing. Secrets come only from the `staging` environment and are never echoed; the constructed app-role `DATABASE_URL` is masked. `SUPABASE_SERVICE_ROLE_KEY` is deliberately absent: a logo recorded only as a storage URL then reports `skippedUnverified` instead of being metadata-verified, which the read-only state probe makes visible before the dry run. Widening this scope (another trigger, branch, environment, an `--apply` path, or the service-role key) requires a new reviewed governance change.
