@@ -447,6 +447,32 @@ export class CrmService {
       if (invoice.status === "draft") {
         throw new ApiError(409, `Invoice ${invoiceId} must be sent before a payment can be recorded`);
       }
+      // Terminal invoices refuse further payments (S058 certification):
+      // a paid invoice is reconciled to zero balance and a voided invoice
+      // is closed, so recording another payment would overstate receipts.
+      if (!["sent", "viewed", "overdue", "partially_paid"].includes(invoice.status)) {
+        throw new ApiError(409, `Invoice ${invoiceId} is ${invoice.status} and cannot accept a payment`);
+      }
+
+      // Balance cap under the invoice row lock: concurrent final payments
+      // serialize here, so the second one sees the first one's recorded
+      // total and is refused instead of overpaying the invoice.
+      const invoiceAmount = toDecimal(invoice.amount);
+      if ((input.status ?? "recorded") === "recorded") {
+        const existing = await transaction.payment.aggregate({
+          where: { orgId, invoiceId, status: "recorded" },
+          _sum: { amount: true },
+        });
+        const existingTotal = toDecimal(existing._sum.amount);
+        if (existingTotal.plus(toDecimal(input.amount)).gt(invoiceAmount)) {
+          throw new ApiError(
+            409,
+            `Payment of ${toDecimal(input.amount).toFixed(2)} exceeds the remaining balance of ${invoiceAmount
+              .minus(existingTotal)
+              .toFixed(2)} on invoice ${invoiceId}`
+          );
+        }
+      }
 
       const payment = await transaction.payment.create({
         data: {
@@ -466,9 +492,11 @@ export class CrmService {
         _sum: { amount: true },
       });
       const recordedPaymentTotal = toDecimal(aggregate._sum.amount);
-      const invoiceAmount = toDecimal(invoice.amount);
 
-      if (["sent", "viewed", "overdue"].includes(invoice.status) && recordedPaymentTotal.gte(invoiceAmount)) {
+      if (
+        ["sent", "viewed", "overdue", "partially_paid"].includes(invoice.status) &&
+        recordedPaymentTotal.gte(invoiceAmount)
+      ) {
         await transaction.invoice.update({
           where: { id: invoice.id },
           data: { status: "paid", paidAt: new Date() },
