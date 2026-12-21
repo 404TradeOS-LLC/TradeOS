@@ -279,7 +279,9 @@ describe("CrmService", () => {
       },
     ]);
     mockPrisma.payment.create.mockResolvedValue({ id: "payment-1", amount: 150 });
-    mockPrisma.payment.aggregate.mockResolvedValue({ _sum: { amount: "150.00" } });
+    mockPrisma.payment.aggregate
+      .mockResolvedValueOnce({ _sum: { amount: null } })
+      .mockResolvedValue({ _sum: { amount: "150.00" } });
 
     const result = await new CrmService().createPayment("org-1", "invoice-1", {
       amount: 150,
@@ -315,7 +317,9 @@ describe("CrmService", () => {
       { id: "invoice-1", project_id: "project-1", invoice_number: 1, status: "sent", amount: "500.00", recipient_email: null },
     ]);
     mockPrisma.payment.create.mockResolvedValue({ id: "payment-1", amount: 200 });
-    mockPrisma.payment.aggregate.mockResolvedValue({ _sum: { amount: "200.00" } });
+    mockPrisma.payment.aggregate
+      .mockResolvedValueOnce({ _sum: { amount: null } })
+      .mockResolvedValue({ _sum: { amount: "200.00" } });
 
     await new CrmService().createPayment("org-1", "invoice-1", {
       amount: 200,
@@ -339,7 +343,9 @@ describe("CrmService", () => {
       },
     ]);
     mockPrisma.payment.create.mockResolvedValue({ id: "payment-2", amount: 300 });
-    mockPrisma.payment.aggregate.mockResolvedValue({ _sum: { amount: "500.00" } });
+    mockPrisma.payment.aggregate
+      .mockResolvedValueOnce({ _sum: { amount: "200.00" } })
+      .mockResolvedValue({ _sum: { amount: "500.00" } });
 
     await new CrmService().createPayment(
       "org-1",
@@ -376,7 +382,9 @@ describe("CrmService", () => {
       },
     ]);
     mockPrisma.payment.create.mockResolvedValue({ id: "payment-2", amount: 300 });
-    mockPrisma.payment.aggregate.mockResolvedValue({ _sum: { amount: "500.00" } });
+    mockPrisma.payment.aggregate
+      .mockResolvedValueOnce({ _sum: { amount: "200.00" } })
+      .mockResolvedValue({ _sum: { amount: "500.00" } });
 
     await new CrmService().createPayment(
       "org-1",
@@ -424,7 +432,9 @@ describe("CrmService", () => {
       { id: "invoice-1", project_id: "project-1", invoice_number: 1, status: "overdue", amount: "500.00", recipient_email: null },
     ]);
     mockPrisma.payment.create.mockResolvedValue({ id: "payment-overdue", amount: 500 });
-    mockPrisma.payment.aggregate.mockResolvedValue({ _sum: { amount: "500.00" } });
+    mockPrisma.payment.aggregate
+      .mockResolvedValueOnce({ _sum: { amount: null } })
+      .mockResolvedValue({ _sum: { amount: "500.00" } });
 
     await new CrmService().createPayment(
       "org-1",
@@ -459,6 +469,41 @@ describe("CrmService", () => {
     ).rejects.toMatchObject({ statusCode: 403 });
     expect(mockPrisma.invoice.update).not.toHaveBeenCalled();
     expect(recordPaidEventMock).not.toHaveBeenCalled();
+  });
+
+
+  it.each(["paid", "voided", "void"])(
+    "rejects payment recording for a terminal %s invoice before creating a payment",
+    async (status) => {
+      mockPrisma.$queryRaw.mockResolvedValue([
+        { id: "invoice-1", project_id: "project-1", invoice_number: 1, status, amount: "500.00", recipient_email: null },
+      ]);
+
+      await expect(
+        new CrmService().createPayment("org-1", "invoice-1", {
+          amount: 100,
+          paymentDate: "2026-07-05T00:00:00.000Z",
+          method: "card",
+        }, undefined, "admin")
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(mockPrisma.payment.create).not.toHaveBeenCalled();
+    }
+  );
+
+  it("rejects a recorded payment that exceeds the remaining balance", async () => {
+    mockPrisma.$queryRaw.mockResolvedValue([
+      { id: "invoice-1", project_id: "project-1", invoice_number: 1, status: "sent", amount: "500.00", recipient_email: null },
+    ]);
+    mockPrisma.payment.aggregate.mockResolvedValue({ _sum: { amount: "400.00" } });
+
+    await expect(
+      new CrmService().createPayment("org-1", "invoice-1", {
+        amount: 100.01,
+        paymentDate: "2026-07-05T00:00:00.000Z",
+        method: "card",
+      }, undefined, "admin")
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(mockPrisma.payment.create).not.toHaveBeenCalled();
   });
 
   it("rejects zero, negative, and non-finite payment amounts before opening a transaction", async () => {

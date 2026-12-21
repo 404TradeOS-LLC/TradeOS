@@ -269,7 +269,7 @@ A recorded payment event stored in `Payment`.
 
 - belongs to one invoice and organization
 - tracks amount, payment date, method, reference, notes, and status
-- only `recorded` payments count toward reconciliation and queue balance derivation; concurrent payment reconciliation serializes on the Invoice row and preserves the Payment/status/audit transaction boundary
+- only `recorded` payments count toward reconciliation and queue balance derivation; concurrent payment reconciliation serializes on the Invoice row and preserves the Payment/status/audit transaction boundary; payment recording on a terminal (paid/voided) invoice and any recorded payment exceeding the remaining balance are refused, so recorded payments never exceed the invoice amount
 
 ## Organization subscription billing
 

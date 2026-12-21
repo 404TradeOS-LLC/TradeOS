@@ -15,6 +15,11 @@ related_docs:
 ## Joist steal-list queued S101–S103 — 2026-12-21
 
 - Billy approved queueing the Joist competitive-parity items (video reviewed 2026-12-21): S101 guided first-run tour (deps S048, S058), S102 deposit + payment-schedule terms on estimate/proposal (deps S054, S058), S103 portal online payments (deps S058, S102; provider decision Billy's, design/sandbox only, live activation/customer money hard-gated on his explicit word). All PLANNED in Phase 16 of `docs/SPRINT_BACKLOG.md`; sprint-count invariants updated 100→103. S058 remains sole READY; beta posture unchanged (founder dogfooding only).
+## S058 implementation auto-started — 2026-12-21
+
+- Bounded `s058` Beta Evidence scenario built (41 checks: readiness refusals, cent-exact API sell-price/tax with whole-dollar rendered UI, issue/send, portal presentation at 1440/1024/768/390, partial payment cent-safe remaining, derived overdue, voiding with paid/partially-paid exclusions, technician permission failures, foreign-invoice denial via run-created positive-control synthetic, terminal payment safety last). No new secret names; S056 technician + foreign-owner fixtures reused.
+- Reproduced product defect repaired inside existing contracts: `CrmService.createPayment` previously rejected only `draft`, so payments on paid/voided invoices and overpayments (including concurrent final payments) recorded. It now refuses non-payable statuses 409 and caps recorded payments at the remaining balance under the existing invoice row lock, with unit regression coverage. No schema/status/permission/provider change; no real invoice/payment/customer-money action.
+- Next: merge on exact-head green, staging promotion (nine-file delta exact, guard checked), update `BETA_RC_DEPLOYMENT_SHA`, retained full `s058` dispatch; S058 DONE only on retained PASS. Beta posture unchanged: founder dogfooding only.
 
 ## S054 DONE + S058 READY — 2026-12-21
 

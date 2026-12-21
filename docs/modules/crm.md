@@ -63,7 +63,7 @@ See [RBAC_MATRIX.md](../RBAC_MATRIX.md).
 - equipment assets use a free-form `status` field
 - service agreements default to `draft`
 - payment reconciliation does not persist `partially_paid` or a new overdue state; a fully covered eligible `sent`, `viewed`, or existing `overdue` Invoice is advanced to persisted `paid` (with `paidAt` and the `invoice.paid` event), while persisted `paid` remains authoritative for follow-up exclusion. A portal view moves `sent` to `viewed` without removing payment eligibility: the contractor detail page, mark-paid, and reconciliation all still accept `viewed`.
-- the authenticated invoice detail surface records partial or full payments with amount, date, method, reference, and notes; draft invoices are rejected and displayed balances never become negative
+- the authenticated invoice detail surface records partial or full payments with amount, date, method, reference, and notes; draft, paid, and voided invoices are rejected `409`, a recorded payment exceeding the remaining balance is rejected `409` under the invoice row lock (concurrent final payments fail closed, no overpayment), and displayed balances never become negative
 
 ## Emitted activity events
 

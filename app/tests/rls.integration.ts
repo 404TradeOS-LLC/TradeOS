@@ -3336,19 +3336,25 @@ describe("live organization row-level security", () => {
         )
       ).rejects.toMatchObject({ statusCode: 404 });
 
-      await inSession(adminUser, orgA, "admin", async () =>
-        new CrmService().createPayment(
-          orgA,
-          invoiceQueueA4,
-          { amount: 1000, paymentDate: "2026-07-15T00:00:00.000Z", method: "card" },
-          adminUser,
-          "admin"
+      // S058: a voided invoice refuses payment recording outright (409)
+      // instead of recording a payment that merely fails to revive it.
+      await expect(
+        inSession(adminUser, orgA, "admin", async () =>
+          new CrmService().createPayment(
+            orgA,
+            invoiceQueueA4,
+            { amount: 1000, paymentDate: "2026-07-15T00:00:00.000Z", method: "card" },
+            adminUser,
+            "admin"
+          )
         )
-      );
-      const voided = await inSession(adminUser, orgA, "admin", async () =>
-        currentTransaction().invoice.findUnique({ where: { id: invoiceQueueA4 } })
-      );
-      expect(voided?.status).toBe("void");
+      ).rejects.toMatchObject({ statusCode: 409 });
+      const voidedState = await inSession(adminUser, orgA, "admin", async () => ({
+        invoice: await currentTransaction().invoice.findUnique({ where: { id: invoiceQueueA4 } }),
+        payments: await currentTransaction().payment.findMany({ where: { invoiceId: invoiceQueueA4 } }),
+      }));
+      expect(voidedState.invoice?.status).toBe("void");
+      expect(voidedState.payments).toHaveLength(0);
     });
 
     it("serializes competing proposal decisions and records one delivery event", async () => {
