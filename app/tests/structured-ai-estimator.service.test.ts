@@ -166,6 +166,7 @@ describe("StructuredAIEstimatorService", () => {
         missingInformation: ["Confirm demolition thickness."],
       },
       clarification: { questionKey: "existing-deck-footing-site-check.v1", question: "Have the footings been checked?", revision: 1, answer: { kind: "details", detail: "Observed 24 LF of damaged foundation" } },
+      followUpQuestions: [],
       detectedTrade: "Concrete",
       confidenceScore: 88,
     });
@@ -183,6 +184,7 @@ describe("StructuredAIEstimatorService", () => {
       scopeOfWork: "",
       parsedScope: null,
       clarification: null,
+      followUpQuestions: [],
       detectedTrade: null,
       confidenceScore: 0,
     });

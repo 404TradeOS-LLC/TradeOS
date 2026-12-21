@@ -257,15 +257,15 @@ its own run report; this document records only the backend evidence.
 
 | Field | Value |
 | --- | --- |
-| Workflow run | _pending_ |
-| Workflow head SHA | _pending_ |
-| Deployed SHA (Vercel + `/health`) | _pending_ |
-| Target base URL | _pending_ |
-| Data-plane project ref (`/ready`) | _pending_ |
-| Smoke tenant (label / org id) | _pending_ |
-| Artifact (`s068-browser-evidence`, 30 days) | _pending_ |
-| Credential scan | _pending_ |
-| Result | PENDING DISPATCH |
+| Workflow run | 50751075881 (https://github.com/404TradeOS-LLC/TradeOS/actions/runs/50751075881) |
+| Workflow head SHA | `e62eb9b1f92b6aa588647b01aa33a27bb846adbd` |
+| Deployed SHA (Vercel + `/health`) | `d1614bf2b2a2e9c749231da13e442b30d91a5447` (identity pre/post match) |
+| Target base URL | https://tradeos-costbook-web-git-staging-billykshowalters.vercel.app |
+| Data-plane project ref (`/ready`) | `qfbgdkbamfaasmtjfyru` (staging, schema 43) |
+| Smoke tenant (label / org id) | TEST Org — Delete Me / `d86d0874-6ba3-4b06-94b6-bd0ae99fe532` |
+| Artifact (`s068-browser-evidence`, 30 days) | retained on run 50751075881; report.json stepPaths all `ui`, 9 screenshots |
+| Credential scan | PASS (workflow gate before artifact upload) |
+| Result | PASS — B3/C1/D2/N1/N2/N3/N6/N7/N8/N9 PASS at 1440/1024/768/390; P1 + N4 BLOCKED, N5 NOT-APPLICABLE (see backlog S068 Evidence). S068 DONE 2026-12-21. |
 
 Dispatch (do not run from this document — the parent agent dispatches
 after this PR merges, because GitHub only accepts a `workflow_dispatch`

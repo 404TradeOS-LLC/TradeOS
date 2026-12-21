@@ -43,6 +43,7 @@ import {
 } from "@/lib/estimate-apply-verification";
 import { ResolveSequence } from "@/components/motion/resolve-sequence";
 import { ScopeClarificationSummary } from "./estimate-scope-clarification";
+import { computeQuantityMath } from "@/lib/quantity-math";
 import { draftCategories } from "@/lib/motion/adapters";
 import type { SavedScopeInterpretation } from "@/lib/estimate-scope-interpretation";
 
@@ -585,6 +586,17 @@ export function AIEstimateAssist({
                   {structuredDraft.detectedTrade ? <span className="text-sm text-muted-foreground">Detected trade: {structuredDraft.detectedTrade}</span> : null}
                   <span className="text-sm text-muted-foreground">{structuredDraft.confidenceScore}% confidence</span>
                 </div>
+                {structuredDraft.followUpQuestions && structuredDraft.followUpQuestions.length > 0 ? (
+                  <div className="space-y-2 rounded-lg border border-warning/40 bg-warning/5 p-3" aria-label="Athena follow-up questions">
+                    <p className="text-sm font-medium text-foreground">Athena asks first — quantities are not final until these are answered:</p>
+                    {structuredDraft.followUpQuestions.map((followUp) => (
+                      <div key={followUp.questionKey} className="text-sm">
+                        <span className="font-medium text-foreground">{followUp.question}</span>{" "}
+                        <span className="text-muted-foreground">{followUp.reason}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
                 {[...structuredDraft.validation.missingInformation, ...structuredDraft.validation.warnings].slice(0, 5).map((warning) => (
                   <p key={warning} className="flex items-start gap-2 text-sm text-muted-foreground"><AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />{warning}</p>
                 ))}
@@ -922,6 +934,23 @@ function SuggestionCard({
           <div className="mt-3 text-sm text-muted-foreground">
             Suggested quantity {formatQuantity(suggestion.quantity)} {suggestion.unit}
           </div>
+          {(() => {
+            // Recalculates on quantity edit and on target swap: the
+            // swapped item's unit drives waste default + rounding.
+            const mathUnit = suggestion.selectedTarget?.unitOfMeasure ?? suggestion.unit;
+            const math = computeQuantityMath(suggestion.quantity, mathUnit);
+            return (
+              <div className="mt-3 space-y-1 rounded-lg border border-border/60 bg-muted/20 p-3 text-sm" aria-label="Quantity waste math">
+                <div className="font-medium text-foreground">Quantity math</div>
+                {math.steps.map((step) => (
+                  <div key={step} className="text-muted-foreground">{step}</div>
+                ))}
+                <div className="text-muted-foreground">
+                  Purchase quantity with waste: {formatQuantity(math.totalQuantity)} {math.unit}. The estimate line keeps the base quantity until you edit it.
+                </div>
+              </div>
+            );
+          })()}
           {!suggestion.isScopeLine && (suggestion.unitCost ?? 0) > 0 ? (
             suggestion.selectedTarget ? (
               <div className="mt-1 text-sm text-muted-foreground">
