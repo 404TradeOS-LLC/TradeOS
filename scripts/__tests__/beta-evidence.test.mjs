@@ -1603,6 +1603,11 @@ test("S066 evidence is opt-in, fixture-gated, and cannot pass without explicit f
     assert.match(validator, new RegExp(`"${checkName}"`), `validator missing S066 check ${checkName}`);
   }
   assert.ok(s066FieldWorkspace.includes('a[href="/field?job=${jobId}"]'));
+  // Soft-navigation landing must wait for rendered content, not
+  // networkidle on the prefetched loading shell (run 50908133187).
+  assert.match(s066FieldWorkspace, /waitForFunction\(/);
+  assert.match(s066FieldWorkspace, /did not land on the selected Field job/);
+  assert.match(s066FieldWorkspace, /landed="\$\{excerpt\}"/);
   assert.ok(s066FieldWorkspace.includes("This job is archived. Open an active assigned job instead."));
   assert.match(s066FieldWorkspace, /s066-project-job-row/);
   assert.match(s066FieldWorkspace, /s066-field-workspace-report\.json/);
