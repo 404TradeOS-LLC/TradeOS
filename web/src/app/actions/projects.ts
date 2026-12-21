@@ -32,7 +32,10 @@ import {
 
 const MAX_PROJECT_PHOTOS = 4;
 const MAX_STANDARD_UPLOAD_BYTES = 6 * 1024 * 1024;
-const MAX_DOCUMENT_UPLOAD_BYTES = 12 * 1024 * 1024;
+// Bounded by the server-action request limit (web/next.config.ts
+// bodySizeLimit 4.25mb, under the hosted function payload cap): the client
+// sends one file per request, so each document must fit that request.
+const MAX_DOCUMENT_UPLOAD_BYTES = 4 * 1024 * 1024;
 
 export async function createProjectAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
   const token = await getSessionToken();
@@ -510,7 +513,7 @@ export async function uploadProjectDocumentAction(
           throw new Error("This file is empty.");
         }
         if (file.size > MAX_DOCUMENT_UPLOAD_BYTES) {
-          throw new Error("Each document must be 12MB or smaller.");
+          throw new Error("Each document must be 4MB or smaller.");
         }
 
         const storagePath = buildProjectFilePath(projectId, file.name);
@@ -561,7 +564,7 @@ export async function uploadProjectDocumentAction(
       },
       describeError: (err) =>
         err instanceof Error &&
-        (err.message === "This file is empty." || err.message === "Each document must be 12MB or smaller.")
+        (err.message === "This file is empty." || err.message === "Each document must be 4MB or smaller.")
           ? err.message
           : actionErrorMessage(err, { action: "uploadProjectDocumentAction", projectId }),
     });

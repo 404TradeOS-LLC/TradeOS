@@ -39,7 +39,7 @@ test("a failing file is reported without hiding or stopping the successes", asyn
       authorize: async () => {},
       uploadOne: async (file) => {
         attempted.push(file.name);
-        if (file.name === "too-big.pdf") throw new Error("Each document must be 12MB or smaller.");
+        if (file.name === "too-big.pdf") throw new Error("Each document must be 4MB or smaller.");
       },
       describeError: (error) => (error instanceof Error ? error.message : "failed"),
     },
@@ -48,7 +48,7 @@ test("a failing file is reported without hiding or stopping the successes", asyn
   assert.deepEqual(attempted, ["ok-1.jpg", "too-big.pdf", "ok-2.jpg"]);
   assert.deepEqual(results, [
     { fileName: "ok-1.jpg", status: "uploaded" },
-    { fileName: "too-big.pdf", status: "failed", error: "Each document must be 12MB or smaller." },
+    { fileName: "too-big.pdf", status: "failed", error: "Each document must be 4MB or smaller." },
     { fileName: "ok-2.jpg", status: "uploaded" },
   ]);
   const summary = summarizeDocumentUploadResults(results);

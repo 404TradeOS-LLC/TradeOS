@@ -21,3 +21,14 @@ test("documents upload shows each file's result", () => {
 test("dropped files are assigned to the picker instead of being discarded", () => {
   assert.match(source, /fileInputRef\.current\.files = dropped/);
 });
+
+test("batch sends one bounded request per file, not one oversized request", () => {
+  assert.match(source, /for \(const file of files\)/);
+  assert.match(source, /formData\.set\("file", file\)/);
+  assert.match(source, /Each document must be 4MB or smaller\./);
+});
+
+test("selection display clears after the batch completes", () => {
+  assert.match(source, /form\.reset\(\)/);
+  assert.match(source, /setSelectedNames\(\[\]\)/);
+});
