@@ -71,13 +71,18 @@ Actions → "Secret rotation (CI-generated)" → Run workflow, from
 `main` (branch dispatches are refused). Inputs:
 
 - `secret_name` — allowlist only: `EMAIL_OUTBOX_SEALING_KEY`,
-  `CRON_SECRET`, `ABC_CATALOG_READ_DATABASE_URL`. Extend the allowlist
+  `CRON_SECRET`, `ABC_CATALOG_READ_DATABASE_URL`,
+  `PRODUCTION_STORAGE_VERIFY_DATABASE_URL`. Extend the allowlist
   only by PR.
 - `target` — `vercel-preview-staging` (Preview, git branch `staging`),
   `vercel-production`, `github-repo`, a `+github-repo` sync target that
   places the same generated value in both, or
   `layerbase-abc-sandbox-env` (valid only for
-  `ABC_CATALOG_READ_DATABASE_URL`; every other combination is refused).
+  `ABC_CATALOG_READ_DATABASE_URL`), or
+  `storage-verify-reader-staging-rehearsal` /
+  `storage-verify-reader-production` (valid only for
+  `PRODUCTION_STORAGE_VERIFY_DATABASE_URL`; every other combination
+  is refused).
 - `format` — `base64-32-bytes` (required for the sealing key:
   canonical base64 of 32 bytes) or `hex-32-bytes` (64 hex chars;
   required for the Layerbase reader so the password is URL-safe;
@@ -186,10 +191,55 @@ new secret) to close the live-RLS proof. Re-running this rotation later
 is also how the reader password is rotated again; nothing else needs
 updating because the only consumer reads the environment secret.
 
+## PRODUCTION_STORAGE_VERIFY_DATABASE_URL procedure (storage verify reader, #1477)
+
+The nightly scheduled production storage verification
+(`storage-bucket-policy-verify.yml`) cannot use the production GitHub
+Environment (Billy's per-run approval cannot run unattended), so it
+reads this repo-level secret holding a least-privilege read-only role,
+`tradeos_storage_verify_reader`: LOGIN, NOINHERIT, BYPASSRLS (required
+because `storage.buckets` has RLS enabled with zero policies — without
+it the inventory returns zero rows), `default_transaction_read_only=on`,
+USAGE on schema `storage`, SELECT on `storage.buckets` only. The proof
+asserts it cannot read `storage.objects`, cannot write either storage
+table, and cannot SELECT any public-schema table.
+
+Procedure (rehearse on staging first, always):
+
+1. Dispatch `secret_name=PRODUCTION_STORAGE_VERIFY_DATABASE_URL`,
+   `target=storage-verify-reader-staging-rehearsal`,
+   `format=hex-32-bytes`,
+   `confirmation=ROTATE_PRODUCTION_STORAGE_VERIFY_DATABASE_URL`, from
+   `main`. The staging job (no reviewer gate) creates the role in
+   staging, proves it over the session pooler, then drops it and stores
+   nothing. `GITHUBPAT_TOKEN` is not mapped into this job.
+2. Only after the rehearsal passes, dispatch the same inputs with
+   `target=storage-verify-reader-production`. This job declares
+   `environment: production`, so it waits for Billy's approval click
+   (Actions run → Review deployments → production → Approve and
+   deploy). It preflights repo-secret write capability with a dummy
+   secret, creates/rotates the role, runs the privilege audit and the
+   pooler inventory proof, and only then stores the URL as the repo
+   secret (names-only verified).
+3. Dispatch `storage-bucket-policy-verify.yml` from `main` (or wait for
+   the 08:07 UTC schedule) and confirm the scheduled production job
+   passes instead of failing BLOCKED.
+
+The admin URL (`STAGING_DATABASE_ADMIN_URL` / `DATABASE_ADMIN_URL`) must
+be in Supabase pooler form — the reader pooler host is derived from it,
+never guessed; a direct-host admin URL fails closed before anything is
+created. If any step after the role password is set fails, the run
+error states the password was rotated but the secret was not stored —
+re-dispatch the same inputs (fresh password each time, idempotent).
+Re-running the production dispatch later is also how the reader
+password is rotated; the only consumer reads the repo secret.
+
 ## Guardrails and limits
 
-- Dispatch from `main` only; `contents: read` permissions; no checkout,
-  no artifacts.
+- Dispatch from `main` only; `contents: read` permissions; no
+  artifacts. (The storage-verify reader jobs check out `main` to run
+  `scripts/storage-verify-reader-provision.mjs`; the Vercel/GitHub and
+  Layerbase jobs check out nothing.)
 - Ambiguous existing Vercel scope (e.g. an unscoped Preview entry for
   the same key) fails closed — rescope/remove it in the dashboard
   first.

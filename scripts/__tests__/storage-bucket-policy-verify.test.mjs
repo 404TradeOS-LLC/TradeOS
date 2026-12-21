@@ -9,6 +9,14 @@ import {
   scrubSecrets,
   STORAGE_INVENTORY_SQL,
 } from "../storage-bucket-policy-verify.mjs";
+import {
+  EXPECTED_PRIVILEGES,
+  READER_ROLE,
+  auditPrivileges,
+  buildProvisionSql,
+  buildReaderUrl,
+  deriveReaderConnection,
+} from "../storage-verify-reader-provision.mjs";
 
 const PASSING_INVENTORY = {
   buckets: [{ id: "project-files", name: "project-files", public: false }],
@@ -211,4 +219,80 @@ test("workflow: nightly staging + fail-closed production, existing secrets only"
   assert.match(workflow, /secrets\.PRODUCTION_STORAGE_VERIFY_DATABASE_URL/);
   assert.ok(!workflow.includes("continue-on-error"), "verification must fail loud");
   assert.match(workflow, /permissions:\s*\n\s+contents: read/);
+});
+
+// --- #1477 reader provisioning (secret-rotation extension) ---
+
+const HEX = "a".repeat(64);
+
+test("provision SQL: least-privilege reader, SELECT on storage.buckets only", () => {
+  const sql = buildProvisionSql(HEX);
+  assert.match(sql, new RegExp(`ALTER ROLE ${READER_ROLE} WITH LOGIN NOINHERIT NOSUPERUSER`));
+  assert.match(sql, /BYPASSRLS/);
+  assert.match(sql, /default_transaction_read_only = on/);
+  assert.match(sql, /GRANT USAGE ON SCHEMA storage/);
+  assert.match(sql, /GRANT SELECT ON storage\.buckets/);
+  assert.ok(!/storage\.objects/.test(sql), "no grant touching storage.objects");
+  assert.ok(!/GRANT[^;]*(INSERT|UPDATE|DELETE|ALL)/.test(sql), "no write grants");
+  assert.throws(() => buildProvisionSql("not-hex"), /64 lowercase hex/);
+  assert.throws(() => buildProvisionSql("A".repeat(64)), /64 lowercase hex/);
+});
+
+test("reader connection derives pooler host from admin URL and identity-guards the ref", () => {
+  const staging = deriveReaderConnection(
+    `postgresql://postgres.qfbgdkbamfaasmtjfyru:pw@aws-0-us-east-2.pooler.supabase.com:6543/postgres`,
+    "staging",
+  );
+  assert.equal(staging.ok, true);
+  assert.equal(staging.reader.host, "aws-0-us-east-2.pooler.supabase.com");
+  assert.equal(staging.reader.port, "5432");
+  assert.equal(staging.reader.user, `${READER_ROLE}.qfbgdkbamfaasmtjfyru`);
+  // Cross-target admin URL is refused before connecting.
+  assert.equal(
+    deriveReaderConnection(
+      `postgresql://postgres.qfbgdkbamfaasmtjfyru:pw@aws-0-us-east-2.pooler.supabase.com:5432/postgres`,
+      "production",
+    ).ok,
+    false,
+  );
+  // Direct-host admin URL: pooler host cannot be derived, fail closed.
+  const direct = deriveReaderConnection(
+    `postgresql://postgres:pw@db.kssaceuetdjwfqnbzhly.supabase.co:5432/postgres`,
+    "production",
+  );
+  assert.equal(direct.ok, false);
+  assert.match(direct.reason, /pooler form/);
+  const url = buildReaderUrl(staging.reader, HEX);
+  assert.equal(
+    parseDatabaseIdentity(url, "qfbgdkbamfaasmtjfyru").ok,
+    true,
+    "stored reader URL must pass the nightly verification identity guard",
+  );
+});
+
+test("privilege audit fails closed on any excess privilege", () => {
+  assert.deepEqual(auditPrivileges({ ...EXPECTED_PRIVILEGES }), []);
+  assert.ok(auditPrivileges({ ...EXPECTED_PRIVILEGES, objects_select: true }).length > 0);
+  assert.ok(auditPrivileges({ ...EXPECTED_PRIVILEGES, public_tables_selectable: 1 }).length > 0);
+  assert.ok(auditPrivileges(null).length > 0);
+});
+
+test("secret-rotation workflow: reader jobs are environment-gated and isolated", () => {
+  const workflow = fs.readFileSync(".github/workflows/secret-rotation.yml", "utf8");
+  assert.match(workflow, /- PRODUCTION_STORAGE_VERIFY_DATABASE_URL/);
+  assert.match(workflow, /- storage-verify-reader-staging-rehearsal/);
+  assert.match(workflow, /- storage-verify-reader-production/);
+  assert.match(workflow, /storage-verify-reader-provision\.mjs --target staging/);
+  assert.match(workflow, /storage-verify-reader-provision\.mjs --target production/);
+  // The generic Vercel/GitHub job must never run for this secret.
+  assert.match(
+    workflow,
+    /inputs\.secret_name != 'PRODUCTION_STORAGE_VERIFY_DATABASE_URL'/,
+  );
+  const rehearsal = workflow.split("storage-verify-reader-staging-rehearsal:")[1].split("storage-verify-reader-production:")[0];
+  assert.match(rehearsal, /environment: staging/);
+  assert.ok(!rehearsal.includes("secrets.GITHUBPAT_TOKEN"), "rehearsal must not be able to write secrets");
+  const production = workflow.split("storage-verify-reader-production:")[1];
+  assert.match(production, /environment: production/);
+  assert.match(production, /secrets\.DATABASE_ADMIN_URL/);
 });
