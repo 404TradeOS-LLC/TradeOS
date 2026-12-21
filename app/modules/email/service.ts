@@ -64,6 +64,10 @@ interface EmailMessage {
   html: string;
   text: string;
   idempotencyKey: string;
+  // Marked test sends always use the inline subject/body: the published
+  // dashboard template has no test-marker variable, so template mode
+  // would silently drop the TEST marking the proof depends on.
+  forceInline?: boolean;
   template: {
     id: "tradeos-password-reset" | "tradeos-team-invitation" | "tradeos-customer-portal-access" | "tradeos-athena-alert";
     variables: Record<string, string>;
@@ -419,6 +423,7 @@ export class EmailService {
         ...(input.resolvedAt ? ["Resolved: " + input.resolvedAt] : []),
         "Open the Athena overview: " + overviewUrl,
       ].join("\n\n"),
+      forceInline: input.test === true,
       idempotencyKey: "athena-alert-" + digest(input.orgId + "|" + input.dedupeKey + "|" + input.status + "|" + anchor),
     });
   }
@@ -454,7 +459,7 @@ export class EmailService {
     // sends as the default until authenticated staging acceptance is recorded.
     // Never retry a template failure as inline mail: that could send twice.
     return postToResend(
-      process.env.RESEND_TEMPLATE_MODE === "dashboard"
+      process.env.RESEND_TEMPLATE_MODE === "dashboard" && !message.forceInline
         ? {
             from,
             to: [message.to],

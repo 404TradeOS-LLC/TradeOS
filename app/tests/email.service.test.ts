@@ -330,6 +330,37 @@ describe("EmailService", () => {
     expect(body.html).toContain("This is a TEST Athena alert");
   });
 
+  it("keeps the TEST marking inline even when dashboard templates are enabled", async () => {
+    process.env.RESEND_TEMPLATE_MODE = "dashboard";
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: "re_alert_test_dashboard_123" }),
+    });
+
+    await new EmailService().sendAthenaAlert({
+      to: "hello@404tradeos.com",
+      orgId: "org-1",
+      ruleId: "test_alert",
+      dedupeKey: "test_alert",
+      severity: "info",
+      status: "active",
+      summary: "TEST alert from the Athena observability pipeline (staging delivery proof). No alert is firing and no action is needed.",
+      firstSeenAt: "2026-12-21T06:45:00.000Z",
+      lastSeenAt: "2026-12-21T06:45:00.000Z",
+      resolvedAt: null,
+      test: true,
+    });
+
+    const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(String(request.body)) as Record<string, unknown>;
+    // The published template carries no test marker; a test send must
+    // not use it or the marked subject/body would be silently dropped.
+    expect(body.template).toBeUndefined();
+    expect(body.subject).toBe("[TradeOS Athena] TEST: test alert (staging delivery proof — no action needed)");
+    expect(body.text).toContain("This is a TEST Athena alert");
+  });
+
   it("uses the same idempotency key for the same alert transition and a different key for a reactivation", async () => {
     fetchMock.mockResolvedValue({
       ok: true,
