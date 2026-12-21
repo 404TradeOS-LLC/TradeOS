@@ -42,7 +42,7 @@
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
-    "@vercel/functions": "^4.0.0",
+    "@vercel/functions": "^4.0.4",
     "cors": "^2.8.5",
     "dotenv": "^18.0.10",
     "express": "^4.22.3",
