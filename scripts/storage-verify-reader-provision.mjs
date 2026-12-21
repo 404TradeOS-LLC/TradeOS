@@ -267,7 +267,6 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   // the same mechanism the Layerbase rotation job uses; the value is
   // generated in-job and appears nowhere else.
   console.log(`::add-mask::${password}`); // codeql[js/clear-text-logging]
-  console.log(`::add-mask::${readerUrl}`); // codeql[js/clear-text-logging]
   const scrub = (text) => scrubSecrets(String(text ?? ""), [password, readerUrl, ghPat, adminUrl]);
 
   // Rehearsal cleanup: once the staging role exists, every failure path
