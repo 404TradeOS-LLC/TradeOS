@@ -12,6 +12,11 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S054 DONE + S058 READY — 2026-12-21
+
+- S054 retained full `s054` Beta Evidence run 50747217800 PASSED 27/27 on staging `d1614bf2` (auth, tenant isolation, artifacts, scenario, 1440/1024/768/390 PASS; 40 screenshots; exact SHA correlation, `BETA_RC_DEPLOYMENT_SHA` matched). Implementation #1509 (`9edad83f`); run 50719239151 failed on an evidence-script defect (cent-exact `$7,105.07` asserted in whole-dollar rendered UI), repaired by #1514 (`7dbb7548`, also S069 innerText-case pre-fix); cent-exactness API-asserted (710507 cents), portal totals whole-dollar per Billy's Dec 21 decision. S054 DONE in backlog.
+- S058 promoted READY in the same governance PR (deps S053/S054/S057 DONE; plan `docs/architecture/S058_INVOICE_PAYMENT_CERTIFICATION_PLAN.md`). S058 implementation NOT started in this PR; auto-start next. S048/S068/S069 remain IN_REVIEW evidence-pending (S068/S069 dedicated evidence dispatch next, sequential, exact staging SHA). Beta posture unchanged: founder dogfooding only.
+
 ## S064/S066/S067 evidence scenarios built — 2026-12-21
 
 - Bounded Beta Evidence scenarios `s066`, `s067`, and `s064` built in one batch PR (guard-aware; one staging promotion serves all three): capture modules `s066-field-workspace-evidence.mjs`, `s067-schedule-visit-evidence.mjs`, `s064-assembly-picker-evidence.mjs` over shared `lib/scenario-session.mjs`; workflow options, runner/capture allowlists, forced SHA correlation, validator gates, and tenant-isolation probes extended; contract tests use real innerText-shaped fixtures (CSS-uppercased labels, cent-exact builder currency vs whole-dollar CRM currency); contracts in `docs/testing/S0{64,66,67}_*_EVIDENCE.md`. No new secrets (S056 technician + foreign fixtures reused), no product/schema/permission change.
