@@ -1078,6 +1078,32 @@ Dependencies: S099
 Objective: Make the founder beta decision from current-head evidence rather than sprint count.
 Acceptance: all required contractor/customer journeys are current-head certified; the connection matrix has no P0 disconnected or unowned path; tenant/security, migration/restore, financial, mobile/accessibility, and environment gates pass; open risks have explicit owner and founder disposition; the exact release SHA and deployment are correlated; and the signed decision states `GO`, `CONDITIONAL GO`, or `NO-GO`.
 
+## Phase 16 — Competitive Parity (Joist reference, founder-approved 2026-12-21)
+
+Reference: Joist mobile app reviewed by Billy 2026-12-21 (guided first-run tour estimate→email→invoice→job in ~90 seconds; deposit/payment-schedule terms on the estimate screen; online customer payments; pricing Basics $9.99 / Pro $16.99 / Elite $31.99 / Run $69.99 per month). Steal the onboarding and payments ergonomics only. TradeOS differentiators are preserved and must not be diluted: Costbook supplier pricing with provenance/staleness labels, Athena scope-to-estimate, field execution/crew/scheduling, change orders, closeout/warranty, and no feature-tier hostage-taking (Joist locks line-item sections behind Elite and jobs behind Run; TradeOS features are not paywall-gated by sprint). Overlap reconciliation 2026-12-21: `NEW_WORK_REQUIRED` — S048 is beta onboarding operations (checklist/support/rollback), not an in-product tour; S021 (DONE) is portal invoice presentation and S058 certifies manual invoice/payment, neither builds deposit terms or self-pay; S090 is SaaS subscription billing (TradeOS charging contractors), distinct from customers paying contractors in S103.
+
+### S101 — Guided first-run tour
+
+Status: PLANNED
+Dependencies: S048, S058
+Objective: A skippable, resumable in-product tour that walks a new contractor through estimate → proposal send → invoice → job in about 90 seconds, founder-dogfood friendly (never blocks real work, dismissible permanently, re-launchable from help/settings).
+Acceptance: tour steps anchor to real surfaces (no fake screens or seeded customer data in a real tenant; synthetic/demo records clearly labelled if used); skip/exit at every step with progress persisted per user; completion state survives reload and does not re-nag; estimate step showcases Costbook/Athena pricing rather than Joist-style typed totals; proposal-send step uses the real send path; mobile 390px and desktop 1440px evidence; accessibility (keyboard, focus, reduced motion) verified; tour never invents amounts, customers, or statuses in the founder's tenant.
+
+### S102 — Deposit and payment-schedule terms on estimate/proposal
+
+Status: PLANNED
+Dependencies: S054, S058
+Objective: Deposit and payment-schedule terms authored on the estimate/proposal (Joist reference: deposit + payment schedule on the estimate screen) — percentage or fixed-amount deposit, schedule rows (label, amount or %, due trigger/date), terms text — carried through proposal acceptance into invoice billing milestones.
+Acceptance: schedule math is server-derived and cent-exact in API/snapshot, with portal/customer display in rounded whole dollars (founder decision 2026-12-21); rows sum to the proposal total or the mismatch is refused with a clear error (no silent rounding drift); editing terms after send follows existing proposal-versioning rules; accepted terms snapshot onto the job/invoice plan without mutating the accepted proposal; deposit-due state is visible contractor-side and in the portal; tenant isolation and foreign-tenant denial evidenced; no payment collection in this sprint (S103 owns self-pay).
+
+### S103 — Portal online payments (customer self-pay)
+
+Status: PLANNED
+Dependencies: S058, S102
+Founder decision required: YES — payment provider selection (Stripe connector exists; S090 resolves the separate SaaS-subscription Stripe lane and its findings inform, but do not decide, this choice), fee pass-through policy, and payout account ownership. HARD GATE: design and sandbox/test-mode only until Billy's explicit word; no live payment activation, no real customer money, no production provider keys placed by agents.
+Objective: Customers pay deposit/invoice balances online from the portal against S102 schedule milestones (Joist reference: online payments built into estimate/invoice), with contractor-side reconciliation into the existing Invoice/Payment source of truth.
+Acceptance: sandbox end-to-end evidence — checkout/session creation server-derived from authoritative balance (never client-supplied amounts), webhook authenticity + idempotency, partial/duplicate/refund/failed-payment handling, payment recorded exactly once with audit attribution, portal balance updates, cross-tenant denial, rounded-dollar display with cent-exact ledger; provider secrets via CI rotation pattern, values never seen by agents; live-mode enablement is a separate founder-approved step outside this sprint's DONE criteria.
+
 ## Current out-of-band authorized work
 
 The numbered sprint queue is not the only permitted maintenance activity. Existing PRs/issues may represent directly authorized bounded work. S027 is now complete: its server-side catalog continuation landed through PR #260 and authenticated rendered browser evidence passed in workflow run `#22`. S051 is DONE through PR #538, merged 2026-09-22 as `49cfb31ce8badf8a3440792e0f9aa7a8a01026db`.
