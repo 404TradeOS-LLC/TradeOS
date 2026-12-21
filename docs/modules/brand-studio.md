@@ -149,3 +149,7 @@ A fresh organization whose brand colors were never chosen sends empty strings fo
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): `DELETE /brand-studio/assets/:assetId` UUID-gates `:assetId` at the router; a malformed value returns `400 Validation failed` instead of a generic `500`. Well-formed IDs are unchanged.
 
 PDF rendering loads pdfkit lazily at render time (`app/modules/documents/pdfkit-loader.ts`, cached dynamic import; #1440 follow-up). No route, contract, lifecycle, or presentation change: a broken pdfkit/fontkit upgrade would fail only PDF endpoints instead of API cold start. pdfkit remains pinned at 0.20.2 and Dependabot ignores pdfkit `>0.20.2`.
+
+## Document frame.css deployed-path resolution — 2026-12-21
+
+`getFrameCss()` (`app/modules/documents/frame.ts`) resolves `frame.css` module-relative (`resolveFrameCssPath()`) instead of cwd-relative. In the Vercel deployment `@vercel/node` keys `includeFiles` relative to the repo root, so the stylesheet lands at `/var/task/app/modules/documents/frame.css`; the old cwd-relative lookup (`/var/task/modules/documents/frame.css`) ENOENT-500'd staff and portal closeout-document renders (s069 evidence run 50917554772, E2/F2). Module-relative resolution is correct in both the repo and deployed layouts, and a genuinely missing file still fails loudly — no silent fallback styling.
