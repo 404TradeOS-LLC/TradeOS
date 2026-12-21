@@ -36,7 +36,7 @@ name: Staging orchestrator
 #   any mismatch) plus Vercel deployment metadata filtered to the staging
 #   ref (wait job) + the staging branch alias + the head guard; backend
 #   SHA proof comes from /health, including on the alias. Only the
-#   explicit require_sha_correlation scenarios (s052/s053/s056/s057/beta_pdf)
+#   explicit require_sha_correlation scenarios (s052/s053/s054/s056/s057/beta_pdf)
 #   still assert the configured variable, as defence in depth.
 #   The evidence metadata honestly records shaCorrelated=false when no
 #   live correlation was performed.

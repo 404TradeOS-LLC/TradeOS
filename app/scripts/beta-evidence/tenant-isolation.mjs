@@ -47,6 +47,13 @@ if (needsForeignJobFixture && (!foreignJobId || !foreignOwnerEmail || !foreignOw
   startupFailure("s056/s057 requires BETA_FOREIGN_JOB_ID plus dedicated foreign owner credentials and organization UUID so the foreign job fixture existence can be proven before its denial.");
 }
 
+// S054 reuses the beta_pdf foreign-proposal fixture and positive control,
+// and additionally requires the foreign estimate fixture so proposal
+// creation from a foreign estimate can be denied explicitly.
+if (scenario === "s054" && (!foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId || !foreignProposalId || !foreignEstimateId)) {
+  startupFailure("s054 requires BETA_FOREIGN_PROPOSAL_ID and BETA_FOREIGN_ESTIMATE_ID plus dedicated foreign owner credentials and organization UUID so the foreign proposal fixture existence can be proven before its denial.");
+}
+
 if (scenario === "beta_pdf" && (!foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId || !foreignProposalId)) {
   startupFailure("beta_pdf requires dedicated foreign owner credentials, organization UUID and Proposal fixture.");
 }
@@ -103,8 +110,30 @@ const probes = [
         body: { lineItems: [] },
       }
     : null,
-  scenario === "beta_pdf" && foreignProposalId
+  (scenario === "beta_pdf" || scenario === "s054") && foreignProposalId
     ? { name: "foreign proposal PDF", route: null, apiRoute: `/api/documents/proposals/${foreignProposalId}/pdf`, method: "GET" }
+    : null,
+  // S054: the foreign proposal must also be unreachable for staff read,
+  // send, and decline, and a proposal must not be creatable from the
+  // foreign estimate. Send/decline resolve the org-scoped proposal first,
+  // so a foreign fixture is denied before any mutation can land.
+  scenario === "s054" && foreignProposalId
+    ? { name: "foreign proposal", route: null, apiRoute: `/api/proxy/proposals/${foreignProposalId}`, method: "GET" }
+    : null,
+  scenario === "s054" && foreignProposalId
+    ? { name: "foreign proposal send", route: null, apiRoute: `/api/proxy/proposals/${foreignProposalId}/send`, method: "POST", body: {} }
+    : null,
+  scenario === "s054" && foreignProposalId
+    ? { name: "foreign proposal reject", route: null, apiRoute: `/api/proxy/proposals/${foreignProposalId}/reject`, method: "POST", body: {} }
+    : null,
+  scenario === "s054" && foreignEstimateId
+    ? {
+        name: "foreign proposal create",
+        route: null,
+        apiRoute: "/api/proxy/proposals",
+        method: "POST",
+        body: { estimateId: foreignEstimateId, scopeOfWork: "S054 foreign proposal create probe" },
+      }
     : null,
   // S056/S057: the foreign job must be unreachable for read, schedule, and
   // assignment. There is no browser job-detail route, so these are
@@ -181,7 +210,7 @@ try {
   const context = await browser.newContext({ storageState, viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
   let foreignContext;
-  if (scenario === "beta_pdf" || needsForeignJobFixture) {
+  if (scenario === "beta_pdf" || scenario === "s054" || needsForeignJobFixture) {
     // Separate in-memory session; never persist or upload the foreign cookies.
     foreignContext = await browser.newContext();
     const foreignPage = await foreignContext.newPage();

@@ -20,7 +20,7 @@ staging evidence at all: on the staging path the resolver no longer
 consults the variable — it is set but updated only out-of-band (no workflow
 sets it), and a stale value used to fail every staging push before any live
 check ran. The variable is still consulted, as defence in depth, when
-`require_sha_correlation` is set (`s052`, `s053`, `s056`, `s057`, `beta_pdf`): if it is
+`require_sha_correlation` is set (`s052`, `s053`, `s054`, `s056`, `s057`, `beta_pdf`): if it is
 supplied there and conflicts, the resolver still refuses it.
 `rc-target.json` records `shaCorrelationSource=live-staging-web-api`. Preview correlation retains its
 existing configured-metadata path. This is live configuration/source binding,
@@ -56,6 +56,16 @@ substitute a founder account or weaken tenant checks. A full S057 result
 must carry exact deployment-SHA correlation and explicit passing field
 evidence at 390/768 before the validator can report scenario PASS. See the
 S057 certification scenario section below.
+
+The workflow also supports an opt-in `s054` scenario for proposal and
+customer acceptance certification. It is certification-only: it reuses the
+shipped estimate-finalization, proposal send, customer-portal magic-link,
+and portal accept/decline contracts plus the existing foreign proposal and
+foreign estimate fixtures (no new fixture secret). Missing fixtures are
+**NOT READY**, never a reason to substitute a founder account or weaken
+tenant checks. A full S054 result must carry exact deployment-SHA
+correlation and explicit passing proposal evidence before the validator can
+report scenario PASS. See the S054 certification scenario section below.
 
 The workflow also supports an opt-in `s053` scenario. That scenario keeps the
 canonical workflow intact but adds Scope → Athena → explicit human review →
@@ -123,6 +133,7 @@ resolve RC target  ->  authenticate  ->  capture per viewport  ->  validate  -> 
 | S052 roles | `s052-role-evidence.mjs` | For `s052` only, prove dedicated admin Customer→Project behavior at 1440/1024/768/390 and inactive-membership denial without persisting role storage state |
 | S056 dispatch | `s056-dispatch-evidence.mjs` | For `s056` only, prove job creation/schedule/assignment/conflicts/reschedule/dispatch, technician Field visibility and permission boundaries, and foreign-job denial at 1440/768/390 without persisting technician storage state |
 | S057 field | `s057-field-evidence.mjs` | For `s057` only, prove assigned-only Field visibility and readable job context at 390/768 (1440 extra), permitted/refused lifecycle actions, attributable field notes, retry-safe errors, audit events, assignment/cross-tenant scoping, and owner/technician role separation without persisting technician storage state |
+| S054 proposal | `s054-proposal-evidence.mjs` | For `s054` only, prove estimate finalization, cent-exact proposal value/scope transfer, send delivery state, customer portal review at 1440/1024/768/390, portal accept and decline on separate proposals, second-terminal-action refusal, customer/staff audit attribution, contractor-view refresh, and cross-tenant proposal denial without persisting portal storage state or creating any contract/invoice/payment |
 | Isolate | `tenant-isolation.mjs` | Prove the smoke identity cannot read another tenant's resources |
 | Validate | `validate-artifacts.mjs` | Verify the artifact bundle, emit `metadata.json` and the Actions summary |
 | Orchestrate | `run.mjs` | Local entrypoint (`npm run beta:evidence`) |
@@ -311,7 +322,11 @@ the foreign-resource ids surfaces as the tenant-isolation probe refusing to run.
 | `BETA_RC_SUPABASE_PROJECT_REF` | `BETA_RC_SUPABASE_PROJECT_REF` | secret | `resolve-rc-target.mjs` | full runs |
 | `BETA_RC_FOREIGN_PROJECT_ID` | `BETA_FOREIGN_PROJECT_ID` | secret | `tenant-isolation.mjs` | full runs (or `_CUSTOMER_ID`) |
 | `BETA_RC_FOREIGN_CUSTOMER_ID` | `BETA_FOREIGN_CUSTOMER_ID` | secret | `tenant-isolation.mjs` | full runs (or `_PROJECT_ID`) |
-| `BETA_RC_FOREIGN_ESTIMATE_ID` | `BETA_FOREIGN_ESTIMATE_ID` | secret | `tenant-isolation.mjs` | required for `s053`; API detail denial does not require `_PROJECT_ID`; browser route is optional |
+| `BETA_RC_FOREIGN_ESTIMATE_ID` | `BETA_FOREIGN_ESTIMATE_ID` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs` | required for `s053`/`s054`; API detail denial does not require `_PROJECT_ID`; browser route is optional |
+| `BETA_RC_FOREIGN_PROPOSAL_ID` | `BETA_FOREIGN_PROPOSAL_ID` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs` | required for `beta_pdf`/`s054` |
+| `BETA_RC_FOREIGN_OWNER_EMAIL` | `BETA_FOREIGN_OWNER_EMAIL` | secret | `tenant-isolation.mjs` | required for `beta_pdf`/`s054`/`s056`/`s057` (foreign fixture positive control) |
+| `BETA_RC_FOREIGN_OWNER_PASSWORD` | `BETA_FOREIGN_OWNER_PASSWORD` | secret | `tenant-isolation.mjs` | required for `beta_pdf`/`s054`/`s056`/`s057` (foreign fixture positive control) |
+| `BETA_RC_FOREIGN_OWNER_ORG_ID` | `BETA_FOREIGN_OWNER_ORG_ID` | secret | `tenant-isolation.mjs` | required for `beta_pdf`/`s054`/`s056`/`s057` (foreign fixture positive control) |
 | `BETA_RC_BASE_URL` (repository variable) | `BETA_RC_BASE_URL_VARIABLE` | variable | `resolve-rc-target.mjs` | optional |
 | `BETA_RC_DEPLOYMENT_URL` | `BETA_RC_DEPLOYMENT_URL` | variable | `resolve-rc-target.mjs` | optional |
 | `BETA_RC_DEPLOYMENT_SHA` | `BETA_RC_DEPLOYMENT_SHA` | variable | `resolve-rc-target.mjs` | optional |
@@ -342,7 +357,7 @@ export BETA_EXPECTED_ENVIRONMENT=preview
 export BETA_SMOKE_EMAIL="<rc smoke identity>"
 export BETA_SMOKE_PASSWORD="<rc smoke password>"
 export BETA_SMOKE_ORG_LABEL="TradeOS Beta Smoke"
-export BETA_SMOKE_ORG_ID="<smoke organization UUID; required for s056/s057>"
+export BETA_SMOKE_ORG_ID="<smoke organization UUID; required for s054/s056/s057>"
 export BETA_RC_SUPABASE_PROJECT_REF="<non-production project ref>"
 export BETA_RC_FOREIGN_PROJECT_ID="<a project id in another synthetic tenant>"
 
@@ -363,6 +378,7 @@ npm run beta:evidence -- --viewport=390
 export BETA_EXPECTED_SHA="<exact deployed commit SHA>"
 npm run beta:evidence -- --scenario=s052 --allow-mutations
 npm run beta:evidence -- --scenario=s053 --allow-mutations
+npm run beta:evidence -- --scenario=s054 --allow-mutations
 npm run beta:evidence -- --scenario=s056 --allow-mutations
 npm run beta:evidence -- --scenario=s057 --allow-mutations
 npm run beta:evidence -- --headed
@@ -389,6 +405,7 @@ Actions → **Beta Evidence** → Run workflow.
 - `scenario: s052` requires dedicated synthetic owner/admin/inactive fixtures, exact SHA correlation, and explicit Customer → ServiceAddress → Project persistence/denial proof. Until those scenario artifacts pass, validation fails closed.
 - `scenario: s056` requires the dedicated synthetic technician and foreign-job fixtures, the `smoke_org_id` input (`BETA_SMOKE_ORG_ID`; label-only tenant configuration cannot certify dispatch), the dedicated foreign owner identity (`BETA_RC_FOREIGN_OWNER_EMAIL` / `_PASSWORD` / `_ORG_ID`) so the foreign job fixture existence is proven by positive control before its read/schedule/assign denial is accepted, exact SHA correlation, and explicit scheduling/dispatch proof. Until those scenario artifacts pass, validation fails closed.
 - `scenario: s057` requires the same dedicated synthetic technician and foreign-job fixtures, `smoke_org_id`, and foreign owner positive control as `s056` (fixture secret names unchanged), exact SHA correlation, and explicit mobile field execution proof (assigned-only visibility, lifecycle success/refusal, notes, retry safety, audit events, role separation) at 390/768. Until those scenario artifacts pass, validation fails closed.
+- `scenario: s054` requires the foreign proposal and foreign estimate fixtures, the `smoke_org_id` input (`BETA_SMOKE_ORG_ID`; label-only tenant configuration cannot certify proposal acceptance), the dedicated foreign owner identity (`BETA_RC_FOREIGN_OWNER_EMAIL` / `_PASSWORD` / `_ORG_ID`) so the foreign proposal fixture existence is proven by positive control before its read/send/decline denial is accepted, exact SHA correlation, and explicit proposal/customer-acceptance proof. The canonical capture stops at the proposal draft for this scenario (no contract/invoice downstream). Until those scenario artifacts pass, validation fails closed.
 - `scenario: s053` adds the review-first Athena certification checks and three extra
   truth/viewport-validated checkpoints (`s053-setup-required`, `s053-athena-review`,
   and `s053-athena-applied`) at every captured viewport. It forces deployment SHA
@@ -547,6 +564,87 @@ reports missing fixtures as NOT READY and a full run refuses to start
 without them. S057 is DONE only on a retained full non-production `s057`
 run passing every check.
 
+## S054 certification scenario
+
+The `s054` scenario certifies the already-shipped estimate-finalization →
+proposal → customer review/accept/decline → contractor-refresh vertical
+(plan:
+`docs/architecture/S054_PROPOSAL_CUSTOMER_ACCEPTANCE_CERTIFICATION_PLAN.md`).
+It does not create a new proposal model, status, role, permission,
+auth/RLS policy, or schema, and it creates no contract, invoice, or
+payment.
+
+The canonical capture stops at the proposal draft for this scenario; the
+scenario additionally runs `s054-proposal-evidence.mjs` after the
+tenant-isolation probe, reusing the TEST Org smoke owner, the foreign
+proposal fixture (`BETA_RC_FOREIGN_PROPOSAL_ID`) with its foreign-owner
+positive control, the foreign estimate fixture
+(`BETA_RC_FOREIGN_ESTIMATE_ID`), and the `smoke_org_id` input. No new
+fixture secret is introduced. It must prove, in one run:
+
+- finalization gates: a proposal cannot be created from a draft estimate
+  (HTTP 409) and the estimate cannot finalize before the Review readiness
+  checklist is attested (HTTP 409, still draft); after attestation the
+  canonical fixed-price estimate finalizes `ready` at exactly $7,105.07
+  (subtotal, pre-tax, and tax asserted in cents);
+- value/scope transfer: two proposals created from the finalized estimate
+  with no explicit price store the estimate total cent-exact and the exact
+  scope text, as drafts linked to the estimate and project;
+- delivery state: staff send moves both proposals to `sent` with one
+  staff-attributed `proposal.sent` delivery each (recipient, previous/new
+  status, and the frozen verified snapshot whose total, final price, and
+  per-line costs match the estimate in cents); a repeated send is refused
+  HTTP 409 and records no second delivery;
+- customer portal review: a magic link issued through the staff
+  access-token path (`POST /api/proxy/customer-portal/access-tokens`) is
+  redeemed through the confirm page into a portal session; the portal
+  proposal API and the `/customer-portal/proposals/<id>` review surface
+  show the same scope and $7,105.07 amount at 1440/1024/768/390
+  (`s054-portal-review` screenshots);
+- accept path: at 390px the customer confirms review, prints their name,
+  draws a signature, and accepts (`s054-portal-accepted` at 390/768); the
+  persisted proposal is `accepted` with signer name/email, signed/responded
+  timestamps, and the recorded signature;
+- decline path: on the separate second proposal the customer declines at
+  768px with a reason (`s054-portal-declined` at 768/390, no acceptance
+  offered afterwards); the persisted proposal is `declined` with the
+  reason and responded timestamp;
+- terminal actions fail closed: a second portal session that loaded the
+  accept-path proposal before the decision submits a stale decline and is
+  refused visibly with the accepted state intact and no declined delivery;
+  staff accept/reject after either decision are refused HTTP 409 with the
+  original responded timestamp unchanged;
+- audit attribution: exactly one `proposal.accepted` and one
+  `proposal.declined` delivery, each portal-channel with
+  `actorType: customer_portal`, the customer id, and a portal session id
+  and no staff actor, alongside the staff-attributed `proposal.sent`
+  deliveries;
+- contractor refresh: the staff proposal page shows the acceptance
+  (status, signer, amount, next milestone; `s054-contractor-accepted` at
+  1440/390) and the decline (`s054-contractor-declined` at 1440/390);
+- cross-tenant denial: the foreign proposal is invisible and
+  non-actionable for the smoke owner (read/send/decline), the foreign
+  estimate cannot be read or turned into a proposal, and the portal
+  customer session is denied the foreign proposal at the portal API and
+  renders no amounts; the generic tenant-isolation probes additionally
+  deny `foreign proposal`, `foreign proposal send`,
+  `foreign proposal reject`, and `foreign proposal create`, with the
+  foreign-owner positive control proving the fixture exists in a distinct
+  tenant before denial is accepted;
+- bounded scope: no contract or invoice record appears on the synthetic
+  project.
+
+The proposal script writes only masked identity metadata, synthetic record
+IDs, cent amounts, and boolean checks to `s054-proposal-report.json`. It
+never persists owner/portal storage state, never records credentials, the
+one-time portal token, or the signature image, and takes no screenshot
+while a token is in a URL. Missing foreign-proposal/foreign-estimate/
+foreign-owner fixtures or smoke organization ID, a stale proposal report,
+missing screenshots, missing exact SHA correlation, or any failed
+assertion keep S054 **NOT READY**; preflight reports missing fixtures as
+NOT READY and a full run refuses to start without them. S054 is DONE only
+on a retained full non-production `s054` run passing every check.
+
 ## S053 certification scenario
 
 The `s053` scenario is intended for S053 browser certification, not for
@@ -628,6 +726,7 @@ beta-evidence/
   s052-role-report.json          # present for s052 scenario
   s056-dispatch-report.json      # present for s056 scenario
   s057-field-report.json         # present for s057 scenario
+  s054-proposal-report.json      # present for s054 scenario
   1440/ screenshots/ capture-report.json workflow-records.json
   1024/ ...
   768/  ...
