@@ -209,9 +209,15 @@ export async function findConflictFreeWindow(api, ownerContext, technicianUserId
   }
   const hourMs = 60 * 60 * 1000;
   const stepMs = 30 * 60 * 1000;
-  for (const dayOffsetHours of [0, 24]) {
-    const dayStart = todayStart + dayOffsetHours * hourMs;
-    for (let offset = 0; offset + spanHours * hourMs <= 24 * hourMs; offset += stepMs) {
+  // Bound candidates to the ACTUAL org day range: a spring-forward day
+  // is 23 hours, so assuming 24 can place the span past midnight while
+  // claiming withinToday. Tomorrow starts at today's actual end.
+  const todayLengthMs = todayEnd - todayStart;
+  for (const [dayStart, dayLengthMs] of [
+    [todayStart, todayLengthMs],
+    [todayEnd, 24 * hourMs],
+  ]) {
+    for (let offset = 0; offset + spanHours * hourMs <= dayLengthMs; offset += stepMs) {
       const candidate = dayStart + offset;
       const probe = await api(
         ownerContext,
@@ -225,7 +231,7 @@ export async function findConflictFreeWindow(api, ownerContext, technicianUserId
           start: candidate,
           durationHours,
           spanHours,
-          withinToday: candidate >= todayStart && candidate + durationHours * hourMs <= todayEnd,
+          withinToday: candidate >= todayStart && candidate + spanHours * hourMs <= todayEnd,
           todayStart,
           todayEnd,
           timezone: summary.body?.timezone ?? null,

@@ -484,8 +484,8 @@ try {
     "surfacesRefreshAfterCapture",
     innerTextIncludes(dispatchQueueText, jobTitle) &&
       innerTextIncludes(fieldText, jobTitle) &&
-      todayText.length > 0 &&
-      !/couldn't load|unable to load/i.test(todayText),
+      innerTextIncludes(todayText, jobTitle) &&
+      !/couldn't load|unable to load|workspace access unavailable/i.test(todayText),
     "Dispatch/Field/Today surfaces did not refresh consistently after capture",
   );
 

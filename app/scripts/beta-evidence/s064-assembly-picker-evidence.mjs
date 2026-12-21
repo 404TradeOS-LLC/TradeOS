@@ -172,14 +172,17 @@ try {
   // Installed-assembly fixture: verify a usable one exists (priced,
   // with resolved components); seed one through the shipped contract
   // only when the org has none. Never assume catalog state.
-  const assemblyList = await api(ownerContext, "GET", "/api/proxy/assemblies?limit=50&sort=name&order=asc");
+  const assemblyList = await api(ownerContext, "GET", "/api/proxy/assemblies?limit=50&sort=name&order=asc&active=true");
   const listed = Array.isArray(assemblyList.body?.items)
     ? assemblyList.body.items
     : Array.isArray(assemblyList.body)
       ? assemblyList.body
       : [];
   const installedCandidates = listed.filter(
-    (assembly) => uuidPattern.test(assembly?.id ?? "") && assembly?.source !== "knowledge-reference",
+    (assembly) =>
+      uuidPattern.test(assembly?.id ?? "") &&
+      assembly?.source !== "knowledge-reference" &&
+      assembly?.isActive !== false,
   );
   let installed = null;
   for (const candidate of installedCandidates.slice(0, 12)) {

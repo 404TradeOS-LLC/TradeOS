@@ -1691,3 +1691,15 @@ test("S064 evidence is opt-in, fixture-gated, and cannot pass without explicit a
   assert.match(validator, /S064 assembly picker report is stale or belongs to another run/);
   assert.match(validator, /S064 certification requires exact SHA correlation/);
 });
+
+test("review repairs: active assembly fixture, Today identity, actual day boundary", () => {
+  // Picker search restricts to isActive; the fixture probe must too.
+  assert.ok(s064Assembly.includes("/api/proxy/assemblies?limit=50&sort=name&order=asc&active=true"));
+  assert.ok(s064Assembly.includes("assembly?.isActive !== false"));
+  // Today must render the seeded job, not merely nonempty text.
+  assert.ok(s067ScheduleVisit.includes("innerTextIncludes(todayText, jobTitle)"));
+  assert.ok(s067ScheduleVisit.includes("workspace access unavailable"));
+  // Spring-forward org days are 23 hours; span must fit the actual range.
+  assert.ok(scenarioSession.includes("const todayLengthMs = todayEnd - todayStart;"));
+  assert.ok(scenarioSession.includes("candidate + spanHours * hourMs <= todayEnd"));
+});
