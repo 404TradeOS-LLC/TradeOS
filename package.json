@@ -46,10 +46,10 @@
   },
   "dependencies": {
     "js-yaml": "^4.3.3",
-    "minimatch": "^11.0.12"
+    "minimatch": "^11.0.18"
   },
   "devDependencies": {
-    "@playwright/test": "1.66.0"
+    "@playwright/test": "1.66.1"
   },
   "engines": {
     "node": "24.x"
