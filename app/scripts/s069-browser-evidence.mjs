@@ -798,7 +798,7 @@ try {
     const href = await staffPage.getByRole("link", { name: "View closeout document", exact: true }).getAttribute("href");
     const expectedHref = `/api/documents/closeout/projects/${project.id}/closeout/document`;
     assert.equal(href, expectedHref, "Staff closeout document link must use the document proxy");
-    const document = await staffPage.request.get(href);
+    const document = await staffPage.request.get(new URL(href, baseUrl).toString());
     const bodyText = await document.text();
     assert.equal(
       document.status(),
@@ -855,14 +855,25 @@ try {
     passCase("F1", "portal shows the handed-off closeout read-only with the punch summary and document link");
 
     // Portal closeout document through the portal proxy (GET only).
-    const portalDocument = await portalPage.request.get(`/api/customer-portal/projects/${project.id}/closeout/document`);
-    assert.equal(portalDocument.status(), 200, `Portal closeout document returned ${portalDocument.status()} (expected 200)`);
-    assertCloseoutDocument({
-      contentType: portalDocument.headers()["content-type"] ?? "",
-      bodyText: await portalDocument.text(),
-      projectName: project.name,
-    });
-    passCase("F2", "portal closeout document served as text/html naming the project");
+    try {
+      const portalDocument = await portalPage.request.get(
+        new URL(`/api/customer-portal/projects/${project.id}/closeout/document`, baseUrl).toString(),
+      );
+      const portalBodyText = await portalDocument.text();
+      assert.equal(
+        portalDocument.status(),
+        200,
+        `Portal closeout document returned ${portalDocument.status()} (expected 200)${portalDocument.status() !== 200 && portalBodyText ? ` — body: ${redactBearerMaterial(portalBodyText.slice(0, 500))}` : ""}`,
+      );
+      assertCloseoutDocument({
+        contentType: portalDocument.headers()["content-type"] ?? "",
+        bodyText: portalBodyText,
+        projectName: project.name,
+      });
+      passCase("F2", "portal closeout document served as text/html naming the project");
+    } catch (error) {
+      failCase("F2", error);
+    }
 
     // Portal captures at 1440/1024/768/390.
     for (const viewport of VIEWPORTS) {

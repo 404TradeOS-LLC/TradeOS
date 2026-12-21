@@ -434,3 +434,12 @@ test("Phase A builds the proposal from a finalized estimate (send-gate claims)",
   assert.match(source, /priceSourcesReviewed: true/);
   assert.doesNotMatch(source, /priceLow: 2300/);
 });
+
+test("document fetches use absolute URLs (request context has no baseURL)", () => {
+  // Run 50754517532: E2 failed "Invalid URL" fetching the relative staff
+  // document href; the portal document fetch was relative too.
+  const source = fs.readFileSync(new URL("./s069-browser-evidence.mjs", import.meta.url), "utf8");
+  assert.ok(source.includes("request.get(new URL(href, baseUrl).toString())"));
+  assert.ok(source.includes("closeout/document`, baseUrl)"));
+  assert.ok(!source.includes("portalPage.request.get(`/api/customer-portal"));
+});
