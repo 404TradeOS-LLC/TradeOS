@@ -23,6 +23,8 @@ import {
   DocumentEmailNotConfiguredError,
   enqueueDocumentEmail,
 } from "../email/documentDelivery";
+import { PaymentTermsService } from "../payment-terms/service";
+import { deriveSchedule, dollarsToCents } from "../payment-terms/math";
 
 /** Proposal/portal totals are rounded whole dollars (Billy, Dec 21). */
 function formatWholeDollars(value: number): string {
@@ -92,6 +94,7 @@ export class ProposalsService {
   private readonly proposalGenerator = new ProposalGeneratorService();
   private readonly projectIntake = new ProjectIntakeService();
   private readonly activityService = new ActivityTimelineService();
+  private readonly paymentTerms = new PaymentTermsService();
 
   async create(input: CreateProposalInput): Promise<ProposalDTO> {
     const row = input.estimateId
@@ -296,7 +299,12 @@ export class ProposalsService {
 
   async getById(id: string, orgId?: string): Promise<ProposalDTO> {
     const row = await this.findOrThrow(id, orgId);
-    return toDTO(row);
+    const dto = toDTO(row);
+    // S102: cent-exact terms (rows authoritative, legacy JSON converted for
+    // presentation). A broken legacy schedule never breaks the read; the
+    // send/accept gates surface it as a refusal.
+    dto.paymentTerms = await this.paymentTerms.getTermsSafe(id, orgId);
+    return dto;
   }
 
   // --- DES-10-F8: proposal selections (Copperline section 03) ---
@@ -590,6 +598,12 @@ export class ProposalsService {
 
   async update(id: string, input: Omit<CreateProposalInput, "estimateId" | "projectId">, orgId?: string): Promise<ProposalDTO> {
     const existing = await this.findOrThrow(id, orgId);
+    // S102 §4.9: a finalPrice edit revalidates stored terms in the same
+    // request; a broken invariant refuses the price edit with the delta.
+    const revalidatedTerms =
+      input.paymentTerms === undefined
+        ? await this.paymentTerms.revalidateForPriceChange(id, input.finalPrice, orgId)
+        : null;
     const updated = await prisma.proposal.updateMany({
       where: {
         id,
@@ -616,6 +630,12 @@ export class ProposalsService {
     });
     if (updated.count !== 1) {
       throw new ApiError(409, `Proposal ${id} is immutable after acceptance or contract creation; use a change order or duplicate revision`);
+    }
+    if (input.paymentTerms !== undefined) {
+      if (input.paymentTerms === null) await this.paymentTerms.deleteTerms(id, orgId);
+      else await this.paymentTerms.putTerms(id, input.paymentTerms, orgId);
+    } else if (revalidatedTerms) {
+      await this.paymentTerms.applyRevalidatedTerms(id, revalidatedTerms, orgId);
     }
     return this.getById(id, orgId);
   }
@@ -644,7 +664,13 @@ export class ProposalsService {
       priceLow: row.priceLow != null ? Number(row.priceLow) : null,
       priceHigh: row.priceHigh != null ? Number(row.priceHigh) : null,
       finalPrice: row.finalPrice != null ? Number(row.finalPrice) : null,
-      paymentScheduleJson: row.paymentScheduleJson,
+      paymentScheduleJson: (await this.paymentTerms.getTermsSafe(id, orgId))?.rows.map((termRow) => ({
+        label: termRow.label,
+        amountCents: termRow.amountCents,
+        dueTrigger: termRow.dueTrigger,
+        dueDate: termRow.dueDate,
+        notes: termRow.notes ?? undefined,
+      })) ?? row.paymentScheduleJson,
       verifiedSnapshot: snapshot ?? undefined,
       // The recorded portal signature (if any) renders in the PDF Acceptance
       // block; the project-draft path reads the same fields from the row.
@@ -733,6 +759,8 @@ export class ProposalsService {
     const row = await this.findOrThrow(id, orgId);
     if (row.status !== "draft") throw new ApiError(409, `Proposal ${id} has already been sent`);
     this.normalizePaymentSchedule(row.paymentScheduleJson);
+    // S102: schedule-sum mismatch refuses the send; nothing is sent.
+    const sendTerms = await this.paymentTerms.validateForTransition(id, orgId);
     // Recipient guard runs after the draft's own validation and before any
     // mutation, so a malformed draft still reports its own defect first.
     this.assertSendRecipient(row, id);
@@ -783,7 +811,7 @@ export class ProposalsService {
       eventType: "proposal.sent",
       deliveryChannel: "email",
       recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: row.status, newStatus: "sent", verifiedSnapshot: snapshot, emailOutboxId: outbox.id },
+      metadata: { previousStatus: row.status, newStatus: "sent", verifiedSnapshot: snapshot, emailOutboxId: outbox.id, paymentTerms: sendTerms },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
     return this.getById(id, orgId);
@@ -1009,6 +1037,7 @@ export class ProposalsService {
     const row = await this.findOrThrow(id, orgId);
     const currentStatus = normalizeProposalStatus(row.status);
     if (!["sent", "viewed"].includes(currentStatus)) throw new ApiError(409, `Proposal ${id} cannot be accepted from status ${currentStatus}`);
+    const acceptTerms = await this.paymentTerms.validateForTransition(id, orgId);
     const now = new Date();
     const updated = await prisma.proposal.updateMany({
       where: { id, status: currentStatus, project: orgId ? { orgId } : undefined },
@@ -1022,6 +1051,14 @@ export class ProposalsService {
       },
     });
     if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before it could be accepted`);
+    // S102: freeze terms into the billing plan in the acceptance transaction.
+    await this.paymentTerms.freezeOnAcceptance({
+      proposalId: row.id,
+      projectId: row.projectId,
+      orgId: orgId ?? row.project.orgId ?? "",
+      acceptedAt: now,
+      prepared: acceptTerms,
+    });
     await this.recordDeliveryEvent({
       orgId: orgId ?? row.project.orgId ?? undefined,
       proposalId: row.id,
@@ -1061,6 +1098,7 @@ export class ProposalsService {
       throw new ApiError(409, "Finish the written scope and final price before recording customer acceptance");
     }
     this.normalizePaymentSchedule(row.paymentScheduleJson);
+    const offlineTerms = await this.paymentTerms.validateForTransition(id, orgId);
     // The offline-acceptance bypass (design §2): a draft recorded as
     // accepted offline is a customer acceptance of these numbers, so
     // the same unified gate runs before the status flip. A refusal
@@ -1071,6 +1109,13 @@ export class ProposalsService {
       data: { status: "accepted", respondedAt: new Date() },
     });
     if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before offline acceptance could be recorded`);
+    await this.paymentTerms.freezeOnAcceptance({
+      proposalId: row.id,
+      projectId: row.projectId,
+      orgId,
+      acceptedAt: new Date(),
+      prepared: offlineTerms,
+    });
 
     await this.recordDeliveryEvent({
       orgId,
@@ -1172,6 +1217,7 @@ export class ProposalsService {
       throw new ApiError(404, `Proposal ${id} not found`);
     }
     assertReviewedRevision(row, expectedUpdatedAt);
+    const portalTerms = await this.paymentTerms.validateForTransition(id, input.orgId);
 
     // Portal sessions carry app.role = 'portal_customer', so the staff
     // proposals write policy denies them. The 20261124150000 migration
@@ -1210,6 +1256,15 @@ export class ProposalsService {
       },
     });
     if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before it could be accepted`);
+    // S102: freeze inside the portal acceptance transaction; the migration's
+    // portal insert policies scope this to exactly this proposal.
+    await this.paymentTerms.freezeOnAcceptance({
+      proposalId: row.id,
+      projectId: row.projectId,
+      orgId: input.orgId,
+      acceptedAt: now,
+      prepared: portalTerms,
+    });
     await this.recordDeliveryEvent({
       orgId: input.orgId,
       proposalId: row.id,
@@ -1311,6 +1366,7 @@ export class ProposalsService {
     // a resend must never re-deliver amounts that were never gated. A
     // refusal leaves the proposal in its previous sent/viewed state.
     const snapshot = await this.assertSendGate(row, orgId);
+    const resendTerms = await this.paymentTerms.validateForTransition(id, orgId);
 
     const sentAt = new Date();
     const updated = await prisma.proposal.updateMany({
@@ -1329,7 +1385,7 @@ export class ProposalsService {
       eventType: "proposal.resent",
       deliveryChannel: "email",
       recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: currentStatus, newStatus: "sent", verifiedSnapshot: snapshot, emailOutboxId: outbox.id },
+      metadata: { previousStatus: currentStatus, newStatus: "sent", verifiedSnapshot: snapshot, emailOutboxId: outbox.id, paymentTerms: resendTerms },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
     return this.getById(id, orgId);
@@ -1385,6 +1441,7 @@ export class ProposalsService {
         })),
       });
     }
+    await this.paymentTerms.copyTermsToProposal(id, duplicated.id, orgId);
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
     // Reload the copy: the bare create result carries no relations, so
     // returning it directly would report empty selections and a zero
@@ -1502,6 +1559,12 @@ export class ProposalsService {
     // org's configured company (the same default the form shows), not null,
     // so the stored name agrees with what the PDF prints.
     const resolvedCompanyName = input.companyName ?? (await this.resolveDefaultCompanyName(input.orgId, undefined));
+    if (input.paymentTerms) {
+      deriveSchedule(
+        dollarsToCents(input.finalPrice ?? (hasExplicitRange ? null : finalizedEstimatePrice)),
+        input.paymentTerms,
+      );
+    }
 
     const proposal = await prisma.proposal.create({
       data: {
@@ -1522,6 +1585,7 @@ export class ProposalsService {
         idempotencyHash: idempotency?.requestHash,
       },
     });
+    if (input.paymentTerms) await this.paymentTerms.putTerms(proposal.id, input.paymentTerms, input.orgId);
     await prisma.project.update({ where: { id: estimate.projectId }, data: { status: "estimating" } });
     return proposal;
   }
@@ -1549,6 +1613,7 @@ export class ProposalsService {
       measurements: asRecord(latestVisit?.measurementsJson),
     });
 
+    if (input.paymentTerms) deriveSchedule(dollarsToCents(input.finalPrice ?? null), input.paymentTerms);
     const proposal = await prisma.proposal.create({
       data: {
         projectId: project.id,
@@ -1568,6 +1633,7 @@ export class ProposalsService {
         idempotencyHash: idempotency?.requestHash,
       },
     });
+    if (input.paymentTerms) await this.paymentTerms.putTerms(proposal.id, input.paymentTerms, input.orgId);
     await prisma.project.update({ where: { id: project.id }, data: { status: "estimating" } });
     return proposal;
   }

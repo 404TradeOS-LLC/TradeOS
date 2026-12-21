@@ -4,6 +4,7 @@ import { ApiError } from "../../backend/middleware/errorHandler";
 import { prisma } from "../../db/client";
 import { getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 import { ActivityTimelineService } from "../intelligence/service";
+import { PaymentTermsService } from "../payment-terms/service";
 import { getDefaultAthenaEventService } from "../athena-events/service";
 import { jobStatuses, JobStatus } from "../../domain/contracts";
 import { normalizeProposalStatus } from "../../domain";
@@ -333,8 +334,13 @@ export class JobsService {
         proposal.project.customerId,
         input.serviceAddressId
       );
+      const paymentTermsService = new PaymentTermsService(this.db);
+      const acceptedTerms = await paymentTermsService.getTermsSafe(proposal.id, input.orgId);
+      const billingPlan = await paymentTermsService.getBillingPlanForProposal(proposal.id, input.orgId);
       const acceptedBaselineJson: Record<string, unknown> = {
-        version: 1,
+        // S102: v2 baselines carry cent-exact milestones; v1 percent-only
+        // baselines are never rewritten and readers tolerate both.
+        version: acceptedTerms ? 2 : 1,
         proposalId: proposal.id,
         estimateId: proposal.estimateId,
         projectId: proposal.projectId,
@@ -359,6 +365,16 @@ export class JobsService {
         priceLow: proposal.priceLow?.toString() ?? null,
         priceHigh: proposal.priceHigh?.toString() ?? null,
         paymentScheduleJson: proposal.paymentScheduleJson ?? null,
+        billingPlanId: billingPlan?.id ?? null,
+        paymentMilestones: acceptedTerms
+          ? acceptedTerms.rows.map((row) => ({
+              label: row.label,
+              kind: row.kind,
+              amountCents: row.amountCents,
+              dueTrigger: row.dueTrigger,
+              dueDate: row.dueDate,
+            }))
+          : null,
         termsAndConditions: proposal.termsAndConditions,
       };
 
@@ -861,12 +877,21 @@ export class JobsService {
 
   async arrive(jobId: string, input: JobTransitionInput): Promise<JobDTO> {
     assertFieldWorker(input.actor.role);
-    return this.transition(jobId, input, "arrive", "job.arrived", {
+    const job = await this.transition(jobId, input, "arrive", "job.arrived", {
       title: "Arrived on site",
       data: (job) => ({
         actualStart: job.actualStart ?? new Date(),
       }),
     });
+    // S102 D4/D9: on_job_start milestones become due (visibility only).
+    await new PaymentTermsService(this.db).fireJobTrigger({
+      jobId: job.id,
+      projectId: job.projectId,
+      orgId: input.orgId,
+      trigger: "on_job_start",
+      at: new Date(),
+    });
+    return job;
   }
 
   async pause(jobId: string, input: JobTransitionInput): Promise<JobDTO> {
@@ -894,6 +919,14 @@ export class JobsService {
         completedAt: new Date(),
         completedById: input.actor.userId,
       }),
+    });
+    // S102 D4/D9: on_completion milestones become due (visibility only).
+    await new PaymentTermsService(this.db).fireJobTrigger({
+      jobId: job.id,
+      projectId: job.projectId,
+      orgId: input.orgId,
+      trigger: "on_completion",
+      at: new Date(),
     });
     const athenaEvent = await this.publishJobEvent({
       orgId: input.orgId,

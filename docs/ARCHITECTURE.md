@@ -321,3 +321,4 @@ and Supabase `session_id`-bound proof, org `mfa_policy` default
 `optional`. Enablement still requires staging migration + evidence,
 key placement, Billy-approved production migration, and Billy's own
 enrollment custody step.
+S102 payment terms (prep, local only, 2026-12-21): new `app/modules/payment-terms/` owns schedule math (integer cents, basis points, exact sum invariant with mismatch refusal), authored terms, acceptance freeze into billing plans/milestones, and milestone actions. It extends the legacy percent-only `paymentScheduleJson` (dual-read mirror) rather than duplicating it; invoices, payments, change orders, jobs, contracts, and the customer portal hook into it at their existing transition points. Due triggers set visibility state only; nothing auto-invoices or collects payment (S103).

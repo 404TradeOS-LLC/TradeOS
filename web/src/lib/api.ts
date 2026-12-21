@@ -1501,6 +1501,8 @@ export interface Proposal {
   priceHigh: number | null;
   finalPrice: number | null;
   paymentScheduleJson: unknown;
+  /** S102 cent-exact payment terms; null when no schedule. */
+  paymentTerms?: PaymentTerms | null;
   pdfUrl: string | null;
   termsAndConditions: string | null;
   sentAt: string | null;
@@ -1554,6 +1556,95 @@ export interface ProposalSendSnapshot {
   priceHigh: number | null;
   rangeLabels: { low: string | null; high: string | null };
   allowances: Array<{ id: string; description: string; amount: number; label: string | null }>;
+}
+
+
+export type PaymentRowKind = "deposit" | "milestone" | "final";
+export type PaymentRowBasis = "percent" | "fixed" | "remainder";
+export type DueTrigger = "on_acceptance" | "on_job_start" | "on_completion" | "fixed_date" | "manual";
+
+export interface PaymentTermsRow {
+  sortOrder: number;
+  kind: PaymentRowKind;
+  label: string;
+  basis: PaymentRowBasis;
+  percentBp: number | null;
+  fixedCents: number | null;
+  amountCents: number;
+  dueTrigger: DueTrigger;
+  dueDate: string | null;
+  notes: string | null;
+}
+
+export interface PaymentTerms {
+  proposalId: string;
+  totalCents: number;
+  paymentTermsNote: string | null;
+  rows: PaymentTermsRow[];
+  legacy: boolean;
+  depositWarning: boolean;
+}
+
+export interface BillingMilestone {
+  id: string;
+  planId: string;
+  sortOrder: number;
+  kind: PaymentRowKind;
+  label: string;
+  amountCents: number;
+  displayAmountDollars: number;
+  dueTrigger: DueTrigger;
+  dueDate: string | null;
+  dueAt: string | null;
+  status: "scheduled" | "due" | "invoiced" | "partially_paid" | "paid" | "waived" | "void";
+  invoiceId: string | null;
+  paidCents: number;
+  balanceCents: number;
+  unappliedCents: number;
+  waiveReason: string | null;
+  notes: string | null;
+}
+
+export interface ProjectBillingPlan {
+  id: string;
+  projectId: string;
+  proposalId: string;
+  jobId: string | null;
+  totalCents: number;
+  displayTotalDollars: number;
+  paymentTermsNote: string | null;
+  acceptedAt: string;
+  milestones: BillingMilestone[];
+  billedCents: number;
+  paidCents: number;
+  depositDue: boolean;
+}
+
+export interface PaymentTermsDefaults {
+  rows: Array<{
+    kind?: PaymentRowKind;
+    label: string;
+    basis: PaymentRowBasis;
+    percentBp?: number | null;
+    fixedCents?: number | null;
+    dueTrigger?: DueTrigger;
+    dueDate?: string | null;
+    notes?: string | null;
+  }>;
+  paymentTermsNote: string | null;
+}
+
+export function getPaymentTermsDefaults(token: string) {
+  return apiFetch<PaymentTermsDefaults | null>("/api/v1/settings/payment-terms-defaults", {
+    token,
+  }).catch(() => null);
+}
+
+export function getProjectBillingPlan(token: string, projectId: string) {
+  return apiFetch<ProjectBillingPlan | null>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/billing-plan`,
+    { token },
+  ).catch(() => null);
 }
 
 export interface ProposalPaymentScheduleEntry {
@@ -1811,6 +1902,7 @@ export function getPortalProject(id: string) {
     invoices: Array<Invoice & { lineItems: InvoiceLineItem[] }>;
     contracts: Contract[];
     closeout?: PortalCloseoutHandoff | null;
+    billingPlan?: ProjectBillingPlan | null;
   }>(`/api/v1/customer-portal/projects/${id}`).then((project) => ({
     ...project,
     status: normalizeStatus(project.status, legacyProjectStatusMap, projectStatuses, "lead"),

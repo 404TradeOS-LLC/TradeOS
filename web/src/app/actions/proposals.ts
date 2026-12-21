@@ -17,32 +17,53 @@ import {
 } from "@/lib/proposal-status-check";
 import { FormActionState } from "./customers";
 
-function readPaymentSchedule(formData: FormData) {
-  const schedule = [0, 1, 2]
-    .map((index) => {
-      const label = String(formData.get(`paymentLabel${index}`) ?? "").trim();
-      const amountPercentRaw = String(formData.get(`paymentPercent${index}`) ?? "").trim();
-      const notes = String(formData.get(`paymentNotes${index}`) ?? "").trim();
-      const amountPercent = amountPercentRaw ? Number(amountPercentRaw) : NaN;
-
-      if (!label && !amountPercentRaw && !notes) return null;
-      if (!label || Number.isNaN(amountPercent)) return { invalid: true as const };
-
-      return {
-        label,
-        amountPercent,
-        ...(notes ? { notes } : {}),
-      };
-    })
-    .filter((entry) => entry !== null);
-
-  if (schedule.some((entry) => "invalid" in entry)) {
-    return { error: "Each payment row needs a label and percent." };
+/**
+ * S102: parse the payment-terms rows the schedule fields render (deposit
+ * first, percent/fixed/balance basis, due trigger). Returns undefined when
+ * the form carried no schedule fields at all (older bundles), null when the
+ * contractor cleared every row, or the terms package. The server derives
+ * cent amounts and refuses a schedule that does not sum to the final price.
+ */
+function readPaymentTerms(formData: FormData) {
+  const countRaw = String(formData.get("paymentRowCount") ?? "").trim();
+  if (!countRaw) return { value: undefined };
+  const count = Math.min(Math.max(Number(countRaw) || 0, 0), 12);
+  const rows = [];
+  for (let index = 0; index < count; index += 1) {
+    const label = String(formData.get(`paymentLabel${index}`) ?? "").trim();
+    const kind = String(formData.get(`paymentKind${index}`) ?? "milestone");
+    const basis = String(formData.get(`paymentBasis${index}`) ?? "percent");
+    const percentRaw = String(formData.get(`paymentPercent${index}`) ?? "").trim();
+    const fixedRaw = String(formData.get(`paymentFixed${index}`) ?? "").trim();
+    const dueTrigger = String(formData.get(`paymentTrigger${index}`) ?? "manual");
+    const dueDate = String(formData.get(`paymentDueDate${index}`) ?? "").trim();
+    const notes = String(formData.get(`paymentNotes${index}`) ?? "").trim();
+    if (!label && !percentRaw && !fixedRaw && !notes) continue;
+    if (!label) return { error: `Payment row ${index + 1} needs a label.` };
+    const row: Record<string, unknown> = { kind, label, basis, dueTrigger };
+    if (basis === "percent") {
+      const percent = Number(percentRaw);
+      if (!percentRaw || Number.isNaN(percent) || percent <= 0 || percent > 100) {
+        return { error: `Payment row ${index + 1} needs a percent between 0 and 100.` };
+      }
+      row.percentBp = Math.round(percent * 100);
+    } else if (basis === "fixed") {
+      const fixed = Number(fixedRaw);
+      if (!fixedRaw || Number.isNaN(fixed) || fixed <= 0) {
+        return { error: `Payment row ${index + 1} needs a fixed amount above $0.` };
+      }
+      row.fixedCents = Math.round(fixed * 100);
+    }
+    if (dueTrigger === "fixed_date") {
+      if (!dueDate) return { error: `Payment row ${index + 1} needs a due date.` };
+      row.dueDate = dueDate;
+    }
+    if (notes) row.notes = notes;
+    rows.push(row);
   }
-
-  return {
-    value: schedule.length ? schedule : undefined,
-  };
+  if (rows.length === 0) return { value: null };
+  const paymentTermsNote = String(formData.get("paymentTermsNote") ?? "").trim();
+  return { value: { rows, paymentTermsNote: paymentTermsNote || null } };
 }
 
 type CreateProposalActionState =
@@ -61,7 +82,7 @@ export async function createProposalAction(_prev: CreateProposalActionState, for
   const exclusions = String(formData.get("exclusions") ?? "").trim();
   const timeline = String(formData.get("timeline") ?? "").trim();
   const termsAndConditions = String(formData.get("termsAndConditions") ?? "").trim();
-  const paymentSchedule = readPaymentSchedule(formData);
+  const paymentSchedule = readPaymentTerms(formData);
   // DES-10 Status Check: set only when the contractor explicitly confirmed
   // on the Status Check screen that no proposal for this project and
   // estimate was present in the loaded list, then created again. The
@@ -99,7 +120,7 @@ export async function createProposalAction(_prev: CreateProposalActionState, for
         assumptions: assumptions || undefined,
         exclusions: exclusions || undefined,
         timeline: timeline || undefined,
-        paymentScheduleJson: paymentSchedule.value,
+        paymentTerms: paymentSchedule.value,
         termsAndConditions: termsAndConditions || undefined,
         ...(confirmedNoMatch ? { confirmedNoMatch: true } : {}),
       }),
@@ -199,7 +220,7 @@ export async function updateProposalAction(_prev: FormActionState, formData: For
   const priceLowRaw = String(formData.get("priceLow") ?? "").trim();
   const priceHighRaw = String(formData.get("priceHigh") ?? "").trim();
   const finalPriceRaw = String(formData.get("finalPrice") ?? "").trim();
-  const paymentSchedule = readPaymentSchedule(formData);
+  const paymentSchedule = readPaymentTerms(formData);
 
   if ("error" in paymentSchedule) {
     return { error: paymentSchedule.error };
@@ -219,7 +240,7 @@ export async function updateProposalAction(_prev: FormActionState, formData: For
         priceLow: priceLowRaw ? Number(priceLowRaw) : null,
         priceHigh: priceHighRaw ? Number(priceHighRaw) : null,
         finalPrice: finalPriceRaw ? Number(finalPriceRaw) : null,
-        paymentScheduleJson: paymentSchedule.value,
+        paymentTerms: paymentSchedule.value,
       }),
     });
   } catch (err) {

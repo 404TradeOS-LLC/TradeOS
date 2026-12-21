@@ -7,6 +7,7 @@ import { renderContractPdf } from "./pdf";
 import { getDocumentBrand } from "../documents/branding";
 import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
 import { ContractDTO, ContractDocument, ContractEventDTO, CreateContractInput, PortalSignContractInput, SignContractInput } from "./types";
+import { PaymentTermsService } from "../payment-terms/service";
 
 const DEFAULT_TERMS =
   "This contract incorporates the accepted proposal in full. Work will proceed as scoped, with any changes " +
@@ -29,6 +30,11 @@ export class ContractsService {
     if (proposal.finalPrice == null) throw new ApiError(409, `Proposal ${input.proposalId} must have a final price before a contract can be created`);
 
     const termsText = input.termsText ?? proposal.termsAndConditions ?? DEFAULT_TERMS;
+    // S102: contract references the frozen billing plan instead of keeping a
+    // second schedule copy to drift; cent amounts snapshot for the record.
+    const billingPlan = input.orgId
+      ? await new PaymentTermsService().getBillingPlanForProposal(proposal.id, input.orgId)
+      : null;
     const snapshot = {
       proposalId: proposal.id,
       projectId: proposal.projectId,
@@ -39,6 +45,16 @@ export class ContractsService {
       exclusions: proposal.exclusions,
       timeline: proposal.timeline,
       paymentSchedule: proposal.paymentScheduleJson,
+      billingPlanId: billingPlan?.id ?? null,
+      paymentMilestones: billingPlan
+        ? billingPlan.milestones.map((milestone) => ({
+            label: milestone.label,
+            kind: milestone.kind,
+            amountCents: milestone.amountCents,
+            dueTrigger: milestone.dueTrigger,
+            dueDate: milestone.dueDate,
+          }))
+        : null,
       termsText,
     };
 

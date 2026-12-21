@@ -1,0 +1,828 @@
+import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { basePrisma, prisma } from "../../db/client";
+import { runInDatabaseTransaction } from "../../db/requestSession";
+import { ApiError } from "../../backend/middleware/errorHandler";
+import { ActivityTimelineService } from "../intelligence/service";
+import { InvoicesService } from "../invoices/service";
+import {
+  centsToDollars,
+  deriveSchedule,
+  displayDollars,
+  dollarsToCents,
+  legacyScheduleToRows,
+} from "./math";
+import type {
+  BillingMilestoneDTO,
+  BillingPlanDTO,
+  DerivedPaymentRow,
+  DueTrigger,
+  MilestoneStatus,
+  PaymentRowKind,
+  PaymentTermsDefaults,
+  PaymentTermsDTO,
+  PaymentTermsInput,
+  PaymentTermsRowInput,
+} from "./types";
+
+/**
+ * S102 payment terms + billing milestones (spec: s102-deposit-schedule-spec).
+ *
+ * Authored terms live relationally on the proposal; acceptance freezes them
+ * into a BillingPlan whose milestones are the ledger. Due triggers set due
+ * state only (D4) — nothing here auto-creates or auto-sends an invoice, and
+ * no payment collection exists in S102 (S103, hard-gated). Amounts are
+ * integer cents server-side; portal display rounds to whole dollars.
+ */
+
+export interface PreparedAcceptanceTerms {
+  totalCents: number;
+  paymentTermsNote: string | null;
+  rows: DerivedPaymentRow[];
+}
+
+interface ProposalScope {
+  id: string;
+  projectId: string;
+  orgId: string;
+  status: string;
+  finalPrice: unknown;
+  paymentScheduleJson: unknown;
+  hasContract: boolean;
+}
+
+function delegatesAvailable(client: unknown = prisma): boolean {
+  const record = client as Record<string, unknown> | null;
+  return Boolean(record?.proposalPaymentTerms && record?.billingPlan && record?.billingMilestone);
+}
+
+function toRowInput(row: {
+  kind: string;
+  label: string;
+  basis: string;
+  percentBp: number | null;
+  fixedCents: bigint | number | null;
+  dueTrigger: string;
+  dueDate: Date | null;
+  notes: string | null;
+}): PaymentTermsRowInput {
+  return {
+    kind: row.kind as PaymentRowKind,
+    label: row.label,
+    basis: row.basis as PaymentTermsRowInput["basis"],
+    percentBp: row.percentBp,
+    fixedCents: row.fixedCents === null ? null : Number(row.fixedCents),
+    dueTrigger: row.dueTrigger as DueTrigger,
+    dueDate: row.dueDate ? row.dueDate.toISOString().slice(0, 10) : null,
+    notes: row.notes,
+  };
+}
+
+/** Legacy JSON mirror so percent-only readers (PDF/portal) keep rendering. */
+function legacyMirror(rows: DerivedPaymentRow[], totalCents: number) {
+  const percents = rows.map((row) => Math.round((row.amountCents * 10000) / totalCents) / 100);
+  const drift = Math.round((100 - percents.reduce((sum, value) => sum + value, 0)) * 100) / 100;
+  percents[percents.length - 1] = Math.round((percents[percents.length - 1] + drift) * 100) / 100;
+  return rows.map((row, index) => ({
+    label: row.label,
+    amountPercent: percents[index],
+    ...(row.notes ? { notes: row.notes } : {}),
+  }));
+}
+
+export class PaymentTermsService {
+  private readonly activityService = new ActivityTimelineService();
+  private readonly invoices = new InvoicesService();
+
+  /**
+   * The client defaults to the request-scoped Prisma proxy. Callers with an
+   * injected client (JobsService) pass theirs so every read/write in the
+   * operation shares one client/transaction boundary.
+   */
+  constructor(private readonly db: typeof prisma = prisma) {}
+
+  /** True when the generated client carries the S102 delegates (always in prod). */
+  available(): boolean {
+    return delegatesAvailable(this.db);
+  }
+
+  private async proposalScope(proposalId: string, orgId?: string): Promise<ProposalScope> {
+    const row = await this.db.proposal.findFirst({
+      where: { id: proposalId, project: orgId ? { orgId } : undefined },
+      select: {
+        id: true,
+        projectId: true,
+        status: true,
+        finalPrice: true,
+        paymentScheduleJson: true,
+        project: { select: { orgId: true } },
+        contracts: { select: { id: true }, take: 1 },
+      },
+    });
+    if (!row) throw new ApiError(404, `Proposal ${proposalId} not found`);
+    const scopeOrgId = row.project.orgId ?? orgId;
+    if (!scopeOrgId) throw new ApiError(500, `Proposal ${proposalId} is missing organization scope`);
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      orgId: scopeOrgId,
+      status: row.status,
+      finalPrice: row.finalPrice,
+      paymentScheduleJson: row.paymentScheduleJson,
+      hasContract: row.contracts.length > 0,
+    };
+  }
+
+  private assertEditable(scope: ProposalScope): void {
+    if (scope.status === "accepted" || scope.hasContract) {
+      throw new ApiError(
+        409,
+        `Proposal ${scope.id} is immutable after acceptance or contract creation; use a change order or duplicate revision`,
+      );
+    }
+  }
+
+  /**
+   * Terms for a proposal: relational rows when present, otherwise the legacy
+   * percent schedule converted for presentation (spec §11, not persisted).
+   * Null when the proposal carries no schedule at all.
+   */
+  async getTerms(proposalId: string, orgId?: string): Promise<PaymentTermsDTO | null> {
+    if (!delegatesAvailable(this.db)) return null;
+    const scope = await this.proposalScope(proposalId, orgId);
+    const terms = await this.db.proposalPaymentTerms.findUnique({
+      where: { proposalId },
+      include: { rows: { orderBy: { sortOrder: "asc" } } },
+    });
+    if (terms) {
+      const totalCents = dollarsToCents(scope.finalPrice) ?? Number(terms.totalCents);
+      const derived = deriveSchedule(totalCents, { rows: terms.rows.map(toRowInput) });
+      return {
+        proposalId,
+        totalCents: derived.totalCents,
+        paymentTermsNote: terms.paymentTermsNote,
+        rows: derived.rows,
+        legacy: false,
+        depositWarning: derived.depositWarning,
+      };
+    }
+    const legacyRows = legacyScheduleToRows(scope.paymentScheduleJson);
+    if (!legacyRows) return null;
+    const derived = deriveSchedule(dollarsToCents(scope.finalPrice), { rows: legacyRows });
+    return {
+      proposalId,
+      totalCents: derived.totalCents,
+      paymentTermsNote: null,
+      rows: derived.rows,
+      legacy: true,
+      depositWarning: derived.depositWarning,
+    };
+  }
+
+  /** getTerms that never breaks a read surface on a broken legacy schedule. */
+  async getTermsSafe(proposalId: string, orgId?: string): Promise<PaymentTermsDTO | null> {
+    try {
+      return await this.getTerms(proposalId, orgId);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Whole-package replace (spec §9): one request, one validation, atomic. */
+  async putTerms(proposalId: string, input: PaymentTermsInput, orgId?: string): Promise<PaymentTermsDTO> {
+    const scope = await this.proposalScope(proposalId, orgId);
+    this.assertEditable(scope);
+    const note = normalizeNote(input.paymentTermsNote);
+    const derived = deriveSchedule(dollarsToCents(scope.finalPrice), input);
+    await this.persistTerms(scope, derived.rows, derived.totalCents, note);
+    return {
+      proposalId,
+      totalCents: derived.totalCents,
+      paymentTermsNote: note,
+      rows: derived.rows,
+      legacy: false,
+      depositWarning: derived.depositWarning,
+    };
+  }
+
+  async deleteTerms(proposalId: string, orgId?: string): Promise<void> {
+    const scope = await this.proposalScope(proposalId, orgId);
+    this.assertEditable(scope);
+    await this.db.proposalPaymentTerms.deleteMany({ where: { proposalId, orgId: scope.orgId } });
+    await this.db.proposal.update({
+      where: { id: proposalId },
+      data: { paymentScheduleJson: Prisma.DbNull, updatedAt: new Date() },
+    });
+  }
+
+  private async persistTerms(
+    scope: ProposalScope,
+    rows: DerivedPaymentRow[],
+    totalCents: number,
+    note: string | null,
+  ): Promise<void> {
+    const terms = await this.db.proposalPaymentTerms.upsert({
+      where: { proposalId: scope.id },
+      create: { orgId: scope.orgId, proposalId: scope.id, totalCents: BigInt(totalCents), paymentTermsNote: note },
+      update: { totalCents: BigInt(totalCents), paymentTermsNote: note },
+    });
+    await this.db.proposalPaymentScheduleRow.deleteMany({ where: { termsId: terms.id } });
+    await this.db.proposalPaymentScheduleRow.createMany({
+      data: rows.map((row) => ({
+        orgId: scope.orgId,
+        termsId: terms.id,
+        sortOrder: row.sortOrder,
+        kind: row.kind,
+        label: row.label,
+        basis: row.basis,
+        percentBp: row.percentBp,
+        fixedCents: row.fixedCents === null ? null : BigInt(row.fixedCents),
+        amountCents: BigInt(row.amountCents),
+        dueTrigger: row.dueTrigger,
+        dueDate: row.dueDate ? new Date(`${row.dueDate}T00:00:00.000Z`) : null,
+        notes: row.notes,
+      })),
+    });
+    // Rows are authoritative; the JSON column becomes a display mirror for
+    // percent-only readers and bumps the proposal revision so a customer
+    // holding a pre-edit approval page cannot accept stale terms.
+    await this.db.proposal.update({
+      where: { id: scope.id },
+      data: { paymentScheduleJson: legacyMirror(rows, totalCents), updatedAt: new Date() },
+    });
+  }
+
+  /**
+   * Revalidate stored terms (or a legacy schedule) against the proposal's
+   * current finalPrice. Called on send/resend/acceptance; a mismatch refuses
+   * the transition with SCHEDULE_SUM_MISMATCH and nothing is sent/accepted.
+   * Returns the derived package, or null when there is no schedule.
+   */
+  async validateForTransition(proposalId: string, orgId?: string): Promise<PreparedAcceptanceTerms | null> {
+    if (!delegatesAvailable(this.db)) return null;
+    const terms = await this.getTerms(proposalId, orgId);
+    if (!terms) return null;
+    return { totalCents: terms.totalCents, paymentTermsNote: terms.paymentTermsNote, rows: terms.rows };
+  }
+
+  /**
+   * finalPrice edit guard (spec §4.9): when terms exist and the price moves,
+   * percent rows re-derive and the remainder absorbs; if the invariant
+   * breaks the price edit is refused with the delta named. Returns the
+   * re-derived package to persist alongside the price change, or null.
+   */
+  async revalidateForPriceChange(
+    proposalId: string,
+    newFinalPrice: number | null | undefined,
+    orgId?: string,
+  ): Promise<PreparedAcceptanceTerms | null> {
+    if (!delegatesAvailable(this.db) || newFinalPrice === undefined) return null;
+    await this.proposalScope(proposalId, orgId);
+    const terms = await this.db.proposalPaymentTerms.findUnique({
+      where: { proposalId },
+      include: { rows: { orderBy: { sortOrder: "asc" } } },
+    });
+    if (!terms) return null;
+    if (newFinalPrice === null) {
+      throw new ApiError(400, "Remove the payment schedule before clearing the final price", {
+        code: "SCHEDULE_REQUIRES_FINAL_PRICE",
+      });
+    }
+    const derived = deriveSchedule(dollarsToCents(newFinalPrice), { rows: terms.rows.map(toRowInput) });
+    return { totalCents: derived.totalCents, paymentTermsNote: terms.paymentTermsNote, rows: derived.rows };
+  }
+
+  /** Persist a re-derived package after a finalPrice edit lands. */
+  async applyRevalidatedTerms(proposalId: string, prepared: PreparedAcceptanceTerms, orgId?: string): Promise<void> {
+    const scope = await this.proposalScope(proposalId, orgId);
+    await this.persistTerms(scope, prepared.rows, prepared.totalCents, prepared.paymentTermsNote);
+  }
+
+  /** Copy authored terms onto a duplicated proposal, revalidated (spec §5). */
+  async copyTermsToProposal(sourceProposalId: string, targetProposalId: string, orgId?: string): Promise<void> {
+    if (!delegatesAvailable(this.db)) return;
+    const source = await this.getTermsSafe(sourceProposalId, orgId);
+    if (!source) return;
+    const target = await this.proposalScope(targetProposalId, orgId);
+    const derived = deriveSchedule(dollarsToCents(target.finalPrice), {
+      rows: source.rows.map((row) => ({
+        kind: row.kind,
+        label: row.label,
+        basis: row.basis,
+        percentBp: row.percentBp,
+        fixedCents: row.fixedCents,
+        dueTrigger: row.dueTrigger,
+        dueDate: row.dueDate,
+        notes: row.notes,
+      })),
+    });
+    await this.persistTerms(target, derived.rows, derived.totalCents, source.paymentTermsNote);
+  }
+
+  /**
+   * Freeze accepted terms into a BillingPlan + milestones. Runs inside the
+   * acceptance transaction on every path (portal/staff/offline); the unique
+   * proposalId makes a double-accept conflict cleanly instead of duplicating
+   * the plan. Deposit (on_acceptance) is due immediately.
+   */
+  async freezeOnAcceptance(input: {
+    proposalId: string;
+    projectId: string;
+    orgId: string;
+    acceptedAt: Date;
+    prepared: PreparedAcceptanceTerms | null;
+  }): Promise<BillingPlanDTO | null> {
+    if (!input.prepared || !delegatesAvailable(this.db)) return null;
+    const existing = await this.db.billingPlan.findUnique({ where: { proposalId: input.proposalId } });
+    if (existing) return this.getBillingPlanById(existing.id, input.orgId);
+    const job = await this.db.job.findFirst({
+      where: { sourceProposalId: input.proposalId, orgId: input.orgId },
+      select: { id: true },
+    }).catch(() => null);
+    const plan = await this.db.billingPlan.create({
+      data: {
+        orgId: input.orgId,
+        projectId: input.projectId,
+        proposalId: input.proposalId,
+        jobId: job?.id ?? null,
+        totalCents: BigInt(input.prepared.totalCents),
+        paymentTermsNote: input.prepared.paymentTermsNote,
+        acceptedAt: input.acceptedAt,
+        milestones: {
+          create: input.prepared.rows.map((row) => {
+            const dueAt = initialDueAt(row, input.acceptedAt);
+            return {
+              orgId: input.orgId,
+              sortOrder: row.sortOrder,
+              kind: row.kind,
+              label: row.label,
+              amountCents: BigInt(row.amountCents),
+              dueTrigger: row.dueTrigger,
+              dueDate: row.dueDate ? new Date(`${row.dueDate}T00:00:00.000Z`) : null,
+              dueAt,
+              status: dueAt ? "due" : "scheduled",
+              notes: row.notes,
+            };
+          }),
+        },
+      },
+    });
+    return this.getBillingPlanById(plan.id, input.orgId);
+  }
+
+  async getBillingPlanForProject(projectId: string, orgId: string): Promise<BillingPlanDTO | null> {
+    if (!delegatesAvailable(this.db)) return null;
+    const plan = await this.db.billingPlan.findFirst({
+      where: { projectId, orgId },
+      orderBy: { acceptedAt: "desc" },
+      select: { id: true },
+    });
+    return plan ? this.getBillingPlanById(plan.id, orgId) : null;
+  }
+
+  async getBillingPlanForProposal(proposalId: string, orgId: string): Promise<BillingPlanDTO | null> {
+    if (!delegatesAvailable(this.db)) return null;
+    const plan = await this.db.billingPlan.findFirst({ where: { proposalId, orgId }, select: { id: true } });
+    return plan ? this.getBillingPlanById(plan.id, orgId) : null;
+  }
+
+  async getBillingPlanById(planId: string, orgId: string): Promise<BillingPlanDTO | null> {
+    const plan = await this.db.billingPlan.findFirst({
+      where: { id: planId, orgId },
+      include: { milestones: { orderBy: { sortOrder: "asc" } } },
+    });
+    if (!plan) return null;
+    const milestones: BillingMilestoneDTO[] = [];
+    for (const milestone of plan.milestones) {
+      milestones.push(await this.milestoneDTO(milestone));
+    }
+    const totalCents = milestones
+      .filter((milestone) => milestone.status !== "void")
+      .reduce((sum, milestone) => sum + milestone.amountCents, 0);
+    return {
+      id: plan.id,
+      projectId: plan.projectId,
+      proposalId: plan.proposalId,
+      jobId: plan.jobId,
+      totalCents,
+      displayTotalDollars: displayDollars(totalCents),
+      paymentTermsNote: plan.paymentTermsNote,
+      acceptedAt: plan.acceptedAt.toISOString(),
+      milestones,
+      billedCents: milestones
+        .filter((milestone) => milestone.invoiceId && milestone.status !== "void")
+        .reduce((sum, milestone) => sum + milestone.amountCents, 0),
+      paidCents: milestones.reduce((sum, milestone) => sum + milestone.paidCents, 0),
+      depositDue: milestones.some(
+        (milestone) => milestone.kind === "deposit" && milestone.status === "due",
+      ),
+    };
+  }
+
+  private async milestoneDTO(milestone: {
+    id: string;
+    planId: string;
+    sortOrder: number;
+    kind: string;
+    label: string;
+    amountCents: bigint;
+    dueTrigger: string;
+    dueDate: Date | null;
+    dueAt: Date | null;
+    status: string;
+    invoiceId: string | null;
+    waiveReason: string | null;
+    notes: string | null;
+  }): Promise<BillingMilestoneDTO> {
+    const amountCents = Number(milestone.amountCents);
+    let paidCents = 0;
+    if (milestone.invoiceId) {
+      const payments = await this.db.payment.findMany({
+        where: { invoiceId: milestone.invoiceId, status: "recorded" },
+        select: { amount: true },
+      });
+      paidCents = payments.reduce((sum, payment) => sum + (dollarsToCents(payment.amount) ?? 0), 0);
+    }
+    const status = deriveMilestoneStatus({
+      storedStatus: milestone.status,
+      amountCents,
+      paidCents,
+      invoiceId: milestone.invoiceId,
+      dueAt: milestone.dueAt,
+      dueTrigger: milestone.dueTrigger,
+      dueDate: milestone.dueDate,
+    });
+    return {
+      id: milestone.id,
+      planId: milestone.planId,
+      sortOrder: milestone.sortOrder,
+      kind: milestone.kind as PaymentRowKind,
+      label: milestone.label,
+      amountCents,
+      displayAmountDollars: displayDollars(amountCents),
+      dueTrigger: milestone.dueTrigger as DueTrigger,
+      dueDate: milestone.dueDate ? milestone.dueDate.toISOString().slice(0, 10) : null,
+      dueAt: milestone.dueAt ? milestone.dueAt.toISOString() : null,
+      status,
+      invoiceId: milestone.invoiceId,
+      paidCents,
+      balanceCents: Math.max(amountCents - paidCents, 0),
+      unappliedCents: Math.max(paidCents - amountCents, 0),
+      waiveReason: milestone.waiveReason,
+      notes: milestone.notes,
+    };
+  }
+
+  private async milestoneOrThrow(milestoneId: string, orgId: string) {
+    const milestone = await this.db.billingMilestone.findFirst({
+      where: { id: milestoneId, orgId },
+      include: { plan: true },
+    });
+    if (!milestone) throw new ApiError(404, `Billing milestone ${milestoneId} not found`);
+    return milestone;
+  }
+
+  /**
+   * Bill a milestone: create the linked draft invoice at exactly the
+   * milestone amount (server-derived; the client cannot name a different
+   * amount). Idempotent: a milestone already billed returns its invoice.
+   */
+  async billMilestone(
+    milestoneId: string,
+    orgId: string,
+    actor: { userId?: string; role?: string } = {},
+  ): Promise<{ milestone: BillingMilestoneDTO; invoiceId: string; replayed: boolean }> {
+    return runInDatabaseTransaction(basePrisma, async () => {
+      if (typeof this.db.$queryRaw === "function") {
+        await this.db.$queryRaw(Prisma.sql`
+          SELECT id FROM public.billing_milestones
+          WHERE id = CAST(${milestoneId} AS uuid) FOR UPDATE
+        `);
+      }
+      const milestone = await this.milestoneOrThrow(milestoneId, orgId);
+      if (milestone.status === "waived" || milestone.status === "void") {
+        throw new ApiError(409, `Billing milestone "${milestone.label}" is ${milestone.status} and cannot be billed`);
+      }
+      if (milestone.invoiceId) {
+        const invoice = await this.db.invoice.findFirst({
+          where: { id: milestone.invoiceId, project: { orgId } },
+          select: { id: true, status: true },
+        });
+        if (invoice && invoice.status !== "void") {
+          return { milestone: await this.milestoneDTO(milestone), invoiceId: invoice.id, replayed: true };
+        }
+        await this.clearInvoiceLink(milestone.id, invoice?.id ?? milestone.invoiceId);
+        milestone.invoiceId = null;
+      }
+      const amountCents = Number(milestone.amountCents);
+      if (amountCents <= 0) {
+        throw new ApiError(
+          409,
+          `Billing milestone "${milestone.label}" is a credit adjustment and cannot be billed as an invoice`,
+        );
+      }
+      const { invoice } = await this.invoices.createWithIdempotency(
+        {
+          orgId,
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          projectId: milestone.plan.projectId,
+          proposalId: milestone.plan.proposalId,
+          type: "full",
+          notes: `Payment schedule: ${milestone.label}`,
+          lineItems: [
+            {
+              description: milestone.label,
+              quantity: 1,
+              unitOfMeasure: "job",
+              unitPrice: centsToDollars(amountCents),
+              lineTotal: centsToDollars(amountCents),
+            },
+          ],
+        },
+        `s102-milestone-${milestone.id}-${randomUUID()}`,
+      );
+      await this.db.invoice.update({ where: { id: invoice.id }, data: { billingMilestoneId: milestone.id } });
+      const updated = await this.db.billingMilestone.update({
+        where: { id: milestone.id },
+        data: { invoiceId: invoice.id, status: "invoiced" },
+      });
+      await this.recordMilestoneEvent(orgId, milestone.plan.projectId, "billing_milestone.invoiced", actor.userId, {
+        milestoneId: milestone.id,
+        invoiceId: invoice.id,
+        amountCents,
+      });
+      return { milestone: await this.milestoneDTO(updated), invoiceId: invoice.id, replayed: false };
+    });
+  }
+
+  /** Contractor marks a milestone due (manual trigger / early visibility). */
+  async markMilestoneDue(milestoneId: string, orgId: string, actorUserId?: string): Promise<BillingMilestoneDTO> {
+    const milestone = await this.milestoneOrThrow(milestoneId, orgId);
+    if (["waived", "void", "paid"].includes(milestone.status)) {
+      throw new ApiError(409, `Billing milestone "${milestone.label}" is ${milestone.status} and cannot be marked due`);
+    }
+    const updated = await this.db.billingMilestone.update({
+      where: { id: milestone.id },
+      data: {
+        dueAt: milestone.dueAt ?? new Date(),
+        status: milestone.invoiceId ? milestone.status : "due",
+      },
+    });
+    await this.recordMilestoneEvent(orgId, milestone.plan.projectId, "billing_milestone.due", actorUserId, {
+      milestoneId: milestone.id,
+    });
+    return this.milestoneDTO(updated);
+  }
+
+  /** Waive: contractor-only, reason required, audited; amount stays visible. */
+  async waiveMilestone(
+    milestoneId: string,
+    orgId: string,
+    reason: string,
+    actorUserId?: string,
+  ): Promise<BillingMilestoneDTO> {
+    const trimmed = reason?.trim() ?? "";
+    if (trimmed.length < 3 || trimmed.length > 500) {
+      throw new ApiError(400, "Waiving a milestone requires a reason (3-500 characters)");
+    }
+    const milestone = await this.milestoneOrThrow(milestoneId, orgId);
+    if (milestone.status === "paid" || milestone.status === "partially_paid") {
+      throw new ApiError(409, `Billing milestone "${milestone.label}" has recorded payments and cannot be waived`);
+    }
+    if (milestone.invoiceId) {
+      const invoice = await this.db.invoice.findFirst({
+        where: { id: milestone.invoiceId },
+        select: { status: true },
+      });
+      if (invoice && invoice.status !== "void" && invoice.status !== "draft") {
+        throw new ApiError(409, `Void the invoice for "${milestone.label}" before waiving the milestone`);
+      }
+    }
+    const updated = await this.db.billingMilestone.update({
+      where: { id: milestone.id },
+      data: { status: "waived", waiveReason: trimmed },
+    });
+    await this.recordMilestoneEvent(orgId, milestone.plan.projectId, "billing_milestone.waived", actorUserId, {
+      milestoneId: milestone.id,
+      reason: trimmed,
+      amountCents: Number(milestone.amountCents),
+    });
+    return this.milestoneDTO(updated);
+  }
+
+  /**
+   * Recompute the cached milestone status from its invoice/payments. Called
+   * after payment recording and invoice void; derivation is the truth.
+   */
+  async recomputeForInvoice(invoiceId: string, orgId?: string): Promise<void> {
+    if (!delegatesAvailable(this.db)) return;
+    const milestone = await this.db.billingMilestone.findFirst({
+      where: { invoiceId, ...(orgId ? { orgId } : {}) },
+    });
+    if (!milestone) return;
+    const invoice = await this.db.invoice.findFirst({
+      where: { id: invoiceId },
+      select: { status: true },
+    });
+    if (!invoice || invoice.status === "void") {
+      await this.clearInvoiceLink(milestone.id, invoiceId);
+      await this.db.billingMilestone.update({
+        where: { id: milestone.id },
+        data: { status: milestone.dueAt ? "due" : "scheduled" },
+      });
+      return;
+    }
+    const dto = await this.milestoneDTO(milestone);
+    if (dto.status !== milestone.status) {
+      await this.db.billingMilestone.update({ where: { id: milestone.id }, data: { status: dto.status } });
+    }
+  }
+
+  private async clearInvoiceLink(milestoneId: string, invoiceId: string): Promise<void> {
+    await this.db.billingMilestone.update({ where: { id: milestoneId }, data: { invoiceId: null } });
+    await this.db.invoice.updateMany({
+      where: { id: invoiceId, billingMilestoneId: milestoneId },
+      data: { billingMilestoneId: null },
+    });
+  }
+
+  /**
+   * D6: an approved change order appends an adjustment milestone to the
+   * project's billing plan (negative for credit COs). Paid/invoiced
+   * milestones are never re-priced. No plan = no-op (legacy flow untouched).
+   * Idempotent per change order via the unique change_order_id.
+   */
+  async appendChangeOrderAdjustment(input: {
+    projectId: string;
+    orgId: string;
+    changeOrderId: string;
+    coNumber: number;
+    amount: unknown;
+  }): Promise<BillingMilestoneDTO | null> {
+    if (!delegatesAvailable(this.db)) return null;
+    const amountCents = dollarsToCents(input.amount);
+    if (amountCents === null || amountCents === 0) return null;
+    const plan = await this.db.billingPlan.findFirst({
+      where: { projectId: input.projectId, orgId: input.orgId },
+      orderBy: { acceptedAt: "desc" },
+      include: { milestones: { select: { sortOrder: true } } },
+    });
+    if (!plan) return null;
+    const existing = await this.db.billingMilestone.findUnique({
+      where: { changeOrderId: input.changeOrderId },
+    });
+    if (existing) return this.milestoneDTO(existing);
+    const nextSort = plan.milestones.reduce((max, row) => Math.max(max, row.sortOrder), -1) + 1;
+    const created = await this.db.billingMilestone.create({
+      data: {
+        orgId: input.orgId,
+        planId: plan.id,
+        sortOrder: nextSort,
+        kind: "milestone",
+        label: `Change order #${input.coNumber}`,
+        amountCents: BigInt(amountCents),
+        dueTrigger: "manual",
+        status: "scheduled",
+        changeOrderId: input.changeOrderId,
+      },
+    });
+    await this.recordMilestoneEvent(input.orgId, input.projectId, "billing_milestone.adjustment_appended", undefined, {
+      milestoneId: created.id,
+      changeOrderId: input.changeOrderId,
+      amountCents,
+    });
+    return this.milestoneDTO(created);
+  }
+
+  /**
+   * Fire on_job_start / on_completion triggers from explicit job events
+   * (visibility only, D4). Back-links the plan to the job.
+   */
+  async fireJobTrigger(input: {
+    jobId: string;
+    projectId: string;
+    orgId: string;
+    trigger: "on_job_start" | "on_completion";
+    at: Date;
+  }): Promise<number> {
+    if (!delegatesAvailable(this.db)) return 0;
+    const plan = await this.db.billingPlan.findFirst({
+      where: { projectId: input.projectId, orgId: input.orgId },
+      orderBy: { acceptedAt: "desc" },
+    });
+    if (!plan) return 0;
+    if (!plan.jobId) {
+      await this.db.billingPlan.update({ where: { id: plan.id }, data: { jobId: input.jobId } });
+    }
+    const updated = await this.db.billingMilestone.updateMany({
+      where: { planId: plan.id, orgId: input.orgId, dueTrigger: input.trigger, status: "scheduled" },
+      data: { status: "due", dueAt: input.at },
+    });
+    return updated.count;
+  }
+
+  /** Org defaults (D5) from OrganizationSettings.settingsJson.paymentTermsDefaults. */
+  async getOrgDefaults(orgId: string): Promise<PaymentTermsDefaults | null> {
+    const settings = await this.db.organizationSettings.findUnique({
+      where: { orgId },
+      select: { settingsJson: true },
+    });
+    const raw = (settings?.settingsJson as Record<string, unknown> | null)?.paymentTermsDefaults;
+    if (!raw || typeof raw !== "object") return null;
+    const defaults = raw as { rows?: unknown; paymentTermsNote?: unknown };
+    if (!Array.isArray(defaults.rows) || defaults.rows.length === 0) return null;
+    return {
+      rows: defaults.rows as PaymentTermsRowInput[],
+      paymentTermsNote: typeof defaults.paymentTermsNote === "string" ? defaults.paymentTermsNote : null,
+    };
+  }
+
+  async putOrgDefaults(orgId: string, defaults: PaymentTermsDefaults): Promise<PaymentTermsDefaults> {
+    // Validate shape against a nominal total so a broken template is refused
+    // at save time, not discovered on the next proposal. Percent/remainder
+    // templates validate at any total; fixed rows are checked structurally
+    // by deriving against their own sum when no percent/remainder absorbs.
+    const rows = defaults.rows ?? [];
+    const hasAbsorber = rows.some((row) => row.basis === "percent" || row.basis === "remainder");
+    const fixedSum = rows
+      .filter((row) => row.basis === "fixed")
+      .reduce((sum, row) => sum + (row.fixedCents ?? 0), 0);
+    deriveSchedule(hasAbsorber ? 10_000_000 : fixedSum, { rows });
+    const note = normalizeNote(defaults.paymentTermsNote);
+    const existing = await this.db.organizationSettings.findUnique({
+      where: { orgId },
+      select: { settingsJson: true },
+    });
+    const settingsJson = {
+      ...((existing?.settingsJson as Record<string, unknown> | null) ?? {}),
+      paymentTermsDefaults: { rows, paymentTermsNote: note },
+    };
+    await this.db.organizationSettings.upsert({
+      where: { orgId },
+      create: { orgId, settingsJson: settingsJson as unknown as Prisma.InputJsonValue },
+      update: { settingsJson: settingsJson as unknown as Prisma.InputJsonValue },
+    });
+    return { rows, paymentTermsNote: note };
+  }
+
+  private async recordMilestoneEvent(
+    orgId: string,
+    projectId: string,
+    eventType: string,
+    actorUserId: string | undefined,
+    metadata: Record<string, unknown>,
+  ): Promise<void> {
+    await this.activityService.record({
+      orgId,
+      entityType: "project",
+      entityId: projectId,
+      eventType,
+      title: eventType.replaceAll("_", " ").replace(".", " "),
+      actorUserId,
+      metadata,
+    });
+  }
+}
+
+function normalizeNote(note: string | null | undefined): string | null {
+  if (note === null || note === undefined) return null;
+  const trimmed = note.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 2000) throw new ApiError(400, "Payment terms note must be 2000 characters or fewer");
+  return trimmed;
+}
+
+function initialDueAt(row: DerivedPaymentRow, acceptedAt: Date): Date | null {
+  if (row.dueTrigger === "on_acceptance") return acceptedAt;
+  if (row.dueTrigger === "fixed_date" && row.dueDate) {
+    const due = new Date(`${row.dueDate}T00:00:00.000Z`);
+    return due.getTime() <= acceptedAt.getTime() ? due : null;
+  }
+  return null;
+}
+
+/** Milestone status derivation — the truth behind the cached column. */
+export function deriveMilestoneStatus(input: {
+  storedStatus: string;
+  amountCents: number;
+  paidCents: number;
+  invoiceId: string | null;
+  dueAt: Date | null;
+  dueTrigger: string;
+  dueDate: Date | null;
+  now?: Date;
+}): MilestoneStatus {
+  if (input.storedStatus === "waived" || input.storedStatus === "void") {
+    return input.storedStatus;
+  }
+  if (input.amountCents > 0 && input.paidCents >= input.amountCents) return "paid";
+  if (input.paidCents > 0) return "partially_paid";
+  if (input.invoiceId) return "invoiced";
+  if (input.dueAt) return "due";
+  if (input.dueTrigger === "fixed_date" && input.dueDate) {
+    const now = input.now ?? new Date();
+    if (input.dueDate.getTime() <= now.getTime()) return "due";
+  }
+  return "scheduled";
+}

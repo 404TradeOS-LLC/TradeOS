@@ -66,6 +66,7 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
 
       <PaymentScheduleFields
         schedule={Array.isArray(proposal.paymentScheduleJson) ? (proposal.paymentScheduleJson as Array<{ label: string; amountPercent: number; notes?: string }>) : []}
+        terms={proposal.paymentTerms ?? null}
       />
 
       {state?.error && <p className="text-sm text-destructive">{state.error}</p>}

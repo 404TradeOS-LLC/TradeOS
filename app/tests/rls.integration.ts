@@ -2103,6 +2103,113 @@ describe("live organization row-level security", () => {
     }
   });
 
+  it("keeps S102 payment terms and billing milestones tenant-isolated", async () => {
+    // S102: authored terms + frozen billing plan/milestones carry org_id and
+    // forced RLS. A foreign org must neither read them nor attach rows to
+    // them (FK checks bypass RLS, so the write policies pin the parent org).
+    const proposalS102 = "10000000-0000-0000-0000-000000000151";
+    const termsS102 = "10000000-0000-0000-0000-000000000152";
+    const planS102 = "10000000-0000-0000-0000-000000000153";
+    const milestoneS102 = "10000000-0000-0000-0000-000000000154";
+    try {
+      await adminClient.proposal.create({
+        data: { id: proposalS102, projectId: projectA, status: "accepted", finalPrice: 7105.07 },
+      });
+      await adminClient.proposalPaymentTerms.create({
+        data: { id: termsS102, orgId: orgA, proposalId: proposalS102, totalCents: 710507n },
+      });
+      await adminClient.billingPlan.create({
+        data: {
+          id: planS102,
+          orgId: orgA,
+          projectId: projectA,
+          proposalId: proposalS102,
+          totalCents: 710507n,
+          acceptedAt: new Date(),
+        },
+      });
+      await adminClient.billingMilestone.create({
+        data: {
+          id: milestoneS102,
+          orgId: orgA,
+          planId: planS102,
+          sortOrder: 0,
+          kind: "deposit",
+          label: "Deposit",
+          amountCents: 213152n,
+          dueTrigger: "on_acceptance",
+          status: "due",
+        },
+      });
+
+      const visibleTerms = await inSession(adminUser, orgA, "admin", async () =>
+        currentTransaction().proposalPaymentTerms.findUnique({ where: { id: termsS102 } })
+      );
+      expect(Number(visibleTerms?.totalCents)).toBe(710507);
+      const hiddenTerms = await inSession(otherUser, orgB, "owner", async () =>
+        currentTransaction().proposalPaymentTerms.findUnique({ where: { id: termsS102 } })
+      );
+      expect(hiddenTerms).toBeNull();
+      const hiddenPlan = await inSession(otherUser, orgB, "owner", async () =>
+        currentTransaction().billingPlan.findUnique({ where: { id: planS102 } })
+      );
+      expect(hiddenPlan).toBeNull();
+      const hiddenMilestone = await inSession(otherUser, orgB, "owner", async () =>
+        currentTransaction().billingMilestone.findUnique({ where: { id: milestoneS102 } })
+      );
+      expect(hiddenMilestone).toBeNull();
+
+      // Org B cannot attach a schedule row to org A's terms, even naming its
+      // own org_id: the parent-pin clause rejects it.
+      await expect(
+        inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().proposalPaymentScheduleRow.create({
+            data: {
+              orgId: orgB,
+              termsId: termsS102,
+              sortOrder: 0,
+              kind: "deposit",
+              label: "Foreign deposit",
+              basis: "percent",
+              percentBp: 3000,
+              amountCents: 213152n,
+              dueTrigger: "on_acceptance",
+            },
+          })
+        )
+      ).rejects.toThrow(/row-level security/i);
+
+      // Org B cannot append a milestone to org A's plan.
+      await expect(
+        inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().billingMilestone.create({
+            data: {
+              orgId: orgB,
+              planId: planS102,
+              sortOrder: 1,
+              kind: "milestone",
+              label: "Foreign milestone",
+              amountCents: 100n,
+              dueTrigger: "manual",
+            },
+          })
+        )
+      ).rejects.toThrow(/row-level security/i);
+
+      // A viewer in the owning org cannot write terms.
+      await expect(
+        inSession(viewerUser, orgA, "viewer", async () =>
+          currentTransaction().billingMilestone.update({
+            where: { id: milestoneS102 },
+            data: { status: "waived", waiveReason: "viewer probe" },
+          })
+        )
+      ).rejects.toThrow();
+    } finally {
+      await adminClient.proposal.delete({ where: { id: proposalS102 } }).catch(() => undefined);
+    }
+  });
+
   it("enforces core service tenant boundaries before foreign reads or writes", async () => {
     const visibleCustomer = await inSession(adminUser, orgA, "admin", async () => new CrmService().getCustomer(orgA, customerA));
     expect(visibleCustomer.id).toBe(customerA);

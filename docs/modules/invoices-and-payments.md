@@ -316,3 +316,18 @@ idempotency identity) on retry, so provider timeouts cannot orphan
 or duplicate money operations. Connect onboarding returns to the
 real `/settings/payments` page, whose authenticated action mints a
 fresh account link for expired links. Livemode fence unchanged/OFF.
+## S102 billing milestones (prep implementation, 2026-12-21)
+
+Accepted payment terms freeze into a billing plan whose milestones are the
+ledger. `POST /api/v1/billing-milestones/:id/bill` creates the linked draft
+invoice at exactly the milestone amount (server-derived, idempotent per
+milestone; `invoices.billing_milestone_id` is the 1:1 link). Mark-due and
+waive (reason required, audited) are contractor actions; due triggers only
+set visibility state. Recorded payments move the milestone to
+`partially_paid`/`paid` by derivation from the linked invoice; voiding the
+invoice reverts the milestone to due/scheduled and clears the link.
+Approved change orders append adjustment milestones (negative for credits);
+paid/invoiced milestones are never re-priced. Overpayment beyond the
+milestone amount is flagged as unapplied, never silently reallocated.
+Deposit-due state is badged on the project page and shown rounded in the
+portal. No collection/self-pay in S102 (S103, hard-gated).

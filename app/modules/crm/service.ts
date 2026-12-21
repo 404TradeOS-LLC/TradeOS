@@ -4,6 +4,7 @@ import { runInDatabaseTransaction } from "../../db/requestSession";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { getCompanyLogoStorageAdapter } from "../company/storage";
 import { assertInvoiceWriteAccess, InvoicesService } from "../invoices/service";
+import { PaymentTermsService } from "../payment-terms/service";
 import {
   CompanyProfileInput,
   CreateCustomerInput,
@@ -515,6 +516,8 @@ export class CrmService {
         });
       }
 
+      // S102: partial/full payment moves the linked milestone's cached status.
+      await new PaymentTermsService().recomputeForInvoice(invoiceId, orgId);
       return payment;
     });
   }

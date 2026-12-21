@@ -6,6 +6,7 @@ import { CostDatabaseService } from "../cost-database/service";
 import { ActivityTimelineService } from "../intelligence/service";
 import { canTransitionChangeOrderStatus } from "../../domain";
 import { round2 } from "../estimate-engine/formulas";
+import { PaymentTermsService } from "../payment-terms/service";
 import {
   AddChangeOrderLineItemInput,
   ChangeOrderDTO,
@@ -180,6 +181,16 @@ export class ChangeOrdersService {
       data: { status: "approved", approvedAt: new Date(), rejectedAt: null },
     });
     const updated = toDTO(row);
+    // S102 D6: append an adjustment milestone to the billing plan, if any.
+    if (orgId) {
+      await new PaymentTermsService().appendChangeOrderAdjustment({
+        projectId: updated.projectId,
+        orgId,
+        changeOrderId,
+        coNumber: updated.coNumber,
+        amount: updated.amount,
+      });
+    }
     await this.recordDecision({
       orgId,
       changeOrderId,

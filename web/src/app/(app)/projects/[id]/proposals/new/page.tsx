@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { getProject, getProjectProposalDraft } from "@/lib/api";
+import { getPaymentTermsDefaults, getProject, getProjectProposalDraft, type PaymentTerms } from "@/lib/api";
 import { latestCapturedSiteVisit } from "@/lib/site-visit-scheduling";
 import { ProposalContextPanel } from "@/components/proposals/proposal-context-panel";
 import { PageHeader } from "@/components/shared/page-header";
@@ -10,7 +10,33 @@ export default async function NewProposalPage({ params, searchParams }: { params
   const { id } = await params;
   const { estimateId, confirmedNoMatch } = await searchParams;
   const token = await getSessionToken();
-  const [project, draft] = await Promise.all([getProject(token ?? "", id), getProjectProposalDraft(token ?? "", id)]);
+  const [project, draft, defaults] = await Promise.all([
+    getProject(token ?? "", id),
+    getProjectProposalDraft(token ?? "", id),
+    // S102 D5: org defaults prefill the schedule; never auto-applied unseen.
+    getPaymentTermsDefaults(token ?? ""),
+  ]);
+  const defaultTerms: PaymentTerms | null = defaults
+    ? {
+        proposalId: "",
+        totalCents: 0,
+        paymentTermsNote: defaults.paymentTermsNote,
+        legacy: false,
+        depositWarning: false,
+        rows: defaults.rows.map((row, index) => ({
+          sortOrder: index,
+          kind: row.kind ?? "milestone",
+          label: row.label,
+          basis: row.basis,
+          percentBp: row.percentBp ?? null,
+          fixedCents: row.fixedCents ?? null,
+          amountCents: 0,
+          dueTrigger: row.dueTrigger ?? "manual",
+          dueDate: row.dueDate ?? null,
+          notes: row.notes ?? null,
+        })),
+      }
+    : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -26,6 +52,7 @@ export default async function NewProposalPage({ params, searchParams }: { params
           projectId={id}
           estimates={project.estimates}
           draft={draft}
+          defaultTerms={defaultTerms}
           initialEstimateId={estimateId}
           // DES-10 Status Check: set when the contractor returns from the
           // Status Check screen after confirming no matching draft was

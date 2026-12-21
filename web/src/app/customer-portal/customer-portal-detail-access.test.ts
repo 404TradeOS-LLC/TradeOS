@@ -49,6 +49,9 @@ function stubRequire(specifier: string) {
   if (specifier === "@/components/proposals/portal-proposal-approval-form") {
     return { PortalProposalApprovalForm: () => createElement("form") };
   }
+  if (specifier === "@/components/customer-portal/portal-payment-schedule") {
+    return { PortalPaymentSchedule: nullComponent };
+  }
   if (specifier === "@/components/proposals/proposal-investment") {
     return { ProposalInvestment: nullComponent };
   }

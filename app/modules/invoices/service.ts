@@ -746,6 +746,9 @@ export class InvoicesService {
       });
       return updatedRow;
     });
+    // S102: voiding a milestone invoice reverts the milestone to due/scheduled.
+    const { PaymentTermsService } = await import("../payment-terms/service");
+    await new PaymentTermsService().recomputeForInvoice(id, orgId);
     return this.getById(updated.id, orgId);
   }
 
@@ -1186,6 +1189,7 @@ export function toInvoiceDTO(
     projectId: string;
     estimateId: string | null;
     proposalId: string | null;
+    billingMilestoneId?: string | null;
     invoiceNumber: number;
     type: string;
     status: string;
@@ -1234,6 +1238,7 @@ export function toInvoiceDTO(
     projectId: row.projectId,
     estimateId: row.estimateId,
     proposalId: row.proposalId,
+    billingMilestoneId: row.billingMilestoneId ?? null,
     contractRelation,
     invoiceNumber: row.invoiceNumber,
     type: row.type,

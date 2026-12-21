@@ -151,6 +151,14 @@ export const FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS = [
   // row in the issuance transaction; a database without the outbox
   // migration fails those journeys per-call, so readiness must say so.
   ["email_outbox", "sealed_payload"],
+  // S102: payment-terms reads/writes, acceptance freeze, and milestone
+  // billing query these tables/column; a database behind the S102 migration
+  // reports not_ready instead of 500ing proposal acceptance.
+  ["proposal_payment_terms", "total_cents"],
+  ["proposal_payment_schedule_rows", "amount_cents"],
+  ["billing_plans", "total_cents"],
+  ["billing_milestones", "amount_cents"],
+  ["invoices", "billing_milestone_id"],
 ] as const;
 
 type SchemaColumn = { table_name: string; column_name: string };

@@ -335,3 +335,5 @@ no lifecycle, role, tenant or migration semantics are changed.
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): the jobs `:taskId` path parameter (the one param #1427 left unguarded) is now UUID-gated at the router like `:jobId`, `:proposalId`, and `:assignmentId`; malformed values return `400 Validation failed` before the controller. Well-formed IDs are unchanged.
+
+S102 (prep, local only, 2026-12-21): job arrival fires `on_job_start` billing milestones to due and job completion fires `on_completion` milestones (visibility only, never auto-invoice); converting an accepted proposal writes a v2 accepted baseline carrying cent-exact milestones and the billing plan id, while v1 percent-only baselines are never rewritten. Job lifecycle and scheduling rules are otherwise unchanged.
