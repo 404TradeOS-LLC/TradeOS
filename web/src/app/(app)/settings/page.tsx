@@ -3,6 +3,7 @@ import Link from "next/link";
 import { CreditCard, ShieldCheck } from "lucide-react";
 import { SettingsConsole } from "@/components/settings/settings-console";
 import { TodayHeroStylePicker } from "@/components/settings/today-hero-style-picker";
+import { TourRelaunchButton } from "@/components/tour/tour-relaunch-button";
 import { resolveDisplayEnvironment } from "@/lib/runtime-environment";
 import { getAthenaDraftStatus } from "@/components/settings/athena-draft-status";
 import { ATHENA_CAPABILITY_TIMEOUT_MS, getCachedAthenaCapabilities } from "@/lib/cached-org-reads";
@@ -81,6 +82,21 @@ export default async function SettingsPage({
       </div>
       <TodayHeroStylePicker userScope={persisted?.currentUserId ?? null} />
       <PaymentTermsDefaultsForm defaults={paymentTermsDefaultsResult.defaults} unavailable={paymentTermsDefaultsResult.unavailable} />
+      {/* S101 D5: Help home for re-launching the guided tour. */}
+      <section
+        aria-labelledby="settings-help-heading"
+        className="mx-auto mb-4 flex w-full max-w-7xl flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-(--elev-1)"
+      >
+        <div className="min-w-0 flex-1">
+          <h2 id="settings-help-heading" className="text-sm font-semibold text-foreground">
+            Help
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Replay the 90-second guided tour of estimate → proposal → invoice → job. Look only — nothing gets created or sent.
+          </p>
+        </div>
+        <TourRelaunchButton />
+      </section>
       <SettingsConsole
         supplierWorkflowIdentity={supplierWorkflowIdentity}
         authSubject={authSubject}

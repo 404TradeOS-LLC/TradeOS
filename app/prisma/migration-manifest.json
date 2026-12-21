@@ -110,6 +110,7 @@
     "20261219070000_known_gap_lane3_rls_hardening",
     "20261219080000_bind_totp_and_reset_token_rls",
     "20261219160000_add_email_outbox",
+    "20261221120000_add_user_tour_states",
     "20261222120000_add_project_takeoffs",
     "20261223120000_add_operator_controls",
     "20261223160000_add_organization_pricing_policy",

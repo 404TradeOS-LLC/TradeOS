@@ -34,12 +34,14 @@ export default async function DashboardPage() {
   const data = await dataPromise;
   if (!data) return <TodayAccessState />;
   return (
-    <TodayExperience
-      data={data}
-      weather={<Suspense fallback={null}><JobsiteWeather work={data.work} /></Suspense>}
-      crewGps={isTeamTimeEnabled() && data.dispatchOrganizationId
-        ? <CrewGpsPanel key={data.dispatchOrganizationId} orgId={data.dispatchOrganizationId} timeZone={data.viewer.timeZone} />
-        : undefined}
-    />
+    <div data-tour="tour-welcome">
+      <TodayExperience
+        data={data}
+        weather={<Suspense fallback={null}><JobsiteWeather work={data.work} /></Suspense>}
+        crewGps={isTeamTimeEnabled() && data.dispatchOrganizationId
+          ? <CrewGpsPanel key={data.dispatchOrganizationId} orgId={data.dispatchOrganizationId} timeZone={data.viewer.timeZone} />
+          : undefined}
+      />
+    </div>
   );
 }

@@ -660,6 +660,12 @@ Importer publish (operator CLI, not an HTTP route) batches statements for sessio
   - `PATCH /state` — upsert wizard progress: `{ currentStep?, workTypes?, scopeText?, laborRateCents?, region? }`. A skipped row reopens to `in_progress`; a completed row keeps `completed` while its defaults may still update.
   - `POST /skip` — persist a per-org skip (`status: "skipped"`, `skippedAt` set). The slice-1 browser cookie is no longer set; it is read only as a legacy fallback by the dashboard first-run gate.
   - `POST /complete` — persist completion (`status: "completed"`, `completedAt` set) with the final wizard answers. The web completion action calls this best-effort after creating the draft estimate; a failure never blocks the redirect.
+- `/api/v1/tours` — S101 guided first-run tour state (per user, per org); see `app/modules/tours/service.ts`. Look mode only: these endpoints write only the caller's own `user_tour_states` row (forced RLS scoped to org AND user) and never create records or send email. Any authenticated org member may use them, including technician/viewer roles. Founder decisions D1–D6 (2026-12-21): dashboard banner offer, held while the org wizard is in progress, never re-offered after skip/complete/dismiss, re-launch from Settings → Help, eight mapped steps with the S102 deposit step inactive until S102 ships (seven active).
+  - `GET /first-run/state` — the caller's tour state (synthetic `not_started` when no row exists) plus the server-computed `offer` (`"start"`, `"resume"`, or `null`).
+  - `PATCH /first-run/state` — start/advance/pause (`{ status: "in_progress", currentStep }`, stable step id validated against the active definition) or dismiss the offer permanently (`{ status: "dismissed" }`). Refused with 409 from a terminal state.
+  - `POST /first-run/skip` — permanent skip; never auto-offered again. Idempotent.
+  - `POST /first-run/complete` — completion; requires an in-progress tour. Idempotent.
+  - `POST /first-run/relaunch` — reset to step 1 from any status (Settings → Help).
 - `/api/v1/import/customers`
 - `/api/v1/brand-studio`
 - `/api/v1/intelligence`

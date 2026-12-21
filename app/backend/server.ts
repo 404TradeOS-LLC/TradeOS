@@ -40,6 +40,7 @@ import { changeOrdersRouter } from "./routes/changeOrders.routes";
 import { closeoutRouter } from "./routes/closeout.routes";
 import { crewGroupsRouter } from "./routes/crewGroups.routes";
 import { onboardingRouter } from "./routes/onboarding.routes";
+import { toursRouter } from "./routes/tours.routes";
 import { supplierIntegrationRouter, abcOAuthCallbackRouter } from "./routes/supplierIntegration.routes";
 import { supplierPriceSyncCronRouter } from "./routes/supplierPriceSyncCron.routes";
 import { organizationProvisioningRouter } from "./routes/organizationProvisioning.routes";
@@ -208,6 +209,7 @@ export function createServer() {
   app.use("/api/v1/closeout", closeoutRouter);
   app.use("/api/v1", crewGroupsRouter);
   app.use("/api/v1/onboarding", onboardingRouter);
+  app.use("/api/v1/tours", toursRouter);
   app.use("/api/v1/supplier-integrations", supplierIntegrationRouter);
   app.use("/api/v1/project-intake", projectIntakeRouter);
   app.use("/api/v1/knowledge", knowledgeRuntimeRouter);

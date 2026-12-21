@@ -198,6 +198,42 @@ export function completeOnboarding(token: string, input: CompleteOnboardingInput
   });
 }
 
+export interface TourStateResponse {
+  state: import("@/lib/tour").TourState;
+}
+
+/**
+ * S101 guided first-run tour state (per user). GET always returns a state
+ * plus the server-computed dashboard offer; look mode writes only this
+ * row — never a project/estimate/proposal/invoice/job, never an email.
+ */
+export function getTourState(token: string, signal?: AbortSignal) {
+  return apiFetch<TourStateResponse>("/api/v1/tours/first-run/state", { token, signal });
+}
+
+export function saveTourProgress(
+  token: string,
+  input: { status?: "in_progress" | "dismissed"; currentStep?: string },
+) {
+  return apiFetch<TourStateResponse>("/api/v1/tours/first-run/state", {
+    token,
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function skipTour(token: string) {
+  return apiFetch<TourStateResponse>("/api/v1/tours/first-run/skip", { token, method: "POST" });
+}
+
+export function completeTour(token: string) {
+  return apiFetch<TourStateResponse>("/api/v1/tours/first-run/complete", { token, method: "POST" });
+}
+
+export function relaunchTour(token: string) {
+  return apiFetch<TourStateResponse>("/api/v1/tours/first-run/relaunch", { token, method: "POST" });
+}
+
 export interface AthenaCapabilities {
   kernelEnabled: boolean;
   draftConfiguration?: unknown;

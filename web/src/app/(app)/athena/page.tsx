@@ -48,11 +48,11 @@ function buildSelectedScope(query: AthenaWorkspaceSearchParams): AthenaSelectedS
 export default async function AthenaPage({ searchParams }: { searchParams: Promise<AthenaWorkspaceSearchParams> }) {
   const [query, handoff] = await Promise.all([searchParams, getAthenaEstimateHandoffAuth()]);
   return (
-    <>
+    <div data-tour="tour-athena-scope">
       <AthenaWorkspace
-      key={handoff.identity ?? "no-estimate-handoff"}
-      selectedScope={buildSelectedScope(query)}
-      estimateHandoffIdentity={handoff.identity}
+        key={handoff.identity ?? "no-estimate-handoff"}
+        selectedScope={buildSelectedScope(query)}
+        estimateHandoffIdentity={handoff.identity}
         canCreateEstimate={handoff.canCreateEstimate}
       />
       {/* Q3 web research (Slice S-C): renders nothing while the
@@ -60,6 +60,6 @@ export default async function AthenaPage({ searchParams }: { searchParams: Promi
       <div className="mx-auto w-full max-w-5xl px-4 pb-8">
         <AthenaWebResearchPanel />
       </div>
-    </>
+    </div>
   );
 }

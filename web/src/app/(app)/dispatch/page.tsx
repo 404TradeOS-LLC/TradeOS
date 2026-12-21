@@ -245,6 +245,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
+        dataTour="tour-job"
         title="Schedule"
         description="Plan real Jobs, technician assignments, and dispatch timing from one workspace. Schedule writes stay on the existing conflict-aware Job contract."
       />

@@ -68,6 +68,7 @@ model Organization {
   projectCloseouts ProjectCloseout[]
   warrantyRecords WarrantyRecord[]
   onboardingState OrganizationOnboardingState?
+  userTourStates  UserTourState[]
   feeReviews     CodesFeeReview[]
   estimates      Estimate[]
   serviceAgreements ServiceAgreement[]
@@ -306,6 +307,7 @@ model AppUser {
   comments      Comment[]
   savedViews    SavedView[]
   recentItems   RecentItem[]
+  tourStates     UserTourState[]
   tagAssignments TagAssignment[]
   passwordResetTokens PasswordResetToken[]
   refreshTokens AuthRefreshToken[]
@@ -1789,6 +1791,33 @@ model OrganizationOnboardingState {
 
   @@index([orgId])
   @@map("organization_onboarding_states")
+}
+
+// S101 guided first-run tour: per-user orientation progress, one row per
+// (org, user, tour). Distinct from OrganizationOnboardingState (org-level
+// setup wizard): every new team member is offered the tour once, including
+// in an org that finished setup months ago, and neither flow marks the
+// other done. currentStep is a stable step id (never an index) so
+// inserting the S102 deposit step cannot corrupt a resume point.
+model UserTourState {
+  id          String    @id @default(uuid())
+  orgId       String    @map("org_id")
+  userId      String    @map("user_id")
+  tourKey     String    @map("tour_key")
+  tourVersion Int       @map("tour_version")
+  status      String    @default("not_started")
+  currentStep String?   @map("current_step")
+  startedAt   DateTime? @map("started_at")
+  finishedAt  DateTime? @map("finished_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user         AppUser      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, userId, tourKey])
+  @@index([orgId, userId])
+  @@map("user_tour_states")
 }
 
 // Codes & Permits execution (issue #946, TODO 5). Companion to the
