@@ -5,6 +5,7 @@
  * the base quantity or swaps the target item (new unit drives the waste
  * default and rounding). The draft quantity stays the base quantity;
  * totalQuantity is the purchase quantity shown for review.
+ * See docs/modules/ai-estimate-assist.md (ask-first + waste math).
  */
 export interface QuantityMath {
   baseQuantity: number;

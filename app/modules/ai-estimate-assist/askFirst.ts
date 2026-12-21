@@ -12,6 +12,7 @@ import type { ParsedScopeQuantity } from "./types";
  * details that materially change quantities. Waste math mirrors the
  * draft material-intake prototype (#1513: 10% default waste, ceil to
  * whole purchase units) without depending on that PR.
+ * See docs/modules/ai-estimate-assist.md (ask-first + waste math).
  */
 
 export interface ScopeFollowUpQuestion {
