@@ -42,7 +42,7 @@ function startupFailure(message) {
 if (!baseUrlInput) startupFailure("BETA_RC_BASE_URL_RESOLVED is required. Run resolve-rc-target.mjs first.");
 if (!storageState) startupFailure("BETA_STORAGE_STATE_PATH is required. Run auth-setup.mjs first.");
 if (!runId) startupFailure("BETA_RUN_ID is required so synthetic records can be correlated with this run.");
-if (!["canonical", "s052", "s053", "s056", "s057", "beta_pdf"].includes(scenario)) startupFailure(`BETA_SCENARIO must be canonical, s052, s053, s056, s057, or beta_pdf; received "${scenario}".`);
+if (!["canonical", "s052", "s053", "s054", "s056", "s057", "beta_pdf"].includes(scenario)) startupFailure(`BETA_SCENARIO must be canonical, s052, s053, s054, s056, s057, or beta_pdf; received "${scenario}".`);
 if (scenario === "beta_pdf") {
   for (const name of ["BETA_FOREIGN_OWNER_EMAIL", "BETA_FOREIGN_OWNER_PASSWORD", "BETA_FOREIGN_OWNER_ORG_ID"]) {
     if (!process.env[name]?.trim()) startupFailure(`${name} is required before beta_pdf capture.`);
@@ -1076,6 +1076,13 @@ try {
     const reloadedProposal = await readProposalDetail(proposalId);
     assertBusiness("proposal financial snapshot survives reload",
       reloadedProposal.estimateId === estimateId && Number(reloadedProposal.finalPrice) === Number(savedProposal.finalPrice));
+  } else if (scenario === "s054") {
+    // Bounded S054 capture: the canonical pass stops at the proposal
+    // draft. Send, portal review/accept/decline, and contractor refresh
+    // are proven by s054-proposal-evidence.mjs on its own synthetics; no
+    // contract, invoice, or payment action belongs to this scenario.
+    assertBusiness("S054 proposal remains a draft for the bounded scenario",
+      (await readProposalDetail(proposalId)).status === "draft");
   } else {
     // ---- 08 downstream: contract + invoice --------------------------------
     await page.getByRole("button", { name: "Send to customer", exact: true }).click();

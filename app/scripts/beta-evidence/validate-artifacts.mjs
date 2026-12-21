@@ -72,6 +72,7 @@ const isolation = await readJsonIfPresent(path.join(outDir, "tenant-isolation-re
 const s052RoleEvidence = await readJsonIfPresent(path.join(outDir, "s052-role-report.json"));
 const s056DispatchEvidence = await readJsonIfPresent(path.join(outDir, "s056-dispatch-report.json"));
 const s057FieldEvidence = await readJsonIfPresent(path.join(outDir, "s057-field-report.json"));
+const s054ProposalEvidence = await readJsonIfPresent(path.join(outDir, "s054-proposal-report.json"));
 
 const viewportReports = {};
 for (const viewport of viewports) {
@@ -107,7 +108,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "s056", "s057", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s054", "s056", "s057", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -483,6 +484,124 @@ if (scenario === "s057") {
   }
 }
 
+if (scenario === "s054") {
+  if (target?.shaCorrelated !== true) {
+    scenarioFailures.push("deployment identity: S054 certification requires exact SHA correlation");
+  }
+
+  // S054's documented required fixtures are the foreign proposal, the
+  // foreign estimate, and the foreign owner identity (preflight and
+  // docs/testing/BETA_EVIDENCE.md); no foreign customer/project fixture
+  // is required for this scenario, so none is demanded here. Scenarios
+  // that do require one (canonical, s052, s056, s057, beta_pdf) keep
+  // their own customer/project gates above.
+  for (const probeName of ["foreign estimate", "foreign proposal PDF", "foreign proposal", "foreign proposal send", "foreign proposal reject", "foreign proposal create"]) {
+    const probe = (isolation?.probes ?? []).find((entry) => entry.name === probeName);
+    if (!probe?.passed) {
+      scenarioFailures.push(`tenant isolation: ${probeName} denial was not proven`);
+    }
+  }
+
+  const pdfProbe = isolation?.probes?.find((probe) => probe.name === "foreign proposal PDF");
+  const proof = pdfProbe?.fixtureProof;
+  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  if (pdfProbe?.passed !== true || proof?.fixtureVerified !== true || proof?.passed !== true ||
+      !uuid.test(proof?.proposalId ?? "") || !uuid.test(proof?.smokeOrgId ?? "") || !uuid.test(proof?.ownerOrgId ?? "") ||
+      proof.ownerOrgId.toLowerCase() === proof.smokeOrgId.toLowerCase() || ![403, 404].includes(proof?.apiStatus)) {
+    scenarioFailures.push("tenant isolation: foreign proposal fixture existence and distinct tenant ownership were not proven");
+  }
+
+  const estimateProof = s054ProposalEvidence?.foreignEstimateFixture;
+  if (estimateProof?.fixtureVerified !== true || estimateProof?.passed !== true ||
+      !uuid.test(estimateProof?.estimateId ?? "") || !uuid.test(estimateProof?.smokeOrgId ?? "") || !uuid.test(estimateProof?.ownerOrgId ?? "") ||
+      estimateProof.ownerOrgId.toLowerCase() === estimateProof.smokeOrgId.toLowerCase() || ![403, 404].includes(estimateProof?.apiStatus)) {
+    scenarioFailures.push("proposal evidence: foreign estimate fixture existence and distinct tenant ownership were not proven");
+  }
+
+  // Bounded capture: the canonical pass stops at the proposal draft, so
+  // no downstream contract/invoice evidence may appear in an s054 run.
+  for (const viewport of viewports) {
+    const report = viewportReports[viewport.name];
+    if (report?.scenario !== scenario) scenarioFailures.push(`${viewport.name}: wrong scenario report`);
+    if (report?.checkpoints?.some((entry) => entry.name === "downstream-state")) {
+      scenarioFailures.push(`${viewport.name}: unexpected downstream workflow evidence`);
+    }
+    if (!report?.assertions?.some((entry) => entry.name === "S054 proposal remains a draft for the bounded scenario" && entry.passed === true)) {
+      scenarioFailures.push(`${viewport.name}: missing S054 bounded-capture assertion`);
+    }
+    const records = await readJsonIfPresent(path.join(outDir, viewport.name, "workflow-records.json"));
+    if (!records || records.contractId != null || records.invoiceId != null) {
+      scenarioFailures.push(`${viewport.name}: S054 capture created downstream contract/invoice records`);
+    }
+  }
+
+  if (s054ProposalEvidence?.result !== "PASS") {
+    scenarioFailures.push("proposal evidence: S054 proposal and customer acceptance report did not pass");
+  }
+  if (expectedRunId && s054ProposalEvidence?.runId !== expectedRunId) {
+    scenarioFailures.push("proposal evidence: S054 proposal report is stale or belongs to another run");
+  }
+  for (const checkName of [
+    "ownerIdentityVerified",
+    "proposalFromDraftEstimateRefused409",
+    "finalizeWithoutChecklistRefused409",
+    "estimateFinalizedCentExact",
+    "proposalValueScopeTransferCentExact",
+    "proposalSendDeliveryState",
+    "repeatedSendRefused409",
+    "portalAccessIssuedAndRedeemed",
+    "portalReviewSameAmountsScope1440",
+    "portalReviewSameAmountsScope1024",
+    "portalReviewSameAmountsScope768",
+    "portalReviewSameAmountsScope390",
+    "portalProposalApiSameAmountsScope",
+    "customerAcceptSucceeds",
+    "acceptedStatePersisted",
+    "concurrentDeclineAfterAcceptRefused",
+    "secondTerminalAfterAcceptRefused409",
+    "customerDeclineSucceeds",
+    "declinedStatePersisted",
+    "secondTerminalAfterDeclineRefused409",
+    "auditAttributionCustomerAndStaff",
+    "contractorViewRefreshesToAcceptance",
+    "contractorViewRefreshesToDecline",
+    "foreignEstimateFixtureVerified",
+    "foreignProposalInvisibleNonActionable",
+    "portalForeignProposalDenied",
+    "noDownstreamInvoiceContractCreated",
+  ]) {
+    if (s054ProposalEvidence?.checks?.[checkName] !== true) {
+      scenarioFailures.push(`proposal evidence: S054 check "${checkName}" did not pass`);
+    }
+  }
+
+  const capturedByName = new Map(captured.map((entry) => [entry.file, entry]));
+  // The proposal script always captures the portal review at
+  // 1440/1024/768/390, the accepted/declined portal states at 390/768,
+  // and the contractor decision views at 1440/390; a targeted run only
+  // collects its selected viewports, so require the intersection (the
+  // full matrix run requires all of them).
+  const requiredScreenshots = [
+    ...["1440", "1024", "768", "390"].map((name) => [name, "09e", "s054-portal-review"]),
+    ...["390", "768"].map((name) => [name, "09f", "s054-portal-accepted"]),
+    ...["1440", "390"].map((name) => [name, "09g", "s054-contractor-accepted"]),
+    ...["768", "390"].map((name) => [name, "09h", "s054-portal-declined"]),
+    ...["1440", "390"].map((name) => [name, "09i", "s054-contractor-declined"]),
+  ].filter(([name]) => viewports.some((viewport) => viewport.name === name));
+  for (const [requiredViewport, sequence, checkpointName] of requiredScreenshots) {
+    const viewport = VIEWPORTS.find((entry) => entry.name === requiredViewport);
+    const file = screenshotFileName(requiredViewport, sequence, checkpointName);
+    const actual = capturedByName.get(file);
+    if (!actual) {
+      scenarioFailures.push(`${requiredViewport}: missing S054 scenario screenshot ${file}`);
+    } else if (!Number.isFinite(actual.bytes) || actual.bytes <= 0) {
+      scenarioFailures.push(`${requiredViewport}: empty S054 scenario screenshot ${file}`);
+    } else if (actual.width !== viewport?.width) {
+      scenarioFailures.push(`${requiredViewport}: S054 scenario screenshot ${file} has width ${actual.width}, expected ${viewport?.width}`);
+    }
+  }
+}
+
 const scenarioResult = scenarioFailures.length === 0 ? "PASS" : "FAIL";
 
 const downstreamReported = viewports.some((viewport) =>
@@ -524,6 +643,7 @@ const metadata = {
     s052RoleEvidence: scenario === "s052" ? (s052RoleEvidence?.result ?? "FAIL") : null,
     s056DispatchEvidence: scenario === "s056" ? (s056DispatchEvidence?.result ?? "FAIL") : null,
     s057FieldEvidence: scenario === "s057" ? (s057FieldEvidence?.result ?? "FAIL") : null,
+    s054ProposalEvidence: scenario === "s054" ? (s054ProposalEvidence?.result ?? "FAIL") : null,
     viewports: Object.fromEntries(viewports.map((viewport) => [viewport.width, viewportResult(viewport.name)])),
   },
   screenshotCount: captured.length,
