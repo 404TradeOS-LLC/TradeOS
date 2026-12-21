@@ -163,6 +163,20 @@ test("overview keeps the founder-directed rhythm: Needs You before Today's Work"
   assert.ok(attentionPosition > 0 && workPosition > 0, "both overview panels exist");
   assert.ok(attentionPosition < workPosition, "Needs You precedes Today's Work on the overview");
 });
+test("day timeline time label ellipsizes inside a floored block instead of hard-clipping (#1479)", async () => {
+  const ui = await read("./today-experience.tsx");
+  const css = await read("./today-experience.css");
+  // 2026-12-19 drift run at ~1536px: 9:00-11:00 AM blocks read
+  // "9:00 AM - 11:00 A" -- the title ellipsized but the time label
+  // (nowrap, no ellipsis) hard-clipped at the block edge, and the 100px
+  // floor existed only at >=1300px. The label now drops a shared
+  // meridiem (today-timeline-label), ellipsizes as a safety net, and
+  // the block floor is global at 120px.
+  assert.match(ui, /formatTimelineTimeRange\(item\.start, item\.end, timeZone\)/);
+  assert.match(css, /\.today-timeline-block\{display:block;min-width:120px;/);
+  assert.match(css, /\.today-timeline-block small\{display:block;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/);
+  assert.doesNotMatch(css, /\.today-main-grid \.today-timeline-block\{min-width:100px\}/);
+});
 test("responsive theme and reduced-motion contracts cover the command center", async () => {
   const css = await read("./today-experience.css");
   assert.match(css, /max-width:767px/);

@@ -16,6 +16,7 @@ import { canUseUniversalCreate } from "@/lib/universal-create-access";
 import { buildUniversalCreateHref } from "@/lib/universal-create";
 import { buildDayMapPins } from "@/lib/today-map";
 import { DayMap } from "./day-map";
+import { formatTimelineTimeRange } from "./today-timeline-label";
 import { formatInvoiceCurrency } from "@/lib/document-workflow";
 import type { TodayData, TodayAttentionItem, TodayWorkItem } from "@/lib/today-model";
 import { TodayTaskEditor } from "./today-task-editor";
@@ -115,7 +116,7 @@ function Timeline({ work, timeZone, onOpen, weather, crewGps }: { work: TodayWor
         const start = Math.min(96, Math.max(0, hour / 24 * 100));
         const minutes = item.end ? (Date.parse(item.end) - Date.parse(item.start!)) / 60000 : 60;
         const width = Math.min(100 - start, Math.max(8, Math.min(100, minutes / 1440 * 100)));
-        return <div className="today-timeline-lane" key={item.id}><button type="button" style={{ marginLeft: `${start}%`, width: `${width}%` }} className="today-timeline-block" onClick={() => onOpen({ ...item, action: "Open scheduled work", source: item.kind })}><span>{item.title}</span><small>{localTime(item.start, timeZone)}{item.end ? ` – ${localTime(item.end, timeZone)}` : ""}</small></button></div>;
+        return <div className="today-timeline-lane" key={item.id}><button type="button" style={{ marginLeft: `${start}%`, width: `${width}%` }} className="today-timeline-block" title={`${item.title} · ${localTime(item.start, timeZone)}${item.end ? ` – ${localTime(item.end, timeZone)}` : ""}`} onClick={() => onOpen({ ...item, action: "Open scheduled work", source: item.kind })}><span>{item.title}</span><small>{formatTimelineTimeRange(item.start, item.end, timeZone)}</small></button></div>;
       })}
     </div></div> : <p className="today-empty">No scheduled work is available in this view. Open Dispatch to coordinate the next job.</p>}
     <Link className="today-panel-footer" href="/dispatch">Open full dispatch <ArrowRight size={15} /></Link>
