@@ -1,3 +1,8 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { resolveFrameCssPath } from "../modules/documents/frame";
 import { renderChangeOrderFrameHtml, renderEstimateFrameHtml, renderMaintenanceGuideFrameHtml, renderWarrantyFrameHtml } from "../modules/documents/templates";
 
 const brand = {
@@ -271,5 +276,75 @@ describe("document frame templates", () => {
     });
 
     expect(html).toContain("No line items recorded.");
+  });
+});
+
+describe("frame CSS resolution across execution layouts", () => {
+  // Regression: S069 evidence run 50917554772 — staff + portal closeout
+  // document 500'd ENOENT '/var/task/modules/documents/frame.css' even
+  // after #1529 added frame.css to vercel.json includeFiles, because
+  // @vercel/node keys bundled files relative to the repository root, so
+  // the file lands at /var/task/app/modules/documents/frame.css.
+  it("resolves the deployed Vercel layout (cwd=/var/task, file under app/)", () => {
+    const taskRoot = fs.mkdtempSync(path.join(os.tmpdir(), "frame-css-task-"));
+    try {
+      const moduleDir = path.join(taskRoot, "app", "modules", "documents");
+      fs.mkdirSync(moduleDir, { recursive: true });
+      const cssPath = path.join(moduleDir, "frame.css");
+      fs.writeFileSync(cssPath, ".frame-page {}");
+
+      expect(resolveFrameCssPath(taskRoot, moduleDir)).toBe(cssPath);
+    } finally {
+      fs.rmSync(taskRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves the compiled dist/ layout from the source tree", () => {
+    const appRoot = fs.mkdtempSync(path.join(os.tmpdir(), "frame-css-dist-"));
+    try {
+      const sourceDir = path.join(appRoot, "modules", "documents");
+      fs.mkdirSync(sourceDir, { recursive: true });
+      const cssPath = path.join(sourceDir, "frame.css");
+      fs.writeFileSync(cssPath, ".frame-page {}");
+      const distModuleDir = path.join(appRoot, "dist", "modules", "documents");
+      fs.mkdirSync(distModuleDir, { recursive: true });
+
+      expect(resolveFrameCssPath(path.join(appRoot, "elsewhere"), distModuleDir)).toBe(cssPath);
+    } finally {
+      fs.rmSync(appRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("renders from a cwd with no modules/ tree (deployed-function shape)", () => {
+    const emptyCwd = fs.mkdtempSync(path.join(os.tmpdir(), "frame-css-cwd-"));
+    const originalCwd = process.cwd();
+    try {
+      process.chdir(emptyCwd);
+      let html = "";
+      jest.isolateModules(() => {
+        // Fresh module registry so the frame CSS cache cannot mask a
+        // cwd-dependent read.
+        const fresh = require("../modules/documents/templates") as typeof import("../modules/documents/templates");
+        html = fresh.renderEstimateFrameHtml({
+          brand,
+          estimate: {
+            version: 1,
+            createdAt: new Date("2026-07-03T18:00:00.000Z"),
+            projectName: "Deployed Layout",
+            projectAddress: "1 Main St",
+            customerName: "Customer",
+            customerEmail: "customer@example.com",
+            subtotalCost: 100,
+            totalPrice: 100,
+            lineItems: [],
+          },
+        });
+      });
+      expect(html).toContain("frame-page");
+      expect(html).toContain("color-scheme: light");
+    } finally {
+      process.chdir(originalCwd);
+      fs.rmSync(emptyCwd, { recursive: true, force: true });
+    }
   });
 });
