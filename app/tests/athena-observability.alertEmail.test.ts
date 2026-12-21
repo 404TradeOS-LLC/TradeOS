@@ -4,6 +4,8 @@
 // the others. No database or network involved - the sender is a fake.
 import {
   deliverAthenaAlertEmails,
+  deliverAthenaTestAlertEmail,
+  isAthenaAlertTestModeAllowed,
   isNewlyFiringAlert,
   isNewlyResolvedAlert,
   resolveAlertEmailRecipient,
@@ -159,5 +161,58 @@ describe("deliverAthenaAlertEmails", () => {
 
     expect(result).toEqual({ emailed: 0, skipped: 1, failures: [] });
     expect(sendAthenaAlert).not.toHaveBeenCalled();
+  });
+});
+
+describe("marked test-alert mode", () => {
+  it("allows Vercel Preview (staging) and explicit APP_ENVIRONMENT=staging only", () => {
+    expect(isAthenaAlertTestModeAllowed({ VERCEL_ENV: "preview" } as NodeJS.ProcessEnv)).toBe(true);
+    expect(isAthenaAlertTestModeAllowed({ APP_ENVIRONMENT: "staging" } as NodeJS.ProcessEnv)).toBe(true);
+  });
+
+  it("refuses production in every shape", () => {
+    expect(isAthenaAlertTestModeAllowed({ VERCEL_ENV: "production" } as NodeJS.ProcessEnv)).toBe(false);
+    expect(isAthenaAlertTestModeAllowed({ VERCEL_ENV: "preview", APP_ENVIRONMENT: "production" } as NodeJS.ProcessEnv)).toBe(false);
+    expect(isAthenaAlertTestModeAllowed({ APP_ENVIRONMENT: "prod" } as NodeJS.ProcessEnv)).toBe(false);
+  });
+
+  it("refuses unmarked runtimes (fail closed)", () => {
+    expect(isAthenaAlertTestModeAllowed({} as NodeJS.ProcessEnv)).toBe(false);
+    expect(isAthenaAlertTestModeAllowed({ NODE_ENV: "development" } as NodeJS.ProcessEnv)).toBe(false);
+    expect(isAthenaAlertTestModeAllowed({ VERCEL_ENV: "development" } as NodeJS.ProcessEnv)).toBe(false);
+  });
+
+  it("sends one clearly-marked test email to the configured recipient", async () => {
+    const sendAthenaAlert = jest.fn().mockResolvedValue({ sent: true, providerMessageId: "re_test_1" });
+
+    const result = await deliverAthenaTestAlertEmail({
+      orgId: ORG,
+      recipient: RECIPIENT,
+      emailService: { sendAthenaAlert },
+      now: new Date("2026-12-21T06:45:00.000Z"),
+    });
+
+    expect(result).toEqual({ emailed: 1, skipped: 0, failures: [] });
+    expect(sendAthenaAlert).toHaveBeenCalledTimes(1);
+    expect(sendAthenaAlert).toHaveBeenCalledWith(expect.objectContaining({
+      to: RECIPIENT,
+      orgId: ORG,
+      ruleId: "test_alert",
+      dedupeKey: "test_alert",
+      severity: "info",
+      test: true,
+      firstSeenAt: "2026-12-21T06:45:00.000Z",
+    }));
+    expect(sendAthenaAlert.mock.calls[0][0].summary).toMatch(/^TEST alert/);
+  });
+
+  it("reports a failed or skipped test send as a delivery failure", async () => {
+    const failing = jest.fn().mockRejectedValue(new Error("Resend email request failed (500)"));
+    await expect(deliverAthenaTestAlertEmail({ orgId: ORG, recipient: RECIPIENT, emailService: { sendAthenaAlert: failing } }))
+      .resolves.toEqual(expect.objectContaining({ emailed: 0, failures: [expect.objectContaining({ ruleId: "test_alert" })] }));
+
+    const skipped = jest.fn().mockResolvedValue({ sent: false, skipped: true });
+    await expect(deliverAthenaTestAlertEmail({ orgId: ORG, recipient: RECIPIENT, emailService: { sendAthenaAlert: skipped } }))
+      .resolves.toEqual(expect.objectContaining({ emailed: 0, failures: [expect.objectContaining({ error: expect.stringMatching(/not configured/) })] }));
   });
 });

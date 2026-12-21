@@ -23,12 +23,27 @@
  * app/vercel.json currently schedules this route once daily; tighten it to
  * a 15-minute schedule when the team moves to Pro. Until then the route is also
  * invocable on demand with the CRON_SECRET bearer.
+ *
+ * Marked test mode: GET ?test=true (same CRON_SECRET bearer, plus a
+ * non-production deployment gate — Preview/staging only, production
+ * refuses) sends ONE clearly-marked TEST email to the configured
+ * recipient for the first maintenance job's org and returns
+ * { status, test: true, jobs, emailed, emailFailures, alerts: [] }.
+ * It writes no athena_alerts row and runs no rule evaluation, so a
+ * quiet staging org can prove delivery without a manufactured firing
+ * condition (Dec 17, 2026 proof packet). The dispatch-only caller is
+ * .github/workflows/athena-staging-test-alert.yml (environment: staging).
  */
 import { NextFunction, Request, Response, Router } from "express";
 import rateLimit from "express-rate-limit";
 import { logError, logInfo, logWarn } from "../logging";
 import { parseMaintenanceJobSpecs } from "../../modules/athena-observability/maintenanceJobs";
 import { runAthenaAlertJobs } from "../../modules/athena-observability/alertRunner";
+import {
+  deliverAthenaTestAlertEmail,
+  isAthenaAlertTestModeAllowed,
+  resolveAlertEmailRecipient,
+} from "../../modules/athena-observability/alertEmail";
 import { isAuthorizedCronRequest } from "./davisBaconSyncCron.routes";
 
 function requireAuthorizedCronRequest(req: Request, res: Response, next: NextFunction): void {
@@ -49,7 +64,14 @@ const athenaAlertsCronRateLimit = rateLimit({
   },
 });
 
-export async function handleAthenaObservabilityAlertsCron(_req: Request, res: Response): Promise<void> {
+export async function handleAthenaObservabilityAlertsCron(req: Request, res: Response): Promise<void> {
+  const testParam = req.query?.test;
+  if (testParam !== undefined && testParam !== "true") {
+    res.status(400).json({ error: "athena_observability_alerts_invalid_test_parameter" });
+    return;
+  }
+  const testMode = testParam === "true";
+
   let jobSpecs;
   try {
     jobSpecs = parseMaintenanceJobSpecs(process.env.ATHENA_OBSERVABILITY_MAINTENANCE_JOBS);
@@ -64,6 +86,46 @@ export async function handleAthenaObservabilityAlertsCron(_req: Request, res: Re
   if (jobSpecs.length === 0) {
     logError("athena_observability_alerts.cron_not_configured");
     res.status(503).json({ error: "athena_observability_alerts_not_configured" });
+    return;
+  }
+
+  if (testMode) {
+    if (!isAthenaAlertTestModeAllowed()) {
+      logWarn("athena_observability_alerts.test_mode_forbidden");
+      res.status(403).json({ error: "athena_observability_alerts_test_mode_forbidden" });
+      return;
+    }
+    const recipient = resolveAlertEmailRecipient();
+    if (!recipient) {
+      logError("athena_observability_alerts.test_recipient_not_configured");
+      res.status(503).json({ error: "athena_observability_alerts_recipient_not_configured" });
+      return;
+    }
+    // One marked email, first maintenance job's org only (the synthetic
+    // TEST Org on staging). No evaluation, no athena_alerts row.
+    const delivery = await deliverAthenaTestAlertEmail({ orgId: jobSpecs[0].orgId, recipient });
+    const emailFailures = delivery.failures.map((failure) => ({ orgId: jobSpecs[0].orgId, ...failure }));
+    if (delivery.emailed !== 1) {
+      logError("athena_observability_alerts.test_email_delivery_failed", { failures: emailFailures });
+      res.status(502).json({
+        status: "failed",
+        test: true,
+        jobs: jobSpecs.length,
+        emailed: delivery.emailed,
+        emailFailures,
+        alerts: [],
+      });
+      return;
+    }
+    logInfo("athena_observability_alerts.test_email_sent", { jobs: jobSpecs.length, emailed: delivery.emailed });
+    res.status(200).json({
+      status: "ok",
+      test: true,
+      jobs: jobSpecs.length,
+      emailed: delivery.emailed,
+      emailFailures,
+      alerts: [],
+    });
     return;
   }
 
