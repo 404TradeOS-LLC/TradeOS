@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 116,
+  "count": 117,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",
@@ -119,6 +119,7 @@
     "20261224090000_add_portal_payments_s103",
     "20261224120000_add_athena_job_actuals",
     "20261224120000_add_athena_web_research_findings",
-    "20261224120000_add_payment_terms_billing_milestones"
+    "20261224120000_add_payment_terms_billing_milestones",
+    "20261225120000_current_app_can_write_residue_narrowing"
   ]
 }

@@ -66,6 +66,7 @@ An authenticated identity stored in `AppUser`.
 - `UserTotpCredential` rows are self-only under forced RLS and `PasswordResetToken` rows are self-or-login-lookup only (migration `20261219080000_bind_totp_and_reset_token_rls`); no owner/admin/dispatcher session of any organization can read or write another user's credential or reset-token rows
 - customer portal access-token ownership (`orgId`, customer, token digest, and expiry) is immutable after creation; redemption may update only consumption metadata
 - customer portal session ownership (`orgId`, customer, access token, session digest, and expiry) is immutable after creation; portal activity may update only the last-seen timestamp
+- staff read/mint of `CustomerPortalSession` rows is operations-writer only (owner/admin/dispatcher/estimator); technician sessions can neither read session rows nor insert sessions at the DB layer, while the session-hash lookup and token-redemption insert clauses are preserved for portal flows (migration `20261221090000_current_app_can_write_residue_narrowing`)
 
 These invariants are enforced in PostgreSQL as well as in application service behavior so a login-lookup transaction cannot reassign an existing auth record across organizations or users.
 
