@@ -1,0 +1,135 @@
+name: Athena staging test alert (marked delivery proof)
+
+# Dec 17, 2026 proof packet follow-up: staging recipient
+# (ATHENA_ALERT_EMAIL_RECIPIENT) and maintenance jobs are configured on
+# Vercel Preview/staging, but delivery was NOT PASSED — Vercel Cron only
+# fires production deployments, the staging CRON_SECRET had no caller,
+# and a quiet TEST Org emails nothing. This dispatch-only workflow is
+# that caller: it presents the staging CRON_SECRET (GitHub `staging`
+# ENVIRONMENT secret, placed by secret-rotation.yml target
+# vercel-preview-staging+github-staging-env — never the repo secret,
+# which holds the production value) as the bearer on ONE marked test
+# call (?test=true; route refuses test mode on production) and fails
+# unless exactly one test email was sent. Arrival in the
+# hello@404tradeos.com inbox is verified separately; this run alone is
+# not the delivery PASS.
+#
+# Guardrails:
+# - workflow_dispatch only, from main only, with a typed confirmation.
+# - Target URL is hardcoded to the staging alias; there is no target
+#   input, so a dispatch cannot point the staging secret at production
+#   or anywhere else. The script re-asserts the host before calling.
+# - environment: staging (branch policy main/staging, no reviewers);
+#   only CRON_SECRET is mapped into env, masked by GitHub, never
+#   printed. Response is summarized as status/counts only — the body
+#   (which carries org ids) is never printed verbatim.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type SEND_ATHENA_TEST_ALERT to confirm one marked test email to the staging recipient"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: athena-staging-test-alert
+  cancel-in-progress: false
+
+jobs:
+  send-test-alert:
+    name: Send one marked Athena test alert via staging
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: staging
+    env:
+      CONFIRMATION: ${{ inputs.confirmation }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: Call staging test-alert endpoint once
+        run: |
+          python3 - <<'PYEOF'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from datetime import datetime, timezone
+
+          # Hardcoded staging target. No input can change it; the host
+          # assertion below fails closed if this constant is ever edited
+          # to a non-staging host.
+          TARGET_URL = "https://tradeos-costbook-git-staging-billykshowalters.vercel.app/api/cron/athena-observability-alerts?test=true"
+          STAGING_HOST = "tradeos-costbook-git-staging-billykshowalters.vercel.app"
+
+          def fail(message):
+              print(f"::error title=Athena staging test alert BLOCKED::{message}")
+              sys.exit(1)
+
+          if os.environ.get("GITHUB_REF") != "refs/heads/main":
+              fail("test alert may only be dispatched from main")
+          if os.environ.get("CONFIRMATION") != "SEND_ATHENA_TEST_ALERT":
+              fail("confirmation must be exactly SEND_ATHENA_TEST_ALERT")
+          parsed = urllib.parse.urlparse(TARGET_URL)
+          if parsed.scheme != "https" or parsed.hostname != STAGING_HOST:
+              fail(f"refusing non-staging target host {parsed.hostname!r}")
+          cron_secret = os.environ.get("CRON_SECRET", "")
+          if not cron_secret:
+              fail(
+                  "staging environment secret CRON_SECRET is not provisioned; dispatch "
+                  "secret-rotation.yml with secret_name=CRON_SECRET, "
+                  "target=vercel-preview-staging+github-staging-env, "
+                  "confirmation=ROTATE_CRON_SECRET from main first (docs/SECRET_ROTATION_RUNBOOK.md)"
+              )
+
+          req = urllib.request.Request(TARGET_URL, method="GET")
+          req.add_header("Authorization", f"Bearer {cron_secret}")
+          status = None
+          payload = {}
+          try:
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  status = resp.status
+                  raw = resp.read().decode(errors="replace")
+          except urllib.error.HTTPError as err:
+              status = err.code
+              raw = err.read().decode(errors="replace")
+          except urllib.error.URLError as err:
+              fail(f"staging test-alert call network error: {err.reason}")
+          try:
+              payload = json.loads(raw or "{}")
+          except json.JSONDecodeError:
+              payload = {}
+
+          # Counts/status only in logs and summary; never the raw body.
+          emailed = payload.get("emailed")
+          failures = payload.get("emailFailures")
+          failure_count = len(failures) if isinstance(failures, list) else None
+          summary = [
+              "## Athena staging test alert",
+              "",
+              f"- Target: staging alias ({STAGING_HOST}), ?test=true",
+              f"- HTTP status: {status}",
+              f"- Response status: {payload.get('status')!r}, test: {payload.get('test')!r}",
+              f"- Jobs configured: {payload.get('jobs')!r}, emailed: {emailed!r}, email failures: {failure_count!r}",
+              f"- Timestamp (UTC): {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
+              "- Verify arrival of the [TradeOS Athena] TEST subject in the hello@404tradeos.com inbox; this run alone is not the delivery PASS.",
+          ]
+          print("\n".join(summary))
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(summary) + "\n")
+
+          if status != 200 or payload.get("status") != "ok" or payload.get("test") is not True or emailed != 1 or failure_count != 0:
+              fail(
+                  "staging test alert did not confirm exactly one sent test email "
+                  f"(HTTP {status}, status={payload.get('status')!r}, test={payload.get('test')!r}, "
+                  f"emailed={emailed!r}, emailFailures={failure_count!r}); delivery is NOT PASSED"
+              )
+          print("Staging endpoint confirmed one marked test email sent; inbox verification still required.")
+          PYEOF
