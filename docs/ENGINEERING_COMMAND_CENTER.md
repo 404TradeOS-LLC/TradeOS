@@ -168,7 +168,7 @@ S074 is DONE: implementation PR #1472 merged as `345e7807` (2026-12-19); the ret
 
 ## S054 completion + S058 readiness — 2026-12-21
 
-S054 is DONE: retained full `s054` Beta Evidence run 50747217800 PASSED 27/27 on staging `d1614bf2` (all viewports, tenant isolation incl. foreign proposal denial, exact SHA correlation) after implementation #1509 and evidence-script repair #1514; no product defect. S058 promoted READY (deps S053/S054/S057 DONE) per `docs/architecture/S058_INVOICE_PAYMENT_CERTIFICATION_PLAN.md`; implementation not started in the governance PR. Beta posture unchanged: founder dogfooding only.
+S054 is DONE: retained full `s054` Beta Evidence run 50747217800 PASSED 27/27 on staging `d1614bf2` (all viewports, tenant isolation incl. foreign proposal denial, exact SHA correlation) after implementation #1509 and evidence-script repair #1514; no product defect. S058 promoted READY (deps S053/S054/S057 DONE) per `docs/architecture/S058_INVOICE_PAYMENT_CERTIFICATION_PLAN.md`; implementation (bounded `s058` evidence scenario) auto-started 2026-12-21, including a reproduced-defect repair: `CrmService.createPayment` now refuses payments on terminal (paid/voided) invoices and caps recorded payments at the remaining balance under the invoice row lock (concurrent final payment fails closed). S058 is not DONE until the retained full `s058` staging run passes. Beta posture unchanged: founder dogfooding only.
 
 ## S053 completion + S054 readiness — 2026-12-20
 

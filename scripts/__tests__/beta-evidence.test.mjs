@@ -509,6 +509,7 @@ const isolation = read("app/scripts/beta-evidence/tenant-isolation.mjs");
 const s052Role = read("app/scripts/beta-evidence/s052-role-evidence.mjs");
 const s056Dispatch = read("app/scripts/beta-evidence/s056-dispatch-evidence.mjs");
 const s057Field = read("app/scripts/beta-evidence/s057-field-evidence.mjs");
+const s058Invoice = read("app/scripts/beta-evidence/s058-invoice-evidence.mjs");
 const s054Proposal = read("app/scripts/beta-evidence/s054-proposal-evidence.mjs");
 const s064Assembly = read("app/scripts/beta-evidence/s064-assembly-picker-evidence.mjs");
 const s066FieldWorkspace = read("app/scripts/beta-evidence/s066-field-workspace-evidence.mjs");
@@ -529,10 +530,10 @@ test("S052 evidence is opt-in, fixture-gated, and cannot pass without explicit r
   assert.match(workflow, /node scripts\/beta-evidence\/s052-role-evidence\.mjs/);
   assert.equal((workflow.match(/HAS_S052_ADMIN_EMAIL:/g) ?? []).length, 1);
   assert.equal((workflow.match(/BETA_SCENARIO" = "s052"/g) ?? []).length, 2);
-  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s056\|s057\|s064\|s066\|s067\|beta_pdf>/);
-  assert.match(runner, /\["s052", "s053", "s054", "s056", "s057", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
+  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s056\|s057\|s058\|s064\|s066\|s067\|beta_pdf>/);
+  assert.match(runner, /\["s052", "s053", "s054", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
   assert.match(runner, /S052 admin and inactive-membership evidence/);
-  assert.match(capture, /\["canonical", "s052", "s053", "s054", "s056", "s057", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\)/);
+  assert.match(capture, /\["canonical", "s052", "s053", "s054", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\)/);
   assert.match(capture, /S052 smoke identity is the owner role/);
   assert.match(capture, /s052-customer-created/);
   assert.match(capture, /s052-customer-service-address/);
@@ -585,7 +586,7 @@ test("S052 evidence is opt-in, fixture-gated, and cannot pass without explicit r
 });
 
 test("S056 evidence is opt-in, fixture-gated, and cannot pass without explicit dispatch proof", () => {
-  assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053[\s\S]*- s054[\s\S]*- s056[\s\S]*- s057[\s\S]*- s064[\s\S]*- s066[\s\S]*- s067[\s\S]*- beta_pdf/);
+  assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053[\s\S]*- s054[\s\S]*- s056[\s\S]*- s057[\s\S]*- s058[\s\S]*- s064[\s\S]*- s066[\s\S]*- s067[\s\S]*- beta_pdf/);
   assert.match(workflow, /BETA_S056_TECHNICIAN_EMAIL: \$\{\{ secrets\.BETA_RC_S056_TECHNICIAN_EMAIL \}\}/);
   assert.match(workflow, /BETA_S056_TECHNICIAN_PASSWORD: \$\{\{ secrets\.BETA_RC_S056_TECHNICIAN_PASSWORD \}\}/);
   assert.match(workflow, /BETA_FOREIGN_JOB_ID: \$\{\{ secrets\.BETA_RC_FOREIGN_JOB_ID \}\}/);
@@ -1100,10 +1101,10 @@ test("S053 evidence is opt-in and defaults do not change the canonical beta flow
   assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053/);
   assert.match(workflow, /BETA_SCENARIO: \$\{\{ inputs\.scenario \}\}/);
   assert.match(workflow, /BETA_RC_FOREIGN_ESTIMATE_ID is required for the s053 scenario/);
-  assert.match(workflow, /BETA_REQUIRE_SHA_CORRELATION: \$\{\{ inputs\.scenario == 's052' \|\| inputs\.scenario == 's053' \|\| inputs\.scenario == 's054' \|\| inputs\.scenario == 's056' \|\| inputs\.scenario == 's057' \|\| inputs\.scenario == 's064' \|\| inputs\.scenario == 's066' \|\| inputs\.scenario == 's067' \|\| inputs\.scenario == 'beta_pdf' \|\| inputs\.require_sha_correlation \}\}/);
-  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s056\|s057\|s064\|s066\|s067\|beta_pdf>/);
+  assert.match(workflow, /BETA_REQUIRE_SHA_CORRELATION: \$\{\{ inputs\.scenario == 's052' \|\| inputs\.scenario == 's053' \|\| inputs\.scenario == 's054' \|\| inputs\.scenario == 's056' \|\| inputs\.scenario == 's057' \|\| inputs\.scenario == 's058' \|\| inputs\.scenario == 's064' \|\| inputs\.scenario == 's066' \|\| inputs\.scenario == 's067' \|\| inputs\.scenario == 'beta_pdf' \|\| inputs\.require_sha_correlation \}\}/);
+  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s056\|s057\|s058\|s064\|s066\|s067\|beta_pdf>/);
   assert.match(runner, /const scenario = flagValue\("scenario"\) \|\| process\.env\.BETA_SCENARIO \|\| "canonical"/);
-  assert.match(runner, /BETA_REQUIRE_SHA_CORRELATION: \["s052", "s053", "s054", "s056", "s057", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
+  assert.match(runner, /BETA_REQUIRE_SHA_CORRELATION: \["s052", "s053", "s054", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
   assert.match(capture, /const scenario = process\.env\.BETA_SCENARIO \|\| "canonical"/);
   assert.match(capture, /if \(scenario === "s053" \|\| scenario === "beta_pdf"\)/);
 });
@@ -1702,4 +1703,99 @@ test("review repairs: active assembly fixture, Today identity, actual day bounda
   // Spring-forward org days are 23 hours; span must fit the actual range.
   assert.ok(scenarioSession.includes("const todayLengthMs = todayEnd - todayStart;"));
   assert.ok(scenarioSession.includes("candidate + spanHours * hourMs <= todayEnd"));
+});
+
+test("S058 evidence is opt-in, fixture-gated, and cannot pass without explicit invoice/payment proof", () => {
+  assert.match(workflow, /node scripts\/beta-evidence\/s058-invoice-evidence\.mjs/);
+  assert.match(workflow, /inputs\.scenario == 's058'/);
+  // Preflight s058 block and full-run s058 block; the generic foreign
+  // customer/project gate still applies (no exemption for s058).
+  assert.equal((workflow.match(/BETA_SCENARIO" = "s058"/g) ?? []).length, 2);
+  assert.match(workflow, /BETA_RC_S056_TECHNICIAN_EMAIL and BETA_RC_S056_TECHNICIAN_PASSWORD are required for the s058 technician permission-failure evidence/);
+  assert.match(workflow, /smoke_org_id \(BETA_SMOKE_ORG_ID\) is required for s058/);
+  assert.match(workflow, /BETA_RC_FOREIGN_OWNER_EMAIL, BETA_RC_FOREIGN_OWNER_PASSWORD, and BETA_RC_FOREIGN_OWNER_ORG_ID are required for s058/);
+  assert.doesNotMatch(workflow, /BETA_RC_FOREIGN_INVOICE_ID/);
+  assert.match(runner, /S058 invoice and payment evidence/);
+  assert.match(runner, /S058 only: BETA_S056_TECHNICIAN_EMAIL/);
+  assert.match(s058Invoice, /requiredViewportNames = \["1440", "1024", "768", "390"\]/);
+  assert.match(s058Invoice, /assertApprovedRcUrl\(baseUrlInput\)/);
+  assert.match(s058Invoice, /\$\{name\} is required for S058 invoice evidence/);
+  assert.match(s058Invoice, /process\.env\.BETA_S056_TECHNICIAN_EMAIL/);
+  assert.match(s058Invoice, /process\.env\.BETA_FOREIGN_OWNER_EMAIL/);
+  assert.doesNotMatch(s058Invoice, /BETA_S058_/);
+  assert.doesNotMatch(s058Invoice, /BETA_FOREIGN_INVOICE_ID/);
+  assert.doesNotMatch(s058Invoice, /storageState/);
+  for (const checkName of [
+    "ownerIdentityVerified",
+    "technicianIdentityVerified",
+    "invoiceFromDraftEstimateRefused409",
+    "invoiceFromUnacceptedProposalRefused409",
+    "invoiceWithoutPricingSourceRefused400",
+    "estimateFinalizedCentExact",
+    "proposalAcceptedCentExact",
+    "invoiceCreatedFromAcceptedProposalCentExact",
+    "paymentOnDraftInvoiceRefused409",
+    "invoiceSendIssueState",
+    "repeatedSendRefused409",
+    "portalInvoiceApiSameAmounts",
+    "portalViewMarksViewed",
+    "portalInvoiceReview1440",
+    "portalInvoiceReview1024",
+    "portalInvoiceReview768",
+    "portalInvoiceReview390",
+    "partialPaymentCentSafeRemaining",
+    "partiallyPaidVoidRefused409",
+    "staffPartiallyPaidView1440",
+    "staffPartiallyPaidView390",
+    "technicianBillingWriteForbidden403",
+    "overdueDerivedPastDueBalance",
+    "staffOverdueView1440",
+    "staffOverdueView390",
+    "voidUnpaidInvoiceSucceeds",
+    "repeatedVoidRefused409",
+    "fullPaymentZeroBalanceReconciliation",
+    "paidInvoiceVoidRefused409",
+    "staffPaidView1440",
+    "staffPaidView390",
+    "portalPaidSameTruth768",
+    "portalPaidSameTruth390",
+    "invoiceAuditDeliveriesAttributed",
+    "foreignInvoiceFixtureVerified",
+    "foreignInvoiceInvisibleNonActionable",
+    "portalForeignInvoiceDenied",
+    "concurrentFinalPaymentFailsClosed",
+    "overpaymentRefused409",
+    "paymentAfterPaidRefused409",
+    "paymentOnVoidedRefused409",
+  ]) {
+    assert.match(s058Invoice, new RegExp(checkName), `s058 script missing check ${checkName}`);
+    assert.match(validator, new RegExp(`"${checkName}"`), `validator missing S058 check ${checkName}`);
+  }
+  for (const route of [
+    "/api/proxy/invoices",
+    "/send",
+    "/void",
+    "/mark-paid",
+    "/payments",
+    "/api/customer-portal/invoices/",
+    "partiallyPaid=true",
+    "overdue=true",
+    "status=paid",
+  ]) {
+    assert.ok(s058Invoice.includes(route), `s058 script missing route ${route}`);
+  }
+  assert.ok(s058Invoice.includes("verifyForeignInvoiceIsolation"));
+  // Rendered text is asserted whole-dollar only; cent strings belong to
+  // API assertions, never to screenshot text expectations.
+  assert.doesNotMatch(s058Invoice, /\$7,105\.07|\$5,105\.06|\$2,000\.01/);
+  assert.match(s058Invoice, /s058-portal-invoice/);
+  assert.match(s058Invoice, /s058-staff-partially-paid/);
+  assert.match(s058Invoice, /s058-staff-overdue/);
+  assert.match(s058Invoice, /s058-staff-paid/);
+  assert.match(s058Invoice, /s058-portal-paid/);
+  assert.match(s058Invoice, /s058-invoice-report\.json/);
+  assert.match(validator, /s058-invoice-report\.json/);
+  assert.match(validator, /S058 invoice and payment report is stale or belongs to another run/);
+  assert.match(validator, /S058 certification requires exact SHA correlation/);
+  assert.match(validator, /foreign invoice fixture existence and distinct tenant ownership were not proven/);
 });

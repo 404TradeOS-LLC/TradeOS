@@ -29,7 +29,7 @@ if (hasFlag("help")) {
       "",
       "Options:",
       "  --viewport=<1440|1024|768|390>  Capture a single viewport instead of all four",
-      "  --scenario=<canonical|s052|s053|s054|s056|s057|s064|s066|s067|beta_pdf> Run the normal beta flow or a bounded sprint certification scenario",
+      "  --scenario=<canonical|s052|s053|s054|s056|s057|s058|s064|s066|s067|beta_pdf> Run the normal beta flow or a bounded sprint certification scenario",
       "  --allow-mutations               Consent to creating records in the RC tenant (required to capture)",
       "  --headed                        Run the browser headed (local debugging)",
       "  --skip-isolation                Skip the tenant-isolation probe",
@@ -47,6 +47,8 @@ if (hasFlag("help")) {
       "  S052 only: BETA_S052_ADMIN_EMAIL / _PASSWORD and BETA_S052_INACTIVE_EMAIL / _PASSWORD",
       "  S054 only: BETA_FOREIGN_PROPOSAL_ID, BETA_FOREIGN_ESTIMATE_ID, BETA_SMOKE_ORG_ID,",
       "             and BETA_FOREIGN_OWNER_EMAIL / _PASSWORD / _ORG_ID (foreign proposal and estimate positive controls)",
+      "  S058 only: BETA_S056_TECHNICIAN_EMAIL / _PASSWORD, BETA_SMOKE_ORG_ID,",
+      "             and BETA_FOREIGN_OWNER_EMAIL / _PASSWORD / _ORG_ID (foreign invoice positive control)",
       "  S056/S057/S066/S067 only: BETA_S056_TECHNICIAN_EMAIL / _PASSWORD, BETA_FOREIGN_JOB_ID, BETA_SMOKE_ORG_ID,",
       "             and BETA_FOREIGN_OWNER_EMAIL / _PASSWORD / _ORG_ID (foreign job positive control)",
       "  S064 only: BETA_FOREIGN_ESTIMATE_ID, BETA_SMOKE_ORG_ID,",
@@ -70,8 +72,8 @@ const viewports = requestedViewport
   : VIEWPORTS;
 
 const scenario = flagValue("scenario") || process.env.BETA_SCENARIO || "canonical";
-if (!["canonical", "s052", "s053", "s054", "s056", "s057", "s064", "s066", "s067", "beta_pdf"].includes(scenario)) {
-  console.error(`--scenario must be canonical, s052, s053, s054, s056, s057, s064, s066, s067, or beta_pdf; received "${scenario}".`);
+if (!["canonical", "s052", "s053", "s054", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"].includes(scenario)) {
+  console.error(`--scenario must be canonical, s052, s053, s054, s056, s057, s058, s064, s066, s067, or beta_pdf; received "${scenario}".`);
   process.exit(2);
 }
 
@@ -91,7 +93,7 @@ const baseEnv = {
   BETA_EVIDENCE_DIR: evidenceDir,
   BETA_ALLOW_MUTATIONS: String(allowMutations),
   BETA_SCENARIO: scenario,
-  BETA_REQUIRE_SHA_CORRELATION: ["s052", "s053", "s054", "s056", "s057", "s064", "s066", "s067", "beta_pdf"].includes(scenario) ? "true" : (process.env.BETA_REQUIRE_SHA_CORRELATION ?? "false"),
+  BETA_REQUIRE_SHA_CORRELATION: ["s052", "s053", "s054", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"].includes(scenario) ? "true" : (process.env.BETA_REQUIRE_SHA_CORRELATION ?? "false"),
   BETA_STARTED_AT: process.env.BETA_STARTED_AT ?? new Date().toISOString(),
   ...(hasFlag("headed") ? { PWDEBUG: "0", BETA_HEADED: "true" } : {}),
 };
@@ -154,6 +156,10 @@ try {
 
   if (scenario === "s057") {
     await runStep("S057 mobile field execution evidence", "s057-field-evidence.mjs");
+  }
+
+  if (scenario === "s058") {
+    await runStep("S058 invoice and payment evidence", "s058-invoice-evidence.mjs");
   }
 
   if (scenario === "s064") {
