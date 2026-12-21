@@ -171,3 +171,20 @@ test("intake cleanup preserves photos whose metadata outcome is uncertain", () =
   assert.match(source, /uncertainMetadataPaths\.delete\(entry\.path\)/);
   assert.match(source, /filter\(\(path\) => !uncertainMetadataPaths\.has\(path\)\)/);
 });
+
+test("document upload accepts a multi-file selection and reports per-file results", () => {
+  const source = readActionSource("uploadProjectDocumentAction");
+  assert.match(source, /formData\.getAll\("file"\)/);
+  assert.match(source, /runDocumentUploadBatch\(files/);
+  assert.match(source, /uploadResults: results/);
+  assert.match(source, /MAX_DOCUMENTS_PER_BATCH/);
+});
+
+test("document batch authorizes once before any file upload", () => {
+  const source = readActionSource("uploadProjectDocumentAction");
+  const authorizeIndex = source.indexOf("authorize: async () => {");
+  const uploadOneIndex = source.indexOf("uploadOne: async (file) => {");
+  assert.notEqual(authorizeIndex, -1, "expected batch authorize step");
+  assert.notEqual(uploadOneIndex, -1, "expected per-file upload step");
+  assert.ok(authorizeIndex < uploadOneIndex, "gates must run before the first file");
+});
