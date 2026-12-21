@@ -617,8 +617,8 @@ See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
 
 ## Next Eligible Sprint
 
-Sprint ID: S054
-Eligibility: S054 is `READY` (promoted 2026-12-20; dependencies S052/S053/S059 DONE — S053 retained run 50698075151 PASS on staging `34604938`). Auto-start applies: begin implementation without waiting for Billy.
-Dependencies: S052 DONE, S053 DONE, S059 DONE.
-Overlap check: Live open PRs rechecked 2026-12-20: zero open PRs before this governance PR; no S054 branch or lane.
-Startup prompt: Implement S054 per `docs/architecture/S054_PROPOSAL_CUSTOMER_ACCEPTANCE_CERTIFICATION_PLAN.md` — bounded `s054` Beta Evidence scenario, staging promotion nine-file delta exact, retained full run PASS before DONE. Then promote S058.
+Sprint ID: S058
+Eligibility: S058 is `READY` (promoted 2026-12-21; dependencies S053/S054/S057 DONE — S054 retained run 50747217800 PASS 27/27 on staging `d1614bf2`). Auto-start applies: begin implementation without waiting for Billy (not started in the S054 DONE governance PR).
+Dependencies: S053 DONE, S054 DONE, S057 DONE.
+Overlap check: Live open PRs rechecked 2026-12-21: #1513/#1516 held Athena, #1518 S048 docs, #1520 s066/s067/s064 evidence, #1521 Athena test-alert, #1522 follow-up docs — none owns S058; no S058 branch or lane.
+Startup prompt: Implement S058 per `docs/architecture/S058_INVOICE_PAYMENT_CERTIFICATION_PLAN.md` — bounded `s058` Beta Evidence scenario, staging promotion nine-file delta exact, retained full run PASS before DONE. S068/S069 dedicated evidence dispatch proceeds sequentially at exact staging SHA in parallel governance.
