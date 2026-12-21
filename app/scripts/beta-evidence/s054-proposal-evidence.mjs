@@ -228,7 +228,8 @@ async function captureSurface(page, viewport, sequence, checkpointName, expected
   await page.waitForLoadState("networkidle");
   const bodyText = (await page.locator("body").innerText()).trim();
   for (const expectedText of expectedTexts) {
-    if (!bodyText.includes(expectedText)) {
+    const found = expectedText instanceof RegExp ? expectedText.test(bodyText) : bodyText.includes(expectedText);
+    if (!found) {
       throw new Error(`${checkpointName} at ${viewport.name}px does not contain "${expectedText}"`);
     }
   }
@@ -299,7 +300,16 @@ const declineReason = `S054 decline reason ${suffix}: timing does not work this 
 // 850 x $1.25 + taxable material 850 x $4.75 = $5,100.00 subtotal;
 // +10% overhead, 20% markup, 7% tax on the taxable share = $7,105.07.
 const expectedTotalCents = 710507;
-const expectedTotalText = "$7,105.07";
+// Portal rendered text is whole-dollar: ProposalInvestment formats via
+// formatCurrency (maximumFractionDigits: 0), so $7,105.07 renders "$7,105"
+// (run 50719239151 failed asserting the cent-exact string in the portal UI).
+// Cent-exactness stays API-asserted via expectedTotalCents above. The staff
+// proposal page's Final metric uses formatInvoiceCurrency (two decimals),
+// so contractor captures keep the cent-exact expectation.
+const expectedTotalText = "$7,105";
+// Complete-amount match: "$7,105,000" must not satisfy the portal check.
+const expectedTotalPattern = /\$7,105(?![0-9,.])/;
+const expectedStaffTotalText = "$7,105.07";
 // A valid 1x1 PNG for staff-accept refusal probes: the controller parses
 // the signature before the tenant/status boundary, so the probe body must
 // be well-formed for the refusal to prove the boundary, not the parser.
@@ -572,7 +582,7 @@ try {
     `portal proposal API assertion failed: HTTP ${portalProposal.status}, status=${portalProposal.body?.status ?? "missing"}`,
   );
 
-  const reviewTexts = ["Proposal review", projectName, scope, expectedTotalText, "Accept proposal", "Decline proposal"];
+  const reviewTexts = ["Proposal review", projectName, scope, expectedTotalPattern, "Accept proposal", "Decline proposal"];
   for (const viewport of evidenceViewports) {
     await portal.page.goto(new URL(`/customer-portal/proposals/${acceptProposalId}`, parsedBaseUrl).toString(), {
       waitUntil: "networkidle",
@@ -646,7 +656,7 @@ try {
     await captureSurface(portal.page, viewport, "09f", "s054-portal-accepted", [
       "Proposal review",
       scope,
-      expectedTotalText,
+      expectedTotalPattern,
       `Accepted by ${customerName}`,
     ]);
   }
@@ -707,7 +717,7 @@ try {
     timeout: 60_000,
   });
   const declineReviewText = (await portal.page.locator("body").innerText()).trim();
-  if (!declineReviewText.includes(scope) || !declineReviewText.includes(expectedTotalText)) {
+  if (!declineReviewText.includes(scope) || !expectedTotalPattern.test(declineReviewText)) {
     throw new Error("decline-path portal review does not show the same scope and amount");
   }
   await portal.page.getByLabel("Decline reason (optional)", { exact: true }).fill(declineReason);
@@ -728,7 +738,7 @@ try {
     await captureSurface(portal.page, viewport, "09h", "s054-portal-declined", [
       "Proposal review",
       scope,
-      expectedTotalText,
+      expectedTotalPattern,
       declineReason,
     ]);
     const declinedText = (await portal.page.locator("body").innerText()).trim();
@@ -798,7 +808,7 @@ try {
       "Proposal Review",
       "Accepted",
       customerName,
-      expectedTotalText,
+      expectedStaffTotalText,
       "Create the contract and hand off to a field job",
     ]);
   }
@@ -812,7 +822,7 @@ try {
     await captureSurface(ownerPage, viewport, "09i", "s054-contractor-declined", [
       "Proposal Review",
       "Declined",
-      expectedTotalText,
+      expectedStaffTotalText,
       "Revise and resend a stronger draft",
     ]);
   }

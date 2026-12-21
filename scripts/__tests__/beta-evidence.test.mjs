@@ -798,6 +798,15 @@ test("S054 evidence is opt-in, fixture-gated, and cannot pass without explicit p
   assert.match(s054Proposal, /s054-portal-declined/);
   assert.match(s054Proposal, /s054-contractor-declined/);
   assert.match(s054Proposal, /s054-proposal-report\.json/);
+  // Rendered totals are whole-dollar (formatCurrency maximumFractionDigits: 0);
+  // cent-exactness is API-asserted in cents, never as UI text (run 50719239151).
+  assert.match(s054Proposal, /expectedTotalCents = 710507/);
+  assert.match(s054Proposal, /expectedTotalText = "\$7,105"/);
+  assert.doesNotMatch(s054Proposal, /expectedTotalText = "\$7,105\.07"/);
+  // Staff Final metric is cent-exact (formatInvoiceCurrency); portal amount
+  // match is complete-amount, not a substring of a larger figure.
+  assert.match(s054Proposal, /expectedStaffTotalText = "\$7,105\.07"/);
+  assert.match(s054Proposal, /expectedTotalPattern = \/\\\$7,105\(\?!\[0-9,\.\]\)\//);
   assert.match(s054Proposal, /browser\.close\(\)\.catch\(\(\) => \{\}\)/);
   assert.match(isolation, /foreign proposal send/);
   assert.match(isolation, /foreign proposal reject/);

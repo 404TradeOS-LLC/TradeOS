@@ -289,13 +289,26 @@ export function assertCloseoutStatus({ bodyText, status }) {
  */
 export function assertChecklist({ bodyText, ready }) {
   const text = (bodyText ?? "").trim();
-  assert.ok(text.includes("Artifact checklist"), "Closeout workspace must render the Artifact checklist");
-  assert.ok(text.includes("Completed job"), "Checklist must show the completed-job line");
-  assert.ok(text.includes("Open punch items"), "Checklist must show the open-punch-items line");
+  // Case-insensitive label checks: the workspace renders the checklist
+  // heading and InfoPairs labels with CSS `uppercase`, so
+  // document.body.innerText reports "ARTIFACT CHECKLIST" / "COMPLETED JOB"
+  // / "OPEN PUNCH ITEMS" / "READY TO HAND OFF" while the source labels are
+  // title case (same defect class as S068 assertDecisionHistory, #1087).
+  // The "Not ready yet" verdict box renders in normal case and stays
+  // case-sensitive.
+  const lower = text.toLowerCase();
+  assert.ok(lower.includes("artifact checklist"), "Closeout workspace must render the Artifact checklist");
+  assert.ok(lower.includes("completed job"), "Checklist must show the completed-job line");
+  assert.ok(lower.includes("open punch items"), "Checklist must show the open-punch-items line");
+  // The readiness InfoPair value rides under its uppercase label in
+  // innerText ("READY TO HAND OFF\nYes" / "No — see missing items below");
+  // check the value, not only the label — a ready-status closeout whose
+  // checklist regressed renders the label with "No" and no not-ready box.
   if (ready) {
-    assert.ok(text.includes("Ready to hand off"), "Checklist must show the ready verdict");
+    assert.match(lower, /ready to hand off\s+yes\b/, "Checklist must show the ready verdict value");
     assert.doesNotMatch(text, /Not ready yet/, "A ready checklist must not show the not-ready box");
   } else {
+    assert.match(lower, /ready to hand off\s+no\b/, "Checklist must show the not-ready verdict value");
     assert.ok(text.includes("Not ready yet"), "Checklist must show the not-ready box");
   }
 }
@@ -312,8 +325,12 @@ export function assertPortalHandoff({ pathname, projectId, status, bodyText, scr
   assert.equal(status, 200, "Portal project page must return HTTP 200");
   const text = (bodyText ?? "").trim();
   assert.ok(text.length > 0, "Portal handoff rendered an empty body");
+  // Marker checks are case-insensitive: the portal handoff heading renders
+  // with CSS `uppercase`, so innerText reports "CLOSEOUT HANDOFF" for the
+  // "Closeout handoff" marker (live failure, run 45553851005 F1).
+  const lower = text.toLowerCase();
   for (const marker of markers) {
-    assert.ok(text.includes(marker), `Portal handoff is missing expected content: ${marker}`);
+    assert.ok(lower.includes(marker.toLowerCase()), `Portal handoff is missing expected content: ${marker}`);
   }
   assert.ok(text.includes("Read-only"), "Portal handoff must state it is read-only");
   assert.doesNotMatch(text, /Mark ready|Record handoff|Add punch item|Record warranty/, "Portal handoff must expose no staff closeout control");
