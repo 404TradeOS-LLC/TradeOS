@@ -749,6 +749,10 @@ export async function deleteProjectFileAction(formData: FormData): Promise<void>
   if (!token) throw new Error("Authentication is required.");
   const projectId = String(formData.get("projectId") ?? "");
   const fileId = String(formData.get("fileId") ?? "");
+  // Allowlisted return destination only: the Documents tab asks to land
+  // back on itself; every other caller (photo panel) keeps the intake
+  // redirect. The submitted value is never used as a URL.
+  const returnToDocuments = String(formData.get("returnTo") ?? "") === "documents";
   const bucket = PROJECT_FILES_BUCKET;
 
   if (!isSafeProjectId(projectId) || !isSafeProjectId(fileId)) {
@@ -782,7 +786,7 @@ export async function deleteProjectFileAction(formData: FormData): Promise<void>
 
   revalidatePath(`/projects/${projectId}`);
   revalidatePath(`/projects/${projectId}/intake`);
-  redirect(`/projects/${projectId}/intake`);
+  redirect(returnToDocuments ? `/projects/${projectId}?tab=documents` : `/projects/${projectId}/intake`);
 }
 
 function splitTextareaLines(value: string) {

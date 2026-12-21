@@ -98,6 +98,20 @@ test("project-file deletion ignores submitted storage paths and delegates author
   assert.match(source, /deleteAuthorizedProjectFileStorage\(/);
 });
 
+test("project-file deletion returns to the Documents tab only for the allowlisted request", () => {
+  const source = readActionSource("deleteProjectFileAction");
+  assert.match(source, /const returnToDocuments = String\(formData\.get\("returnTo"\) \?\? ""\) === "documents";/);
+  assert.match(
+    source,
+    /redirect\(returnToDocuments \? `\/projects\/\$\{projectId\}\?tab=documents` : `\/projects\/\$\{projectId\}\/intake`\);/,
+  );
+  // The submitted value is compared, never used as a redirect target, so a
+  // crafted returnTo cannot become an open redirect; the photo panel keeps
+  // its intake landing.
+  assert.doesNotMatch(source, /redirect\(`?\$\{?returnTo/);
+  assert.match(source, /revalidatePath\(`\/projects\/\$\{projectId\}`\);/);
+});
+
 test("change-order create forwards an optional amount so a priced order is created in one step", () => {
   const source = readActionSource("createChangeOrderAction");
 

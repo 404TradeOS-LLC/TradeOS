@@ -7,6 +7,7 @@ import { ChangeOrderLineItemForm, ChangeOrderCreateForm } from "@/components/pro
 import { CloseoutStartForm, DeleteWarrantyForm, MarkCloseoutReadyForm, PunchItemCreateForm, PunchItemTransitionForm, RecordCloseoutHandoffForm, WarrantyCreateForm } from "@/components/projects/closeout-forms";
 import type { ProjectCloseoutData, ProjectJobExpensesData } from "@/components/projects/workspace-types";
 import { JobExpenseSection } from "@/components/field/job-expense-section";
+import { ProjectDocumentDelete } from "@/components/projects/project-document-delete";
 import { ProjectDocumentUpload } from "@/components/projects/project-document-upload";
 import { ProjectPhotoPanel } from "@/components/projects/project-photo-panel";
 import { ProjectStatusTimeline } from "@/components/projects/project-status-timeline";
@@ -450,6 +451,11 @@ export async function ProjectWorkspace({
                 title: file.fileName,
                 subtitle: `${file.fileType} • ${formatDateTime(file.createdAt)}`,
                 href: buildProjectFileAccessUrl(project.id, file),
+                // Same crm.write gate the backend enforces on the metadata
+                // delete; read-only roles keep the download-only list.
+                action: hasPermission(currentRole, "crm.write") ? (
+                  <ProjectDocumentDelete projectId={project.id} fileId={file.id} fileName={file.fileName} />
+                ) : undefined,
               }))}
               empty="No uploaded documents yet."
             />
@@ -1119,7 +1125,7 @@ function DocumentBucket({
   empty,
 }: {
   title: string;
-  items: Array<{ id: string; title: string; subtitle: string; href: string }>;
+  items: Array<{ id: string; title: string; subtitle: string; href: string; action?: ReactNode }>;
   empty: string;
 }) {
   return (
@@ -1132,10 +1138,16 @@ function DocumentBucket({
           <p className="text-sm text-muted-foreground">{empty}</p>
         ) : (
           items.map((item) => (
-            <a key={item.id} href={item.href} className="block rounded-xl border border-border/60 bg-muted/20 p-4 hover:bg-muted/40">
-              <div className="font-medium text-foreground">{item.title}</div>
-              <div className="text-sm text-muted-foreground">{item.subtitle}</div>
-            </a>
+            <div
+              key={item.id}
+              className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 p-4 hover:bg-muted/40"
+            >
+              <a href={item.href} className="min-w-0 flex-1">
+                <div className="font-medium text-foreground">{item.title}</div>
+                <div className="text-sm text-muted-foreground">{item.subtitle}</div>
+              </a>
+              {item.action}
+            </div>
           ))
         )}
       </CardContent>
