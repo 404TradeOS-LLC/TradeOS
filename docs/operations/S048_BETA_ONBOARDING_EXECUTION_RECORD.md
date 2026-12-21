@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-11-30
+last_verified: 2026-12-21
 source_of_truth: true
 related_docs:
   - docs/architecture/S048_BETA_TENANT_ONBOARDING_PLAN.md
@@ -15,12 +15,12 @@ related_docs:
 
 # S048 — Beta Onboarding Execution Record
 
-Execution record for the one named beta contractor. This record is
-completed at the Dec 1, 2026 onboarding; fields that only the founder
-can supply are marked **PENDING** until then. Contractor-identifying
-values (business name, contact email, organization ID, user ID) are
-recorded **privately by the founder**, never in a public document and
-never in this file beyond noting that the private record exists.
+Execution record for the one named beta contractor. Founder
+confirmations were approved by Billy Showalter on 2026-12-21
+~00:40 EST (defaults as listed in the founder-confirmations table
+below). Contractor-identifying values (organization ID, user ID)
+remain recorded **privately by the founder**, never in a public
+document.
 
 ## Named beta
 
@@ -30,8 +30,8 @@ never in this file beyond noting that the private record exists.
 | Start date | December 1, 2026 (founder's word 2026-11-26 ~21:33 EST: beta starts Dec 1; tester changed 2026-11-28 ~20:01 EST to Billy himself) |
 | Outside-contractor proof (Gate B) | Mike Lockler — onboarding deferred, not cancelled; first in line when a real outsider onboards. Gate B stays open until then. |
 | Scope | Free beta: Customer → Project → Estimate → Proposal → contractor-branded PDF delivered outside TradeOS. Jobs, dispatch, field work, invoicing, subscriptions, customer-portal acceptance deferred. |
-| Business name | **PENDING — founder-owned.** Recorded privately by the founder before the first invitation. |
-| Contact email | **PENDING — founder-owned.** Recorded privately by the founder before the first invitation. |
+| Business name | 404 TradeOS (founder-confirmed 2026-12-21 ~00:40 EST) |
+| Contact email | hello@404tradeos.com (founder-confirmed 2026-12-21 ~00:40 EST) |
 
 ## Target deployment (verified at authoring, re-verify at onboarding)
 
@@ -41,7 +41,7 @@ never in this file beyond noting that the private record exists.
 | Production SHA at authoring | `355f0ff3` (= `main` `355f0ff3896c5aa6ae85a647e6f8ef0a6350bf7e`), verified live 2026-11-28 ~03:02 EST via `/health` (environment `production`); `/ready` green, database project `kssaceuetdjwfqnbzhly`, schema ok |
 | Production SHA at onboarding | **PENDING — release operator records the exact SHA in service on Dec 1.** If production has moved since authoring, the Dec 1 value governs. |
 | Staging SHA at authoring | `e99b0c89`, environment `preview` (verified 2026-11-28 ~03:02 EST). Staging is the rehearsal target only, not the beta target. |
-| Rollback target approval | **PENDING — release operator confirms the target at onboarding** (checklist step 9). |
+| Rollback target approval | Approved 2026-12-21 ~00:40 EST: founder-only dogfooding production state; no tester data loss, invitations paused. |
 
 ## Release decision (GO / CONDITIONAL GO / HOLD)
 
@@ -61,11 +61,11 @@ never in this file beyond noting that the private record exists.
 
 | Item | Status |
 | --- | --- |
-| Support contact (address/phone) confirmed and recorded privately | **PENDING** (checklist step 1) |
-| Consent confirmed with the contractor | **PENDING** (checklist step 3) |
-| Limitations confirmed (free beta scope, review-before-apply/send, no automatic supplier-price or AI approval) | **PENDING** (checklist step 3) |
-| Data policy confirmed | **PENDING** (checklist step 3) |
-| Retention/deletion policy agreed (founder + release operator) | **PENDING** (checklist step 4) |
+| Support contact confirmed | Confirmed 2026-12-21 ~00:40 EST: hello@404tradeos.com (checklist step 1) |
+| Consent confirmed with the contractor | Confirmed 2026-12-21 ~00:40 EST: tester consents to data being used to operate and debug TradeOS during beta (checklist step 3) |
+| Limitations confirmed (free beta scope, review-before-apply/send, no automatic supplier-price or AI approval) | Confirmed 2026-12-21 ~00:40 EST (checklist step 3) |
+| Data policy confirmed | Confirmed 2026-12-21 ~00:40 EST: no selling/sharing data; synthetic/demo data clearly labelled (checklist step 3) |
+| Retention/deletion policy agreed (founder + release operator) | Agreed 2026-12-21 ~00:40 EST: beta tenant data kept while account active; deleted on request or 90 days after beta ends, whichever first; backups purge on normal rotation (checklist step 4) |
 
 ## Onboarding execution (Dec 1)
 
@@ -94,3 +94,29 @@ answer/regeneration, financial discrepancies, recovery rehearsal) and
 does **not** record a GO/HOLD decision or a launch approval. Those
 belong to their own sprints and to the founder (S050 owns the launch
 decision).
+
+## Reconciliation 2026-12-21 (founder-as-tester execution)
+
+The Dec 1 onboarding executed in fact: Billy has tested in an
+isolated contractor account since Dec 1, 2026, separate from the
+owner account, including real contractor work and the Dec 14
+integrated lifecycle acceptance on staging. On 2026-12-18, with
+S052 and S059 certified, Billy decided founder dogfooding only
+until he reopens outside beta — that is the operative release
+decision for S048 scope (GO founder-as-tester, HOLD outside
+contractors; Mike Lockler remains Gate B). Beta Evidence full-mode
+passes since include S057 run 50688110226 (30/30) and S053 run
+50698075151. Remaining S048 acceptance gaps (all must close; no single item
+closes S048): (1) a passing `rc-smoke.yml` dispatch against the
+approved non-production target (checklist step 6; last runs predate
+the current harness), queued behind the S054/S068/S069 staging
+evidence sequence so it does not contend for the TEST Org or
+staging SHA; and (2) the explicit PENDING release-evidence rows
+above — production SHA at onboarding (line 42), exact-release
+GO/CONDITIONAL GO decision (line 50, checklist step 10), and the
+Dec 1 execution receipts (identity/provisioning confirmation,
+same-org-only access check, guided exercise, support-path
+acknowledgement; checklist steps 8/11–15). General dogfooding
+permission and staging lifecycle testing do not supply those
+receipts. S048 stays IN_REVIEW until rc-smoke passes AND each
+PENDING row is populated or formally reconciled here.
