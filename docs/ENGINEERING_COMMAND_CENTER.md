@@ -52,6 +52,10 @@ related_code:
 
 # TradeOS Engineering Command Center
 
+## Joist steal-list queued S101–S103 — 2026-12-21
+
+Billy approved (2026-12-21, after reviewing the Joist app) queueing three competitive-parity sprints in Phase 16 of `docs/SPRINT_BACKLOG.md`, all PLANNED: S101 guided first-run tour (estimate→proposal send→invoice→job, skippable; deps S048, S058), S102 deposit + payment-schedule terms on estimate/proposal (deps S054, S058; portal rounded-dollar display, cent-exact ledger), S103 portal online payments (deps S058, S102; provider decision is Billy's, design/sandbox only — no live payment activation or customer money without his explicit word). Costbook/Athena differentiators preserved; no feature-tier paywall gating. Sprint-count invariants updated 100→103. S058 remains sole READY.
+
 ## Required app build memory
 
 The required Verify repository app build, app typecheck, and integration-test step use a 4 GiB Node heap limit after repeat heap exhaustion on the default runner. Changes to the workflow exercise the app jobs. Dependency audit, unit tests and integration remain required.
