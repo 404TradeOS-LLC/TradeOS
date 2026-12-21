@@ -12,6 +12,11 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S054 DONE + S058 READY — 2026-12-21
+
+- S054 retained full `s054` Beta Evidence run 50747217800 PASSED 27/27 on staging `d1614bf2` (auth, tenant isolation, artifacts, scenario, 1440/1024/768/390 PASS; 40 screenshots; exact SHA correlation, `BETA_RC_DEPLOYMENT_SHA` matched). Implementation #1509 (`9edad83f`); run 50719239151 failed on an evidence-script defect (cent-exact `$7,105.07` asserted in whole-dollar rendered UI), repaired by #1514 (`7dbb7548`, also S069 innerText-case pre-fix); cent-exactness API-asserted (710507 cents), portal totals whole-dollar per Billy's Dec 21 decision. S054 DONE in backlog.
+- S058 promoted READY in the same governance PR (deps S053/S054/S057 DONE; plan `docs/architecture/S058_INVOICE_PAYMENT_CERTIFICATION_PLAN.md`). S058 implementation NOT started in this PR; auto-start next. S048/S068/S069 remain IN_REVIEW evidence-pending (S068/S069 dedicated evidence dispatch next, sequential, exact staging SHA). Beta posture unchanged: founder dogfooding only.
+
 ## S064/S066/S067 evidence scenarios built — 2026-12-21
 
 - Bounded Beta Evidence scenarios `s066`, `s067`, and `s064` built in one batch PR (guard-aware; one staging promotion serves all three): capture modules `s066-field-workspace-evidence.mjs`, `s067-schedule-visit-evidence.mjs`, `s064-assembly-picker-evidence.mjs` over shared `lib/scenario-session.mjs`; workflow options, runner/capture allowlists, forced SHA correlation, validator gates, and tenant-isolation probes extended; contract tests use real innerText-shaped fixtures (CSS-uppercased labels, cent-exact builder currency vs whole-dollar CRM currency); contracts in `docs/testing/S0{64,66,67}_*_EVIDENCE.md`. No new secrets (S056 technician + foreign fixtures reused), no product/schema/permission change.
@@ -612,8 +617,8 @@ See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
 
 ## Next Eligible Sprint
 
-Sprint ID: S054
-Eligibility: S054 is `READY` (promoted 2026-12-20; dependencies S052/S053/S059 DONE — S053 retained run 50698075151 PASS on staging `34604938`). Auto-start applies: begin implementation without waiting for Billy.
-Dependencies: S052 DONE, S053 DONE, S059 DONE.
-Overlap check: Live open PRs rechecked 2026-12-20: zero open PRs before this governance PR; no S054 branch or lane.
-Startup prompt: Implement S054 per `docs/architecture/S054_PROPOSAL_CUSTOMER_ACCEPTANCE_CERTIFICATION_PLAN.md` — bounded `s054` Beta Evidence scenario, staging promotion nine-file delta exact, retained full run PASS before DONE. Then promote S058.
+Sprint ID: S058
+Eligibility: S058 is `READY` (promoted 2026-12-21; dependencies S053/S054/S057 DONE — S054 retained run 50747217800 PASS 27/27 on staging `d1614bf2`). Auto-start applies: begin implementation without waiting for Billy (not started in the S054 DONE governance PR).
+Dependencies: S053 DONE, S054 DONE, S057 DONE.
+Overlap check: Live open PRs rechecked 2026-12-21: #1513/#1516 held Athena, #1518 S048 docs, #1520 s066/s067/s064 evidence, #1521 Athena test-alert, #1522 follow-up docs — none owns S058; no S058 branch or lane.
+Startup prompt: Implement S058 per `docs/architecture/S058_INVOICE_PAYMENT_CERTIFICATION_PLAN.md` — bounded `s058` Beta Evidence scenario, staging promotion nine-file delta exact, retained full run PASS before DONE. S068/S069 dedicated evidence dispatch proceeds sequentially at exact staging SHA in parallel governance.
