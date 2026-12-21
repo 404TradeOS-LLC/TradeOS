@@ -15,7 +15,7 @@ function invoiceRow(overrides: Partial<AttentionInvoiceRow>): AttentionInvoiceRo
     paidAmount: 0,
     balanceDue: 500,
     dueDate: "2026-08-10T00:00:00.000Z",
-    overdue: false,
+    overdue: false, milestoneKind: null, milestoneLabel: null,
     ...overrides,
   };
 }

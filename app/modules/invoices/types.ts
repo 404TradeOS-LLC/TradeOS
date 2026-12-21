@@ -25,6 +25,10 @@ export interface InvoiceQueueItemDTO {
   balanceDue: number;
   dueDate: string | null;
   updatedAt: string;
+  /** S102: payment-schedule milestone this invoice bills, when linked. */
+  billingMilestoneId: string | null;
+  milestoneKind: "deposit" | "milestone" | "final" | null;
+  milestoneLabel: string | null;
 }
 
 export interface InvoiceLineItemInput {

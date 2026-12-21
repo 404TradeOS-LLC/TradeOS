@@ -401,10 +401,42 @@ export class InvoicesService {
     ]);
 
     const items = rows.map(toInvoiceQueueItemDTO);
+    await this.enrichQueueMilestones(items, filters.orgId);
     const last = rows[rows.length - 1];
     const nextCursor = rows.length === limit && last ? encodeUpdatedAtCursor({ updatedAt: last.updated_at, id: last.id }) : null;
 
     return { items, total: Number(totalRows[0]?.count ?? 0), nextCursor };
+  }
+
+  /**
+   * S102 queue visibility: label invoices that bill a schedule milestone
+   * (deposit called out). A separate best-effort read keeps the explicit-
+   * column queue SQL working while a database still lags the additive
+   * S102 migration — missing table/delegate yields null labels, never a
+   * broken queue.
+   */
+  private async enrichQueueMilestones(items: InvoiceQueueItemDTO[], orgId: string): Promise<void> {
+    if (items.length === 0) return;
+    const delegate = (prisma as unknown as Record<string, unknown>).billingMilestone as
+      | { findMany?: unknown }
+      | undefined;
+    if (!delegate || typeof delegate.findMany !== "function") return;
+    try {
+      const milestones = await prisma.billingMilestone.findMany({
+        where: { orgId, invoiceId: { in: items.map((item) => item.id) } },
+        select: { id: true, invoiceId: true, kind: true, label: true },
+      });
+      const byInvoiceId = new Map(milestones.map((milestone) => [milestone.invoiceId, milestone]));
+      for (const item of items) {
+        const milestone = byInvoiceId.get(item.id);
+        if (!milestone) continue;
+        item.billingMilestoneId = milestone.id;
+        item.milestoneKind = milestone.kind as InvoiceQueueItemDTO["milestoneKind"];
+        item.milestoneLabel = milestone.label;
+      }
+    } catch {
+      // Queue remains usable before the S102 migration lands.
+    }
   }
 
   async getById(id: string, orgId?: string): Promise<InvoiceDTO & { lineItems: InvoiceLineItemDTO[] }> {
@@ -1180,6 +1212,9 @@ function toInvoiceQueueItemDTO(row: InvoiceQueueRawRow): InvoiceQueueItemDTO {
     balanceDue,
     dueDate: row.due_date ? row.due_date.toISOString() : null,
     updatedAt: row.updated_at.toISOString(),
+    billingMilestoneId: null,
+    milestoneKind: null,
+    milestoneLabel: null,
   };
 }
 

@@ -730,7 +730,7 @@ describe("ProposalsService", () => {
             previousStatus: "sent",
             newStatus: "accepted",
             signerName: "Jamie Carter",
-            source: "staff_recorded",
+            source: "staff_recorded", paymentTerms: null,
           },
         }),
       })
@@ -809,7 +809,7 @@ describe("ProposalsService", () => {
       expect.objectContaining({
         data: expect.objectContaining({
           eventType: "proposal.accepted",
-          metadataJson: { previousStatus: "viewed", newStatus: "accepted", signerName: "Jamie Carter", source: "staff_recorded" },
+          metadataJson: { previousStatus: "viewed", newStatus: "accepted", signerName: "Jamie Carter", source: "staff_recorded", paymentTerms: null },
         }),
       })
     );

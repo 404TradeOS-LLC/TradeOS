@@ -16,6 +16,7 @@ import type {
   BillingMilestoneDTO,
   BillingPlanDTO,
   DerivedPaymentRow,
+  DueBillingMilestoneDTO,
   DueTrigger,
   MilestoneStatus,
   PaymentRowKind,
@@ -378,6 +379,59 @@ export class PaymentTermsService {
       select: { id: true },
     });
     return plan ? this.getBillingPlanById(plan.id, orgId) : null;
+  }
+
+  /**
+   * Due, unbilled milestones across the org (deposit-due visibility in the
+   * invoices queue, spec §9). Visibility only: listing never bills, sends,
+   * or charges anything (D4). Fixed-date milestones become due by date
+   * comparison at read time; no cron stamps them.
+   */
+  async listDueMilestones(orgId: string, limit = 50): Promise<DueBillingMilestoneDTO[]> {
+    if (!delegatesAvailable(this.db)) return [];
+    const take = Math.min(Math.max(Math.trunc(limit) || 50, 1), 100);
+    const now = new Date();
+    const milestones = await this.db.billingMilestone.findMany({
+      where: {
+        orgId,
+        invoiceId: null,
+        amountCents: { gt: 0n },
+        status: { notIn: ["waived", "void", "paid"] },
+        OR: [
+          { dueAt: { not: null } },
+          { status: "due" },
+          { dueTrigger: "fixed_date", dueDate: { lte: now } },
+        ],
+      },
+      include: { plan: { select: { projectId: true, proposalId: true } } },
+      orderBy: [{ dueAt: "asc" }, { dueDate: "asc" }, { createdAt: "asc" }],
+      take,
+    });
+    if (milestones.length === 0) return [];
+    const projectIds = [...new Set(milestones.map((milestone) => milestone.plan.projectId))];
+    const projects = await this.db.project.findMany({
+      where: { id: { in: projectIds }, orgId },
+      select: { id: true, name: true, customer: { select: { name: true } } },
+    });
+    const projectById = new Map(projects.map((project) => [project.id, project]));
+    const due: DueBillingMilestoneDTO[] = [];
+    for (const milestone of milestones) {
+      const dto = await this.milestoneDTO(milestone);
+      if (dto.status !== "due") continue;
+      const project = projectById.get(milestone.plan.projectId);
+      due.push({
+        ...dto,
+        projectId: milestone.plan.projectId,
+        projectName: project?.name ?? "Project",
+        customerName: project?.customer?.name ?? null,
+        proposalId: milestone.plan.proposalId,
+      });
+    }
+    // Deposits first: the first money owed is the one that must not be buried.
+    return due.sort((left, right) => {
+      const depositRank = (milestone: DueBillingMilestoneDTO) => (milestone.kind === "deposit" ? 0 : 1);
+      return depositRank(left) - depositRank(right);
+    });
   }
 
   async getBillingPlanForProposal(proposalId: string, orgId: string): Promise<BillingPlanDTO | null> {

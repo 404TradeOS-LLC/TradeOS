@@ -330,4 +330,8 @@ Approved change orders append adjustment milestones (negative for credits);
 paid/invoiced milestones are never re-priced. Overpayment beyond the
 milestone amount is flagged as unapplied, never silently reallocated.
 Deposit-due state is badged on the project page and shown rounded in the
-portal. No collection/self-pay in S102 (S103, hard-gated).
+portal. `GET /api/v1/billing-milestones/due` lists due, unbilled milestones
+org-wide (deposit first) for invoices-queue/Today visibility, and invoice
+queue items carry milestone kind/label so a billed deposit stays called
+out. Listing/billing never auto-sends or collects. No collection/self-pay
+in S102 (S103, hard-gated).

@@ -1640,6 +1640,20 @@ export function getPaymentTermsDefaults(token: string) {
   }).catch(() => null);
 }
 
+export interface DueBillingMilestone extends BillingMilestone {
+  projectId: string;
+  projectName: string;
+  customerName: string | null;
+  proposalId: string;
+}
+
+/** Due, unbilled milestones org-wide; [] when the API predates S102. */
+export function listDueBillingMilestones(token: string, limit = 50) {
+  return apiFetch<DueBillingMilestone[]>(`/api/v1/billing-milestones/due?limit=${limit}`, {
+    token,
+  }).catch(() => [] as DueBillingMilestone[]);
+}
+
 export function getProjectBillingPlan(token: string, projectId: string) {
   return apiFetch<ProjectBillingPlan | null>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/billing-plan`,
@@ -1819,6 +1833,10 @@ export interface InvoiceQueueItem {
   balanceDue: number;
   dueDate: string | null;
   updatedAt: string;
+  /** S102: set when this invoice bills a payment-schedule milestone. */
+  billingMilestoneId?: string | null;
+  milestoneKind?: PaymentRowKind | null;
+  milestoneLabel?: string | null;
 }
 
 export interface InvoiceQueueParams {

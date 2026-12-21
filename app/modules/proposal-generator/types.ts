@@ -35,6 +35,11 @@ export interface GenerateProjectProposalInput {
   proposalId: string;
   orgId?: string;
   verifiedSnapshot?: SendSnapshot;
+  /**
+   * S102 frozen customer schedule override. Undefined = live/legacy terms;
+   * an empty array = the frozen package had no schedule and none renders.
+   */
+  paymentScheduleJson?: unknown;
 }
 
 export interface ProposalDocument {

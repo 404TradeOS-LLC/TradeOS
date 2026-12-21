@@ -77,7 +77,7 @@ function MilestoneActions({ projectId, milestone }: { projectId: string; milesto
  */
 export function BillingPlanCard({ plan }: { plan: ProjectBillingPlan }) {
   return (
-    <Card className="border-border/70">
+    <Card id="billing-plan" className="scroll-mt-6 border-border/70">
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-3">
           Payment schedule

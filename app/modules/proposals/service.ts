@@ -25,6 +25,7 @@ import {
 } from "../email/documentDelivery";
 import { PaymentTermsService } from "../payment-terms/service";
 import { deriveSchedule, dollarsToCents } from "../payment-terms/math";
+import { frozenPaymentScheduleRows, latestFrozenPaymentTerms } from "../payment-terms/snapshot";
 
 /** Proposal/portal totals are rounded whole dollars (Billy, Dec 21). */
 function formatWholeDollars(value: number): string {
@@ -648,8 +649,18 @@ export class ProposalsService {
     // a re-gated resend freezes a new snapshot. Drafts and legacy sent
     // proposals (no snapshot) fall back to the live render.
     const snapshot = latestVerifiedSnapshot(row.deliveries ?? []);
+    // S102 §5: customer PDF renders terms frozen at the last gated
+    // transition. A post-send staff edit stays invisible until resend;
+    // a frozen null suppresses the schedule entirely. Legacy proposals
+    // with no frozen package fall back to live/legacy terms below.
+    const frozenTerms = latestFrozenPaymentTerms(row.deliveries ?? [], id);
     if (!row.estimateId) {
-      return this.proposalGenerator.generateProjectProposal({ proposalId: id, orgId, verifiedSnapshot: snapshot ?? undefined });
+      return this.proposalGenerator.generateProjectProposal({
+        proposalId: id,
+        orgId,
+        verifiedSnapshot: snapshot ?? undefined,
+        paymentScheduleJson: frozenTerms.found ? frozenPaymentScheduleRows(frozenTerms.terms) : undefined,
+      });
     }
     return this.proposalGenerator.generateProposal({
       estimateId: row.estimateId,
@@ -664,13 +675,15 @@ export class ProposalsService {
       priceLow: row.priceLow != null ? Number(row.priceLow) : null,
       priceHigh: row.priceHigh != null ? Number(row.priceHigh) : null,
       finalPrice: row.finalPrice != null ? Number(row.finalPrice) : null,
-      paymentScheduleJson: (await this.paymentTerms.getTermsSafe(id, orgId))?.rows.map((termRow) => ({
-        label: termRow.label,
-        amountCents: termRow.amountCents,
-        dueTrigger: termRow.dueTrigger,
-        dueDate: termRow.dueDate,
-        notes: termRow.notes ?? undefined,
-      })) ?? row.paymentScheduleJson,
+      paymentScheduleJson: frozenTerms.found
+        ? frozenPaymentScheduleRows(frozenTerms.terms)
+        : (await this.paymentTerms.getTermsSafe(id, orgId))?.rows.map((termRow) => ({
+            label: termRow.label,
+            amountCents: termRow.amountCents,
+            dueTrigger: termRow.dueTrigger,
+            dueDate: termRow.dueDate,
+            notes: termRow.notes ?? undefined,
+          })) ?? row.paymentScheduleJson,
       verifiedSnapshot: snapshot ?? undefined,
       // The recorded portal signature (if any) renders in the PDF Acceptance
       // block; the project-draft path reads the same fields from the row.
@@ -1066,7 +1079,7 @@ export class ProposalsService {
       actorUserId,
       eventType: "proposal.accepted",
       recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: row.status, newStatus: "accepted", signerName, source: "staff_recorded" },
+      metadata: { previousStatus: row.status, newStatus: "accepted", signerName, source: "staff_recorded", paymentTerms: acceptTerms },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "awarded" } });
     return this.getById(row.id, orgId);
@@ -1131,6 +1144,7 @@ export class ProposalsService {
         acceptanceNote: note,
         source: "staff_recorded_offline",
         verifiedSnapshot: snapshot,
+        paymentTerms: offlineTerms,
       },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "awarded" } });
@@ -1281,6 +1295,7 @@ export class ProposalsService {
         signerName,
         signatureIpReported: input.signatureIpReported ?? null,
         signatureUserAgentReported: input.signatureUserAgentReported ?? null,
+        paymentTerms: portalTerms,
       },
     });
     // Staff accept parity: award the project. Best-effort under the portal

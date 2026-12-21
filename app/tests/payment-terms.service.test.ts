@@ -99,6 +99,25 @@ const mockPrisma: Record<string, unknown> = {
     }),
   },
   billingMilestone: {
+    findMany: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+      state.milestones
+        .filter(
+          (row) =>
+            row.orgId === where.orgId &&
+            row.invoiceId === null &&
+            Number(row.amountCents) > 0 &&
+            !["waived", "void", "paid"].includes(String(row.status)) &&
+            (row.dueAt != null ||
+              row.status === "due" ||
+              (row.dueTrigger === "fixed_date" &&
+                row.dueDate instanceof Date &&
+                row.dueDate.getTime() <= Date.now())),
+        )
+        .map((row) => ({
+          ...row,
+          plan: { projectId: state.plan?.projectId, proposalId: state.plan?.proposalId },
+        })),
+    ),
     findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) => {
       const found = state.milestones.find(
         (row) =>
@@ -164,6 +183,11 @@ const mockPrisma: Record<string, unknown> = {
     ),
   },
   job: { findFirst: jest.fn(async () => null) },
+  project: {
+    findMany: jest.fn(async () => [
+      { id: "project-1", name: "Kitchen remodel", customer: { name: "Customer One" } },
+    ]),
+  },
   organizationSettings: {
     findUnique: jest.fn(async () => state.settings),
     upsert: jest.fn(async ({ create, update }: { create: { settingsJson: Record<string, unknown> }; update: { settingsJson: Record<string, unknown> } }) => {
@@ -464,5 +488,38 @@ describe("S102 payment terms service", () => {
         now: new Date("2026-12-21T00:00:00Z"),
       }),
     ).toBe("due");
+  });
+});
+
+describe("S102 due-milestone queue visibility", () => {
+  it("lists due unbilled milestones deposit-first and excludes scheduled/waived/billed rows", async () => {
+    await service.putTerms("proposal-1", TERMS, "org-1");
+    const prepared = await service.validateForTransition("proposal-1", "org-1");
+    await service.freezeOnAcceptance({
+      proposalId: "proposal-1",
+      projectId: "project-1",
+      orgId: "org-1",
+      acceptedAt: new Date(),
+      prepared,
+    });
+    // Progress becomes due too; balance stays scheduled.
+    await service.markMilestoneDue("milestone-1", "org-1", "user-1");
+    const due = await service.listDueMilestones("org-1");
+    expect(due.map((milestone) => milestone.kind)).toEqual(["deposit", "milestone"]);
+    expect(due[0]).toMatchObject({
+      label: "Deposit",
+      amountCents: 213152,
+      projectId: "project-1",
+      projectName: "Kitchen remodel",
+      customerName: "Customer One",
+      status: "due",
+      invoiceId: null,
+    });
+    // Billing the deposit removes it from the due queue (invoice queue owns it now).
+    await service.billMilestone("milestone-0", "org-1", { userId: "user-1", role: "owner" });
+    const afterBilling = await service.listDueMilestones("org-1");
+    expect(afterBilling.map((milestone) => milestone.id)).toEqual(["milestone-1"]);
+    // Foreign org sees nothing.
+    expect(await service.listDueMilestones("org-2")).toEqual([]);
   });
 });

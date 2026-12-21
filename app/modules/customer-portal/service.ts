@@ -9,6 +9,7 @@ import { ProposalsService } from "../proposals/service";
 import { CloseoutService } from "../closeout/service";
 import { PaymentTermsService } from "../payment-terms/service";
 import { displayDollars } from "../payment-terms/math";
+import { frozenPaymentScheduleRows, latestFrozenPaymentTerms } from "../payment-terms/snapshot";
 import type { CloseoutChecklist, GetCloseoutResult, ProjectCloseoutDTO, WarrantyRecordDTO } from "../closeout/types";
 import { logError } from "../../backend/logging";
 import { scheduleEmailInBackground } from "../email/service";
@@ -308,7 +309,17 @@ export class CustomerPortalService {
       ...project,
       title: project.name,
       projectAddress: project.siteAddress,
-      proposals: proposals.filter((proposal) => proposal.status !== "draft").map(redactInternalProposalEvidence),
+      proposals: proposals
+        .filter((proposal) => proposal.status !== "draft")
+        .map((proposal) => {
+          const redacted = redactInternalProposalEvidence(proposal);
+          // S102 §5: never expose live post-send term edits in the portal
+          // list payload; the frozen package (or frozen absence) wins.
+          const frozenTerms = latestFrozenPaymentTerms(proposal.deliveries, proposal.id);
+          return frozenTerms.found
+            ? { ...redacted, paymentScheduleJson: frozenPaymentScheduleRows(frozenTerms.terms) }
+            : redacted;
+        }),
       invoices: invoices.filter((invoice) => invoice.status !== "draft"),
       contracts,
       closeout,
@@ -326,13 +337,18 @@ export class CustomerPortalService {
     await this.assertProposal(context, proposalId);
     const proposal = await this.proposals.getById(proposalId, context.orgId);
     if (proposal.status === "draft") throw new ApiError(404, `Proposal ${proposalId} not found`);
-    // S102 portal display: rounded whole dollars per row; the cent-exact
+    // S102 §5: the customer sees terms frozen at send/resend/acceptance,
+    // not live staff edits made after send. Legacy proposals without a
+    // frozen package fall back to live/legacy presentation.
+    const frozenTerms = latestFrozenPaymentTerms(proposal.deliveries, proposal.id);
+    const customerTerms = frozenTerms.found ? frozenTerms.terms : proposal.paymentTerms ?? null;
+    // Portal display: rounded whole dollars per row; the cent-exact
     // paymentTerms payload stays available for API assertion.
-    const paymentScheduleDisplay = proposal.paymentTerms
+    const paymentScheduleDisplay = customerTerms
       ? {
-          totalDisplayDollars: displayDollars(proposal.paymentTerms.totalCents),
-          paymentTermsNote: proposal.paymentTerms.paymentTermsNote,
-          rows: proposal.paymentTerms.rows.map((row) => ({
+          totalDisplayDollars: displayDollars(customerTerms.totalCents),
+          paymentTermsNote: customerTerms.paymentTermsNote,
+          rows: customerTerms.rows.map((row) => ({
             label: row.label,
             kind: row.kind,
             dueTrigger: row.dueTrigger,
@@ -342,7 +358,14 @@ export class CustomerPortalService {
           })),
         }
       : null;
-    return { ...redactInternalProposalEvidence(proposal), paymentScheduleDisplay };
+    return {
+      ...redactInternalProposalEvidence(proposal),
+      paymentTerms: customerTerms,
+      paymentScheduleJson: frozenTerms.found
+        ? frozenPaymentScheduleRows(customerTerms)
+        : proposal.paymentScheduleJson,
+      paymentScheduleDisplay,
+    };
   }
 
   async getInvoice(context: CustomerPortalContext, invoiceId: string) {

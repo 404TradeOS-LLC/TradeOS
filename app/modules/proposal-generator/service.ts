@@ -102,11 +102,13 @@ export class ProposalGeneratorService {
 
     const brand = await getDocumentBrand(input.orgId, proposal.companyName ?? proposal.project.organization?.name ?? "Your Company Name");
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
-    const { PaymentTermsService } = await import("../payment-terms/service");
-    const terms = await new PaymentTermsService().getTermsSafe(input.proposalId, input.orgId);
-    const buffer = await renderProjectProposalPdf(proposal, brand, logoImage, {
-      verifiedSnapshot: input.verifiedSnapshot,
-      paymentScheduleJson: terms
+    // A caller-supplied schedule is the S102 frozen package (possibly []
+    // for frozen-no-terms); only legacy/no-freeze renders read live terms.
+    let paymentScheduleJson = input.paymentScheduleJson;
+    if (paymentScheduleJson === undefined) {
+      const { PaymentTermsService } = await import("../payment-terms/service");
+      const terms = await new PaymentTermsService().getTermsSafe(input.proposalId, input.orgId);
+      paymentScheduleJson = terms
         ? terms.rows.map((row) => ({
             label: row.label,
             amountCents: row.amountCents,
@@ -114,7 +116,11 @@ export class ProposalGeneratorService {
             dueDate: row.dueDate,
             notes: row.notes ?? undefined,
           }))
-        : undefined,
+        : undefined;
+    }
+    const buffer = await renderProjectProposalPdf(proposal, brand, logoImage, {
+      verifiedSnapshot: input.verifiedSnapshot,
+      paymentScheduleJson,
     });
     return {
       buffer,

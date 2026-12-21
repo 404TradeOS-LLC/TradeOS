@@ -118,6 +118,14 @@ export interface BillingPlanDTO {
   depositDue: boolean;
 }
 
+/** Org-wide due, unbilled milestone for invoices-queue visibility (spec §9). */
+export interface DueBillingMilestoneDTO extends BillingMilestoneDTO {
+  projectId: string;
+  projectName: string;
+  customerName: string | null;
+  proposalId: string;
+}
+
 /** Org-level defaults (D5): prefill new proposals, never auto-apply unseen. */
 export interface PaymentTermsDefaults {
   rows: PaymentTermsRowInput[];

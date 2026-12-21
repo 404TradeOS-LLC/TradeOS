@@ -4,7 +4,7 @@ import { hasPermission, isSupportedRole, normalizeRole } from "../../../app/doma
 import {
   getProject, getScheduleConflicts,
   listAthenaApprovals, listEstimateQueue, listInvoiceQueue, listJobsForDispatch,
-  listAssignedJobTasks, listOrganizationProjectTasks, listProposalQueue, toInclusiveEndBoundary,
+  listAssignedJobTasks, listDueBillingMilestones, listOrganizationProjectTasks, listProposalQueue, toInclusiveEndBoundary,
   type DispatchJob, type DispatchSummary,
 } from "@/lib/api";
 import { getCachedAthenaCapabilities, getCachedDispatchSummary, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
@@ -290,6 +290,25 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
         context: [estimate.customerName, estimate.status].filter(Boolean).join(" · "), source: "Estimates", priority: "medium", assignee: null, dueAt: null,
         href: `/projects/${estimate.projectId}/estimates/${estimate.id}`, action: "Continue estimate", updatedAt: estimate.updatedAt });
     }));
+    if (hasPermission(role, "billing.write")) requests.push(read("billing-milestones", "Due payment milestones", () => listDueBillingMilestones(token, LIMIT), (milestones) => {
+      if (milestones.length === LIMIT) partial("billing-milestones", "Milestone coverage", "Only the first 50 due payment milestones are loaded.");
+      for (const milestone of milestones) {
+        if (milestone.status !== "due" || milestone.invoiceId || milestone.amountCents <= 0) continue;
+        attention.push({
+          id: `billing-milestone-${milestone.id}`,
+          title: milestone.kind === "deposit" ? `Deposit due · ${milestone.projectName}` : `${milestone.label} due · ${milestone.projectName}`,
+          context: [milestone.customerName, milestone.label].filter(Boolean).join(" · "),
+          status: milestone.kind === "deposit" ? "Deposit due" : "Milestone due",
+          balanceDue: milestone.balanceCents / 100,
+          source: "Invoices",
+          priority: "high",
+          assignee: null,
+          dueAt: milestone.dueAt ?? milestone.dueDate,
+          href: `/projects/${milestone.projectId}#billing-plan`,
+          action: "Create invoice",
+        });
+      }
+    }));
     if (hasPermission(role, "billing.write")) requests.push(read("invoices", "Overdue invoices", () => listInvoiceQueue(token, { overdue: true, limit: LIMIT }), (queue) => {
       if (queue.nextCursor) partial("invoices", "Invoice coverage", `${queue.total} overdue invoices; the first ${queue.items.length} are loaded.`);
       for (const invoice of buildAttentionInvoiceRows(queue.items.filter((item) => item.balanceDue > 0 && item.dueDate !== null && Date.parse(item.dueDate) < Date.parse(generatedAt) && !["draft", "paid", "voided"].includes(item.status)), [])) attention.push({ id: `invoice-${invoice.invoiceId}`, title: `Invoice #${invoice.documentNumber} overdue`,
@@ -325,7 +344,7 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
   else restricted("conflicts", "Scheduling conflicts", "Organization conflict review requires dispatch access.");
   await Promise.all(requests);
   const rows = prioritizeTodayAttention(attention);
-  const attentionSources = new Set(["schedule", "jobs-overdue", "tasks", "proposals", "proposals-unsigned", "invoices", "approvals", "conflicts"]);
+  const attentionSources = new Set(["schedule", "jobs-overdue", "tasks", "proposals", "proposals-unsigned", "invoices", "billing-milestones", "approvals", "conflicts"]);
   const attentionUnavailable = sources.some((source) => (attentionSources.has(source.id) || [...attentionSources].some((id) => source.id === `${id}-coverage`)) && ["unavailable", "partial"].includes(source.state));
   const summaryValue = summary as DispatchSummary | null;
   const people = new Set(todayJobs.flatMap((job) => job.assignedTechnicians.map((tech) => tech.userId))).size;

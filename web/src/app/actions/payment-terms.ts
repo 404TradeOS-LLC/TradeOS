@@ -57,3 +57,32 @@ export async function waiveMilestoneAction(
 ): Promise<FormActionState> {
   return milestoneAction(formData, "waive");
 }
+
+/**
+ * S102 D5: save org payment-terms defaults. They prefill new proposals for
+ * the contractor to review — never auto-applied unseen.
+ */
+export type PaymentTermsDefaultsActionState = { error?: string; success?: string } | undefined;
+
+export async function savePaymentTermsDefaultsAction(
+  _prev: PaymentTermsDefaultsActionState,
+  formData: FormData,
+): Promise<PaymentTermsDefaultsActionState> {
+  const { readPaymentTerms } = await import("@/lib/payment-terms-form");
+  const parsed = readPaymentTerms(formData);
+  if ("error" in parsed) return { error: parsed.error };
+  if (!parsed.value) return { error: "Add at least one payment row, or leave the current defaults unchanged." };
+  const token = await getSessionToken();
+  try {
+    await apiFetch("/api/v1/settings/payment-terms-defaults", {
+      method: "PUT",
+      token: token ?? undefined,
+      body: JSON.stringify(parsed.value),
+    });
+  } catch (err) {
+    logActionError(err, { action: "savePaymentTermsDefaultsAction" });
+    return { error: actionErrorMessage(err, { action: "savePaymentTermsDefaultsAction" }) };
+  }
+  revalidatePath("/settings");
+  return { success: "Payment schedule defaults saved. They will prefill new proposals for your review." };
+}
