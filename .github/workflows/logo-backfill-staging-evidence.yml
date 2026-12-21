@@ -93,7 +93,8 @@ jobs:
             ? `${process.env.APP_DB_ROLE_NAME}.${ref}`
             : process.env.APP_DB_ROLE_NAME;
           app.password = process.env.APP_DB_ROLE_PASSWORD;
-          app.searchParams.set("sslmode", "require");
+          app.searchParams.set("sslmode", "verify-full");
+          app.searchParams.set("sslrootcert", "system");
           if (poolerMatch) {
             app.port = "6543";
             app.searchParams.set("pgbouncer", "true");
@@ -122,7 +123,8 @@ jobs:
         shell: bash
         env:
           DATABASE_ADMIN_URL: ${{ secrets.STAGING_DATABASE_ADMIN_URL }}
-          PGSSLMODE: require
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: system
         run: |
           set -euo pipefail
           PSQL_ADMIN_URL="${DATABASE_ADMIN_URL%%\?*}"
