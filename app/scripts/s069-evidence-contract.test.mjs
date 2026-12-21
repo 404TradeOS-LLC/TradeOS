@@ -44,7 +44,7 @@ const validTab = {
   search: "?tab=closeout",
   projectId,
   status: 200,
-  bodyText: "Closeout and warranty Closeout status Draft — work through the checklist and punch list below. Artifact checklist Completed job Open punch items Ready to hand off Punch list Warranties",
+  bodyText: "Closeout and warranty Closeout status Draft — work through the checklist and punch list below. ARTIFACT CHECKLIST COMPLETED JOB OPEN PUNCH ITEMS READY TO HAND OFF\nYes Punch list Warranties",
   scrollWidth: 1440,
   clientWidth: 1440,
   markers: ["Closeout and warranty", "Closeout status"],
@@ -103,12 +103,16 @@ test("accepts the closeout status line only for the matching state", () => {
 });
 
 test("checklist verdict distinguishes ready from not-ready", () => {
-  const readyText = "Artifact checklist Completed job Open punch items Ready to hand off";
-  const notReadyText = "Artifact checklist Completed job Open punch items Not ready yet — still missing: open punch items (1)";
+  const readyText = "ARTIFACT CHECKLIST COMPLETED JOB OPEN PUNCH ITEMS READY TO HAND OFF\nYes";
+  const notReadyText = "ARTIFACT CHECKLIST COMPLETED JOB OPEN PUNCH ITEMS READY TO HAND OFF\nNo — see missing items below Not ready yet — still missing: open punch items (1)";
+  // Ready-status label with a regressed "No" value and no not-ready box
+  // must not pass as a ready checklist.
+  const regressedText = "ARTIFACT CHECKLIST COMPLETED JOB OPEN PUNCH ITEMS READY TO HAND OFF\nNo — see missing items below";
   assert.doesNotThrow(() => assertChecklist({ bodyText: readyText, ready: true }));
   assert.doesNotThrow(() => assertChecklist({ bodyText: notReadyText, ready: false }));
   assert.throws(() => assertChecklist({ bodyText: readyText, ready: false }));
   assert.throws(() => assertChecklist({ bodyText: notReadyText, ready: true }));
+  assert.throws(() => assertChecklist({ bodyText: regressedText, ready: true }));
   assert.throws(() => assertChecklist({ bodyText: "Completed job Open punch items", ready: true }));
 });
 
@@ -117,7 +121,7 @@ test("portal handoff requires the read-only section and refuses staff controls",
     pathname: `/customer-portal/projects/${projectId}`,
     projectId,
     status: 200,
-    bodyText: "Closeout handoff Read-only — the same closeout truth your contractor sees. Closeout status Handed off Punch items: 1 resolved · 0 open View closeout document",
+    bodyText: "CLOSEOUT HANDOFF Read-only — the same closeout truth your contractor sees. Closeout status Handed off Punch items: 1 resolved · 0 open View closeout document",
     scrollWidth: 1440,
     clientWidth: 1440,
     markers: ["Closeout handoff", "Closeout status", "Handed off", "View closeout document"],
