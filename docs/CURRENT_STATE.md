@@ -101,6 +101,10 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## S055 contract signature certification — implementation (2026-12-21)
+
+Bounded `s055` Beta Evidence scenario built for the READY S055 sprint (38 checks: contract creation refusals, cent-exact freeze with cent-rendered contract pages, portal review/signature with attribution, terminal-refusal and concurrent sign/void fail-closed, audit history, staff refresh, signed/voided PDF truth, technician permission failures, session-scope and cross-tenant denial, ADR-007 no-overclaim copy; staging synthetics only, no new secret names). Scope interpretation: no customer decline or contract expiry exists on main and neither is claimed; staff void is the terminal-refusal path. Reproduced voided-state copy defects repaired: portal contract page no longer renders "Signed on Not recorded" for voided contracts, and the staff completion status distinguishes voided from awaiting signature. S055 is not DONE until the retained full `s055` staging run passes after merge + staging promotion.
+
 ## S058 invoice/payment certification — implementation (2026-12-21)
 
 Bounded `s058` Beta Evidence scenario built for the READY S058 sprint (invoice readiness/creation/issue, partial/full payment, derived overdue, voiding, permission failures, staff/customer presentation, foreign-invoice denial; staging synthetics only). Reproduced defect repaired in `CrmService.createPayment`: payments on paid/voided invoices and recorded payments exceeding the remaining balance now refuse `409` under the invoice row lock (concurrent final payment fails closed; no overpayment). S058 is not DONE until the retained full `s058` staging run passes after merge + staging promotion.

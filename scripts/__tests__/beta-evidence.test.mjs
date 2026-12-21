@@ -510,6 +510,7 @@ const s052Role = read("app/scripts/beta-evidence/s052-role-evidence.mjs");
 const s056Dispatch = read("app/scripts/beta-evidence/s056-dispatch-evidence.mjs");
 const s057Field = read("app/scripts/beta-evidence/s057-field-evidence.mjs");
 const s058Invoice = read("app/scripts/beta-evidence/s058-invoice-evidence.mjs");
+const s055Contract = read("app/scripts/beta-evidence/s055-contract-evidence.mjs");
 const s054Proposal = read("app/scripts/beta-evidence/s054-proposal-evidence.mjs");
 const s064Assembly = read("app/scripts/beta-evidence/s064-assembly-picker-evidence.mjs");
 const s066FieldWorkspace = read("app/scripts/beta-evidence/s066-field-workspace-evidence.mjs");
@@ -530,10 +531,10 @@ test("S052 evidence is opt-in, fixture-gated, and cannot pass without explicit r
   assert.match(workflow, /node scripts\/beta-evidence\/s052-role-evidence\.mjs/);
   assert.equal((workflow.match(/HAS_S052_ADMIN_EMAIL:/g) ?? []).length, 1);
   assert.equal((workflow.match(/BETA_SCENARIO" = "s052"/g) ?? []).length, 2);
-  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s056\|s057\|s058\|s064\|s066\|s067\|beta_pdf>/);
-  assert.match(runner, /\["s052", "s053", "s054", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
+  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s064\|s066\|s067\|beta_pdf>/);
+  assert.match(runner, /\["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
   assert.match(runner, /S052 admin and inactive-membership evidence/);
-  assert.match(capture, /\["canonical", "s052", "s053", "s054", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\)/);
+  assert.match(capture, /\["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\)/);
   assert.match(capture, /S052 smoke identity is the owner role/);
   assert.match(capture, /s052-customer-created/);
   assert.match(capture, /s052-customer-service-address/);
@@ -586,7 +587,7 @@ test("S052 evidence is opt-in, fixture-gated, and cannot pass without explicit r
 });
 
 test("S056 evidence is opt-in, fixture-gated, and cannot pass without explicit dispatch proof", () => {
-  assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053[\s\S]*- s054[\s\S]*- s056[\s\S]*- s057[\s\S]*- s058[\s\S]*- s064[\s\S]*- s066[\s\S]*- s067[\s\S]*- beta_pdf/);
+  assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053[\s\S]*- s054[\s\S]*- s055[\s\S]*- s056[\s\S]*- s057[\s\S]*- s058[\s\S]*- s064[\s\S]*- s066[\s\S]*- s067[\s\S]*- beta_pdf/);
   assert.match(workflow, /BETA_S056_TECHNICIAN_EMAIL: \$\{\{ secrets\.BETA_RC_S056_TECHNICIAN_EMAIL \}\}/);
   assert.match(workflow, /BETA_S056_TECHNICIAN_PASSWORD: \$\{\{ secrets\.BETA_RC_S056_TECHNICIAN_PASSWORD \}\}/);
   assert.match(workflow, /BETA_FOREIGN_JOB_ID: \$\{\{ secrets\.BETA_RC_FOREIGN_JOB_ID \}\}/);
@@ -1101,10 +1102,10 @@ test("S053 evidence is opt-in and defaults do not change the canonical beta flow
   assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053/);
   assert.match(workflow, /BETA_SCENARIO: \$\{\{ inputs\.scenario \}\}/);
   assert.match(workflow, /BETA_RC_FOREIGN_ESTIMATE_ID is required for the s053 scenario/);
-  assert.match(workflow, /BETA_REQUIRE_SHA_CORRELATION: \$\{\{ inputs\.scenario == 's052' \|\| inputs\.scenario == 's053' \|\| inputs\.scenario == 's054' \|\| inputs\.scenario == 's056' \|\| inputs\.scenario == 's057' \|\| inputs\.scenario == 's058' \|\| inputs\.scenario == 's064' \|\| inputs\.scenario == 's066' \|\| inputs\.scenario == 's067' \|\| inputs\.scenario == 'beta_pdf' \|\| inputs\.require_sha_correlation \}\}/);
-  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s056\|s057\|s058\|s064\|s066\|s067\|beta_pdf>/);
+  assert.match(workflow, /BETA_REQUIRE_SHA_CORRELATION: \$\{\{ inputs\.scenario == 's052' \|\| inputs\.scenario == 's053' \|\| inputs\.scenario == 's054' \|\| inputs\.scenario == 's055' \|\| inputs\.scenario == 's056' \|\| inputs\.scenario == 's057' \|\| inputs\.scenario == 's058' \|\| inputs\.scenario == 's064' \|\| inputs\.scenario == 's066' \|\| inputs\.scenario == 's067' \|\| inputs\.scenario == 'beta_pdf' \|\| inputs\.require_sha_correlation \}\}/);
+  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s064\|s066\|s067\|beta_pdf>/);
   assert.match(runner, /const scenario = flagValue\("scenario"\) \|\| process\.env\.BETA_SCENARIO \|\| "canonical"/);
-  assert.match(runner, /BETA_REQUIRE_SHA_CORRELATION: \["s052", "s053", "s054", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
+  assert.match(runner, /BETA_REQUIRE_SHA_CORRELATION: \["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
   assert.match(capture, /const scenario = process\.env\.BETA_SCENARIO \|\| "canonical"/);
   assert.match(capture, /if \(scenario === "s053" \|\| scenario === "beta_pdf"\)/);
 });
@@ -1809,4 +1810,109 @@ test("S058 evidence is opt-in, fixture-gated, and cannot pass without explicit i
   assert.match(validator, /S058 invoice and payment report is stale or belongs to another run/);
   assert.match(validator, /S058 certification requires exact SHA correlation/);
   assert.match(validator, /foreign invoice fixture existence and distinct tenant ownership were not proven/);
+});
+
+test("S055 evidence is opt-in, fixture-gated, and cannot pass without explicit contract signature proof", () => {
+  assert.match(workflow, /node scripts\/beta-evidence\/s055-contract-evidence\.mjs/);
+  assert.match(workflow, /inputs\.scenario == 's055'/);
+  // Preflight s055 block and full-run s055 block; the generic foreign
+  // customer/project gate still applies (no exemption for s055).
+  assert.equal((workflow.match(/BETA_SCENARIO" = "s055"/g) ?? []).length, 2);
+  assert.match(workflow, /BETA_RC_S056_TECHNICIAN_EMAIL and BETA_RC_S056_TECHNICIAN_PASSWORD are required for the s055 technician permission-failure evidence/);
+  assert.match(workflow, /smoke_org_id \(BETA_SMOKE_ORG_ID\) is required for s055/);
+  assert.match(workflow, /BETA_RC_FOREIGN_OWNER_EMAIL, BETA_RC_FOREIGN_OWNER_PASSWORD, and BETA_RC_FOREIGN_OWNER_ORG_ID are required for s055/);
+  assert.doesNotMatch(workflow, /BETA_RC_FOREIGN_CONTRACT_ID/);
+  assert.match(runner, /S055 contract signature evidence/);
+  assert.match(runner, /S055 only: BETA_S056_TECHNICIAN_EMAIL/);
+  assert.match(capture, /scenario === "s055"/);
+  assert.match(capture, /S055 proposal remains a draft for the bounded scenario/);
+  assert.match(s055Contract, /requiredViewportNames = \["1440", "1024", "768", "390"\]/);
+  assert.match(s055Contract, /assertApprovedRcUrl\(baseUrlInput\)/);
+  assert.match(s055Contract, /\$\{name\} is required for S055 contract evidence/);
+  assert.match(s055Contract, /process\.env\.BETA_S056_TECHNICIAN_EMAIL/);
+  assert.match(s055Contract, /process\.env\.BETA_FOREIGN_OWNER_EMAIL/);
+  assert.doesNotMatch(s055Contract, /BETA_S055_/);
+  assert.doesNotMatch(s055Contract, /BETA_FOREIGN_CONTRACT_ID/);
+  assert.doesNotMatch(s055Contract, /storageState/);
+  for (const checkName of [
+    "ownerIdentityVerified",
+    "technicianIdentityVerified",
+    "estimateFinalizedCentExact",
+    "proposalsAcceptedCentExact",
+    "contractFromUnacceptedProposalRefused409",
+    "contractCreatedFromAcceptedProposalCentExact",
+    "secondContractForProposalRefused409",
+    "technicianContractWriteForbidden403",
+    "malformedContractIdRefused400",
+    "portalAccessIssuedAndRedeemed",
+    "portalSessionScopedToCustomer",
+    "portalContractReview1440",
+    "portalContractReview1024",
+    "portalContractReview768",
+    "portalContractReview390",
+    "portalContractApiSameAmountsScope",
+    "customerSignSucceeds",
+    "portalSignedSameTruth",
+    "signedStatePersisted",
+    "signatureAttributionRecorded",
+    "signReplayRefused409",
+    "voidAfterSignRefused409",
+    "voidPendingContractSucceeds",
+    "signAfterVoidRefused409",
+    "repeatedVoidRefused409",
+    "voidAttributionRecorded",
+    "concurrentSignVoidExactlyOneWins",
+    "auditHistoryCompleteOrdered",
+    "contractorViewRefreshesToSigned",
+    "contractorViewRefreshesToVoided",
+    "portalVoidedTruthfulCopy",
+    "signedContractPdfRenders",
+    "voidedContractPdfRenders",
+    "foreignContractFixtureVerified",
+    "foreignContractInvisibleNonActionable",
+    "portalForeignContractDenied",
+    "noDownstreamInvoiceCreated",
+    "noLegalOverclaimCopy",
+  ]) {
+    assert.match(s055Contract, new RegExp(checkName), `s055 script missing check ${checkName}`);
+    assert.match(validator, new RegExp(`"${checkName}"`), `validator missing S055 check ${checkName}`);
+  }
+  for (const route of [
+    "/api/proxy/contracts",
+    "/api/proxy/contracts/by-project/",
+    "/sign",
+    "/void",
+    "/api/customer-portal/contracts/",
+    "/api/customer-portal/proposals/",
+    "/api/documents/contracts/",
+  ]) {
+    assert.ok(s055Contract.includes(route), `s055 script missing route ${route}`);
+  }
+  assert.ok(s055Contract.includes("verifyForeignContractIsolation"));
+  assert.ok(s055Contract.includes("verifyContractPdfDownload"));
+  // Contract pages render cents (formatInvoiceCurrency), the inverse of
+  // the S054 whole-dollar portal-proposal trap: the cent-exact complete-
+  // amount pattern is the rendered-text assertion, and eyebrow labels are
+  // CSS-uppercased in innerText, so captures assert sentence-case body
+  // copy ("Contract review", "Agreement summary", "Signed on") and never
+  // source-case labels like "Agreed amount" / "Completion status".
+  assert.match(s055Contract, /expectedTotalPattern = \/\\\$7,105\\\.07\(\?!\[0-9\]\)\//);
+  assert.match(s055Contract, /"Contract review", "Agreement summary"/);
+  assert.doesNotMatch(s055Contract, /expectedTexts: \[[^\]]*"Agreed amount"/);
+  assert.doesNotMatch(s055Contract, /expectedTexts: \[[^\]]*"Completion status"/);
+  // Voided truth is asserted, never the defective copy.
+  assert.match(s055Contract, /Signed on Not recorded/);
+  assert.match(s055Contract, /Awaiting customer signature/);
+  // ADR-007 boundary is pinned in the scenario itself.
+  assert.match(s055Contract, /legalOverclaimPattern/);
+  assert.match(s055Contract, /s055-portal-review/);
+  assert.match(s055Contract, /s055-portal-signed/);
+  assert.match(s055Contract, /s055-staff-signed/);
+  assert.match(s055Contract, /s055-staff-voided/);
+  assert.match(s055Contract, /s055-portal-voided/);
+  assert.match(s055Contract, /s055-contract-report\.json/);
+  assert.match(validator, /s055-contract-report\.json/);
+  assert.match(validator, /S055 contract signature report is stale or belongs to another run/);
+  assert.match(validator, /S055 certification requires exact SHA correlation/);
+  assert.match(validator, /foreign contract fixture existence and distinct tenant ownership were not proven/);
 });
