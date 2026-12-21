@@ -112,6 +112,20 @@ PRODUCTION
   variables — there is no per-branch backend, by design, to avoid needing
   one staging environment per PR (see `web/vercel.json`'s `ignoreCommand`,
   path-scoped to `web/**` and `app/domain/**`).
+- `tradeos-forge-agent` (`forge-agent/`) and `tradeos-forge-worker`
+  (`forge-worker/`) — isolated Forge deployables. Automatic deployments are
+  limited by `git.deploymentEnabled` to `main` (Production) and
+  `feat/forge-*` (Preview); every other branch is disabled, so ordinary PR
+  pushes no longer deploy them (2026-12-20: they burned 36 of 93 daily
+  deployments). Their `vercel-ignore-build.sh` path-filters Previews to
+  their own runtime tree (tests/markdown excluded) and always builds
+  Production from `main`. Neither project has a staging deployment.
+- Ignore-build exclusions (2026-12-20): backend/frontend Preview path
+  filters exclude non-runtime paths (`app/scripts/**` evidence/operator
+  scripts, tests, markdown). The `staging` branch and backend Production
+  from `main` still always build, so staging SHA coherence and
+  `BETA_RC_DEPLOYMENT_SHA` / `/health` correlation for evidence runs are
+  unaffected; a skipped Preview never updates any alias.
 
 ### Which branches deploy where
 

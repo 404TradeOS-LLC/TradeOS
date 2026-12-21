@@ -15,6 +15,12 @@ if [ "$VERCEL_GIT_PREVIOUS_SHA" = "$VERCEL_GIT_COMMIT_SHA" ]; then
   exit 1
 fi
 
+# Non-runtime paths (scripts, tests, markdown) never trigger a Preview build
+# on their own; staging above still always builds for SHA coherence.
 git diff --quiet "$VERCEL_GIT_PREVIOUS_SHA" "$VERCEL_GIT_COMMIT_SHA" -- \
   ':(top)web/**' \
-  ':(top)app/domain/**'
+  ':(top)app/domain/**' \
+  ':(top,exclude)web/scripts/**' \
+  ':(top,exclude)web/**/*.test.ts' \
+  ':(top,exclude)web/**/*.test.tsx' \
+  ':(top,exclude)web/**/*.md'

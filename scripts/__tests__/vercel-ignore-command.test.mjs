@@ -12,6 +12,12 @@ const vercelConfig = JSON.parse(
 const webVercelConfig = JSON.parse(
   readFileSync(new URL("web/vercel.json", repositoryRoot), "utf8"),
 );
+const forgeAgentConfig = JSON.parse(
+  readFileSync(new URL("forge-agent/vercel.json", repositoryRoot), "utf8"),
+);
+const forgeWorkerConfig = JSON.parse(
+  readFileSync(new URL("forge-worker/vercel.json", repositoryRoot), "utf8"),
+);
 
 function git(cwd, ...args) {
   return execFileSync("git", args, {
@@ -37,6 +43,13 @@ function fixture() {
     join(cwd, "app", "vercel-ignore-build.sh"),
     readFileSync(new URL("app/vercel-ignore-build.sh", repositoryRoot), "utf8"),
   );
+  for (const dir of ["forge-agent", "forge-worker"]) {
+    mkdirSync(join(cwd, dir));
+    writeFileSync(
+      join(cwd, dir, "vercel-ignore-build.sh"),
+      readFileSync(new URL(`${dir}/vercel-ignore-build.sh`, repositoryRoot), "utf8"),
+    );
+  }
   mkdirSync(join(cwd, "web"));
   writeFileSync(
     join(cwd, "web", "vercel-ignore-build.sh"),
@@ -54,7 +67,14 @@ function fixture() {
 }
 
 function runIgnoredBuildStep(fixtureState, overrides = {}, scriptDir = "app") {
-  const config = scriptDir === "web" ? webVercelConfig : vercelConfig;
+  const config =
+    scriptDir === "web"
+      ? webVercelConfig
+      : scriptDir === "forge-agent"
+        ? forgeAgentConfig
+        : scriptDir === "forge-worker"
+          ? forgeWorkerConfig
+          : vercelConfig;
   return spawnSync("sh", ["-c", config.ignoreCommand], {
     cwd: join(fixtureState.cwd, scriptDir),
     env: {
@@ -147,4 +167,62 @@ test("Costbook feature previews are opted-in for frontend and backend, not arbit
   assert.equal(webVercelConfig.git.deploymentEnabled["**"], false);
   assert.equal(webVercelConfig.git.deploymentEnabled.main, true);
   assert.equal(webVercelConfig.git.deploymentEnabled.staging, true);
+});
+
+test("forge projects limit automatic deployments to main and feat/forge-*", () => {
+  for (const [name, config] of [
+    ["forge-agent", forgeAgentConfig],
+    ["forge-worker", forgeWorkerConfig],
+  ]) {
+    assert.equal(config.git.deploymentEnabled["**"], false, `${name} disables unspecified branches`);
+    assert.equal(config.git.deploymentEnabled.main, true, `${name} keeps production`);
+    assert.equal(config.git.deploymentEnabled["feat/forge-*"], true, `${name} opts in forge previews`);
+    assert.equal(config.git.deploymentEnabled.staging, undefined, `${name} has no staging deployment`);
+    assert.ok(Buffer.byteLength(config.ignoreCommand, "utf8") <= 256);
+  }
+});
+
+test("forge previews skip when only docs changed", () => {
+  const state = fixture();
+  assert.equal(runIgnoredBuildStep(state, {}, "forge-agent"), 0);
+  assert.equal(runIgnoredBuildStep(state, {}, "forge-worker"), 0);
+});
+
+test("forge production from main is never skipped", () => {
+  const state = fixture();
+  for (const dir of ["forge-agent", "forge-worker"]) {
+    assert.equal(
+      runIgnoredBuildStep(state, { VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "main" }, dir),
+      1,
+    );
+  }
+});
+
+test("forge previews build when their runtime changed, skip on test-only", () => {
+  const state = fixture();
+  mkdirSync(join(state.cwd, "forge-worker", "test"), { recursive: true });
+  writeFileSync(join(state.cwd, "forge-worker", "test", "api.test.js"), "// test\n");
+  git(state.cwd, "add", ".");
+  git(state.cwd, "commit", "--quiet", "-m", "forge test only");
+  state.commitSha = git(state.cwd, "rev-parse", "HEAD");
+  assert.equal(runIgnoredBuildStep(state, {}, "forge-worker"), 0);
+
+  mkdirSync(join(state.cwd, "forge-agent", "agent"), { recursive: true });
+  writeFileSync(join(state.cwd, "forge-agent", "agent", "agent.ts"), "export {};\n");
+  git(state.cwd, "add", ".");
+  git(state.cwd, "commit", "--quiet", "-m", "forge runtime");
+  state.commitSha = git(state.cwd, "rev-parse", "HEAD");
+  assert.equal(runIgnoredBuildStep(state, {}, "forge-agent"), 1);
+});
+
+test("backend previews skip on evidence-script-only changes", () => {
+  const state = fixture();
+  mkdirSync(join(state.cwd, "app", "scripts", "beta-evidence"), { recursive: true });
+  writeFileSync(join(state.cwd, "app", "scripts", "beta-evidence", "s054.mjs"), "// evidence\n");
+  git(state.cwd, "add", ".");
+  git(state.cwd, "commit", "--quiet", "-m", "evidence script only");
+  state.commitSha = git(state.cwd, "rev-parse", "HEAD");
+  assert.equal(runIgnoredBuildStep(state), 0);
+  // Staging still always builds for SHA coherence.
+  assert.equal(runIgnoredBuildStep(state, { VERCEL_GIT_COMMIT_REF: "staging" }), 1);
 });
