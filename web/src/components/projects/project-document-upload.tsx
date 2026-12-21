@@ -1,7 +1,11 @@
 "use client";
 
-import { useActionState, useState } from "react";
-import { uploadProjectDocumentAction } from "@/app/actions/projects";
+import { useRef, useState, useTransition } from "react";
+import {
+  uploadProjectDocumentAction,
+  type ProjectDocumentUploadState,
+} from "@/app/actions/projects";
+import type { DocumentUploadResult } from "@/lib/project-document-upload-batch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,15 +19,84 @@ const DOCUMENT_TYPES = [
 ] as const;
 
 export function ProjectDocumentUpload({ projectId }: { projectId: string }) {
-  const [state, formAction, isPending] = useActionState(uploadProjectDocumentAction, undefined);
+  const [state, setState] = useState<ProjectDocumentUploadState>(undefined);
+  const [isPending, startTransition] = useTransition();
   const [isDragging, setIsDragging] = useState(false);
+  const [selectedNames, setSelectedNames] = useState<string[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   return (
-    <form action={formAction} className="grid gap-4 rounded-2xl border border-dashed border-border/70 bg-muted/20 p-5">
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const fileType = String(new FormData(form).get("fileType") ?? "document");
+        const files = Array.from(fileInputRef.current?.files ?? []);
+        if (files.length === 0) {
+          setState({ error: "Select at least one file to upload." });
+          return;
+        }
+        startTransition(async () => {
+          // One bounded request per file: a single multipart request with
+          // every file would exceed the server-action request limit and be
+          // rejected before any per-file result could be reported. Each
+          // request runs the same session/tenant/permission gates.
+          const results: DocumentUploadResult[] = [];
+          for (const file of files) {
+            if (file.size > 4 * 1024 * 1024) {
+              results.push({
+                fileName: file.name,
+                status: "failed",
+                error: "Each document must be 4MB or smaller.",
+              });
+              continue;
+            }
+            const formData = new FormData();
+            formData.set("projectId", projectId);
+            formData.set("fileType", fileType);
+            formData.set("file", file);
+            try {
+              const result = await uploadProjectDocumentAction(undefined, formData);
+              if (result?.uploadResults?.length) {
+                results.push(...result.uploadResults);
+              } else {
+                results.push({
+                  fileName: file.name,
+                  status: "failed",
+                  error: result?.error ?? "Upload failed.",
+                });
+              }
+            } catch {
+              results.push({ fileName: file.name, status: "failed", error: "Upload failed." });
+            }
+            setState({ uploadResults: [...results] });
+          }
+          const uploaded = results.filter((result) => result.status === "uploaded").length;
+          const failed = results.length - uploaded;
+          const message =
+            failed === 0
+              ? uploaded === 1
+                ? "1 document uploaded."
+                : `${uploaded} documents uploaded.`
+              : uploaded === 0
+                ? "None of the documents could be uploaded."
+                : `${uploaded} of ${results.length} documents uploaded. ${failed} failed — see the list below.`;
+          setState({
+            ...(failed > 0 ? { error: message } : {}),
+            uploadMessage: message,
+            uploadResults: results,
+          });
+          form.reset();
+          setSelectedNames([]);
+        });
+      }}
+      className="grid gap-4 rounded-2xl border border-dashed border-border/70 bg-muted/20 p-5">
       <input type="hidden" name="projectId" value={projectId} />
       <div>
         <h3 className="text-base font-semibold text-foreground">Upload project documents</h3>
-        <p className="mt-1 text-sm text-muted-foreground">Drop plans, permits, specs, and customer files into the project record.</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Drop plans, permits, specs, photos, and customer files into the project record — several at once is fine.
+        </p>
       </div>
       <div className="grid gap-4 md:grid-cols-[220px_1fr]">
         <div className="grid gap-2">
@@ -50,19 +123,73 @@ export function ProjectDocumentUpload({ projectId }: { projectId: string }) {
             setIsDragging(true);
           }}
           onDragLeave={() => setIsDragging(false)}
-          onDrop={() => setIsDragging(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setIsDragging(false);
+            const dropped = event.dataTransfer.files;
+            if (dropped.length > 0 && fileInputRef.current) {
+              fileInputRef.current.files = dropped;
+              setSelectedNames(Array.from(dropped).map((file) => file.name));
+            }
+          }}
         >
           <div className="grid gap-2">
-            <span className="text-sm font-medium text-foreground">Drag a file here or tap to browse</span>
-            <span className="text-sm text-muted-foreground">Supports photos, PDFs, and common office files up to 12MB.</span>
+            <span className="text-sm font-medium text-foreground">Drag files here or tap to browse</span>
+            <span className="text-sm text-muted-foreground">
+              Select several photos and PDFs in one pass. Each file up to 4MB.
+            </span>
+            {selectedNames.length > 0 && (
+              <span className="text-sm text-foreground">
+                {selectedNames.length === 1
+                  ? selectedNames[0]
+                  : `${selectedNames.length} files selected: ${selectedNames.join(", ")}`}
+              </span>
+            )}
           </div>
-          <Input id="file" name="file" type="file" className="sr-only" />
+          <Input
+            ref={fileInputRef}
+            id="file"
+            name="file"
+            type="file"
+            multiple
+            className="sr-only"
+            onChange={(event) =>
+              setSelectedNames(Array.from(event.target.files ?? []).map((file) => file.name))
+            }
+          />
         </label>
       </div>
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.uploadMessage && !state.error && (
+        <p className="text-sm text-foreground" role="status">
+          {state.uploadMessage}
+        </p>
+      )}
+      {state?.error && (
+        <p className="text-sm text-destructive" role="alert">
+          {state.error}
+        </p>
+      )}
+      {state?.uploadResults && state.uploadResults.length > 0 && (
+        <ul className="grid gap-1 text-sm">
+          {state.uploadResults.map((result, index) => (
+            <li
+              key={`${result.fileName}-${index}`}
+              className={result.status === "uploaded" ? "text-foreground" : "text-destructive"}
+            >
+              {result.status === "uploaded"
+                ? `Uploaded: ${result.fileName}`
+                : `Failed: ${result.fileName}${result.error ? ` — ${result.error}` : ""}`}
+            </li>
+          ))}
+        </ul>
+      )}
       <div>
         <Button type="submit" disabled={isPending}>
-          {isPending ? "Uploading…" : "Upload document"}
+          {isPending
+            ? "Uploading…"
+            : selectedNames.length > 1
+              ? `Upload ${selectedNames.length} documents`
+              : "Upload document"}
         </Button>
       </div>
     </form>
