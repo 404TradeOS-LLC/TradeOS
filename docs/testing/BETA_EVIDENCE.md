@@ -324,9 +324,9 @@ the foreign-resource ids surfaces as the tenant-isolation probe refusing to run.
 | `BETA_RC_FOREIGN_CUSTOMER_ID` | `BETA_FOREIGN_CUSTOMER_ID` | secret | `tenant-isolation.mjs` | full runs (or `_PROJECT_ID`) |
 | `BETA_RC_FOREIGN_ESTIMATE_ID` | `BETA_FOREIGN_ESTIMATE_ID` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs` | required for `s053`/`s054`; API detail denial does not require `_PROJECT_ID`; browser route is optional |
 | `BETA_RC_FOREIGN_PROPOSAL_ID` | `BETA_FOREIGN_PROPOSAL_ID` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs` | required for `beta_pdf`/`s054` |
-| `BETA_RC_FOREIGN_OWNER_EMAIL` | `BETA_FOREIGN_OWNER_EMAIL` | secret | `tenant-isolation.mjs` | required for `beta_pdf`/`s054`/`s056`/`s057` (foreign fixture positive control) |
-| `BETA_RC_FOREIGN_OWNER_PASSWORD` | `BETA_FOREIGN_OWNER_PASSWORD` | secret | `tenant-isolation.mjs` | required for `beta_pdf`/`s054`/`s056`/`s057` (foreign fixture positive control) |
-| `BETA_RC_FOREIGN_OWNER_ORG_ID` | `BETA_FOREIGN_OWNER_ORG_ID` | secret | `tenant-isolation.mjs` | required for `beta_pdf`/`s054`/`s056`/`s057` (foreign fixture positive control) |
+| `BETA_RC_FOREIGN_OWNER_EMAIL` | `BETA_FOREIGN_OWNER_EMAIL` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs` | required for `beta_pdf`/`s054`/`s056`/`s057` (foreign fixture positive control) |
+| `BETA_RC_FOREIGN_OWNER_PASSWORD` | `BETA_FOREIGN_OWNER_PASSWORD` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs` | required for `beta_pdf`/`s054`/`s056`/`s057` (foreign fixture positive control) |
+| `BETA_RC_FOREIGN_OWNER_ORG_ID` | `BETA_FOREIGN_OWNER_ORG_ID` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs` | required for `beta_pdf`/`s054`/`s056`/`s057` (foreign fixture positive control) |
 | `BETA_RC_BASE_URL` (repository variable) | `BETA_RC_BASE_URL_VARIABLE` | variable | `resolve-rc-target.mjs` | optional |
 | `BETA_RC_DEPLOYMENT_URL` | `BETA_RC_DEPLOYMENT_URL` | variable | `resolve-rc-target.mjs` | optional |
 | `BETA_RC_DEPLOYMENT_SHA` | `BETA_RC_DEPLOYMENT_SHA` | variable | `resolve-rc-target.mjs` | optional |
@@ -405,7 +405,7 @@ Actions → **Beta Evidence** → Run workflow.
 - `scenario: s052` requires dedicated synthetic owner/admin/inactive fixtures, exact SHA correlation, and explicit Customer → ServiceAddress → Project persistence/denial proof. Until those scenario artifacts pass, validation fails closed.
 - `scenario: s056` requires the dedicated synthetic technician and foreign-job fixtures, the `smoke_org_id` input (`BETA_SMOKE_ORG_ID`; label-only tenant configuration cannot certify dispatch), the dedicated foreign owner identity (`BETA_RC_FOREIGN_OWNER_EMAIL` / `_PASSWORD` / `_ORG_ID`) so the foreign job fixture existence is proven by positive control before its read/schedule/assign denial is accepted, exact SHA correlation, and explicit scheduling/dispatch proof. Until those scenario artifacts pass, validation fails closed.
 - `scenario: s057` requires the same dedicated synthetic technician and foreign-job fixtures, `smoke_org_id`, and foreign owner positive control as `s056` (fixture secret names unchanged), exact SHA correlation, and explicit mobile field execution proof (assigned-only visibility, lifecycle success/refusal, notes, retry safety, audit events, role separation) at 390/768. Until those scenario artifacts pass, validation fails closed.
-- `scenario: s054` requires the foreign proposal and foreign estimate fixtures, the `smoke_org_id` input (`BETA_SMOKE_ORG_ID`; label-only tenant configuration cannot certify proposal acceptance), the dedicated foreign owner identity (`BETA_RC_FOREIGN_OWNER_EMAIL` / `_PASSWORD` / `_ORG_ID`) so the foreign proposal fixture existence is proven by positive control before its read/send/decline denial is accepted, exact SHA correlation, and explicit proposal/customer-acceptance proof. The canonical capture stops at the proposal draft for this scenario (no contract/invoice downstream). Until those scenario artifacts pass, validation fails closed.
+- `scenario: s054` requires the foreign proposal and foreign estimate fixtures, the `smoke_org_id` input (`BETA_SMOKE_ORG_ID`; label-only tenant configuration cannot certify proposal acceptance), the dedicated foreign owner identity (`BETA_RC_FOREIGN_OWNER_EMAIL` / `_PASSWORD` / `_ORG_ID`) so the foreign proposal and foreign estimate fixture existence is proven by positive control before their denial is accepted, exact SHA correlation, and explicit proposal/customer-acceptance proof. No foreign customer/project fixture is required for `s054`. The canonical capture stops at the proposal draft for this scenario (no contract/invoice downstream). Until those scenario artifacts pass, validation fails closed.
 - `scenario: s053` adds the review-first Athena certification checks and three extra
   truth/viewport-validated checkpoints (`s053-setup-required`, `s053-athena-review`,
   and `s053-athena-applied`) at every captured viewport. It forces deployment SHA
@@ -629,14 +629,23 @@ fixture secret is introduced. It must prove, in one run:
   renders no amounts; the generic tenant-isolation probes additionally
   deny `foreign proposal`, `foreign proposal send`,
   `foreign proposal reject`, and `foreign proposal create`, with the
-  foreign-owner positive control proving the fixture exists in a distinct
-  tenant before denial is accepted;
+  foreign-owner positive control proving the proposal fixture exists in a
+  distinct tenant before denial is accepted. The proposal script proves
+  the estimate fixture the same way, adjacent to its own denial probes:
+  the verified foreign-owner session reads the exact estimate before and
+  after the smoke owner's denied read and again after the denied
+  proposal-create, so a deleted or mistyped estimate UUID fails closed
+  instead of passing as isolation proof (`foreignEstimateFixtureVerified`
+  plus the `foreignEstimateFixture` proof in the report, both required by
+  the validator). No foreign customer/project fixture is required; the
+  validator demands only the documented proposal/estimate/owner set;
 - bounded scope: no contract or invoice record appears on the synthetic
   project.
 
 The proposal script writes only masked identity metadata, synthetic record
-IDs, cent amounts, and boolean checks to `s054-proposal-report.json`. It
-never persists owner/portal storage state, never records credentials, the
+IDs, cent amounts, boolean checks, and the foreign-estimate fixture proof
+(fixture/tenant UUIDs and the denial status) to `s054-proposal-report.json`. It
+never persists owner/portal/foreign-owner storage state, never records credentials, the
 one-time portal token, or the signature image, and takes no screenshot
 while a token is in a URL. Missing foreign-proposal/foreign-estimate/
 foreign-owner fixtures or smoke organization ID, a stale proposal report,

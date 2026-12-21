@@ -49,9 +49,11 @@ if (needsForeignJobFixture && (!foreignJobId || !foreignOwnerEmail || !foreignOw
 
 // S054 reuses the beta_pdf foreign-proposal fixture and positive control,
 // and additionally requires the foreign estimate fixture so proposal
-// creation from a foreign estimate can be denied explicitly.
+// creation from a foreign estimate can be denied explicitly. The estimate
+// fixture's existence is proven by the foreign-owner positive control in
+// s054-proposal-evidence.mjs, adjacent to its own denial probes.
 if (scenario === "s054" && (!foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId || !foreignProposalId || !foreignEstimateId)) {
-  startupFailure("s054 requires BETA_FOREIGN_PROPOSAL_ID and BETA_FOREIGN_ESTIMATE_ID plus dedicated foreign owner credentials and organization UUID so the foreign proposal fixture existence can be proven before its denial.");
+  startupFailure("s054 requires BETA_FOREIGN_PROPOSAL_ID and BETA_FOREIGN_ESTIMATE_ID plus dedicated foreign owner credentials and organization UUID so the foreign proposal and estimate fixture existence can be proven before their denial.");
 }
 
 if (scenario === "beta_pdf" && (!foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId || !foreignProposalId)) {

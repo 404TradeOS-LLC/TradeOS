@@ -46,7 +46,7 @@ if (hasFlag("help")) {
       "  beta_pdf only: BETA_FOREIGN_OWNER_EMAIL / _PASSWORD / _ORG_ID and BETA_FOREIGN_PROPOSAL_ID",
       "  S052 only: BETA_S052_ADMIN_EMAIL / _PASSWORD and BETA_S052_INACTIVE_EMAIL / _PASSWORD",
       "  S054 only: BETA_FOREIGN_PROPOSAL_ID, BETA_FOREIGN_ESTIMATE_ID, BETA_SMOKE_ORG_ID,",
-      "             and BETA_FOREIGN_OWNER_EMAIL / _PASSWORD / _ORG_ID (foreign proposal positive control)",
+      "             and BETA_FOREIGN_OWNER_EMAIL / _PASSWORD / _ORG_ID (foreign proposal and estimate positive controls)",
       "  S056/S057 only: BETA_S056_TECHNICIAN_EMAIL / _PASSWORD, BETA_FOREIGN_JOB_ID, BETA_SMOKE_ORG_ID,",
       "             and BETA_FOREIGN_OWNER_EMAIL / _PASSWORD / _ORG_ID (foreign job positive control)",
       "",

@@ -710,7 +710,8 @@ test("S057 evidence is opt-in, fixture-gated, and cannot pass without explicit f
 test("S054 evidence is opt-in, fixture-gated, and cannot pass without explicit proposal proof", () => {
   assert.match(workflow, /node scripts\/beta-evidence\/s054-proposal-evidence\.mjs/);
   assert.match(workflow, /inputs\.scenario == 's054'/);
-  assert.equal((workflow.match(/BETA_SCENARIO" = "s054"/g) ?? []).length, 2);
+  // Preflight generic-gate exemption, preflight s054 block, full-run s054 block.
+  assert.equal((workflow.match(/BETA_SCENARIO" = "s054"/g) ?? []).length, 3);
   assert.match(workflow, /BETA_RC_FOREIGN_PROPOSAL_ID is required for the s054 cross-tenant proposal evidence/);
   assert.match(workflow, /BETA_RC_FOREIGN_ESTIMATE_ID is required for the s054 scenario/);
   assert.match(workflow, /smoke_org_id \(BETA_SMOKE_ORG_ID\) is required for s054/);
@@ -726,6 +727,15 @@ test("S054 evidence is opt-in, fixture-gated, and cannot pass without explicit p
   // portal token is persisted.
   assert.match(s054Proposal, /process\.env\.BETA_FOREIGN_PROPOSAL_ID/);
   assert.match(s054Proposal, /process\.env\.BETA_FOREIGN_ESTIMATE_ID/);
+  // The estimate denial is accepted only after a verified foreign-owner
+  // session proves the exact fixture exists in the distinct tenant,
+  // bracketing the denial probes (deleted/wrong UUID fails closed).
+  assert.match(s054Proposal, /process\.env\.BETA_FOREIGN_OWNER_EMAIL/);
+  assert.match(s054Proposal, /process\.env\.BETA_FOREIGN_OWNER_PASSWORD/);
+  assert.match(s054Proposal, /process\.env\.BETA_FOREIGN_OWNER_ORG_ID/);
+  assert.match(s054Proposal, /verifyForeignEstimateIsolation/);
+  assert.match(s054Proposal, /BETA_FOREIGN_OWNER_ORG_ID must differ from BETA_SMOKE_ORG_ID/);
+  assert.match(s054Proposal, /foreignEstimateAfter\.body\?\.id/);
   assert.doesNotMatch(s054Proposal, /BETA_S054_/);
   assert.doesNotMatch(s054Proposal, /storageState/);
   for (const checkName of [
@@ -751,6 +761,7 @@ test("S054 evidence is opt-in, fixture-gated, and cannot pass without explicit p
     "auditAttributionCustomerAndStaff",
     "contractorViewRefreshesToAcceptance",
     "contractorViewRefreshesToDecline",
+    "foreignEstimateFixtureVerified",
     "foreignProposalInvisibleNonActionable",
     "portalForeignProposalDenied",
     "noDownstreamInvoiceContractCreated",
@@ -796,6 +807,24 @@ test("S054 evidence is opt-in, fixture-gated, and cannot pass without explicit p
   assert.match(validator, /S054 proposal report is stale or belongs to another run/);
   assert.match(validator, /S054 certification requires exact SHA correlation/);
   assert.match(validator, /foreign proposal fixture existence and distinct tenant ownership were not proven/);
+  assert.match(validator, /foreign estimate fixture existence and distinct tenant ownership were not proven/);
+  // S054's documented fixtures are foreign proposal + estimate + owner:
+  // the s054 validator block must not demand a foreign customer/project
+  // probe, while scenarios that require one keep theirs.
+  const s054Validator = validator.slice(
+    validator.indexOf('if (scenario === "s054")'),
+    validator.indexOf("const scenarioResult"),
+  );
+  assert.ok(s054Validator.length > 0, "validator s054 block not found");
+  assert.doesNotMatch(s054Validator, /"foreign customer"|"foreign project"/);
+  assert.match(s054Validator, /\["foreign estimate", "foreign proposal PDF", "foreign proposal", "foreign proposal send", "foreign proposal reject", "foreign proposal create"\]/);
+  assert.match(validator, /\["foreign customer", "foreign project", "foreign estimate", "foreign proposal PDF"\]/);
+  // Workflow preflight/full gates likewise exempt s054 (and s053) from
+  // the generic foreign customer/project requirement; their required
+  // foreign estimate fixture satisfies the gate.
+  assert.match(workflow, /BETA_SCENARIO" = "s053" \] \|\| \[ "\$BETA_SCENARIO" = "s054" \]/);
+  assert.match(workflow, /BETA_SCENARIO" != "s053" \] && \[ "\$BETA_SCENARIO" != "s054" \]/);
+  assert.match(workflow, /use s053\/s054 with BETA_RC_FOREIGN_ESTIMATE_ID/);
   assert.match(validator, /s054-portal-review/);
   assert.match(validator, /s054-portal-accepted/);
   assert.match(validator, /s054-contractor-accepted/);

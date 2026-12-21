@@ -15,6 +15,9 @@ import { betaBrowserLaunchOptions, safeEvidenceError } from "./lib/browser-runti
 // customer actions distinctly; the contractor proposal view refreshes to
 // each decision; and the foreign proposal/estimate fixtures stay invisible
 // and non-actionable for both the smoke owner and the portal customer.
+// The foreign estimate fixture is proven to exist in its distinct tenant
+// by a foreign-owner positive control bracketing its denial probes, so a
+// deleted or mistyped estimate UUID cannot pass as isolation proof.
 // No invoice, contract, or payment is created. This script never persists
 // storage state, never logs credentials or portal tokens, and never
 // records the signature image. Missing fixtures fail closed; no identity
@@ -24,6 +27,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
 import { assertApprovedRcUrl } from "./lib/rc-target.mjs";
+import { verifyForeignEstimateIsolation } from "./lib/foreign-estimate.mjs";
 import {
   VIEWPORTS,
   assessResponsiveQuality,
@@ -36,6 +40,9 @@ const ownerEmail = process.env.BETA_SMOKE_EMAIL;
 const ownerPassword = process.env.BETA_SMOKE_PASSWORD;
 const foreignProposalId = process.env.BETA_FOREIGN_PROPOSAL_ID;
 const foreignEstimateId = process.env.BETA_FOREIGN_ESTIMATE_ID;
+const foreignOwnerEmail = process.env.BETA_FOREIGN_OWNER_EMAIL;
+const foreignOwnerPassword = process.env.BETA_FOREIGN_OWNER_PASSWORD;
+const foreignOwnerOrgId = process.env.BETA_FOREIGN_OWNER_ORG_ID;
 const expectedOrg = process.env.BETA_SMOKE_ORG_LABEL;
 const expectedOrgId = process.env.BETA_SMOKE_ORG_ID;
 const runId = process.env.BETA_RUN_ID;
@@ -56,6 +63,9 @@ for (const [name, value] of Object.entries({
   BETA_SMOKE_PASSWORD: ownerPassword,
   BETA_FOREIGN_PROPOSAL_ID: foreignProposalId,
   BETA_FOREIGN_ESTIMATE_ID: foreignEstimateId,
+  BETA_FOREIGN_OWNER_EMAIL: foreignOwnerEmail,
+  BETA_FOREIGN_OWNER_PASSWORD: foreignOwnerPassword,
+  BETA_FOREIGN_OWNER_ORG_ID: foreignOwnerOrgId,
   BETA_SMOKE_ORG_LABEL: expectedOrg,
   BETA_SMOKE_ORG_ID: expectedOrgId,
   BETA_RUN_ID: runId,
@@ -67,6 +77,12 @@ if (!uuidPattern.test(foreignProposalId)) {
 }
 if (!uuidPattern.test(foreignEstimateId)) {
   fail("BETA_FOREIGN_ESTIMATE_ID must identify a known foreign estimate fixture before S054 capture.");
+}
+if (!uuidPattern.test(foreignOwnerOrgId)) {
+  fail("BETA_FOREIGN_OWNER_ORG_ID must identify the foreign fixture tenant before S054 capture.");
+}
+if (foreignOwnerOrgId.toLowerCase() === String(expectedOrgId).toLowerCase()) {
+  fail("BETA_FOREIGN_OWNER_ORG_ID must differ from BETA_SMOKE_ORG_ID; the foreign fixtures must live in a distinct tenant.");
 }
 if (!allowMutations) fail("BETA_ALLOW_MUTATIONS=true is required for S054 proposal evidence.");
 if (evidenceViewports.length !== requiredViewportNames.length) {
@@ -106,6 +122,7 @@ const checks = {
   auditAttributionCustomerAndStaff: false,
   contractorViewRefreshesToAcceptance: false,
   contractorViewRefreshesToDecline: false,
+  foreignEstimateFixtureVerified: false,
   foreignProposalInvisibleNonActionable: false,
   portalForeignProposalDenied: false,
   noDownstreamInvoiceContractCreated: false,
@@ -802,24 +819,57 @@ try {
   checks.contractorViewRefreshesToDecline = true;
 
   // Cross-tenant: the foreign proposal and estimate fixtures are invisible
-  // and non-actionable for the smoke owner. (Existence in a distinct
-  // tenant is proven by the tenant-isolation positive control.)
+  // and non-actionable for the smoke owner. The proposal fixture's
+  // existence in a distinct tenant is proven by the tenant-isolation
+  // positive control; the estimate fixture is proven here, adjacent to
+  // its own denial probes, because a deleted or wrong estimate UUID
+  // would otherwise deny exactly like a real cross-tenant estimate.
+  const foreignContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  contexts.push(foreignContext);
+  const foreignPage = await foreignContext.newPage();
+  await signIn(foreignPage, foreignOwnerEmail, foreignOwnerPassword, "foreign owner");
+  // Positive control: verifies the foreign owner/admin session belongs to
+  // the expected distinct tenant, reads the exact estimate fixture with
+  // that session, denies the smoke owner's read, then re-reads the
+  // fixture so a disappearing estimate cannot pass as isolation proof.
+  const foreignEstimateProof = await verifyForeignEstimateIsolation({
+    baseUrl: parsedBaseUrl.origin,
+    estimateId: foreignEstimateId,
+    expectedOwnerOrgId: foreignOwnerOrgId,
+    smokeRequest: ownerContext.request,
+    ownerRequest: foreignContext.request,
+  });
+  report.foreignEstimateFixture = foreignEstimateProof;
+  check(
+    "foreignEstimateFixtureVerified",
+    foreignEstimateProof.passed === true &&
+      foreignEstimateProof.fixtureVerified === true &&
+      foreignEstimateProof.estimateId === foreignEstimateId &&
+      foreignEstimateProof.ownerOrgId.toLowerCase() === foreignOwnerOrgId.toLowerCase() &&
+      foreignEstimateProof.smokeOrgId.toLowerCase() === expectedOrgId.toLowerCase() &&
+      denied(foreignEstimateProof.apiStatus),
+    "foreign estimate fixture existence and distinct tenant ownership were not proven",
+  );
   const foreignRead = await api(ownerContext, "GET", `/api/proxy/proposals/${foreignProposalId}`);
   const foreignSend = await api(ownerContext, "POST", `/api/proxy/proposals/${foreignProposalId}/send`, {});
   const foreignReject = await api(ownerContext, "POST", `/api/proxy/proposals/${foreignProposalId}/reject`, {});
-  const foreignEstimateRead = await api(ownerContext, "GET", `/api/proxy/estimates/${foreignEstimateId}`);
   const foreignProposalCreate = await api(ownerContext, "POST", "/api/proxy/proposals", {
     estimateId: foreignEstimateId,
     scopeOfWork: scope,
   });
+  // Re-verify the fixture immediately after the proposal-create denial so
+  // that denial is bracketed by foreign-owner reads as well.
+  const foreignEstimateAfter = await api(foreignContext, "GET", `/api/proxy/estimates/${foreignEstimateId}`);
   check(
     "foreignProposalInvisibleNonActionable",
     denied(foreignRead.status) &&
       denied(foreignSend.status) &&
       denied(foreignReject.status) &&
-      denied(foreignEstimateRead.status) &&
-      denied(foreignProposalCreate.status),
-    `foreign fixtures were reachable: proposal read HTTP ${foreignRead.status}, send HTTP ${foreignSend.status}, reject HTTP ${foreignReject.status}, estimate read HTTP ${foreignEstimateRead.status}, proposal create HTTP ${foreignProposalCreate.status}`,
+      denied(foreignEstimateProof.apiStatus) &&
+      denied(foreignProposalCreate.status) &&
+      foreignEstimateAfter.status === 200 &&
+      foreignEstimateAfter.body?.id?.toLowerCase() === foreignEstimateId.toLowerCase(),
+    `foreign fixtures were reachable: proposal read HTTP ${foreignRead.status}, send HTTP ${foreignSend.status}, reject HTTP ${foreignReject.status}, estimate read HTTP ${foreignEstimateProof.apiStatus}, proposal create HTTP ${foreignProposalCreate.status}, foreign estimate re-read HTTP ${foreignEstimateAfter.status}`,
   );
 
   // The portal customer session is scoped to its own customer record: the

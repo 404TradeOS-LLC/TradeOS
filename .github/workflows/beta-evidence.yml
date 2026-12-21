@@ -287,7 +287,11 @@ jobs:
               [ "$flag" = "true" ] || missing=1
             done
           fi
-          if [ "$BETA_SCENARIO" = "s053" ]; then
+          # s053/s054 require the foreign estimate fixture (checked here
+          # and in their scenario blocks below); their documented fixture
+          # sets include no foreign customer/project, so the generic
+          # customer/project gate does not apply to them.
+          if [ "$BETA_SCENARIO" = "s053" ] || [ "$BETA_SCENARIO" = "s054" ]; then
             [ "$HAS_FOREIGN_ESTIMATE" = "true" ] || missing=1
           else
             [ "$HAS_FOREIGN_PROJECT" = "true" ] || missing=1
@@ -334,9 +338,11 @@ jobs:
           fi
           # A foreign Estimate id is sufficient for the authenticated API
           # detail denial probe; its nested browser route is optional.
+          # s053/s054 document no foreign customer/project fixture, so
+          # their required foreign estimate satisfies this gate.
           if [ -z "${BETA_FOREIGN_PROJECT_ID}" ] && [ -z "${BETA_FOREIGN_CUSTOMER_ID}" ] && \
-            { [ "$BETA_SCENARIO" != "s053" ] || [ -z "${BETA_FOREIGN_ESTIMATE_ID}" ]; }; then
-            echo "::error::A foreign customer/project id is required, or use s053 with BETA_RC_FOREIGN_ESTIMATE_ID for its API denial probe."
+            { { [ "$BETA_SCENARIO" != "s053" ] && [ "$BETA_SCENARIO" != "s054" ]; } || [ -z "${BETA_FOREIGN_ESTIMATE_ID}" ]; }; then
+            echo "::error::A foreign customer/project id is required, or use s053/s054 with BETA_RC_FOREIGN_ESTIMATE_ID for its API denial probe."
             fail=1
           fi
           if [ "$BETA_SCENARIO" = "s052" ]; then
@@ -385,7 +391,7 @@ jobs:
               fail=1
             fi
             if [ -z "${BETA_FOREIGN_OWNER_EMAIL}" ] || [ -z "${BETA_FOREIGN_OWNER_PASSWORD}" ] || [ -z "${BETA_FOREIGN_OWNER_ORG_ID}" ]; then
-              echo "::error::BETA_RC_FOREIGN_OWNER_EMAIL, BETA_RC_FOREIGN_OWNER_PASSWORD, and BETA_RC_FOREIGN_OWNER_ORG_ID are required for s054 so the foreign proposal fixture existence can be proven before its denial."
+              echo "::error::BETA_RC_FOREIGN_OWNER_EMAIL, BETA_RC_FOREIGN_OWNER_PASSWORD, and BETA_RC_FOREIGN_OWNER_ORG_ID are required for s054 so the foreign proposal and estimate fixture existence can be proven before their denial."
               fail=1
             fi
           fi

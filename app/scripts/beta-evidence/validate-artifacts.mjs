@@ -489,17 +489,14 @@ if (scenario === "s054") {
     scenarioFailures.push("deployment identity: S054 certification requires exact SHA correlation");
   }
 
-  for (const probeName of ["foreign customer", "foreign estimate", "foreign proposal PDF", "foreign proposal", "foreign proposal send", "foreign proposal reject", "foreign proposal create"]) {
+  // S054's documented required fixtures are the foreign proposal, the
+  // foreign estimate, and the foreign owner identity (preflight and
+  // docs/testing/BETA_EVIDENCE.md); no foreign customer/project fixture
+  // is required for this scenario, so none is demanded here. Scenarios
+  // that do require one (canonical, s052, s056, s057, beta_pdf) keep
+  // their own customer/project gates above.
+  for (const probeName of ["foreign estimate", "foreign proposal PDF", "foreign proposal", "foreign proposal send", "foreign proposal reject", "foreign proposal create"]) {
     const probe = (isolation?.probes ?? []).find((entry) => entry.name === probeName);
-    // The generic foreign-resource gate accepts a foreign customer OR
-    // project fixture; either denial satisfies the non-proposal probe.
-    if (probeName === "foreign customer") {
-      const projectProbe = (isolation?.probes ?? []).find((entry) => entry.name === "foreign project");
-      if (!probe?.passed && !projectProbe?.passed) {
-        scenarioFailures.push("tenant isolation: foreign customer/project denial was not proven");
-      }
-      continue;
-    }
     if (!probe?.passed) {
       scenarioFailures.push(`tenant isolation: ${probeName} denial was not proven`);
     }
@@ -512,6 +509,13 @@ if (scenario === "s054") {
       !uuid.test(proof?.proposalId ?? "") || !uuid.test(proof?.smokeOrgId ?? "") || !uuid.test(proof?.ownerOrgId ?? "") ||
       proof.ownerOrgId.toLowerCase() === proof.smokeOrgId.toLowerCase() || ![403, 404].includes(proof?.apiStatus)) {
     scenarioFailures.push("tenant isolation: foreign proposal fixture existence and distinct tenant ownership were not proven");
+  }
+
+  const estimateProof = s054ProposalEvidence?.foreignEstimateFixture;
+  if (estimateProof?.fixtureVerified !== true || estimateProof?.passed !== true ||
+      !uuid.test(estimateProof?.estimateId ?? "") || !uuid.test(estimateProof?.smokeOrgId ?? "") || !uuid.test(estimateProof?.ownerOrgId ?? "") ||
+      estimateProof.ownerOrgId.toLowerCase() === estimateProof.smokeOrgId.toLowerCase() || ![403, 404].includes(estimateProof?.apiStatus)) {
+    scenarioFailures.push("proposal evidence: foreign estimate fixture existence and distinct tenant ownership were not proven");
   }
 
   // Bounded capture: the canonical pass stops at the proposal draft, so
@@ -561,6 +565,7 @@ if (scenario === "s054") {
     "auditAttributionCustomerAndStaff",
     "contractorViewRefreshesToAcceptance",
     "contractorViewRefreshesToDecline",
+    "foreignEstimateFixtureVerified",
     "foreignProposalInvisibleNonActionable",
     "portalForeignProposalDenied",
     "noDownstreamInvoiceContractCreated",
