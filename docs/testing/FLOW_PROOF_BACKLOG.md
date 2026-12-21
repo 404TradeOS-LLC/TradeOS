@@ -441,17 +441,33 @@ exact:
   migrations: bucket created per declared spec (single private
   `project-files` bucket, zero Storage policies by design);
   anon / authenticated / service-role matrix asserted against
-  `storage.objects`.
+  `storage.objects`. *Implemented Dec 21, 2026 (local commit, not yet
+  landed): `.github/workflows/storage-policy-matrix-local.yml` +
+  shared `scripts/storage-policy-matrix-probe.mjs`; probe unit tests
+  15/15 against a fake Storage/Auth surface. Box stays unchecked
+  until the lane runs green in CI on a real local stack (no Docker in
+  the authoring VM).*
 - [ ] **Staging probe** modeled on `abc-catalog-rls-evidence.yml`:
   dispatch-only, staging secrets, non-production assertion,
   synthetic `policy-matrix/<run-id>/` objects; assert bucket is
   private and the zero-policy inventory matches the declaration;
   anon and authenticated denied, service allowed; fixtures deleted
   and verified gone; fail-closed on absent secrets; nightly plus
-  on-demand.
-- [ ] **App-layer companion:** foreign and read-only calls to the
+  on-demand. *Implemented Dec 21, 2026 (local commit, not yet
+  landed): `.github/workflows/storage-policy-matrix-staging-probe.yml`
+  (nightly + dispatch, staging ref pinned, production refused).
+  BLOCKED until Billy provisions `STAGING_SUPABASE_ANON_KEY` /
+  `STAGING_SUPABASE_SERVICE_ROLE_KEY` in the GitHub staging
+  environment; box stays unchecked until a green staging run.*
+- [x] **App-layer companion:** foreign and read-only calls to the
   file proxies and upload actions must return 404/403 before any
   service-role storage touch (pairs with the §3 Step 6 denial legs).
+  *Done Dec 21, 2026 (local commit): behavioral tests beside the
+  project-files proxy (5), brand-assets proxy (4), settings
+  upload/remove actions (4), and project document upload/delete
+  actions (7) — 20/20 locally, real domain permission contracts,
+  joining the pre-existing receipt-proxy tests (5). Live Step 6
+  denial legs (§3) remain the staging-side pair.*
 - [ ] **Behavioral coverage extension:** Suite A declares 81 tables
   `coverage: "pending"` (policy inventory guard-enforced, behavioral
   cells pending) against 41 behavioral tables at the #1480 head;

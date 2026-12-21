@@ -56,26 +56,45 @@ them, so gaps cannot silently accumulate or vanish.
   intentionally, say so in the PR; if it changed unintentionally, you
   found a bug.
 
-## Suite B — not in this PR
+## Suite B — Storage/PostgREST plane
 
 Suite A covers the app-table RLS plane only. The Storage/PostgREST plane
 (single private `project-files` bucket, zero Storage policies by design,
 service-role access after app authorization — the plane where #1473 hid)
-is **Suite B**, deliberately separate:
+is **Suite B**, implemented Dec 21, 2026 as a shared probe plus three
+surfaces:
 
-- Local Supabase stack CI job on PRs touching storage code/migrations:
-  bucket created per declared spec; anon/authenticated/service matrix
-  asserted against `storage.objects`.
-- Staging probe modeled on `abc-catalog-rls-evidence.yml`: dispatch-only,
-  staging secrets, non-production assertion, synthetic
-  `policy-matrix/<run-id>/` objects, assert bucket private + zero-policy
-  inventory matches declaration, anon/authenticated denied, service
-  allowed, fixtures deleted and verified, fail-closed on absent secrets;
-  nightly + on-demand.
-- App-layer companion: foreign/read-only calls to the file proxies and
-  upload actions must 404/403 before any service-role touch.
+- `scripts/storage-policy-matrix-probe.mjs` — the shared probe. Asserts
+  the bucket inventory is exactly the declared private bucket, then runs
+  the anon / authenticated (synthetic user, created and deleted by the
+  probe) / service-role matrix over synthetic `policy-matrix/<run-id>/`
+  objects: download (authenticated + public URL), list, upload,
+  overwrite, delete. Fixtures are deleted and verified gone even on
+  failure; secret values are never printed. Unit tests
+  (`scripts/__tests__/storage-policy-matrix-probe.test.mjs`, in
+  `pr:test`) run it against a fake Storage/Auth surface, including
+  leak/rogue-upload/delete/list drift cases.
+- Local Supabase stack CI job
+  (`.github/workflows/storage-policy-matrix-local.yml`) on PRs touching
+  storage code/migrations: bucket created per declared spec,
+  zero-policy `pg_policies` inventory asserted via the Step 4 verifier's
+  SQL. App migrations are not applied (Suite A rehearses them); a guard
+  fails closed if a migration ever references the storage schema.
+- Staging probe (`.github/workflows/storage-policy-matrix-staging-probe.yml`),
+  modeled on `abc-catalog-rls-evidence.yml`: nightly + dispatch, staging
+  environment, staging ref pinned in the probe and production refused,
+  zero-policy inventory via the read-only verifier step. Fail-closed
+  BLOCKED, naming the secret, until the owner provisions
+  `STAGING_SUPABASE_ANON_KEY` / `STAGING_SUPABASE_SERVICE_ROLE_KEY` in
+  the GitHub staging environment.
+- App-layer companion: behavioral web tests beside the project-files
+  and brand-assets proxies and the settings/project-document
+  upload/delete actions prove foreign and read-only (technician) calls
+  are refused before any service-role touch, joining the pre-existing
+  receipt-proxy tests.
 
-Until Suite B lands, Storage drift coverage depends on the Step 4
-scheduled bucket/policy verification check (PR #1477, in flight at the
-time of writing); before it merges, no scheduled Storage bucket/policy
-drift check exists.
+Evidence state is tracked in `docs/testing/FLOW_PROOF_BACKLOG.md` §5:
+a lane is not proven until it has run green where it runs (CI local
+stack; staging after secret placement) — a skip or BLOCKED is not a
+pass. Until then, Storage drift coverage still depends on the Step 4
+scheduled bucket/policy verification (#1477).
