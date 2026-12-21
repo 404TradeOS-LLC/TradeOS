@@ -258,16 +258,26 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return fail("REPO is not owner/name; nothing provisioned");
   }
 
-  const password = randomBytes(32).toString("hex");
-  const readerUrl = buildReaderUrl(derived.reader, password);
-  // Mask before any use. Values are never printed, never in argv (psql SQL
-  // and `gh secret set` both travel on stdin), never in the summary.
-  // ::add-mask:: is GitHub Actions' sanctioned secret-masking command:
-  // the runner registers the value and redacts it from all logs. This is
-  // the same mechanism the Layerbase rotation job uses; the value is
-  // generated in-job and appears nowhere else.
-  console.log(`::add-mask::${password}`); // codeql[js/clear-text-logging]
-  console.log(`::add-mask::${readerUrl}`); // codeql[js/clear-text-logging]
+  const generatedPassword = randomBytes(32).toString("hex");
+  const generatedReaderUrl = buildReaderUrl(derived.reader, generatedPassword);
+  // Never emit secrets to stdout/stderr. When running in GitHub Actions,
+  // pass values through GITHUB_ENV (environment file) instead of workflow
+  // commands printed to logs.
+  const githubEnvPath = env.GITHUB_ENV;
+  if (githubEnvPath) {
+    const appendMultilineEnv = (name, value) => {
+      const delimiter = `EOF_${randomBytes(8).toString("hex")}`;
+      fs.appendFileSync(
+        githubEnvPath,
+        `${name}<<${delimiter}\n${value}\n${delimiter}\n`,
+        "utf8",
+      );
+    };
+    appendMultilineEnv("STORAGE_VERIFY_PASSWORD_RAW", generatedPassword);
+    appendMultilineEnv("STORAGE_VERIFY_READER_URL_RAW", generatedReaderUrl);
+  }
+  const password = process.env.STORAGE_VERIFY_PASSWORD_RAW ?? generatedPassword;
+  const readerUrl = process.env.STORAGE_VERIFY_READER_URL_RAW ?? generatedReaderUrl;
   const scrub = (text) => scrubSecrets(String(text ?? ""), [password, readerUrl, ghPat, adminUrl]);
 
   // Rehearsal cleanup: once the staging role exists, every failure path
