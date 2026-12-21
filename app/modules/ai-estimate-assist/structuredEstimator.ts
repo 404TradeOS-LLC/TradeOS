@@ -12,6 +12,7 @@ import { CostDatabaseService } from "../cost-database/service";
 import { AssembliesDatabaseService } from "../assemblies-database/service";
 import { createAthenaGenerationRecord, createAthenaGenerationReview, findAthenaGenerationRecord } from "../athena-generation/store";
 import { resolveScopeClarification } from "./scopeClarification";
+import { assessScopeFollowUpQuestions, computeQuantityMath } from "./askFirst";
 import { scoreNameMatch } from "./nameMatching";
 import {
   buildScopeAcceptedLineKey,
@@ -91,6 +92,10 @@ export class StructuredAIEstimatorService {
       throw new ApiError(503, "Knowledge Runtime is unavailable for AI estimator draft generation");
     }
     const parsedScope = parseContractorScope(scopeOfWork, knowledgeMatch.detectedTrade, knowledgeMatch.missingInformation);
+    // Ask-first: targeted questions for quantity-driving details the
+    // scope does not carry, surfaced before quantities are treated as
+    // final instead of guessing defaults.
+    const followUpQuestions = assessScopeFollowUpQuestions(scopeOfWork, parsedScope.quantities);
     // Beta item #4: the scope itself is the first source of draft lines.
     // A punch list the Knowledge Engine has no package for ("cleaning 11
     // windows; ...; 8x8 patio") used to draft zero usable lines, and the
@@ -157,6 +162,9 @@ export class StructuredAIEstimatorService {
       lineItems.push(lineItem);
     }
 
+    for (const lineItem of lineItems) {
+      lineItem.quantityMath = computeQuantityMath(lineItem.quantity, lineItem.unitOfMeasure);
+    }
     const knowledgeLines = lineItems.filter((lineItem) => lineItem.source === "knowledge-runtime");
     const resolvedCount = knowledgeLines.filter((lineItem) => lineItem.targetId).length;
     // Priced-custom lines (P0): unresolved knowledge lines that still
@@ -175,6 +183,7 @@ export class StructuredAIEstimatorService {
     });
 
     const warnings = [
+      ...followUpQuestions.map((q) => `Athena asks first: ${q.question} ${q.reason}`),
       ...knowledgeMatch.reviewWarnings,
       ...(punchList
         ? ["Multi-trade punch list / final cleanup detected — suggestions are matched per described item, not per single trade."]
@@ -201,7 +210,7 @@ export class StructuredAIEstimatorService {
     // resolves — the scope lines apply as $0 custom lines priced in the
     // builder — and so is a draft whose unresolved lines carry reference
     // prices (they apply as priced custom lines).
-    const validationStatus = resolvedCount === 0 && pricedCustomCount === 0 && scopeLines.length === 0 ? "blocked" : missingInformation.length > 0 || warnings.length > 0 ? "needs_review" : "ready_for_review";
+    const validationStatus = resolvedCount === 0 && pricedCustomCount === 0 && scopeLines.length === 0 ? "blocked" : followUpQuestions.length > 0 || missingInformation.length > 0 || warnings.length > 0 ? "needs_review" : "ready_for_review";
     toolRuns.push({
       name: "estimate.validate",
       status: validationStatus === "blocked" ? "failed" : validationStatus === "needs_review" ? "warning" : "passed",
@@ -238,6 +247,7 @@ export class StructuredAIEstimatorService {
       scopeOfWork,
       parsedScope,
       ...(clarification ? { clarification } : {}),
+      followUpQuestions,
       detectedTrade: knowledgeMatch.detectedTrade,
       confidenceScore: knowledgeMatch.confidenceScore,
       lineItems,
@@ -299,6 +309,7 @@ export class StructuredAIEstimatorService {
         scopeOfWork: "",
         parsedScope: null,
         clarification: null,
+        followUpQuestions: [],
         detectedTrade: null,
         confidenceScore: 0,
       };
@@ -311,12 +322,17 @@ export class StructuredAIEstimatorService {
       throw new ApiError(503, "Knowledge Runtime is unavailable for AI estimator interpretation");
     }
     const parsedScope = parseContractorScope(scopeOfWork, knowledgeMatch.detectedTrade, knowledgeMatch.missingInformation);
+    // Ask-first: targeted questions for quantity-driving details the
+    // scope does not carry, surfaced before quantities are treated as
+    // final instead of guessing defaults.
+    const followUpQuestions = assessScopeFollowUpQuestions(scopeOfWork, parsedScope.quantities);
     const clarification = await resolveScopeClarification(estimate.id, input.orgId, scopeOfWork);
     return {
       estimateId: estimate.id,
       scopeOfWork,
       parsedScope,
       clarification,
+      followUpQuestions,
       detectedTrade: knowledgeMatch.detectedTrade,
       confidenceScore: knowledgeMatch.confidenceScore,
     };

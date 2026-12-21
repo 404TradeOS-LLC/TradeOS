@@ -918,10 +918,18 @@ export interface StructuredAIEstimateDraftLineItem {
   costBreakdown: { laborCostPerUnit: number; materialCostPerUnit: number; equipmentCostPerUnit: number; totalUnitCost: number; componentCount?: number } | null;
   provenanceStatus: CostDataProvenanceStatus;
   provenanceDetail?: AIEstimateProvenanceDetail;
+  quantityMath?: import("./quantity-math").QuantityMath;
+}
+
+export interface ScopeFollowUpQuestion {
+  questionKey: string;
+  question: string;
+  reason: string;
 }
 
 export interface StructuredAIEstimateDraft {
   clarification?: import("./estimate-scope-clarification").EstimateScopeClarification;
+  followUpQuestions?: ScopeFollowUpQuestion[];
   generationId?: string;
   estimateId: string;
   projectId: string;
