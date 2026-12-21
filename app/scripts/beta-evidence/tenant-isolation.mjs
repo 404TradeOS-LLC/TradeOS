@@ -41,10 +41,10 @@ if (!foreignProjectId && !foreignCustomerId && !foreignEstimateId) {
   );
 }
 
-// S057 reuses the S056 foreign-job fixture and positive control unchanged.
-const needsForeignJobFixture = scenario === "s056" || scenario === "s057";
+// S057/S066/S067 reuse the S056 foreign-job fixture and positive control unchanged.
+const needsForeignJobFixture = scenario === "s056" || scenario === "s057" || scenario === "s066" || scenario === "s067";
 if (needsForeignJobFixture && (!foreignJobId || !foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId)) {
-  startupFailure("s056/s057 requires BETA_FOREIGN_JOB_ID plus dedicated foreign owner credentials and organization UUID so the foreign job fixture existence can be proven before its denial.");
+  startupFailure("s056/s057/s066/s067 requires BETA_FOREIGN_JOB_ID plus dedicated foreign owner credentials and organization UUID so the foreign job fixture existence can be proven before its denial.");
 }
 
 // S054 reuses the beta_pdf foreign-proposal fixture and positive control,
@@ -137,7 +137,7 @@ const probes = [
         body: { estimateId: foreignEstimateId, scopeOfWork: "S054 foreign proposal create probe" },
       }
     : null,
-  // S056/S057: the foreign job must be unreachable for read, schedule, and
+  // S056/S057/S066/S067: the foreign job must be unreachable for read, schedule, and
   // assignment. There is no browser job-detail route, so these are
   // API-boundary probes only. The assignment probe uses a syntactically
   // valid non-member user id: the service resolves the org-scoped job
@@ -165,9 +165,9 @@ const probes = [
         body: { userId: "00000000-0000-4000-8000-000000000000", assignmentRole: "technician" },
       }
     : null,
-  // S057: the foreign job must also refuse field execution and field notes,
+  // S057/S066: the foreign job must also refuse field execution and field notes,
   // not only office reads/schedule/assignment.
-  scenario === "s057" && foreignJobId
+  (scenario === "s057" || scenario === "s066") && foreignJobId
     ? {
         name: "foreign job field action",
         route: null,
@@ -176,7 +176,7 @@ const probes = [
         body: {},
       }
     : null,
-  scenario === "s057" && foreignJobId
+  (scenario === "s057" || scenario === "s066") && foreignJobId
     ? {
         name: "foreign job note",
         route: null,

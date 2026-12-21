@@ -34,6 +34,78 @@ export function resolveAlertEmailRecipient(): string | null {
   return raw ? raw : null;
 }
 
+// Marked test-alert mode (Dec 17, 2026 proof packet follow-up): the cron
+// route's ?test=true sends ONE clearly-marked email to the configured
+// recipient so delivery can be proved on a quiet staging org without
+// manufacturing a firing condition. Decision: no athena_alerts row is
+// written and no rule evaluation runs in test mode — it proves route
+// auth + recipient + Resend delivery only, and never pollutes alert
+// state with a fake firing row. Allowed only on a non-production
+// deployment: Vercel Preview (staging) or an explicit
+// APP_ENVIRONMENT=staging runtime. VERCEL_ENV is the discriminator
+// because Vercel sets NODE_ENV=production on Preview too (mirrors
+// app/domain/stagingAuth.ts). Production always refuses, even with a
+// valid CRON_SECRET bearer.
+export function isAthenaAlertTestModeAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  const vercelEnv = env.VERCEL_ENV?.trim().toLowerCase();
+  const appEnv = env.APP_ENVIRONMENT?.trim().toLowerCase();
+  if (vercelEnv === "production" || appEnv === "production" || appEnv === "prod") return false;
+  if (vercelEnv === "preview") return true;
+  if (!vercelEnv && appEnv === "staging") return true;
+  return false;
+}
+
+export const ATHENA_TEST_ALERT_RULE_ID = "test_alert";
+
+export async function deliverAthenaTestAlertEmail(input: {
+  orgId: string;
+  recipient: string;
+  emailService?: AthenaAlertEmailSender;
+  now?: Date;
+}): Promise<AthenaAlertEmailDeliveryResult> {
+  const sender = input.emailService ?? emailService;
+  const timestamp = (input.now ?? new Date()).toISOString();
+  try {
+    const result = await sender.sendAthenaAlert({
+      to: input.recipient,
+      orgId: input.orgId,
+      ruleId: ATHENA_TEST_ALERT_RULE_ID,
+      dedupeKey: ATHENA_TEST_ALERT_RULE_ID,
+      severity: "info",
+      status: "active",
+      summary:
+        "TEST alert from the Athena observability pipeline (staging delivery proof). " +
+        "No alert is firing and no action is needed.",
+      firstSeenAt: timestamp,
+      lastSeenAt: timestamp,
+      resolvedAt: null,
+      test: true,
+    });
+    if (result.sent) return { emailed: 1, skipped: 0, failures: [] };
+    return {
+      emailed: 0,
+      skipped: 0,
+      failures: [{
+        ruleId: ATHENA_TEST_ALERT_RULE_ID,
+        dedupeKey: ATHENA_TEST_ALERT_RULE_ID,
+        status: "active",
+        error: "email delivery skipped: transactional email is not configured",
+      }],
+    };
+  } catch (error) {
+    return {
+      emailed: 0,
+      skipped: 0,
+      failures: [{
+        ruleId: ATHENA_TEST_ALERT_RULE_ID,
+        dedupeKey: ATHENA_TEST_ALERT_RULE_ID,
+        status: "active",
+        error: error instanceof Error ? error.message : String(error),
+      }],
+    };
+  }
+}
+
 export function isNewlyFiringAlert(alert: AthenaAlertRecord): boolean {
   if (alert.status !== "active") return false;
   const firstSeen = Date.parse(alert.firstSeenAt);

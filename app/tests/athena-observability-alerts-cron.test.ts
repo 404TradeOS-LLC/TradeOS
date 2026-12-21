@@ -6,15 +6,24 @@
 import { Request, Response } from "express";
 
 const mockRunAthenaAlertJobs = jest.fn();
+const mockDeliverTestAlert = jest.fn();
+const mockTestModeAllowed = jest.fn();
+const mockResolveRecipient = jest.fn();
 
 jest.mock("../modules/athena-observability/alertRunner", () => ({
   runAthenaAlertJobs: mockRunAthenaAlertJobs,
 }));
 
+jest.mock("../modules/athena-observability/alertEmail", () => ({
+  deliverAthenaTestAlertEmail: mockDeliverTestAlert,
+  isAthenaAlertTestModeAllowed: mockTestModeAllowed,
+  resolveAlertEmailRecipient: mockResolveRecipient,
+}));
+
 import { handleAthenaObservabilityAlertsCron } from "../backend/routes/athenaObservabilityAlertsCron.routes";
 
-function mockRequest(): Request {
-  return {} as unknown as Request;
+function mockRequest(query: Record<string, string> = {}): Request {
+  return { query } as unknown as Request;
 }
 
 interface MockCronResponse {
@@ -140,5 +149,73 @@ describe("handleAthenaObservabilityAlertsCron run", () => {
     expect(res.statusCode).toBe(500);
     expect(res.body).toEqual(expect.objectContaining({ status: "failed", jobs: 1, failedJobs: 1, emailed: 0 }));
     expect((res.body as { emailFailures: unknown[] }).emailFailures).toHaveLength(1);
+  });
+});
+
+describe("handleAthenaObservabilityAlertsCron marked test mode (?test=true)", () => {
+  beforeEach(() => {
+    process.env.ATHENA_OBSERVABILITY_MAINTENANCE_JOBS = "org-1:user-1";
+    mockTestModeAllowed.mockReturnValue(true);
+    mockResolveRecipient.mockReturnValue("hello@404tradeos.com");
+  });
+
+  it("sends exactly one marked test email and runs no evaluation", async () => {
+    mockDeliverTestAlert.mockResolvedValue({ emailed: 1, skipped: 0, failures: [] });
+
+    const res = mockResponse();
+    await handleAthenaObservabilityAlertsCron(mockRequest({ test: "true" }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ status: "ok", test: true, jobs: 1, emailed: 1, emailFailures: [], alerts: [] });
+    expect(mockDeliverTestAlert).toHaveBeenCalledTimes(1);
+    expect(mockDeliverTestAlert).toHaveBeenCalledWith({ orgId: "org-1", recipient: "hello@404tradeos.com" });
+    expect(mockRunAthenaAlertJobs).not.toHaveBeenCalled();
+  });
+
+  it("refuses test mode on a production deployment (403, nothing sent)", async () => {
+    mockTestModeAllowed.mockReturnValue(false);
+
+    const res = mockResponse();
+    await handleAthenaObservabilityAlertsCron(mockRequest({ test: "true" }), res);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({ error: "athena_observability_alerts_test_mode_forbidden" });
+    expect(mockDeliverTestAlert).not.toHaveBeenCalled();
+    expect(mockRunAthenaAlertJobs).not.toHaveBeenCalled();
+  });
+
+  it("returns 503 when the recipient is not configured", async () => {
+    mockResolveRecipient.mockReturnValue(null);
+
+    const res = mockResponse();
+    await handleAthenaObservabilityAlertsCron(mockRequest({ test: "true" }), res);
+
+    expect(res.statusCode).toBe(503);
+    expect(res.body).toEqual({ error: "athena_observability_alerts_recipient_not_configured" });
+    expect(mockDeliverTestAlert).not.toHaveBeenCalled();
+  });
+
+  it("returns 502 when the test email delivery fails", async () => {
+    mockDeliverTestAlert.mockResolvedValue({
+      emailed: 0,
+      skipped: 0,
+      failures: [{ ruleId: "test_alert", dedupeKey: "test_alert", status: "active", error: "Resend email request failed (500)" }],
+    });
+
+    const res = mockResponse();
+    await handleAthenaObservabilityAlertsCron(mockRequest({ test: "true" }), res);
+
+    expect(res.statusCode).toBe(502);
+    expect(res.body).toEqual(expect.objectContaining({ status: "failed", test: true, emailed: 0 }));
+    expect((res.body as { emailFailures: unknown[] }).emailFailures).toHaveLength(1);
+  });
+
+  it("rejects a test parameter that is not exactly true (400, no normal run either)", async () => {
+    const res = mockResponse();
+    await handleAthenaObservabilityAlertsCron(mockRequest({ test: "1" }), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(mockDeliverTestAlert).not.toHaveBeenCalled();
+    expect(mockRunAthenaAlertJobs).not.toHaveBeenCalled();
   });
 });

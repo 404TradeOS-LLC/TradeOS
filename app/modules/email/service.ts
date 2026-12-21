@@ -52,6 +52,10 @@ export interface AthenaAlertEmailInput {
   firstSeenAt: string;
   lastSeenAt: string;
   resolvedAt: string | null;
+  // Marked staging delivery-proof email (cron route ?test=true, gated
+  // non-production in alertEmail.ts). Subject/body say TEST so it can
+  // never be mistaken for a real firing alert; no alert row exists.
+  test?: boolean;
 }
 
 interface EmailMessage {
@@ -60,6 +64,10 @@ interface EmailMessage {
   html: string;
   text: string;
   idempotencyKey: string;
+  // Marked test sends always use the inline subject/body: the published
+  // dashboard template has no test-marker variable, so template mode
+  // would silently drop the TEST marking the proof depends on.
+  forceInline?: boolean;
   template: {
     id: "tradeos-password-reset" | "tradeos-team-invitation" | "tradeos-customer-portal-access" | "tradeos-athena-alert";
     variables: Record<string, string>;
@@ -364,9 +372,16 @@ export class EmailService {
     // key with it. A re-run over the same applied row produces the identical
     // key, so Resend dedupes the repeat instead of sending twice.
     const anchor = firing ? input.firstSeenAt : (input.resolvedAt ?? input.lastSeenAt);
-    const subject = firing
-      ? `[TradeOS Athena] FIRING: ${input.ruleId} (${input.severity})`
-      : `[TradeOS Athena] RESOLVED: ${input.ruleId}`;
+    const subject = input.test
+      ? "[TradeOS Athena] TEST: test alert (staging delivery proof — no action needed)"
+      : firing
+        ? `[TradeOS Athena] FIRING: ${input.ruleId} (${input.severity})`
+        : `[TradeOS Athena] RESOLVED: ${input.ruleId}`;
+    const headline = input.test
+      ? "This is a TEST Athena alert proving staging email delivery. No alert is firing and no action is needed."
+      : firing
+        ? "An Athena alert is firing for your TradeOS workspace."
+        : "An Athena alert has resolved for your TradeOS workspace.";
 
     return this.send({
       to: input.to,
@@ -387,9 +402,7 @@ export class EmailService {
       },
       subject,
       html: [
-        firing
-          ? "<p>An Athena alert is firing for your TradeOS workspace.</p>"
-          : "<p>An Athena alert has resolved for your TradeOS workspace.</p>",
+        "<p>" + escapeHtml(headline) + "</p>",
         "<p><strong>Rule:</strong> " + escapeHtml(input.ruleId) + "</p>",
         "<p><strong>Severity:</strong> " + escapeHtml(input.severity) + "</p>",
         "<p><strong>Summary:</strong> " + escapeHtml(input.summary) + "</p>",
@@ -400,7 +413,7 @@ export class EmailService {
         "<p><a href=\"" + escapeHtml(overviewUrl) + "\">Open the Athena overview</a> to trace this alert.</p>",
       ].join(""),
       text: [
-        firing ? "An Athena alert is firing for your TradeOS workspace." : "An Athena alert has resolved for your TradeOS workspace.",
+        headline,
         "Rule: " + input.ruleId,
         "Severity: " + input.severity,
         "Summary: " + input.summary,
@@ -410,6 +423,7 @@ export class EmailService {
         ...(input.resolvedAt ? ["Resolved: " + input.resolvedAt] : []),
         "Open the Athena overview: " + overviewUrl,
       ].join("\n\n"),
+      forceInline: input.test === true,
       idempotencyKey: "athena-alert-" + digest(input.orgId + "|" + input.dedupeKey + "|" + input.status + "|" + anchor),
     });
   }
@@ -445,7 +459,7 @@ export class EmailService {
     // sends as the default until authenticated staging acceptance is recorded.
     // Never retry a template failure as inline mail: that could send twice.
     return postToResend(
-      process.env.RESEND_TEMPLATE_MODE === "dashboard"
+      process.env.RESEND_TEMPLATE_MODE === "dashboard" && !message.forceInline
         ? {
             from,
             to: [message.to],

@@ -76,7 +76,10 @@ Actions → "Secret rotation (CI-generated)" → Run workflow, from
   only by PR.
 - `target` — `vercel-preview-staging` (Preview, git branch `staging`),
   `vercel-production`, `github-repo`, a `+github-repo` sync target that
-  places the same generated value in both, or
+  places the same generated value in both,
+  `vercel-preview-staging+github-staging-env` (valid only for
+  `CRON_SECRET`: same value to Vercel Preview/`staging` and the GitHub
+  `staging` environment secret), or
   `layerbase-abc-sandbox-env` (valid only for
   `ABC_CATALOG_READ_DATABASE_URL`), or
   `storage-verify-reader-staging-rehearsal` /
@@ -131,11 +134,32 @@ repo secret, so sync those two together:
    scheduled `email-outbox-dispatch.yml` run should dispatch instead
    of recording BLOCKED.
 3. Staging `CRON_SECRET` (Athena test-alert proof) is a separate
-   value: dispatch `CRON_SECRET` → `vercel-preview-staging` only —
-   never sync staging into the GitHub repo secret, which would break
-   the production dispatch cadence. The workflow refuses the
+   value: dispatch `CRON_SECRET` →
+   `vercel-preview-staging+github-staging-env`, format `hex-32-bytes`,
+   confirmation `ROTATE_CRON_SECRET`. The same generated value lands
+   in Vercel Preview (git branch `staging`) and as the GitHub
+   `staging` **environment** secret `CRON_SECRET`, which the
+   dispatch-only caller `.github/workflows/athena-staging-test-alert.yml`
+   (declares `environment: staging`) presents as the bearer. Never
+   sync staging into the GitHub repo secret, which would break the
+   production dispatch cadence; the workflow refuses the
    `vercel-preview-staging+github-repo` combination for `CRON_SECRET`
-   during input validation, before any value is generated.
+   during input validation, before any value is generated. Before
+   rotating, the job preflights environment-secret write capability
+   (dummy `ROTATION_PREFLIGHT_DELETE_ME` write/delete in the `staging`
+   environment) and fails closed — nothing rotated — if
+   `GITHUBPAT_TOKEN` lacks Environments write. Placement is verified
+   names-only in both stores; a failure after the Vercel upsert says
+   so and re-dispatch is idempotent (fresh value each dispatch).
+4. Redeploy staging (or wait for the next staging promotion
+   deployment) so the API picks up the new value, then dispatch
+   `athena-staging-test-alert.yml` from `main` with confirmation
+   `SEND_ATHENA_TEST_ALERT`. It makes one `?test=true` call to the
+   hardcoded staging alias and fails unless exactly one marked test
+   email was sent; delivery PASS still requires observing the
+   `[TradeOS Athena] TEST: ...` subject in the
+   hello@404tradeos.com inbox. Test mode is gated to non-production
+   deployments in the route itself and writes no `athena_alerts` row.
 
 ## ABC_CATALOG_READ_DATABASE_URL procedure (Layerbase reader, #1331)
 

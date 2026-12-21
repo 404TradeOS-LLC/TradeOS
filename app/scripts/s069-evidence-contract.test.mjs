@@ -419,3 +419,27 @@ test("capture script fails closed when deployment identity is missing", () => {
     fs.rmSync(evidenceDir, { recursive: true, force: true });
   }
 });
+
+test("Phase A builds the proposal from a finalized estimate (send-gate claims)", () => {
+  // Run 50752367139: accept-offline on an estimate-less proposal returned
+  // 409 from the unified customer-estimate send gate (no-claim amounts
+  // refuse). The fixture must price + checklist + finalize an estimate
+  // and create the proposal from it, in that order, before accept-offline.
+  const source = fs.readFileSync(new URL("./s069-browser-evidence.mjs", import.meta.url), "utf8");
+  const finalizeAt = source.indexOf("/finalize");
+  const proposalAt = source.indexOf('"POST", "proposals"');
+  const acceptAt = source.indexOf("/accept-offline");
+  assert.ok(finalizeAt > -1 && proposalAt > finalizeAt && acceptAt > proposalAt);
+  assert.match(source, /exclusionsReviewed: true/);
+  assert.match(source, /priceSourcesReviewed: true/);
+  assert.doesNotMatch(source, /priceLow: 2300/);
+});
+
+test("document fetches use absolute URLs (request context has no baseURL)", () => {
+  // Run 50754517532: E2 failed "Invalid URL" fetching the relative staff
+  // document href; the portal document fetch was relative too.
+  const source = fs.readFileSync(new URL("./s069-browser-evidence.mjs", import.meta.url), "utf8");
+  assert.ok(source.includes("request.get(new URL(href, baseUrl).toString())"));
+  assert.ok(source.includes("closeout/document`, baseUrl)"));
+  assert.ok(!source.includes("portalPage.request.get(`/api/customer-portal"));
+});

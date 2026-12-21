@@ -249,7 +249,10 @@ try {
       headers: { Origin: baseUrl },
       ...(body === undefined ? {} : { data: body }),
     });
-    assert.equal(response.status(), expectedStatus, `${method} /api/proxy/${suffix} returned ${response.status()} (expected ${expectedStatus})`);
+    if (response.status() !== expectedStatus) {
+      const detail = redactBearerMaterial((await response.text().catch(() => "")).slice(0, 300));
+      assert.equal(response.status(), expectedStatus, `${method} /api/proxy/${suffix} returned ${response.status()} (expected ${expectedStatus}): ${detail}`);
+    }
     if (response.status() === 204) return null;
     return response.json();
   }
@@ -267,12 +270,32 @@ try {
   const project = await staffProxy("POST", "projects", { customerId: customer.id, name: `S069 Project ${suffix}` }, 201);
   console.log("Fixtures created in the sanitized tenant (ids recorded in report.json)");
 
+  // The unified customer-estimate send gate (#1276) refuses accept-offline
+  // for a proposal with no estimate: no-claim amounts refuse even after
+  // review (run 50752367139, 409). Build the proposal the shipped way —
+  // priced estimate, readiness checklist, finalize, proposal from the
+  // finalized estimate (the S054 pattern) — so the gate sees reviewed
+  // claims at the same $2,450 total the invoice below bills.
+  const estimate = await staffProxy("POST", "estimates", { projectId: project.id }, 201);
+  await staffProxy("POST", `estimates/${estimate.id}/line-items`, {
+    description: `S069 synthetic work ${suffix}`,
+    quantity: 1,
+    unitCost: 2450,
+    unitOfMeasure: "job",
+    section: "Reconstruction / Finish",
+    costType: "labor",
+  }, 201);
+  await staffProxy("PATCH", `estimates/${estimate.id}`, { overheadPct: 0, taxPct: 0 }, 200);
+  await staffProxy("POST", `estimates/${estimate.id}/pricing-mode`, { mode: "markup", markupPct: 0 }, 200);
+  await staffProxy("PATCH", `estimates/${estimate.id}`, {
+    exclusionsReviewed: true,
+    priceSourcesReviewed: true,
+  }, 200);
+  const finalizedEstimate = await staffProxy("POST", `estimates/${estimate.id}/finalize`, {}, 200);
+  assert.equal(finalizedEstimate.status, "ready", "Estimate must finalize before a proposal can be created from it");
   const proposal = await staffProxy("POST", "proposals", {
-    projectId: project.id,
+    estimateId: estimate.id,
     scopeOfWork: `S069 synthetic scope ${suffix}`,
-    priceLow: 2300,
-    priceHigh: 2600,
-    finalPrice: 2450,
   }, 201);
   const acceptedProposal = await staffProxy("POST", `proposals/${proposal.id}/accept-offline`, {
     channel: "in_person",
@@ -775,7 +798,7 @@ try {
     const href = await staffPage.getByRole("link", { name: "View closeout document", exact: true }).getAttribute("href");
     const expectedHref = `/api/documents/closeout/projects/${project.id}/closeout/document`;
     assert.equal(href, expectedHref, "Staff closeout document link must use the document proxy");
-    const document = await staffPage.request.get(href);
+    const document = await staffPage.request.get(new URL(href, baseUrl).toString());
     const bodyText = await document.text();
     assert.equal(
       document.status(),
@@ -832,14 +855,25 @@ try {
     passCase("F1", "portal shows the handed-off closeout read-only with the punch summary and document link");
 
     // Portal closeout document through the portal proxy (GET only).
-    const portalDocument = await portalPage.request.get(`/api/customer-portal/projects/${project.id}/closeout/document`);
-    assert.equal(portalDocument.status(), 200, `Portal closeout document returned ${portalDocument.status()} (expected 200)`);
-    assertCloseoutDocument({
-      contentType: portalDocument.headers()["content-type"] ?? "",
-      bodyText: await portalDocument.text(),
-      projectName: project.name,
-    });
-    passCase("F2", "portal closeout document served as text/html naming the project");
+    try {
+      const portalDocument = await portalPage.request.get(
+        new URL(`/api/customer-portal/projects/${project.id}/closeout/document`, baseUrl).toString(),
+      );
+      const portalBodyText = await portalDocument.text();
+      assert.equal(
+        portalDocument.status(),
+        200,
+        `Portal closeout document returned ${portalDocument.status()} (expected 200)${portalDocument.status() !== 200 && portalBodyText ? ` — body: ${redactBearerMaterial(portalBodyText.slice(0, 500))}` : ""}`,
+      );
+      assertCloseoutDocument({
+        contentType: portalDocument.headers()["content-type"] ?? "",
+        bodyText: portalBodyText,
+        projectName: project.name,
+      });
+      passCase("F2", "portal closeout document served as text/html naming the project");
+    } catch (error) {
+      failCase("F2", error);
+    }
 
     // Portal captures at 1440/1024/768/390.
     for (const viewport of VIEWPORTS) {

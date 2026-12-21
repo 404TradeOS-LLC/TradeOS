@@ -22,8 +22,8 @@ while ((match = sprintPattern.exec(text)) !== null) {
 }
 
 const errors = [];
-if (sprints.size !== 100) {
-  errors.push(`Expected 100 numbered sprints, found ${sprints.size}.`);
+if (sprints.size !== 103) {
+  errors.push(`Expected 103 numbered sprints, found ${sprints.size}.`);
 }
 
 for (const sprint of sprints.values()) {

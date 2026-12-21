@@ -1,0 +1,292 @@
+// Shared session/API/capture helpers for the bounded S064/S066/S067
+// certification scenarios. Extracted so the three new scenario modules do
+// not triplicate the s056/s057 sign-in, same-origin API, and screenshot
+// logic (one defect surface instead of three). Behavior mirrors
+// s056-dispatch-evidence.mjs / s057-field-evidence.mjs exactly:
+// - real login through the shipped form, waiting out the login film;
+// - mutations carry an explicit same-origin Origin header (S059 lesson);
+// - screenshots are full-page with truth + responsive gates;
+// - no storage state is persisted and no credential is logged.
+//
+// Text assertions are case-insensitive by construction: CSS `uppercase`
+// labels surface in innerText already uppercased (S069 lesson), so a
+// title-case expectation must never be compared case-sensitively.
+
+import fs from "node:fs/promises";
+import path from "node:path";
+import { assessResponsiveQuality, assessScreenshotTruth, screenshotFileName } from "./evidence-artifacts.mjs";
+
+export const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+export function masked(email) {
+  return String(email).replace(/^(.).*(@.*)$/, "$1***$2");
+}
+
+export const denied = (status) => status === 403 || status === 404;
+
+/** Case-insensitive innerText containment (CSS-uppercased labels safe). */
+export function innerTextIncludes(bodyText, expected) {
+  return String(bodyText ?? "").toLowerCase().includes(String(expected).toLowerCase());
+}
+
+/** Builder/portal currency: Intl USD, cent-exact (builder formatCurrency). */
+export function formatUsdCentExact(value) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+/** CRM/Today money surfaces: whole dollars (maximumFractionDigits: 0). */
+export function formatUsdWholeDollar(value) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+/**
+ * Repeated `job` query parameters normalize to the first value
+ * (field-workspace resolveRequestedFieldJobId). Pure mirror for contract
+ * tests; the scenario itself asserts the rendered selection.
+ */
+export function firstJobParam(search) {
+  const values = new URLSearchParams(search).getAll("job");
+  return values[0]?.trim() || null;
+}
+
+export function createApi(parsedBaseUrl) {
+  // The shipped proxy rejects mutations with a missing or foreign Origin
+  // (S059 lesson); Playwright API requests carry no Origin by default.
+  const sameOriginHeaders = { origin: parsedBaseUrl.origin };
+  return async function api(context, method, route, data) {
+    const response = await context.request.fetch(new URL(route, parsedBaseUrl).toString(), {
+      method,
+      ...(data !== undefined ? { data } : {}),
+      ...(method === "GET" ? {} : { headers: sameOriginHeaders }),
+      timeout: 60_000,
+    });
+    let body = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    return { status: response.status(), body };
+  };
+}
+
+export async function signIn(page, parsedBaseUrl, email, password, label) {
+  try {
+    // Watch the login-film intro from the start of navigation (same
+    // readiness handling as auth-setup.mjs): the default-motion film holds
+    // .entry-content inert for four seconds, and filling during that
+    // interval does not populate React credential state.
+    await page.addInitScript(() => {
+      const noteIntroState = () => {
+        const entry = document.querySelector(".entry-content");
+        if (!entry) return;
+        if (entry.hasAttribute("inert")) {
+          window.__tradeosLoginFilmSeen = true;
+        } else if (window.__tradeosLoginFilmSeen === true) {
+          window.__tradeosLoginFilmFinished = true;
+        }
+      };
+      new MutationObserver(noteIntroState).observe(document, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["inert"],
+      });
+      noteIntroState();
+    });
+    await page.goto(new URL("/login", parsedBaseUrl).toString(), { waitUntil: "networkidle", timeout: 60_000 });
+    await page.waitForFunction(
+      () => {
+        const el = document.querySelector(".entry-content");
+        if (!el || el.hasAttribute("inert")) return false;
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return true;
+        return window.__tradeosLoginFilmFinished === true;
+      },
+      undefined,
+      { timeout: 30_000 },
+    );
+    await page.locator('[name="email"]').fill(email);
+    await page.locator('[name="password"]').fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.waitForURL(/\/(dashboard|finish-setup)(?:\?|$)/, { timeout: 60_000 });
+  } catch {
+    // Playwright locator errors can include fill arguments. Never publish a
+    // login failure that could contain the fixture password.
+    throw new Error(`${label} sign-in failed; verify the dedicated nonproduction identity.`);
+  }
+  if (new URL(page.url()).pathname !== "/dashboard") {
+    throw new Error(`${label} identity did not reach dashboard; landed on ${new URL(page.url()).pathname}`);
+  }
+}
+
+export async function bodyText(page) {
+  return (await page.locator("body").innerText()).trim();
+}
+
+/**
+ * Assert a locator resolves to exactly `expected` elements before any
+ * click, so repeated labels fail with a named count instead of a strict
+ * mode violation deep inside Playwright.
+ */
+export async function expectCount(locator, expected, label) {
+  const count = await locator.count();
+  if (count !== expected) {
+    throw new Error(`${label}: expected ${expected} matching element(s), found ${count}`);
+  }
+  return locator;
+}
+
+export async function captureSurface({ page, viewport, sequence, checkpointName, expectedTexts, outDir, report }) {
+  await page.setViewportSize({ width: viewport.width, height: viewport.height });
+  await page.waitForLoadState("networkidle");
+  const text = await bodyText(page);
+  for (const expectedText of expectedTexts) {
+    if (!innerTextIncludes(text, expectedText)) {
+      throw new Error(`${checkpointName} at ${viewport.name}px does not contain "${expectedText}"`);
+    }
+  }
+  const truth = assessScreenshotTruth({
+    pathname: new URL(page.url()).pathname,
+    title: await page.title(),
+    bodyText: text,
+    checkpoint: checkpointName,
+  });
+  const dimensions = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  const quality = assessResponsiveQuality({ viewport: viewport.name, ...dimensions });
+  if (!truth.ok) throw new Error(`${checkpointName} screenshot truth failed: ${truth.problems.join("; ")}`);
+  if (!quality.ok) throw new Error(`${checkpointName} responsive gate failed: ${quality.problems.join("; ")}`);
+  const screenshotDir = path.join(outDir, viewport.name, "screenshots");
+  await fs.mkdir(screenshotDir, { recursive: true });
+  const file = screenshotFileName(viewport.name, sequence, checkpointName);
+  // Full-page capture so the retained image itself contains the context
+  // the check claims, not only the DOM text behind it.
+  await page.screenshot({ path: path.join(screenshotDir, file), fullPage: true });
+  report.screenshots.push({ viewport: viewport.name, checkpoint: checkpointName, file });
+}
+
+/**
+ * Resolve the dedicated S056 technician fixture: it must already be an
+ * active, assignable technician member of the smoke organization.
+ * Absence is NOT READY, never a substitution.
+ */
+export async function resolveTechnician(api, ownerContext, technicianEmail) {
+  const assignable = await api(ownerContext, "GET", "/api/proxy/crew-groups/assignable-members");
+  const member = (Array.isArray(assignable.body) ? assignable.body : []).find(
+    (entry) => String(entry?.email ?? "").toLowerCase() === technicianEmail.toLowerCase(),
+  );
+  if (assignable.status !== 200 || !member || member.role !== "technician" || !uuidPattern.test(member.userId ?? "")) {
+    throw new Error(
+      "dedicated S056 technician fixture is not an active assignable technician member of the smoke organization",
+    );
+  }
+  return member.userId;
+}
+
+/**
+ * Pick a conflict-free span for the technician inside the organization's
+ * today (preferred) or tomorrow, probing the shipped conflicts endpoint
+ * at 30-minute steps so reruns stay deterministic even when earlier
+ * evidence runs left jobs on this technician. Returns epoch ms start
+ * plus whether the span falls inside the org's today range.
+ */
+export async function findConflictFreeWindow(api, ownerContext, technicianUserId, { durationHours = 2, spanHours = 2 } = {}) {
+  const summary = await api(ownerContext, "GET", "/api/proxy/jobs/dispatch-summary");
+  const todayStart = Date.parse(summary.body?.todayRangeUtc?.start ?? "");
+  const todayEnd = Date.parse(summary.body?.todayRangeUtc?.end ?? "");
+  if (summary.status !== 200 || !Number.isFinite(todayStart) || !Number.isFinite(todayEnd)) {
+    throw new Error(`dispatch summary assertion failed: HTTP ${summary.status}`);
+  }
+  const hourMs = 60 * 60 * 1000;
+  const stepMs = 30 * 60 * 1000;
+  // Bound candidates to the ACTUAL org day range: a spring-forward day
+  // is 23 hours, so assuming 24 can place the span past midnight while
+  // claiming withinToday. Tomorrow starts at today's actual end.
+  const todayLengthMs = todayEnd - todayStart;
+  for (const [dayStart, dayLengthMs] of [
+    [todayStart, todayLengthMs],
+    [todayEnd, 24 * hourMs],
+  ]) {
+    for (let offset = 0; offset + spanHours * hourMs <= dayLengthMs; offset += stepMs) {
+      const candidate = dayStart + offset;
+      const probe = await api(
+        ownerContext,
+        "GET",
+        `/api/proxy/schedule/conflicts?technicianId=${technicianUserId}` +
+          `&scheduledFrom=${encodeURIComponent(new Date(candidate).toISOString())}` +
+          `&scheduledTo=${encodeURIComponent(new Date(candidate + spanHours * hourMs).toISOString())}`,
+      );
+      if (probe.status === 200 && Array.isArray(probe.body?.conflicts) && probe.body.conflicts.length === 0) {
+        return {
+          start: candidate,
+          durationHours,
+          spanHours,
+          withinToday: candidate >= todayStart && candidate + spanHours * hourMs <= todayEnd,
+          todayStart,
+          todayEnd,
+          timezone: summary.body?.timezone ?? null,
+        };
+      }
+    }
+  }
+  throw new Error("no conflict-free window found for the technician fixture today or tomorrow");
+}
+
+/** Seed customer + service address + project through shipped proxy contracts. */
+export async function seedCustomerProject(api, ownerContext, { suffix, label, addressLine, scope }) {
+  const customer = await api(ownerContext, "POST", "/api/proxy/customers", {
+    name: `${label} Customer ${suffix}`,
+    email: `${label.toLowerCase()}-${suffix}@example.invalid`,
+  });
+  if (customer.status !== 201 || !uuidPattern.test(customer.body?.id ?? "")) {
+    throw new Error(`${label} customer creation failed: HTTP ${customer.status}`);
+  }
+  const customerId = customer.body.id;
+  const address = await api(ownerContext, "POST", `/api/proxy/customers/${customerId}/service-addresses`, {
+    label: `${label} jobsite`,
+    addressLine1: addressLine,
+    city: "Terre Haute",
+    state: "IN",
+    postalCode: "47802",
+    isPrimary: true,
+  });
+  if (address.status !== 201 || !uuidPattern.test(address.body?.id ?? "")) {
+    throw new Error(`${label} service address creation failed: HTTP ${address.status}`);
+  }
+  const project = await api(ownerContext, "POST", "/api/proxy/projects", {
+    customerId,
+    name: `${label} Project ${suffix}`,
+    jobType: `${label} certification`,
+    siteAddress: addressLine,
+    simpleScope: scope,
+  });
+  if (project.status !== 201 || !uuidPattern.test(project.body?.id ?? "") || project.body?.customerId !== customerId) {
+    throw new Error(`${label} project creation failed: HTTP ${project.status}`);
+  }
+  return { customerId, serviceAddressId: address.body.id, projectId: project.body.id };
+}
+
+export async function seedJob(api, ownerContext, { label, projectId, customerId, serviceAddressId, title, description }) {
+  const job = await api(ownerContext, "POST", "/api/proxy/jobs", {
+    projectId,
+    customerId,
+    serviceAddressId,
+    title,
+    ...(description ? { description } : {}),
+    jobType: `${label} certification`,
+  });
+  if (job.status !== 201 || !uuidPattern.test(job.body?.id ?? "")) {
+    throw new Error(`${label} job "${title}" creation failed: HTTP ${job.status}`);
+  }
+  return job.body;
+}
