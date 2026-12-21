@@ -12,6 +12,10 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Joist steal-list queued S101–S103 — 2026-12-21
+
+- Billy approved queueing the Joist competitive-parity items (video reviewed 2026-12-21): S101 guided first-run tour (deps S048, S058), S102 deposit + payment-schedule terms on estimate/proposal (deps S054, S058), S103 portal online payments (deps S058, S102; provider decision Billy's, design/sandbox only, live activation/customer money hard-gated on his explicit word). All PLANNED in Phase 16 of `docs/SPRINT_BACKLOG.md`; sprint-count invariants updated 100→103. S058 remains sole READY; beta posture unchanged (founder dogfooding only).
+
 ## S054 DONE + S058 READY — 2026-12-21
 
 - S054 retained full `s054` Beta Evidence run 50747217800 PASSED 27/27 on staging `d1614bf2` (auth, tenant isolation, artifacts, scenario, 1440/1024/768/390 PASS; 40 screenshots; exact SHA correlation, `BETA_RC_DEPLOYMENT_SHA` matched). Implementation #1509 (`9edad83f`); run 50719239151 failed on an evidence-script defect (cent-exact `$7,105.07` asserted in whole-dollar rendered UI), repaired by #1514 (`7dbb7548`, also S069 innerText-case pre-fix); cent-exactness API-asserted (710507 cents), portal totals whole-dollar per Billy's Dec 21 decision. S054 DONE in backlog.
