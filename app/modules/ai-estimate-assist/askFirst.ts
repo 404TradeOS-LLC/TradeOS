@@ -37,12 +37,27 @@ export interface QuantityMath {
 export const DEFAULT_WASTE_PERCENT = 10;
 const MAX_QUESTIONS = 3;
 
-function hasUnit(quantities: ParsedScopeQuantity[], units: string[]): boolean {
-  return quantities.some((quantity) => units.includes(quantity.unit));
+/**
+ * Measurements are attributed to the work item they belong to: the
+ * scope is split into clauses and a measurement only satisfies a
+ * trade's question when it appears in a clause naming that trade.
+ * Without this, "Install 500 SF hardwood flooring. Build a deck."
+ * would let the flooring area suppress the deck-dimensions question.
+ */
+function segmentsFor(text: string, keyword: RegExp): string {
+  return text
+    .split(/[.;\n]+|\band\b/i)
+    .filter((segment) => keyword.test(segment))
+    .join(". ");
 }
 
-function hasArea(scope: string, quantities: ParsedScopeQuantity[]): boolean {
-  return hasUnit(quantities, ["SF", "SQ"]) || /\b\d+(?:\.\d+)?\s*(?:x|×|by)\s*\d+(?:\.\d+)?\b/i.test(scope);
+function hasAreaIn(segment: string): boolean {
+  return /\b\d+(?:\.\d+)?\s*(?:x|×|by)\s*\d+(?:\.\d+)?\b/i.test(segment)
+    || /\b\d+(?:\.\d+)?\s*(?:sf|sq\.?\s*ft|square\s+(?:feet|foot)|squares?|sq)\b/i.test(segment);
+}
+
+function hasUnitIn(segment: string, unitPattern: string): boolean {
+  return new RegExp(`\\b\\d+(?:\\.\\d+)?\\s*(?:${unitPattern})\\b`, "i").test(segment);
 }
 
 /**
@@ -64,15 +79,20 @@ export function assessScopeFollowUpQuestions(
   };
 
   if (/\bbathroom\b/i.test(text)) {
-    if (!hasArea(text, quantities)) {
+    const bathroom = segmentsFor(text, /\b(?:bathroom|tile|shower)\b/i);
+    if (!hasAreaIn(bathroom)) {
       add(
         "bathroom-dimensions.v1",
         "What are the bathroom's dimensions (length × width)?",
         "Floor and wall quantities come straight from the room size — without it Athena would be guessing.",
       );
     }
-    if (/\btile\b/i.test(text) && !/\b(?:tile|shower|walls?)\b[^.]*\b\d+(?:\.\d+)?\s*(?:ft|feet|foot|in|inch|inches|')\b/i.test(text)
-      && !/\b\d+(?:\.\d+)?\s*(?:ft|feet|foot|')\s*(?:high|tall|up)\b/i.test(text)) {
+    // Coverage height must be stated as a height ("7 ft high", "tile
+    // to 7 feet", "84 inches tall"). A tile size ("12 inch tiles") or
+    // room dimensions never satisfy it.
+    if (/\btile\b/i.test(text)
+      && !/\b\d+(?:\.\d+)?\s*(?:ft|feet|foot|in|inch|inches|')\s*(?:high|tall|up)\b/i.test(bathroom)
+      && !/\b(?:to|up to|height of)\s*\d+(?:\.\d+)?\s*(?:ft|feet|foot|')\b/i.test(bathroom)) {
       add(
         "bathroom-tile-height.v1",
         "How high should the tile run up the wall?",
@@ -81,7 +101,7 @@ export function assessScopeFollowUpQuestions(
     }
   }
 
-  if (/\bdeck\b/i.test(text) && !hasArea(text, quantities)) {
+  if (/\bdeck\b/i.test(text) && !hasAreaIn(segmentsFor(text, /\bdeck\b/i))) {
     add(
       "deck-dimensions.v1",
       "What are the deck's dimensions (length × width)?",
@@ -90,14 +110,15 @@ export function assessScopeFollowUpQuestions(
   }
 
   if (/\b(?:roof|shingles?|re-?roof)\b/i.test(text)) {
-    if (!hasUnit(quantities, ["SQ", "SF"])) {
+    const roof = segmentsFor(text, /\b(?:roof|shingles?|re-?roof)\b/i);
+    if (!hasUnitIn(roof, "sq|squares?|sf|sq\.?\s*ft|square\s+(?:feet|foot)")) {
       add(
         "roof-area.v1",
         "How large is the roof — squares or footprint dimensions?",
         "Shingle, underlayment, and flashing quantities are driven by roof area.",
       );
     }
-    if (!/\b\d+(?:\.\d+)?\s*(?:\/\s*12|pitch)\b/i.test(text) && !/\bpitch\b/i.test(text)) {
+    if (!/\b\d+(?:\.\d+)?\s*(?:\/\s*12|pitch)\b/i.test(roof) && !/\bpitch\b/i.test(roof)) {
       add(
         "roof-pitch.v1",
         "What is the roof pitch?",
@@ -107,14 +128,15 @@ export function assessScopeFollowUpQuestions(
   }
 
   if (/\b(?:concrete|slab|driveway|patio)\b/i.test(text)) {
-    if (!hasArea(text, quantities) && !hasUnit(quantities, ["CY"])) {
+    const concrete = segmentsFor(text, /\b(?:concrete|slab|driveway|patio)\b/i);
+    if (!hasAreaIn(concrete) && !hasUnitIn(concrete, "cy|cubic\s+yards?")) {
       add(
         "concrete-area.v1",
         "What are the slab dimensions (length × width)?",
         "Concrete volume cannot be derived without the footprint.",
       );
     }
-    if (!/\b\d+(?:\.\d+)?\s*(?:in|inch|inches|")\s*thick\b/i.test(text) && !/\bthickness\b/i.test(text)) {
+    if (!/\b\d+(?:\.\d+)?\s*(?:in|inch|inches|")\s*thick\b/i.test(concrete) && !/\bthickness\b/i.test(concrete)) {
       add(
         "concrete-thickness.v1",
         "How thick should the concrete be?",
@@ -124,14 +146,15 @@ export function assessScopeFollowUpQuestions(
   }
 
   if (/\bfence\b/i.test(text)) {
-    if (!hasUnit(quantities, ["LF"])) {
+    const fence = segmentsFor(text, /\bfence\b/i);
+    if (!hasUnitIn(fence, "lf|linear\s+(?:feet|foot)")) {
       add(
         "fence-length.v1",
         "How many linear feet of fence?",
         "Panels, posts, and concrete are counted from fence length.",
       );
     }
-    if (!/\b\d+(?:\.\d+)?\s*(?:ft|feet|foot|')\s*(?:high|tall)\b/i.test(text)) {
+    if (!/\b\d+(?:\.\d+)?\s*(?:ft|feet|foot|')\s*(?:high|tall)\b/i.test(fence)) {
       add(
         "fence-height.v1",
         "How tall should the fence be?",
@@ -140,7 +163,8 @@ export function assessScopeFollowUpQuestions(
     }
   }
 
-  if (/\b(?:flooring|laminate|hardwood|vinyl plank|lvp)\b/i.test(text) && !hasArea(text, quantities)) {
+  if (/\b(?:flooring|laminate|hardwood|vinyl plank|lvp)\b/i.test(text)
+    && !hasAreaIn(segmentsFor(text, /\b(?:flooring|laminate|hardwood|vinyl plank|lvp)\b/i))) {
     add(
       "flooring-area.v1",
       "How many square feet of flooring?",

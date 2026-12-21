@@ -39,6 +39,22 @@ describe("Athena ask-first scope questions", () => {
     expect(questionsFor("Pour a 12x20 concrete patio 4 in thick.")).toEqual([]);
   });
 
+  it("attributes measurements to their own work item in multi-item scopes", () => {
+    // Flooring area must not suppress the deck question (Codex P2).
+    expect(questionsFor("Install 500 SF hardwood flooring. Build a deck.").map((q) => q.questionKey))
+      .toEqual(["deck-dimensions.v1"]);
+    expect(questionsFor("Build a 12x16 deck. Replace the roof shingles.").map((q) => q.questionKey))
+      .toEqual(["roof-area.v1", "roof-pitch.v1"]);
+  });
+
+  it("does not accept tile size or room dimensions as coverage height", () => {
+    // 12-inch tile size is not a coverage height (Codex P2).
+    expect(questionsFor("Tile the 8x10 bathroom shower walls with 12 inch tiles.").map((q) => q.questionKey))
+      .toEqual(["bathroom-tile-height.v1"]);
+    expect(questionsFor("Tile the 8x10 bathroom shower walls to 7 feet.")).toEqual([]);
+    expect(questionsFor("Tile the 8x10 bathroom shower walls 84 inches tall.")).toEqual([]);
+  });
+
   it("caps questions and stays silent on non-quantity scopes", () => {
     expect(questionsFor("Remodel the bathroom, tile the shower, replace the roof shingles, pour a concrete patio.").length)
       .toBeLessThanOrEqual(3);
