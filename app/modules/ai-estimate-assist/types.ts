@@ -1,4 +1,7 @@
 import { CostDataProvenanceStatus } from "../costbook/provenance";
+import type { QuantityMath, ScopeFollowUpQuestion } from "./askFirst";
+
+export type { QuantityMath, ScopeFollowUpQuestion } from "./askFirst";
 import { CostbookCandidateConfidence, costbookCandidateConfidence } from "../costbook/candidateCostItem";
 
 export type { CostDataProvenanceStatus } from "../costbook/provenance";
@@ -270,6 +273,13 @@ export interface StructuredEstimateDraftLineItem {
   provenanceStatus: CostDataProvenanceStatus;
   // See AIEstimateSuggestion.provenanceDetail above.
   provenanceDetail?: AIEstimateProvenanceDetail;
+  /**
+   * Visible waste/overage math for this line's quantity (ask-first
+   * slice): base, waste, rounding, purchase total. The draft quantity
+   * stays the base quantity; the total is shown for review, never
+   * silently substituted.
+   */
+  quantityMath?: QuantityMath;
 }
 
 export interface StructuredEstimateDraftValidation {
@@ -287,6 +297,12 @@ export interface StructuredEstimateDraft {
   scopeOfWork: string;
   parsedScope: ParsedContractorScope;
   clarification?: EstimateScopeClarification;
+  /**
+   * Targeted follow-up questions for quantity-driving details missing
+   * from the scope. Present (possibly empty) on drafts generated after
+   * the ask-first slice; quantities are not final while unanswered.
+   */
+  followUpQuestions?: ScopeFollowUpQuestion[];
   detectedTrade: string | null;
   confidenceScore: number;
   lineItems: StructuredEstimateDraftLineItem[];
@@ -323,6 +339,7 @@ export interface SavedScopeInterpretation {
   scopeOfWork: string;
   parsedScope: ParsedContractorScope | null;
   clarification: EstimateScopeClarification | null;
+  followUpQuestions?: ScopeFollowUpQuestion[];
   detectedTrade: string | null;
   confidenceScore: number;
 }
