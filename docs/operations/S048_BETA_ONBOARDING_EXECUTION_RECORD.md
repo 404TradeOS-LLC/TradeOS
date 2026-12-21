@@ -41,7 +41,7 @@ document.
 | Production SHA at authoring | `355f0ff3` (= `main` `355f0ff3896c5aa6ae85a647e6f8ef0a6350bf7e`), verified live 2026-11-28 ~03:02 EST via `/health` (environment `production`); `/ready` green, database project `kssaceuetdjwfqnbzhly`, schema ok |
 | Production SHA at onboarding | **PENDING — release operator records the exact SHA in service on Dec 1.** If production has moved since authoring, the Dec 1 value governs. |
 | Staging SHA at authoring | `e99b0c89`, environment `preview` (verified 2026-11-28 ~03:02 EST). Staging is the rehearsal target only, not the beta target. |
-| Rollback target approval | Approved 2026-12-21 ~00:40 EST: founder-only dogfooding production state; no tester data loss, invitations paused. |
+| Rollback target approval | Founder approval recorded 2026-12-21 ~00:40 EST: founder-only dogfooding production state; no tester data loss, invitations paused. **Release-operator confirmation PENDING** — founder approval of the dogfooding state does not identify the rollback deployment; operator confirms the production deployment in service at onboarding and records its exact SHA (row above) before this is confirmed. |
 
 ## Release decision (GO / CONDITIONAL GO / HOLD)
 
