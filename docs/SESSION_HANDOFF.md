@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-20
+last_verified: 2026-12-21
 source_of_truth: true
 related_docs:
   - docs/TRADEOS_BIBLE.md
@@ -11,6 +11,11 @@ related_docs:
   - docs/REPOSITORY_GOVERNANCE.md
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
+
+## S064/S066/S067 evidence scenarios built — 2026-12-21
+
+- Bounded Beta Evidence scenarios `s066`, `s067`, and `s064` built in one batch PR (guard-aware; one staging promotion serves all three): capture modules `s066-field-workspace-evidence.mjs`, `s067-schedule-visit-evidence.mjs`, `s064-assembly-picker-evidence.mjs` over shared `lib/scenario-session.mjs`; workflow options, runner/capture allowlists, forced SHA correlation, validator gates, and tenant-isolation probes extended; contract tests use real innerText-shaped fixtures (CSS-uppercased labels, cent-exact builder currency vs whole-dollar CRM currency); contracts in `docs/testing/S0{64,66,67}_*_EVIDENCE.md`. No new secrets (S056 technician + foreign fixtures reused), no product/schema/permission change.
+- All three remain `IN_REVIEW`. Next safe action, only after the S054/S068/S069 sequence clears staging and the Vercel guard allows: one staging promotion (nine-file delta preserved), update `BETA_RC_DEPLOYMENT_SHA`, then sequential full dispatches `s066` → `s067` → `s064` (`target_environment=staging`, `use_test_org=true`, TEST Org `smoke_org_id`, staging `expected_sha`), retain artifacts, and flip each sprint to DONE only on its retained PASS (S064 DONE unblocks S065). Beta posture unchanged: founder dogfooding only.
 
 ## S053 DONE + S054 READY — 2026-12-20
 

@@ -38,6 +38,9 @@ on:
           - s054
           - s056
           - s057
+          - s064
+          - s066
+          - s067
           - beta_pdf
       rc_base_url:
         description: Approved non-production RC base URL (tradeos-costbook-web-*.vercel.app)
@@ -153,10 +156,10 @@ jobs:
       BETA_SMOKE_ORG_ID: ${{ inputs.smoke_org_id }}
       BETA_USE_TEST_ORG: ${{ inputs.use_test_org }}
       BETA_EXPECTED_SHA: ${{ inputs.expected_sha }}
-      BETA_REQUIRE_SHA_CORRELATION: ${{ inputs.scenario == 's052' || inputs.scenario == 's053' || inputs.scenario == 's054' || inputs.scenario == 's056' || inputs.scenario == 's057' || inputs.scenario == 'beta_pdf' || inputs.require_sha_correlation }}
+      BETA_REQUIRE_SHA_CORRELATION: ${{ inputs.scenario == 's052' || inputs.scenario == 's053' || inputs.scenario == 's054' || inputs.scenario == 's056' || inputs.scenario == 's057' || inputs.scenario == 's064' || inputs.scenario == 's066' || inputs.scenario == 's067' || inputs.scenario == 'beta_pdf' || inputs.require_sha_correlation }}
       BETA_RC_DEPLOYMENT_URL: ${{ vars.BETA_RC_DEPLOYMENT_URL }}
       # BETA_RC_DEPLOYMENT_SHA is consulted only when
-      # BETA_REQUIRE_SHA_CORRELATION is true (s052/s053/s054/s056/s057/beta_pdf); the
+      # BETA_REQUIRE_SHA_CORRELATION is true (s052/s053/s054/s056/s057/s064/s066/s067/beta_pdf); the
       # staging path ignores it and proves the SHA from live runtime
       # identity instead. The variable is set but updated only out-of-band.
       BETA_RC_DEPLOYMENT_SHA: ${{ vars.BETA_RC_DEPLOYMENT_SHA }}
@@ -273,10 +276,10 @@ jobs:
             echo "| BETA_RC_S056_TECHNICIAN_EMAIL | ${HAS_S056_TECHNICIAN_EMAIL} |"
             echo "| BETA_RC_S056_TECHNICIAN_PASSWORD | ${HAS_S056_TECHNICIAN_PASSWORD} |"
             echo "| S056 technician identity | $([ "${HAS_S056_TECHNICIAN_EMAIL}" = "true" ] && [ "${HAS_S056_TECHNICIAN_PASSWORD}" = "true" ] && echo true || echo false) |"
-            echo "| BETA_RC_FOREIGN_JOB_ID (required for s056/s057) | ${HAS_FOREIGN_JOB} |"
-            echo "| smoke_org_id / BETA_SMOKE_ORG_ID (required for s054/s056/s057) | ${HAS_SMOKE_ORG_ID} |"
+            echo "| BETA_RC_FOREIGN_JOB_ID (required for s056/s057/s066/s067) | ${HAS_FOREIGN_JOB} |"
+            echo "| smoke_org_id / BETA_SMOKE_ORG_ID (required for s054/s056/s057/s064/s066/s067) | ${HAS_SMOKE_ORG_ID} |"
             echo "| BETA_RC_FOREIGN_PROPOSAL_ID (required for s054) | ${HAS_FOREIGN_PROPOSAL} |"
-            echo "| BETA_RC_FOREIGN_ESTIMATE_ID (required for s054) | ${HAS_FOREIGN_ESTIMATE} |"
+            echo "| BETA_RC_FOREIGN_ESTIMATE_ID (required for s054/s064) | ${HAS_FOREIGN_ESTIMATE} |"
             echo "| S054 foreign owner identity | $([ "${HAS_FOREIGN_OWNER_EMAIL}" = "true" ] && [ "${HAS_FOREIGN_OWNER_PASSWORD}" = "true" ] && [ "${HAS_FOREIGN_OWNER_ORG}" = "true" ] && echo true || echo false) |"
           } >> "$GITHUB_STEP_SUMMARY"
           for flag in "$HAS_EMAIL" "$HAS_PASSWORD" "$HAS_DATA_PLANE_REF"; do
@@ -291,18 +294,23 @@ jobs:
           # and in their scenario blocks below); their documented fixture
           # sets include no foreign customer/project, so the generic
           # customer/project gate does not apply to them.
-          if [ "$BETA_SCENARIO" = "s053" ] || [ "$BETA_SCENARIO" = "s054" ]; then
+          if [ "$BETA_SCENARIO" = "s053" ] || [ "$BETA_SCENARIO" = "s054" ] || [ "$BETA_SCENARIO" = "s064" ]; then
             [ "$HAS_FOREIGN_ESTIMATE" = "true" ] || missing=1
           else
             [ "$HAS_FOREIGN_PROJECT" = "true" ] || missing=1
           fi
-          if [ "$BETA_SCENARIO" = "s056" ] || [ "$BETA_SCENARIO" = "s057" ]; then
+          if [ "$BETA_SCENARIO" = "s056" ] || [ "$BETA_SCENARIO" = "s057" ] || [ "$BETA_SCENARIO" = "s066" ] || [ "$BETA_SCENARIO" = "s067" ]; then
             for flag in "$HAS_S056_TECHNICIAN_EMAIL" "$HAS_S056_TECHNICIAN_PASSWORD" "$HAS_FOREIGN_JOB" "$HAS_SMOKE_ORG_ID" "$HAS_FOREIGN_OWNER_EMAIL" "$HAS_FOREIGN_OWNER_PASSWORD" "$HAS_FOREIGN_OWNER_ORG"; do
               [ "$flag" = "true" ] || missing=1
             done
           fi
           if [ "$BETA_SCENARIO" = "s054" ]; then
             for flag in "$HAS_FOREIGN_PROPOSAL" "$HAS_FOREIGN_ESTIMATE" "$HAS_SMOKE_ORG_ID" "$HAS_FOREIGN_OWNER_EMAIL" "$HAS_FOREIGN_OWNER_PASSWORD" "$HAS_FOREIGN_OWNER_ORG"; do
+              [ "$flag" = "true" ] || missing=1
+            done
+          fi
+          if [ "$BETA_SCENARIO" = "s064" ]; then
+            for flag in "$HAS_FOREIGN_ESTIMATE" "$HAS_SMOKE_ORG_ID" "$HAS_FOREIGN_OWNER_EMAIL" "$HAS_FOREIGN_OWNER_PASSWORD" "$HAS_FOREIGN_OWNER_ORG"; do
               [ "$flag" = "true" ] || missing=1
             done
           fi
@@ -341,8 +349,8 @@ jobs:
           # s053/s054 document no foreign customer/project fixture, so
           # their required foreign estimate satisfies this gate.
           if [ -z "${BETA_FOREIGN_PROJECT_ID}" ] && [ -z "${BETA_FOREIGN_CUSTOMER_ID}" ] && \
-            { { [ "$BETA_SCENARIO" != "s053" ] && [ "$BETA_SCENARIO" != "s054" ]; } || [ -z "${BETA_FOREIGN_ESTIMATE_ID}" ]; }; then
-            echo "::error::A foreign customer/project id is required, or use s053/s054 with BETA_RC_FOREIGN_ESTIMATE_ID for its API denial probe."
+            { { [ "$BETA_SCENARIO" != "s053" ] && [ "$BETA_SCENARIO" != "s054" ] && [ "$BETA_SCENARIO" != "s064" ]; } || [ -z "${BETA_FOREIGN_ESTIMATE_ID}" ]; }; then
+            echo "::error::A foreign customer/project id is required, or use s053/s054/s064 with BETA_RC_FOREIGN_ESTIMATE_ID for its API denial probe."
             fail=1
           fi
           if [ "$BETA_SCENARIO" = "s052" ]; then
@@ -359,21 +367,21 @@ jobs:
               fail=1
             fi
           fi
-          if [ "$BETA_SCENARIO" = "s056" ] || [ "$BETA_SCENARIO" = "s057" ]; then
+          if [ "$BETA_SCENARIO" = "s056" ] || [ "$BETA_SCENARIO" = "s057" ] || [ "$BETA_SCENARIO" = "s066" ] || [ "$BETA_SCENARIO" = "s067" ]; then
             if [ -z "${BETA_S056_TECHNICIAN_EMAIL}" ] || [ -z "${BETA_S056_TECHNICIAN_PASSWORD}" ]; then
-              echo "::error::BETA_RC_S056_TECHNICIAN_EMAIL and BETA_RC_S056_TECHNICIAN_PASSWORD are required for the s056/s057 technician evidence."
+              echo "::error::BETA_RC_S056_TECHNICIAN_EMAIL and BETA_RC_S056_TECHNICIAN_PASSWORD are required for the s056/s057/s066/s067 technician evidence."
               fail=1
             fi
             if [ -z "${BETA_FOREIGN_JOB_ID}" ]; then
-              echo "::error::BETA_RC_FOREIGN_JOB_ID is required for the s056/s057 cross-tenant job evidence."
+              echo "::error::BETA_RC_FOREIGN_JOB_ID is required for the s056/s057/s066/s067 cross-tenant job evidence."
               fail=1
             fi
             if [ -z "${BETA_SMOKE_ORG_ID}" ]; then
-              echo "::error::smoke_org_id (BETA_SMOKE_ORG_ID) is required for s056/s057; label-only tenant configuration cannot certify dispatch or field execution."
+              echo "::error::smoke_org_id (BETA_SMOKE_ORG_ID) is required for s056/s057/s066/s067; label-only tenant configuration cannot certify dispatch, field execution, the field workspace, or schedule/visit continuity."
               fail=1
             fi
             if [ -z "${BETA_FOREIGN_OWNER_EMAIL}" ] || [ -z "${BETA_FOREIGN_OWNER_PASSWORD}" ] || [ -z "${BETA_FOREIGN_OWNER_ORG_ID}" ]; then
-              echo "::error::BETA_RC_FOREIGN_OWNER_EMAIL, BETA_RC_FOREIGN_OWNER_PASSWORD, and BETA_RC_FOREIGN_OWNER_ORG_ID are required for s056/s057 so the foreign job fixture existence can be proven before its denial."
+              echo "::error::BETA_RC_FOREIGN_OWNER_EMAIL, BETA_RC_FOREIGN_OWNER_PASSWORD, and BETA_RC_FOREIGN_OWNER_ORG_ID are required for s056/s057/s066/s067 so the foreign job fixture existence can be proven before its denial."
               fail=1
             fi
           fi
@@ -392,6 +400,20 @@ jobs:
             fi
             if [ -z "${BETA_FOREIGN_OWNER_EMAIL}" ] || [ -z "${BETA_FOREIGN_OWNER_PASSWORD}" ] || [ -z "${BETA_FOREIGN_OWNER_ORG_ID}" ]; then
               echo "::error::BETA_RC_FOREIGN_OWNER_EMAIL, BETA_RC_FOREIGN_OWNER_PASSWORD, and BETA_RC_FOREIGN_OWNER_ORG_ID are required for s054 so the foreign proposal and estimate fixture existence can be proven before their denial."
+              fail=1
+            fi
+          fi
+          if [ "$BETA_SCENARIO" = "s064" ]; then
+            if [ -z "${BETA_FOREIGN_ESTIMATE_ID}" ]; then
+              echo "::error::BETA_RC_FOREIGN_ESTIMATE_ID is required for the s064 scenario so an assembly line write to a foreign estimate can be denied explicitly."
+              fail=1
+            fi
+            if [ -z "${BETA_SMOKE_ORG_ID}" ]; then
+              echo "::error::smoke_org_id (BETA_SMOKE_ORG_ID) is required for s064; label-only tenant configuration cannot certify the assembly picker."
+              fail=1
+            fi
+            if [ -z "${BETA_FOREIGN_OWNER_EMAIL}" ] || [ -z "${BETA_FOREIGN_OWNER_PASSWORD}" ] || [ -z "${BETA_FOREIGN_OWNER_ORG_ID}" ]; then
+              echo "::error::BETA_RC_FOREIGN_OWNER_EMAIL, BETA_RC_FOREIGN_OWNER_PASSWORD, and BETA_RC_FOREIGN_OWNER_ORG_ID are required for s064 so the foreign estimate fixture existence can be proven before its denial."
               fail=1
             fi
           fi
@@ -460,6 +482,18 @@ jobs:
       - name: Capture S057 mobile field execution evidence
         if: ${{ inputs.mode == 'full' && inputs.scenario == 's057' }}
         run: node scripts/beta-evidence/s057-field-evidence.mjs
+
+      - name: Capture S064 embedded assembly picker evidence
+        if: ${{ inputs.mode == 'full' && inputs.scenario == 's064' }}
+        run: node scripts/beta-evidence/s064-assembly-picker-evidence.mjs
+
+      - name: Capture S066 mobile job action workspace evidence
+        if: ${{ inputs.mode == 'full' && inputs.scenario == 's066' }}
+        run: node scripts/beta-evidence/s066-field-workspace-evidence.mjs
+
+      - name: Capture S067 scheduling and visit continuity evidence
+        if: ${{ inputs.mode == 'full' && inputs.scenario == 's067' }}
+        run: node scripts/beta-evidence/s067-schedule-visit-evidence.mjs
 
       - name: Validate artifacts and write metadata
         if: ${{ always() && inputs.mode == 'full' }}
