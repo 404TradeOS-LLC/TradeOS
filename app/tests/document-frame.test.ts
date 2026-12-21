@@ -299,6 +299,12 @@ describe("frame CSS resolution across execution layouts", () => {
     }
   });
 
+  it("propagates non-missing filesystem errors instead of masking them", () => {
+    expect(() => resolveFrameCssPath("/tmp", "/tmp/bad\0dir")).toThrow(
+      /Unable to inspect document frame CSS candidate/,
+    );
+  });
+
   it("resolves the compiled dist/ layout from the source tree", () => {
     const appRoot = fs.mkdtempSync(path.join(os.tmpdir(), "frame-css-dist-"));
     try {

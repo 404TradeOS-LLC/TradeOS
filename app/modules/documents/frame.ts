@@ -243,11 +243,21 @@ export function resolveFrameCssPath(cwd: string = process.cwd(), dirname: string
     path.resolve(cwd, "modules/documents/frame.css"),
     path.resolve(dirname, "../../../modules/documents/frame.css"),
   ];
-  const found = candidates.find((candidate) => fs.existsSync(candidate));
-  if (!found) {
-    throw new Error(`Unable to locate document frame CSS. Tried: ${candidates.join(", ")}`);
+  for (const candidate of candidates) {
+    try {
+      fs.statSync(candidate);
+      return candidate;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        // Preserve real filesystem errors (permissions, I/O) instead of
+        // masking them as a missing stylesheet or silently falling through
+        // to a later candidate.
+        throw new Error(`Unable to inspect document frame CSS candidate: ${candidate}`, { cause: error });
+      }
+    }
   }
-  return found;
+  throw new Error(`Unable to locate document frame CSS. Tried: ${candidates.join(", ")}`);
 }
 
 function escapeHtml(value: string) {
