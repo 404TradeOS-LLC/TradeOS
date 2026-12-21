@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-08-17
+last_verified: 2026-12-21
 source_of_truth: false
 related_code:
   - web/src/app
@@ -68,6 +68,43 @@ actually looking at. Never assume — check.
 - **Backend origin**: Preview's `BACKEND_API_URL` must resolve to
   `https://tradeos-costbook-git-staging-billykshowalters.vercel.app`, never
   `https://api.404tradeos.com`.
+
+### Branch-backend Preview proofs and the generic fallback trap
+
+When a proof deploys the backend from the feature branch itself (a
+branch Preview of `tradeos-costbook` paired with the web Preview), the
+branch has no inherited configuration beyond generic Preview variables.
+Branch-scope **all** of the following for the exact feature branch
+before the sitting, on the project named:
+
+- Web (`tradeos-costbook-web`): `BACKEND_API_URL` pointing at the
+  branch backend Preview, and `NEXT_PUBLIC_SUPABASE_URL` pointing at
+  staging Supabase.
+- API (`tradeos-costbook`): the full `ATHENA_*` flag set the proof
+  exercises — at minimum `ATHENA_KERNEL_ENABLED`, plus
+  `ATHENA_ACTION_ENGINE_ENABLED`, `ATHENA_DRAFT_RESPONSES_ENABLED`,
+  `ATHENA_OBSERVABILITY_ENABLED`, `ATHENA_PROVIDER_MODE`, and
+  `ATHENA_ROUTER_PLANNER_ENABLED` where those surfaces are under test.
+  These flags exist only on Production, the `staging` branch, and older
+  feature branches; a new branch defaults them off. A missing
+  `ATHENA_KERNEL_ENABLED` makes the dashboard report "Athena is
+  unavailable for this workspace" even though the separate estimate
+  assist module still runs — that banner alone does not prove Athena
+  assist is down, and its absence does not prove the kernel is on.
+
+Generic (non-branch-scoped) Preview variables are the fallback for
+every branch without its own value, and several are load-bearing — do
+not mass-remove them. The trap is a stale generic silently winning:
+on 2026-12-21 a 113-day-old generic Preview `BACKEND_API_URL` on
+`tradeos-costbook-web` broke a branch Preview login with a bare
+"Request failed" after Supabase sign-in had already succeeded, because
+the branch had no branch-scoped value. That generic now holds the
+staging alias above, so an unscoped branch falls back to the staging
+backend instead of a dead origin. Before any branch-backend proof,
+list Preview variables by name/target/branch (never values) and
+confirm the branch-scoped entries exist; if login fails with
+"Request failed" while the same credentials work on staging, suspect
+the effective `BACKEND_API_URL` first, not the credentials.
 
 ## 1. Deployment identity and safety
 
