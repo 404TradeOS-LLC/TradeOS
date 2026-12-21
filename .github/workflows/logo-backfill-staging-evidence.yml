@@ -11,6 +11,14 @@ name: Logo backfill staging evidence (#870 check 7)
 # asserts writes=false in its summary. No secret values are printed; the
 # constructed app-role DATABASE_URL is masked and never echoed.
 #
+# TLS posture: sslmode=require, matching every other staging workflow and
+# the app runtime. verify-full was tried first (dispatch 50735623451) and
+# failed closed: the Supabase pooler certificate chains to the Supabase
+# root CA, which is not in the runner's system roots and is only
+# downloadable from the Supabase dashboard (Database Settings > SSL
+# Configuration, prod-ca-2021.crt); Prisma 6 also does not support
+# sslmode=verify-full. Pinning that CA is a separate hardening change.
+#
 # SUPABASE_SERVICE_ROLE_KEY is intentionally absent from the staging
 # environment. Without it, a logo recorded only as a storage URL cannot be
 # metadata-verified and the dry run reports it skippedUnverified; proxy,
@@ -93,8 +101,7 @@ jobs:
             ? `${process.env.APP_DB_ROLE_NAME}.${ref}`
             : process.env.APP_DB_ROLE_NAME;
           app.password = process.env.APP_DB_ROLE_PASSWORD;
-          app.searchParams.set("sslmode", "verify-full");
-          app.searchParams.set("sslrootcert", "system");
+          app.searchParams.set("sslmode", "require");
           if (poolerMatch) {
             app.port = "6543";
             app.searchParams.set("pgbouncer", "true");
@@ -123,8 +130,7 @@ jobs:
         shell: bash
         env:
           DATABASE_ADMIN_URL: ${{ secrets.STAGING_DATABASE_ADMIN_URL }}
-          PGSSLMODE: verify-full
-          PGSSLROOTCERT: system
+          PGSSLMODE: require
         run: |
           set -euo pipefail
           PSQL_ADMIN_URL="${DATABASE_ADMIN_URL%%\?*}"
