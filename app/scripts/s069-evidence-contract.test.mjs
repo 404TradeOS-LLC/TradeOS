@@ -419,3 +419,18 @@ test("capture script fails closed when deployment identity is missing", () => {
     fs.rmSync(evidenceDir, { recursive: true, force: true });
   }
 });
+
+test("Phase A builds the proposal from a finalized estimate (send-gate claims)", () => {
+  // Run 50752367139: accept-offline on an estimate-less proposal returned
+  // 409 from the unified customer-estimate send gate (no-claim amounts
+  // refuse). The fixture must price + checklist + finalize an estimate
+  // and create the proposal from it, in that order, before accept-offline.
+  const source = fs.readFileSync(new URL("./s069-browser-evidence.mjs", import.meta.url), "utf8");
+  const finalizeAt = source.indexOf("/finalize");
+  const proposalAt = source.indexOf('"POST", "proposals"');
+  const acceptAt = source.indexOf("/accept-offline");
+  assert.ok(finalizeAt > -1 && proposalAt > finalizeAt && acceptAt > proposalAt);
+  assert.match(source, /exclusionsReviewed: true/);
+  assert.match(source, /priceSourcesReviewed: true/);
+  assert.doesNotMatch(source, /priceLow: 2300/);
+});
