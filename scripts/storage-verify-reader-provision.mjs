@@ -72,9 +72,17 @@ export function buildProvisionSql(password) {
   if (!HEX_PASSWORD.test(password ?? "")) {
     throw new Error("reader password must be 64 lowercase hex chars (hex-32-bytes)");
   }
+  // CREATE carries the full attribute set; ALTER deliberately omits
+  // NOSUPERUSER/NOCREATEDB/NOCREATEROLE/NOREPLICATION: PostgreSQL
+  // requires the executing role to be a true superuser to touch the
+  // SUPERUSER clause in ALTER ROLE (either direction), and Supabase's
+  // admin `postgres` has CREATEROLE but is not a superuser — the split
+  // documented in app/scripts/sql/provision-app-role.sql. The privilege
+  // audit below asserts those attributes instead, failing closed if an
+  // existing role has drifted.
   return [
-    `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${READER_ROLE}') THEN CREATE ROLE ${READER_ROLE}; END IF; END $$;`,
-    `ALTER ROLE ${READER_ROLE} WITH LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS CONNECTION LIMIT 2 PASSWORD '${password}';`,
+    `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${READER_ROLE}') THEN CREATE ROLE ${READER_ROLE} WITH LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS CONNECTION LIMIT 2 PASSWORD '${password}'; END IF; END $$;`,
+    `ALTER ROLE ${READER_ROLE} WITH LOGIN NOINHERIT BYPASSRLS CONNECTION LIMIT 2 PASSWORD '${password}';`,
     `ALTER ROLE ${READER_ROLE} SET default_transaction_read_only = on;`,
     `ALTER ROLE ${READER_ROLE} SET statement_timeout = '15s';`,
     `GRANT USAGE ON SCHEMA storage TO ${READER_ROLE};`,
@@ -113,6 +121,9 @@ SELECT json_build_object(
   ),
   'bypassrls', (SELECT rolbypassrls FROM pg_roles WHERE rolname = '${READER_ROLE}'),
   'superuser', (SELECT rolsuper FROM pg_roles WHERE rolname = '${READER_ROLE}'),
+  'createdb', (SELECT rolcreatedb FROM pg_roles WHERE rolname = '${READER_ROLE}'),
+  'createrole', (SELECT rolcreaterole FROM pg_roles WHERE rolname = '${READER_ROLE}'),
+  'replication', (SELECT rolreplication FROM pg_roles WHERE rolname = '${READER_ROLE}'),
   'can_login', (SELECT rolcanlogin FROM pg_roles WHERE rolname = '${READER_ROLE}')
 )::text;
 `.trim();
@@ -127,6 +138,9 @@ export const EXPECTED_PRIVILEGES = Object.freeze({
   role_memberships: 0,
   bypassrls: true,
   superuser: false,
+  createdb: false,
+  createrole: false,
+  replication: false,
   can_login: true,
 });
 
@@ -248,9 +262,29 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const readerUrl = buildReaderUrl(derived.reader, password);
   // Mask before any use. Values are never printed, never in argv (psql SQL
   // and `gh secret set` both travel on stdin), never in the summary.
-  console.log(`::add-mask::${password}`);
-  console.log(`::add-mask::${readerUrl}`);
+  // ::add-mask:: is GitHub Actions' sanctioned secret-masking command:
+  // the runner registers the value and redacts it from all logs. This is
+  // the same mechanism the Layerbase rotation job uses; the value is
+  // generated in-job and appears nowhere else.
+  console.log(`::add-mask::${password}`); // codeql[js/clear-text-logging]
+  console.log(`::add-mask::${readerUrl}`); // codeql[js/clear-text-logging]
   const scrub = (text) => scrubSecrets(String(text ?? ""), [password, readerUrl, ghPat, adminUrl]);
+
+  // Rehearsal cleanup: once the staging role exists, every failure path
+  // drops it (the rehearsal must never leave a LOGIN/BYPASSRLS role
+  // behind, least of all one whose audit just found excess access).
+  // Production deliberately keeps the role: re-dispatch rotates it.
+  let roleProvisioned = false;
+  const failAfterProvision = (message) => {
+    if (config.mode === "rehearsal" && roleProvisioned) {
+      const drop = psql(derived.admin, derived.admin.password, buildDropSql());
+      message +=
+        drop.status === 0
+          ? " Staging rehearsal role dropped."
+          : ` WARNING: dropping the staging rehearsal role also failed (psql exit ${drop.status}); drop ${READER_ROLE} in staging manually.`;
+    }
+    return fail(message);
+  };
 
   const rotatedUnstored =
     config.mode === "provision"
@@ -295,6 +329,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     );
   }
 
+  roleProvisioned = true;
+
   // Privilege audit as admin: fail closed on any excess privilege.
   const auditRun = psql(derived.admin, derived.admin.password, PRIVILEGE_AUDIT_SQL, {
     readOnly: true,
@@ -307,7 +343,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   }
   const mismatches = auditRun.status === 0 ? auditPrivileges(audit) : ["privilege audit query failed"];
   if (mismatches.length > 0) {
-    return fail(
+    return failAfterProvision(
       `${rotatedUnstored}reader privilege audit failed closed: ${mismatches.join("; ")}. ` +
         "The role exists with a job-generated password nobody knows; fix the grants and re-dispatch.",
     );
@@ -334,12 +370,12 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     }
   }
   if (!inventory) {
-    return fail(`${rotatedUnstored}reader pooler proof failed: ${lastDetail}`);
+    return failAfterProvision(`${rotatedUnstored}reader pooler proof failed: ${lastDetail}`);
   }
   const verdict = evaluateStorageState({ target, inventory, env: {} });
   if (verdict.status !== "pass") {
     const failing = verdict.rows.filter((row) => !row.ok).map((row) => row.surface);
-    return fail(
+    return failAfterProvision(
       `${rotatedUnstored}reader inventory does not match the declared storage state ` +
         `(${verdict.status}: ${failing.join(", ")}); not storing the secret`,
     );
@@ -369,13 +405,13 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     },
   );
   if (writeProbe.status === 0) {
-    return fail(`${rotatedUnstored}reader UPDATE probe unexpectedly succeeded; not storing the secret`);
+    return failAfterProvision(`${rotatedUnstored}reader UPDATE probe unexpectedly succeeded; not storing the secret`);
   }
   const objectsProbe = psql(derived.reader, password, "SELECT count(*) FROM storage.objects;", {
     readOnly: true,
   });
   if (objectsProbe.status === 0) {
-    return fail(`${rotatedUnstored}reader can SELECT storage.objects; not storing the secret`);
+    return failAfterProvision(`${rotatedUnstored}reader can SELECT storage.objects; not storing the secret`);
   }
 
   const timestamp = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");

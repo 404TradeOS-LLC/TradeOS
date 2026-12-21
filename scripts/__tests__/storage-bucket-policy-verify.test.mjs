@@ -227,7 +227,11 @@ const HEX = "a".repeat(64);
 
 test("provision SQL: least-privilege reader, SELECT on storage.buckets only", () => {
   const sql = buildProvisionSql(HEX);
-  assert.match(sql, new RegExp(`ALTER ROLE ${READER_ROLE} WITH LOGIN NOINHERIT NOSUPERUSER`));
+  assert.match(sql, new RegExp(`CREATE ROLE ${READER_ROLE} WITH LOGIN NOINHERIT NOSUPERUSER`));
+  // ALTER must omit the superuser-only clauses (Supabase admin is not a
+  // true superuser; see provision-app-role.sql) — audit asserts instead.
+  const alter = sql.split("\n").find((line) => line.startsWith("ALTER ROLE") && line.includes("PASSWORD"));
+  assert.ok(!/NOSUPERUSER|NOCREATEDB|NOCREATEROLE|NOREPLICATION/.test(alter), alter);
   assert.match(sql, /BYPASSRLS/);
   assert.match(sql, /default_transaction_read_only = on/);
   assert.match(sql, /GRANT USAGE ON SCHEMA storage/);
