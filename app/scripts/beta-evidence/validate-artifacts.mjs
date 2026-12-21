@@ -73,6 +73,9 @@ const s052RoleEvidence = await readJsonIfPresent(path.join(outDir, "s052-role-re
 const s056DispatchEvidence = await readJsonIfPresent(path.join(outDir, "s056-dispatch-report.json"));
 const s057FieldEvidence = await readJsonIfPresent(path.join(outDir, "s057-field-report.json"));
 const s054ProposalEvidence = await readJsonIfPresent(path.join(outDir, "s054-proposal-report.json"));
+const s064AssemblyEvidence = await readJsonIfPresent(path.join(outDir, "s064-assembly-picker-report.json"));
+const s066FieldWorkspaceEvidence = await readJsonIfPresent(path.join(outDir, "s066-field-workspace-report.json"));
+const s067ScheduleVisitEvidence = await readJsonIfPresent(path.join(outDir, "s067-schedule-visit-report.json"));
 
 const viewportReports = {};
 for (const viewport of viewports) {
@@ -108,7 +111,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "s054", "s056", "s057", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s054", "s056", "s057", "s064", "s066", "s067", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -598,6 +601,187 @@ if (scenario === "s054") {
       scenarioFailures.push(`${requiredViewport}: empty S054 scenario screenshot ${file}`);
     } else if (actual.width !== viewport?.width) {
       scenarioFailures.push(`${requiredViewport}: S054 scenario screenshot ${file} has width ${actual.width}, expected ${viewport?.width}`);
+    }
+  }
+}
+
+
+// S064/S066/S067 share the bounded-scenario validator shape: exact SHA
+// correlation, tenant-isolation probes with positive controls, a fresh
+// PASS report carrying every named check, and retained screenshots at
+// the required widths. A missing check, stale report, or missing
+// screenshot fails the scenario; nothing is waived by a canonical pass.
+const boundedScenarioGates = {
+  s064: {
+    label: "S064",
+    shaMessage: "deployment identity: S064 certification requires exact SHA correlation",
+    evidence: s064AssemblyEvidence,
+    reportFile: "s064-assembly-picker-report.json",
+    staleMessage: "assembly picker evidence: S064 assembly picker report is stale or belongs to another run",
+    passMessage: "assembly picker evidence: S064 embedded assembly picker report did not pass",
+    checkPrefix: "assembly picker evidence: S064 check",
+    probes: ["foreign estimate"],
+    checks: [
+      "ownerIdentityVerified",
+      "installedAssemblyFixtureReady",
+      "starterFixtureReady",
+      "draftEstimateSeeded",
+      "pickerSearchFindsInstalled",
+      "previewResolvesCostAndComponents",
+      "reviewFirstNoWriteBeforeAdd",
+      "explicitAddPersistsLineProvenance",
+      "totalsRefreshAfterAdd",
+      "lineSurvivesReload1440",
+      "lineSurvivesReload1024",
+      "lineSurvivesReload768",
+      "lineSurvivesReload390",
+      "provenanceVisiblePriceStage",
+      "starterSetupGuidedNotPriced",
+      "starterAddRefusedNoWrite",
+      "foreignEstimateFixtureVerified",
+      "foreignEstimateNonActionable",
+    ],
+    screenshots: [
+      ["1440", "09n", "s064-assembly-preview"],
+      ...["1440", "1024", "768", "390"].map((name) => [name, "09o", "s064-line-reloaded"]),
+      ["390", "09p", "s064-starter-setup"],
+    ],
+  },
+  s066: {
+    label: "S066",
+    shaMessage: "deployment identity: S066 certification requires exact SHA correlation",
+    evidence: s066FieldWorkspaceEvidence,
+    reportFile: "s066-field-workspace-report.json",
+    staleMessage: "field workspace evidence: S066 field workspace report is stale or belongs to another run",
+    passMessage: "field workspace evidence: S066 mobile job action workspace report did not pass",
+    checkPrefix: "field workspace evidence: S066 check",
+    probes: ["foreign customer", "foreign job", "foreign job schedule", "foreign job assignment", "foreign job field action", "foreign job note"],
+    foreignJobControl: true,
+    checks: [
+      "ownerIdentityVerified",
+      "technicianIdentityVerified",
+      "assignedJobDispatched",
+      "projectJobRowLinksToField390",
+      "projectJobRowLinksToField768",
+      "fieldContextReadable390",
+      "fieldContextReadable768",
+      "fieldContextReadable1024",
+      "fieldContextReadable1440",
+      "singleNextActionStateAware",
+      "refreshPreservesSelection",
+      "repeatedJobParamNormalized",
+      "unassignedJobHiddenNonActionable",
+      "foreignJobHiddenNonActionable",
+      "archivedJobNonActionable",
+      "archivedJobHasNoProjectFieldLink",
+    ],
+    screenshots: [
+      ...["390", "768"].map((name) => [name, "09j", "s066-project-job-row"]),
+      ...["1440", "1024", "768", "390"].map((name) => [name, "09k", "s066-field-workspace"]),
+    ],
+  },
+  s067: {
+    label: "S067",
+    shaMessage: "deployment identity: S067 certification requires exact SHA correlation",
+    evidence: s067ScheduleVisitEvidence,
+    reportFile: "s067-schedule-visit-report.json",
+    staleMessage: "schedule visit evidence: S067 schedule visit report is stale or belongs to another run",
+    passMessage: "schedule visit evidence: S067 scheduling and visit continuity report did not pass",
+    checkPrefix: "schedule visit evidence: S067 check",
+    probes: ["foreign customer", "foreign job", "foreign job schedule", "foreign job assignment"],
+    foreignJobControl: true,
+    checks: [
+      "ownerIdentityVerified",
+      "technicianIdentityVerified",
+      "jobScheduledAndAssigned",
+      "conflictPreviewOverlap",
+      "conflictingScheduleRefused409",
+      "conflictingRescheduleRefused409",
+      "reschedulePersisted",
+      "dispatchDayContainsJob",
+      "dispatchWeekContainsJob1440",
+      "dispatchWeekContainsJob1024",
+      "dispatchWeekContainsJob768",
+      "dispatchWeekContainsJob390",
+      "projectJobCaptureLinkForwardsContext",
+      "linkedVisitJobIdPersisted",
+      "linkedVisitHistoryLabelled390",
+      "linkedVisitHistoryLabelled768",
+      "projectOnlyVisitPreserved",
+      "invalidJobContextWarnedProjectOnly",
+      "foreignJobVisitCreateDenied",
+      "technicianVisitCreateForbidden",
+      "surfacesRefreshAfterCapture",
+    ],
+    screenshots: [
+      ...["1440", "1024", "768", "390"].map((name) => [name, "09l", "s067-dispatch-week"]),
+      ...["390", "768"].map((name) => [name, "09m", "s067-visit-history"]),
+    ],
+  },
+};
+
+if (boundedScenarioGates[scenario]) {
+  const gate = boundedScenarioGates[scenario];
+  if (target?.shaCorrelated !== true) {
+    scenarioFailures.push(gate.shaMessage);
+  }
+  for (const probeName of gate.probes) {
+    const probe = (isolation?.probes ?? []).find((entry) => entry.name === probeName);
+    if (probeName === "foreign customer") {
+      const projectProbe = (isolation?.probes ?? []).find((entry) => entry.name === "foreign project");
+      if (!probe?.passed && !projectProbe?.passed) {
+        scenarioFailures.push("tenant isolation: foreign customer/project denial was not proven");
+      }
+      continue;
+    }
+    if (!probe?.passed) {
+      scenarioFailures.push(`tenant isolation: ${probeName} denial was not proven`);
+    }
+  }
+  if (gate.foreignJobControl) {
+    const jobControl = (isolation?.probes ?? []).find((entry) => entry.name === "foreign job positive control");
+    const jobProof = jobControl?.fixtureProof;
+    const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+    if (jobControl?.passed !== true || jobProof?.fixtureVerified !== true || jobProof?.passed !== true ||
+        !uuid.test(jobProof?.jobId ?? "") || !uuid.test(jobProof?.smokeOrgId ?? "") || !uuid.test(jobProof?.ownerOrgId ?? "") ||
+        jobProof.ownerOrgId.toLowerCase() === jobProof.smokeOrgId.toLowerCase() || ![403, 404].includes(jobProof?.apiStatus)) {
+      scenarioFailures.push("tenant isolation: foreign job fixture existence and distinct tenant ownership were not proven");
+    }
+  }
+  if (scenario === "s064") {
+    const estimateProof = s064AssemblyEvidence?.foreignEstimateFixture;
+    const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+    if (estimateProof?.fixtureVerified !== true || estimateProof?.passed !== true ||
+        !uuid.test(estimateProof?.estimateId ?? "") || !uuid.test(estimateProof?.smokeOrgId ?? "") || !uuid.test(estimateProof?.ownerOrgId ?? "") ||
+        estimateProof.ownerOrgId.toLowerCase() === estimateProof.smokeOrgId.toLowerCase() || ![403, 404].includes(estimateProof?.apiStatus)) {
+      scenarioFailures.push("assembly picker evidence: foreign estimate fixture existence and distinct tenant ownership were not proven");
+    }
+  }
+  if (gate.evidence?.result !== "PASS") {
+    scenarioFailures.push(gate.passMessage);
+  }
+  if (expectedRunId && gate.evidence?.runId !== expectedRunId) {
+    scenarioFailures.push(gate.staleMessage);
+  }
+  for (const checkName of gate.checks) {
+    if (gate.evidence?.checks?.[checkName] !== true) {
+      scenarioFailures.push(`${gate.checkPrefix} "${checkName}" did not pass`);
+    }
+  }
+  const capturedByName = new Map(captured.map((entry) => [entry.file, entry]));
+  const requiredScreenshots = gate.screenshots.filter(([name]) =>
+    viewports.some((viewport) => viewport.name === name),
+  );
+  for (const [requiredViewport, sequence, checkpointName] of requiredScreenshots) {
+    const viewport = VIEWPORTS.find((entry) => entry.name === requiredViewport);
+    const file = screenshotFileName(requiredViewport, sequence, checkpointName);
+    const actual = capturedByName.get(file);
+    if (!actual) {
+      scenarioFailures.push(`${requiredViewport}: missing ${gate.label} scenario screenshot ${file}`);
+    } else if (!Number.isFinite(actual.bytes) || actual.bytes <= 0) {
+      scenarioFailures.push(`${requiredViewport}: empty ${gate.label} scenario screenshot ${file}`);
+    } else if (actual.width !== viewport?.width) {
+      scenarioFailures.push(`${requiredViewport}: ${gate.label} scenario screenshot ${file} has width ${actual.width}, expected ${viewport?.width}`);
     }
   }
 }
