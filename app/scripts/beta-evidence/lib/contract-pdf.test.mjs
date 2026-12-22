@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { deflateSync } from "node:zlib";
-import { extractPdfText, verifyContractPdfDownload } from "./contract-pdf.mjs";
+import { extractPdfText, pdfProseIncludes, verifyContractPdfDownload } from "./contract-pdf.mjs";
 
 const contractId = "1643d999-509c-4742-8d68-46c6a9129d55";
 const baseUrl = "https://tradeos-costbook-web-fixture.vercel.app";
@@ -86,4 +86,13 @@ test("requires a contract UUID before any request", async () => {
     }),
   );
   assert.equal(called, false);
+});
+
+test("prose assertions survive PDF line wrapping of long scope text", () => {
+  const scope = "S055 certification scope abc123: remove glued-down linoleum and install the flooring material allowance.";
+  const wrapped = "S055 certification scope abc123: remove glued-down\nlinoleum and install the flooring material\nallowance.";
+  assert.equal(wrapped.includes(scope), false);
+  assert.equal(pdfProseIncludes(wrapped, scope), true);
+  assert.equal(pdfProseIncludes(wrapped, "install the flooring material allowance."), true);
+  assert.equal(pdfProseIncludes(wrapped, "install the carpet allowance."), false);
 });

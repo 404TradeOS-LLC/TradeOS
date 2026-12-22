@@ -190,6 +190,21 @@ function contentStreams(pdf) {
   return streams;
 }
 
+/**
+ * Layout-whitespace-normalized text for prose assertions: the contract
+ * PDF renders scope/terms in a narrow column, so long prose wraps and
+ * extraction joins runs with newlines — a single-line expected string can
+ * never match verbatim. Collapse whitespace on both sides before
+ * comparing; word content and order are still asserted exactly.
+ */
+export function normalizePdfProse(text) {
+  return String(text ?? "").replace(/\s+/g, " ").trim();
+}
+
+export function pdfProseIncludes(pdfText, expected) {
+  return normalizePdfProse(pdfText).includes(normalizePdfProse(expected));
+}
+
 export function extractPdfText(pdf) {
   return extractPdfTextStreams(pdf).join("\n");
 }

@@ -37,7 +37,7 @@ import { chromium } from "playwright";
 import { assertApprovedRcUrl } from "./lib/rc-target.mjs";
 import { VIEWPORTS } from "./lib/evidence-artifacts.mjs";
 import { verifyForeignContractIsolation } from "./lib/foreign-contract.mjs";
-import { verifyContractPdfDownload } from "./lib/contract-pdf.mjs";
+import { pdfProseIncludes, verifyContractPdfDownload } from "./lib/contract-pdf.mjs";
 import {
   bodyText,
   captureSurface,
@@ -878,11 +878,11 @@ try {
     portal: true,
   });
   const signedPdfOk = (pdf) =>
-    pdf.text.includes(projectName) &&
-    pdf.text.includes(scope) &&
-    pdf.text.includes(expectedTotalText) &&
-    pdf.text.includes(`Signed by: ${customerName}`) &&
-    pdf.text.includes("Signed — no further action required");
+    pdfProseIncludes(pdf.text, projectName) &&
+    pdfProseIncludes(pdf.text, scope) &&
+    pdfProseIncludes(pdf.text, expectedTotalText) &&
+    pdfProseIncludes(pdf.text, `Signed by: ${customerName}`) &&
+    pdfProseIncludes(pdf.text, "Signed — no further action required");
   check(
     "signedContractPdfRenders",
     signedPdfOk(staffSignedPdf) && signedPdfOk(portalSignedPdf),
@@ -902,10 +902,10 @@ try {
     portal: true,
   });
   const voidedPdfOk = (pdf) =>
-    pdf.text.includes(projectName) &&
-    pdf.text.includes(expectedTotalText) &&
-    pdf.text.includes("This contract has been voided. No signature is required.") &&
-    !pdf.text.includes("Signed by:");
+    pdfProseIncludes(pdf.text, projectName) &&
+    pdfProseIncludes(pdf.text, expectedTotalText) &&
+    pdfProseIncludes(pdf.text, "This contract has been voided. No signature is required.") &&
+    !pdfProseIncludes(pdf.text, "Signed by:");
   check(
     "voidedContractPdfRenders",
     voidedPdfOk(staffVoidedPdf) && voidedPdfOk(portalVoidedPdf),

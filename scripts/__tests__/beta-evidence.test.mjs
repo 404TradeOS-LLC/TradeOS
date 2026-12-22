@@ -1562,6 +1562,12 @@ test("scenario-session text helpers match real innerText shapes (S069 lesson)", 
   assert.equal(innerTextIncludes(fieldInnerText, "Work briefing"), true);
   assert.equal(innerTextIncludes("Schedule\nCrew\nPLANNING TRAY", "Planning tray"), true);
   assert.equal(innerTextIncludes(fieldInnerText, "Complete job"), false);
+  // RegExp expectations are evaluated as patterns, not stringified
+  // literals (S055 complete-amount check): "$7,105.070" must not satisfy
+  // the cent-exact total, and case-insensitivity still applies.
+  assert.equal(innerTextIncludes("Total $7,105.07 due", /\$7,105\.07(?![0-9])/), true);
+  assert.equal(innerTextIncludes("Total $7,105.070 due", /\$7,105\.07(?![0-9])/), false);
+  assert.equal(innerTextIncludes("SIGNED ON Dec 21", /signed on/), true);
   // Builder currency is cent-exact; CRM/Today money is whole-dollar.
   // Copying an API amount into the wrong surface's text shape is the
   // S054 defect class ($7,105 rendered vs $7,105.07 expected).

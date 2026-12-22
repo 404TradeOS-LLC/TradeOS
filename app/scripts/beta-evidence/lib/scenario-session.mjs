@@ -24,9 +24,19 @@ export function masked(email) {
 
 export const denied = (status) => status === 403 || status === 404;
 
-/** Case-insensitive innerText containment (CSS-uppercased labels safe). */
+/**
+ * Case-insensitive innerText containment (CSS-uppercased labels safe).
+ * A RegExp expectation is evaluated as a pattern (complete-amount checks
+ * like /\$7,105\.07(?![0-9])/ must reject "$7,105.070"), never stringified
+ * into a literal that can never match rendered text.
+ */
 export function innerTextIncludes(bodyText, expected) {
-  return String(bodyText ?? "").toLowerCase().includes(String(expected).toLowerCase());
+  const text = String(bodyText ?? "");
+  if (expected instanceof RegExp) {
+    const flags = expected.flags.includes("i") ? expected.flags : `${expected.flags}i`;
+    return new RegExp(expected.source, flags).test(text);
+  }
+  return text.toLowerCase().includes(String(expected).toLowerCase());
 }
 
 /** Builder/portal currency: Intl USD, cent-exact (builder formatCurrency). */
