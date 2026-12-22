@@ -184,6 +184,43 @@ async function sourceNoticePresent(page) {
   return /sources need a refresh|Some attention sources are unavailable/i.test(text);
 }
 
+/**
+ * Wait until the rendered body text carries every expected string.
+ * A soft navigation updates the URL before the destination's server
+ * content replaces its loading skeleton (the invoice detail route
+ * ships a loading.tsx), so reading bodyText immediately after
+ * waitForURL races the skeleton and can never see the record. The
+ * wait only bounds the race: callers still assert the same strings
+ * afterwards, so a destination that never renders them still fails.
+ */
+async function waitForBodyText(page, expectedTexts) {
+  await page
+    .waitForFunction(
+      (texts) =>
+        texts.every((text) =>
+          (document.body?.innerText ?? "").toLowerCase().includes(text.toLowerCase()),
+        ),
+      expectedTexts,
+      { timeout: 30_000 },
+    )
+    .catch(() => {});
+}
+
+/**
+ * Restricted-source labels ("Commercial queues", "Site visits", ...)
+ * render inside the closed "Workspace capabilities and access"
+ * disclosure; innerText excludes collapsed <details> content, so the
+ * disclosure must be expanded before those labels can be asserted.
+ */
+async function expandCapabilitiesDisclosure(page) {
+  const summary = page
+    .locator("summary")
+    .filter({ hasText: "Workspace capabilities and access" })
+    .first();
+  await summary.scrollIntoViewIfNeeded();
+  await summary.click();
+}
+
 /** Open a board row's context dialog and return its canonical link href. */
 async function dialogHref(page, opener, actionText) {
   await opener.scrollIntoViewIfNeeded();
@@ -572,11 +609,20 @@ try {
   await expectCount(invoiceLink, 1, "S060 overdue invoice Record payment link");
   await invoiceLink.click();
   await ownerPage.waitForURL(new RegExp(`/projects/${projectId}/invoices/${invoice.body.id}`), { timeout: 60_000 });
+  // waitForURL resolves on the soft-navigation URL change while the
+  // invoice route's loading skeleton is still rendered; wait for the
+  // seeded record itself (run 51093746967 read the skeleton and
+  // failed this leg with the amount format already exact).
+  await waitForBodyText(ownerPage, [
+    `Invoice #${invoice.body.invoiceNumber}`,
+    formatUsdCentExact(invoiceAmount),
+  ]);
   const invoicePageText = await bodyText(ownerPage);
   check(
     "invoiceDestinationCanonical",
     innerTextIncludes(invoicePageText, `Invoice #${invoice.body.invoiceNumber}`) &&
-      innerTextIncludes(invoicePageText, formatUsdCentExact(invoiceAmount)),
+      innerTextIncludes(invoicePageText, formatUsdCentExact(invoiceAmount)) &&
+      (await ownerPage.locator("#record-payment").count()) === 1,
     "invoice destination did not land on the seeded invoice with its amount",
   );
 
@@ -591,11 +637,19 @@ try {
   }
   await goto(ownerPage, "/dashboard/needs-you");
   await ownerPage.getByLabel("Search attention items").fill(suffix);
-  await ownerPage.waitForFunction(
-    (title) => (document.body?.innerText ?? "").includes(title),
-    blockedTaskTitle,
-    { timeout: 30_000 },
-  );
+  // Wait for the searched queue to settle on the post-mutation truth
+  // (blocked row present, completed row gone) instead of reading the
+  // pre-filter list; the assertion below is unchanged.
+  await ownerPage
+    .waitForFunction(
+      ([blocked, completed]) => {
+        const text = document.body?.innerText ?? "";
+        return text.includes(blocked) && !text.includes(completed);
+      },
+      [blockedTaskTitle, overdueTaskTitle],
+      { timeout: 30_000 },
+    )
+    .catch(() => {});
   const afterCompleteText = await bodyText(ownerPage);
   check(
     "mutationRefreshTaskCompleted",
@@ -610,15 +664,21 @@ try {
   }
   await goto(ownerPage, "/dashboard/needs-you");
   await ownerPage.getByLabel("Search attention items").fill(suffix);
-  await ownerPage.waitForFunction(
-    (title) => (document.body?.innerText ?? "").includes(title),
-    blockedTaskTitle,
-    { timeout: 30_000 },
-  );
+  await ownerPage
+    .waitForFunction(
+      ([blocked, voidedRow]) => {
+        const text = document.body?.innerText ?? "";
+        return text.includes(blocked) && !text.includes(voidedRow);
+      },
+      [blockedTaskTitle, `Invoice #${invoice.body.invoiceNumber} overdue`],
+      { timeout: 30_000 },
+    )
+    .catch(() => {});
   const afterVoidText = await bodyText(ownerPage);
   check(
     "mutationRefreshInvoiceVoided",
-    !innerTextIncludes(afterVoidText, `Invoice #${invoice.body.invoiceNumber} overdue`),
+    !innerTextIncludes(afterVoidText, `Invoice #${invoice.body.invoiceNumber} overdue`) &&
+      innerTextIncludes(afterVoidText, blockedTaskTitle),
     "voided invoice still renders as overdue on Needs You after refresh",
   );
 
@@ -639,6 +699,10 @@ try {
     `technician settings assertion failed: HTTP ${technicianSettings.status}, role=${technicianSettings.body?.currentRole ?? "missing"}`,
   );
   await goto(technicianPage, "/dashboard");
+  // The restricted "Commercial queues" label lives inside the closed
+  // capabilities disclosure, which innerText excludes until expanded.
+  await expandCapabilitiesDisclosure(technicianPage);
+  await waitForBodyText(technicianPage, ["Commercial queues"]);
   const technicianText = await bodyText(technicianPage);
   const technicianHtml = await technicianPage.content();
   // Assigned job + task asserted on the full work surface: the
@@ -681,11 +745,18 @@ try {
   // Shipped source labelling: restricted sources render truthfully in
   // the capabilities disclosure; the independent-failure gap is exact
   // in report.gaps (asserted present, never silently skipped).
+  // Expand the capabilities disclosure: the restricted "Site visits"
+  // label and its message are collapsed <details> content that
+  // innerText excludes (the work-panel subtitle alone must not be
+  // what satisfies this leg).
+  await expandCapabilitiesDisclosure(ownerPage);
+  await waitForBodyText(ownerPage, ["Site visits"]);
   const ownerText = await bodyText(ownerPage);
   check(
     "sourceDegradationGapRecorded",
     innerTextIncludes(ownerText, "Workspace capabilities and access") &&
       innerTextIncludes(ownerText, "Site visits") &&
+      innerTextIncludes(ownerText, "organization-wide visit schedule is not available") &&
       report.gaps.length === 2 &&
       report.gaps[0].includes("independent source failure"),
     "restricted source labelling missing or degradation gap not recorded",
