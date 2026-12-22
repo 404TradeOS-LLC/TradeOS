@@ -381,16 +381,28 @@ try {
   report.records.invoiceId = invoice.body.id;
   report.records.invoiceNumber = invoice.body.invoiceNumber;
 
-  // Dashboard at all four widths: today's job + due-today task render
-  // in Today's Work with their labels; screenshots retained per width.
+  // Dashboard at all four widths: stat labels render on the overview;
+  // screenshots retained per width. The overview preview slices
+  // Today's Work to six rows sorted by start (tasks sort last), so in
+  // a busy org neither the seeded job (earlier-starting org jobs can
+  // outrank it) nor the due-today task is guaranteed a preview row —
+  // both are asserted on the full /dashboard/work surface at the same
+  // widths instead (run 51017430544 proved the preview assertion
+  // cannot hold in the shared TEST Org).
   for (const viewport of evidenceViewports) {
     await goto(ownerPage, "/dashboard");
     await captureSurface({
       page: ownerPage, viewport, sequence: "09v", checkpointName: "s060-today-board",
-      expectedTexts: [todayJobTitle, dueTodayTaskTitle, "Tasks due today", "Needs you"],
+      expectedTexts: ["Today's Work", "Tasks due today", "Needs you"],
       outDir, report,
     });
-    checks[`dashboardTodayBoard${viewport.name}`] = true;
+    await goto(ownerPage, "/dashboard/work");
+    const workText = await bodyText(ownerPage);
+    check(
+      `dashboardTodayBoard${viewport.name}`,
+      innerTextIncludes(workText, todayJobTitle) && innerTextIncludes(workText, dueTodayTaskTitle),
+      `full Today's Work at ${viewport.name}px does not carry the seeded job and due-today task`,
+    );
   }
 
   // Stat agreement: Active jobs equals the dispatch-summary source and
@@ -432,13 +444,17 @@ try {
     "Coming up does not carry the seeded upcoming job",
   );
 
-  // Destinations from the overview board (dialog canonical links).
+  // Destinations (dialog canonical links). The job row is opened from
+  // the full Today's Work surface — the overview preview may not carry
+  // it (six-row slice, above); the estimate row lives on the overview.
+  await goto(ownerPage, "/dashboard/work");
   const jobHref = await dialogHref(ownerPage, ownerPage.locator("button.today-work-row").filter({ hasText: todayJobTitle }).first(), "Open work");
   check(
     "jobDestinationCanonical",
     jobHref === `/dispatch?view=all&q=${encodeURIComponent(todayJob.jobNumber)}`,
     `today job destination is ${jobHref ?? "missing"}, expected dispatch queue for ${todayJob.jobNumber}`,
   );
+  await goto(ownerPage, "/dashboard");
   const estimateHref = await dialogHref(ownerPage, ownerPage.locator("button").filter({ hasText: `${projectName} · ESTIMATE #${draftEstimate.body.revision}` }).first(), "Continue estimate");
   check(
     "estimateDestinationCanonical",
@@ -595,12 +611,18 @@ try {
   await goto(technicianPage, "/dashboard");
   const technicianText = await bodyText(technicianPage);
   const technicianHtml = await technicianPage.content();
+  // Assigned job + task asserted on the full work surface: the
+  // overview preview slices Today's Work to six start-sorted rows
+  // (tasks last), so neither is guaranteed a preview row.
+  await goto(technicianPage, "/dashboard/work");
+  const technicianWorkText = await bodyText(technicianPage);
+  await goto(technicianPage, "/dashboard");
   check(
     "technicianFieldPresentation",
     innerTextIncludes(technicianText, "Field crew") &&
       innerTextIncludes(technicianText, "My active jobs") &&
-      innerTextIncludes(technicianText, todayJobTitle) &&
-      innerTextIncludes(technicianText, dueTodayTaskTitle) &&
+      innerTextIncludes(technicianWorkText, todayJobTitle) &&
+      innerTextIncludes(technicianWorkText, dueTodayTaskTitle) &&
       !innerTextIncludes(technicianText, `Invoice #${invoice.body.invoiceNumber}`) &&
       !innerTextIncludes(technicianText, "awaiting signature") &&
       !innerTextIncludes(technicianText, "Continue working") &&
@@ -611,7 +633,7 @@ try {
   const viewport390 = evidenceViewports.find((entry) => entry.name === "390");
   await captureSurface({
     page: technicianPage, viewport: viewport390, sequence: "09x", checkpointName: "s060-technician-today",
-    expectedTexts: [todayJobTitle, "Field crew"],
+    expectedTexts: ["Field crew", "My active jobs"],
     outDir, report,
   });
 
