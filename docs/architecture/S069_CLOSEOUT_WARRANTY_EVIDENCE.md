@@ -39,7 +39,7 @@ blockers — P1 technician-session punch resolve (manager resolve is the
 certified path; assigned-technician carve-out proven at the database
 boundary) and N6 wrong-role create (no low-permission staff identity
 provisioned) — which per `docs/testing/S069_CLOSEOUT_WARRANTY_EVIDENCE.md`
-never pass or fail the run. The sections below are the original
+never pass or fail the run — the same disposition under which S068 reached DONE (PR #1530). The provisioned permission/tenant-negative cases passed; P1/N6 are stated as BLOCKED, never claimed as passes, and their provisioning remains Billy's. The sections below are the original
 certification contract as written 2026-11-24; §8 records the run.
 
 ## 1. What this certifies
