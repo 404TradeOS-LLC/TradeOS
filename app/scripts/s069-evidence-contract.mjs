@@ -76,7 +76,7 @@ export const NEGATIVE_CASES = Object.freeze([
   Object.freeze({ caseId: "N7", step: "Read a closeout from another organization", expectedStatus: 404, expectedPage: null }),
   Object.freeze({ caseId: "N8", step: "Read / create a closeout unauthenticated", expectedStatus: 401, expectedPage: null }),
   Object.freeze({ caseId: "N9", step: "Resolve an unknown punch item id", expectedStatus: 404, expectedPage: null }),
-  Object.freeze({ caseId: "N10", step: "Customer-portal closeout document POST is rejected (405 — the portal proxy route exports only GET)", expectedStatus: 405, expectedPage: null }),
+  Object.freeze({ caseId: "N10", step: "Customer-portal closeout document POST is rejected (405 — not on the portal POST allowlist)", expectedStatus: 405, expectedPage: null }),
 ]);
 
 // Roles that lack crm.write, per app/domain/contracts.ts

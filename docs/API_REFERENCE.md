@@ -729,8 +729,9 @@ checklist, resolvedPunchCount, openPunchCount, warranties,
 documentHref }` (or `null` when no closeout exists yet), and `GET
 /api/v1/customer-portal/projects/:id/closeout/document` serves the
 rendered closeout packet as `text/html` to the verified portal session.
-The portal exposes no closeout mutation; the web portal proxy route
-exports only `GET`. Portal reads of the closeout tables are
+The portal exposes no closeout mutation; the web portal proxy POST
+handler forwards only the allowlisted proposal accept/decline and
+contract sign mutations and 405s everything else. Portal reads of the closeout tables are
 additionally customer-scoped at the database boundary (restrictive
 `*_customer_portal_scope_policy` on each table), and the portal
 checklist's completed-job evidence comes from the narrow read-only

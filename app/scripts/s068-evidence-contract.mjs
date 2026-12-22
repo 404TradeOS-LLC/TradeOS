@@ -65,7 +65,7 @@ export const NEGATIVE_CASES = Object.freeze([
   Object.freeze({ caseId: "N6", step: "Read / approve a change order unauthenticated", expectedStatus: 401, expectedPage: null }),
   Object.freeze({ caseId: "N7", step: "Approve an unknown change order id", expectedStatus: 404, expectedPage: null }),
   Object.freeze({ caseId: "N8", step: "Create a change order for an unknown project", expectedStatus: 404, expectedPage: null }),
-  Object.freeze({ caseId: "N9", step: "Customer-portal change-order decision POST is rejected (405 — the route exports only GET)", expectedStatus: 405, expectedPage: null }),
+  Object.freeze({ caseId: "N9", step: "Customer-portal change-order decision POST is rejected (405 — not on the portal POST allowlist)", expectedStatus: 405, expectedPage: null }),
 ]);
 
 // Roles that lack billing.write, per app/domain/contracts.ts

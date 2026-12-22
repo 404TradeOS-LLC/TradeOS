@@ -67,7 +67,7 @@ outcome only. All cases run against the sanitized tenant.
 | N6 | Read / approve a change order unauthenticated | 401 |
 | N7 | Approve an unknown change order id | 404 |
 | N8 | Create a change order for an unknown project | 404 |
-| N9 | Customer-portal change-order decision (`POST /api/customer-portal/change-orders/:id/approve`) | 405 — the portal proxy route exports only `GET`, so Next.js rejects the POST before any handler runs; that is the shipped proof no decision action exists on the portal surface. The portal project payload returns `changeOrders: []` |
+| N9 | Customer-portal change-order decision (`POST /api/customer-portal/change-orders/:id/approve`) | 405 — the portal proxy POST handler forwards only the allowlisted proposal accept/decline and contract sign mutations and 405s everything else before any backend call; that is the shipped proof no decision action exists on the portal surface. The portal project payload returns `changeOrders: []` |
 
 ### Blocked step (P1) — customer approve/reject, by design
 

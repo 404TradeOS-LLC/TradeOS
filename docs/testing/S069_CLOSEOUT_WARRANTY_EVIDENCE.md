@@ -81,7 +81,7 @@ outcome only. All cases run against the sanitized tenant.
 | N7 | Read a closeout from another organization | 404 (requires `BETA_FOREIGN_PROJECT_ID`; otherwise NOT-APPLICABLE) |
 | N8 | Read / create a closeout unauthenticated | 401 |
 | N9 | Resolve an unknown punch item id; create a punch item for an unknown project | 404 |
-| N10 | Customer-portal closeout document (`POST /api/customer-portal/projects/:id/closeout/document`) | 405 — the portal proxy route exports only `GET`, so Next.js rejects the POST before any handler runs; that is the shipped proof no mutation action exists on the portal surface. An unauthenticated portal project read must 401 (portal session required) |
+| N10 | Customer-portal closeout document (`POST /api/customer-portal/projects/:id/closeout/document`) | 405 — the portal proxy POST handler forwards only the allowlisted proposal accept/decline and contract sign mutations and 405s everything else before any backend call; that is the shipped proof no closeout mutation action exists on the portal surface. An unauthenticated portal project read must 401 (portal session required) |
 
 ### Blocked step (P1) — technician-session punch resolve, by provisioning
 

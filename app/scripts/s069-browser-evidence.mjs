@@ -63,7 +63,7 @@ import {
 //     handed-off closeout (409), wrong-role create (403), cross-tenant
 //     read (404), unauthenticated read + create (401), unknown ids (404),
 //     and the absent portal document mutation endpoint (405 — the portal
-//     proxy route exports only GET).
+//     proxy POST allowlist excludes it).
 //
 // Bearer-material discipline (hard requirements, not guidance):
 // - The staff session lives in the Playwright storage state the workflow
@@ -1056,9 +1056,10 @@ try {
 
   // N10: the customer portal exposes no closeout mutation endpoint, and
   // its document route is GET-only. An anonymous document POST must 405:
-  // the portal proxy route exports only GET, so Next.js rejects the POST
-  // before any handler runs — that is the shipped proof that no mutation
-  // action exists on the portal surface. An anonymous portal project read
+  // the portal proxy POST handler forwards only the allowlisted proposal
+  // accept/decline and contract sign mutations and 405s everything else
+  // before any backend call — that is the shipped proof that no closeout
+  // mutation action exists on the portal surface. An anonymous portal project read
   // must 401 (portal session required).
   try {
     const anonContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, baseURL: baseUrl });
@@ -1070,7 +1071,7 @@ try {
     const portalProject = await anonContext.request.get(`/api/customer-portal/projects/${project.id}`);
     assert.equal(portalProject.status(), 401, `Unauthenticated portal project read returned ${portalProject.status()} (expected 401)`);
     await anonContext.close();
-    passCase("N10", "portal closeout document POST rejected (405 — route exports only GET); portal project read requires a session (401)");
+    passCase("N10", "portal closeout document POST rejected (405 — not on the portal POST allowlist); portal project read requires a session (401)");
   } catch (error) {
     failCase("N10", error);
   }
