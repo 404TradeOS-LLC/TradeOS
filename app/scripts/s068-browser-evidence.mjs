@@ -39,7 +39,7 @@ import {
 //     re-reject / edit an approved order (409), wrong-role create (403),
 //     cross-tenant read + approve (404), unauthenticated read + approve
 //     (401), unknown ids (404), and the absent portal decision endpoint
-//     (405 — the portal proxy route exports only GET). Customer
+//     (405 — the portal proxy POST allowlist excludes it). Customer
 //     approve/reject is BLOCKED by design (P1, ADR-010)
 //     and is never attempted.
 //
@@ -600,9 +600,10 @@ try {
   // N9: the customer portal exposes no change-order decision endpoint, and
   // its project read carries no change orders (service returns
   // changeOrders: []). An anonymous decision POST must 405: the portal
-  // proxy route exports only GET, so Next.js rejects the POST before any
-  // handler runs — that is the shipped proof that no decision action
-  // exists on the portal surface. An anonymous portal project read must
+  // proxy POST handler forwards only the allowlisted proposal
+  // accept/decline and contract sign mutations and 405s everything else
+  // before any backend call — that is the shipped proof that no decision
+  // action exists on the portal surface. An anonymous portal project read must
   // 401 (portal session required).
   try {
     const anonContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, baseURL: baseUrl });
@@ -614,7 +615,7 @@ try {
     const portalProject = await anonContext.request.get(`/api/customer-portal/projects/${project.id}`);
     assert.equal(portalProject.status(), 401, `Unauthenticated portal project read returned ${portalProject.status()} (expected 401)`);
     await anonContext.close();
-    passCase("N9", "portal change-order decision POST rejected (405 — route exports only GET); portal project read requires a session (401)");
+    passCase("N9", "portal change-order decision POST rejected (405 — not on the portal POST allowlist); portal project read requires a session (401)");
   } catch (error) {
     failCase("N9", error);
   }

@@ -95,8 +95,9 @@ a warranty promise, and not a new role or permission.
   `documentHref`); `GET
   /api/v1/customer-portal/projects/:id/closeout/document` serves the
   rendered packet as `text/html` to the verified portal session. The
-  portal exposes no closeout mutation; the web portal proxy route
-  exports only `GET`. See GAP-2.
+  portal exposes no closeout mutation; the web portal proxy POST
+  handler forwards only the allowlisted proposal accept/decline and
+  contract sign mutations and 405s everything else. See GAP-2.
 - **RLS:** all three tables carry a direct `org_id` with forced RLS
   (`20261124120000_add_closeout_warranty_workspace`). Reads are
   org-scoped for every role; writes are owner/admin/estimator (via
@@ -202,7 +203,7 @@ LIVE-DB columns record what is already proven on the branch.
 | --- | --- | --- | --- | --- | --- |
 | D1 | Portal project page | Customer session | `Closeout handoff` section, status `Handed off`, punch summary, `View closeout document` link, `Read-only` stated, no staff control | Own org+customer | BROWSER F1 |
 | D2 | `GET /customer-portal/projects/:id/closeout/document` | Customer session | `text/html` naming the project, carrying the closeout frame | Own org+customer | BROWSER F2 |
-| D3 | Portal closeout mutation attempt (if any route existed) | Customer session | No such route; the web portal proxy exports only `GET`, so the document POST is a 405 | — | BROWSER N10 — no portal mutation route exists; recorded here so a future route is not mistaken for certified |
+| D3 | Portal closeout mutation attempt (if any route existed) | Customer session | No such route; the web portal proxy POST allowlist excludes it, so the document POST is a 405 | — | BROWSER N10 — no portal mutation route exists; recorded here so a future route is not mistaken for certified |
 
 ### Phase E — downstream snapshot stability
 

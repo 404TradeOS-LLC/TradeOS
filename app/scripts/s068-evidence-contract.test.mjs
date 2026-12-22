@@ -149,8 +149,8 @@ test("covers every required negative case exactly once", () => {
   assert.equal(expectedStatusForCase("N4"), 403);
   assert.equal(expectedStatusForCase("N5"), 404);
   assert.equal(expectedStatusForCase("N6"), 401);
-  // N9 is a 405, not a 404: the portal proxy route exports only GET, so
-  // Next.js rejects the decision POST before any handler runs.
+  // N9 is a 405, not a 404: the portal proxy POST allowlist excludes
+  // change-order decisions, so the handler rejects it before any backend call.
   assert.equal(expectedStatusForCase("N9"), 405);
   assert.throws(() => expectedStatusForCase("N10"), /Unknown negative case/);
 });

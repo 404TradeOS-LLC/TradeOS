@@ -12,6 +12,11 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S055 evidence 405 repair — 2026-12-22
+
+- Retained full `s055` run 50985323241 FAILED at sign-path portal proposal acceptance (HTTP 405, staging `7dd167a4`): the scenario POSTs portal accept/sign to the web catch-all `/api/customer-portal/*`, which exported only `GET`; product mutations use server actions. Repair branch `fix/s055-portal-post-proxy`: POST forwards only the three backend portal-session mutations (proposal accept/decline, contract sign) with body, same-origin guard, and server-stamped signature attribution; all other POSTs stay 405 (S068/S069 negatives preserved; redeem/access-tokens off the portal-cookie surface); backend customer/tenant scoping unchanged. All 38 s055 checks and the negative matrix stay genuinely exercised; no script change.
+- Next: merge at the bar when the deployment guard allows, staging promotion (nine-file delta exact), update `BETA_RC_DEPLOYMENT_SHA`, redispatch retained full `s055`; S055 DONE only on retained PASS. Beta posture unchanged: founder dogfooding only.
+
 ## S055 implementation auto-started — 2026-12-21
 
 - Bounded `s055` Beta Evidence scenario built (38 checks: creation refusals, cent-exact freeze with cent-rendered contract pages, portal review 1440/1024/768/390, portal-UI signature with attribution, sign-replay/void-after-sign/sign-after-void/repeated-void 409 matrix, concurrent sign-vs-void exactly one winner, audit history ordered, staff refresh to signed/voided, signed/voided PDF truth from staff + portal routes, technician 403 matrix, other-customer session scope, run-created foreign-contract positive control, no downstream invoice, ADR-007 no-overclaim copy). No new secret names; S056 technician + foreign-owner fixtures reused; bounded canonical capture stops at the proposal draft.
