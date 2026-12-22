@@ -48,6 +48,7 @@ import {
 
 import { assertAuthenticatedSmokeTenant } from "../../app/scripts/beta-evidence/lib/tenant-identity.mjs";
 import "../../app/scripts/beta-evidence/lib/test-org-fixture.test.mjs";
+import "../../app/scripts/beta-evidence/lib/s060-today.test.mjs";
 import { createdCustomerIdFromUrl } from "../../app/scripts/beta-evidence/lib/customer-detail-url.mjs";
 import { createdProjectIdFromUrl } from "../../app/scripts/beta-evidence/lib/project-detail-url.mjs";
 import { createdProposalIdFromUrl } from "../../app/scripts/beta-evidence/lib/proposal-detail-url.mjs";
@@ -512,6 +513,7 @@ const s057Field = read("app/scripts/beta-evidence/s057-field-evidence.mjs");
 const s058Invoice = read("app/scripts/beta-evidence/s058-invoice-evidence.mjs");
 const s055Contract = read("app/scripts/beta-evidence/s055-contract-evidence.mjs");
 const s054Proposal = read("app/scripts/beta-evidence/s054-proposal-evidence.mjs");
+const s060Today = read("app/scripts/beta-evidence/s060-today-evidence.mjs");
 const s064Assembly = read("app/scripts/beta-evidence/s064-assembly-picker-evidence.mjs");
 const s066FieldWorkspace = read("app/scripts/beta-evidence/s066-field-workspace-evidence.mjs");
 const s067ScheduleVisit = read("app/scripts/beta-evidence/s067-schedule-visit-evidence.mjs");
@@ -531,10 +533,10 @@ test("S052 evidence is opt-in, fixture-gated, and cannot pass without explicit r
   assert.match(workflow, /node scripts\/beta-evidence\/s052-role-evidence\.mjs/);
   assert.equal((workflow.match(/HAS_S052_ADMIN_EMAIL:/g) ?? []).length, 1);
   assert.equal((workflow.match(/BETA_SCENARIO" = "s052"/g) ?? []).length, 2);
-  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s064\|s066\|s067\|beta_pdf>/);
-  assert.match(runner, /\["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
+  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s060\|s064\|s066\|s067\|beta_pdf>/);
+  assert.match(runner, /\["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
   assert.match(runner, /S052 admin and inactive-membership evidence/);
-  assert.match(capture, /\["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\)/);
+  assert.match(capture, /\["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\)/);
   assert.match(capture, /S052 smoke identity is the owner role/);
   assert.match(capture, /s052-customer-created/);
   assert.match(capture, /s052-customer-service-address/);
@@ -587,17 +589,17 @@ test("S052 evidence is opt-in, fixture-gated, and cannot pass without explicit r
 });
 
 test("S056 evidence is opt-in, fixture-gated, and cannot pass without explicit dispatch proof", () => {
-  assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053[\s\S]*- s054[\s\S]*- s055[\s\S]*- s056[\s\S]*- s057[\s\S]*- s058[\s\S]*- s064[\s\S]*- s066[\s\S]*- s067[\s\S]*- beta_pdf/);
+  assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053[\s\S]*- s054[\s\S]*- s055[\s\S]*- s056[\s\S]*- s057[\s\S]*- s058[\s\S]*- s060[\s\S]*- s064[\s\S]*- s066[\s\S]*- s067[\s\S]*- beta_pdf/);
   assert.match(workflow, /BETA_S056_TECHNICIAN_EMAIL: \$\{\{ secrets\.BETA_RC_S056_TECHNICIAN_EMAIL \}\}/);
   assert.match(workflow, /BETA_S056_TECHNICIAN_PASSWORD: \$\{\{ secrets\.BETA_RC_S056_TECHNICIAN_PASSWORD \}\}/);
   assert.match(workflow, /BETA_FOREIGN_JOB_ID: \$\{\{ secrets\.BETA_RC_FOREIGN_JOB_ID \}\}/);
-  assert.match(workflow, /BETA_RC_S056_TECHNICIAN_EMAIL and BETA_RC_S056_TECHNICIAN_PASSWORD are required for the s056\/s057\/s066\/s067 technician evidence/);
-  assert.match(workflow, /BETA_RC_FOREIGN_JOB_ID is required for the s056\/s057\/s066\/s067 cross-tenant job evidence/);
+  assert.match(workflow, /BETA_RC_S056_TECHNICIAN_EMAIL and BETA_RC_S056_TECHNICIAN_PASSWORD are required for the s056\/s057\/s060\/s066\/s067 technician evidence/);
+  assert.match(workflow, /BETA_RC_FOREIGN_JOB_ID is required for the s056\/s057\/s060\/s066\/s067 cross-tenant job evidence/);
   assert.match(workflow, /node scripts\/beta-evidence\/s056-dispatch-evidence\.mjs/);
   assert.equal((workflow.match(/HAS_S056_TECHNICIAN_EMAIL:/g) ?? []).length, 1);
   assert.equal((workflow.match(/BETA_SCENARIO" = "s056"/g) ?? []).length, 2);
   assert.match(runner, /S056 scheduling and dispatch evidence/);
-  assert.match(runner, /S056\/S057\/S066\/S067 only: BETA_S056_TECHNICIAN_EMAIL/);
+  assert.match(runner, /S056\/S057\/S060\/S066\/S067 only: BETA_S056_TECHNICIAN_EMAIL/);
   assert.match(s056Dispatch, /requiredViewportNames = \["1440", "768", "390"\]/);
   assert.match(s056Dispatch, /assertApprovedRcUrl\(baseUrlInput\)/);
   assert.match(s056Dispatch, /BETA_S056_TECHNICIAN_EMAIL is required|\$\{name\} is required for S056 dispatch evidence/);
@@ -615,10 +617,10 @@ test("S056 evidence is opt-in, fixture-gated, and cannot pass without explicit d
   assert.match(s056Dispatch, /s056-dispatch-report\.json/);
   assert.match(s056Dispatch, /browser\.close\(\)\.catch\(\(\) => \{\}\)/);
   assert.doesNotMatch(s056Dispatch, /storageState/);
-  assert.match(isolation, /needsForeignJobFixture = scenario === "s056" \|\| scenario === "s057" \|\| scenario === "s066" \|\| scenario === "s067"/);
+  assert.match(isolation, /needsForeignJobFixture = scenario === "s056" \|\| scenario === "s057" \|\| scenario === "s060" \|\| scenario === "s066" \|\| scenario === "s067"/);
   assert.match(isolation, /foreign job positive control/);
   assert.match(workflow, /HAS_SMOKE_ORG_ID/);
-  assert.match(workflow, /smoke_org_id \(BETA_SMOKE_ORG_ID\) is required for s056\/s057\/s066\/s067/);
+  assert.match(workflow, /smoke_org_id \(BETA_SMOKE_ORG_ID\) is required for s056\/s057\/s060\/s066\/s067/);
   assert.match(validator, /foreign job positive control/);
   assert.match(validator, /foreign job fixture existence and distinct tenant ownership were not proven/);
   assert.match(isolation, /foreign job schedule/);
@@ -1102,10 +1104,10 @@ test("S053 evidence is opt-in and defaults do not change the canonical beta flow
   assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053/);
   assert.match(workflow, /BETA_SCENARIO: \$\{\{ inputs\.scenario \}\}/);
   assert.match(workflow, /BETA_RC_FOREIGN_ESTIMATE_ID is required for the s053 scenario/);
-  assert.match(workflow, /BETA_REQUIRE_SHA_CORRELATION: \$\{\{ inputs\.scenario == 's052' \|\| inputs\.scenario == 's053' \|\| inputs\.scenario == 's054' \|\| inputs\.scenario == 's055' \|\| inputs\.scenario == 's056' \|\| inputs\.scenario == 's057' \|\| inputs\.scenario == 's058' \|\| inputs\.scenario == 's064' \|\| inputs\.scenario == 's066' \|\| inputs\.scenario == 's067' \|\| inputs\.scenario == 'beta_pdf' \|\| inputs\.require_sha_correlation \}\}/);
-  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s064\|s066\|s067\|beta_pdf>/);
+  assert.match(workflow, /BETA_REQUIRE_SHA_CORRELATION: \$\{\{ inputs\.scenario == 's052' \|\| inputs\.scenario == 's053' \|\| inputs\.scenario == 's054' \|\| inputs\.scenario == 's055' \|\| inputs\.scenario == 's056' \|\| inputs\.scenario == 's057' \|\| inputs\.scenario == 's058' \|\| inputs\.scenario == 's060' \|\| inputs\.scenario == 's064' \|\| inputs\.scenario == 's066' \|\| inputs\.scenario == 's067' \|\| inputs\.scenario == 'beta_pdf' \|\| inputs\.require_sha_correlation \}\}/);
+  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s060\|s064\|s066\|s067\|beta_pdf>/);
   assert.match(runner, /const scenario = flagValue\("scenario"\) \|\| process\.env\.BETA_SCENARIO \|\| "canonical"/);
-  assert.match(runner, /BETA_REQUIRE_SHA_CORRELATION: \["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
+  assert.match(runner, /BETA_REQUIRE_SHA_CORRELATION: \["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
   assert.match(capture, /const scenario = process\.env\.BETA_SCENARIO \|\| "canonical"/);
   assert.match(capture, /if \(scenario === "s053" \|\| scenario === "beta_pdf"\)/);
 });
@@ -1666,6 +1668,58 @@ test("S067 evidence is opt-in, fixture-gated, and cannot pass without explicit s
   assert.match(validator, /s067-schedule-visit-report\.json/);
   assert.match(validator, /S067 schedule visit report is stale or belongs to another run/);
   assert.match(validator, /S067 certification requires exact SHA correlation/);
+});
+
+test("S060 evidence is opt-in, fixture-gated, and cannot pass without explicit Today proof", () => {
+  assert.match(workflow, /node scripts\/beta-evidence\/s060-today-evidence\.mjs/);
+  assert.match(workflow, /inputs\.scenario == 's060'/);
+  assert.equal((workflow.match(/BETA_SCENARIO" = "s060"/g) ?? []).length, 2);
+  assert.match(runner, /S060 Today command board evidence/);
+  assert.match(s060Today, /requiredViewportNames = \["1440", "1024", "768", "390"\]/);
+  assert.match(s060Today, /process\.env\.BETA_S056_TECHNICIAN_EMAIL/);
+  assert.doesNotMatch(s060Today, /BETA_S060_/);
+  assert.doesNotMatch(s060Today, /storageState/);
+  for (const checkName of [
+    "baselineStatsCaptured",
+    "todayJobScheduledAssigned",
+    "upcomingJobScheduled",
+    "tasksSeededDueTodayOverdueBlocked",
+    "estimateAndProposalSeeded",
+    "overdueInvoiceSeededSent",
+    "dashboardTodayBoard1440",
+    "dashboardTodayBoard390",
+    "dashboardStatsAgreeWithSources",
+    "dashboardProgressEstimatePresent",
+    "dashboardRecentProposalNotStale",
+    "upcomingContainsSeededJob",
+    "needsYouSeededAttentionLabelled",
+    "needsYouQueueSummaryTruthful",
+    "emptyFilterStateTruthful",
+    "jobDestinationCanonical",
+    "taskDestinationCanonical",
+    "invoiceDestinationCanonical",
+    "estimateDestinationCanonical",
+    "proposalDestinationCanonical",
+    "mutationRefreshTaskCompleted",
+    "mutationRefreshInvoiceVoided",
+    "technicianFieldPresentation",
+    "foreignJobAbsentAndDenied",
+    "sourceDegradationGapRecorded",
+  ]) {
+    assert.match(s060Today, new RegExp(checkName), `s060 script missing check ${checkName}`);
+    assert.match(validator, new RegExp(`"${checkName}"`), `validator missing S060 check ${checkName}`);
+  }
+  // Count truth is baseline-relative / source-cross-checked with the
+  // noticed unavailable marker, never an absolute shared-org total.
+  assert.ok(s060Today.includes("statDeltaIsTruthful"));
+  assert.ok(s060Today.includes("independent source failure"));
+  assert.ok(s060Today.includes("s060-today-board"));
+  assert.ok(s060Today.includes("s060-needs-you"));
+  assert.ok(s060Today.includes("s060-technician-today"));
+  assert.match(s060Today, /s060-today-report\.json/);
+  assert.match(validator, /s060-today-report\.json/);
+  assert.match(validator, /S060 Today report is stale or belongs to another run/);
+  assert.match(validator, /S060 certification requires exact SHA correlation/);
 });
 
 test("S064 evidence is opt-in, fixture-gated, and cannot pass without explicit assembly-picker proof", () => {
