@@ -12,6 +12,19 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S055 implementation auto-started — 2026-12-21
+
+- Bounded `s055` Beta Evidence scenario built (38 checks: creation refusals, cent-exact freeze with cent-rendered contract pages, portal review 1440/1024/768/390, portal-UI signature with attribution, sign-replay/void-after-sign/sign-after-void/repeated-void 409 matrix, concurrent sign-vs-void exactly one winner, audit history ordered, staff refresh to signed/voided, signed/voided PDF truth from staff + portal routes, technician 403 matrix, other-customer session scope, run-created foreign-contract positive control, no downstream invoice, ADR-007 no-overclaim copy). No new secret names; S056 technician + foreign-owner fixtures reused; bounded canonical capture stops at the proposal draft.
+- Reproduced truth defects repaired inside existing contracts: portal contract page rendered "Signed on Not recorded" for voided contracts and the staff completion status said "Awaiting customer signature" when voided; both now render voided truth, pinned by a web contract test. No schema/status/permission change; no real contract or customer action. Decline/expiry remain unclaimed per the readiness contract.
+- Next: merge on exact-head green, staging promotion (nine-file delta exact, guard checked), update `BETA_RC_DEPLOYMENT_SHA`, preflight then retained full `s055` dispatch; S055 DONE only on retained PASS. Beta posture unchanged: founder dogfooding only.
+
+## S058 + S064 DONE, S055 READY — 2026-12-21
+
+- S058 retained full `s058` Beta Evidence run 50906718544 PASSED on staging `977d6053a73b43e887d74c607d9ce15924feee25` (full/staging/synthetic TEST Org, `expected_sha` = staging SHA, `BETA_RC_DEPLOYMENT_SHA` updated to that SHA; implementation #1528 `c4c11a56`). S058 DONE in backlog.
+- S064 retained full `s064` run 50910693241 PASSED on the same staging SHA/inputs. S064 DONE in backlog; S065 dependency satisfied.
+- S066 run 50908133187 and S067 run 50909342731 FAILED on evidence-script soft-navigation races (no product defect); fixes pushed as PR #1541 after the deployment guard cleared. S066/S067 stay IN_REVIEW until retained PASS.
+- S055 promoted sole READY (dep S054 DONE; decline/expiry certify-as-is per Billy Dec 21; plan `docs/architecture/S055_CONTRACT_SIGNATURE_CERTIFICATION_PLAN.md`). S060 and S065 are also dependency-eligible but higher-numbered — PLANNED under the sole-READY invariant, promote in backlog order. S055 implementation auto-started from the chain-prep lane (`0770f877`) onto current main; do not duplicate. Beta posture unchanged: founder dogfooding only.
+
 ## Joist steal-list queued S101–S103 — 2026-12-21
 
 - Billy approved queueing the Joist competitive-parity items (video reviewed 2026-12-21): S101 guided first-run tour (deps S048, S058), S102 deposit + payment-schedule terms on estimate/proposal (deps S054, S058), S103 portal online payments (deps S058, S102; provider decision Billy's, design/sandbox only, live activation/customer money hard-gated on his explicit word). All PLANNED in Phase 16 of `docs/SPRINT_BACKLOG.md`; sprint-count invariants updated 100→103. S058 remains sole READY; beta posture unchanged (founder dogfooding only).
@@ -660,8 +673,8 @@ See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
 
 ## Next Eligible Sprint
 
-Sprint ID: S058
-Eligibility: S058 is `READY` (promoted 2026-12-21; dependencies S053/S054/S057 DONE — S054 retained run 50747217800 PASS 27/27 on staging `d1614bf2`). Auto-start applies: begin implementation without waiting for Billy (not started in the S054 DONE governance PR).
-Dependencies: S053 DONE, S054 DONE, S057 DONE.
-Overlap check: Live open PRs rechecked 2026-12-21: #1513/#1516 held Athena, #1518 S048 docs, #1520 s066/s067/s064 evidence, #1521 Athena test-alert, #1522 follow-up docs — none owns S058; no S058 branch or lane.
-Startup prompt: Implement S058 per `docs/architecture/S058_INVOICE_PAYMENT_CERTIFICATION_PLAN.md` — bounded `s058` Beta Evidence scenario, staging promotion nine-file delta exact, retained full run PASS before DONE. S068/S069 dedicated evidence dispatch proceeds sequentially at exact staging SHA in parallel governance.
+Sprint ID: S055
+Eligibility: S055 is `READY` (promoted 2026-12-21; sole dependency S054 DONE — retained run 50747217800 PASS 27/27 on staging `d1614bf2`; S058/S064 DONE in the same governance PR on retained runs 50906718544/50910693241, staging `977d6053`). Implementation auto-started 2026-12-21 from chain-prep commit `0770f877`; do not duplicate it. S060/S065 dependency-eligible but PLANNED behind sole-READY S055.
+Dependencies: S054 DONE.
+Overlap check: Live open PRs rechecked 2026-12-21: #1513/#1537/#1538, all do-not-merge holds, none owns S055.
+Startup prompt: Land S055 per `docs/architecture/S055_CONTRACT_SIGNATURE_CERTIFICATION_PLAN.md` — bounded `s055` Beta Evidence scenario (decline/expiry certify-as-is), staging promotion nine-file delta exact when the deployment guard clears, retained full run PASS before DONE. Then promote S060.

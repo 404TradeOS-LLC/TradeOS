@@ -220,9 +220,44 @@ function defaultFooterNote(brand: DocumentFrameBrand) {
 
 function getFrameCss() {
   if (cachedFrameCss) return cachedFrameCss;
-  const cssPath = path.resolve(process.cwd(), "modules/documents/frame.css");
-  cachedFrameCss = fs.readFileSync(cssPath, "utf8");
+  cachedFrameCss = fs.readFileSync(resolveFrameCssPath(), "utf8");
   return cachedFrameCss;
+}
+
+// The deployed Vercel function does not lay files out relative to the
+// project Root Directory (app/): @vercel/node keys every traced/included
+// file relative to the repository root, so frame.css (bundled via
+// app/vercel.json includeFiles, #1529) lands at
+// /var/task/app/modules/documents/frame.css while process.cwd() is
+// /var/task. Resolving only cwd + "modules/documents/frame.css" therefore
+// ENOENTs in deployed functions even with the includeFiles entry present
+// (S069 evidence run 50917554772, staff + portal closeout document 500).
+// Resolve module-relative first — that covers the source layout and the
+// deployed layout — and retain the cwd and compiled dist/ candidates as
+// compatibility fallbacks, mirroring vendoredKnowledgeEngineRoot() in
+// modules/knowledge-runtime/loader.ts.
+export function resolveFrameCssPath(cwd: string = process.cwd(), dirname: string = __dirname): string {
+  const candidates = [
+    path.join(dirname, "frame.css"),
+    path.resolve(cwd, "app/modules/documents/frame.css"),
+    path.resolve(cwd, "modules/documents/frame.css"),
+    path.resolve(dirname, "../../../modules/documents/frame.css"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      fs.statSync(candidate);
+      return candidate;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        // Preserve real filesystem errors (permissions, I/O) instead of
+        // masking them as a missing stylesheet or silently falling through
+        // to a later candidate.
+        throw new Error(`Unable to inspect document frame CSS candidate: ${candidate}`, { cause: error });
+      }
+    }
+  }
+  throw new Error(`Unable to locate document frame CSS. Tried: ${candidates.join(", ")}`);
 }
 
 function escapeHtml(value: string) {

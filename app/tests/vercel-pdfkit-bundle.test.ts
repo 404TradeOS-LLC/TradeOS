@@ -16,10 +16,15 @@ describe("Vercel PDFKit bundle", () => {
     // modules/documents/fonts at runtime; without the glob the Vercel
     // bundle would silently fall back to Helvetica in production.
     expect(includeFiles).toContain("modules/documents/fonts/**");
-    // Document frame CSS: renderDocumentFrameHtml reads
-    // modules/documents/frame.css from process.cwd() at runtime; without
-    // it the deployed function 500s ENOENT (S069 evidence runs
-    // 50754517532/50759854258, staff + portal closeout document).
+    // Document frame CSS: renderDocumentFrameHtml reads frame.css at
+    // runtime; without this glob the deployed function 500s ENOENT
+    // (S069 evidence runs 50754517532/50759854258, staff + portal
+    // closeout document). Note @vercel/node keys bundled files relative
+    // to the repository root, so the file lands at
+    // /var/task/app/modules/documents/frame.css — resolveFrameCssPath in
+    // modules/documents/frame.ts resolves module-relative for exactly
+    // that layout (run 50917554772 proved cwd-relative still ENOENTs
+    // with this entry present).
     expect(includeFiles).toContain("modules/documents/frame.css");
   });
 });
