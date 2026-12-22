@@ -140,7 +140,13 @@ recording mutation or invent a pay-now action.
 
 Staff preview PDFs continue to use the authenticated document proxy. Public
 PDFs use `/api/customer-portal/*`, which forwards only the HttpOnly portal
-session to the backend. The server-side document generators resolve canonical
+session to the backend. The same catch-all forwards POST only for the three
+backend portal-session mutations (proposal accept/decline, contract sign),
+behind the same-origin mutation guard, with server-observed signature
+IP/UA attribution stamped over any client-supplied values; every other
+POST is 405, so no other portal mutation (change-order decision, closeout
+write, redeem, access-token issue/revoke) is reachable through the
+portal-session cookie surface. The server-side document generators resolve canonical
 organization branding; no client-selected organization is accepted.
 
 Portal invoice loading uses the shared document-detail skeleton with an
