@@ -33,8 +33,13 @@ containing this scenario. Plan:
    task, overdue invoice) — or the unavailable marker `—` with a source
    notice when a queue cap makes the total unknowable. A partial count
    presented as a total fails.
-3. Today board renders the seeded today Job and due-today task at
-   1440/1024/768/390 (`s060-today-board`); Continue working carries the
+3. Today board renders its stat labels at 1440/1024/768/390
+   (`s060-today-board`), and the full Today's Work surface
+   (`/dashboard/work`) renders the seeded Job and due-today task at the
+   same widths — the overview preview slices Today's Work to six
+   start-sorted rows (tasks last), so neither record is guaranteed a
+   preview row in a busy org by design (task proven run 51017430544;
+   job rank is not fixture-controlled); Continue working carries the
    draft estimate; Coming up carries the upcoming Job; the just-sent
    proposal is not mislabelled stale on the overview.
 4. Needs You (1440/390, `s060-needs-you`) labels the overdue/blocked
