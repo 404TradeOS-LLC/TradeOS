@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { orgDateKey, shiftDateKey, statDeltaIsTruthful, statIsTruthful } from "./s060-today.mjs";
+import { needsYouSeededDelta, orgDateKey, shiftDateKey, statDeltaIsTruthful, statIsTruthful } from "./s060-today.mjs";
 
 test("orgDateKey uses the organization calendar day, not UTC", () => {
   // 2026-12-22T04:30Z is still 2026-12-21 in America/Indianapolis (EST).
@@ -21,6 +21,13 @@ test("statIsTruthful accepts exact counts and noticed unavailable markers only",
   assert.equal(statIsTruthful("—", 7, true), true);
   assert.equal(statIsTruthful("—", 7, false), false);
   assert.equal(statIsTruthful("0", 7, true), false);
+});
+
+test("needsYouSeededDelta counts the today job once its start has passed", () => {
+  const start = Date.parse("2026-12-22T05:00:00.000Z");
+  assert.equal(needsYouSeededDelta(start, start - 1), 3);
+  assert.equal(needsYouSeededDelta(start, start), 3);
+  assert.equal(needsYouSeededDelta(start, start + 1), 4);
 });
 
 test("statDeltaIsTruthful requires the exact seeded delta or a noticed marker", () => {

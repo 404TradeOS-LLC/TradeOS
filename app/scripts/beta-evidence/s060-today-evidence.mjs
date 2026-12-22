@@ -30,7 +30,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { assertApprovedRcUrl } from "./lib/rc-target.mjs";
 import { VIEWPORTS } from "./lib/evidence-artifacts.mjs";
-import { orgDateKey, shiftDateKey, statDeltaIsTruthful, statIsTruthful } from "./lib/s060-today.mjs";
+import { needsYouSeededDelta, orgDateKey, shiftDateKey, statDeltaIsTruthful, statIsTruthful } from "./lib/s060-today.mjs";
 import {
   bodyText,
   captureSurface,
@@ -407,7 +407,9 @@ try {
 
   // Stat agreement: Active jobs equals the dispatch-summary source and
   // the exact +2 seeded delta; Tasks due today +1 and Needs you +3
-  // (overdue task, blocked task, overdue invoice) or the noticed "—".
+  // (overdue task, blocked task, overdue invoice), +4 once the seeded
+  // today Job's start has passed and it adds its overdue-work row
+  // (needsYouSeededDelta; run 51029851349), or the noticed "—".
   await ownerPage.setViewportSize({ width: 1440, height: 1000 });
   await goto(ownerPage, "/dashboard");
   const afterStats = await readStats(ownerPage);
@@ -420,7 +422,7 @@ try {
       statIsTruthful(afterStats["Active jobs"], afterSummary.body.activeJobs, notice) &&
       afterSummary.body.activeJobs - baselineSummary.body.activeJobs === 2 &&
       statDeltaIsTruthful(baselineStats["Tasks due today"], afterStats["Tasks due today"], 1, notice) &&
-      statDeltaIsTruthful(baselineStats["Needs you"], afterStats["Needs you"], 3, notice) &&
+      statDeltaIsTruthful(baselineStats["Needs you"], afterStats["Needs you"], needsYouSeededDelta(window.start, Date.now()), notice) &&
       (afterStats["People scheduled"] === "—" ? notice : Number(afterStats["People scheduled"]) >= 1),
     `dashboard stat agreement failed: baseline=${JSON.stringify(baselineStats)} after=${JSON.stringify(afterStats)} ` +
       `summaryActive=${afterSummary.body?.activeJobs} notice=${notice}`,
