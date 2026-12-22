@@ -1,7 +1,12 @@
 # S069 closeout and warranty browser evidence
 
-Status: PENDING DISPATCH. Tooling built; no run has executed. This file is
-the capture contract, not certification that the journey has passed.
+Status: EXECUTED — retained run 50998709424 (2026-12-22) PASSED on staging
+`08b356fc1cdfc03268d945031c12b3479cb10ec4` (synthetic TEST Org, exact SHA
+correlation): 12 viewports, 19 cases, 2 blocked (P1 technician-session
+resolve and N6 wrong-role create — the named optional-identity blockers
+below; BLOCKED cases never pass or fail the run). This file remains the
+capture contract; the certification record is
+`docs/architecture/S069_CLOSEOUT_WARRANTY_EVIDENCE.md`.
 
 The staff closeout and warranty flow already exists on the S069 branch and
 this sprint certifies it; it does not build a new closeout model. The
@@ -124,9 +129,9 @@ a CI secret, so it cannot be used here).
    warranty); nothing is deleted. The synthetic records are evidence, not
    production data.
 
-### Dispatch prerequisites — PENDING DISPATCH
+### Dispatch prerequisites — satisfied for run 50998709424
 
-Do not dispatch until all of these hold:
+Do not dispatch a re-run until all of these hold:
 
 1. The S069 implementation PR has merged to `main` (the closeout
    ActivityEvents and the attributable actor are part of that PR's backend
