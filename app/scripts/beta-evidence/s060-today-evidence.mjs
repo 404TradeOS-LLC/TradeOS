@@ -677,7 +677,8 @@ try {
   const afterVoidText = await bodyText(ownerPage);
   check(
     "mutationRefreshInvoiceVoided",
-    !innerTextIncludes(afterVoidText, `Invoice #${invoice.body.invoiceNumber} overdue`),
+    !innerTextIncludes(afterVoidText, `Invoice #${invoice.body.invoiceNumber} overdue`) &&
+      innerTextIncludes(afterVoidText, blockedTaskTitle),
     "voided invoice still renders as overdue on Needs You after refresh",
   );
 
