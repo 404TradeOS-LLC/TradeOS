@@ -287,10 +287,33 @@ try {
     });
     await fieldLink.click();
     await technicianPage.waitForURL(new RegExp(`/field\\?job=${jobId}$`), { timeout: 60_000 });
-    await technicianPage.waitForLoadState("networkidle");
+    // The row link is a Next.js soft navigation into a route with a
+    // loading.tsx skeleton: the URL updates (and networkidle can resolve
+    // on the prefetched shell) before the selected job renders, so a
+    // one-shot body read races the skeleton (run 50908133187 failed at
+    // 390px with the link, label, and URL all correct). Wait for the
+    // rendered job title — or a terminal error state, so a genuine
+    // product failure still fails fast with the landed text attached.
+    await technicianPage
+      .waitForFunction(
+        (title) => {
+          const text = document.body?.innerText ?? "";
+          return (
+            text.toLowerCase().includes(title.toLowerCase()) ||
+            /couldn't load this job|no assigned jobs/i.test(text)
+          );
+        },
+        jobTitle,
+        { timeout: 60_000 },
+      )
+      .catch(() => {});
     const landedText = await bodyText(technicianPage);
     if (!innerTextIncludes(landedText, jobTitle)) {
-      throw new Error(`S066 Project Job row at ${viewportName}px did not land on the selected Field job`);
+      const excerpt = landedText.replace(/\s+/g, " ").slice(0, 300);
+      throw new Error(
+        `S066 Project Job row at ${viewportName}px did not land on the selected Field job ` +
+          `(url=${technicianPage.url()}, landed="${excerpt}")`,
+      );
     }
     checks[`projectJobRowLinksToField${viewportName}`] = true;
   }

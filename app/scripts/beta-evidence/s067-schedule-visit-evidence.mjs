@@ -330,15 +330,43 @@ try {
   await expectCount(captureLink, 1, "S067 Project Job capture-site-visit link");
   await captureLink.click();
   await ownerPage.waitForURL(new RegExp(`/projects/${projectId}/intake\\?job=${jobId}$`), { timeout: 60_000 });
-  await ownerPage.waitForLoadState("networkidle");
+  // The row link is a Next.js soft navigation into a route with a
+  // loading.tsx skeleton ("Loading Site Visit"): the URL updates (and
+  // networkidle can resolve on the prefetched shell) before the linked
+  // Job section and capture form render, so a one-shot body read races
+  // the skeleton (run 50909342731 failed here with the link and URL
+  // correct and every earlier check green; same pattern as S066 run
+  // 50908133187). Wait for the rendered linkage — title, linked-capture
+  // copy, and hidden jobId together — or a terminal unavailable/error
+  // state, so a genuine product failure still fails with the landed
+  // text attached instead of a bare conflated message.
+  await ownerPage
+    .waitForFunction(
+      ({ title, expectedJobId }) => {
+        const text = document.body?.innerText ?? "";
+        const lower = text.toLowerCase();
+        const hidden = document.querySelector('input[name="jobId"]');
+        return (
+          (lower.includes(title.toLowerCase()) &&
+            lower.includes("finish visit will keep this capture linked to the job.") &&
+            hidden?.value === expectedJobId) ||
+          /scheduled job context is unavailable|couldn't load|unable to load/i.test(text)
+        );
+      },
+      { title: jobTitle, expectedJobId: jobId },
+      { timeout: 60_000 },
+    )
+    .catch(() => {});
   const intakeText = await bodyText(ownerPage);
   const hiddenJobId = await ownerPage.locator('input[name="jobId"]').first().inputValue().catch(() => null);
+  const intakeExcerpt = intakeText.replace(/\s+/g, " ").slice(0, 300);
   check(
     "projectJobCaptureLinkForwardsContext",
     innerTextIncludes(intakeText, jobTitle) &&
       innerTextIncludes(intakeText, "Finish Visit will keep this capture linked to the Job.") &&
       hiddenJobId === jobId,
-    "linked intake did not forward the Job context into the capture form",
+    "linked intake did not forward the Job context into the capture form " +
+      `(url=${ownerPage.url()}, hiddenJobId=${hiddenJobId ?? "missing"}, landed="${intakeExcerpt}")`,
   );
 
   // Finish the linked visit through the shipped form; the persisted
