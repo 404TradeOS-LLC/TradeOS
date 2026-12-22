@@ -40,9 +40,11 @@ classification for the promotion: `NEW_WORK_REQUIRED`.
 
 ## Scope
 
-The Today surface on main is `OwnerDashboardHeader` +
-`TodayCommandBoard` (Now / Needs you / Coming up / Money) with truthful
-partial/unavailable states (S061 implementation reconciliation). S060
+The Today surface on main is `TodayExperience`
+(`web/src/components/dashboard/today-experience.tsx`), rendered by
+`web/src/app/(app)/dashboard/page.tsx` from `loadTodayData()`
+(`web/src/lib/today-data.ts`), with truthful partial/unavailable states
+(S061 implementation reconciliation). S060
 certifies that what Today shows is the same truth the source records
 hold: counts, labels, amounts, and destinations agree with customer,
 estimate/proposal, Job/schedule, task, activity, invoice, and payment
