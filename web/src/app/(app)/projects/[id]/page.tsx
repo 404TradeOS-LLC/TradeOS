@@ -3,6 +3,7 @@ import { ProjectHeader } from "@/components/projects/project-header";
 import { ProjectSidebar } from "@/components/projects/project-sidebar";
 import { ProjectWorkspace } from "@/components/projects/project-workspace";
 import { ProjectWorkspaceTabs, resolveProjectWorkspaceTab } from "@/components/projects/project-workspace-tabs";
+import { ProjectTakeoffPanel } from "@/components/projects/project-takeoff-panel";
 import { getProjectTaskAssignees, getOrganizationSettings, getProject, getProjectCloseout, getJobCostSummary, listJobExpenses, listPunchItems, listWarranties, ApiClientError } from "@/lib/api";
 import { buildStatusCheckUrl, isValidIdempotencyKey, PROPOSAL_STATUS_CHECK_LIST_ERROR } from "@/lib/proposal-status-check";
 import { buttonVariants } from "@/components/ui/button";
@@ -281,6 +282,18 @@ export default async function ProjectDetailPage({
           jobs={project.jobs}
         />
       </div>
+
+      {activeTab === "overview" ? (
+        <ProjectTakeoffPanel
+          projectId={project.id}
+          estimates={project.estimates.map((estimate) => ({
+            id: estimate.id,
+            version: estimate.version,
+            status: estimate.status,
+          }))}
+          canWrite={canEditProject}
+        />
+      ) : null}
     </div>
   );
 }

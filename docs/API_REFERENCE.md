@@ -742,6 +742,40 @@ is untouched. Each rendered warranty frame shows the recorded expiry
 ("Expires", from `endsAt`) and "Not recorded" when none was recorded;
 the portal handoff section shows the same ("Coverage ends …").
 
+### Project quantity takeoff (S065)
+
+Mounted at `/api/v1/projects` (`app/backend/routes/projectTakeoff.routes.ts`,
+`app/modules/project-takeoff/service.ts`). Reads require `crm.read`;
+writes require `crm.write` (owner, admin, dispatcher, legacy estimator);
+no new permission is introduced. A takeoff is project-scoped
+contractor-entered dimensions/quantities only — no plan parsing or AI
+measurement. The server calculates every quantity from the entered
+inputs (`app/modules/project-takeoff/calculation.ts`, reusing the
+assembly measurement contract) and stores inputs + formula + quantity
+per line; client-supplied quantities are never trusted. Editing appends
+a new immutable revision and returns the takeoff to `draft`.
+
+- `GET /projects/:projectId/takeoffs` — takeoffs with all revisions and
+  applications, org-scoped.
+- `POST /projects/:projectId/takeoffs` — body `{ name, lines[], note? }`;
+  each line `{ key, label, method, inputs, assemblyId? }` with method
+  `area_rect` | `linear_run` | `count` | `volume_rect` | `direct`.
+  Creates revision 1 in `draft`. `201`.
+- `GET /projects/:projectId/takeoffs/:takeoffId` — one takeoff.
+- `POST /projects/:projectId/takeoffs/:takeoffId/revisions` — body
+  `{ lines[], note? }`; appends revision N+1, status back to `draft`.
+  Prior revisions are retained.
+- `POST /projects/:projectId/takeoffs/:takeoffId/status` — body
+  `{ status: "draft" | "reviewed" }`. Review is the verification step
+  required before application.
+- `POST /projects/:projectId/takeoffs/:takeoffId/apply` — body
+  `{ estimateId, lineKeys? }`. Explicit reviewed application: only the
+  current revision of a `reviewed` takeoff, only assembly-mapped lines,
+  only into a draft estimate of the same project, through the existing
+  Estimate Engine reviewed-add path with provenance sourceKey
+  `takeoff:<takeoffId>:r<revision>:<lineKey>` per estimate line.
+  Idempotent per revision + estimate. `201`; `409` for a draft takeoff.
+
 ### Crew groups (beta fix-list item 16)
 
 Mounted at `/api/v1` (`app/backend/routes/crewGroups.routes.ts`,
