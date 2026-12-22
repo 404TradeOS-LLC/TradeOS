@@ -1717,6 +1717,14 @@ test("S060 evidence is opt-in, fixture-gated, and cannot pass without explicit T
   assert.ok(s060Today.includes("s060-needs-you"));
   assert.ok(s060Today.includes("s060-technician-today"));
   assert.match(s060Today, /s060-today-report\.json/);
+  // The estimate create response carries `version`, not the queue
+  // DTO's `revision` — reading `.revision` searched Continue working
+  // for "ESTIMATE #undefined" (run 51087472064). The seeded draft is
+  // also re-touched before the overview read so it ranks first in the
+  // four-row newest-first Continue-working preview.
+  assert.doesNotMatch(s060Today, /draftEstimate\.body\.revision/);
+  assert.match(s060Today, /ESTIMATE #\$\{draftEstimate\.body\.version\}/);
+  assert.match(s060Today, /draftRetouched/);
   assert.match(validator, /s060-today-report\.json/);
   assert.match(validator, /S060 Today report is stale or belongs to another run/);
   assert.match(validator, /S060 certification requires exact SHA correlation/);
