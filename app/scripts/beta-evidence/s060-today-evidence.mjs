@@ -278,12 +278,17 @@ try {
   report.records.todayJobId = todayJob.id;
   report.records.todayJobNumber = todayJob.jobNumber;
 
-  // Upcoming job: first hours of tomorrow (inside the org week),
-  // unassigned so no technician conflict can refuse it.
+  // Upcoming job: first minute of tomorrow (inside the org week),
+  // unassigned so no technician conflict can refuse it. Coming up is a
+  // six-row preview sorted by start, so seeding at the earliest
+  // tomorrow start ranks the seeded job first deterministically —
+  // accumulated org jobs starting later tomorrow cannot push it out
+  // of the preview (same capped-preview class as runs 51017430544 /
+  // 51087472064).
   const upcomingJob = await seedJob(api, ownerContext, {
     label: "S060", projectId, customerId, serviceAddressId, title: upcomingJobTitle,
   });
-  const upcomingStart = window.todayEnd + 2 * 60 * 60 * 1000;
+  const upcomingStart = window.todayEnd + 60 * 1000;
   const upcomingScheduled = await api(ownerContext, "PUT", `/api/proxy/jobs/${upcomingJob.id}/schedule`, {
     scheduledStart: new Date(upcomingStart).toISOString(),
     scheduledEnd: new Date(upcomingStart + 60 * 60 * 1000).toISOString(),
@@ -347,18 +352,25 @@ try {
   }
   const sentProposal = await api(ownerContext, "POST", `/api/proxy/proposals/${proposal.body.id}/send`, {});
   const draftEstimate = await api(ownerContext, "POST", "/api/proxy/estimates", { projectId });
+  // The create response is an EstimateDTO: the per-project number is
+  // `version` (the queue DTO renames it `revision`, and Today renders
+  // `ESTIMATE #<revision>` from that queue row). Reading `.revision`
+  // here yielded undefined, so the Continue-working assertion searched
+  // for "ESTIMATE #undefined" and could never pass (run 51087472064).
   check(
     "estimateAndProposalSeeded",
     line.status === 201 && checklist.status === 200 && finalized.status === 200 &&
       sentProposal.status === 200 && sentProposal.body?.status === "sent" &&
-      draftEstimate.status === 201 && draftEstimate.body?.status === "draft",
+      draftEstimate.status === 201 && draftEstimate.body?.status === "draft" &&
+      Number.isInteger(draftEstimate.body?.version),
     `estimate/proposal seed failed: line HTTP ${line.status}, finalize HTTP ${finalized.status}, ` +
-      `send HTTP ${sentProposal.status}, draft HTTP ${draftEstimate.status}`,
+      `send HTTP ${sentProposal.status}, draft HTTP ${draftEstimate.status}, ` +
+      `draft version=${draftEstimate.body?.version ?? "missing"}`,
   );
   report.records.estimateId = estimateId;
   report.records.proposalId = proposal.body.id;
   report.records.draftEstimateId = draftEstimate.body.id;
-  report.records.draftEstimateRevision = draftEstimate.body.revision;
+  report.records.draftEstimateVersion = draftEstimate.body.version;
 
   // Overdue invoice: direct line items, past due date, sent so the
   // derived overdue state and balance are Today attention truth.
@@ -405,6 +417,22 @@ try {
     );
   }
 
+  // Continue working is a four-row preview of the draft/ready estimate
+  // queue, newest-activity-first (listOrganizationQueue orders by
+  // updatedAt desc; today-experience slices progress to 4). Re-touch
+  // the seeded draft immediately before the overview read so it ranks
+  // first deterministically: in the shared TEST Org, draft/ready
+  // estimates touched by other work between seeding and this read
+  // could otherwise push it out of the preview. The checklist PATCH
+  // is the shipped contract already used above; it records the review
+  // time and bumps updatedAt without changing status or totals.
+  const draftRetouched = await api(ownerContext, "PATCH", `/api/proxy/estimates/${draftEstimate.body.id}`, {
+    exclusionsReviewed: true,
+  });
+  if (draftRetouched.status !== 200 || draftRetouched.body?.status !== "draft") {
+    throw new Error(`S060 draft estimate re-touch failed: HTTP ${draftRetouched.status}, status=${draftRetouched.body?.status ?? "missing"}`);
+  }
+
   // Stat agreement: Active jobs equals the dispatch-summary source and
   // the exact +2 seeded delta; Tasks due today +1 and Needs you +3
   // (overdue task, blocked task, overdue invoice), +4 once the seeded
@@ -432,7 +460,7 @@ try {
   check(
     "dashboardProgressEstimatePresent",
     innerTextIncludes(dashboardText, "Continue working") &&
-      innerTextIncludes(dashboardText, `${projectName} · ESTIMATE #${draftEstimate.body.revision}`),
+      innerTextIncludes(dashboardText, `${projectName} · ESTIMATE #${draftEstimate.body.version}`),
     "Continue working does not carry the seeded draft estimate",
   );
   check(
@@ -457,7 +485,7 @@ try {
     `today job destination is ${jobHref ?? "missing"}, expected dispatch queue for ${todayJob.jobNumber}`,
   );
   await goto(ownerPage, "/dashboard");
-  const estimateHref = await dialogHref(ownerPage, ownerPage.locator("button").filter({ hasText: `${projectName} · ESTIMATE #${draftEstimate.body.revision}` }).first(), "Continue estimate");
+  const estimateHref = await dialogHref(ownerPage, ownerPage.locator("button").filter({ hasText: `${projectName} · ESTIMATE #${draftEstimate.body.version}` }).first(), "Continue estimate");
   check(
     "estimateDestinationCanonical",
     estimateHref === `/projects/${projectId}/estimates/${draftEstimate.body.id}`,
