@@ -24,7 +24,10 @@ import {
   assertPortalHandoff,
   createReportSkeleton,
   deploymentIdentityPath,
+  EVIDENCE_JOB_SCHEDULE_MAX_ATTEMPTS,
+  evidenceJobScheduleCandidate,
   expectedStatusForCase,
+  isScheduleConflictBody,
   redactBearerMaterial,
   unblockCase,
   validateEvidenceEnv,
@@ -333,18 +336,57 @@ try {
   const technicianUserId = technicianMember.userId;
   assert.ok(technicianUserId, "Active technician member has no userId");
 
-  const scheduledStart = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-  const scheduledEnd = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
-  const job = await staffProxy("POST", "jobs", {
-    projectId: project.id,
-    customerId: customer.id,
-    serviceAddressId: serviceAddress.id,
-    title: `S069 job ${suffix}`,
-    jobType: "General Contracting",
-    scheduledStart,
-    scheduledEnd,
-    technicianIds: [technicianUserId],
-  }, 201);
+  // Collision-proof scheduling (run 50988777360): evidence runs share
+  // this technician and never delete fixtures, so a fixed near-term
+  // window 409s against active jobs left by earlier/sibling runs. Probe
+  // the shipped conflicts endpoint for each run-id-seeded far-future
+  // candidate and advance on conflict — including a 409 race between
+  // probe and create — up to the contract bound. The product conflict
+  // check stays fully in force (no override is ever sent); any other
+  // non-201 still fails closed with the original detail.
+  let job = null;
+  let jobScheduleAttempt = null;
+  for (let attempt = 0; attempt < EVIDENCE_JOB_SCHEDULE_MAX_ATTEMPTS && !job; attempt += 1) {
+    const { scheduledStart, scheduledEnd } = evidenceJobScheduleCandidate({ nowMs: Date.now(), runId, attempt });
+    const probe = await staffProxy(
+      "GET",
+      `schedule/conflicts?technicianId=${technicianUserId}` +
+        `&scheduledFrom=${encodeURIComponent(scheduledStart)}&scheduledTo=${encodeURIComponent(scheduledEnd)}`,
+      undefined,
+      200,
+    );
+    assert.ok(Array.isArray(probe.conflicts), "Schedule conflicts probe did not return a conflicts array");
+    if (probe.conflicts.length > 0) continue;
+    const response = await staffPage.request.fetch(new URL("/api/proxy/jobs", baseUrl).toString(), {
+      method: "POST",
+      headers: { Origin: baseUrl },
+      data: {
+        projectId: project.id,
+        customerId: customer.id,
+        serviceAddressId: serviceAddress.id,
+        title: `S069 job ${suffix}`,
+        jobType: "General Contracting",
+        scheduledStart,
+        scheduledEnd,
+        technicianIds: [technicianUserId],
+      },
+    });
+    const body = await response.json().catch(() => null);
+    if (response.status() === 201) {
+      job = body;
+      jobScheduleAttempt = attempt;
+    } else if (response.status() === 409 && isScheduleConflictBody(body)) {
+      continue;
+    } else {
+      const detail = redactBearerMaterial(JSON.stringify(body ?? {}).slice(0, 300));
+      assert.equal(response.status(), 201, `POST /api/proxy/jobs returned ${response.status()} (expected 201): ${detail}`);
+    }
+  }
+  assert.ok(
+    job,
+    `No conflict-free schedule window for the technician within ${EVIDENCE_JOB_SCHEDULE_MAX_ATTEMPTS} far-future candidates`,
+  );
+  console.log(`Job scheduled conflict-free on attempt ${jobScheduleAttempt} (${job.scheduledStart}..${job.scheduledEnd})`);
   assert.equal(job.status, "scheduled", "A job with a scheduled window must start as scheduled");
   for (const transition of ["dispatch", "start-travel", "arrive", "complete"]) {
     const transitioned = await staffProxy("POST", `jobs/${job.id}/${transition}`, {}, 200);
