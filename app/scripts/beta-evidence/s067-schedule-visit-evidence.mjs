@@ -19,6 +19,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
 import { assertApprovedRcUrl } from "./lib/rc-target.mjs";
+import { waitForSiteVisitByNotes } from "./lib/site-visit-poll.mjs";
 import { VIEWPORTS } from "./lib/evidence-artifacts.mjs";
 import {
   bodyText,
@@ -371,25 +372,36 @@ try {
 
   // Finish the linked visit through the shipped form; the persisted
   // record must carry jobId (read back through the API, never parsed
-  // from rendered text).
+  // from rendered text). createSiteVisitAction redirects back to this
+  // same intake URL, so waitForURL on it is satisfied before the click
+  // and networkidle can resolve before the create commits — run
+  // 50987591947 read the pre-save list exactly that way (HTTP 200,
+  // jobId=missing, every earlier check green). Poll the authoritative
+  // list until the visit with these exact notes persists; the assertion
+  // below is unchanged, and a genuine create failure still fails it,
+  // now with the form alert attached when one rendered.
   await ownerPage.getByLabel("Field notes", { exact: true }).fill(linkedNotes);
   const finishButton = ownerPage.getByRole("button", { name: "Finish Visit", exact: true });
   await expectCount(finishButton, 1, "S067 Finish Visit button");
   await finishButton.click();
-  await ownerPage.waitForURL(new RegExp(`/projects/${projectId}/intake\\?job=${jobId}$`), { timeout: 120_000 });
-  await ownerPage.waitForLoadState("networkidle");
 
-  const visitsAfterLinked = await api(ownerContext, "GET", `/api/proxy/projects/${projectId}/site-visits`);
-  const linkedVisit = (Array.isArray(visitsAfterLinked.body) ? visitsAfterLinked.body : []).find(
-    (visit) => visit.notes === linkedNotes,
+  const visitsAfterLinked = await waitForSiteVisitByNotes(
+    () => api(ownerContext, "GET", `/api/proxy/projects/${projectId}/site-visits`),
+    linkedNotes,
   );
+  const linkedVisit = visitsAfterLinked.visit;
+  const linkedAlert = linkedVisit
+    ? ""
+    : ((await ownerPage.locator('[role="alert"]').first().innerText().catch(() => "")) || "").replace(/\s+/g, " ").slice(0, 200);
   check(
     "linkedVisitJobIdPersisted",
     visitsAfterLinked.status === 200 &&
       Boolean(linkedVisit) &&
       uuidPattern.test(linkedVisit.id ?? "") &&
       linkedVisit.jobId === jobId,
-    `linked visit assertion failed: list HTTP ${visitsAfterLinked.status}, jobId=${linkedVisit?.jobId ?? "missing"}`,
+    `linked visit assertion failed: list HTTP ${visitsAfterLinked.status ?? "unreachable"}, ` +
+      `attempts=${visitsAfterLinked.attempts}, visits=${visitsAfterLinked.visitCount ?? "unknown"}, ` +
+      `jobId=${linkedVisit?.jobId ?? "missing"}${linkedAlert ? `, form alert="${linkedAlert}"` : ""}`,
   );
   report.records.linkedVisitId = linkedVisit.id;
 
@@ -417,12 +429,13 @@ try {
   const projectOnlyHidden = await ownerPage.locator('form input[name="jobId"]').count();
   await ownerPage.getByLabel("Field notes", { exact: true }).fill(projectOnlyNotes);
   await ownerPage.getByRole("button", { name: "Finish Visit", exact: true }).click();
-  await ownerPage.waitForURL(new RegExp(`/projects/${projectId}/intake$`), { timeout: 120_000 });
-  await ownerPage.waitForLoadState("networkidle");
-  const visitsAfterProjectOnly = await api(ownerContext, "GET", `/api/proxy/projects/${projectId}/site-visits`);
-  const projectOnlyVisit = (Array.isArray(visitsAfterProjectOnly.body) ? visitsAfterProjectOnly.body : []).find(
-    (visit) => visit.notes === projectOnlyNotes,
+  // Same redirect-to-self completion race as the linked leg above: poll
+  // for the persisted record instead of trusting the URL/networkidle.
+  const visitsAfterProjectOnly = await waitForSiteVisitByNotes(
+    () => api(ownerContext, "GET", `/api/proxy/projects/${projectId}/site-visits`),
+    projectOnlyNotes,
   );
+  const projectOnlyVisit = visitsAfterProjectOnly.visit;
   await ownerPage.goto(new URL(`/projects/${projectId}?tab=site-visits`, parsedBaseUrl).toString(), {
     waitUntil: "networkidle",
     timeout: 60_000,

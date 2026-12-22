@@ -174,6 +174,49 @@ export function sha256Hex(value) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
+// Collision-proof job scheduling for the Phase A fixture job.
+//
+// The product correctly refuses (409 schedule_conflict /
+// technician_overlap) to double-book a technician against any ACTIVE job
+// (scheduled/dispatched/traveling/on_site/paused). Evidence runs share
+// one TEST Org technician and never delete fixtures, so a fixed
+// now+1h..now+3h window collides with active jobs left by earlier or
+// sibling evidence runs (run 50988777360: s066/s067 ran immediately
+// before s069 on the same staging and the create 409'd before any
+// viewport was captured). S069 does not need a today window — the job
+// is dispatched and completed immediately — so candidates live in a
+// far-future band seeded by the run id, step one day per attempt, and
+// the capture script probes the shipped schedule-conflicts endpoint
+// before each create, advancing on conflict (including a 409 race
+// between probe and create) up to this bound. The product conflict
+// check is never overridden or weakened.
+export const EVIDENCE_JOB_SCHEDULE_MAX_ATTEMPTS = 60;
+export const EVIDENCE_JOB_WINDOW_MS = 2 * 60 * 60 * 1000;
+const EVIDENCE_JOB_DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Deterministic schedule candidate for one attempt: a 2-hour window at
+ * least 30 days out, seeded across a 300-day band by run id so
+ * sequential runs land on different days, stepping one day per attempt
+ * so attempts never overlap each other.
+ */
+export function evidenceJobScheduleCandidate({ nowMs, runId, attempt }) {
+  assert.ok(Number.isFinite(nowMs), "nowMs must be finite");
+  assert.ok(Number.isInteger(attempt) && attempt >= 0, "attempt must be a non-negative integer");
+  const seed = Number.parseInt(sha256Hex(`s069-job-schedule:${runId}`).slice(0, 8), 16);
+  const offsetDays = 30 + (seed % 300) + attempt;
+  const startMs = nowMs + offsetDays * EVIDENCE_JOB_DAY_MS + 60 * 60 * 1000;
+  return {
+    scheduledStart: new Date(startMs).toISOString(),
+    scheduledEnd: new Date(startMs + EVIDENCE_JOB_WINDOW_MS).toISOString(),
+  };
+}
+
+/** True only for the product's schedule-conflict refusal body. */
+export function isScheduleConflictBody(body) {
+  return body?.details?.code === "schedule_conflict";
+}
+
 /**
  * Validate the capture script's environment before any browser, network, or
  * mutation. Returns the normalized run config. URL approval itself lives in
