@@ -30,7 +30,9 @@ containing this scenario. Plan:
 2. Baseline Today stats captured before seeding; after seeding, Active
    jobs equals the dispatch-summary source with the exact +2 seeded
    delta, Tasks due today +1 and Needs you +3 (overdue task, blocked
-   task, overdue invoice) — or the unavailable marker `—` with a source
+   task, overdue invoice), +4 once the seeded today Job's scheduled
+   start has passed and it adds its overdue-work attention row
+   (proven run 51029851349) — or the unavailable marker `—` with a source
    notice when a queue cap makes the total unknowable. A partial count
    presented as a total fails.
 3. Today board renders its stat labels at 1440/1024/768/390

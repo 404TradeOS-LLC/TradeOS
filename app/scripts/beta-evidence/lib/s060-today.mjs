@@ -36,6 +36,18 @@ export function statIsTruthful(rendered, expected, noticePresent) {
   return Number.isInteger(value) && value === expected;
 }
 
+/**
+ * Seeded Needs-you delta: overdue task + blocked task + overdue
+ * invoice = 3, plus the seeded today Job's overdue-work attention row
+ * once its scheduled start has passed (isJobOverdue: in-progress
+ * status with start < now). The conflict-free window search starts at
+ * org midnight, so the job is usually already overdue when stats are
+ * read — run 51029851349 proved +4, not +3.
+ */
+export function needsYouSeededDelta(todayJobStartMs, nowMs) {
+  return 3 + (todayJobStartMs < nowMs ? 1 : 0);
+}
+
 /** Baseline-relative delta truth, same unavailable-marker rule. */
 export function statDeltaIsTruthful(beforeRendered, afterRendered, expectedDelta, noticePresent) {
   if (afterRendered === "—" || beforeRendered === "—") {
