@@ -20,7 +20,7 @@ staging evidence at all: on the staging path the resolver no longer
 consults the variable — it is set but updated only out-of-band (no workflow
 sets it), and a stale value used to fail every staging push before any live
 check ran. The variable is still consulted, as defence in depth, when
-`require_sha_correlation` is set (`s052`, `s053`, `s054`, `s055`, `s056`, `s057`, `s058`, `s060`, `s064`, `s066`, `s067`, `beta_pdf`): if it is
+`require_sha_correlation` is set (`s052`, `s053`, `s054`, `s055`, `s056`, `s057`, `s058`, `s060`, `s064`, `s065`, `s066`, `s067`, `beta_pdf`): if it is
 supplied there and conflicts, the resolver still refuses it.
 `rc-target.json` records `shaCorrelationSource=live-staging-web-api`. Preview correlation retains its
 existing configured-metadata path. This is live configuration/source binding,
@@ -59,15 +59,18 @@ S057 certification scenario section below.
 
 The workflow also supports opt-in `s066` (mobile job action workspace),
 `s067` (scheduling calendar and Site Visit continuity), `s064` (embedded
-assembly picker in estimate Items), and `s060` (Today command board
+assembly picker in estimate Items), `s065` (project planning and
+quantity takeoff), and `s060` (Today command board
 live-data) scenarios. They are certification-only,
 reuse existing fixtures with no new secret (S056 technician + foreign job for
-`s060`/`s066`/`s067`; foreign estimate + foreign owner for `s064`), and require exact
+`s060`/`s066`/`s067`; foreign estimate + foreign owner for `s064`; S056
+technician + foreign project + foreign owner for `s065`), and require exact
 deployment-SHA correlation plus explicit passing scenario evidence before the
 validator can report PASS. Contracts:
 `docs/testing/S066_MOBILE_JOB_WORKSPACE_EVIDENCE.md`,
 `docs/testing/S067_SCHEDULE_VISIT_CONTINUITY_EVIDENCE.md`,
-`docs/testing/S064_ASSEMBLY_PICKER_EVIDENCE.md`, and
+`docs/testing/S064_ASSEMBLY_PICKER_EVIDENCE.md`,
+`docs/testing/S065_PROJECT_TAKEOFF_EVIDENCE.md`, and
 `docs/testing/S060_TODAY_COMMAND_BOARD_EVIDENCE.md`.
 
 The workflow also supports an opt-in `s054` scenario for proposal and
@@ -179,6 +182,7 @@ resolve RC target  ->  authenticate  ->  capture per viewport  ->  validate  -> 
 | S067 schedule/visit | `s067-schedule-visit-evidence.mjs` | For `s067` only, prove canonical conflict/reschedule rules, Dispatch Day/Week visibility, linked Site Visit `jobId` forwarding and history label, project-only intake, and invalid/foreign/technician negatives without persisting storage state |
 | S060 Today board | `s060-today-evidence.mjs` | For `s060` only, prove Today counts/labels/amounts/destinations agree with seeded Job/task/estimate/proposal/invoice sources at 1440/1024/768/390, mutation refresh without stale counts, truthful empty/filter states, technician field presentation, and foreign-job absence/denial without persisting storage state |
 | S064 assembly picker | `s064-assembly-picker-evidence.mjs` | For `s064` only, prove installed-assembly search/preview/quantity/explicit add with provenance and reload persistence, setup-required starter guidance without a write, and foreign-estimate denial without persisting storage state |
+| S065 project takeoff | `s065-takeoff-evidence.mjs` | For `s065` only, prove panel takeoff creation with server-recomputed quantities/formulas, revision immutability, draft-apply refusal, reviewed Estimate Engine apply with sourceKey provenance, reload persistence at 1440/1024/768/390, and technician/portal/foreign-project denial without persisting storage state |
 | Isolate | `tenant-isolation.mjs` | Prove the smoke identity cannot read another tenant's resources |
 | Validate | `validate-artifacts.mjs` | Verify the artifact bundle, emit `metadata.json` and the Actions summary |
 | Orchestrate | `run.mjs` | Local entrypoint (`npm run beta:evidence`) |
@@ -361,17 +365,17 @@ the foreign-resource ids surfaces as the tenant-isolation probe refusing to run.
 | `BETA_RC_S052_ADMIN_PASSWORD` | `BETA_S052_ADMIN_PASSWORD` | secret | `s052-role-evidence.mjs` | `s052` full runs |
 | `BETA_RC_S052_INACTIVE_EMAIL` | `BETA_S052_INACTIVE_EMAIL` | secret | `s052-role-evidence.mjs` | `s052` full runs |
 | `BETA_RC_S052_INACTIVE_PASSWORD` | `BETA_S052_INACTIVE_PASSWORD` | secret | `s052-role-evidence.mjs` | `s052` full runs |
-| `BETA_RC_S056_TECHNICIAN_EMAIL` | `BETA_S056_TECHNICIAN_EMAIL` | secret | `s056-dispatch-evidence.mjs`, `s057-field-evidence.mjs`, `s058-invoice-evidence.mjs`, `s055-contract-evidence.mjs`, `s066-field-workspace-evidence.mjs`, `s067-schedule-visit-evidence.mjs`, `s060-today-evidence.mjs` | `s055`/`s056`/`s057`/`s058`/`s060`/`s066`/`s067` full runs |
-| `BETA_RC_S056_TECHNICIAN_PASSWORD` | `BETA_S056_TECHNICIAN_PASSWORD` | secret | `s056-dispatch-evidence.mjs`, `s057-field-evidence.mjs`, `s058-invoice-evidence.mjs`, `s055-contract-evidence.mjs`, `s066-field-workspace-evidence.mjs`, `s067-schedule-visit-evidence.mjs`, `s060-today-evidence.mjs` | `s055`/`s056`/`s057`/`s058`/`s060`/`s066`/`s067` full runs |
+| `BETA_RC_S056_TECHNICIAN_EMAIL` | `BETA_S056_TECHNICIAN_EMAIL` | secret | `s056-dispatch-evidence.mjs`, `s057-field-evidence.mjs`, `s058-invoice-evidence.mjs`, `s055-contract-evidence.mjs`, `s066-field-workspace-evidence.mjs`, `s067-schedule-visit-evidence.mjs`, `s060-today-evidence.mjs`, `s065-takeoff-evidence.mjs` | `s055`/`s056`/`s057`/`s058`/`s060`/`s065`/`s066`/`s067` full runs |
+| `BETA_RC_S056_TECHNICIAN_PASSWORD` | `BETA_S056_TECHNICIAN_PASSWORD` | secret | `s056-dispatch-evidence.mjs`, `s057-field-evidence.mjs`, `s058-invoice-evidence.mjs`, `s055-contract-evidence.mjs`, `s066-field-workspace-evidence.mjs`, `s067-schedule-visit-evidence.mjs`, `s060-today-evidence.mjs`, `s065-takeoff-evidence.mjs` | `s055`/`s056`/`s057`/`s058`/`s060`/`s065`/`s066`/`s067` full runs |
 | `BETA_RC_FOREIGN_JOB_ID` | `BETA_FOREIGN_JOB_ID` | secret | `s056-dispatch-evidence.mjs`, `s057-field-evidence.mjs`, `tenant-isolation.mjs` | `s056`/`s057` full runs |
 | `BETA_RC_SUPABASE_PROJECT_REF` | `BETA_RC_SUPABASE_PROJECT_REF` | secret | `resolve-rc-target.mjs` | full runs |
-| `BETA_RC_FOREIGN_PROJECT_ID` | `BETA_FOREIGN_PROJECT_ID` | secret | `tenant-isolation.mjs` | full runs (or `_CUSTOMER_ID`) |
+| `BETA_RC_FOREIGN_PROJECT_ID` | `BETA_FOREIGN_PROJECT_ID` | secret | `tenant-isolation.mjs`, `s065-takeoff-evidence.mjs` | full runs (or `_CUSTOMER_ID`); required for `s052`/`s065` |
 | `BETA_RC_FOREIGN_CUSTOMER_ID` | `BETA_FOREIGN_CUSTOMER_ID` | secret | `tenant-isolation.mjs` | full runs (or `_PROJECT_ID`) |
 | `BETA_RC_FOREIGN_ESTIMATE_ID` | `BETA_FOREIGN_ESTIMATE_ID` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs` | required for `s053`/`s054`; API detail denial does not require `_PROJECT_ID`; browser route is optional |
 | `BETA_RC_FOREIGN_PROPOSAL_ID` | `BETA_FOREIGN_PROPOSAL_ID` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs` | required for `beta_pdf`/`s054` |
-| `BETA_RC_FOREIGN_OWNER_EMAIL` | `BETA_FOREIGN_OWNER_EMAIL` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs`, `s058-invoice-evidence.mjs`, `s055-contract-evidence.mjs` | required for `beta_pdf`/`s054`/`s055`/`s056`/`s057`/`s058`/`s060`/`s064`/`s066`/`s067` (foreign fixture positive control) |
-| `BETA_RC_FOREIGN_OWNER_PASSWORD` | `BETA_FOREIGN_OWNER_PASSWORD` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs`, `s058-invoice-evidence.mjs`, `s055-contract-evidence.mjs` | required for `beta_pdf`/`s054`/`s055`/`s056`/`s057`/`s058`/`s060`/`s064`/`s066`/`s067` (foreign fixture positive control) |
-| `BETA_RC_FOREIGN_OWNER_ORG_ID` | `BETA_FOREIGN_OWNER_ORG_ID` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs`, `s058-invoice-evidence.mjs`, `s055-contract-evidence.mjs` | required for `beta_pdf`/`s054`/`s055`/`s056`/`s057`/`s058`/`s060`/`s064`/`s066`/`s067` (foreign fixture positive control) |
+| `BETA_RC_FOREIGN_OWNER_EMAIL` | `BETA_FOREIGN_OWNER_EMAIL` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs`, `s058-invoice-evidence.mjs`, `s055-contract-evidence.mjs` | required for `beta_pdf`/`s054`/`s055`/`s056`/`s057`/`s058`/`s060`/`s064`/`s065`/`s066`/`s067` (foreign fixture positive control) |
+| `BETA_RC_FOREIGN_OWNER_PASSWORD` | `BETA_FOREIGN_OWNER_PASSWORD` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs`, `s058-invoice-evidence.mjs`, `s055-contract-evidence.mjs` | required for `beta_pdf`/`s054`/`s055`/`s056`/`s057`/`s058`/`s060`/`s064`/`s065`/`s066`/`s067` (foreign fixture positive control) |
+| `BETA_RC_FOREIGN_OWNER_ORG_ID` | `BETA_FOREIGN_OWNER_ORG_ID` | secret | `tenant-isolation.mjs`, `s054-proposal-evidence.mjs`, `s058-invoice-evidence.mjs`, `s055-contract-evidence.mjs` | required for `beta_pdf`/`s054`/`s055`/`s056`/`s057`/`s058`/`s060`/`s064`/`s065`/`s066`/`s067` (foreign fixture positive control) |
 | `BETA_RC_BASE_URL` (repository variable) | `BETA_RC_BASE_URL_VARIABLE` | variable | `resolve-rc-target.mjs` | optional |
 | `BETA_RC_DEPLOYMENT_URL` | `BETA_RC_DEPLOYMENT_URL` | variable | `resolve-rc-target.mjs` | optional |
 | `BETA_RC_DEPLOYMENT_SHA` | `BETA_RC_DEPLOYMENT_SHA` | variable | `resolve-rc-target.mjs` | optional |
@@ -402,7 +406,7 @@ export BETA_EXPECTED_ENVIRONMENT=preview
 export BETA_SMOKE_EMAIL="<rc smoke identity>"
 export BETA_SMOKE_PASSWORD="<rc smoke password>"
 export BETA_SMOKE_ORG_LABEL="TradeOS Beta Smoke"
-export BETA_SMOKE_ORG_ID="<smoke organization UUID; required for s054/s055/s056/s057/s058/s060/s064/s066/s067>"
+export BETA_SMOKE_ORG_ID="<smoke organization UUID; required for s054/s055/s056/s057/s058/s060/s064/s065/s066/s067>"
 export BETA_RC_SUPABASE_PROJECT_REF="<non-production project ref>"
 export BETA_RC_FOREIGN_PROJECT_ID="<a project id in another synthetic tenant>"
 
@@ -908,10 +912,10 @@ foreign-estimate Athena draft and apply requests, the scenario fails. Those are
 evidence failures to investigate; the runner must not silently substitute a
 custom line or mark S053 certified.
 
-## S066, S067, S064, and S060 certification scenarios
+## S066, S067, S064, S065, and S060 certification scenarios
 
-The `s066`, `s067`, `s064`, and `s060` scenarios certify already-shipped verticals
-whose certification prerequisites are DONE (S057, S056, S053, and
+The `s066`, `s067`, `s064`, `s065`, and `s060` scenarios certify already-shipped verticals
+whose certification prerequisites are DONE (S057, S056, S053, S053, and
 S051/S052/S056/S058 respectively). Each runs the canonical capture unchanged, then its bounded
 module after the tenant-isolation probe, reusing existing fixtures only and
 forcing exact SHA correlation. The full assertion lists, fixture rules, and
@@ -919,6 +923,7 @@ dispatch commands live in the per-sprint contracts
 (`docs/testing/S066_MOBILE_JOB_WORKSPACE_EVIDENCE.md`,
 `docs/testing/S067_SCHEDULE_VISIT_CONTINUITY_EVIDENCE.md`,
 `docs/testing/S064_ASSEMBLY_PICKER_EVIDENCE.md`,
+`docs/testing/S065_PROJECT_TAKEOFF_EVIDENCE.md`, and
 `docs/testing/S060_TODAY_COMMAND_BOARD_EVIDENCE.md`); the validator fails closed
 on a missing/stale report, any named check not passing, missing screenshots
 at the required widths, missing isolation probes or positive controls, or
@@ -981,6 +986,7 @@ beta-evidence/
   s054-proposal-report.json      # present for s054 scenario
   s060-today-report.json          # present for s060 scenario
   s064-assembly-picker-report.json # present for s064 scenario
+  s065-takeoff-report.json # present for s065 scenario
   s066-field-workspace-report.json # present for s066 scenario
   s067-schedule-visit-report.json  # present for s067 scenario
   1440/ screenshots/ capture-report.json workflow-records.json
