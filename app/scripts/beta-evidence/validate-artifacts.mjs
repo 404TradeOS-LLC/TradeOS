@@ -73,6 +73,7 @@ const s052RoleEvidence = await readJsonIfPresent(path.join(outDir, "s052-role-re
 const s056DispatchEvidence = await readJsonIfPresent(path.join(outDir, "s056-dispatch-report.json"));
 const s057FieldEvidence = await readJsonIfPresent(path.join(outDir, "s057-field-report.json"));
 const s058InvoiceEvidence = await readJsonIfPresent(path.join(outDir, "s058-invoice-report.json"));
+const s055ContractEvidence = await readJsonIfPresent(path.join(outDir, "s055-contract-report.json"));
 const s054ProposalEvidence = await readJsonIfPresent(path.join(outDir, "s054-proposal-report.json"));
 const s064AssemblyEvidence = await readJsonIfPresent(path.join(outDir, "s064-assembly-picker-report.json"));
 const s066FieldWorkspaceEvidence = await readJsonIfPresent(path.join(outDir, "s066-field-workspace-report.json"));
@@ -112,7 +113,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "s054", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -607,12 +608,69 @@ if (scenario === "s054") {
 }
 
 
-// S058/S064/S066/S067 share the bounded-scenario validator shape: exact SHA
+// S055/S058/S064/S066/S067 share the bounded-scenario validator shape: exact SHA
 // correlation, tenant-isolation probes with positive controls, a fresh
 // PASS report carrying every named check, and retained screenshots at
 // the required widths. A missing check, stale report, or missing
 // screenshot fails the scenario; nothing is waived by a canonical pass.
 const boundedScenarioGates = {
+  s055: {
+    label: "S055",
+    shaMessage: "deployment identity: S055 certification requires exact SHA correlation",
+    evidence: s055ContractEvidence,
+    reportFile: "s055-contract-report.json",
+    staleMessage: "contract evidence: S055 contract signature report is stale or belongs to another run",
+    passMessage: "contract evidence: S055 contract signature report did not pass",
+    checkPrefix: "contract evidence: S055 check",
+    probes: ["foreign customer"],
+    checks: [
+      "ownerIdentityVerified",
+      "technicianIdentityVerified",
+      "estimateFinalizedCentExact",
+      "proposalsAcceptedCentExact",
+      "contractFromUnacceptedProposalRefused409",
+      "contractCreatedFromAcceptedProposalCentExact",
+      "secondContractForProposalRefused409",
+      "technicianContractWriteForbidden403",
+      "malformedContractIdRefused400",
+      "portalAccessIssuedAndRedeemed",
+      "portalSessionScopedToCustomer",
+      "portalContractReview1440",
+      "portalContractReview1024",
+      "portalContractReview768",
+      "portalContractReview390",
+      "portalContractApiSameAmountsScope",
+      "customerSignSucceeds",
+      "portalSignedSameTruth",
+      "signedStatePersisted",
+      "signatureAttributionRecorded",
+      "signReplayRefused409",
+      "voidAfterSignRefused409",
+      "voidPendingContractSucceeds",
+      "signAfterVoidRefused409",
+      "repeatedVoidRefused409",
+      "voidAttributionRecorded",
+      "concurrentSignVoidExactlyOneWins",
+      "auditHistoryCompleteOrdered",
+      "contractorViewRefreshesToSigned",
+      "contractorViewRefreshesToVoided",
+      "portalVoidedTruthfulCopy",
+      "signedContractPdfRenders",
+      "voidedContractPdfRenders",
+      "foreignContractFixtureVerified",
+      "foreignContractInvisibleNonActionable",
+      "portalForeignContractDenied",
+      "noDownstreamInvoiceCreated",
+      "noLegalOverclaimCopy",
+    ],
+    screenshots: [
+      ...["1440", "1024", "768", "390"].map((name) => [name, "09v", "s055-portal-review"]),
+      ...["390", "768"].map((name) => [name, "09w", "s055-portal-signed"]),
+      ...["1440", "390"].map((name) => [name, "09x", "s055-staff-signed"]),
+      ...["1440", "390"].map((name) => [name, "09y", "s055-staff-voided"]),
+      ...["768", "390"].map((name) => [name, "09z", "s055-portal-voided"]),
+    ],
+  },
   s058: {
     label: "S058",
     shaMessage: "deployment identity: S058 certification requires exact SHA correlation",
@@ -818,6 +876,21 @@ if (boundedScenarioGates[scenario]) {
       scenarioFailures.push("invoice evidence: foreign invoice fixture existence and distinct tenant ownership were not proven");
     }
   }
+  if (scenario === "s055") {
+    const contractProof = s055ContractEvidence?.foreignContractFixture;
+    const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+    if (contractProof?.fixtureVerified !== true || contractProof?.passed !== true ||
+        !uuid.test(contractProof?.contractId ?? "") || !uuid.test(contractProof?.smokeOrgId ?? "") || !uuid.test(contractProof?.ownerOrgId ?? "") ||
+        contractProof.ownerOrgId.toLowerCase() === contractProof.smokeOrgId.toLowerCase() || ![403, 404].includes(contractProof?.apiStatus)) {
+      scenarioFailures.push("contract evidence: foreign contract fixture existence and distinct tenant ownership were not proven");
+    }
+    // Bounded capture: the canonical pass must not create downstream
+    // contract/invoice state in an s055 run (s054 precedent).
+    if (viewports.some((viewport) =>
+      (viewportReports[viewport.name]?.checkpoints ?? []).some((entry) => entry.name === "downstream-state"))) {
+      scenarioFailures.push("contract evidence: unexpected downstream workflow evidence in bounded s055 capture");
+    }
+  }
   if (scenario === "s064") {
     const estimateProof = s064AssemblyEvidence?.foreignEstimateFixture;
     const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -899,6 +972,7 @@ const metadata = {
     s057FieldEvidence: scenario === "s057" ? (s057FieldEvidence?.result ?? "FAIL") : null,
     s054ProposalEvidence: scenario === "s054" ? (s054ProposalEvidence?.result ?? "FAIL") : null,
     s058InvoiceEvidence: scenario === "s058" ? (s058InvoiceEvidence?.result ?? "FAIL") : null,
+    s055ContractEvidence: scenario === "s055" ? (s055ContractEvidence?.result ?? "FAIL") : null,
     viewports: Object.fromEntries(viewports.map((viewport) => [viewport.width, viewportResult(viewport.name)])),
   },
   screenshotCount: captured.length,

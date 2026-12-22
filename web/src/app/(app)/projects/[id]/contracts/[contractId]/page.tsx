@@ -51,7 +51,7 @@ export default async function ContractDetailPage({ params }: { params: Promise<{
             </div>
             <div className="rounded-xl border border-border/60 bg-muted/20 p-4">
               <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Completion status</div>
-              <div className="mt-2 font-medium">{contract.status === "signed" ? "Signed and ready for invoicing" : "Awaiting customer signature"}</div>
+              <div className="mt-2 font-medium">{contract.status === "signed" ? "Signed and ready for invoicing" : contract.status === "voided" ? "Voided — no signature required" : "Awaiting customer signature"}</div>
               <div className="mt-1 text-sm text-muted-foreground">Attachments reuse the same proposal PDF and project files already stored on the job.</div>
             </div>
           </CardContent>
