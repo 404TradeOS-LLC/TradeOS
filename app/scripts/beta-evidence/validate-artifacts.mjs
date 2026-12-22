@@ -75,6 +75,7 @@ const s057FieldEvidence = await readJsonIfPresent(path.join(outDir, "s057-field-
 const s058InvoiceEvidence = await readJsonIfPresent(path.join(outDir, "s058-invoice-report.json"));
 const s055ContractEvidence = await readJsonIfPresent(path.join(outDir, "s055-contract-report.json"));
 const s054ProposalEvidence = await readJsonIfPresent(path.join(outDir, "s054-proposal-report.json"));
+const s060TodayEvidence = await readJsonIfPresent(path.join(outDir, "s060-today-report.json"));
 const s064AssemblyEvidence = await readJsonIfPresent(path.join(outDir, "s064-assembly-picker-report.json"));
 const s066FieldWorkspaceEvidence = await readJsonIfPresent(path.join(outDir, "s066-field-workspace-report.json"));
 const s067ScheduleVisitEvidence = await readJsonIfPresent(path.join(outDir, "s067-schedule-visit-report.json"));
@@ -113,7 +114,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s064", "s066", "s067", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s066", "s067", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -608,7 +609,7 @@ if (scenario === "s054") {
 }
 
 
-// S055/S058/S064/S066/S067 share the bounded-scenario validator shape: exact SHA
+// S055/S058/S060/S064/S066/S067 share the bounded-scenario validator shape: exact SHA
 // correlation, tenant-isolation probes with positive controls, a fresh
 // PASS report carrying every named check, and retained screenshots at
 // the required widths. A missing check, stale report, or missing
@@ -729,6 +730,53 @@ const boundedScenarioGates = {
       ...["1440", "390"].map((name) => [name, "09s", "s058-staff-overdue"]),
       ...["1440", "390"].map((name) => [name, "09t", "s058-staff-paid"]),
       ...["768", "390"].map((name) => [name, "09u", "s058-portal-paid"]),
+    ],
+  },
+  s060: {
+    label: "S060",
+    shaMessage: "deployment identity: S060 certification requires exact SHA correlation",
+    evidence: s060TodayEvidence,
+    reportFile: "s060-today-report.json",
+    staleMessage: "today evidence: S060 Today report is stale or belongs to another run",
+    passMessage: "today evidence: S060 Today command board report did not pass",
+    checkPrefix: "today evidence: S060 check",
+    probes: ["foreign customer", "foreign job", "foreign job schedule", "foreign job assignment"],
+    foreignJobControl: true,
+    checks: [
+      "ownerIdentityVerified",
+      "technicianIdentityVerified",
+      "baselineStatsCaptured",
+      "todayJobScheduledAssigned",
+      "upcomingJobScheduled",
+      "tasksSeededDueTodayOverdueBlocked",
+      "estimateAndProposalSeeded",
+      "overdueInvoiceSeededSent",
+      "dashboardTodayBoard1440",
+      "dashboardTodayBoard1024",
+      "dashboardTodayBoard768",
+      "dashboardTodayBoard390",
+      "dashboardStatsAgreeWithSources",
+      "dashboardProgressEstimatePresent",
+      "dashboardRecentProposalNotStale",
+      "upcomingContainsSeededJob",
+      "needsYouSeededAttentionLabelled",
+      "needsYouQueueSummaryTruthful",
+      "emptyFilterStateTruthful",
+      "jobDestinationCanonical",
+      "taskDestinationCanonical",
+      "invoiceDestinationCanonical",
+      "estimateDestinationCanonical",
+      "proposalDestinationCanonical",
+      "mutationRefreshTaskCompleted",
+      "mutationRefreshInvoiceVoided",
+      "technicianFieldPresentation",
+      "foreignJobAbsentAndDenied",
+      "sourceDegradationGapRecorded",
+    ],
+    screenshots: [
+      ...["1440", "1024", "768", "390"].map((name) => [name, "09v", "s060-today-board"]),
+      ...["1440", "390"].map((name) => [name, "09w", "s060-needs-you"]),
+      ["390", "09x", "s060-technician-today"],
     ],
   },
   s064: {
@@ -973,6 +1021,7 @@ const metadata = {
     s054ProposalEvidence: scenario === "s054" ? (s054ProposalEvidence?.result ?? "FAIL") : null,
     s058InvoiceEvidence: scenario === "s058" ? (s058InvoiceEvidence?.result ?? "FAIL") : null,
     s055ContractEvidence: scenario === "s055" ? (s055ContractEvidence?.result ?? "FAIL") : null,
+    s060TodayEvidence: scenario === "s060" ? (s060TodayEvidence?.result ?? "FAIL") : null,
     viewports: Object.fromEntries(viewports.map((viewport) => [viewport.width, viewportResult(viewport.name)])),
   },
   screenshotCount: captured.length,

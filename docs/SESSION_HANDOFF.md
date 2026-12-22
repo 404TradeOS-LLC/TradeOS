@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-21
+last_verified: 2026-12-22
 source_of_truth: true
 related_docs:
   - docs/TRADEOS_BIBLE.md
@@ -11,6 +11,14 @@ related_docs:
   - docs/REPOSITORY_GOVERNANCE.md
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
+
+## S055 + S066 + S067 + S069 DONE, S060 READY — 2026-12-22
+
+- S055 retained full `s055` Beta Evidence run 50990812058 PASSED on staging `88d3c81ecaf61aee99b95517427c79f0df0b2455` (contains main `2973c5ed` incl. #1543 portal POST proxy repair; full/staging/synthetic TEST Org, exact SHA correlation; scenario, tenant isolation, 1440/1024/768/390 Overall PASS). S055 DONE in backlog; decline/expiry remain unclaimed.
+- S066 retained full `s066` run 50986259447 PASSED on staging `7dd167a433a342a6a2ed3f0192be2b7c9b951697` (full/staging/TEST Org, exact SHA correlation). S066 DONE in backlog.
+- S067 retained full `s067` run 50997208519 PASSED on staging `08b356fc1cdfc03268d945031c12b3479cb10ec4` (contains #1544 visit-persistence poll; Overall PASS all viewports; `BETA_RC_DEPLOYMENT_SHA` = that SHA). Run 50996185161 failed earlier on a canonical 768 capture locator timeout before the `s067` step; retry passed — evidence-capture flake, not a product defect. S067 DONE in backlog.
+- S069 retained `s069` run 50998709424 PASSED on staging `08b356fc` (contains #1545 scheduling collision-proof): 12 viewports, 19 cases, 2 blocked — P1 technician-session resolve and N6 wrong-role create, both contract-named provisioning BLOCKED cases (manager resolve is the certified path; technician carve-out proven at the DB boundary). Per the S069 evidence contract a PASS requires every non-blocked case to pass, so S069 is DONE in backlog, same disposition as S068.
+- S060 promoted sole READY (deps S051/S052/S056/S058 all DONE; plan `docs/architecture/S060_TODAY_COMMAND_BOARD_CERTIFICATION_PLAN.md`). S065 dependency-eligible but PLANNED behind it in backlog order. Overlap rechecked 2026-12-22: open PRs only #1537/#1538 (CodeQL autofix, do-not-merge holds); no S060 branch or lane. Autonomy classification `NEW_WORK_REQUIRED` for this governance PR. Beta posture unchanged: founder dogfooding only.
 
 ## S055 evidence 405 repair — 2026-12-22
 
@@ -678,8 +686,8 @@ See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
 
 ## Next Eligible Sprint
 
-Sprint ID: S055
-Eligibility: S055 is `READY` (promoted 2026-12-21; sole dependency S054 DONE — retained run 50747217800 PASS 27/27 on staging `d1614bf2`; S058/S064 DONE in the same governance PR on retained runs 50906718544/50910693241, staging `977d6053`). Implementation auto-started 2026-12-21 from chain-prep commit `0770f877`; do not duplicate it. S060/S065 dependency-eligible but PLANNED behind sole-READY S055.
-Dependencies: S054 DONE.
-Overlap check: Live open PRs rechecked 2026-12-21: #1513/#1537/#1538, all do-not-merge holds, none owns S055.
-Startup prompt: Land S055 per `docs/architecture/S055_CONTRACT_SIGNATURE_CERTIFICATION_PLAN.md` — bounded `s055` Beta Evidence scenario (decline/expiry certify-as-is), staging promotion nine-file delta exact when the deployment guard clears, retained full run PASS before DONE. Then promote S060.
+Sprint ID: S060
+Eligibility: S060 is `READY` (promoted 2026-12-22; dependencies S051/S052/S056/S058 all DONE; S055/S066/S067/S069 DONE in the same governance PR on retained runs 50990812058/50986259447/50997208519/50998709424). Auto-start applies: begin implementation without waiting for Billy (not started in this governance PR). S065 dependency-eligible but PLANNED behind sole-READY S060.
+Dependencies: S051 DONE, S052 DONE, S056 DONE, S058 DONE.
+Overlap check: Live open PRs rechecked 2026-12-22: #1537/#1538 only, both do-not-merge CodeQL autofix holds, none owns S060; no S060 branch or lane worktree.
+Startup prompt: Implement S060 per `docs/architecture/S060_TODAY_COMMAND_BOARD_CERTIFICATION_PLAN.md` — bounded `s060` Beta Evidence scenario certifying Today counts/destinations against source records, staging promotion nine-file delta exact when the deployment guard allows, retained full run PASS before DONE. Then promote S065.

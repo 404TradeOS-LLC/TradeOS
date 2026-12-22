@@ -1,7 +1,7 @@
 ---
-status: pending-dispatch
+status: evidence-complete
 owner: platform
-last_verified: 2026-11-24
+last_verified: 2026-12-22
 source_of_truth: false
 related_docs:
   - docs/SPRINT_BACKLOG.md
@@ -29,16 +29,18 @@ related_code:
 
 # S069 — Closeout and Warranty Workspace Certification Evidence
 
-Status: **PENDING DISPATCH**. The backend half (closeout service,
-controller, portal handoff, RLS integration coverage, snapshot-stability
-integration test, S073 matrix entries, browser-evidence tooling) is built
-on branch `feat/s069-closeout-warranty-workspace` (base main `a4144ff0`);
-no authenticated browser run has been dispatched yet, so nothing in this
-document certifies a deployment. Do not cite it as certification until a
-`s069-browser-evidence` run passes and its run id, SHAs, and artifact are
-recorded in §8. Dispatch happens from `main` after this PR merges — no
-browser run is dispatched in this run because staging is mid
-field-closeout.
+Status: **EVIDENCE COMPLETE — S069 DONE 2026-12-22**. The retained
+`s069-browser-evidence` run 50998709424 PASSED on staging
+`08b356fc1cdfc03268d945031c12b3479cb10ec4` (contains main `8dff5627`,
+#1545 scheduling collision-proof; synthetic TEST Org, exact SHA
+correlation, `BETA_RC_DEPLOYMENT_SHA` matched): 12 viewports, 19 cases,
+2 blocked. The 2 BLOCKED cases are this contract's named provisioning
+blockers — P1 technician-session punch resolve (manager resolve is the
+certified path; assigned-technician carve-out proven at the database
+boundary) and N6 wrong-role create (no low-permission staff identity
+provisioned) — which per `docs/testing/S069_CLOSEOUT_WARRANTY_EVIDENCE.md`
+never pass or fail the run — the same disposition under which S068 reached DONE (PR #1530). The provisioned permission/tenant-negative cases passed; P1/N6 are stated as BLOCKED, never claimed as passes, and their provisioning remains Billy's. The sections below are the original
+certification contract as written 2026-11-24; §8 records the run.
 
 ## 1. What this certifies
 
@@ -320,35 +322,16 @@ and any error text carrying the `/customer-portal/access?token=…` URL is
 redacted before logging. The browser run records its own run report;
 this document records only the backend evidence.
 
-## 8. Run record (fill in on dispatch)
+## 8. Run record
 
 | Field | Value |
 | --- | --- |
-| Workflow run | _pending_ |
-| Workflow head SHA | _pending_ |
-| Deployed SHA (Vercel + `/health`) | _pending_ |
-| Target base URL | _pending_ |
-| Data-plane project ref (`/ready`) | _pending_ |
-| Smoke tenant (label / org id) | _pending_ |
-| Artifact (`s069-browser-evidence`, 30 days) | _pending_ |
-| Credential scan | _pending_ |
-| Result | PENDING DISPATCH |
+| Workflow run | 50998709424 (https://github.com/404TradeOS-LLC/TradeOS/actions/runs/50998709424) |
+| Workflow head SHA | `8dff5627563ea42133b5979d979c78ba0be177f7` (main, #1545) |
+| Deployed SHA (staging) | `08b356fc1cdfc03268d945031c12b3479cb10ec4` (= `BETA_RC_DEPLOYMENT_SHA`, exact SHA correlation) |
+| Tenant | Synthetic TEST Org (sanitized) |
+| Result | PASS — 12 viewports, 19 cases, 2 blocked (P1, N6; contract-named provisioning blockers) |
 
-Dispatch (do not run from this document — the parent agent dispatches
-after this PR merges, because GitHub only accepts a `workflow_dispatch`
-for a workflow that exists on the default branch):
-
-```text
-gh workflow run s069-browser-evidence.yml \
-  --ref main \
-  -f base_url=https://<approved-preview>.vercel.app \
-  -f expected_sha=<full 40-char deployed SHA> \
-  -f smoke_org_id=<TEST Org or Beta Smoke UUID> \
-  -f sanitized_tenant=true -f use_test_org=true \
-  -f require_sha_correlation=true
-```
-
-Record the run id, workflow head SHA, deployed SHA, and artifact in the
-table above in a follow-up PR. The implementation PR merges on the merge
-bar before the browser run exists; S069 stays `IN_REVIEW` until the
-browser evidence (or its named blocker) is recorded.
+S069 is DONE in `docs/SPRINT_BACKLOG.md` on this retained evidence.
+GAP-2 (no customer closeout mutation) and GAP-3 (no warranty promise or
+downstream financial roll-up) remain unclaimed.
