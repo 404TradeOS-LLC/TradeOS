@@ -381,16 +381,28 @@ try {
   report.records.invoiceId = invoice.body.id;
   report.records.invoiceNumber = invoice.body.invoiceNumber;
 
-  // Dashboard at all four widths: today's job + due-today task render
-  // in Today's Work with their labels; screenshots retained per width.
+  // Dashboard at all four widths: today's job renders in the Today's
+  // Work preview with the stat labels; screenshots retained per width.
+  // The overview preview slices Today's Work to six rows sorted by
+  // start (tasks sort last), so in a busy org the due-today task is
+  // beyond the preview by design — it is asserted on the full
+  // /dashboard/work surface at the same widths instead (run
+  // 51017430544 proved the preview assertion cannot hold in the
+  // shared TEST Org).
   for (const viewport of evidenceViewports) {
     await goto(ownerPage, "/dashboard");
     await captureSurface({
       page: ownerPage, viewport, sequence: "09v", checkpointName: "s060-today-board",
-      expectedTexts: [todayJobTitle, dueTodayTaskTitle, "Tasks due today", "Needs you"],
+      expectedTexts: [todayJobTitle, "Tasks due today", "Needs you"],
       outDir, report,
     });
-    checks[`dashboardTodayBoard${viewport.name}`] = true;
+    await goto(ownerPage, "/dashboard/work");
+    const workText = await bodyText(ownerPage);
+    check(
+      `dashboardTodayBoard${viewport.name}`,
+      innerTextIncludes(workText, todayJobTitle) && innerTextIncludes(workText, dueTodayTaskTitle),
+      `full Today's Work at ${viewport.name}px does not carry the seeded job and due-today task`,
+    );
   }
 
   // Stat agreement: Active jobs equals the dispatch-summary source and
@@ -595,12 +607,17 @@ try {
   await goto(technicianPage, "/dashboard");
   const technicianText = await bodyText(technicianPage);
   const technicianHtml = await technicianPage.content();
+  // Assigned task asserted on the full work surface: the overview
+  // preview slices Today's Work to six start-sorted rows (tasks last).
+  await goto(technicianPage, "/dashboard/work");
+  const technicianWorkText = await bodyText(technicianPage);
+  await goto(technicianPage, "/dashboard");
   check(
     "technicianFieldPresentation",
     innerTextIncludes(technicianText, "Field crew") &&
       innerTextIncludes(technicianText, "My active jobs") &&
       innerTextIncludes(technicianText, todayJobTitle) &&
-      innerTextIncludes(technicianText, dueTodayTaskTitle) &&
+      innerTextIncludes(technicianWorkText, dueTodayTaskTitle) &&
       !innerTextIncludes(technicianText, `Invoice #${invoice.body.invoiceNumber}`) &&
       !innerTextIncludes(technicianText, "awaiting signature") &&
       !innerTextIncludes(technicianText, "Continue working") &&
