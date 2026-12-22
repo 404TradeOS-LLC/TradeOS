@@ -28,7 +28,11 @@ import {
   assertPortalHandoff,
   createReportSkeleton,
   deploymentIdentityPath,
+  EVIDENCE_JOB_SCHEDULE_MAX_ATTEMPTS,
+  EVIDENCE_JOB_WINDOW_MS,
+  evidenceJobScheduleCandidate,
   expectedStatusForCase,
+  isScheduleConflictBody,
   matchesCredentialScan,
   redactBearerMaterial,
   sha256Hex,
@@ -442,4 +446,46 @@ test("document fetches use absolute URLs (request context has no baseURL)", () =
   assert.ok(source.includes("request.get(new URL(href, baseUrl).toString())"));
   assert.ok(source.includes("closeout/document`, baseUrl)"));
   assert.ok(!source.includes("portalPage.request.get(`/api/customer-portal"));
+});
+
+test("job schedule candidates are far-future, run-seeded, and non-overlapping per attempt", () => {
+  // Run 50988777360: the fixed now+1h..now+3h window 409'd
+  // (technician_overlap) against an active job left by sibling evidence
+  // runs sharing the TEST Org technician.
+  const nowMs = Date.parse("2026-12-22T06:19:00.000Z");
+  const first = evidenceJobScheduleCandidate({ nowMs, runId: "50988777360", attempt: 0 });
+  assert.deepEqual(first, evidenceJobScheduleCandidate({ nowMs, runId: "50988777360", attempt: 0 }));
+  assert.equal(Date.parse(first.scheduledEnd) - Date.parse(first.scheduledStart), EVIDENCE_JOB_WINDOW_MS);
+  assert.ok(Date.parse(first.scheduledStart) >= nowMs + 30 * 24 * 60 * 60 * 1000, "candidate must be far-future");
+  assert.ok(Date.parse(first.scheduledStart) < nowMs + 331 * 24 * 60 * 60 * 1000, "candidate stays in the seeded band");
+  let previousEnd = 0;
+  for (let attempt = 0; attempt < EVIDENCE_JOB_SCHEDULE_MAX_ATTEMPTS; attempt += 1) {
+    const candidate = evidenceJobScheduleCandidate({ nowMs, runId: "50988777360", attempt });
+    assert.ok(Date.parse(candidate.scheduledStart) >= previousEnd, `attempt ${attempt} must not overlap earlier attempts`);
+    previousEnd = Date.parse(candidate.scheduledEnd);
+  }
+  assert.notEqual(
+    evidenceJobScheduleCandidate({ nowMs, runId: "50988777361", attempt: 0 }).scheduledStart,
+    first.scheduledStart,
+  );
+  assert.throws(() => evidenceJobScheduleCandidate({ nowMs, runId: "x", attempt: -1 }));
+});
+
+test("schedule-conflict detection matches only the product refusal body", () => {
+  assert.equal(
+    isScheduleConflictBody({ error: "Schedule conflict detected", details: { code: "schedule_conflict", conflicts: [] } }),
+    true,
+  );
+  assert.equal(isScheduleConflictBody({ error: "other", details: { code: "dispatch_reversal_confirmation_required" } }), false);
+  assert.equal(isScheduleConflictBody(null), false);
+  assert.equal(isScheduleConflictBody({}), false);
+});
+
+test("Phase A probes conflicts and retries bounded, never overriding the product check", () => {
+  const source = fs.readFileSync(new URL("./s069-browser-evidence.mjs", import.meta.url), "utf8");
+  assert.match(source, /schedule\/conflicts\?technicianId=/);
+  assert.match(source, /attempt < EVIDENCE_JOB_SCHEDULE_MAX_ATTEMPTS/);
+  assert.match(source, /isScheduleConflictBody\(body\)/);
+  assert.doesNotMatch(source, /overrideConflict/);
+  assert.doesNotMatch(source, /Date\.now\(\) \+ 60 \* 60 \* 1000\)\.toISOString\(\)/);
 });
