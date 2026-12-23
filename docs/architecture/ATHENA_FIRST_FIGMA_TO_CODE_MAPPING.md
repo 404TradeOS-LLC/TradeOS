@@ -1,12 +1,12 @@
-# Athena-first Today: Figma → React mapping (draft)
+# Athena-first Today: Figma → React mapping
 
-**Status:** implementation on draft PR [#1009](https://github.com/404TradeOS-LLC/TradeOS/pull/1009). Design frames are **unapproved explorations**, not canonical replacements. Updated November 19, 2026.
+**Status:** implementation on draft PR [#1009](https://github.com/404TradeOS-LLC/TradeOS/pull/1009). Athena frames `1245:2446` (390px mobile) and `1245:2492` (1440px desktop) were **approved as canonical by Billy on December 23, 2026** (previously unapproved explorations). Approval is design-canonical status only — implementation remains structural-partial, with no pixel-fidelity certification and CI/review/acceptance gates unchanged. Updated December 23, 2026.
 
 ## Sources and versions
 
 - Master Figma file: [TradeOS](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY).
 - Existing approved mobile reference `295:121` remains unchanged.
-- Isolated Athena-first Today design: [mobile 390 `1245:2446`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2446), [desktop 1440 `1245:2492`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2492).
+- Canonical Athena-first Today design (approved December 23, 2026): [mobile 390 `1245:2446`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2446), [desktop 1440 `1245:2492`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2492).
 - Added editable review states: [mobile 390 `1263:2449`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1263-2449), [desktop 1440 `1263:2480`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1263-2480).
 - Reusable draft-only Figma note-header component: `1263:2445`, with a TradeOS Button instance.
 - React source branch: `feat/athena-first-estimate-handoff-20261118`; re-check the PR head SHA and CI after **every** commit. This document does not certify deployment.
@@ -34,7 +34,7 @@ Following a direct Figma property inspection on November 19, two published desig
 - [Textarea template](../../design/code-connect/Textarea.figma.ts) maps node [175:17](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=175-17) to `web/src/components/ui/textarea.tsx`. Figma `Text` maps to the placeholder. The Default/Focused/Disabled/Error states are exhaustively enumerated: Focused is a design-only interaction preview rather than an app `autoFocus` side effect; Disabled maps to native `disabled`; Error maps to `aria-invalid="true"`.
 - [Configuration and unpublished mapping status](../../design/code-connect/README.md). Figma `get_code_connect_map` for the Athena review mobile frame still returned `{}` after local template authoring, as expected before publication.
 
-**Verification boundary:** GitHub file-readback and static option/property inspection passed. The Figma CLI `connect publish` and template parser have **not** been run, and Figma Code Connect seat/permission is not confirmed. No new Figma library publication, code-to-design canonical acceptance, or deployment is implied. Local draft-only note header, queued action and Control Dock are deliberately **not** assigned production Code Connect templates until exact component/prop semantics are verified.
+**Verification boundary:** GitHub file-readback and static option/property inspection passed. The Figma CLI `connect publish` and template parser have **not** been run, and Figma Code Connect seat/permission is not confirmed. No new Figma library publication or deployment is implied; the December 23, 2026 approval covers the design-canonical status of frames `1245:2446`/`1245:2492` only, not Code Connect publication or implementation fidelity. Local draft-only note header, queued action and Control Dock are deliberately **not** assigned production Code Connect templates until exact component/prop semantics are verified.
 
 ## State and responsive acceptance matrix
 
@@ -55,4 +55,4 @@ Following a direct Figma property inspection on November 19, two published desig
 
 ## Known gaps
 
-The kernel does not have a durable contractor multi-turn conversation lifecycle behind `conversationId`. It cannot honestly generate complete, provenance-verified estimate items from the review card. The draft depicts chat-first entry and review states but the current production composition has visual differences. No Code Connect file for these draft components has been verified in the repository; do not publish or claim mappings until a matching real component export, Figma key, and prop/variant contract are checked.
+The kernel does not have a durable contractor multi-turn conversation lifecycle behind `conversationId`. It cannot honestly generate complete, provenance-verified estimate items from the review card. The canonical frames depict chat-first entry and review states but the current production composition has visual differences. No Code Connect file for these draft components has been verified in the repository; do not publish or claim mappings until a matching real component export, Figma key, and prop/variant contract are checked.

@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from "express";
 import { randomUUID } from "node:crypto";
 import { logInfo } from "../logging";
+import { emitJourneySignal } from "../slo";
 
 export function parseTrustProxy(raw: string | undefined): boolean | number | string {
   if (!raw || raw.trim().length === 0) return false;
@@ -37,6 +38,25 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
       durationMs: Number(durationMs.toFixed(1)),
       ip: req.ip,
     });
+    // S076: allowlisted SLO journey signal (journey id/method/status/
+    // duration only — never the raw path above). No-op for unmeasured
+    // paths and never throws into the measured journey. Journeys are
+    // authenticated surfaces, but requestLogger runs before requireAuth,
+    // so emission is guarded on the auth context requireAuth sets on
+    // success (present by finish time): unauthenticated 401s must not
+    // dilute journey availability, while authenticated 4xx/5xx stay in
+    // the population. A 5xx without an auth context is a server-side
+    // failure during authentication itself (e.g. the auth-context
+    // transaction failing in a database outage) — that is exactly the
+    // availability loss the error budget must see, so it emits too.
+    if ((req as Request & { auth?: unknown }).auth || res.statusCode >= 500) {
+      emitJourneySignal({
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: res.statusCode,
+        durationMs,
+      });
+    }
   });
 
   next();

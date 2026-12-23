@@ -12,10 +12,15 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S065 DONE, S076 READY — 2026-12-22
+
+- S065 retained full non-production `s065` Beta Evidence run 51231358501 PASSED on staging `719fed86171e4b418f33899ca9cc945cdf09b248` (full/staging/synthetic TEST Org, `expected_sha` equal to staging SHA, `BETA_RC_DEPLOYMENT_SHA` matched, exact SHA correlation, Overall PASS): UI create with server-recomputed quantities, revision immutability, draft-apply refusal, reviewed Estimate Engine apply with provenance, reload, technician/portal/foreign denial. Implementation #1554 (`3f5e67af`), scenario #1555 (`ecf397e4`), scenario-script repair #1558 (`6e262596`, wrapping-label select locators; first retained run 51207739945 failed on that script defect, no product defect, no assertion weakened). S065 DONE in backlog.
+- S076 promoted sole READY (dependencies S060/S071 DONE; bounded SLO/error-budget instrumentation per backlog readiness contract). S081/S097/S102 dependency-eligible but PLANNED behind it in backlog order. Overlap rechecked 2026-12-22: open PRs #1557/#1556 (disjoint) and held #1537/#1538; no S076 branch or lane. Autonomy classification `NEW_WORK_REQUIRED` for this governance PR. Beta posture unchanged: founder dogfooding only.
+
 ## S065 implementation auto-started — 2026-12-22
 
 - Bounded quantity-takeoff MVP built on `feat/s065-project-takeoff-mvp` from main `120e2eff` (autonomy `NEW_WORK_REQUIRED`; dedup rechecked — open PRs #1537/#1538 held, #1552 disjoint, no S065 branch/worktree): pure calculation contract (`app/modules/project-takeoff/calculation.ts`, area/linear/count/volume/direct, server-recomputed quantities with inspectable formulas, reusing `assemblies-database/measurement.ts` families + `deriveAssemblyQuantity`), project-scoped takeoff service with immutable versioned revisions (edit appends revision N+1 and returns to draft), explicit reviewed application into a draft estimate through `EstimateEngineService.addLineItem` with `takeoff:<id>:r<revision>:<lineKey>` provenance sourceKeys and an append-only application record, API under `/api/v1/projects/:projectId/takeoffs` (`crm.read`/`crm.write`, no new permission), project-overview takeoff panel, and additive migration `20261222120000_add_project_takeoffs` (three org-scoped forced-RLS tables; revisions/applications insert-only, portal denied, parent-org EXISTS checks; manifest regenerated to 107). Migration is genuinely required — no existing table can hold versioned revision snapshots — and staging-apply remains a later gate. No plan parsing/AI measurement, no pricing-policy change, no parallel assembly/estimate model.
-- Next: merge at the bar (draft PR; do not undraft/merge from the implementation lane), staging promotion (nine-file delta exact, guard checked) + staging migration apply, update `BETA_RC_DEPLOYMENT_SHA`, retained authenticated evidence (responsive 390/768, permission/tenant-negative, refresh) for the takeoff → assemblies → estimate journey; S065 stays `IN_REVIEW` after merge until that evidence is retained, and S076 promotes next in backlog order. Beta posture unchanged: founder dogfooding only.
+- Historical next actions (completed 2026-12-22; see the S065 DONE entry above): merge at the bar, staging promotion + migration apply, `BETA_RC_DEPLOYMENT_SHA` update, retained authenticated evidence — all landed, S065 DONE, S076 promoted sole READY. Beta posture unchanged: founder dogfooding only.
 
 ## S060 DONE, S065 READY — 2026-12-22
 
@@ -697,8 +702,8 @@ See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
 
 ## Next Eligible Sprint
 
-Sprint ID: S065
-Eligibility: S065 is `READY` (promoted 2026-12-22; dependency S064 DONE, release-certification prerequisite S053 DONE; S060 DONE in the same governance PR on retained run 51102904519). Auto-start applies: begin implementation without waiting for Billy (not started in this governance PR). S076 dependency-eligible but PLANNED behind sole-READY S065.
-Dependencies: S064 DONE.
-Overlap check: Live open PRs rechecked 2026-12-22: #1537/#1538 (do-not-merge CodeQL autofix holds) and #1552 (CodeRabbit follow-up-risks doc, disjoint), none owns S065; no S065 branch or lane worktree.
-Startup prompt: Implement S065 per `docs/architecture/S065_PROJECT_PLANNING_TAKEOFF_MVP_PLAN.md` — bounded contractor-entered takeoff (reviewable dimensions/quantities, reproducible calculations, versioned revisions, explicit reviewed estimate application via S064/Estimate Engine contracts); retained authenticated evidence before DONE. Then promote S076.
+Sprint ID: S076
+Eligibility: S076 is `READY` (promoted 2026-12-22; dependencies S060/S071 DONE; S065 DONE in the same governance PR on retained run 51231358501). Auto-start applies: begin implementation without waiting for Billy (not started in this governance PR). S081/S097/S102 dependency-eligible but PLANNED behind sole-READY S076; S077 (depends only on S076) becomes eligible when S076 is DONE.
+Dependencies: S060 DONE, S071 DONE.
+Overlap check: Live open PRs rechecked 2026-12-22: #1557/#1556 (disjoint) and #1537/#1538 (do-not-merge CodeQL autofix holds), none owns S076; no S076 branch or lane worktree.
+Startup prompt: Implement S076 per the backlog readiness contract — bounded SLO/error-budget instrumentation for named authenticated critical journeys on existing health/logging surfaces, no customer-data/secret leakage, actionable thresholds/owners, no new vendor/spend; retained staging evidence before DONE. After S076 reaches DONE, run a fresh eligibility and overlap check in backlog order (S077's sole dependency is S076; S081/S097/S102 also eligible) before naming the next promotion — do not pre-name it here.

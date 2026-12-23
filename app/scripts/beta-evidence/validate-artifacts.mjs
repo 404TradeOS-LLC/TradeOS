@@ -77,6 +77,7 @@ const s055ContractEvidence = await readJsonIfPresent(path.join(outDir, "s055-con
 const s054ProposalEvidence = await readJsonIfPresent(path.join(outDir, "s054-proposal-report.json"));
 const s060TodayEvidence = await readJsonIfPresent(path.join(outDir, "s060-today-report.json"));
 const s064AssemblyEvidence = await readJsonIfPresent(path.join(outDir, "s064-assembly-picker-report.json"));
+const s065TakeoffEvidence = await readJsonIfPresent(path.join(outDir, "s065-takeoff-report.json"));
 const s066FieldWorkspaceEvidence = await readJsonIfPresent(path.join(outDir, "s066-field-workspace-report.json"));
 const s067ScheduleVisitEvidence = await readJsonIfPresent(path.join(outDir, "s067-schedule-visit-report.json"));
 
@@ -114,7 +115,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s066", "s067", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -814,6 +815,47 @@ const boundedScenarioGates = {
       ["390", "09p", "s064-starter-setup"],
     ],
   },
+  s065: {
+    label: "S065",
+    shaMessage: "deployment identity: S065 certification requires exact SHA correlation",
+    evidence: s065TakeoffEvidence,
+    reportFile: "s065-takeoff-report.json",
+    staleMessage: "takeoff evidence: S065 takeoff report is stale or belongs to another run",
+    passMessage: "takeoff evidence: S065 project takeoff report did not pass",
+    checkPrefix: "takeoff evidence: S065 check",
+    probes: ["foreign project"],
+    checks: [
+      "ownerIdentityVerified",
+      "technicianIdentityVerified",
+      "assemblyFixtureReady",
+      "projectEstimateSeeded",
+      "takeoffCreatedViaUi",
+      "serverRecomputedQuantities",
+      "clientSuppliedQuantityIgnored",
+      "invalidDimensionsRefused",
+      "draftApplyRefused409",
+      "revisionEditCreatesNewRevision",
+      "priorRevisionRetainedImmutable",
+      "reviewedApplyViaUi",
+      "estimateLineProvenance",
+      "unmappedLineNotApplied",
+      "applyIdempotentNoDuplicate",
+      "takeoffSurvivesReload1440",
+      "takeoffSurvivesReload1024",
+      "takeoffSurvivesReload768",
+      "takeoffSurvivesReload390",
+      "technicianWriteForbidden403",
+      "technicianPanelReadOnly",
+      "foreignProjectFixtureVerified",
+      "foreignTakeoffNonActionable",
+      "portalTakeoffDenied"
+    ],
+    screenshots: [
+      ["1440", "09za", "s065-takeoff-created"],
+      ...["1440", "1024", "768", "390"].map((name) => [name, "09zb", "s065-takeoff-reloaded"]),
+      ["390", "09zc", "s065-technician-readonly"],
+    ],
+  },
   s066: {
     label: "S066",
     shaMessage: "deployment identity: S066 certification requires exact SHA correlation",
@@ -948,6 +990,15 @@ if (boundedScenarioGates[scenario]) {
       scenarioFailures.push("assembly picker evidence: foreign estimate fixture existence and distinct tenant ownership were not proven");
     }
   }
+  if (scenario === "s065") {
+    const projectProof = s065TakeoffEvidence?.foreignProjectFixture;
+    const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+    if (projectProof?.fixtureVerified !== true || projectProof?.passed !== true ||
+        !uuid.test(projectProof?.projectId ?? "") || !uuid.test(projectProof?.smokeOrgId ?? "") || !uuid.test(projectProof?.ownerOrgId ?? "") ||
+        projectProof.ownerOrgId.toLowerCase() === projectProof.smokeOrgId.toLowerCase() || ![403, 404].includes(projectProof?.apiStatus)) {
+      scenarioFailures.push("takeoff evidence: foreign project fixture existence and distinct tenant ownership were not proven");
+    }
+  }
   if (gate.evidence?.result !== "PASS") {
     scenarioFailures.push(gate.passMessage);
   }
@@ -1022,6 +1073,7 @@ const metadata = {
     s058InvoiceEvidence: scenario === "s058" ? (s058InvoiceEvidence?.result ?? "FAIL") : null,
     s055ContractEvidence: scenario === "s055" ? (s055ContractEvidence?.result ?? "FAIL") : null,
     s060TodayEvidence: scenario === "s060" ? (s060TodayEvidence?.result ?? "FAIL") : null,
+    s065TakeoffEvidence: scenario === "s065" ? (s065TakeoffEvidence?.result ?? "FAIL") : null,
     viewports: Object.fromEntries(viewports.map((viewport) => [viewport.width, viewportResult(viewport.name)])),
   },
   screenshotCount: captured.length,
