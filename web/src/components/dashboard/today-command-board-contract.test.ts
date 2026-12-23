@@ -65,14 +65,15 @@ test("real Athena component carries page scope and remains capability gated", as
   assert.match(ui, /data.athenaEnabled \?/);
   assert.match(ui, /<AthenaWorkspace key=\{data\.viewer\.estimateHandoffIdentity \?\? "no-estimate-handoff"\} selectedScope=\{\{ page:/);
   assert.doesNotMatch(ui, /approve.*onClick|Action completed successfully|Math.random/);
-  // 2026-12-02: the composer card lives below the greeting hero, not above
-  // it as a titled toggle section. Scope comes from already-loaded Today
+  // Canonical frames 1245:2446/1245:2492 (approved 2026-12-23): DOM keeps
+  // hero before Athena; CSS orders Athena first on mobile and into the
+  // left column on desktop. Scope comes from already-loaded Today
   // records (no fetch), offered as an explicit picker in the workspace.
   const workspacePosition = ui.indexOf("<AthenaWorkspace");
   const heroPosition = ui.indexOf('className="today-hero"');
-  assert.ok(workspacePosition > heroPosition, "composer card sits below the greeting hero");
+  assert.ok(workspacePosition > heroPosition, "DOM order hero then Athena; CSS carries the canonical visual order");
   assert.match(ui, /scopeOptions=\{buildAthenaScopeOptions\(data\)\}/);
-  assert.doesNotMatch(ui, /today-athena-toggle|Operations partner|athenaOpen/);
+  assert.doesNotMatch(ui, /today-athena-toggle|athenaOpen/);
 });
 test("Needs You queue filters carry per-source counts from the loaded queue", async () => {
   const ui = await read("./today-experience.tsx");
@@ -110,13 +111,20 @@ test("Needs You subtitle states the passive-activity exclusion (frame 48:2, DESI
   // consequence-ranked exceptions enter data.attention.
   assert.match(ui, /Passive activity stays out of this queue/);
 });
-test("Today composer uses the frame's scope-entry copy (frame 295:9)", async () => {
+test("Today composer uses the canonical frame copy (1245:2446/1245:2492)", async () => {
   const ui = await read("./today-experience.tsx");
-  // "Price the next job / Give Athena a rough scope / Build estimate packet":
-  // the packet action is the existing "Turn a scope into an estimate"
-  // starter; the entry copy is the per-route composer placeholder, the same
-  // pattern the job route uses for "Ask about this job…".
-  assert.match(ui, /composerPlaceholder="Give Athena a rough scope…"/);
+  const workspace = await read("../athena/athena-workspace.tsx");
+  const css = await read("./today-experience.css");
+  // Approved 2026-12-23: canonical placeholder, operations-partner header,
+  // Start here from real loaded attention (never invented), starter chips.
+  assert.match(ui, /composerPlaceholder="Ask Athena about your business or describe work to estimate…"/);
+  assert.match(ui, /startHere=\{data\.attention\.slice\(0, 3\)\.map\(item => item\.action\)\}/);
+  assert.match(workspace, /Athena · Operations partner/);
+  assert.match(workspace, /Each submission is independent in this build/);
+  // Plain text hero (no image card) and canonical visual order.
+  assert.doesNotMatch(ui, /today-hero-image|today-hero-caption/);
+  assert.match(css, /\.today-overview>\.today-athena\{order:2/);
+  assert.match(css, /grid-template-areas:"toolbar toolbar" "notice notice" "hero hero" "nav nav" "athena stats" "athena main"/);
 });
 test("overview keeps the founder-directed rhythm: Needs You before Today's Work", async () => {
   const ui = await read("./today-experience.tsx");
