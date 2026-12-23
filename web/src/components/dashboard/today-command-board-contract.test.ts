@@ -126,6 +126,24 @@ test("Today composer uses the canonical frame copy (1245:2446/1245:2492)", async
   assert.match(css, /\.today-overview>\.today-athena\{order:2/);
   assert.match(css, /grid-template-areas:"toolbar toolbar" "notice notice" "hero hero" "nav nav" "athena stats" "athena main"/);
 });
+test("simultaneous service notices stack in one container instead of sharing a grid cell", async () => {
+  const ui = await read("./today-experience.tsx");
+  const css = await read("./today-experience.css");
+  // Saved-task confirmation, offline/stale warning, and the
+  // unavailable-source details can all render at once. At >=1024px the
+  // overview grid must assign their shared container to the "notice"
+  // area — assigning each notice individually put them all in the same
+  // cell, painting over one another (PR #1563 review).
+  const containerStart = ui.indexOf('className="today-service-notices"');
+  assert.ok(containerStart > 0, "notices render inside the stacking container");
+  const container = ui.slice(containerStart, ui.indexOf('className="today-hero"'));
+  assert.equal(container.match(/className="today-service-notice"/g)?.length, 4,
+    "all notice variants (feedback, offline, stale, unavailable) live in the container");
+  assert.match(css, /\.today-service-notices\{display:flex;flex-direction:column\}/);
+  assert.match(css, /\.today-overview>\.today-service-notices\{order:1\}/);
+  assert.match(css, /\.today-overview>\.today-service-notices\{grid-area:notice\}/);
+  assert.doesNotMatch(css, /\.today-overview>\.today-service-notice\{/);
+});
 test("overview keeps the founder-directed rhythm: Needs You before Today's Work", async () => {
   const ui = await read("./today-experience.tsx");
   // DESIGN.md §17 governs composition: Briefing / Operational Indicators /

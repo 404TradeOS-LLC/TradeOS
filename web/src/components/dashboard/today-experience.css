@@ -34,7 +34,8 @@
    the frames do not depict. */
 .today-overview{display:flex;flex-direction:column}
 .today-overview>.today-page-toolbar{order:0}
-.today-overview>.today-service-notice{order:1}
+.today-service-notices{display:flex;flex-direction:column}
+.today-overview>.today-service-notices{order:1}
 .today-overview>.today-athena{order:2;margin-bottom:20px}
 .today-overview>.today-hero{order:3}
 .today-overview>.today-view-nav{order:4}
@@ -68,7 +69,7 @@
 @media(min-width:1024px){
   .today-overview{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);column-gap:16px;align-items:start;grid-template-areas:"toolbar toolbar" "notice notice" "hero hero" "nav nav" "athena stats" "athena main" "timeline timeline" "coming coming" "progress progress" "quick quick" "caps caps" "footer footer"}
   .today-overview>.today-page-toolbar{grid-area:toolbar}
-  .today-overview>.today-service-notice{grid-area:notice}
+  .today-overview>.today-service-notices{grid-area:notice}
   .today-overview>.today-hero{grid-area:hero}
   .today-overview>.today-view-nav{grid-area:nav}
   .today-overview>.today-athena{grid-area:athena;margin-bottom:0}
