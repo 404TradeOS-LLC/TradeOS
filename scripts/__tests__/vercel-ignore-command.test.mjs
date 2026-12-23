@@ -188,12 +188,68 @@ test("forge previews skip when only docs changed", () => {
   assert.equal(runIgnoredBuildStep(state, {}, "forge-worker"), 0);
 });
 
-test("forge production from main is never skipped", () => {
+test("forge production from main skips when forge runtime is unchanged", () => {
+  // Regression: every main merge used to rebuild both forge projects
+  // (16 production deployments each on 2026-12-23, none touching forge
+  // paths). VERCEL_GIT_PREVIOUS_SHA is branch-scoped, so on main the diff
+  // below compares against the previous Production deployment.
   const state = fixture();
   for (const dir of ["forge-agent", "forge-worker"]) {
     assert.equal(
       runIgnoredBuildStep(state, { VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "main" }, dir),
+      0,
+      dir,
+    );
+  }
+});
+
+test("forge production from main builds when forge runtime changed", () => {
+  const state = fixture();
+  mkdirSync(join(state.cwd, "forge-agent", "agent"), { recursive: true });
+  writeFileSync(join(state.cwd, "forge-agent", "agent", "agent.ts"), "export {};\n");
+  mkdirSync(join(state.cwd, "forge-worker", "api"), { recursive: true });
+  writeFileSync(join(state.cwd, "forge-worker", "api", "health.js"), "export {};\n");
+  git(state.cwd, "add", ".");
+  git(state.cwd, "commit", "--quiet", "-m", "forge runtime");
+  state.commitSha = git(state.cwd, "rev-parse", "HEAD");
+  for (const dir of ["forge-agent", "forge-worker"]) {
+    assert.equal(
+      runIgnoredBuildStep(state, { VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "main" }, dir),
       1,
+      dir,
+    );
+  }
+});
+
+test("forge production explicit redeploy (same SHA) still builds", () => {
+  const state = fixture();
+  for (const dir of ["forge-agent", "forge-worker"]) {
+    assert.equal(
+      runIgnoredBuildStep(
+        state,
+        {
+          VERCEL_ENV: "production",
+          VERCEL_GIT_COMMIT_REF: "main",
+          VERCEL_GIT_PREVIOUS_SHA: state.commitSha,
+        },
+        dir,
+      ),
+      1,
+      dir,
+    );
+    // Unknown previous SHA (e.g. outside the shallow clone) fails open.
+    assert.equal(
+      runIgnoredBuildStep(
+        state,
+        {
+          VERCEL_ENV: "production",
+          VERCEL_GIT_COMMIT_REF: "main",
+          VERCEL_GIT_PREVIOUS_SHA: "missing",
+        },
+        dir,
+      ),
+      1,
+      dir,
     );
   }
 });
