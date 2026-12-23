@@ -105,6 +105,8 @@ model Organization {
   athenaAlerts AthenaAlert[]
   athenaApprovals AthenaApproval[]
   athenaAuditEvents AthenaAuditEvent[]
+  backgroundJobRuns BackgroundJobRun[]
+  operatorActionAudits OperatorActionAudit[]
 
   @@map("organizations")
 }
@@ -321,6 +323,9 @@ model AppUser {
   athenaApprovals AthenaApproval[]
   athenaAuditEvents AthenaAuditEvent[]
   createdCustomerPortalTokens CustomerPortalAccessToken[] @relation("CustomerPortalTokenCreator")
+  triggeredBackgroundJobRuns BackgroundJobRun[] @relation("BackgroundJobRunTriggeredBy")
+  operatorActionAudits OperatorActionAudit[] @relation("OperatorActionAuditActor")
+  resolvedAthenaEventDeadLetters AthenaEventDeadLetter[] @relation("AthenaDeadLetterResolvedBy")
 
   @@map("users")
 }
@@ -2772,6 +2777,7 @@ model AthenaEventDelivery {
   organization Organization              @relation(fields: [orgId], references: [id], onDelete: Cascade)
   event        AthenaEvent               @relation(fields: [eventId], references: [id], onDelete: Cascade)
   deadLetter   AthenaEventDeadLetter?
+  replayedDeadLetters AthenaEventDeadLetter[] @relation("AthenaDeadLetterReplayDelivery")
 
   @@unique([eventId, subscriberId])
   @@index([orgId, status, nextAttemptAt])
@@ -2793,15 +2799,72 @@ model AthenaEventDeadLetter {
   payloadSnapshotJson Json     @map("payload_snapshot_json")
   attemptCount        Int      @map("attempt_count")
   createdAt           DateTime @default(now()) @map("created_at")
+  // S077 guarded-replay resolution (single-flight claim).
+  resolvedAt          DateTime? @map("resolved_at")
+  resolvedByUserId    String?   @map("resolved_by_user_id")
+  resolution          String?
+  replayDeliveryId    String?   @map("replay_delivery_id")
 
   organization Organization        @relation(fields: [orgId], references: [id], onDelete: Cascade)
   delivery     AthenaEventDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  resolvedBy   AppUser?            @relation("AthenaDeadLetterResolvedBy", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
+  replayDelivery AthenaEventDelivery? @relation("AthenaDeadLetterReplayDelivery", fields: [replayDeliveryId], references: [id], onDelete: SetNull)
 
   @@index([orgId, eventId])
   // A10 observability: Event/DLQ Health lists recent dead letters org-wide,
   // not scoped to one event.
   @@index([orgId, createdAt])
   @@map("athena_event_dead_letters")
+}
+
+// S077 run ledger for scheduled seams that previously persisted nothing
+// (supplier price sync, Davis-Bacon sync). Org-scoped; owner/admin SELECT,
+// org-match INSERT/UPDATE for cron spec identities (see migration).
+model BackgroundJobRun {
+  id                String    @id @default(uuid())
+  orgId             String    @map("org_id")
+  jobName           String    @map("job_name")
+  status            String    @default("running")
+  attempt           Int       @default(1)
+  correlationId     String    @map("correlation_id")
+  failureCode       String?   @map("failure_code")
+  countsJson        Json      @default("{}") @map("counts_json")
+  triggeredByUserId String?   @map("triggered_by_user_id")
+  triggerSource     String    @default("cron") @map("trigger_source")
+  startedAt         DateTime  @default(now()) @map("started_at")
+  finishedAt        DateTime? @map("finished_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  triggeredBy  AppUser?     @relation("BackgroundJobRunTriggeredBy", fields: [triggeredByUserId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, startedAt(sort: Desc)])
+  @@index([orgId, jobName, startedAt(sort: Desc)])
+  @@map("background_job_runs")
+}
+
+// S077 append-only operator audit: one row per operator mutation (and per
+// dead-letter snapshot detail inspect). No UPDATE/DELETE policy exists.
+model OperatorActionAudit {
+  id           String   @id @default(uuid())
+  orgId        String   @map("org_id")
+  actorUserId  String   @map("actor_user_id")
+  actorRole    String   @map("actor_role")
+  seam         String
+  action       String
+  targetId     String   @map("target_id")
+  beforeStatus String?  @map("before_status")
+  afterStatus  String?  @map("after_status")
+  outcome      String
+  metadataJson Json     @default("{}") @map("metadata_json")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  actor        AppUser      @relation("OperatorActionAuditActor", fields: [actorUserId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, createdAt(sort: Desc)])
+  @@index([orgId, seam, action, targetId, createdAt(sort: Desc)])
+  @@map("operator_action_audit")
 }
 
 // A10 observability persisted alert state

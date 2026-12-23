@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { athenaEventAuthorizationDeniedError, athenaEventNotFoundError } from "./errors";
+import { athenaEventAuthorizationDeniedError, athenaEventConflictError, athenaEventNotFoundError } from "./errors";
 import type { AthenaEventRepository } from "./store";
 import type { AthenaEventDelivery } from "./types";
 
 export interface AthenaReplayDeadLetterInput {
   orgId: string;
   deadLetterId: string;
+  resolvedByUserId: string;
 }
 
 // Replays a dead-lettered delivery (10-events/README.md: "Replays preserve
@@ -38,9 +39,17 @@ export async function replayAthenaDeadLetter(repository: AthenaEventRepository, 
     throw athenaEventAuthorizationDeniedError(correlationId);
   }
 
+  // S077 single-flight: a resolved dead letter cannot be replayed again.
+  if (deadLetter.resolvedAt) {
+    throw athenaEventConflictError(correlationId, "This dead letter was already replayed or dismissed.");
+  }
   // event.occurredAt is never touched here - the new delivery references
   // the same eventId, so the original occurredAt is preserved unchanged by
-  // construction (createReplayDelivery does not create or mutate an event
-  // row at all, only a delivery row).
-  return repository.createReplayDelivery(input.orgId, deadLetter.eventId, deadLetter.subscriberId, deadLetter.deliveryId);
+  // construction (the guarded replay creates only a delivery row and claims
+  // the dead letter's resolution fields atomically).
+  const delivery = await repository.replayDeadLetterGuarded(input.orgId, input.deadLetterId, input.resolvedByUserId);
+  if (!delivery) {
+    throw athenaEventConflictError(correlationId, "This dead letter was already replayed or dismissed.");
+  }
+  return delivery;
 }

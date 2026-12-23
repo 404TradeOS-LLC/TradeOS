@@ -80,6 +80,10 @@ function toDeadLetterRecord(row: AthenaEventDeadLetterRow): AthenaEventDeadLette
     payloadSnapshot: row.payloadSnapshotJson,
     attemptCount: row.attemptCount,
     createdAt: row.createdAt.toISOString(),
+    resolvedAt: row.resolvedAt?.toISOString() ?? null,
+    resolvedByUserId: row.resolvedByUserId,
+    resolution: row.resolution,
+    replayDeliveryId: row.replayDeliveryId,
   };
 }
 
@@ -110,9 +114,17 @@ export interface AthenaEventRepository {
   findEventById(orgId: string, id: string): Promise<AthenaBusinessEvent | null>;
   findDuePendingDeliveries(orgId: string, limit: number): Promise<AthenaEventDelivery[]>;
   getEventForDelivery(delivery: AthenaEventDelivery): Promise<AthenaBusinessEvent | null>;
-  markDeliverySucceeded(id: string): Promise<void>;
-  markDeliveryFailedAndReschedule(id: string, attemptCount: number, nextAttemptAt: string, lastError: string): Promise<void>;
-  deadLetterDelivery(id: string, attemptCount: number, failureReason: string, payloadSnapshot: unknown): Promise<AthenaEventDeadLetter>;
+  // S077 status-guarded transitions (claim semantics): each returns false
+  // when a concurrent dispatcher already moved the row, so double dispatch
+  // cannot double-apply. expectedAttemptCount is the attempt count the
+  // dispatcher read before invoking the handler.
+  markDeliverySucceeded(id: string, expectedAttemptCount: number): Promise<boolean>;
+  markDeliveryFailedAndReschedule(id: string, attemptCount: number, nextAttemptAt: string, lastError: string, expectedAttemptCount: number): Promise<boolean>;
+  deadLetterDelivery(id: string, attemptCount: number, failureReason: string, payloadSnapshot: unknown, expectedAttemptCount: number): Promise<AthenaEventDeadLetter | null>;
+  // S077 single-flight guarded replay: creates the replay delivery and
+  // claims the dead letter (resolution='replayed') atomically; returns
+  // null when the dead letter was already resolved.
+  replayDeadLetterGuarded(orgId: string, deadLetterId: string, resolvedByUserId: string): Promise<AthenaEventDelivery | null>;
   findDeadLetterById(orgId: string, id: string): Promise<AthenaEventDeadLetter | null>;
   listDeadLetters(orgId: string, eventId?: string): Promise<AthenaEventDeadLetter[]>;
   createReplayDelivery(orgId: string, eventId: string, subscriberId: string, replayedFromDeliveryId: string): Promise<AthenaEventDelivery>;
@@ -186,25 +198,32 @@ export function createPrismaAthenaEventRepository(): AthenaEventRepository {
       return row ? toEventRecord(row) : null;
     },
 
-    async markDeliverySucceeded(id) {
+    async markDeliverySucceeded(id, expectedAttemptCount) {
       const now = new Date();
-      await prisma.athenaEventDelivery.update({ where: { id }, data: { status: "succeeded", succeededAt: now, lastAttemptAt: now } });
+      const updated = await prisma.athenaEventDelivery.updateMany({
+        where: { id, status: { in: ["pending", "failed"] }, attemptCount: expectedAttemptCount },
+        data: { status: "succeeded", succeededAt: now, lastAttemptAt: now },
+      });
+      return updated.count === 1;
     },
 
-    async markDeliveryFailedAndReschedule(id, attemptCount, nextAttemptAt, lastError) {
-      await prisma.athenaEventDelivery.update({
-        where: { id },
+    async markDeliveryFailedAndReschedule(id, attemptCount, nextAttemptAt, lastError, expectedAttemptCount) {
+      const updated = await prisma.athenaEventDelivery.updateMany({
+        where: { id, status: { in: ["pending", "failed"] }, attemptCount: expectedAttemptCount },
         data: { status: "failed", attemptCount, nextAttemptAt: new Date(nextAttemptAt), lastError, lastAttemptAt: new Date() },
       });
+      return updated.count === 1;
     },
 
-    async deadLetterDelivery(id, attemptCount, failureReason, payloadSnapshot) {
-      const deadLetterRow = await runInDatabaseTransaction(prisma, async (tx) => {
-        const deliveryRow = await tx.athenaEventDelivery.update({
-          where: { id },
+    async deadLetterDelivery(id, attemptCount, failureReason, payloadSnapshot, expectedAttemptCount) {
+      return runInDatabaseTransaction(prisma, async (tx) => {
+        const claimed = await tx.athenaEventDelivery.updateMany({
+          where: { id, status: { in: ["pending", "failed"] }, attemptCount: expectedAttemptCount },
           data: { status: "dead_letter", attemptCount, lastError: failureReason, lastAttemptAt: new Date() },
         });
-        return tx.athenaEventDeadLetter.create({
+        if (claimed.count !== 1) return null;
+        const deliveryRow = await tx.athenaEventDelivery.findFirstOrThrow({ where: { id } });
+        const deadLetterRow = await tx.athenaEventDeadLetter.create({
           data: {
             id: randomUUID(),
             orgId: deliveryRow.orgId,
@@ -216,8 +235,53 @@ export function createPrismaAthenaEventRepository(): AthenaEventRepository {
             attemptCount,
           },
         });
+        return toDeadLetterRecord(deadLetterRow);
       });
-      return toDeadLetterRecord(deadLetterRow);
+    },
+
+    async replayDeadLetterGuarded(orgId, deadLetterId, resolvedByUserId) {
+      // Claim-first inside one transaction: the conditional update on
+      // resolved_at IS NULL is the single-flight gate; the replay delivery
+      // is created first so its id can be recorded on the claim, and a lost
+      // claim rolls the delivery back with the transaction. When joining an
+      // ambient request transaction a savepoint keeps a lost claim from
+      // poisoning the caller's transaction.
+      const attempt = async (tx: Prisma.TransactionClient): Promise<AthenaEventDelivery | null> => {
+        const deadLetter = await tx.athenaEventDeadLetter.findFirst({ where: { id: deadLetterId, orgId } });
+        if (!deadLetter || deadLetter.resolvedAt) return null;
+        const deliveryRow = await tx.athenaEventDelivery.create({
+          data: {
+            id: randomUUID(),
+            orgId,
+            eventId: deadLetter.eventId,
+            subscriberId: deadLetter.subscriberId,
+            status: "pending",
+            attemptCount: 0,
+            nextAttemptAt: new Date(),
+            isReplay: true,
+            replayedFromId: deadLetter.deliveryId,
+          },
+        });
+        const claimed = await tx.athenaEventDeadLetter.updateMany({
+          where: { id: deadLetterId, orgId, resolvedAt: null },
+          data: {
+            resolvedAt: new Date(),
+            resolvedByUserId,
+            resolution: "replayed",
+            replayDeliveryId: deliveryRow.id,
+          },
+        });
+        if (claimed.count !== 1) {
+          throw new Error("athena_dead_letter_replay_claim_lost");
+        }
+        return toDeliveryRecord(deliveryRow);
+      };
+      try {
+        return await withRepositorySavepoint(attempt);
+      } catch (error) {
+        if (error instanceof Error && error.message === "athena_dead_letter_replay_claim_lost") return null;
+        throw error;
+      }
     },
 
     async findDeadLetterById(orgId, id) {

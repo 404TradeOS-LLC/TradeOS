@@ -1,5 +1,10 @@
 const runSupplierPriceSyncJob = jest.fn();
 jest.mock("../modules/supplier-integration/worker", () => ({ runSupplierPriceSyncJob }));
+// S077 run ledger: recording is injected/asserted explicitly below; the
+// default must not attempt a real database session in unit tests.
+jest.mock("../modules/operations/jobRuns", () => ({
+  recordBackgroundJobRun: jest.fn().mockResolvedValue(undefined),
+}));
 
 const scheduledTask = { stop: jest.fn() };
 const cronValidate = jest.fn().mockReturnValue(true);
@@ -49,13 +54,41 @@ describe("runSupplierPriceSyncJobs", () => {
       .mockRejectedValueOnce(new Error("Background job identity must have an active organization membership"))
       .mockResolvedValueOnce({ proposed: 2, skipped: 1 });
 
-    const outcomes = await runSupplierPriceSyncJobs([validSpec, secondSpec]);
+    const recordRun = jest.fn().mockResolvedValue(undefined);
+    const outcomes = await runSupplierPriceSyncJobs([validSpec, secondSpec], {
+      recordRun: recordRun as never,
+      feedConfigured: () => true,
+    });
 
     expect(outcomes).toEqual([
       expect.objectContaining({ spec: validSpec, status: "terminal_failure", failureCode: "background_identity_invalid", error: "background_identity_invalid", attempt: 1, nextAttemptAt: null }),
       expect.objectContaining({ spec: secondSpec, status: "succeeded", result: { proposed: 2, skipped: 1 }, attempt: 1 }),
     ]);
     expect(runSupplierPriceSyncJob).toHaveBeenCalledTimes(2);
+    // S077 run ledger: one row per spec with outcome + correlation.
+    expect(recordRun).toHaveBeenCalledTimes(2);
+    expect(recordRun).toHaveBeenCalledWith(expect.objectContaining({
+      jobName: "supplier-price-sync", status: "terminal_failure", triggerSource: "cron",
+    }));
+    expect(recordRun).toHaveBeenCalledWith(expect.objectContaining({
+      jobName: "supplier-price-sync", status: "succeeded", counts: { proposed: 2, skipped: 1 },
+    }));
+  });
+
+  it("records skipped_unconfigured instead of a silent no-op success", async () => {
+    runSupplierPriceSyncJob.mockResolvedValueOnce({ proposed: 0, skipped: 0 });
+    const recordRun = jest.fn().mockResolvedValue(undefined);
+    const outcomes = await runSupplierPriceSyncJobs([validSpec], {
+      recordRun: recordRun as never,
+      feedConfigured: () => false,
+      triggerSource: "operator",
+      triggeredByUserId: "operator-1",
+    });
+    expect(outcomes[0].status).toBe("succeeded");
+    expect(recordRun).toHaveBeenCalledWith(expect.objectContaining({
+      status: "skipped_unconfigured", failureCode: "feed_unconfigured",
+      triggerSource: "operator", triggeredByUserId: "operator-1",
+    }));
   });
 });
 

@@ -488,3 +488,21 @@ Supply the destination quota through `ABC_CATALOG_DB_CAPACITY_BYTES`. The defaul
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): admin organization/membership, supplier, and supplier-integration queue UUID path parameters return `400 Validation failed` when malformed, before the controller (a well-formed foreign organization ID still returns the existing cross-organization `403`). The settings `:assetKey` is an enum key, not a UUID, and is not gated.
+
+## S077 retry and dead-letter operator controls
+
+Owner/admin operators inspect and recover retry/dead-letter state at
+`/athena/operations` (API `/api/v1/operations`): redacted email outbox
+(invite/portal only), Athena deliveries/dead letters, and scheduled job
+runs. Guarded actions — email dispatch-now (pending only), terminal email
+mark-reviewed plus re-issuance guidance (never resend; re-issuance revokes
+the prior link and the outbox cannot prove consumed/revoked state), Athena
+single-flight dead-letter replay and own-org dispatch-now, and supplier
+sync re-run for env-configured targets of the caller's org — are
+flag-gated by `OPERATOR_CONTROLS_MUTATIONS_ENABLED` (default off until
+staging evidence) and every mutation writes an append-only
+`operator_action_audit` row. Supplier and Davis-Bacon runs now record
+`background_job_runs` rows, including a distinct `skipped_unconfigured`
+outcome instead of a silent no-op. No cross-tenant operator surface, no
+password-reset row visibility, no purge, no paging. Plan:
+`docs/architecture/S077_RETRY_DEAD_LETTER_OPERATOR_CONTROLS_PLAN.md`.

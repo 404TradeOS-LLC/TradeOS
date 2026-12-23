@@ -367,6 +367,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     policies: [
       { name: "athena_event_dead_letters_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "athena_event_dead_letters_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "athena_event_dead_letters_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "pending",
     pendingReason: "Athena supporting table; policy inventory declared, behavioral cells pending (core Athena tables are behavioral).",
@@ -510,6 +511,18 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       update: row("0AAA000000A0AA"),
       delete: row("0000000000000A"),
     },
+  },
+  {
+    table: "background_job_runs",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "background_job_runs_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "background_job_runs_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "background_job_runs_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S077 operator run ledger: owner/admin SELECT, org-match INSERT/UPDATE for cron spec identities; behavioral coverage in app/tests/operations.rls.integration.ts, matrix cells pending.",
   },
   {
     table: "brand_assets",
@@ -1245,6 +1258,17 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     ],
     coverage: "pending",
     pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
+  },
+  {
+    table: "operator_action_audit",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "operator_action_audit_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "operator_action_audit_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S077 append-only operator audit: owner/admin SELECT, session-bound INSERT, no UPDATE/DELETE policy; behavioral coverage in app/tests/operations.rls.integration.ts, matrix cells pending.",
   },
   {
     table: "organization_billing",

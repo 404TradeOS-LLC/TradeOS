@@ -2468,6 +2468,52 @@ export function getAthenaEventHealth(token: string, window: AthenaMetricsWindowP
   return apiFetch<AthenaEventHealthSummary>(`/api/v1/athena/observability/events${buildAthenaWindowQuery(window)}`, { token });
 }
 
+// S077 retry and dead-letter operator controls (owner/admin, org-scoped,
+// redacted). Reads are not flag-gated; mutations return 404 until
+// OPERATOR_CONTROLS_MUTATIONS_ENABLED is enabled after staging evidence.
+export interface OperatorEmailOutboxRow {
+  id: string; kind: string; status: string; attempts: number;
+  nextAttemptAt: string; firstAttemptAt: string | null;
+  lastFailureCode: string | null; providerMessageId: string | null;
+  sentAt: string | null; createdAt: string; updatedAt: string;
+  reviewed: boolean;
+  reissuance: { path: string; warning: string } | null;
+}
+export interface OperatorAthenaDeliveryRow {
+  id: string; eventId: string; eventType: string | null; subscriberId: string;
+  status: string; attemptCount: number; nextAttemptAt: string;
+  lastError: string | null; isReplay: boolean; createdAt: string;
+}
+export interface OperatorAthenaDeadLetterRow {
+  id: string; deliveryId: string; eventId: string; eventType: string | null;
+  subscriberId: string; failureReason: string; attemptCount: number;
+  createdAt: string; resolvedAt: string | null; resolution: string | null;
+  replayDeliveryId: string | null;
+}
+export interface OperatorJobRunRow {
+  id: string; jobName: string; status: string; attempt: number;
+  correlationId: string; failureCode: string | null;
+  counts: Record<string, unknown>; triggerSource: string;
+  startedAt: string; finishedAt: string | null;
+}
+export interface OperatorPage<T> { rows: T[]; limit: number; offset: number }
+
+export function getOperatorStatus(token: string) {
+  return apiFetch<{ mutationsEnabled: boolean }>("/api/v1/operations/status", { token, cache: "no-store" });
+}
+export function listOperatorEmailOutbox(token: string) {
+  return apiFetch<OperatorPage<OperatorEmailOutboxRow>>("/api/v1/operations/email-outbox?limit=50", { token, cache: "no-store" });
+}
+export function listOperatorAthenaDeliveries(token: string) {
+  return apiFetch<OperatorPage<OperatorAthenaDeliveryRow>>("/api/v1/operations/athena-deliveries?limit=50", { token, cache: "no-store" });
+}
+export function listOperatorAthenaDeadLetters(token: string) {
+  return apiFetch<OperatorPage<OperatorAthenaDeadLetterRow>>("/api/v1/operations/athena-dead-letters?limit=50", { token, cache: "no-store" });
+}
+export function listOperatorJobRuns(token: string) {
+  return apiFetch<OperatorPage<OperatorJobRunRow>>("/api/v1/operations/job-runs?limit=50", { token, cache: "no-store" });
+}
+
 export function listAthenaAlerts(token: string, params: { status?: AthenaAlertStatus } = {}) {
   const query = new URLSearchParams();
   if (params.status) query.set("status", params.status);

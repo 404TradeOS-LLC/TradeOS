@@ -1866,3 +1866,25 @@ Note (2026-12-17): truth-protocol presentation follow-up to #1455 — a draft se
 Note (2026-12-19, bug-class audit Step 3): Athena unknown-error conversion points (tool dispatcher, action engine, kernel, claim/plan validators) now server-log the original sanitized error class/message/stack with org/tool/request context before returning the unchanged safe reason code; best-effort audit/telemetry flush and terminal-transition failures warn-log instead of swallowing silently. No route, request/response shape, or reason-code change. See docs/CURRENT_STATE.md.
 
 Note (2026-12-21, PR #1516): AI estimate-assist draft responses gain additive fields — targeted scope follow-up questions (only for missing details that materially change quantities, max 3, deterministic, no model call) and per-line quantity math (base quantity, waste percent/quantity with 10% default, subtotal before rounding, rounding increment, purchase total, human-readable steps). No route change; existing fields, pricing provenance, and stale/unverified labelling are unchanged, and nothing sends, deletes, or touches invoices.
+
+## S077 operator controls (`/api/v1/operations`)
+
+Org-scoped owner/admin only (`requireRoles(["owner","admin"])` at route and
+service layer; dispatcher/technician 403, cross-org rows 404/empty). Reads
+are paginated (`limit`/`offset`) and redacted: `GET /status`,
+`GET /email-outbox` (invite/portal kinds only — password-reset rows are
+org-less and excluded; never recipient/token/sealed payload),
+`GET /athena-deliveries`, `GET /athena-dead-letters`,
+`GET /athena-dead-letters/:id` (payload snapshot detail, audited as
+`inspect`), and `GET /job-runs`. Mutations require
+`OPERATOR_CONTROLS_MUTATIONS_ENABLED=true` (default off until staging
+evidence; otherwise 404) and each writes an append-only
+`operator_action_audit` row: `POST /email-outbox/:id/dispatch-now` (pending
+rows only, through the existing targeted claim seam; terminal rows 409 and
+are never resent), `POST /email-outbox/:id/mark-reviewed` (terminal rows,
+with re-issuance guidance warning that re-issuance revokes the prior link),
+`POST /athena-dead-letters/:id/replay` (single-flight guarded; second
+replay 409), `POST /athena-deliveries/dispatch-now` (caller's org only),
+and `POST /supplier-sync/rerun` (env-configured targets of the caller's org
+through the existing idempotent job; ABC pricing stays user-present). No
+arbitrary cron invocation; the shared cron credential is never exposed.

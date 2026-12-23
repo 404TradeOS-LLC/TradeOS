@@ -152,6 +152,19 @@ export function createDefaultSupplierFeedFetcher(
   };
 }
 
+/** S077: whether a feed endpoint is configured for this supplier (run-ledger skipped_unconfigured). */
+export function isSupplierFeedConfigured(supplierId: string): boolean {
+  if (process.env.ABC_SUPPLY_SANDBOX_SUPPLIER_ID?.trim() === supplierId) return true;
+  const raw = process.env.SUPPLIER_PRICE_FEED_ENDPOINTS;
+  if (!raw?.trim()) return false;
+  try {
+    const endpoints = endpointMapSchema.parse(JSON.parse(raw));
+    return Boolean(endpoints[supplierId]);
+  } catch {
+    return false;
+  }
+}
+
 /** Default fetcher wired into SupplierIntegrationService. */
 export const fetchDefaultSupplierFeed: SupplierFeedFetcher = createDefaultSupplierFeedFetcher();
 

@@ -85,6 +85,11 @@ export interface AthenaEventDeadLetter {
   payloadSnapshot: unknown;
   attemptCount: number;
   createdAt: string;
+  // S077 guarded-replay resolution (null until replayed/dismissed).
+  resolvedAt?: string | null;
+  resolvedByUserId?: string | null;
+  resolution?: string | null;
+  replayDeliveryId?: string | null;
 }
 
 export interface AthenaEventSubscriberContext {
@@ -110,4 +115,7 @@ export interface AthenaEventActor {
   type: AthenaEventActorType;
   id: string | null;
   orgId: string;
+  // S077: operator surfaces (dead-letter list/replay) require owner/admin;
+  // org match alone is not authorization.
+  role?: string;
 }

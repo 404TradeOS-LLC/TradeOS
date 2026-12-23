@@ -59,25 +59,28 @@ export function createInMemoryAthenaEventRepository(): AthenaEventRepository {
       return event && event.orgId === delivery.orgId ? { ...event } : null;
     },
 
-    async markDeliverySucceeded(id) {
+    async markDeliverySucceeded(id, expectedAttemptCount) {
       const delivery = deliveries.get(id);
-      if (!delivery) return;
+      if (!delivery || (delivery.status !== "pending" && delivery.status !== "failed") || delivery.attemptCount !== expectedAttemptCount) return false;
       const now = new Date().toISOString();
       deliveries.set(id, { ...delivery, status: "succeeded", succeededAt: now, lastAttemptAt: now, updatedAt: now });
+      return true;
     },
 
-    async markDeliveryFailedAndReschedule(id, attemptCount, nextAttemptAt, lastError) {
+    async markDeliveryFailedAndReschedule(id, attemptCount, nextAttemptAt, lastError, expectedAttemptCount) {
       const delivery = deliveries.get(id);
-      if (!delivery) return;
+      if (!delivery || (delivery.status !== "pending" && delivery.status !== "failed") || delivery.attemptCount !== expectedAttemptCount) return false;
       const now = new Date().toISOString();
       deliveries.set(id, { ...delivery, status: "failed", attemptCount, nextAttemptAt, lastError, lastAttemptAt: now, updatedAt: now });
+      return true;
     },
 
-    async deadLetterDelivery(id, attemptCount, failureReason, payloadSnapshot) {
+    async deadLetterDelivery(id, attemptCount, failureReason, payloadSnapshot, expectedAttemptCount) {
       const delivery = deliveries.get(id);
       if (!delivery) {
         throw new Error("createInMemoryAthenaEventRepository.deadLetterDelivery: unknown delivery id");
       }
+      if ((delivery.status !== "pending" && delivery.status !== "failed") || delivery.attemptCount !== expectedAttemptCount) return null;
       const now = new Date().toISOString();
       const updated: AthenaEventDelivery = { ...delivery, status: "dead_letter", attemptCount, lastError: failureReason, lastAttemptAt: now, updatedAt: now };
       deliveries.set(id, updated);
@@ -125,6 +128,34 @@ export function createInMemoryAthenaEventRepository(): AthenaEventRepository {
         updatedAt: now,
       };
       deliveries.set(delivery.id, delivery);
+      return { ...delivery };
+    },
+
+    async replayDeadLetterGuarded(orgId, deadLetterId, resolvedByUserId) {
+      const deadLetter = deadLetters.get(deadLetterId);
+      if (!deadLetter || deadLetter.orgId !== orgId || deadLetter.resolvedAt) return null;
+      const now = new Date().toISOString();
+      const delivery: AthenaEventDelivery = {
+        id: randomUUID(),
+        orgId,
+        eventId: deadLetter.eventId,
+        subscriberId: deadLetter.subscriberId,
+        status: "pending",
+        attemptCount: 0,
+        nextAttemptAt: now,
+        isReplay: true,
+        replayedFromId: deadLetter.deliveryId,
+        createdAt: now,
+        updatedAt: now,
+      };
+      deliveries.set(delivery.id, delivery);
+      deadLetters.set(deadLetterId, {
+        ...deadLetter,
+        resolvedAt: now,
+        resolvedByUserId,
+        resolution: "replayed",
+        replayDeliveryId: delivery.id,
+      });
       return { ...delivery };
     },
   };

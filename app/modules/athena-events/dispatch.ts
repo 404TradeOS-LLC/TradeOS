@@ -24,7 +24,9 @@ export interface AthenaEventRetryPolicy {
 const DEFAULT_RETRY_POLICY: AthenaEventRetryPolicy = { computeNextRetry };
 
 export interface AthenaEventDispatchOutcome {
-  status: "succeeded" | "rescheduled" | "dead_lettered";
+  // "already_claimed": a concurrent dispatcher moved the row first; the
+  // guarded transition refused, so no second outcome was applied.
+  status: "succeeded" | "rescheduled" | "dead_lettered" | "already_claimed";
 }
 
 async function handleDispatchFailure(
@@ -41,11 +43,11 @@ async function handleDispatchFailure(
     // (10-events/README.md: "Failed subscribers do not roll back
     // already-committed business state") - it only records that this
     // subscriber's delivery is exhausted.
-    await repository.deadLetterDelivery(delivery.id, nextAttemptCount, reason, payloadSnapshot);
-    return { status: "dead_lettered" };
+    const deadLetter = await repository.deadLetterDelivery(delivery.id, nextAttemptCount, reason, payloadSnapshot, delivery.attemptCount);
+    return { status: deadLetter ? "dead_lettered" : "already_claimed" };
   }
-  await repository.markDeliveryFailedAndReschedule(delivery.id, nextAttemptCount, nextAttemptAt.toISOString(), reason);
-  return { status: "rescheduled" };
+  const rescheduled = await repository.markDeliveryFailedAndReschedule(delivery.id, nextAttemptCount, nextAttemptAt.toISOString(), reason, delivery.attemptCount);
+  return { status: rescheduled ? "rescheduled" : "already_claimed" };
 }
 
 // Dispatches exactly one delivery row. Pull-based only - no caller in
@@ -112,8 +114,8 @@ export async function dispatchAthenaEventDelivery(
     return handleDispatchFailure(repository, delivery, revalidatedEvent.payload, safeFailureReason(error), retryPolicy);
   }
 
-  await repository.markDeliverySucceeded(delivery.id);
-  return { status: "succeeded" };
+  const succeeded = await repository.markDeliverySucceeded(delivery.id, delivery.attemptCount);
+  return { status: succeeded ? "succeeded" : "already_claimed" };
 }
 
 export interface AthenaEventDispatchDueSummary {
@@ -121,6 +123,7 @@ export interface AthenaEventDispatchDueSummary {
   succeeded: number;
   failed: number;
   deadLettered: number;
+  alreadyClaimed: number;
 }
 
 // Pulls due pending/retrying deliveries for one org and dispatches each
@@ -135,7 +138,7 @@ export async function dispatchDueAthenaEventDeliveries(
   limit: number
 ): Promise<AthenaEventDispatchDueSummary> {
   const due = await repository.findDuePendingDeliveries(orgId, limit);
-  const summary: AthenaEventDispatchDueSummary = { processed: 0, succeeded: 0, failed: 0, deadLettered: 0 };
+  const summary: AthenaEventDispatchDueSummary = { processed: 0, succeeded: 0, failed: 0, deadLettered: 0, alreadyClaimed: 0 };
 
   for (const delivery of due) {
     summary.processed += 1;
@@ -145,6 +148,8 @@ export async function dispatchDueAthenaEventDeliveries(
         summary.succeeded += 1;
       } else if (outcome.status === "dead_lettered") {
         summary.deadLettered += 1;
+      } else if (outcome.status === "already_claimed") {
+        summary.alreadyClaimed += 1;
       } else {
         summary.failed += 1;
       }

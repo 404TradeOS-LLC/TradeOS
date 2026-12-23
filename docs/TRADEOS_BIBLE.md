@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-20
+last_verified: 2026-12-23
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -18,6 +18,12 @@ related_code:
 ## Autonomous execution authorization — PR #979 (merged 2026-11-13, `e30b8d4a`)
 
 Founder-directed continuous execution means a coordinator may complete consecutive **independently eligible** bounded missions within the existing authorized workstream, running the canonical startup and completion flows separately for each. It does not promote blocked or unready numbered sprints, waive product decisions, or imply unattended execution without a configured runtime. The sole executable flow remains `docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md`; `AGENTS.md` explains tool recovery and standing routine-work authorization. Protected merges and releases retain their separate gates.
+
+## S076 completion and S077 readiness — 2026-12-23
+
+S076 — Product SLO and error-budget instrumentation is DONE: the retained full non-production `s076` Beta Evidence run 51287476172 passed on staging `7fb64911` on 2026-12-23 (full/staging/synthetic TEST Org, exact SHA correlation, Overall PASS; `/ready` `slo` block covering 7 named journeys), after implementation #1561, scenario #1565, and capture-race repair #1566 (first evidence run 51283767147 failed on a canonical 768 finalize race with the S076 step skipped — no S076 defect). Beta posture unchanged: founder dogfooding only until Billy reopens outside-contractor beta.
+
+S077 — Retry and dead-letter operator controls is promoted to `READY` by a governance-only readiness PR from current `main` `3273e704`. Its sole dependency S076 is DONE, making it the lowest-numbered `PLANNED` sprint with satisfied dependencies (S081 next behind it in backlog order); live overlap found only open PR #1563 (Athena canonical-frames UI, disjoint scope) and no S077 branch or lane. Overlap classification is `NEW_WORK_REQUIRED`: the Athena, email, supplier, and scheduled-job retry/dead-letter seams are durable, but operator inspect/replay/audit controls do not exist, and S074 explicitly deferred them to S077. The bounded contract is org-scoped owner/admin redacted inspect plus guarded replay/dispatch-now/rerun only where provably safe, terminal email mark-reviewed plus re-issuance guidance (never resend, preserving S074's bearer-material decision), a background job-run ledger, and append-only operator audit — additive schema only, no cross-tenant/platform operator, no password-reset row visibility, no payload retention, no webhook/suppression change (#927 stays separate), no new vendor or spend. See `docs/architecture/S077_RETRY_DEAD_LETTER_OPERATOR_CONTROLS_PLAN.md`. S077 is the next eligible sprint.
 
 ## S056 completion and S057 readiness — 2026-12-20
 

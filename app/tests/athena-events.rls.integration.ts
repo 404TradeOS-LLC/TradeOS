@@ -282,7 +282,7 @@ describe("live persistence proof for athena-events store.ts's dispatch/DLQ/repla
 
   it("markDeliverySucceeded transitions the row to succeeded with a timestamp", async () => {
     const { delivery } = await seedDelivery();
-    await inSessionC(() => repository.markDeliverySucceeded(delivery.id));
+    await inSessionC(() => repository.markDeliverySucceeded(delivery.id, delivery.attemptCount));
     const [row] = await inSessionC(() => prisma.athenaEventDelivery.findMany({ where: { id: delivery.id } }));
     expect(row.status).toBe("succeeded");
     expect(row.succeededAt).not.toBeNull();
@@ -291,7 +291,7 @@ describe("live persistence proof for athena-events store.ts's dispatch/DLQ/repla
   it("markDeliveryFailedAndReschedule persists attempt count, backoff, and a safe error string", async () => {
     const { delivery } = await seedDelivery();
     const nextAttemptAt = new Date(Date.now() + 60_000).toISOString();
-    await inSessionC(() => repository.markDeliveryFailedAndReschedule(delivery.id, 1, nextAttemptAt, "boom"));
+    await inSessionC(() => repository.markDeliveryFailedAndReschedule(delivery.id, 1, nextAttemptAt, "boom", delivery.attemptCount));
     const [row] = await inSessionC(() => prisma.athenaEventDelivery.findMany({ where: { id: delivery.id } }));
     expect(row.status).toBe("failed");
     expect(row.attemptCount).toBe(1);
@@ -302,7 +302,7 @@ describe("live persistence proof for athena-events store.ts's dispatch/DLQ/repla
   it("findDuePendingDeliveries excludes a delivery whose nextAttemptAt is in the future", async () => {
     const due = await seedDelivery();
     const notDue = await seedDelivery();
-    await inSessionC(() => repository.markDeliveryFailedAndReschedule(notDue.delivery.id, 1, new Date(Date.now() + 3_600_000).toISOString(), "not yet"));
+    await inSessionC(() => repository.markDeliveryFailedAndReschedule(notDue.delivery.id, 1, new Date(Date.now() + 3_600_000).toISOString(), "not yet", notDue.delivery.attemptCount));
 
     const results = await inSessionC(() => repository.findDuePendingDeliveries(orgC, 100));
     const ids = results.map((row) => row.id);
@@ -312,11 +312,11 @@ describe("live persistence proof for athena-events store.ts's dispatch/DLQ/repla
 
   it("deadLetterDelivery atomically transitions the delivery and creates the dead-letter row in one transaction", async () => {
     const { delivery } = await seedDelivery();
-    const deadLetter = await inSessionC(() => repository.deadLetterDelivery(delivery.id, 5, "exhausted retries", { proposalId: "proposal-1" }));
+    const deadLetter = await inSessionC(() => repository.deadLetterDelivery(delivery.id, 5, "exhausted retries", { proposalId: "proposal-1" }, delivery.attemptCount));
 
-    expect(deadLetter.deliveryId).toBe(delivery.id);
-    expect(deadLetter.failureReason).toBe("exhausted retries");
-    expect(deadLetter.payloadSnapshot).toEqual({ proposalId: "proposal-1" });
+    expect(deadLetter?.deliveryId).toBe(delivery.id);
+    expect(deadLetter?.failureReason).toBe("exhausted retries");
+    expect(deadLetter?.payloadSnapshot).toEqual({ proposalId: "proposal-1" });
 
     const [row] = await inSessionC(() => prisma.athenaEventDelivery.findMany({ where: { id: delivery.id } }));
     expect(row.status).toBe("dead_letter");
@@ -325,7 +325,7 @@ describe("live persistence proof for athena-events store.ts's dispatch/DLQ/repla
 
   it("createReplayDelivery creates a fresh pending delivery without mutating the original", async () => {
     const { event, delivery } = await seedDelivery();
-    await inSessionC(() => repository.deadLetterDelivery(delivery.id, 5, "exhausted retries", event.payload));
+    await inSessionC(() => repository.deadLetterDelivery(delivery.id, 5, "exhausted retries", event.payload, delivery.attemptCount));
 
     const replay = await inSessionC(() => repository.createReplayDelivery(orgC, event.id, delivery.subscriberId, delivery.id));
 
