@@ -26,3 +26,62 @@
     grid-column: auto;
   }
 }
+
+/* Canonical Athena-first Today (frames 1245:2446 mobile / 1245:2492
+   desktop, approved 2026-12-23). Plain text hero, Athena card, right
+   rail of indicators/Needs You/Today's Work on desktop; Athena first
+   on mobile. Timeline/Continue working remain below as live surfaces
+   the frames do not depict. */
+.today-overview{display:flex;flex-direction:column}
+.today-overview>.today-page-toolbar{order:0}
+.today-service-notices{display:flex;flex-direction:column}
+.today-overview>.today-service-notices{order:1}
+.today-overview>.today-athena{order:2;margin-bottom:20px}
+.today-overview>.today-hero{order:3}
+.today-overview>.today-view-nav{order:4}
+.today-overview>.today-stats-panel{order:5}
+.today-overview>.today-main-grid{order:6}
+.today-overview>.today-timeline-wrap{order:7;margin-top:16px}
+.today-overview>.today-coming{order:8}
+.today-overview>.today-progress-panel{order:9}
+.today-overview>.today-quick-create{order:10}
+.today-overview>details{order:11}
+.today-overview>.today-footer{order:12}
+.today-hero{border:0;border-radius:0;background:transparent;min-height:0;overflow:visible}
+.today-primary{border-radius:8px}
+.today-view-nav{padding:14px 0;margin-bottom:16px}
+.today-view-nav>a{min-height:44px}
+.today-stats{display:block;margin-bottom:0}
+.today-stat{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 18px;border:0;border-bottom:1px solid var(--today-line);border-radius:0;background:transparent;font-size:13px}
+.today-stats>li:last-child .today-stat{border-bottom:0}
+.today-stat:hover{border-color:transparent;transform:none;background:var(--muted)}
+.today-stat-helper{font-size:10px;line-height:1.4;color:var(--muted-foreground)}
+.today-quick-create{margin-top:24px}
+.today-create-link{display:inline-flex;align-items:center;min-height:44px;padding:6px 10px;border:0;background:transparent;font-size:13px;color:var(--foreground)}
+.today-create-link:hover{background:transparent;color:var(--accent-foreground);text-decoration:underline}
+@media(max-width:767px){
+  .today-hero{min-height:0}
+  .today-coming{border:0;background:transparent;box-shadow:none}
+  .today-coming .today-panel-heading{border-bottom:0;padding-left:0;padding-right:0}
+  .today-coming .today-work-row{padding-left:0;padding-right:0}
+  .today-stat-helper{display:none}
+  /* Scope qualifiers (assigned-only counts) stay visible on mobile:
+     hiding them would present a scoped count as organization-wide. */
+  .today-stat-helper-scope{display:block}
+}
+@media(min-width:1024px){
+  .today-overview{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);column-gap:16px;align-items:start;grid-template-areas:"toolbar toolbar" "notice notice" "hero hero" "nav nav" "athena stats" "athena main" "timeline timeline" "coming coming" "progress progress" "quick quick" "caps caps" "footer footer"}
+  .today-overview>.today-page-toolbar{grid-area:toolbar}
+  .today-overview>.today-service-notices{grid-area:notice}
+  .today-overview>.today-hero{grid-area:hero}
+  .today-overview>.today-view-nav{grid-area:nav}
+  .today-overview>.today-athena{grid-area:athena;margin-bottom:0}
+  .today-overview>.today-stats-panel{grid-area:stats}
+  .today-overview>.today-main-grid{grid-area:main;grid-template-columns:1fr;margin-top:16px}
+  .today-overview>.today-timeline-wrap{grid-area:timeline}
+  .today-overview>.today-coming{grid-area:coming}
+  .today-overview>.today-progress-panel{grid-area:progress}
+  .today-overview>.today-quick-create{grid-area:quick}
+  .today-overview>details{grid-area:caps}
+  .today-overview>.today-footer{grid-area:footer}
+}

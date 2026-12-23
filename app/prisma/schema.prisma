@@ -107,6 +107,8 @@ model Organization {
   athenaAuditEvents AthenaAuditEvent[]
   backgroundJobRuns BackgroundJobRun[]
   operatorActionAudits OperatorActionAudit[]
+  pricingPolicies OrganizationPricingPolicy[]
+  pricingPolicyAudits OrganizationPricingPolicyAudit[]
 
   @@map("organizations")
 }
@@ -325,6 +327,8 @@ model AppUser {
   createdCustomerPortalTokens CustomerPortalAccessToken[] @relation("CustomerPortalTokenCreator")
   triggeredBackgroundJobRuns BackgroundJobRun[] @relation("BackgroundJobRunTriggeredBy")
   operatorActionAudits OperatorActionAudit[] @relation("OperatorActionAuditActor")
+  createdPricingPolicies OrganizationPricingPolicy[] @relation("PricingPolicyCreatedBy")
+  pricingPolicyAudits OrganizationPricingPolicyAudit[] @relation("PricingPolicyAuditActor")
   resolvedAthenaEventDeadLetters AthenaEventDeadLetter[] @relation("AthenaDeadLetterResolvedBy")
 
   @@map("users")
@@ -1196,6 +1200,17 @@ model Estimate {
   // (they sum to themselves), so it is stored, not derived.
   pricingBasis           String   @default("catalog") @map("pricing_basis")
   statedTotal            Decimal? @map("stated_total") @db.Decimal(14, 2)
+  // S081 applied-policy snapshot: recorded only on explicit author apply
+  // of the active org pricing policy to a draft; manual pricing leaves
+  // these NULL. Values are copied so later policy changes never rewrite
+  // what this estimate was priced under.
+  appliedPricingPolicyId      String?   @map("applied_pricing_policy_id")
+  appliedPricingPolicyVersion Int?      @map("applied_pricing_policy_version")
+  appliedPricingMode          String?   @map("applied_pricing_mode")
+  appliedMarkupPct            Decimal?  @map("applied_markup_pct") @db.Decimal(5, 2)
+  appliedTargetMarginPct      Decimal?  @map("applied_target_margin_pct") @db.Decimal(5, 2)
+  appliedOverheadPct          Decimal?  @map("applied_overhead_pct") @db.Decimal(5, 2)
+  appliedPricingPolicyAt      DateTime? @map("applied_pricing_policy_at")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
 
@@ -1209,6 +1224,7 @@ model Estimate {
   proposals    Proposal[]
   invoices     Invoice[]
   feeReviews   CodesFeeReview[]
+  appliedPricingPolicy OrganizationPricingPolicy? @relation("EstimateAppliedPricingPolicy", fields: [appliedPricingPolicyId], references: [id], onDelete: SetNull)
 
   @@index([projectId])
   @@unique([projectId, version])
@@ -2865,6 +2881,68 @@ model OperatorActionAudit {
   @@index([orgId, createdAt(sort: Desc)])
   @@index([orgId, seam, action, targetId, createdAt(sort: Desc)])
   @@map("operator_action_audit")
+}
+
+// S081 persisted organization pricing policy: immutable versions, at most
+// one active per org (partial unique index in the migration), rollback
+// copies prior values into a new version. Suggestion resolution runs
+// over ever-activated rows by effectiveFrom (see migration header).
+model OrganizationPricingPolicy {
+  id              String    @id @default(uuid())
+  orgId           String    @map("org_id")
+  version         Int
+  status          String    @default("draft")
+  mode            String
+  markupPct       Decimal?  @map("markup_pct") @db.Decimal(5, 2)
+  targetMarginPct Decimal?  @map("target_margin_pct") @db.Decimal(5, 2)
+  overheadPct     Decimal   @default(0) @map("overhead_pct") @db.Decimal(5, 2)
+  effectiveFrom   DateTime  @default(now()) @map("effective_from")
+  supersedesId    String?   @map("supersedes_id")
+  rollbackOfId    String?   @map("rollback_of_id")
+  createdByUserId String    @map("created_by_user_id")
+  activatedAt     DateTime? @map("activated_at")
+  supersededAt    DateTime? @map("superseded_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy    AppUser      @relation("PricingPolicyCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  supersedes   OrganizationPricingPolicy?  @relation("PricingPolicySupersedes", fields: [supersedesId], references: [id], onDelete: Restrict)
+  supersededBy OrganizationPricingPolicy[] @relation("PricingPolicySupersedes")
+  rollbackOf   OrganizationPricingPolicy?  @relation("PricingPolicyRollbackOf", fields: [rollbackOfId], references: [id], onDelete: Restrict)
+  rollbacks    OrganizationPricingPolicy[] @relation("PricingPolicyRollbackOf")
+  appliedToEstimates Estimate[] @relation("EstimateAppliedPricingPolicy")
+  auditFrom    OrganizationPricingPolicyAudit[] @relation("PricingPolicyAuditFrom")
+  auditTo      OrganizationPricingPolicyAudit[] @relation("PricingPolicyAuditTo")
+
+  @@unique([orgId, version])
+  @@index([orgId, effectiveFrom(sort: Desc), version(sort: Desc)])
+  @@map("organization_pricing_policies")
+}
+
+// S081 append-only pricing-policy audit: one row per create / activate /
+// supersede / rollback, written in the same transaction as the change.
+// No UPDATE/DELETE policy exists.
+model OrganizationPricingPolicyAudit {
+  id           String   @id @default(uuid())
+  orgId        String   @map("org_id")
+  actorUserId  String   @map("actor_user_id")
+  actorRole    String   @map("actor_role")
+  action       String
+  fromPolicyId String?  @map("from_policy_id")
+  toPolicyId   String?  @map("to_policy_id")
+  fromVersion  Int?     @map("from_version")
+  toVersion    Int?     @map("to_version")
+  valuesJson   Json     @default("{}") @map("values_json")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  actor        AppUser      @relation("PricingPolicyAuditActor", fields: [actorUserId], references: [id], onDelete: Cascade)
+  fromPolicy   OrganizationPricingPolicy? @relation("PricingPolicyAuditFrom", fields: [fromPolicyId], references: [id], onDelete: Restrict)
+  toPolicy     OrganizationPricingPolicy? @relation("PricingPolicyAuditTo", fields: [toPolicyId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, createdAt(sort: Desc)])
+  @@map("organization_pricing_policy_audit")
 }
 
 // A10 observability persisted alert state

@@ -1350,6 +1350,29 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
   },
   {
+    table: "organization_pricing_policies",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "organization_pricing_policies_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "organization_pricing_policies_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "organization_pricing_policies_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S081 pricing policy versions: owner/admin full read/write, dispatcher/estimator read of ever-activated rows only, no DELETE policy; behavioral coverage in app/tests/pricing-policy.rls.integration.ts, matrix cells pending.",
+  },
+  {
+    table: "organization_pricing_policy_audit",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "organization_pricing_policy_audit_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "organization_pricing_policy_audit_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S081 append-only pricing-policy audit: owner/admin SELECT, session-bound INSERT, no UPDATE/DELETE policy; behavioral coverage in app/tests/pricing-policy.rls.integration.ts, matrix cells pending.",
+  },
+  {
     table: "organization_settings",
     rls: true,
     forceRls: true,

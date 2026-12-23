@@ -912,3 +912,26 @@ atomically by single-flight guarded replay. Email operator reads go through
 org-filtered redacted `tradeos_private` SECURITY DEFINER functions;
 `email_outbox` RLS is unchanged (INSERT-only) and terminal rows are never
 resent (sealed payload stays wiped).
+
+## S081 organization pricing policy
+
+`OrganizationPricingPolicy` is the org-scoped, immutable, versioned
+pricing policy: monotonic `version` per org, `status`
+(`draft|active|superseded`), `mode` (`markup|targetMargin`) with exactly
+the mode's percent stored, `overheadPct`, `effectiveFrom`, supersedes /
+rollback-of links, creator, and activated/superseded timestamps. At most
+one `active` row per org (partial unique index); values never edit in
+place (guard trigger) — change and rollback both create a new version.
+The governing suggestion resolves deterministically over ever-activated
+rows not superseded before their effective date: latest `effectiveFrom`
+not in the future wins, ties by version, so a future-dated activation
+does not displace the current suggestion until its date.
+`OrganizationPricingPolicyAudit` is the append-only create/activate/
+supersede/rollback audit (actor, from/to version, values), written in the
+same transaction as the change. Both tables carry forced RLS: owner/admin
+read/write, dispatcher/estimator read of ever-activated rows only,
+technician/portal/foreign denied, no DELETE. `Estimate` gains nullable
+applied-policy snapshot columns recorded only on explicit author apply to
+a draft; manual pricing clears them, so a non-null snapshot always
+describes the pricing currently on the estimate. Fresh estimates still
+start at 0% markup (Dec 11 2026); nothing auto-applies.

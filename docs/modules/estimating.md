@@ -300,3 +300,21 @@ This is additive and read-only: no schema, Estimate pricing calculation, status,
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters on these routes are rejected with the central Zod `400 Validation failed` before the controller runs, instead of reaching Prisma's UUID columns and returning a generic `500`. Well-formed UUIDs, authorization, and tenant scoping are unchanged.
 
 PDF rendering loads pdfkit lazily at render time (`app/modules/documents/pdfkit-loader.ts`, cached dynamic import; #1440 follow-up). No route, contract, lifecycle, or presentation change: a broken pdfkit/fontkit upgrade would fail only PDF endpoints instead of API cold start. pdfkit remains pinned at 0.20.2 and Dependabot ignores pdfkit `>0.20.2`.
+
+## S081 organization pricing policy
+
+The estimate builder's markup prompt now sources its one-tap suggestion
+from the governing organization pricing policy when one exists
+(`GET /api/v1/settings/pricing-policy`), falling back to the legacy
+Settings > Pricing default exactly as before when none governs. The Dec
+11 2026 decision is unchanged: fresh estimates start at 0% markup, the
+prompt is dismissible and never blocks drafting, and nothing
+auto-applies. Applying a policy suggestion
+(`POST /api/v1/estimates/:id/pricing-policy/apply`) carries mode,
+markup/target-margin, and overhead through `recalculate()` and snapshots
+the applied policy version and values on the draft; a later policy
+change never reprices existing draft or finalized estimates, and manual
+pricing edits clear the snapshot. The Costbook pricing preview may seed
+its inputs from the governing policy read-only and remains
+calculation-only. Plan:
+`docs/architecture/S081_PERSISTED_ORGANIZATION_PRICING_POLICY_PLAN.md`.

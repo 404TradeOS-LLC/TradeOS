@@ -5,8 +5,27 @@
  * Settings > Pricing is never seeded silently. While a draft estimate sits
  * at 0% markup (and no target margin is set), the builder prompts the user
  * to set markup explicitly, offering the org default as a one-tap value.
- * The prompt is dismissible and never blocks drafting.
+ * The prompt is dismissible and never blocks drafting. S081: when an
+ * active organization pricing policy exists, its suggestion replaces
+ * the legacy org default as the one-tap offer (same explicit tap).
  */
+
+/**
+ * S081 persisted organization pricing policy suggestion. When an active
+ * policy exists it is offered in place of the legacy Settings > Pricing
+ * default — still only as an explicit one-tap suggestion, never seeded
+ * or auto-applied. Unlike the legacy default, a policy suggestion is
+ * meaningful at 0% markup (it may carry overhead) and in target-margin
+ * mode, so validity is not "positive markup".
+ */
+export interface PricingPolicySuggestion {
+  mode: "markup" | "targetMargin";
+  markupPct: number | null;
+  targetMarginPct: number | null;
+  overheadPct: number;
+  policyId: string | null;
+  policyVersion: number | null;
+}
 
 export interface MarkupPromptInput {
   status: string;
@@ -14,13 +33,71 @@ export interface MarkupPromptInput {
   targetMarginPct: number | null | undefined;
   /** Raw Settings > Pricing markupPercent value (string in the settings API). */
   orgDefaultMarkupPercent: string | number | null | undefined;
+  /**
+   * Active pricing-policy suggestion (S081), when one exists. Optional:
+   * absent/null/invalid leaves legacy behavior byte-identical.
+   */
+  policySuggestion?: PricingPolicySuggestion | null;
+  /**
+   * Whether the policy read has resolved. "pending"/"failed" are NOT
+   * confirmed absence: the legacy default must not be offered until
+   * resolution confirms no policy governs (offering 18% while a 22%
+   * policy read is in flight, then saving it, hides the policy
+   * prompt for good). Absent means resolved (pre-S081 callers).
+   */
+  policyResolution?: "pending" | "failed" | "resolved";
+  /** Policy already applied to this estimate (S081 snapshot), if any. */
+  appliedPricingPolicyId?: string | null;
   dismissed: boolean;
 }
 
 export interface MarkupPromptState {
   show: boolean;
-  /** One-tap value from Settings > Pricing, or null when unset/invalid/zero. */
+  /**
+   * One-tap markup value being offered: the policy markup (possibly 0)
+   * when a valid policy suggestion is present, otherwise the legacy
+   * Settings > Pricing default, or null when unset/invalid/zero (or
+   * when the policy prices by target margin instead).
+   */
   suggestedMarkupPct: number | null;
+  /** Validated policy suggestion to offer instead of the legacy default. */
+  policySuggestion: PricingPolicySuggestion | null;
+  /**
+   * The policy read failed and no suggestion is known: show a
+   * retryable notice, keep manual pricing available, and do not
+   * offer the legacy default as if absence were confirmed.
+   */
+  policyUnavailable: boolean;
+}
+
+/**
+ * Validate a policy suggestion for offering/applying. Invalid stored
+ * values are treated as unset (legacy fallback), never silently
+ * clamped into a price: percentages must be finite and non-negative,
+ * target margin below 100%, and a policy id must be present so the
+ * apply call can name the exact version.
+ */
+export function validPricingPolicySuggestion(
+  suggestion: PricingPolicySuggestion | null | undefined,
+): PricingPolicySuggestion | null {
+  if (!suggestion || !suggestion.policyId) return null;
+  if (!Number.isFinite(suggestion.overheadPct) || suggestion.overheadPct < 0) return null;
+  if (suggestion.mode === "markup") {
+    return suggestion.markupPct != null &&
+      Number.isFinite(suggestion.markupPct) &&
+      suggestion.markupPct >= 0
+      ? suggestion
+      : null;
+  }
+  if (suggestion.mode === "targetMargin") {
+    return suggestion.targetMarginPct != null &&
+      Number.isFinite(suggestion.targetMarginPct) &&
+      suggestion.targetMarginPct >= 0 &&
+      suggestion.targetMarginPct < 100
+      ? suggestion
+      : null;
+  }
+  return null;
 }
 
 export function parseOrgDefaultMarkupPct(
@@ -32,12 +109,28 @@ export function parseOrgDefaultMarkupPct(
 }
 
 export function markupPromptState(input: MarkupPromptInput): MarkupPromptState {
-  const suggestedMarkupPct = parseOrgDefaultMarkupPct(input.orgDefaultMarkupPercent);
+  const policySuggestion = validPricingPolicySuggestion(input.policySuggestion);
+  const resolution = input.policyResolution ?? "resolved";
+  const suggestedMarkupPct = policySuggestion
+    ? policySuggestion.mode === "markup"
+      ? policySuggestion.markupPct
+      : null
+    : resolution === "resolved"
+      ? parseOrgDefaultMarkupPct(input.orgDefaultMarkupPercent)
+      : null;
   const atZeroMarkup =
     (input.profitPct ?? 0) === 0 && (input.targetMarginPct ?? null) == null;
+  // A 0%-markup policy already applied to this draft must not be
+  // re-offered: the author already made that pricing call.
+  const alreadyApplied =
+    policySuggestion !== null &&
+    input.appliedPricingPolicyId != null &&
+    input.appliedPricingPolicyId === policySuggestion.policyId;
   return {
-    show: input.status === "draft" && atZeroMarkup && !input.dismissed,
+    show: input.status === "draft" && atZeroMarkup && !input.dismissed && !alreadyApplied,
     suggestedMarkupPct,
+    policySuggestion,
+    policyUnavailable: !policySuggestion && resolution === "failed",
   };
 }
 
@@ -92,6 +185,28 @@ export function syncPricingEditorState(
   if (samePricingState(server, lastServer)) return { editor, lastServer };
   return {
     editor: samePricingState(editor, lastServer) ? server : editor,
+    lastServer: server,
+  };
+}
+
+/**
+ * Overhead editor synchronization (S081 review repair): applying a
+ * policy also changes overhead, unlike the legacy markup path, and
+ * the mounted overhead editor initialized once — a later tax-only
+ * "Save overhead / tax" then resubmitted the stale overhead and
+ * silently removed the applied policy's overhead (and snapshot).
+ * Same rule as the pricing editor: adopt the confirmed server value
+ * only when the editor has no unsaved divergence from the last
+ * server value it saw; deliberate unsaved edits are preserved.
+ */
+export function syncPercentEditorState(
+  editor: string,
+  lastServer: string,
+  server: string,
+): { editor: string; lastServer: string } {
+  if (samePricingValue(server, lastServer)) return { editor, lastServer };
+  return {
+    editor: samePricingValue(editor, lastServer) ? server : editor,
     lastServer: server,
   };
 }

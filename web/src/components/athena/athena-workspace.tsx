@@ -58,6 +58,10 @@ interface AthenaWorkspaceProps {
   /** Records already loaded for Today, offered as explicit scope in the
    *  compact composer. The workspace never fetches record lists itself. */
   scopeOptions?: AthenaScopeOption[];
+  /** Real loaded attention titles for the canonical Today "Start here"
+   *  list (frames 1245:2446 / 1245:2492). Display only; the workspace
+   *  never invents or fetches these. */
+  startHere?: readonly string[];
 }
 
 interface ConversationTurn {
@@ -99,6 +103,12 @@ const STARTERS = [
   "Find what needs attention",
   "Draft a follow-up",
 ] as const;
+
+/** Whitespace-insensitive comparison form: a starter edited only by
+ *  adding/removing/repeating whitespace is still the verbatim starter. */
+function normalizeStarterText(text: string): string {
+  return text.trim().replace(/\s+/g, " ");
+}
 
 function scopeLabel(scope?: AthenaSelectedScope) {
   if (scope?.jobId) return "Job scoped";
@@ -284,6 +294,7 @@ export function AthenaWorkspace({
   stickyComposer = false,
   composerPlaceholder,
   scopeOptions,
+  startHere,
 }: AthenaWorkspaceProps) {
   const router = useRouter();
   const [draft, setDraft] = useState("");
@@ -402,8 +413,16 @@ export function AthenaWorkspace({
       const userId = nextTurnIdRef.current++;
       // Starter prompts are real chat requests, not contractor-authored
       // scope. A verbatim starter records canAddToEstimate false so its
-      // turn never offers the estimate-notes action.
-      setTurns([{ id: userId, role: "user", text: trimmed, canAddToEstimate: !options.photo && trimmed !== selectedStarter }]);
+      // turn never offers the estimate-notes action. Eligibility is
+      // decided from the normalized submitted text against the active
+      // starter prompts — not from selectedStarter alone, which any
+      // edit (including appending a space, in either composer variant)
+      // clears while the trimmed submission stays the unchanged starter.
+      const normalized = normalizeStarterText(trimmed);
+      const isStarterPrompt = (starters ?? STARTERS).some(
+        (starter) => normalizeStarterText(starter) === normalized
+      );
+      setTurns([{ id: userId, role: "user", text: trimmed, canAddToEstimate: !options.photo && trimmed !== selectedStarter && !isStarterPrompt }]);
       setSelectedStarter(null);
       setHandoffError(null);
     } else {
@@ -581,6 +600,37 @@ export function AthenaWorkspace({
           </div>
           ) : null}
 
+          {compact && canOfferScope ? (
+            <div className="px-4 pt-4 sm:px-5 sm:pt-5">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-accent-foreground">Athena · Operations partner</p>
+              <h2 className="mt-2 font-heading text-xl font-semibold tracking-tight sm:text-2xl">Athena Workspace</h2>
+              <p className="mt-1.5 text-sm leading-6 text-muted-foreground">Tell me what you’re trying to build or fix, and I’ll turn it into TradeOS work.</p>
+              {startHere && startHere.length > 0 ? (
+                <div className="mt-4">
+                  <p className="text-sm text-muted-foreground">Start here: {startHere[0]}</p>
+                  <ol className="mt-1.5 grid gap-1 text-sm text-muted-foreground">
+                    {startHere.slice(0, 3).map((item, index) => (
+                      <li key={`${index}-${item}`}>{String(index + 1).padStart(2, "0")} · {item}</li>
+                    ))}
+                  </ol>
+                </div>
+              ) : null}
+              <p className="mt-4 text-xs font-semibold text-accent-foreground">Start something</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {(starters ?? STARTERS).map((starter) => (
+                  <button
+                    key={starter}
+                    type="button"
+                    onClick={() => { setDraft(starter); setSelectedStarter(starter); }}
+                    className="inline-flex min-h-11 items-center rounded-lg border border-border bg-background/70 px-3 py-2 text-left text-sm text-foreground transition-colors hover:border-primary/40 hover:bg-muted/40"
+                  >
+                    {starter}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           <div className={cn("grid content-start gap-4 p-4 sm:p-5", compact ? "min-h-0" : "min-h-[28rem]", sheetMode && "flex-1")} aria-live="polite">
             {turns.length === 0 ? (
               compact ? null : <div className="flex min-h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-border/70 bg-muted/20 px-5 text-center">
@@ -752,6 +802,7 @@ export function AthenaWorkspace({
                     <Layers size={15} aria-hidden="true" /> Add scope
                   </Button>
                 ) : null}
+                {canOfferScope ? <p className="mt-3 text-xs leading-5 text-muted-foreground">Each submission is independent in this build. Selected scope and your authenticated permissions travel with this request; prior response text does not.</p> : null}
               </>
             ) : (
               <>

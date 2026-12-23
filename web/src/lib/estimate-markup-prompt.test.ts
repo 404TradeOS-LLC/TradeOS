@@ -6,7 +6,9 @@ import {
   parseOrgDefaultMarkupPct,
   reconcileEstimatePricingResponse,
   serverPricingState,
+  syncPercentEditorState,
   syncPricingEditorState,
+  validPricingPolicySuggestion,
 } from "./estimate-markup-prompt.ts";
 
 test("new draft at 0% markup prompts, offering the org default one-tap", () => {
@@ -83,6 +85,121 @@ test("parseOrgDefaultMarkupPct accepts numeric and decimal values", () => {
   assert.equal(parseOrgDefaultMarkupPct(15), 15);
   assert.equal(parseOrgDefaultMarkupPct("12.5"), 12.5);
   assert.equal(parseOrgDefaultMarkupPct(" 20 "), 20);
+});
+
+const policySuggestion = {
+  mode: "markup",
+  markupPct: 22,
+  targetMarginPct: null,
+  overheadPct: 10,
+  policyId: "policy-3",
+  policyVersion: 3,
+} as const;
+
+test("active pricing policy is offered in place of the legacy org default", () => {
+  const state = markupPromptState({
+    status: "draft",
+    profitPct: 0,
+    targetMarginPct: null,
+    orgDefaultMarkupPercent: "18",
+    policySuggestion,
+    dismissed: false,
+  });
+  assert.equal(state.show, true);
+  assert.equal(state.suggestedMarkupPct, 22, "policy markup wins over legacy 18");
+  assert.deepEqual(state.policySuggestion, policySuggestion);
+});
+
+test("policy at 0% markup with overhead is still offered (not treated as unset)", () => {
+  const zeroMarkupPolicy = { ...policySuggestion, markupPct: 0 };
+  const state = markupPromptState({
+    status: "draft",
+    profitPct: 0,
+    targetMarginPct: null,
+    orgDefaultMarkupPercent: "18",
+    policySuggestion: zeroMarkupPolicy,
+    dismissed: false,
+  });
+  assert.equal(state.show, true);
+  assert.equal(state.suggestedMarkupPct, 0);
+  assert.deepEqual(state.policySuggestion, zeroMarkupPolicy);
+});
+
+test("target-margin policy is offered with no markup one-tap value", () => {
+  const marginPolicy = {
+    mode: "targetMargin",
+    markupPct: null,
+    targetMarginPct: 30,
+    overheadPct: 5,
+    policyId: "policy-4",
+    policyVersion: 4,
+  } as const;
+  const state = markupPromptState({
+    status: "draft",
+    profitPct: 0,
+    targetMarginPct: null,
+    orgDefaultMarkupPercent: "18",
+    policySuggestion: marginPolicy,
+    dismissed: false,
+  });
+  assert.equal(state.show, true);
+  assert.equal(state.suggestedMarkupPct, null, "legacy 18 is not offered alongside the policy");
+  assert.deepEqual(state.policySuggestion, marginPolicy);
+});
+
+test("no policy suggestion leaves legacy behavior unchanged", () => {
+  for (const absent of [undefined, null]) {
+    const state = markupPromptState({
+      status: "draft",
+      profitPct: 0,
+      targetMarginPct: null,
+      orgDefaultMarkupPercent: "18",
+      policySuggestion: absent,
+      dismissed: false,
+    });
+    assert.equal(state.show, true);
+    assert.equal(state.suggestedMarkupPct, 18);
+    assert.equal(state.policySuggestion, null);
+  }
+});
+
+test("invalid policy suggestion falls back to the legacy default, never clamped", () => {
+  const invalid = [
+    { ...policySuggestion, policyId: null },
+    { ...policySuggestion, markupPct: null },
+    { ...policySuggestion, markupPct: -5 },
+    { ...policySuggestion, markupPct: Number.NaN },
+    { ...policySuggestion, overheadPct: -1 },
+    { ...policySuggestion, mode: "targetMargin", markupPct: null, targetMarginPct: 100 },
+    { ...policySuggestion, mode: "targetMargin", markupPct: null, targetMarginPct: null },
+  ] as const;
+  for (const suggestion of invalid) {
+    assert.equal(validPricingPolicySuggestion(suggestion), null);
+    const state = markupPromptState({
+      status: "draft",
+      profitPct: 0,
+      targetMarginPct: null,
+      orgDefaultMarkupPercent: "18",
+      policySuggestion: suggestion,
+      dismissed: false,
+    });
+    assert.equal(state.policySuggestion, null);
+    assert.equal(state.suggestedMarkupPct, 18, "legacy default offered instead");
+  }
+});
+
+test("policy prompt still respects draft/zero/dismissed gating", () => {
+  const base = {
+    profitPct: 0,
+    targetMarginPct: null,
+    orgDefaultMarkupPercent: "18",
+    policySuggestion,
+    dismissed: false,
+  };
+  assert.equal(markupPromptState({ ...base, status: "ready" }).show, false);
+  assert.equal(markupPromptState({ ...base, status: "draft", profitPct: 22 }).show, false);
+  assert.equal(markupPromptState({ ...base, status: "draft", targetMarginPct: 30 }).show, false);
+  assert.equal(markupPromptState({ ...base, status: "draft", dismissed: true }).show, false);
 });
 
 test("pricing editor adopts markup applied outside it (prompt one-tap)", () => {
@@ -285,4 +402,59 @@ test("in-order pricing responses and refreshes still apply; stale refresh is dis
   const newerRefresh = freshness.beginRefresh({});
   assert.equal(freshness.shouldApplyRefresh(olderRefresh), false);
   assert.equal(freshness.shouldApplyRefresh(newerRefresh), true);
+});
+
+test("already-applied 0% policy is not re-offered", () => {
+  const zeroMarkupPolicy = { ...policySuggestion, markupPct: 0 };
+  const state = markupPromptState({
+    status: "draft",
+    profitPct: 0,
+    targetMarginPct: null,
+    orgDefaultMarkupPercent: "18",
+    policySuggestion: zeroMarkupPolicy,
+    appliedPricingPolicyId: "policy-3",
+    dismissed: false,
+  });
+  assert.equal(state.show, false);
+});
+
+test("pending/failed policy read never offers the legacy default as confirmed absence", () => {
+  for (const policyResolution of ["pending", "failed"] as const) {
+    const state = markupPromptState({
+      status: "draft",
+      profitPct: 0,
+      targetMarginPct: null,
+      orgDefaultMarkupPercent: "18",
+      policySuggestion: null,
+      policyResolution,
+      dismissed: false,
+    });
+    assert.equal(state.show, true, "manual pricing prompt stays available");
+    assert.equal(state.suggestedMarkupPct, null, "legacy 18% is not offered unresolved");
+    assert.equal(state.policySuggestion, null);
+    assert.equal(state.policyUnavailable, policyResolution === "failed");
+  }
+  const resolved = markupPromptState({
+    status: "draft",
+    profitPct: 0,
+    targetMarginPct: null,
+    orgDefaultMarkupPercent: "18",
+    policySuggestion: null,
+    policyResolution: "resolved",
+    dismissed: false,
+  });
+  assert.equal(resolved.suggestedMarkupPct, 18, "confirmed absence keeps the legacy fallback");
+  assert.equal(resolved.policyUnavailable, false);
+});
+
+test("overhead editor syncs pristine state after policy apply, preserves unsaved edits", () => {
+  // Draft at 0% overhead; policy apply confirms 5% server-side.
+  assert.deepEqual(syncPercentEditorState("0", "0", "5"), { editor: "5", lastServer: "5" });
+  // Numeric-equal text is pristine, not an unsaved edit.
+  assert.deepEqual(syncPercentEditorState("0.0", "0", "5"), { editor: "5", lastServer: "5" });
+  // Deliberate unsaved edit survives; lastServer still advances so a
+  // later tax-only save sends the edited overhead, never stale 0.
+  assert.deepEqual(syncPercentEditorState("7", "0", "5"), { editor: "7", lastServer: "5" });
+  // No server change: untouched.
+  assert.deepEqual(syncPercentEditorState("7", "5", "5"), { editor: "7", lastServer: "5" });
 });

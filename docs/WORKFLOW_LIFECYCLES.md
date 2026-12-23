@@ -554,3 +554,18 @@ A saved Estimate can generate a read-only, price-free materials checklist from e
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters on these routes are rejected with the central Zod `400 Validation failed` before the controller runs, instead of reaching Prisma's UUID columns and returning a generic `500`. Well-formed UUIDs, authorization, and tenant scoping are unchanged.
 
 PDF rendering loads pdfkit lazily at render time (`app/modules/documents/pdfkit-loader.ts`, cached dynamic import; #1440 follow-up). No route, contract, lifecycle, or presentation change: a broken pdfkit/fontkit upgrade would fail only PDF endpoints instead of API cold start. pdfkit remains pinned at 0.20.2 and Dependabot ignores pdfkit `>0.20.2`.
+
+## S081 pricing policy lifecycle
+
+Policy versions move `draft -> active -> superseded` and never backwards
+(guard trigger); rollback creates a new version carrying a superseded
+version's values rather than reactivating the old row. Exactly one
+version holds `active` per org. The governing suggestion is resolved by
+effective date over ever-activated versions (latest `effectiveFrom` not
+in the future, ties by version; a version superseded before its
+effective date never governs), so a future-dated activation takes over
+the suggestion only when its date arrives. Estimates are untouched by
+activation/rollback; a policy reaches a draft only on explicit author
+apply, which snapshots the applied version/values, and manual pricing
+edits clear that snapshot. Finalized estimates and downstream proposals/
+invoices are immutable snapshots as before.

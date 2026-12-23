@@ -39,6 +39,7 @@ import {
   type SettingsStatusItem,
 } from "./settings-schema";
 import { AthenaOrganizationPolicy } from "./athena-organization-policy";
+import { PricingPolicyPanel } from "./pricing-policy-panel";
 import { AddMemberForm } from "./add-member-form";
 import { SendInviteForm } from "./send-invite-form";
 
@@ -1004,6 +1005,11 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
               <a href="/costbook" className="shrink-0 font-medium text-primary underline-offset-4 hover:underline">Open Costbook</a>
             </div>
           ) : null}
+
+          {/* S081: owner/admin pricing-policy management. The panel
+              hides itself when the versions endpoint 403s, so it is
+              mounted for every role and never shown to non-managers. */}
+          {selectedSection.id === "costbook" ? <PricingPolicyPanel /> : null}
 
           {selectedSection.id === "costbook" && supplierWorkflowIdentity && ["owner", "admin"].includes(initialWorkspaceData.currentRole) ? (
             <Card className="rounded-[24px] border-border/70">

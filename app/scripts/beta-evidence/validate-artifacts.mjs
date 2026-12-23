@@ -16,6 +16,7 @@ import {
   validateEvidenceSet,
 } from "./lib/evidence-artifacts.mjs";
 import { isAcceptedS052AdminRole } from "./lib/s052-admin-role.mjs";
+import { assessGapRecords } from "./lib/s081-pricing-policy.mjs";
 
 const outDir = process.env.BETA_EVIDENCE_DIR || "../artifacts/beta-evidence";
 const summaryPath = process.env.GITHUB_STEP_SUMMARY;
@@ -81,6 +82,8 @@ const s065TakeoffEvidence = await readJsonIfPresent(path.join(outDir, "s065-take
 const s066FieldWorkspaceEvidence = await readJsonIfPresent(path.join(outDir, "s066-field-workspace-report.json"));
 const s067ScheduleVisitEvidence = await readJsonIfPresent(path.join(outDir, "s067-schedule-visit-report.json"));
 const s076SloEvidence = await readJsonIfPresent(path.join(outDir, "s076-slo-report.json"));
+const s077OperatorEvidence = await readJsonIfPresent(path.join(outDir, "s077-operator-report.json"));
+const s081PricingPolicyEvidence = await readJsonIfPresent(path.join(outDir, "s081-pricing-policy-report.json"));
 
 const viewportReports = {};
 for (const viewport of viewports) {
@@ -116,7 +119,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -954,6 +957,85 @@ const boundedScenarioGates = {
     ],
     screenshots: [],
   },
+  s077: {
+    label: "S077",
+    shaMessage: "deployment identity: S077 certification requires exact SHA correlation",
+    evidence: s077OperatorEvidence,
+    reportFile: "s077-operator-report.json",
+    staleMessage: "operator evidence: S077 operator report is stale or belongs to another run",
+    passMessage: "operator evidence: S077 retry and dead-letter operator controls report did not pass",
+    checkPrefix: "operator evidence: S077 check",
+    // Cross-tenant/wrong-role denial is proven inside the scenario
+    // (foreign owner + technician fixtures); canonical capture + tenant
+    // isolation still run and must pass overall.
+    probes: [],
+    checks: [
+      "stagingTargetVerified",
+      "ownerIdentityVerified",
+      "technicianIdentityVerified",
+      "foreignOwnerIdentityVerified",
+      "mutationsFlagEnabled",
+      "operatorInspectRedacted",
+      "resetRowsInvisible",
+      "emailSeededRowsVisible",
+      "emailDispatchNowOrGapRecorded",
+      "emailMarkReviewedOrGapRecorded",
+      "emailTerminalNeverResentOrGapRecorded",
+      "athenaInspectRedacted",
+      "athenaReplayOrGapRecorded",
+      "jobRunsLedgerShape",
+      "supplierRerunOrGapRecorded",
+      "auditProxyAndGapRecorded",
+      "flagOffGapRecorded",
+      "technicianDenied403",
+      "foreignTenantDenied",
+      "unauthenticatedDenied401",
+      "operationsPage1440",
+      "operationsPage1024",
+      "operationsPage768",
+      "operationsPage390",
+      "observabilityGapsRecorded",
+    ],
+    screenshots: [
+      ...["1440", "1024", "768", "390"].map((name) => [name, "09n", "s077-operations"]),
+    ],
+  },
+  s081: {
+    label: "S081",
+    shaMessage: "deployment identity: S081 certification requires exact SHA correlation",
+    evidence: s081PricingPolicyEvidence,
+    reportFile: "s081-pricing-policy-report.json",
+    staleMessage: "pricing policy evidence: S081 pricing policy report is stale or belongs to another run",
+    passMessage: "pricing policy evidence: S081 persisted organization pricing policy report did not pass",
+    checkPrefix: "pricing policy evidence: S081 check",
+    // Cross-tenant/wrong-role denial is proven inside the scenario
+    // (foreign owner + technician fixtures); canonical capture + tenant
+    // isolation still run and must pass overall. No screenshot: the
+    // policy surface is certified over its HTTP contract.
+    probes: [],
+    checks: [
+      "stagingTargetVerified",
+      "ownerIdentityVerified",
+      "technicianIdentityVerified",
+      "foreignOwnerIdentityVerified",
+      "initialSuggestionRecorded",
+      "policyCreatedAndActivated",
+      "suggestionSourceSwitchOrGapRecorded",
+      "oneActiveInvariant",
+      "explicitApplySnapshotRecorded",
+      "policyChangeLeavesDraftUnchanged",
+      "finalizedEstimateUnchangedOrGapRecorded",
+      "rollbackRestoresPriorValuesAsNewVersion",
+      "effectiveDateResolution",
+      "auditRowsPresent",
+      "technicianDenied403",
+      "foreignTenantDenied",
+      "unauthenticatedDenied401",
+      "priorSuggestionRestoredOrGapRecorded",
+      "observabilityGapsRecorded",
+    ],
+    screenshots: [],
+  },
 };
 
 if (boundedScenarioGates[scenario]) {
@@ -1038,6 +1120,56 @@ if (boundedScenarioGates[scenario]) {
       scenarioFailures.push("SLO evidence: S076 observability gap for signal emission / threshold evaluation was not recorded exact");
     }
   }
+  if (scenario === "s077") {
+    // The retained run must carry exact gap records for every leg that
+    // cannot be seeded/observed over HTTP, and no gap for an exercised
+    // leg; a report that drops or softens a gap cannot pass.
+    const legs = s077OperatorEvidence?.legs ?? {};
+    const gapCodes = (s077OperatorEvidence?.gaps ?? []).map((gap) => gap?.code);
+    const legGaps = {
+      emailDispatchNow: "email-pending-dispatch-now-not-exercised",
+      emailMarkReviewed: "email-terminal-mark-reviewed-not-exercised",
+      athenaReplay: "athena-dead-letter-replay-not-exercised",
+      supplierRerunProducedRun: "supplier-rerun-no-configured-target",
+    };
+    for (const code of ["operator-audit-not-http-observable", "flag-off-mutation-404-not-exercised"]) {
+      if (!gapCodes.includes(code)) {
+        scenarioFailures.push(`operator evidence: S077 always-recorded gap "${code}" missing`);
+      }
+    }
+    for (const [leg, code] of Object.entries(legGaps)) {
+      if (legs[leg] === true && gapCodes.includes(code)) {
+        scenarioFailures.push(`operator evidence: S077 gap "${code}" recorded although ${leg} was exercised`);
+      }
+      if (legs[leg] !== true && !gapCodes.includes(code)) {
+        scenarioFailures.push(`operator evidence: S077 leg ${leg} was not exercised and gap "${code}" was not recorded`);
+      }
+    }
+    if (legs.emailDispatchNow !== true && legs.emailMarkReviewed !== true) {
+      scenarioFailures.push("operator evidence: S077 exercised no email mutation leg");
+    }
+    if (legs.emailDispatchNow === true && legs.emailSingleSendProven !== true &&
+        !gapCodes.includes("email-single-send-provider-not-proven")) {
+      scenarioFailures.push("operator evidence: S077 dispatch-now without proven single-send and no provider gap recorded");
+    }
+    for (const gap of s077OperatorEvidence?.gaps ?? []) {
+      if (gap?.status !== "not-exercised" || !String(gap?.detail ?? "").includes("same SHA")) {
+        scenarioFailures.push(`operator evidence: S077 gap "${gap?.code}" is not the exact recorded gap`);
+      }
+    }
+  }
+  if (scenario === "s081") {
+    // Exact gap records for legs the seeded state cannot support; no
+    // gap for an exercised leg. Reuse the scenario's own assessment
+    // (exact detail, known codes, duplicates, leg consistency) — a
+    // substring check would wave through softened/unknown records.
+    for (const problem of assessGapRecords(
+      s081PricingPolicyEvidence?.gaps ?? [],
+      s081PricingPolicyEvidence?.legs ?? {},
+    )) {
+      scenarioFailures.push(`pricing policy evidence: S081 ${problem}`);
+    }
+  }
   if (gate.evidence?.result !== "PASS") {
     scenarioFailures.push(gate.passMessage);
   }
@@ -1114,6 +1246,8 @@ const metadata = {
     s060TodayEvidence: scenario === "s060" ? (s060TodayEvidence?.result ?? "FAIL") : null,
     s065TakeoffEvidence: scenario === "s065" ? (s065TakeoffEvidence?.result ?? "FAIL") : null,
     s076SloEvidence: scenario === "s076" ? (s076SloEvidence?.result ?? "FAIL") : null,
+    s077OperatorEvidence: scenario === "s077" ? (s077OperatorEvidence?.result ?? "FAIL") : null,
+    s081PricingPolicyEvidence: scenario === "s081" ? (s081PricingPolicyEvidence?.result ?? "FAIL") : null,
     viewports: Object.fromEntries(viewports.map((viewport) => [viewport.width, viewportResult(viewport.name)])),
   },
   screenshotCount: captured.length,

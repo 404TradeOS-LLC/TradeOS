@@ -506,3 +506,16 @@ staging evidence) and every mutation writes an append-only
 outcome instead of a silent no-op. No cross-tenant operator surface, no
 password-reset row visibility, no purge, no paging. Plan:
 `docs/architecture/S077_RETRY_DEAD_LETTER_OPERATOR_CONTROLS_PLAN.md`.
+
+## S081 organization pricing policy
+
+Settings > Pricing gains the owner/admin pricing-policy management
+surface over `/api/v1/settings/pricing-policy`: version list (status,
+mode, values, effective date), create-and-activate, draft activation,
+rollback of a superseded version as a new version, and the append-only
+audit trail. Writes are owner/admin only (service check plus forced
+RLS); dispatcher/estimator may read the governing suggestion only;
+technician and portal identities get no surface. The legacy
+`defaultMarkupPercent` field remains the fallback suggestion when no
+policy governs. Tax policy, tiers, floors/guardrails, Athena
+auto-pricing, and portal exposure are founder-review stops, not v1.
