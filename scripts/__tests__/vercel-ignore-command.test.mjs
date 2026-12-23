@@ -550,3 +550,161 @@ test("first-push preview at the main tip skips, unresolvable commit builds", () 
     1,
   );
 });
+
+// Evidence/docs zero-deploy (wave2 item3): scenario scripts, docs, and
+// workflow files must never build web/API (or forge) Previews, on later
+// pushes and on a branch's first push alike. Staging still fails open to a
+// build for SHA coherence; app/web production-from-main always builds,
+// while forge production-from-main is path-filtered (#1577), so a
+// non-runtime diff skips there too.
+const evidenceDocsWorkflowFiles = {
+  "app/scripts/beta-evidence/run.mjs": "// evidence runner\n",
+  "app/scripts/beta-evidence/lib/scenario-session.mjs": "// scenario lib\n",
+  "app/scripts/beta-evidence/s081-pricing-policy-evidence.mjs": "// scenario\n",
+  "web/scripts/preview-smoke-check.mjs": "// web smoke script\n",
+  "scripts/live-sprint-evidence-check.mjs": "// root evidence script\n",
+  "scripts/__tests__/beta-evidence.test.mjs": "// evidence contract test\n",
+  "tests/playwright/evidence-links.mjs": "// playwright evidence helper\n",
+  "docs/architecture/S081_COMPLETION_EVIDENCE.md": "# evidence\n",
+  "specs/README.md": "# specs\n",
+  ".github/workflows/beta-evidence.yml": "name: beta-evidence\n",
+};
+
+test("evidence/docs/workflow-only previews skip in every project", () => {
+  const state = fixture();
+  commitFiles(state, evidenceDocsWorkflowFiles, "evidence docs workflow only");
+  for (const dir of ["app", "web", "forge-agent", "forge-worker"]) {
+    assert.equal(runIgnoredBuildStep(state, {}, dir), 0, dir);
+    // Staging runtime coherence: never skip there.
+    assert.equal(
+      runIgnoredBuildStep(state, { VERCEL_GIT_COMMIT_REF: "staging" }, dir),
+      1,
+      `${dir} staging`,
+    );
+    // app/web production-from-main always builds; forge production is
+    // path-filtered (#1577) and this diff touches no forge runtime input.
+    assert.equal(
+      runIgnoredBuildStep(
+        state,
+        { VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "main" },
+        dir,
+      ),
+      dir.startsWith("forge-") ? 0 : 1,
+      `${dir} production main`,
+    );
+  }
+});
+
+test("workflow-only previews skip in every project", () => {
+  const state = fixture();
+  commitFiles(
+    state,
+    { ".github/workflows/beta-evidence.yml": "name: beta-evidence\n" },
+    "workflow only",
+  );
+  for (const dir of ["app", "web", "forge-agent", "forge-worker"]) {
+    assert.equal(runIgnoredBuildStep(state, {}, dir), 0, dir);
+  }
+});
+
+test("evidence changes bundled with runtime changes still build web and API", () => {
+  const state = fixture();
+  commitFiles(
+    state,
+    {
+      ...evidenceDocsWorkflowFiles,
+      "app/index.ts": "export const changed = true;\n",
+      "web/src/app/page.tsx": "// page\n",
+    },
+    "evidence plus runtime",
+  );
+  assert.equal(runIgnoredBuildStep(state), 1);
+  assert.equal(runIgnoredBuildStep(state, {}, "web"), 1);
+});
+
+test("first-push evidence/docs/workflow previews skip in every project", () => {
+  const state = fixture();
+  git(state.cwd, "update-ref", "refs/remotes/origin/main", state.previousSha);
+  commitFiles(state, evidenceDocsWorkflowFiles, "evidence docs workflow only");
+  for (const dir of ["app", "web", "forge-agent", "forge-worker"]) {
+    assert.equal(
+      runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }, dir),
+      0,
+      dir,
+    );
+  }
+});
+
+test("forge first-push fallback never skips staging, production, main, or runtime", () => {
+  const state = fixture();
+  git(state.cwd, "update-ref", "refs/remotes/origin/main", state.previousSha);
+  for (const dir of ["forge-agent", "forge-worker"]) {
+    assert.equal(
+      runIgnoredBuildStep(
+        state,
+        { VERCEL_GIT_PREVIOUS_SHA: "missing", VERCEL_GIT_COMMIT_REF: "staging" },
+        dir,
+      ),
+      1,
+      `${dir} staging`,
+    );
+    assert.equal(
+      runIgnoredBuildStep(
+        state,
+        {
+          VERCEL_GIT_PREVIOUS_SHA: "missing",
+          VERCEL_ENV: "production",
+          VERCEL_GIT_COMMIT_REF: "main",
+        },
+        dir,
+      ),
+      1,
+      `${dir} production main`,
+    );
+    assert.equal(
+      runIgnoredBuildStep(
+        state,
+        { VERCEL_GIT_PREVIOUS_SHA: "missing", VERCEL_ENV: "production" },
+        dir,
+      ),
+      1,
+      `${dir} production non-main`,
+    );
+    assert.equal(
+      runIgnoredBuildStep(
+        state,
+        { VERCEL_GIT_PREVIOUS_SHA: "missing", VERCEL_GIT_COMMIT_REF: "main" },
+        dir,
+      ),
+      1,
+      `${dir} preview main`,
+    );
+  }
+  // Runtime diff vs main on first push still builds each forge project.
+  commitFiles(
+    state,
+    {
+      "forge-agent/agent/agent.ts": "export {};\n",
+      "forge-worker/api/cron.js": "// cron\n",
+    },
+    "forge runtime",
+  );
+  for (const dir of ["forge-agent", "forge-worker"]) {
+    assert.equal(
+      runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }, dir),
+      1,
+      `${dir} runtime`,
+    );
+  }
+});
+
+test("forge first-push without a main ref fails open to a build", () => {
+  const state = fixture();
+  for (const dir of ["forge-agent", "forge-worker"]) {
+    assert.equal(
+      runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }, dir),
+      1,
+      dir,
+    );
+  }
+});
