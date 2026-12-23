@@ -34,6 +34,7 @@ import { contractsRouter } from "./routes/contracts.routes";
 import { adminDashboardRouter } from "./routes/adminDashboard.routes";
 import { projectCustomerScopeRouter } from "./routes/projectCustomerScope.routes";
 import { projectsRouter } from "./routes/projects.routes";
+import { projectTakeoffRouter } from "./routes/projectTakeoff.routes";
 import { changeOrdersRouter } from "./routes/changeOrders.routes";
 import { closeoutRouter } from "./routes/closeout.routes";
 import { crewGroupsRouter } from "./routes/crewGroups.routes";
@@ -158,6 +159,7 @@ export function createServer() {
   app.use("/api/v1/admin", adminDashboardRouter);
   app.use("/api/v1/customers", crmCustomersRouter);
   app.use("/api/v1/projects", projectCustomerScopeRouter);
+  app.use("/api/v1/projects", projectTakeoffRouter);
   app.use("/api/v1/projects", projectsRouter);
   app.use("/api/v1/jobs", jobsRouter);
   app.use("/api/v1/jobs/:jobId/expenses", expensesRouter);

@@ -1441,6 +1441,43 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
   },
   {
+    table: "project_takeoff_applications",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "project_takeoff_applications_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
+      { name: "project_takeoff_applications_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_takeoff_applications_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S065 takeoff tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized). Revisions/applications are insert-only by design (no update/delete policy).",
+  },
+  {
+    table: "project_takeoff_revisions",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "project_takeoff_revisions_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
+      { name: "project_takeoff_revisions_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_takeoff_revisions_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S065 takeoff tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized). Revisions/applications are insert-only by design (no update/delete policy).",
+  },
+  {
+    table: "project_takeoffs",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "project_takeoffs_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
+      { name: "project_takeoffs_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_takeoffs_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_takeoffs_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S065 takeoff tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized). Revisions/applications are insert-only by design (no update/delete policy).",
+  },
+  {
     table: "projects",
     rls: true,
     forceRls: true,

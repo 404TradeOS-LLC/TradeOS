@@ -215,6 +215,16 @@ A priced commercial draft stored in `Estimate`.
 - carries two nullable Review readiness attestations, `exclusionsReviewedAt` and `priceSourcesReviewedAt` (DES-10-F2): timestamps recording when the estimator confirmed the exclusions and the line price sources were reviewed. Both must be set before `draft -> ready` is allowed; there is no line-count gate — decision 22-B (Billy's word 2026-11-23) allows finalizing a $0 estimate. A duplicated draft starts with null attestations and must be re-reviewed
 - carries `pricingBasis` (`catalog` default | `stated-total` | `mixed`) and nullable `statedTotal` (stated-total path, fix-list item 17 part 2): how the estimate was priced and the contractor-stated total anchor. A stated-total estimate's lines are owner-stated labor lines with null catalog refs and `sourceKey` `athena:stated-total:v1:<estimateId>:<clauseIndex>`; `finalize` refuses when the lines no longer sum to the stored stated total
 
+## ProjectTakeoff, ProjectTakeoffRevision, ProjectTakeoffApplication (S065)
+
+A project-scoped quantity takeoff stored in `ProjectTakeoff`, owned by one project and organization.
+
+- lifecycle values are `draft` and `reviewed`; review is the verification step required before estimate application, and editing returns the takeoff to `draft`
+- each edit appends an immutable `ProjectTakeoffRevision` (unique per takeoff + revision number); prior revisions are retained and tenant sessions have no UPDATE/DELETE policy on revisions
+- a revision's `lines` JSONB snapshots each line's contractor-entered inputs, inspectable formula, server-calculated quantity/unit/family, and optional installed-assembly mapping; quantities are always recalculated server-side from the entered inputs (`app/modules/project-takeoff/calculation.ts`), never trusted from the client, and re-verified against the stored inputs at application time
+- `ProjectTakeoffApplication` is the append-only record of one explicit reviewed application of a revision to an estimate (unique per revision + estimate), with per-line results; the estimate lines themselves are written only through the Estimate Engine reviewed-add path and carry provenance `sourceKey` `takeoff:<takeoffId>:r<revision>:<lineKey>`
+- all three tables are org-scoped with forced RLS; writes require the `crm.write` roles (owner, admin, estimator, dispatcher), reads are org-scoped staff reads, and portal-customer sessions are denied entirely
+
 ## EstimateScopeClarification
 
 The internal field note or explicit site-check assumption belongs to one Estimate and one stable question key. The row stores the question as asked, the current answer, and a positive revision. Forced RLS follows the parent Estimate's organization, and writes require the existing billing-write roles and a draft parent. A new estimate version starts without an inherited answer. Saving the row leaves the parent estimate and its line items untouched.

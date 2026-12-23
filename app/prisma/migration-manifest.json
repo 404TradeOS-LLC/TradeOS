@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 106,
+  "count": 107,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",
@@ -109,6 +109,7 @@
     "20261219060000_scope_portal_session_rls",
     "20261219070000_known_gap_lane3_rls_hardening",
     "20261219080000_bind_totp_and_reset_token_rls",
-    "20261219160000_add_email_outbox"
+    "20261219160000_add_email_outbox",
+    "20261222120000_add_project_takeoffs"
   ]
 }

@@ -50,6 +50,9 @@ model Organization {
   jobs           Job[]
   jobAssignments JobAssignment[]
   crewGroups     CrewGroup[]
+  projectTakeoffs ProjectTakeoff[]
+  projectTakeoffRevisions ProjectTakeoffRevision[]
+  projectTakeoffApplications ProjectTakeoffApplication[]
   crewGroupMembers CrewGroupMember[]
   jobCrewAssignments JobCrewAssignment[]
   siteVisitCrewAssignments SiteVisitCrewAssignment[]
@@ -305,6 +308,9 @@ model AppUser {
   assignedJobs  JobAssignment[]      @relation("JobAssignmentUser")
   ledCrewGroups CrewGroup[]          @relation("CrewGroupLead")
   createdCrewGroups CrewGroup[]      @relation("CrewGroupCreatedBy")
+  createdProjectTakeoffs ProjectTakeoff[] @relation("ProjectTakeoffCreatedBy")
+  createdProjectTakeoffRevisions ProjectTakeoffRevision[] @relation("ProjectTakeoffRevisionCreatedBy")
+  appliedProjectTakeoffs ProjectTakeoffApplication[] @relation("ProjectTakeoffAppliedBy")
   crewGroupMemberships CrewGroupMember[]
   assignedJobCrews JobCrewAssignment[] @relation("JobCrewAssignedBy")
   assignedSiteVisitCrews SiteVisitCrewAssignment[] @relation("SiteVisitCrewAssignedBy")
@@ -1140,6 +1146,7 @@ model Project {
   customer     Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
   region       Region?        @relation(fields: [regionId], references: [id], onDelete: SetNull)
   estimates    Estimate[]
+  takeoffs     ProjectTakeoff[]
   codesJobAssessments CodesJobAssessment[]
   changeOrders ChangeOrder[]
   proposals    Proposal[]
@@ -1190,6 +1197,7 @@ model Estimate {
   organization Organization?       @relation(fields: [orgId], references: [id], onDelete: Cascade)
   project      Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
   scopeClarifications EstimateScopeClarification[]
+  takeoffApplications ProjectTakeoffApplication[]
   lineItems    EstimateLineItem[]
   codesJobAssessments CodesJobAssessment[]
   changeOrders ChangeOrder[]
@@ -1829,6 +1837,77 @@ model JobAssignment {
 // never touches an individually-added assignment — including one
 // reactivated in place under the same id after a decline, which carries
 // a fresh assignedAt.
+// S065 — project planning and quantity-takeoff MVP. A takeoff is
+// project-scoped contractor-entered dimensions/quantities; each edit is a
+// new immutable revision (lines JSONB snapshot: entered inputs + formula
+// + server-calculated quantity, see modules/project-takeoff/calculation.ts).
+// Revisions are never updated or deleted by tenant sessions (no UPDATE /
+// DELETE RLS policy). Applying a reviewed revision to an estimate goes
+// through EstimateEngineService.addLineItem with a takeoff provenance
+// sourceKey; project_takeoff_applications records that reviewed action.
+model ProjectTakeoff {
+  id              String   @id @default(uuid())
+  orgId           String   @map("org_id")
+  projectId       String   @map("project_id")
+  name            String
+  status          String   @default("draft")
+  currentRevision Int      @default(1) @map("current_revision")
+  createdById     String   @map("created_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  project      Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy    AppUser      @relation("ProjectTakeoffCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  revisions    ProjectTakeoffRevision[]
+  applications ProjectTakeoffApplication[]
+
+  @@index([orgId, projectId])
+  @@map("project_takeoffs")
+}
+
+model ProjectTakeoffRevision {
+  id          String   @id @default(uuid())
+  orgId       String   @map("org_id")
+  takeoffId   String   @map("takeoff_id")
+  revision    Int
+  lines       Json
+  note        String?
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  organization Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  takeoff      ProjectTakeoff @relation(fields: [takeoffId], references: [id], onDelete: Cascade)
+  createdBy    AppUser        @relation("ProjectTakeoffRevisionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  applications ProjectTakeoffApplication[]
+
+  @@unique([takeoffId, revision])
+  @@index([orgId, takeoffId])
+  @@map("project_takeoff_revisions")
+}
+
+model ProjectTakeoffApplication {
+  id         String   @id @default(uuid())
+  orgId      String   @map("org_id")
+  takeoffId  String   @map("takeoff_id")
+  revisionId String   @map("revision_id")
+  revision   Int
+  estimateId String   @map("estimate_id")
+  lineResults Json    @map("line_results")
+  appliedById String  @map("applied_by_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  organization Organization           @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  takeoff      ProjectTakeoff         @relation(fields: [takeoffId], references: [id], onDelete: Cascade)
+  revisionRow  ProjectTakeoffRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+  estimate     Estimate               @relation(fields: [estimateId], references: [id], onDelete: Cascade)
+  appliedBy    AppUser                @relation("ProjectTakeoffAppliedBy", fields: [appliedById], references: [id], onDelete: Restrict)
+
+  @@unique([revisionId, estimateId])
+  @@index([orgId, takeoffId])
+  @@map("project_takeoff_applications")
+}
+
 model CrewGroup {
   id          String   @id @default(uuid())
   orgId       String   @map("org_id")
