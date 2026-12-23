@@ -8,8 +8,8 @@ The founder's October 26 brief controls the new Today composition. Figma master 
 
 Founder decision: [Athena first: conversational job intake and estimate creation](https://app.notion.com/p/41c88b6b382981378b15ec4dbba95b84).
 Implementation review: [draft PR #1009](https://github.com/404TradeOS-LLC/TradeOS/pull/1009).
-Isolated editable Figma drafts: [mobile 390](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2446), [desktop 1440](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2492).
-The older canonical Today frames are unchanged; these drafts are not approved replacement specifications.
+Canonical Figma frames (approved by Billy December 23, 2026; previously isolated editable drafts): [mobile 390 `1245:2446`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2446), [desktop 1440 `1245:2492`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2492).
+The older canonical Today frames are unchanged. Approval is design-canonical status only: implementation remains structural-partial, no pixel-fidelity certification, and CI/review/acceptance gates are unchanged.
 
 The proposed Today composition promotes the existing capability-gated AthenaWorkspace above the hero and operational metrics. It opens on the Today route in compact presentation while dedicated /athena keeps its full workspace and Needs You/Work keep their own default states. The same authenticated Athena chat client, server policy and scope contract remain in use. Disabled Athena still produces an honest unavailable state, not a synthetic assistant.
 
