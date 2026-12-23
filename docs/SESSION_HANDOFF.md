@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-22
+last_verified: 2026-12-23
 source_of_truth: true
 related_docs:
   - docs/TRADEOS_BIBLE.md
@@ -11,6 +11,12 @@ related_docs:
   - docs/REPOSITORY_GOVERNANCE.md
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
+
+## S076 DONE, S077 READY — 2026-12-23
+
+- S076 retained full non-production `s076` Beta Evidence run 51287476172 PASSED on staging `7fb6491110ee73400c8d46258fed88593a0cca3c` (full/staging/synthetic TEST Org `d86d0874-6ba3-4b06-94b6-bd0ae99fe532`, `expected_sha` equal to staging SHA, `BETA_RC_DEPLOYMENT_SHA=7fb64911`, exact SHA correlation; Scenario/Tenant isolation/Artifact/Overall PASS; `/ready` `slo` block covers 7 journeys). Implementation #1561 (`d6066183`), scenario #1565 (`102da885`), capture-race repair #1566 (`3273e704`; first evidence run 51283767147 failed on the canonical 768 finalize race, S076 step skipped — no S076 defect). Staging promotion `719fed86` to `7fb64911` was nine-file-delta exact with live `/health` and identity verified. S076 DONE in backlog.
+- Athena staging test-alert run 51282657421 succeeded and the TEST email was verified in hello@404tradeos.com on 2026-12-23 03:06 EST; the staging test-alert proof is no longer pending.
+- S077 promoted sole READY (sole dependency S076 DONE; bounded org-scoped owner/admin retry/dead-letter operator controls per the backlog readiness contract and `docs/architecture/S077_RETRY_DEAD_LETTER_OPERATOR_CONTROLS_PLAN.md`; overlap classification `NEW_WORK_REQUIRED`). S081 is next behind it in backlog order; S097/S102 also dependency-eligible but PLANNED. Overlap rechecked 2026-12-23 on main `3273e704`: sole open PR #1563 (Athena canonical-frames UI, disjoint, hourly-queue owned); no S077/governance branch or lane. Next action: auto-start S077 implementation from a fresh worktree of merged main once this governance PR merges (Dec 20 auto-start rule) — migration and definer functions first with disposable-PostgreSQL rehearsal, then API, web page, retained evidence scenario; ADR-009 record required; production migration approval click remains Billy's. Beta posture unchanged: founder dogfooding only.
 
 ## S065 DONE, S076 READY — 2026-12-22
 
@@ -676,8 +682,8 @@ See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
 
 ## Next Eligible Sprint
 
-Sprint ID: S076
-Eligibility: S076 is `READY` (promoted 2026-12-22; dependencies S060/S071 DONE; S065 DONE in the same governance PR on retained run 51231358501). Auto-start applies: begin implementation without waiting for Billy (not started in this governance PR). S081/S097/S102 dependency-eligible but PLANNED behind sole-READY S076; S077 (depends only on S076) becomes eligible when S076 is DONE.
-Dependencies: S060 DONE, S071 DONE.
-Overlap check: Live open PRs rechecked 2026-12-22: #1557/#1556 (disjoint) and #1537/#1538 (do-not-merge CodeQL autofix holds), none owns S076; no S076 branch or lane worktree.
-Startup prompt: Implement S076 per the backlog readiness contract — bounded SLO/error-budget instrumentation for named authenticated critical journeys on existing health/logging surfaces, no customer-data/secret leakage, actionable thresholds/owners, no new vendor/spend; retained staging evidence before DONE. After S076 reaches DONE, run a fresh eligibility and overlap check in backlog order (S077's sole dependency is S076; S081/S097/S102 also eligible) before naming the next promotion — do not pre-name it here.
+Sprint ID: S077
+Eligibility: S077 is `READY` (promoted 2026-12-23; sole dependency S076 DONE on retained run 51287476172). Auto-start applies: begin implementation without waiting for Billy once this governance PR merges (not started in this governance PR). S081 is next behind sole-READY S077 in backlog order; S097/S102 dependency-eligible but PLANNED. S061 and S048 remain `IN_REVIEW` (see backlog notes).
+Dependencies: S076 DONE.
+Overlap check: Live open PRs rechecked 2026-12-23 on main `3273e704`: sole open PR #1563 (Athena canonical-frames UI, disjoint scope, hourly-queue owned), none owns S077; no S077/governance branch or lane worktree.
+Startup prompt: Implement S077 per the backlog readiness contract and `docs/architecture/S077_RETRY_DEAD_LETTER_OPERATOR_CONTROLS_PLAN.md` — org-scoped owner/admin inspect (redacted, paginated) plus guarded replay/dispatch-now/rerun only where provably safe, terminal email mark-reviewed plus re-issuance guidance (never resend), `background_job_runs` ledger, append-only `operator_action_audit`, additive schema only, ADR-009 record, retained synthetic staging evidence before DONE. After S077 reaches DONE, run a fresh eligibility and overlap check in backlog order (S081 next) before naming the next promotion — do not pre-name it here.

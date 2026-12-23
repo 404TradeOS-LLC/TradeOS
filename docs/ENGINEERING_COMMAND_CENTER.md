@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-20
+last_verified: 2026-12-23
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -183,6 +183,10 @@ S058 is DONE: retained full `s058` Beta Evidence run 50906718544 PASSED on stagi
 S055 is DONE: retained full `s055` Beta Evidence run 50990812058 PASSED on staging `88d3c81e` (contains main `2973c5ed` incl. #1543 portal POST proxy repair; full/staging/TEST Org, exact SHA correlation, Overall PASS all viewports). S066 is DONE: retained full `s066` run 50986259447 PASSED on staging `7dd167a4`. S067 is DONE: retained full `s067` run 50997208519 PASSED on staging `08b356fc` (contains #1544; run 50996185161 canonical-768 capture flake recorded honestly, retry passed). S069 is DONE: retained `s069` run 50998709424 PASS on staging `08b356fc` (12 viewports, 19 cases, 2 contract-named BLOCKED — P1 technician-session resolve, N6 wrong-role identity; manager resolve certified, technician carve-out DB-proven; same disposition as S068). S060 promoted sole READY (deps S051/S052/S056/S058 DONE) per `docs/architecture/S060_TODAY_COMMAND_BOARD_CERTIFICATION_PLAN.md`; S065 dependency-eligible but PLANNED behind it in backlog order. Beta posture unchanged: founder dogfooding only.
 
 S060 implementation auto-started 2026-12-22: bounded `s060` Beta Evidence scenario (29 checks) reusing the S056 technician/foreign-job fixtures with no new secret, per `docs/testing/S060_TODAY_COMMAND_BOARD_EVIDENCE.md`. S060 is not DONE until the retained full `s060` staging run passes after merge + staging promotion; independent source failure and the stale-proposal positive leg are recorded as exact gaps in the scenario report. Beta posture unchanged: founder dogfooding only.
+
+## S076 completion, S077 readiness — 2026-12-23
+
+S076 is DONE: retained full non-production `s076` Beta Evidence run 51287476172 PASSED on staging `7fb64911` (full/staging/synthetic TEST Org, exact SHA correlation, `BETA_RC_DEPLOYMENT_SHA` matched, Overall PASS; `/ready` `slo` block covers 7 journeys) after implementation #1561, scenario #1565, and capture-race repair #1566 — first evidence run 51283767147 failed on the canonical 768 finalize race with the S076 step skipped, no S076 defect, no assertion weakened. Athena staging test-alert run 51282657421 succeeded with the TEST email verified in hello@404tradeos.com 2026-12-23 03:06 EST. S077 promoted sole READY (sole dependency S076 DONE; overlap `NEW_WORK_REQUIRED`) per `docs/architecture/S077_RETRY_DEAD_LETTER_OPERATOR_CONTROLS_PLAN.md`: org-scoped owner/admin inspect plus guarded replay/dispatch-now/rerun, terminal email never resent, run ledger and append-only operator audit, additive schema only, ADR-009 required. S081 next behind it in backlog order; S097/S102 dependency-eligible but PLANNED. Beta posture unchanged: founder dogfooding only.
 
 ## S065 completion, S076 readiness — 2026-12-22
 
