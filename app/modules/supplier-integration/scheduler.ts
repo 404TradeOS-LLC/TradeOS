@@ -3,6 +3,8 @@ import { z } from "zod";
 import { runSupplierPriceSyncJob } from "./worker";
 import { SupplierPriceSyncJobOutcome, SupplierPriceSyncJobSpec } from "./types";
 import { executeBackgroundAttempt } from "../background/retry";
+import { recordBackgroundJobRun } from "../operations/jobRuns";
+import { isSupplierFeedConfigured } from "./feed";
 
 const jobSpecSchema = z.object({
   orgId: z.guid(),
@@ -32,11 +34,21 @@ export function parseSupplierPriceSyncJobSpecs(raw: string | undefined): Supplie
 // (a bad userId, a revoked membership, a transient DB error) does not stop
 // the rest from running — each outcome is reported individually so a
 // caller (the cron tick, or the one-shot CLI script) can log/alert per spec.
+export interface RunSupplierPriceSyncJobsOptions {
+  triggerSource?: "cron" | "operator";
+  triggeredByUserId?: string;
+  /** Test seam; production records into background_job_runs. */
+  recordRun?: typeof recordBackgroundJobRun;
+  feedConfigured?: (supplierId: string) => boolean;
+}
+
 export async function runSupplierPriceSyncJobs(
-  jobSpecs: SupplierPriceSyncJobSpec[]
+  jobSpecs: SupplierPriceSyncJobSpec[],
+  options: RunSupplierPriceSyncJobsOptions = {}
 ): Promise<SupplierPriceSyncJobOutcome[]> {
   const outcomes: SupplierPriceSyncJobOutcome[] = [];
   for (const spec of jobSpecs) {
+    const startedAt = new Date();
     const outcome = await executeBackgroundAttempt(
       { orgId: spec.orgId, jobName: "supplier-price-sync", workerId: spec.userId },
       () => runSupplierPriceSyncJob(spec)
@@ -54,6 +66,28 @@ export async function runSupplierPriceSyncJobs(
         error: outcome.failure.code,
       });
     }
+    // S077 run ledger: a configured target with no feed endpoint is a
+    // distinct skipped_unconfigured outcome, never a silent no-op success.
+    const recorded = outcomes[outcomes.length - 1];
+    const unconfigured =
+      recorded.status === "succeeded" &&
+      !(options.feedConfigured ?? isSupplierFeedConfigured)(spec.supplierId);
+    await (options.recordRun ?? recordBackgroundJobRun)({
+      orgId: spec.orgId,
+      sessionUserId: spec.userId,
+      jobName: "supplier-price-sync",
+      status: unconfigured ? "skipped_unconfigured" : recorded.status,
+      attempt: recorded.attempt,
+      correlationId: recorded.correlationId,
+      failureCode: recorded.failureCode ?? (unconfigured ? "feed_unconfigured" : null),
+      counts: {
+        proposed: recorded.result?.proposed ?? 0,
+        skipped: recorded.result?.skipped ?? 0,
+      },
+      triggeredByUserId: options.triggeredByUserId ?? null,
+      triggerSource: options.triggerSource ?? "cron",
+      startedAt,
+    });
   }
   return outcomes;
 }

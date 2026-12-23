@@ -55,6 +55,7 @@ import { expensesRouter } from "./routes/expenses.routes";
 import { paymentsRouter } from "./routes/payments.routes";
 import { athenaChatRouter, athenaRouter } from "./routes/athena.routes";
 import { athenaObservabilityRouter } from "./routes/athenaObservability.routes";
+import { operationsRouter } from "./routes/operations.routes";
 import { customerPortalRouter } from "./routes/customerPortal.routes";
 import { billingRouter } from "./routes/billing.routes";
 import { stripeWebhookRouter } from "./routes/stripeWebhook.routes";
@@ -138,6 +139,13 @@ export function createServer() {
   // session actor and the pricing store opens its own short RLS sessions
   // for eligibility and enrichment.
   app.use("/api/v1/costbook", costbookStoredCatalogRouter);
+  // S077 operator controls: email dispatch-now and supplier re-run open
+  // their own claim/background sessions, so they must not hold the
+  // request-scoped RLS transaction (and its pool connection) across those
+  // waits. Mounted after requireAuth but before databaseSession, like the
+  // Athena chat route; the controller establishes the validated session
+  // actor and tenant reads/writes open short RLS sessions from it.
+  app.use("/api/v1/operations", operationsRouter);
   app.use("/api/v1", databaseSession);
   app.use("/api/v1/account", accountRouter);
   app.use("/api/v1/billing", billingRouter);

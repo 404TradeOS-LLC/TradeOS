@@ -59,7 +59,7 @@ describe("athena-events replay", () => {
     const repository = createInMemoryAthenaEventRepository();
     const { event, deadLetter } = await createDeadLetter(repository, ORG_A);
 
-    const delivery = await replayAthenaDeadLetter(repository, { orgId: ORG_A, deadLetterId: deadLetter.id });
+    const delivery = await replayAthenaDeadLetter(repository, { orgId: ORG_A, deadLetterId: deadLetter.id, resolvedByUserId: "user-a1" });
 
     expect(delivery.status).toBe("pending");
     expect(delivery.attemptCount).toBe(0);
@@ -77,8 +77,8 @@ describe("athena-events replay", () => {
     const repository = createInMemoryAthenaEventRepository();
     const { deadLetter } = await createDeadLetter(repository, ORG_A);
 
-    await expect(replayAthenaDeadLetter(repository, { orgId: ORG_B, deadLetterId: deadLetter.id })).rejects.toThrow(AthenaEventError);
-    await expect(replayAthenaDeadLetter(repository, { orgId: ORG_B, deadLetterId: deadLetter.id })).rejects.toMatchObject({ reasonCode: "not_found" });
+    await expect(replayAthenaDeadLetter(repository, { orgId: ORG_B, deadLetterId: deadLetter.id, resolvedByUserId: "user-a1" })).rejects.toThrow(AthenaEventError);
+    await expect(replayAthenaDeadLetter(repository, { orgId: ORG_B, deadLetterId: deadLetter.id, resolvedByUserId: "user-a1" })).rejects.toMatchObject({ reasonCode: "not_found" });
   });
 
   it("refuses replay when the underlying event no longer resolves under the caller's org", async () => {
@@ -95,8 +95,8 @@ describe("athena-events replay", () => {
       findEventById: async () => null,
     };
 
-    await expect(replayAthenaDeadLetter(brokenRepository, { orgId: ORG_A, deadLetterId: deadLetter.id })).rejects.toThrow(AthenaEventError);
-    await expect(replayAthenaDeadLetter(brokenRepository, { orgId: ORG_A, deadLetterId: deadLetter.id })).rejects.toMatchObject({
+    await expect(replayAthenaDeadLetter(brokenRepository, { orgId: ORG_A, deadLetterId: deadLetter.id, resolvedByUserId: "user-a1" })).rejects.toThrow(AthenaEventError);
+    await expect(replayAthenaDeadLetter(brokenRepository, { orgId: ORG_A, deadLetterId: deadLetter.id, resolvedByUserId: "user-a1" })).rejects.toMatchObject({
       reasonCode: "authorization_denied",
     });
   });
