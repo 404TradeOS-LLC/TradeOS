@@ -733,6 +733,14 @@ export interface Estimate {
    * finalize-time variance gate checks. Null for catalog estimates.
    */
   statedTotal: number | null;
+  /** S081 applied-policy snapshot; null when priced manually. */
+  appliedPricingPolicyId?: string | null;
+  appliedPricingPolicyVersion?: number | null;
+  appliedPricingMode?: "markup" | "targetMargin" | null;
+  appliedMarkupPct?: number | null;
+  appliedTargetMarginPct?: number | null;
+  appliedOverheadPct?: number | null;
+  appliedPricingPolicyAt?: string | null;
 }
 
 export type EstimateLinePriceReadiness =

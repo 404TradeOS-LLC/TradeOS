@@ -1,11 +1,13 @@
 "use client";
 
 import type { FormEvent } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Calculator } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { clientFetch } from "@/lib/clientApi";
+import { validPricingPolicySuggestion } from "@/lib/estimate-markup-prompt";
+import { fetchPricingPolicyResolution, policySuggestionFrom } from "@/lib/pricing-policy";
 
 type Preview = {
   jobCost: number;
@@ -27,6 +29,30 @@ export function PricingPreviewCalculator() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // S081: seed mode/percentage/overhead once from the active pricing
+  // policy (read-only convenience; preview still persists nothing).
+  // Any failure — including technician 403 — keeps the 20%/0%
+  // defaults, and a user edit before the fetch lands is never
+  // overwritten.
+  const [seededPolicyVersion, setSeededPolicyVersion] = useState<number | null>(null);
+  const [seededFromPolicy, setSeededFromPolicy] = useState(false);
+  const pricingEditedRef = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchPricingPolicyResolution()
+      .then((resolution) => {
+        if (cancelled || pricingEditedRef.current) return;
+        const suggestion = validPricingPolicySuggestion(policySuggestionFrom(resolution));
+        if (!suggestion) return;
+        setMode(suggestion.mode);
+        setProfitPct(String(suggestion.mode === "markup" ? suggestion.markupPct : suggestion.targetMarginPct));
+        setOverheadPct(String(suggestion.overheadPct));
+        setSeededPolicyVersion(suggestion.policyVersion);
+        setSeededFromPolicy(true);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -54,15 +80,15 @@ export function PricingPreviewCalculator() {
 
   return <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.8fr)]">
     <form onSubmit={submit} className="grid gap-4 rounded-lg border border-border/70 bg-card p-5">
-      <div><h2 className="font-semibold text-foreground">Pricing inputs</h2><p className="mt-1 text-sm text-muted-foreground">Preview only. This calculator does not save or change Costbook prices.</p></div>
+      <div><h2 className="font-semibold text-foreground">Pricing inputs</h2><p className="mt-1 text-sm text-muted-foreground">Preview only. This calculator does not save or change Costbook prices.{seededFromPolicy ? ` Mode, percentage, and overhead were seeded from your pricing policy${seededPolicyVersion != null ? ` v${seededPolicyVersion}` : ""}; edit freely — nothing is saved.` : ""}</p></div>
       <label className="grid gap-1.5 text-sm font-medium"><span>Job cost</span><Input type="number" min="0" step="0.01" value={jobCost} onChange={(event) => setJobCost(event.target.value)} required disabled={loading} /></label>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="grid gap-1.5 text-sm font-medium"><span>Direct overhead</span><Input type="number" min="0" step="0.01" value={directOverhead} onChange={(event) => setDirectOverhead(event.target.value)} disabled={loading} /></label>
-        <label className="grid gap-1.5 text-sm font-medium"><span>Indirect overhead %</span><Input type="number" min="0" step="0.01" value={overheadPct} onChange={(event) => setOverheadPct(event.target.value)} disabled={loading} /></label>
+        <label className="grid gap-1.5 text-sm font-medium"><span>Indirect overhead %</span><Input type="number" min="0" step="0.01" value={overheadPct} onChange={(event) => { pricingEditedRef.current = true; setOverheadPct(event.target.value); }} disabled={loading} /></label>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1.5 text-sm font-medium"><span>Pricing mode</span><select className="h-9 rounded-md border border-input bg-background px-3 text-sm" value={mode} onChange={(event) => setMode(event.target.value as "markup" | "targetMargin")} disabled={loading}><option value="markup">Markup</option><option value="targetMargin">Target margin</option></select></label>
-        <label className="grid gap-1.5 text-sm font-medium"><span>{mode === "markup" ? "Markup %" : "Target margin %"}</span><Input type="number" min="0" max={mode === "targetMargin" ? "99.99" : undefined} step="0.01" value={profitPct} onChange={(event) => setProfitPct(event.target.value)} required disabled={loading} /></label>
+        <label className="grid gap-1.5 text-sm font-medium"><span>Pricing mode</span><select className="h-9 rounded-md border border-input bg-background px-3 text-sm" value={mode} onChange={(event) => { pricingEditedRef.current = true; setMode(event.target.value as "markup" | "targetMargin"); }} disabled={loading}><option value="markup">Markup</option><option value="targetMargin">Target margin</option></select></label>
+        <label className="grid gap-1.5 text-sm font-medium"><span>{mode === "markup" ? "Markup %" : "Target margin %"}</span><Input type="number" min="0" max={mode === "targetMargin" ? "99.99" : undefined} step="0.01" value={profitPct} onChange={(event) => { pricingEditedRef.current = true; setProfitPct(event.target.value); }} required disabled={loading} /></label>
       </div>
       <Button type="submit" disabled={loading}><Calculator className="size-4" aria-hidden="true" />{loading ? "Calculating" : "Calculate preview"}</Button>
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}

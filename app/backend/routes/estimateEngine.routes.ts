@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import { estimateEngineController as ctrl } from "../controllers/estimateEngine.controller";
+import { pricingPolicyController } from "../controllers/pricingPolicy.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
 
 // Same UUID path-param gate as jobs/expenses/crew-groups/invoices/proposals
@@ -31,5 +32,7 @@ estimateEngineRouter.post("/:id/line-items", asyncHandler(ctrl.addLineItem));
 estimateEngineRouter.patch("/:id/line-items/:lineItemId", asyncHandler(ctrl.updateLineItem));
 estimateEngineRouter.delete("/:id/line-items/:lineItemId", asyncHandler(ctrl.removeLineItem));
 estimateEngineRouter.post("/:id/pricing-mode", asyncHandler(ctrl.setPricingMode));
+// S081: explicit author apply of the governing pricing policy to a draft.
+estimateEngineRouter.post("/:id/pricing-policy/apply", asyncHandler(pricingPolicyController.applyToEstimate));
 estimateEngineRouter.post("/:id/finalize", asyncHandler(ctrl.finalize));
 estimateEngineRouter.post("/:id/duplicate", asyncHandler(ctrl.duplicate));

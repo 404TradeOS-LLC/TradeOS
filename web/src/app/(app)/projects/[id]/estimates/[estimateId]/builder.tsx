@@ -37,6 +37,7 @@ import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review
 import { applyChecklistAttestation, applyChecklistValue, lineIntentFingerprint, mergeChecklistFieldsWrittenSince, resolveLineIntent, type ChecklistField, type LineIntent } from "@/lib/estimate-builder-save-state";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
 import { createEstimatePricingFreshness, markupPromptState, reconcileEstimatePricingResponse, serverPricingState, syncPricingEditorState, type EstimatePricingFreshness, type PricingMode } from "@/lib/estimate-markup-prompt";
+import { describePricingValues, fetchPricingPolicyResolution, policySuggestionFrom } from "@/lib/pricing-policy";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
 import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
 
@@ -221,6 +222,22 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
     },
     staleTime: 60_000,
   });
+  // S081: an active organization pricing policy replaces the legacy
+  // default as the prompt's one-tap suggestion. Any failure (including
+  // technician 403) resolves to null and the legacy settings-default
+  // path above is unchanged. Never auto-applied — the author taps.
+  const { data: pricingPolicySuggestion } = useQuery({
+    queryKey: ["settings", "pricing-policy"],
+    queryFn: async () => {
+      try {
+        return policySuggestionFrom(await fetchPricingPolicyResolution());
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
   const [lastRecalculation, setLastRecalculation] = useState<RecalculationSnapshot | null>(null);
   // Mirror of lastRecalculation for the async refetch-completion check in
   // invalidate(): state alone cannot identify whether a later edit has
@@ -284,11 +301,19 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
   };
 
   const applySuggestedMarkup = useMutation({
-    mutationFn: (markupPct: number) =>
-      clientFetch<Estimate>(`/estimates/${estimateId}/pricing-mode`, {
-        method: "POST",
-        body: JSON.stringify({ mode: "markup", markupPct }),
-      }),
+    // Legacy suggestion applies through pricing-mode as before; a
+    // policy suggestion applies the exact policy version (server
+    // records the applied snapshot, 409 if stale/non-draft).
+    mutationFn: (suggestion: { kind: "legacy"; markupPct: number } | { kind: "policy"; policyId: string }) =>
+      suggestion.kind === "policy"
+        ? clientFetch<Estimate>(`/estimates/${estimateId}/pricing-policy/apply`, {
+            method: "POST",
+            body: JSON.stringify({ policyId: suggestion.policyId }),
+          })
+        : clientFetch<Estimate>(`/estimates/${estimateId}/pricing-mode`, {
+            method: "POST",
+            body: JSON.stringify({ mode: "markup", markupPct: suggestion.markupPct }),
+          }),
     onMutate: () => ({
       previousTotalMinor: estimate ? toMinorUnits(estimate.totalPrice) : null,
       // Freshness guard + checklist stamps at mutation start: a
@@ -298,7 +323,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
         ...estimateChecklistWriteStamps.get(estimateId),
       }),
     }),
-    onSuccess: (updated, _variables, context) => {
+    onSuccess: (updated, variables, context) => {
       // Reconcile the confirmed pricing response into the cache before
       // refreshing: if the detail GET then fails, the prompt and Review
       // must not keep showing the pre-apply 0% total while Finalize
@@ -316,7 +341,18 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
           ),
         );
       }
-      invalidate("Markup applied", context?.previousTotalMinor);
+      if (variables.kind === "policy") {
+        invalidate("Pricing policy applied", context?.previousTotalMinor);
+      } else {
+        invalidate("Markup applied", context?.previousTotalMinor);
+      }
+    },
+    onError: (_error, variables) => {
+      // A stale policy (409: superseded since the prompt loaded) must
+      // not keep being offered; refetch the current suggestion.
+      if (variables.kind === "policy") {
+        void queryClient.invalidateQueries({ queryKey: ["settings", "pricing-policy"] });
+      }
     },
   });
 
@@ -467,24 +503,40 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
           profitPct: estimate.profitPct,
           targetMarginPct: estimate.targetMarginPct,
           orgDefaultMarkupPercent: orgMarkupDefault,
+          policySuggestion: pricingPolicySuggestion,
+          appliedPricingPolicyId: estimate.appliedPricingPolicyId,
           dismissed: markupPromptDismissed,
         });
         if (!prompt.show) return null;
+        const policy = prompt.policySuggestion;
         return (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm" role="status" aria-label="Markup prompt">
             <p className="min-w-0 flex-1">
               <span className="font-medium">Markup is 0%.</span>{" "}
               <span className="text-muted-foreground">
-                {prompt.suggestedMarkupPct != null
-                  ? `Apply your ${formatPercent(prompt.suggestedMarkupPct)} default from Settings > Pricing, or set markup in the Price step.`
-                  : "Set your markup in the Price step so the total includes profit."}
+                {policy
+                  ? `Apply your pricing policy${policy.policyVersion != null ? ` v${policy.policyVersion}` : ""} (${describePricingValues(policy)}), or set pricing in the Price step.`
+                  : prompt.suggestedMarkupPct != null
+                    ? `Apply your ${formatPercent(prompt.suggestedMarkupPct)} default from Settings > Pricing, or set markup in the Price step.`
+                    : "Set your markup in the Price step so the total includes profit."}
               </span>
             </p>
-            {prompt.suggestedMarkupPct != null ? (
+            {policy ? (
               <Button
                 type="button"
                 className="min-h-11"
-                onClick={() => applySuggestedMarkup.mutate(prompt.suggestedMarkupPct as number)}
+                onClick={() => applySuggestedMarkup.mutate({ kind: "policy", policyId: policy.policyId as string })}
+                disabled={applySuggestedMarkup.isPending}
+              >
+                {applySuggestedMarkup.isPending
+                  ? "Applying…"
+                  : `Apply policy${policy.policyVersion != null ? ` v${policy.policyVersion}` : ""}`}
+              </Button>
+            ) : prompt.suggestedMarkupPct != null ? (
+              <Button
+                type="button"
+                className="min-h-11"
+                onClick={() => applySuggestedMarkup.mutate({ kind: "legacy", markupPct: prompt.suggestedMarkupPct as number })}
                 disabled={applySuggestedMarkup.isPending}
               >
                 {applySuggestedMarkup.isPending ? "Applying…" : `Apply ${formatPercent(prompt.suggestedMarkupPct)} markup`}

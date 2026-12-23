@@ -46,6 +46,13 @@ function makeEstimate(overrides: Partial<EstimateDTO> = {}, lineItems: EstimateL
     priceSourcesReviewedAt: null,
     pricingBasis: "catalog",
     statedTotal: null,
+    appliedPricingPolicyId: null,
+    appliedPricingPolicyVersion: null,
+    appliedPricingMode: null,
+    appliedMarkupPct: null,
+    appliedTargetMarginPct: null,
+    appliedOverheadPct: null,
+    appliedPricingPolicyAt: null,
     lineItems,
     ...overrides,
   };

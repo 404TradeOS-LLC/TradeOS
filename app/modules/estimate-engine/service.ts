@@ -374,6 +374,15 @@ export class EstimateEngineService {
         // checklist again like any duplicate.
         pricingBasis: isEstimatePricingBasis(source.pricingBasis) ? source.pricingBasis : "catalog",
         statedTotal: source.statedTotal ?? null,
+        // S081: the duplicate copies the pricing values, so the applied-
+        // policy snapshot that describes them copies too.
+        appliedPricingPolicyId: source.appliedPricingPolicyId ?? null,
+        appliedPricingPolicyVersion: source.appliedPricingPolicyVersion ?? null,
+        appliedPricingMode: source.appliedPricingMode ?? null,
+        appliedMarkupPct: source.appliedMarkupPct ?? null,
+        appliedTargetMarginPct: source.appliedTargetMarginPct ?? null,
+        appliedOverheadPct: source.appliedOverheadPct ?? null,
+        appliedPricingPolicyAt: source.appliedPricingPolicyAt ?? null,
         // DES-10-F2: review attestations are deliberately NOT copied —
         // a duplicated draft must complete the Review checklist again
         // before it can finalize.
@@ -579,10 +588,22 @@ export class EstimateEngineService {
   private async updateEstimateInTransaction(input: UpdateEstimateInput): Promise<EstimateDTO> {
     await this.lockEstimateForMutation(input.estimateId, input.orgId);
     await this.assertDraft(input.estimateId, input.orgId);
-    const data: Prisma.EstimateUpdateInput = {
+    const data: Prisma.EstimateUncheckedUpdateInput = {
       overheadPct: input.overheadPct,
       taxPct: input.taxPct,
     };
+    // S081: a manual overhead edit means the estimate is no longer
+    // priced under the applied policy snapshot; clear it so provenance
+    // never describes pricing that is no longer on the estimate.
+    if (input.overheadPct !== undefined) {
+      data.appliedPricingPolicyId = null;
+      data.appliedPricingPolicyVersion = null;
+      data.appliedPricingMode = null;
+      data.appliedMarkupPct = null;
+      data.appliedTargetMarginPct = null;
+      data.appliedOverheadPct = null;
+      data.appliedPricingPolicyAt = null;
+    }
     // DES-10-F2: a review flag records the review time; clearing the
     // flag clears the attestation. Undefined leaves the stored value
     // untouched so pricing-only PATCHes never disturb the checklist.
@@ -613,6 +634,16 @@ export class EstimateEngineService {
       data: {
         profitPct: input.mode === "markup" ? input.markupPct ?? 0 : 0,
         targetMarginPct: input.mode === "targetMargin" ? input.targetMarginPct : null,
+        // S081: explicit manual pricing records no policy. Applying the
+        // policy suggestion goes through PricingPolicyService, which
+        // snapshots the applied version instead.
+        appliedPricingPolicyId: null,
+        appliedPricingPolicyVersion: null,
+        appliedPricingMode: null,
+        appliedMarkupPct: null,
+        appliedTargetMarginPct: null,
+        appliedOverheadPct: null,
+        appliedPricingPolicyAt: null,
       },
     });
     return this.recalculate(input.estimateId, input.orgId);
@@ -773,6 +804,13 @@ export function toEstimateDTO(row: {
   priceSourcesReviewedAt?: Date | string | null;
   pricingBasis?: unknown;
   statedTotal?: unknown;
+  appliedPricingPolicyId?: string | null;
+  appliedPricingPolicyVersion?: number | null;
+  appliedPricingMode?: string | null;
+  appliedMarkupPct?: unknown;
+  appliedTargetMarginPct?: unknown;
+  appliedOverheadPct?: unknown;
+  appliedPricingPolicyAt?: Date | string | null;
 }): EstimateDTO {
   const subtotalCost = Number(row.subtotalCost);
   const costAfterOverhead = applyOverhead(subtotalCost, 0, Number(row.overheadPct ?? 0));
@@ -799,6 +837,16 @@ export function toEstimateDTO(row: {
     // default is `catalog`, the same default the column carries.
     pricingBasis: isEstimatePricingBasis(row.pricingBasis) ? row.pricingBasis : "catalog",
     statedTotal: row.statedTotal != null ? Number(row.statedTotal) : null,
+    appliedPricingPolicyId: row.appliedPricingPolicyId ?? null,
+    appliedPricingPolicyVersion: row.appliedPricingPolicyVersion ?? null,
+    appliedPricingMode:
+      row.appliedPricingMode === "markup" || row.appliedPricingMode === "targetMargin"
+        ? row.appliedPricingMode
+        : null,
+    appliedMarkupPct: row.appliedMarkupPct != null ? Number(row.appliedMarkupPct) : null,
+    appliedTargetMarginPct: row.appliedTargetMarginPct != null ? Number(row.appliedTargetMarginPct) : null,
+    appliedOverheadPct: row.appliedOverheadPct != null ? Number(row.appliedOverheadPct) : null,
+    appliedPricingPolicyAt: row.appliedPricingPolicyAt ? new Date(row.appliedPricingPolicyAt).toISOString() : null,
   };
 }
 
