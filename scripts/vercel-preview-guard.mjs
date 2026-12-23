@@ -17,6 +17,7 @@ import {
   classifyCancellations,
   headDeploymentObserved,
   planUndraftRedeploys,
+  projectsForBranch,
 } from "./vercel-preview-guard-lib.mjs";
 
 const TEAM_ID = "team_nY1VrcaEYEr4rcW7Gxweq7LP";
@@ -76,7 +77,12 @@ async function listBranchDeployments(token, branch) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function runGuard(token, args) {
-  const attempts = Number(process.env.GUARD_ATTEMPTS ?? 6);
+  // Non-allowlisted branches never get a Vercel Preview, so there is no
+  // creation lag to wait out — one classification pass is enough.
+  const attempts =
+    projectsForBranch(args.branch).length === 0
+      ? 1
+      : Number(process.env.GUARD_ATTEMPTS ?? 6);
   const intervalMs = Number(process.env.GUARD_INTERVAL_MS ?? 20_000);
   const canceled = new Set();
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
