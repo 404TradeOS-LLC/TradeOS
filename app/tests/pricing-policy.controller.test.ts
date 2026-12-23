@@ -64,6 +64,11 @@ describe("pricingPolicyController", () => {
     { mode: "markup" },
     { mode: "markup", markupPct: 20, targetMarginPct: 30 },
     { mode: "markup", markupPct: 20, taxPct: 7 },
+    // Rounds to 100.00 in numeric(5,2): a 400 here, never a stored
+    // value tripping the column CHECK as a 500.
+    { mode: "targetMargin", targetMarginPct: 99.995 },
+    { mode: "markup", markupPct: 999.995 },
+    { mode: "markup", markupPct: 20, overheadPct: 999.995 },
   ])("rejects invalid create body %j before the service", async (body) => {
     await expect(pricingPolicyController.create(buildRequest("owner", body), buildResponse())).rejects.toThrow();
     expect(createPolicyMock).not.toHaveBeenCalled();

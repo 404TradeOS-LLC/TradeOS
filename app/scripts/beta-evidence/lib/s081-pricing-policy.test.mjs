@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   activePolicy,
   assessAudit,
+  assessFinalizationOutcome,
+  assessFreshEstimate,
   assessGapRecords,
   assessPolicy,
   assessSuggestionResponse,
@@ -164,4 +166,60 @@ test("gap records are exact and leg-consistent", () => {
   assert.ok(assessGapRecords([gaps[0]], legs).length > 0);
   assert.ok(assessGapRecords([{ ...gaps[0], detail: "softened" }, gaps[1]], legs).length > 0);
   assert.throws(() => gapRecord("nope"), /unknown S081 gap code/);
+});
+
+test("fresh estimate must start at zero pricing with no applied policy", () => {
+  const fresh = {
+    status: "draft", profitPct: 0, targetMarginPct: null, overheadPct: 0,
+    appliedPricingPolicyId: null, appliedPricingPolicyVersion: null,
+    appliedPricingMode: null, appliedMarkupPct: null,
+    appliedTargetMarginPct: null, appliedOverheadPct: null,
+    appliedPricingPolicyAt: null,
+  };
+  assert.deepEqual(assessFreshEstimate(fresh), []);
+  // Nonzero markup with a null snapshot must not pass (Dec 11 rule).
+  assert.ok(assessFreshEstimate({ ...fresh, profitPct: 18 }).length > 0);
+  assert.ok(assessFreshEstimate({ ...fresh, overheadPct: 5 }).length > 0);
+  assert.ok(assessFreshEstimate({ ...fresh, targetMarginPct: 30 }).length > 0);
+  assert.ok(assessFreshEstimate({ ...fresh, appliedPricingPolicyId: policyA.id }).length > 0);
+  assert.ok(assessFreshEstimate({ ...fresh, status: "ready" }).length > 0);
+});
+
+test("finalization gap only for a recognized readiness refusal", () => {
+  assert.deepEqual(
+    assessFinalizationOutcome({ checklistStatus: 200, finalizeStatus: 200, rereadStatus: 200, estimateStatus: "ready" }),
+    { seeded: true, gap: false, problem: null },
+  );
+  assert.deepEqual(
+    assessFinalizationOutcome({ checklistStatus: 200, finalizeStatus: 409, rereadStatus: 200, estimateStatus: "draft" }),
+    { seeded: false, gap: true, problem: null },
+  );
+  // Unexpected failures are problems, never gaps that still pass.
+  for (const outcome of [
+    { checklistStatus: 500, finalizeStatus: null, rereadStatus: 200, estimateStatus: "draft" },
+    { checklistStatus: 200, finalizeStatus: 500, rereadStatus: 200, estimateStatus: "draft" },
+    { checklistStatus: 200, finalizeStatus: 409, rereadStatus: 500, estimateStatus: null },
+    { checklistStatus: 200, finalizeStatus: 200, rereadStatus: 200, estimateStatus: "draft" },
+    { checklistStatus: 200, finalizeStatus: 409, rereadStatus: 200, estimateStatus: "ready" },
+  ]) {
+    const assessed = assessFinalizationOutcome(outcome);
+    assert.equal(assessed.seeded, false);
+    assert.equal(assessed.gap, false);
+    assert.ok(assessed.problem);
+  }
+});
+
+test("gap records reject duplicates and unknown codes", () => {
+  const legs = { legacySuggestionSwitch: false, finalizedEstimateUnchanged: true, priorSuggestionRestored: false };
+  const gaps = [
+    gapRecord("legacy-suggestion-switch-not-observable"),
+    gapRecord("prior-suggestion-not-restorable"),
+  ];
+  assert.ok(assessGapRecords([...gaps, gaps[0]], legs).length > 0);
+  assert.ok(
+    assessGapRecords([{ code: "unknown-gap", status: "not-exercised", detail: "same SHA" }, ...gaps], legs).length > 0,
+  );
+  assert.ok(
+    assessGapRecords([{ ...gaps[0], detail: "same SHA" }, gaps[1]], legs).length > 0,
+  );
 });

@@ -28,12 +28,28 @@ const techA = randomUUID();
 const ownerB = randomUUID();
 const projectA = randomUUID();
 const estimateA = randomUUID();
+const orgC = randomUUID();
+const ownerC = randomUUID();
 
 function inSession<T>(userId: string, orgId: string, role: SupportedRole, operation: () => Promise<T>): Promise<T> {
   return runWithDatabaseSession(appClient, { userId, orgId, role, email: "pp@example.com" } as never, operation);
 }
 const ownerActor = { userId: ownerA, orgId: orgA, role: "owner" };
 const dispatcherActor = { userId: dispatcherA, orgId: orgA, role: "dispatcher" };
+
+/**
+ * Each dependent test ensures its own active-policy fixture instead of
+ * relying on the first test having created one, so filtered runs
+ * (e.g. only "explicit apply snapshots") pass standalone. The first
+ * test keeps its separate no-policy starting state.
+ */
+async function ensureActivePolicy() {
+  const suggestion = await inSession(ownerA, orgA, "owner", () => service.getSuggestion(ownerActor));
+  if (suggestion.source === "policy" && suggestion.policy) return suggestion.policy;
+  return inSession(ownerA, orgA, "owner", () =>
+    service.createPolicy(ownerActor, { mode: "markup", markupPct: 25, overheadPct: 10, activate: true }),
+  );
+}
 
 describe("S081 pricing policy RLS", () => {
   beforeAll(async () => {
@@ -76,7 +92,7 @@ describe("S081 pricing policy RLS", () => {
   });
 
   afterAll(async () => {
-    await adminClient.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
+    await adminClient.organization.deleteMany({ where: { id: { in: [orgA, orgB, orgC] } } });
     await appClient.$disconnect();
     await adminClient.$disconnect();
   });
@@ -122,6 +138,7 @@ describe("S081 pricing policy RLS", () => {
   });
 
   it("dispatcher cannot write or read drafts/audit at the DB layer", async () => {
+    await ensureActivePolicy();
     const draft = await inSession(ownerA, orgA, "owner", () =>
       service.createPolicy(ownerActor, { mode: "markup", markupPct: 99 }),
     );
@@ -151,6 +168,7 @@ describe("S081 pricing policy RLS", () => {
   });
 
   it("versions are immutable, history cannot be deleted, audit is append-only", async () => {
+    await ensureActivePolicy();
     const versions = await inSession(ownerA, orgA, "owner", () => service.listVersions(ownerActor));
     const active = versions.find((row) => row.status === "active")!;
     await expect(
@@ -179,6 +197,7 @@ describe("S081 pricing policy RLS", () => {
   });
 
   it("one-active partial unique index holds even for direct writes", async () => {
+    await ensureActivePolicy();
     await expect(
       adminClient.$executeRaw(Prisma.sql`
         insert into public.organization_pricing_policies
@@ -189,6 +208,7 @@ describe("S081 pricing policy RLS", () => {
   });
 
   it("explicit apply snapshots the policy on the draft; activation alone changed nothing", async () => {
+    const activePolicy = await ensureActivePolicy();
     const estimateBefore = await adminClient.estimate.findUnique({ where: { id: estimateA } });
     expect(estimateBefore?.appliedPricingPolicyId).toBeNull();
     expect(Number(estimateBefore?.profitPct)).toBe(0);
@@ -199,11 +219,12 @@ describe("S081 pricing policy RLS", () => {
     const applied = await inSession(dispatcherA, orgA, "dispatcher", () =>
       service.applyToEstimate(dispatcherActor, estimateA, suggestion.policy!.id),
     );
+    expect(suggestion.policy!.id).toBe(activePolicy.id);
     expect(applied).toMatchObject({
       profitPct: 25,
       overheadPct: 10,
       appliedPricingPolicyId: suggestion.policy!.id,
-      appliedPricingPolicyVersion: 1,
+      appliedPricingPolicyVersion: suggestion.policy!.version,
       totalPrice: 1375,
     });
 
@@ -220,5 +241,38 @@ describe("S081 pricing policy RLS", () => {
         data: { appliedPricingPolicyId: foreignPolicy.id },
       }),
     ).rejects.toThrow();
+  });
+
+  it("supersedes_id same-org guard runs on the draft -> active UPDATE, not only INSERT", async () => {
+    // Isolated org C so the activation UPDATE is not masked by org A's
+    // one-active index; the foreign predecessor lives in org B.
+    await adminClient.organization.create({ data: { id: orgC, name: "Pricing Org C" } });
+    await adminClient.appUser.create({
+      data: { id: ownerC, authSubject: `pp-owner-c-${ownerC}`, email: `pp-owner-c-${ownerC}@example.com` },
+    });
+    await adminClient.organizationMembership.create({
+      data: { id: randomUUID(), orgId: orgC, userId: ownerC, role: "owner", status: "active" },
+    });
+    const ownerCActor = { userId: ownerC, orgId: orgC, role: "owner" };
+    const draftC = await inSession(ownerC, orgC, "owner", () =>
+      service.createPolicy(ownerCActor, { mode: "markup", markupPct: 12 }),
+    );
+    const foreignDraft = await inSession(ownerB, orgB, "owner", () =>
+      service.createPolicy({ userId: ownerB, orgId: orgB, role: "owner" }, { mode: "markup", markupPct: 7 }),
+    );
+    await expect(
+      inSession(ownerC, orgC, "owner", () =>
+        prisma.organizationPricingPolicy.update({
+          where: { id: draftC.id },
+          data: { status: "active", activatedAt: new Date(), supersedesId: foreignDraft.id },
+        }),
+      ),
+    ).rejects.toThrow();
+    const stillDraft = await inSession(ownerC, orgC, "owner", () => service.listVersions(ownerCActor));
+    expect(stillDraft.find((row) => row.id === draftC.id)?.status).toBe("draft");
+    // Valid same-org activation through the service still works.
+    await expect(
+      inSession(ownerC, orgC, "owner", () => service.activatePolicy(ownerCActor, draftC.id)),
+    ).resolves.toMatchObject({ status: "active" });
   });
 });

@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { clientFetch } from "@/lib/clientApi";
+import { clientFetch, ClientApiError } from "@/lib/clientApi";
 import { PageHeader } from "@/components/shared/page-header";
 import { EstimateScopeClarificationForm, ScopeClarificationSummary } from "@/components/estimate-assist/estimate-scope-clarification";
 import { getEstimateScopeClarification, type EstimateScopeClarification } from "@/lib/estimate-scope-clarification";
@@ -36,7 +36,7 @@ import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STAT
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { applyChecklistAttestation, applyChecklistValue, lineIntentFingerprint, mergeChecklistFieldsWrittenSince, resolveLineIntent, type ChecklistField, type LineIntent } from "@/lib/estimate-builder-save-state";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
-import { createEstimatePricingFreshness, markupPromptState, reconcileEstimatePricingResponse, serverPricingState, syncPricingEditorState, type EstimatePricingFreshness, type PricingMode } from "@/lib/estimate-markup-prompt";
+import { createEstimatePricingFreshness, markupPromptState, reconcileEstimatePricingResponse, serverPricingState, syncPercentEditorState, syncPricingEditorState, type EstimatePricingFreshness, type PricingMode } from "@/lib/estimate-markup-prompt";
 import { describePricingValues, fetchPricingPolicyResolution, policySuggestionFrom } from "@/lib/pricing-policy";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
 import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
@@ -222,22 +222,32 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
     },
     staleTime: 60_000,
   });
-  // S081: an active organization pricing policy replaces the legacy
-  // default as the prompt's one-tap suggestion. Any failure (including
-  // technician 403) resolves to null and the legacy settings-default
-  // path above is unchanged. Never auto-applied — the author taps.
-  const { data: pricingPolicySuggestion } = useQuery({
+  // S081: a governing organization pricing policy replaces the legacy
+  // default as the prompt's one-tap suggestion. Pending and failed
+  // reads are NOT confirmed absence — the legacy default is offered
+  // only after resolution confirms no policy governs, and a failure
+  // shows a retryable notice (manual pricing stays available).
+  // Technician 403 is a confirmed no-surface answer, so it resolves
+  // to the legacy path. Never auto-applied — the author taps.
+  const pricingPolicyQuery = useQuery({
     queryKey: ["settings", "pricing-policy"],
     queryFn: async () => {
       try {
         return policySuggestionFrom(await fetchPricingPolicyResolution());
-      } catch {
-        return null;
+      } catch (error) {
+        if (error instanceof ClientApiError && error.status === 403) return null;
+        throw error;
       }
     },
     staleTime: 60_000,
     retry: false,
   });
+  const pricingPolicySuggestion = pricingPolicyQuery.data ?? null;
+  const pricingPolicyResolution = pricingPolicyQuery.isError
+    ? "failed"
+    : pricingPolicyQuery.isPending
+      ? "pending"
+      : "resolved";
   const [lastRecalculation, setLastRecalculation] = useState<RecalculationSnapshot | null>(null);
   // Mirror of lastRecalculation for the async refetch-completion check in
   // invalidate(): state alone cannot identify whether a later edit has
@@ -504,6 +514,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
           targetMarginPct: estimate.targetMarginPct,
           orgDefaultMarkupPercent: orgMarkupDefault,
           policySuggestion: pricingPolicySuggestion,
+          policyResolution: pricingPolicyResolution,
           appliedPricingPolicyId: estimate.appliedPricingPolicyId,
           dismissed: markupPromptDismissed,
         });
@@ -516,9 +527,11 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
               <span className="text-muted-foreground">
                 {policy
                   ? `Apply your pricing policy${policy.policyVersion != null ? ` v${policy.policyVersion}` : ""} (${describePricingValues(policy)}), or set pricing in the Price step.`
-                  : prompt.suggestedMarkupPct != null
-                    ? `Apply your ${formatPercent(prompt.suggestedMarkupPct)} default from Settings > Pricing, or set markup in the Price step.`
-                    : "Set your markup in the Price step so the total includes profit."}
+                  : prompt.policyUnavailable
+                    ? "Your pricing policy could not be loaded, so no default is offered. Retry, or set pricing manually in the Price step."
+                    : prompt.suggestedMarkupPct != null
+                      ? `Apply your ${formatPercent(prompt.suggestedMarkupPct)} default from Settings > Pricing, or set markup in the Price step.`
+                      : "Set your markup in the Price step so the total includes profit."}
               </span>
             </p>
             {policy ? (
@@ -546,6 +559,17 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
                 Set markup
               </Button>
             )}
+            {prompt.policyUnavailable ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11"
+                onClick={() => void pricingPolicyQuery.refetch()}
+                disabled={pricingPolicyQuery.isFetching}
+              >
+                {pricingPolicyQuery.isFetching ? "Retrying…" : "Retry policy"}
+              </Button>
+            ) : null}
             <Button type="button" variant="ghost" className="min-h-11" onClick={() => setMarkupPromptDismissed(true)} aria-label="Dismiss markup prompt">
               Dismiss
             </Button>
@@ -2949,6 +2973,18 @@ function PricingPanel({
     setLastServerPricing(synced.lastServer);
   }
   const [overhead, setOverhead] = useState(String(estimate.overheadPct ?? 0));
+  // S081: applying a policy also changes overhead server-side. Sync
+  // the mounted overhead editor with the confirmed value (pristine
+  // state only, unsaved edits preserved) — otherwise a later
+  // tax-only "Save overhead / tax" resubmits the stale overhead and
+  // silently removes the applied policy's overhead and snapshot.
+  const [lastServerOverhead, setLastServerOverhead] = useState(String(estimate.overheadPct ?? 0));
+  const serverOverhead = String(estimate.overheadPct ?? 0);
+  if (serverOverhead !== lastServerOverhead) {
+    const synced = syncPercentEditorState(overhead, lastServerOverhead, serverOverhead);
+    if (synced.editor !== overhead) setOverhead(synced.editor);
+    setLastServerOverhead(synced.lastServer);
+  }
   const [tax, setTax] = useState(String(estimate.taxPct ?? 0));
   const [error, setError] = useState<string | null>(null);
   const grossProfit = (estimate.preTaxTotalPrice ?? estimate.totalPrice - (estimate.taxAmount ?? 0)) - (estimate.costAfterOverhead ?? estimate.subtotalCost * (1 + estimate.overheadPct / 100));

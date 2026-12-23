@@ -26,6 +26,8 @@ import { chromium } from "playwright";
 import { assertApprovedRcUrl, deriveEnvironmentFromUrl } from "./lib/rc-target.mjs";
 import {
   assessAudit,
+  assessFinalizationOutcome,
+  assessFreshEstimate,
   assessGapRecords,
   assessPolicy,
   assessSuggestionResponse,
@@ -166,7 +168,6 @@ const overheadA = Math.round((6 + (hash % 500) / 100) * 100) / 100;
 const targetMarginB = Math.round((31 + (hash % 600) / 100) * 100) / 100;
 const overheadB = Math.round((overheadA + 2.13) * 100) / 100;
 const markupFuture = Math.round((markupA + 11.11) * 100) / 100;
-const pastEffective = new Date(Date.now() - 60 * 60 * 1000).toISOString();
 const futureEffective = new Date(Date.now() + 3650 * 24 * 60 * 60 * 1000).toISOString();
 
 const summarizePolicy = (policy) => policy && ({
@@ -231,8 +232,11 @@ try {
   };
 
   // Create policy A as a draft, then activate it explicitly.
+  // No effectiveFrom for A/B: the server stamps current time, so a
+  // rerun shortly after a rollback/restoration version (effective at
+  // server time) is not rejected 409 as pre-governing.
   const createdA = await api(ownerContext, "POST", "/api/proxy/settings/pricing-policy", {
-    mode: "markup", markupPct: markupA, overheadPct: overheadA, effectiveFrom: pastEffective,
+    mode: "markup", markupPct: markupA, overheadPct: overheadA,
   });
   const policyA = policyFrom(createdA.body);
   if (createdA.status !== 201 || assessPolicy(policyA, { orgId: expectedOrgId }).length > 0 ||
@@ -319,9 +323,11 @@ try {
 
   // Fresh estimates are never auto-priced from the policy (Dec 11 rule).
   const untouchedBefore = await getEstimate(untouchedDraftId);
-  if (untouchedBefore.status !== 200 ||
-      (untouchedBefore.body?.appliedPricingPolicyId ?? null) !== null) {
-    throw new Error("fresh estimate carried an applied pricing policy before any explicit apply");
+  const freshProblems = assessFreshEstimate(untouchedBefore.body);
+  if (untouchedBefore.status !== 200 || freshProblems.length > 0) {
+    throw new Error(
+      `fresh estimate did not start at zero pricing with no applied policy: HTTP ${untouchedBefore.status}, problems=${freshProblems.join("; ")}`,
+    );
   }
 
   // Explicit apply to the draft (and the finalized candidate) records
@@ -362,8 +368,17 @@ try {
     finalizeStatus: finalize.status,
     estimateStatus: candidateAfterFinalize.body?.status ?? null,
   };
-  const finalizedSeeded = finalize.status === 200 && candidateAfterFinalize.body?.status === "ready";
-  if (!finalizedSeeded) gaps.push(gapRecord("finalized-estimate-not-seeded"));
+  // Only a recognized readiness refusal records the gap; unexpected
+  // failures (500, failed checklist/reread) fail the scenario.
+  const finalization = assessFinalizationOutcome({
+    checklistStatus: checklist.status,
+    finalizeStatus: finalize.status,
+    rereadStatus: candidateAfterFinalize.status,
+    estimateStatus: candidateAfterFinalize.body?.status ?? null,
+  });
+  if (finalization.problem) throw new Error(finalization.problem);
+  const finalizedSeeded = finalization.seeded;
+  if (finalization.gap) gaps.push(gapRecord("finalized-estimate-not-seeded"));
 
   const fingerprintsBefore = {
     appliedDraft: pricingFingerprint(appliedReread.body),
@@ -375,7 +390,7 @@ try {
   // Policy B (target-margin mode) created+activated in one call.
   const createdB = await api(ownerContext, "POST", "/api/proxy/settings/pricing-policy", {
     mode: "targetMargin", targetMarginPct: targetMarginB, overheadPct: overheadB,
-    effectiveFrom: pastEffective, activate: true,
+    activate: true,
   });
   const policyB = policyFrom(createdB.body);
   if (createdB.status !== 201 || assessPolicy(policyB, { orgId: expectedOrgId }).length > 0 ||

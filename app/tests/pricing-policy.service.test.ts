@@ -303,6 +303,36 @@ describe("versioning, one-active, audit, rollback", () => {
     });
     await expect(service.activatePolicy(owner, stale.id)).rejects.toMatchObject({ statusCode: 409 });
   });
+
+  it("rejects activating an older draft at the governing instant (version tie-break), allows a newer one", async () => {
+    const older = await service.createPolicy(owner, {
+      mode: "markup",
+      markupPct: 10,
+      effectiveFrom: "2026-12-01T00:00:00Z",
+    });
+    const governing = await service.createPolicy(owner, {
+      mode: "markup",
+      markupPct: 22,
+      effectiveFrom: "2026-12-01T00:00:00Z",
+      activate: true,
+    });
+    // Equal effectiveFrom, lower version: activation would succeed yet
+    // resolution keeps picking the superseded higher version.
+    await expect(service.activatePolicy(owner, older.id)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.getSuggestion(owner)).resolves.toMatchObject({
+      suggestion: { markupPct: 22, policyVersion: governing.version },
+    });
+    // Equal effectiveFrom, higher version governs and stays valid.
+    const newer = await service.createPolicy(owner, {
+      mode: "markup",
+      markupPct: 30,
+      effectiveFrom: "2026-12-01T00:00:00Z",
+    });
+    await expect(service.activatePolicy(owner, newer.id)).resolves.toMatchObject({ status: "active" });
+    await expect(service.getSuggestion(owner)).resolves.toMatchObject({
+      suggestion: { markupPct: 30, policyVersion: newer.version },
+    });
+  });
 });
 
 describe("bounds and roles", () => {
@@ -314,9 +344,22 @@ describe("bounds and roles", () => {
     [{ mode: "markup" }, "missing markup"],
     [{ mode: "markup", markupPct: 20, targetMarginPct: 30 }, "both values"],
     [{ mode: "markup", markupPct: 1000 }, "markup beyond Decimal(5,2)"],
+    [{ mode: "targetMargin", targetMarginPct: 99.995 }, "margin rounds to 100.00 in numeric(5,2)"],
+    [{ mode: "targetMargin", targetMarginPct: 99.999 }, "margin rounds to 100.00 in numeric(5,2)"],
+    [{ mode: "markup", markupPct: 999.995 }, "markup rounds beyond Decimal(5,2)"],
+    [{ mode: "markup", markupPct: 20, overheadPct: 999.995 }, "overhead rounds beyond Decimal(5,2)"],
   ] as const)("rejects %j (%s) with 400", async (input, _label) => {
     await expect(service.createPolicy(owner, input as never)).rejects.toMatchObject({ statusCode: 400 });
     expect(state.policies).toHaveLength(0);
+  });
+
+  it("stores percents at numeric(5,2) precision (99.994 margin is 99.99, never a rounded CHECK trip)", async () => {
+    const policy = await service.createPolicy(owner, {
+      mode: "targetMargin",
+      targetMarginPct: 99.994,
+      overheadPct: 5.123,
+    });
+    expect(policy).toMatchObject({ targetMarginPct: 99.99, overheadPct: 5.12 });
   });
 
   it("owner/admin write; dispatcher reads suggestion only; technician has no surface", async () => {

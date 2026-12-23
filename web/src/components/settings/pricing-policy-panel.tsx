@@ -133,12 +133,20 @@ export function PricingPolicyPanel() {
       <CardHeader>
         <CardTitle>Pricing policy</CardTitle>
         <CardDescription>
-          The active policy is the suggestion offered on new draft estimates — it is never
-          applied automatically, and changing it reprices nothing that already exists.
-          Versions are immutable; rollback restores a prior version&apos;s values as a new version.
+          The governing policy — the activated version whose effective date has arrived —
+          is the suggestion offered on new draft estimates. Activating a future-effective
+          version schedules it: the earlier version keeps governing until that date. A
+          policy is never applied automatically, and changing it reprices nothing that
+          already exists. Versions are immutable; rollback restores a prior version&apos;s
+          values as a new version.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
+        {/* Mutation feedback stays visible even when the refresh after
+            a successful write fails and the panel shows its error
+            branch — the change succeeded; only the reload did not. */}
+        {notice ? <p role="status" className="text-sm text-muted-foreground">{notice}</p> : null}
+        {formError ? <p role="alert" className="text-sm text-destructive">{formError}</p> : null}
         {state.kind === "error" ? (
           <div className="space-y-3">
             <p role="alert" className="text-sm text-destructive">{state.message}</p>
@@ -148,9 +156,6 @@ export function PricingPolicyPanel() {
           </div>
         ) : (
           <>
-            {notice ? <p role="status" className="text-sm text-muted-foreground">{notice}</p> : null}
-            {formError ? <p role="alert" className="text-sm text-destructive">{formError}</p> : null}
-
             <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
               <div className="grid gap-1.5">
                 <Label htmlFor="pricing-policy-mode">Pricing mode</Label>
@@ -207,7 +212,7 @@ export function PricingPolicyPanel() {
                   onCheckedChange={(checked) => setActivate(Boolean(checked))}
                   disabled={busy != null}
                 />
-                <span>Activate immediately (otherwise saved as a draft)</span>
+                <span>Activate now — a future effective date schedules it to govern from that date (otherwise saved as a draft)</span>
               </label>
               <div className="sm:col-span-2">
                 <Button type="submit" disabled={busy != null}>
@@ -224,7 +229,7 @@ export function PricingPolicyPanel() {
               <h3 className="text-sm font-medium text-foreground">Versions</h3>
               {state.versions.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  No pricing policy yet. Until one is active, estimates offer the legacy
+                  No pricing policy yet. Until one governs, estimates offer the legacy
                   markup default above.
                 </p>
               ) : (

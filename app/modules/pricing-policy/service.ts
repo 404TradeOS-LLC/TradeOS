@@ -274,7 +274,17 @@ export class PricingPolicyService {
       orderBy: [{ effectiveFrom: "desc" }, { version: "desc" }],
     });
     const governing = resolveGoverningPolicy(activatedRows, this.now());
-    if (governing && draft.effectiveFrom.getTime() < governing.effectiveFrom.getTime()) {
+    // Resolution ties break by version, so an older draft effective at
+    // exactly the governing instant would activate yet never govern
+    // (the superseded higher version keeps winning the tie). Reject
+    // that equal-date/lower-version case too; a higher version at the
+    // same instant governs and stays valid.
+    if (
+      governing &&
+      (draft.effectiveFrom.getTime() < governing.effectiveFrom.getTime() ||
+        (draft.effectiveFrom.getTime() === governing.effectiveFrom.getTime() &&
+          draft.version < governing.version))
+    ) {
       throw new ApiError(
         409,
         `Pricing policy version ${draft.version} is effective ${draft.effectiveFrom.toISOString()}, before the governing version ${governing.version} (${governing.effectiveFrom.toISOString()}); it would never become the suggestion. Create a version effective on or after the governing version.`,
@@ -398,30 +408,41 @@ function validatePolicyValues(input: CreatePricingPolicyInput): {
   if (input.mode !== "markup" && input.mode !== "targetMargin") {
     throw new ApiError(400, "mode must be markup or targetMargin");
   }
-  const overheadPct = input.overheadPct ?? 0;
-  assertPercent("overheadPct", overheadPct, MAX_PERCENT);
+  const overheadPct = normalizePercent("overheadPct", input.overheadPct ?? 0, MAX_PERCENT);
   if (input.mode === "markup") {
     if (input.markupPct === undefined) throw new ApiError(400, "markupPct is required for markup mode");
     if (input.targetMarginPct !== undefined) {
       throw new ApiError(400, "targetMarginPct must be omitted for markup mode");
     }
-    assertPercent("markupPct", input.markupPct, MAX_PERCENT);
-    return { mode: input.mode, markupPct: input.markupPct, targetMarginPct: null, overheadPct };
+    const markupPct = normalizePercent("markupPct", input.markupPct, MAX_PERCENT);
+    return { mode: input.mode, markupPct, targetMarginPct: null, overheadPct };
   }
   if (input.targetMarginPct === undefined) {
     throw new ApiError(400, "targetMarginPct is required for target-margin mode");
   }
   if (input.markupPct !== undefined) throw new ApiError(400, "markupPct must be omitted for target-margin mode");
-  if (!Number.isFinite(input.targetMarginPct) || input.targetMarginPct < 0 || input.targetMarginPct >= 100) {
-    throw new ApiError(400, "targetMarginPct must be at least 0 and below 100");
-  }
-  return { mode: input.mode, markupPct: null, targetMarginPct: input.targetMarginPct, overheadPct };
+  // numeric(5,2) rounds on store: 99.995 would persist as 100.00 and
+  // trip the CHECK as an unmapped 500, so validate (and store) the
+  // value at column precision — it must still be below 100 rounded.
+  const targetMarginPct = normalizePercent("targetMarginPct", input.targetMarginPct, 99.99);
+  return { mode: input.mode, markupPct: null, targetMarginPct, overheadPct };
 }
 
-function assertPercent(field: string, value: number, max: number): void {
-  if (!Number.isFinite(value) || value < 0 || value > max) {
+/**
+ * Round to the numeric(5,2) column precision, then range-check the
+ * rounded value, and return it so the stored value is exactly the
+ * validated one (99.995 -> 100.00 is rejected here as a 400, never
+ * reaching the column CHECK as an unmapped 500).
+ */
+function normalizePercent(field: string, value: number, max: number): number {
+  if (!Number.isFinite(value) || value < 0) {
     throw new ApiError(400, `${field} must be a finite number between 0 and ${max}`);
   }
+  const rounded = Math.round(value * 100) / 100;
+  if (rounded > max) {
+    throw new ApiError(400, `${field} must be a finite number between 0 and ${max}`);
+  }
+  return rounded;
 }
 
 function parseEffectiveFrom(value: string | undefined, fallback: Date): Date {

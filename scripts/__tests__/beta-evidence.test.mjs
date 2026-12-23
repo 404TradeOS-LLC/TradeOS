@@ -2240,8 +2240,10 @@ test("S081 evidence is opt-in, staging-only, fixture-gated, and cannot pass with
     "prior-suggestion-not-restorable",
   ]) {
     assert.match(s081PricingPolicyLib, new RegExp(code));
-    assert.match(validator, new RegExp(code));
   }
+  // Validator reuses the lib's exact gap assessment (exact detail,
+  // known codes, duplicates, leg consistency), not a substring check.
+  assert.match(validator, /assessGapRecords\(\s*s081PricingPolicyEvidence\?\.gaps/);
   assert.match(s081PricingPolicy, /s081-pricing-policy-report\.json/);
   assert.match(validator, /s081-pricing-policy-report\.json/);
   assert.match(validator, /S081 pricing policy report is stale or belongs to another run/);

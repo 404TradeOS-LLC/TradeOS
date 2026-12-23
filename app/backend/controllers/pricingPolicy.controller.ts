@@ -5,12 +5,26 @@ import { requireAuthContext, requireOrgId, requirePermissions } from "../request
 
 const service = new PricingPolicyService();
 
-const percent = z.coerce.number().finite().min(0).max(999.99);
+// numeric(5,2) rounds on store, so range-check the rounded value at
+// this layer too: 99.995 must be a 400 here, not a stored 100.00 that
+// trips the column CHECK as a 500. The service stores the same
+// rounded value it validated.
+const roundsWithin = (max: number) => (value: number) => Math.round(value * 100) / 100 <= max;
+const percent = z.coerce.number().finite().min(0).refine(roundsWithin(999.99), {
+  message: "must be at most 999.99 at two-decimal precision",
+});
 const createSchema = z
   .object({
     mode: z.enum(["markup", "targetMargin"]),
     markupPct: percent.optional(),
-    targetMarginPct: z.coerce.number().finite().min(0).lt(100).optional(),
+    targetMarginPct: z.coerce
+      .number()
+      .finite()
+      .min(0)
+      .refine(roundsWithin(99.99), {
+        message: "targetMarginPct must be below 100 at two-decimal precision",
+      })
+      .optional(),
     overheadPct: percent.optional(),
     effectiveFrom: z.string().datetime({ offset: true }).optional(),
     activate: z.boolean().optional(),

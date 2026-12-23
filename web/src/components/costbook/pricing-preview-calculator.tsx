@@ -56,6 +56,10 @@ export function PricingPreviewCalculator() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // Calculating commits the current inputs: a policy fetch landing
+    // afterwards must not replace them beside results computed from
+    // the previous values.
+    pricingEditedRef.current = true;
     setLoading(true);
     setError(null);
     setPreview(null);

@@ -56,6 +56,11 @@ describe("organization pricing policy migration", () => {
     expect(migration).toContain("pricing policy versions are immutable");
     expect(migration).toContain("organization_pricing_policy_audit_guard_trigger");
     expect(migration).toContain("estimate_applied_pricing_policy_guard_trigger");
+    // supersedes_id is set on the draft -> active UPDATE, so the
+    // same-org check must run on UPDATE as well as INSERT.
+    expect(migration).toMatch(
+      /NEW\.supersedes_id IS DISTINCT FROM OLD\.supersedes_id[\s\S]*?supersedes_id must reference a pricing policy in the same organization/,
+    );
   });
 
   it("adds only nullable snapshot columns to estimates; additive overall", () => {

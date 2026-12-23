@@ -6,6 +6,7 @@ import {
   parseOrgDefaultMarkupPct,
   reconcileEstimatePricingResponse,
   serverPricingState,
+  syncPercentEditorState,
   syncPricingEditorState,
   validPricingPolicySuggestion,
 } from "./estimate-markup-prompt.ts";
@@ -415,4 +416,45 @@ test("already-applied 0% policy is not re-offered", () => {
     dismissed: false,
   });
   assert.equal(state.show, false);
+});
+
+test("pending/failed policy read never offers the legacy default as confirmed absence", () => {
+  for (const policyResolution of ["pending", "failed"] as const) {
+    const state = markupPromptState({
+      status: "draft",
+      profitPct: 0,
+      targetMarginPct: null,
+      orgDefaultMarkupPercent: "18",
+      policySuggestion: null,
+      policyResolution,
+      dismissed: false,
+    });
+    assert.equal(state.show, true, "manual pricing prompt stays available");
+    assert.equal(state.suggestedMarkupPct, null, "legacy 18% is not offered unresolved");
+    assert.equal(state.policySuggestion, null);
+    assert.equal(state.policyUnavailable, policyResolution === "failed");
+  }
+  const resolved = markupPromptState({
+    status: "draft",
+    profitPct: 0,
+    targetMarginPct: null,
+    orgDefaultMarkupPercent: "18",
+    policySuggestion: null,
+    policyResolution: "resolved",
+    dismissed: false,
+  });
+  assert.equal(resolved.suggestedMarkupPct, 18, "confirmed absence keeps the legacy fallback");
+  assert.equal(resolved.policyUnavailable, false);
+});
+
+test("overhead editor syncs pristine state after policy apply, preserves unsaved edits", () => {
+  // Draft at 0% overhead; policy apply confirms 5% server-side.
+  assert.deepEqual(syncPercentEditorState("0", "0", "5"), { editor: "5", lastServer: "5" });
+  // Numeric-equal text is pristine, not an unsaved edit.
+  assert.deepEqual(syncPercentEditorState("0.0", "0", "5"), { editor: "5", lastServer: "5" });
+  // Deliberate unsaved edit survives; lastServer still advances so a
+  // later tax-only save sends the edited overhead, never stale 0.
+  assert.deepEqual(syncPercentEditorState("7", "0", "5"), { editor: "7", lastServer: "5" });
+  // No server change: untouched.
+  assert.deepEqual(syncPercentEditorState("7", "5", "5"), { editor: "7", lastServer: "5" });
 });

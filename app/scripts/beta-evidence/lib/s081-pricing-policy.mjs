@@ -309,3 +309,58 @@ export function assessGapRecords(gaps, legs) {
   }
   return problems;
 }
+
+/**
+ * Problems with a fresh (never explicitly priced) estimate: the Dec 11
+ * rule is a 0% start with no applied policy, so nonzero profitPct /
+ * overhead, a target margin, a non-draft status, or any applied-policy
+ * snapshot field all fail — a fingerprint comparison later only proves
+ * the starting price did not change, not that it started at zero.
+ */
+export function assessFreshEstimate(estimate) {
+  const problems = [];
+  if (!estimate || typeof estimate !== "object") return ["fresh estimate is not an object"];
+  if (estimate.status !== "draft") problems.push(`fresh estimate status "${estimate.status}" is not draft`);
+  if (estimate.profitPct !== 0) problems.push(`fresh estimate profitPct ${estimate.profitPct} is not the 0% start`);
+  if ((estimate.targetMarginPct ?? null) !== null) {
+    problems.push(`fresh estimate targetMarginPct ${estimate.targetMarginPct} is set before any explicit pricing`);
+  }
+  if (estimate.overheadPct !== 0) problems.push(`fresh estimate overheadPct ${estimate.overheadPct} is not the 0% start`);
+  for (const field of [
+    "appliedPricingPolicyId", "appliedPricingPolicyVersion", "appliedPricingMode",
+    "appliedMarkupPct", "appliedTargetMarginPct", "appliedOverheadPct", "appliedPricingPolicyAt",
+  ]) {
+    if ((estimate[field] ?? null) !== null) {
+      problems.push(`fresh estimate ${field} is set before any explicit apply`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * Finalization outcome for the finalized-candidate leg. Only a
+ * recognized readiness refusal (checklist saved, finalize 409, reread
+ * still draft) may record the not-seeded gap; a failed checklist save
+ * or reread, an unexpected status (e.g. 500), or a success response
+ * whose reread is not ready is a scenario failure, never a gap that
+ * skips the immutability comparison and still passes.
+ */
+export function assessFinalizationOutcome({ checklistStatus, finalizeStatus, rereadStatus, estimateStatus }) {
+  if (checklistStatus !== 200) {
+    return { seeded: false, gap: false, problem: `readiness checklist save returned HTTP ${checklistStatus}, expected 200` };
+  }
+  if (rereadStatus !== 200) {
+    return { seeded: false, gap: false, problem: `finalized-candidate reread returned HTTP ${rereadStatus}, expected 200` };
+  }
+  if (finalizeStatus === 200 && estimateStatus === "ready") {
+    return { seeded: true, gap: false, problem: null };
+  }
+  if (finalizeStatus === 409 && estimateStatus === "draft") {
+    return { seeded: false, gap: true, problem: null };
+  }
+  return {
+    seeded: false,
+    gap: false,
+    problem: `finalize returned HTTP ${finalizeStatus} with estimate status "${estimateStatus}", expected 200/ready or a 409 readiness refusal leaving draft`,
+  };
+}

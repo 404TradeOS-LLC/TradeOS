@@ -16,6 +16,7 @@ import {
   validateEvidenceSet,
 } from "./lib/evidence-artifacts.mjs";
 import { isAcceptedS052AdminRole } from "./lib/s052-admin-role.mjs";
+import { assessGapRecords } from "./lib/s081-pricing-policy.mjs";
 
 const outDir = process.env.BETA_EVIDENCE_DIR || "../artifacts/beta-evidence";
 const summaryPath = process.env.GITHUB_STEP_SUMMARY;
@@ -1159,26 +1160,14 @@ if (boundedScenarioGates[scenario]) {
   }
   if (scenario === "s081") {
     // Exact gap records for legs the seeded state cannot support; no
-    // gap for an exercised leg. A report that drops/softens a gap fails.
-    const legs = s081PricingPolicyEvidence?.legs ?? {};
-    const gapCodes = (s081PricingPolicyEvidence?.gaps ?? []).map((gap) => gap?.code);
-    const legGaps = {
-      legacySuggestionSwitch: "legacy-suggestion-switch-not-observable",
-      finalizedEstimateUnchanged: "finalized-estimate-not-seeded",
-      priorSuggestionRestored: "prior-suggestion-not-restorable",
-    };
-    for (const [leg, code] of Object.entries(legGaps)) {
-      if (legs[leg] === true && gapCodes.includes(code)) {
-        scenarioFailures.push(`pricing policy evidence: S081 gap "${code}" recorded although ${leg} was exercised`);
-      }
-      if (legs[leg] !== true && !gapCodes.includes(code)) {
-        scenarioFailures.push(`pricing policy evidence: S081 leg ${leg} was not exercised and gap "${code}" was not recorded`);
-      }
-    }
-    for (const gap of s081PricingPolicyEvidence?.gaps ?? []) {
-      if (gap?.status !== "not-exercised" || !String(gap?.detail ?? "").includes("same SHA")) {
-        scenarioFailures.push(`pricing policy evidence: S081 gap "${gap?.code}" is not the exact recorded gap`);
-      }
+    // gap for an exercised leg. Reuse the scenario's own assessment
+    // (exact detail, known codes, duplicates, leg consistency) — a
+    // substring check would wave through softened/unknown records.
+    for (const problem of assessGapRecords(
+      s081PricingPolicyEvidence?.gaps ?? [],
+      s081PricingPolicyEvidence?.legs ?? {},
+    )) {
+      scenarioFailures.push(`pricing policy evidence: S081 ${problem}`);
     }
   }
   if (gate.evidence?.result !== "PASS") {

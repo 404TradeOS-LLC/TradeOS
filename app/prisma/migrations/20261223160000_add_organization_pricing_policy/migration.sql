@@ -210,6 +210,19 @@ BEGIN
     RETURN NEW;
   END IF;
 
+  -- supersedes_id is set on the draft -> active UPDATE, so the
+  -- same-org check must run there too, not only on INSERT: an
+  -- owner/admin-scoped connection must not link its activation to
+  -- another organization's policy (the FK checks only the id).
+  IF NEW.supersedes_id IS DISTINCT FROM OLD.supersedes_id
+     AND NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.organization_pricing_policies
+    WHERE id = NEW.supersedes_id AND org_id = NEW.org_id
+  ) THEN
+    RAISE EXCEPTION 'supersedes_id must reference a pricing policy in the same organization'
+      USING ERRCODE = '23503';
+  END IF;
+
   IF NEW.org_id IS DISTINCT FROM OLD.org_id
      OR NEW.version IS DISTINCT FROM OLD.version
      OR NEW.mode IS DISTINCT FROM OLD.mode
