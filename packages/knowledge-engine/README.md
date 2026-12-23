@@ -118,9 +118,9 @@ exist under the same candidate root).
 
 ## 4. Vendored / community content
 
-Dependency maintenance (PR #782): the Loki generated todo frontend lockfile now
-resolves Vite 8.3.4 within its existing `^8.2.0` manifest range, together with
-the corresponding Rolldown/OXC dependencies. This is standalone vendored sample
+Dependency maintenance (PR #1556): the Loki generated todo frontend lockfile now
+resolves Vite 8.4.5 (from 8.3.4, PR #782) within its existing `^8.2.0` manifest
+range, together with the corresponding Rolldown/OXC dependencies. This is standalone vendored sample
 tooling, not a TradeOS application runtime or a change to corpus provenance or
 redistribution rights. Validate this sample with `npm ci` and `npm run build`
 inside `agent-skills/skills/loki-mode/examples/todo-app-generated/frontend/`;
