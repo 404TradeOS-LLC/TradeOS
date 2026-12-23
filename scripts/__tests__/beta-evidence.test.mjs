@@ -1831,6 +1831,21 @@ test("S065 evidence is opt-in, fixture-gated, and cannot pass without explicit t
   assert.ok(s065Takeoff.includes("takeoff:${takeoffId}:r2:${areaLineKey}"));
   assert.ok(s065Takeoff.includes("verifyForeignProjectIsolation"));
   assert.ok(s065Takeoff.includes("Prior revisions retained: r1"));
+  // Regression (run 51207739945): the takeoff panel wraps each <select>
+  // in its <label>, so the label text includes every <option> and
+  // getByLabel(..., { exact: true }) resolves to zero elements — the
+  // Measurement selectOption timed out before any screenshot. Select
+  // labels must use the substring match (scoped + count-asserted).
+  assert.doesNotMatch(s065Takeoff, /getByLabel\("Measurement", \{ exact: true \}\)/);
+  assert.doesNotMatch(
+    s065Takeoff,
+    /getByLabel\("Apply reviewed quantities to draft estimate", \{ exact: true \}\)/,
+  );
+  assert.match(s065Takeoff, /secondLine\.getByLabel\("Measurement"\)/);
+  assert.match(s065Takeoff, /expectCount\(measurementSelect, 1, "S065 Measurement select"\)/);
+  assert.match(s065Takeoff, /measurementSelect\.selectOption\("linear_run"\)/);
+  assert.match(s065Takeoff, /ownerPage\.getByLabel\("Apply reviewed quantities to draft estimate"\)/);
+  assert.match(s065Takeoff, /applySelect\.selectOption\(estimateId\)/);
   assert.match(s065Takeoff, /s065-takeoff-created/);
   assert.match(s065Takeoff, /s065-takeoff-reloaded/);
   assert.match(s065Takeoff, /s065-technician-readonly/);

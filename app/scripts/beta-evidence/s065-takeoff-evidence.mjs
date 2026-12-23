@@ -343,7 +343,14 @@ try {
   await addLineButton.click();
   const secondLine = createForm.locator("fieldset").nth(1);
   await secondLine.getByLabel("Line label", { exact: true }).fill(linearLabel);
-  await secondLine.getByLabel("Measurement", { exact: true }).selectOption("linear_run");
+  // No exact:true on <select> labels: the panel wraps the select in its
+  // <label>, so the label text Playwright matches includes every
+  // <option> ("Measurement Area — … Linear — …") and an exact match
+  // resolves to zero elements (run 51207739945 selectOption timeout).
+  // The substring match is scoped to this fieldset and count-asserted.
+  const measurementSelect = secondLine.getByLabel("Measurement");
+  await expectCount(measurementSelect, 1, "S065 Measurement select");
+  await measurementSelect.selectOption("linear_run");
   await secondLine.getByLabel("Length (ft)", { exact: true }).fill("18");
   await secondLine.getByLabel("Runs", { exact: true }).fill("3");
 
@@ -454,7 +461,9 @@ try {
   await expectCount(markReviewedButton, 1, "S065 Mark reviewed button");
   await markReviewedButton.click();
   await waitForText(ownerPage, "revision 2 · reviewed", "S065 reviewed status");
-  const applySelect = ownerPage.getByLabel("Apply reviewed quantities to draft estimate", { exact: true });
+  // Same wrapping-<label> select as Measurement above: exact:true would
+  // match zero elements because the label text includes the options.
+  const applySelect = ownerPage.getByLabel("Apply reviewed quantities to draft estimate");
   await expectCount(applySelect, 1, "S065 apply estimate select");
   await applySelect.selectOption(estimateId);
   const applyButton = ownerPage.getByRole("button", { name: "Apply to estimate", exact: true });
