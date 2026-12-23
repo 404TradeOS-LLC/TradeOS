@@ -53,6 +53,13 @@ function createFakeEstimateEngine(): EstimateStatedTotalToolDeps["estimateEngine
           priceSourcesReviewedAt: null,
           pricingBasis: "stated-total" as const,
           statedTotal: input.statedTotal.amount,
+          appliedPricingPolicyId: null,
+          appliedPricingPolicyVersion: null,
+          appliedPricingMode: null,
+          appliedMarkupPct: null,
+          appliedTargetMarginPct: null,
+          appliedOverheadPct: null,
+          appliedPricingPolicyAt: null,
         },
         lines,
         statedTotal: {

@@ -1888,3 +1888,29 @@ replay 409), `POST /athena-deliveries/dispatch-now` (caller's org only),
 and `POST /supplier-sync/rerun` (env-configured targets of the caller's org
 through the existing idempotent job; ABC pricing stays user-present). No
 arbitrary cron invocation; the shared cron credential is never exposed.
+
+## S081 organization pricing policy
+
+`GET /api/v1/settings/pricing-policy` returns the governing suggestion
+(`{source: policy|legacy|none, policy, legacyDefaultMarkupPercent,
+suggestion}`) for owner/admin/dispatcher; the legacy Settings > Pricing
+`defaultMarkupPercent` is the fallback suggestion when no policy governs,
+preserving the Dec 11 2026 rule (fresh estimates start at 0%, suggestion
+applies only on explicit tap). `GET /api/v1/settings/pricing-policy/versions`
+and `GET /api/v1/settings/pricing-policy/audit` are owner/admin only.
+`POST /api/v1/settings/pricing-policy` (owner/admin) creates a version
+(`{mode, markupPct?|targetMarginPct?, overheadPct?, effectiveFrom?,
+activate?}`; negatives and target margin >= 100 are 400);
+`POST /api/v1/settings/pricing-policy/:id/activate` activates a draft
+(superseding the current active version, audited; a future
+`effectiveFrom` does not displace the current suggestion until its date);
+`POST /api/v1/settings/pricing-policy/:id/rollback` copies a superseded
+version's values into a new active version (201). Activation/rollback
+mutate no estimate, proposal, or invoice.
+`POST /api/v1/estimates/:id/pricing-policy/apply` (`crm.write`,
+`{policyId}`) is the only path from policy to estimate: the author
+explicitly applies the currently governing suggestion to a draft, which
+reprices through `recalculate()` and snapshots the applied policy version
+and values on the estimate; a stale `policyId` or non-draft estimate is
+409. Manual `pricing-mode`/overhead edits clear the snapshot. Technician
+and portal identities have no policy surface.

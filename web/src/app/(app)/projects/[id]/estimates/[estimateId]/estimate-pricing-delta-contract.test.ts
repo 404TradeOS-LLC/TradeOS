@@ -22,8 +22,11 @@ test("pricing mutations capture the pre-write total before the mutation runs", a
   assert.equal(captures.length, 7, "markup prompt apply, remove, add, custom add, edit, pricing mode, overhead/tax");
 
   // Each onSuccess threads the captured total into the snapshot call.
+  // S081: the markup prompt's onSuccess threads it in both its legacy
+  // ("Markup applied") and pricing-policy ("Pricing policy applied")
+  // branches, hence 8 threaded calls for 7 captures.
   const threaded = builder.match(/(invalidate|onAdded|onUpdated)\("[^"]+", context\?\.previousTotalMinor\)/g) ?? [];
-  assert.equal(threaded.length, 7);
+  assert.equal(threaded.length, 8);
 
   // The captured total reaches each editor through its callback signature
   // and the currentTotalMinor prop.

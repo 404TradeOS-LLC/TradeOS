@@ -190,6 +190,19 @@ export interface EstimateDTO {
    * sum. Null for catalog estimates (no stated total exists).
    */
   statedTotal: number | null;
+  /**
+   * S081 applied-policy snapshot: set only when the author explicitly
+   * applied the governing org pricing policy to this draft. Manual
+   * pricing (setPricingMode / overhead edit) clears it, so a non-null
+   * snapshot always describes the pricing currently on the estimate.
+   */
+  appliedPricingPolicyId: string | null;
+  appliedPricingPolicyVersion: number | null;
+  appliedPricingMode: "markup" | "targetMargin" | null;
+  appliedMarkupPct: number | null;
+  appliedTargetMarginPct: number | null;
+  appliedOverheadPct: number | null;
+  appliedPricingPolicyAt: string | null;
 }
 
 /**
