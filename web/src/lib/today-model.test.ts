@@ -79,7 +79,7 @@ function createLoader(role = "owner", overrides: Record<string, (...args: unknow
   const api = Object.fromEntries(Object.entries({ ...base, ...overrides }).map(([method, fn]) => [method, async (...args: unknown[]) => { calls.push({ method, args }); return fn(...args); }]));
   const code = ts.transpileModule(readFileSync(new URL("./today-data.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const runtimeModule: { exports: Record<string, unknown> } = { exports: {} };
-  vm.runInNewContext(code, { module: runtimeModule, exports: runtimeModule.exports, Date: FixtureDate, Intl, Map, Set,
+  vm.runInNewContext(code, { module: runtimeModule, exports: runtimeModule.exports, Date: FixtureDate, Intl, Map, Set, AbortSignal,
     require: (specifier: string) => {
       switch (specifier) {
         case "server-only": return {};
@@ -127,9 +127,54 @@ test("actual loader preserves authenticated owner scope and never serializes cre
   // Hero photo: stored photo via private proxy; legacy fileUrl ignored.
   assert.equal(data.heroPhoto?.url, "/api/projects/project-a/files/file-photo");
   assert.equal(data.heroPhoto?.href, "/projects/project-a");
+  assert.equal(data.viewer.userId, "user-a");
+  // The optional photo read carries an abort signal (deadline reaches
+  // the API fetch, not just a caller-side timeout).
+  const heroCall = fixture.calls.find((call) => call.method === "getProject");
+  assert.ok(heroCall?.args[2] instanceof AbortSignal);
   assert.equal(JSON.stringify(data).includes("example.invalid"), false);
   assert.ok(fixture.calls.every((call) => call.args[0] === "private-test-token"));
   assert.equal(JSON.stringify(data).includes("private-test-token"), false);
+});
+
+test("hero photo read starts in parallel with other Today reads, not serially after them", async () => {
+  let heroStarted = false;
+  let heroStartedBeforeTasksFinished = false;
+  const fixture = createLoader("owner", {
+    getProject: async () => {
+      heroStarted = true;
+      return { id: "project-a", name: "Kitchen", projectFiles: [
+        { id: "file-photo", fileType: "photo", fileUrl: "", fileName: "kitchen.jpg", storagePath: "org-a/project-a/kitchen.jpg", createdAt: "2026-10-26T10:00:00Z" },
+      ] };
+    },
+    listOrganizationProjectTasks: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      heroStartedBeforeTasksFinished = heroStarted;
+      return [];
+    },
+  });
+  const data = await fixture.run(); assert.ok(data);
+  assert.equal(heroStartedBeforeTasksFinished, true);
+  assert.equal(data.heroPhoto?.url, "/api/projects/project-a/files/file-photo");
+});
+
+test("stalled hero photo read is cancelled at its deadline and loaded records survive", async () => {
+  const fixture = createLoader("owner", {
+    // Never resolves on its own; only the abort signal ends it, the
+    // way a stalled endpoint behaves behind fetch.
+    getProject: (...args: unknown[]) => new Promise((_resolve, reject) => {
+      const signal = args[2] as AbortSignal;
+      signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    }),
+  });
+  const started = Date.now();
+  const data = await fixture.run(); assert.ok(data);
+  const elapsed = Date.now() - started;
+  assert.equal(data.heroPhoto, null);
+  assert.equal(data.work.length, 1);
+  assert.equal(data.work[0].title, "Paint cabinets");
+  // Bounded by the 1.5s hero deadline, not the stalled endpoint.
+  assert.ok(elapsed >= 1400 && elapsed < 4000, `elapsed ${elapsed}ms`);
 });
 
 test("actual field loader skips commercial, organization-task, approval and manager-conflict reads", async () => {

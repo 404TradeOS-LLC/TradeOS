@@ -59,7 +59,7 @@ export default async function SettingsPage({
           Billing & Plan
         </Link>
       </div>
-      <TodayHeroStylePicker />
+      <TodayHeroStylePicker userScope={persisted?.currentUserId ?? null} />
       <SettingsConsole
         supplierWorkflowIdentity={supplierWorkflowIdentity}
         authSubject={authSubject}

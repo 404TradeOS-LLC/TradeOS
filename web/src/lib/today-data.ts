@@ -23,6 +23,11 @@ const JOB_PAGE_LIMIT = 5;
 // the slowest lookup; the map step runs off the schedule read so it
 // overlaps the other queue reads instead of stacking onto the load.
 const GEOCODE_TIMEOUT_MS = 2000;
+// Optional hero-photo project read deadline. The signal reaches the API
+// fetch (getProject -> apiFetch), so a stalled endpoint is cancelled,
+// not merely abandoned by the caller. Short: the photo is decoration
+// for an opt-in hero style and must never hold the Today payload.
+const HERO_PHOTO_TIMEOUT_MS = 1500;
 
 /** Bounded operational view. Every backend read retains JWT, membership and forced RLS. */
 export const loadTodayData = cache(async (includeRecentUnsigned = false): Promise<TodayData | null> => {
@@ -104,6 +109,7 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
     addOverdueJobs(todayJobs);
   });
 
+  let heroPhoto: TodayHeroPhoto | null = null;
   const requests: Promise<void>[] = [schedule];
   // Pin today's scheduled jobs on the day map. Chained off the schedule
   // read so geocoding overlaps the other queue reads; capped, one lookup
@@ -141,6 +147,41 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
         item.longitude = result.value.lon;
       }
     });
+  }));
+  // Opt-in photo hero styles (Settings, 2026-12-23): latest stored
+  // photo from today's first active job. Chained off the schedule read
+  // so it overlaps the other queue reads instead of stacking serially
+  // after them, and bounded by an abort deadline that cancels the
+  // underlying API fetch. Fail-soft to null (plain hero) on any error
+  // or timeout; loaded records are never discarded for the photo.
+  // Only files with a storagePath are eligible — the URL is the
+  // authenticated private proxy resolved from that path, never a
+  // user-supplied fileUrl (#870 rule). The read carries the viewer's
+  // JWT, so tenant isolation is the same membership + forced-RLS path
+  // as every other Today read.
+  requests.push(schedule.then(async () => {
+    const heroJob = work.find((item) => item.kind === "job" && item.projectId);
+    if (!heroJob?.projectId) return;
+    try {
+      const project = await getProject(token, heroJob.projectId, AbortSignal.timeout(HERO_PHOTO_TIMEOUT_MS));
+      const photos = (project.projectFiles ?? [])
+        .filter((file) => file.fileType === "photo" && file.storagePath)
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      const latest = photos[0];
+      if (latest) {
+        const [asset] = resolveProjectFileAssets(heroJob.projectId, [latest]);
+        if (asset?.accessMode === "private-proxy") {
+          heroPhoto = {
+            url: asset.accessUrl,
+            projectId: heroJob.projectId,
+            projectName: heroJob.projectName ?? project.name ?? null,
+            href: `/projects/${heroJob.projectId}`,
+          };
+        }
+      }
+    } catch {
+      heroPhoto = null;
+    }
   }));
   if (summary) requests.push(read("jobs-overdue", "Overdue work", async () => {
     const jobs: DispatchJob[] = [];
@@ -275,37 +316,6 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
   else if (manager) sources.push({ id: "conflicts", label: "Scheduling conflicts", state: "unavailable", message: "Schedule context is unavailable, so conflicts cannot be determined." });
   else restricted("conflicts", "Scheduling conflicts", "Organization conflict review requires dispatch access.");
   await Promise.all(requests);
-  // Opt-in photo hero styles (Settings, 2026-12-23): latest stored
-  // photo from today's first active job. One bounded project read,
-  // fail-soft to null (plain hero). Only files with a storagePath are
-  // eligible — the URL is the authenticated private proxy resolved
-  // from that path, never a user-supplied fileUrl (#870 rule). The
-  // read carries the viewer's JWT, so tenant isolation is the same
-  // membership + forced-RLS path as every other Today read.
-  let heroPhoto: TodayHeroPhoto | null = null;
-  const heroJob = work.find((item) => item.kind === "job" && item.projectId);
-  if (heroJob?.projectId) {
-    try {
-      const project = await getProject(token, heroJob.projectId);
-      const photos = (project.projectFiles ?? [])
-        .filter((file) => file.fileType === "photo" && file.storagePath)
-        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-      const latest = photos[0];
-      if (latest) {
-        const [asset] = resolveProjectFileAssets(heroJob.projectId, [latest]);
-        if (asset?.accessMode === "private-proxy") {
-          heroPhoto = {
-            url: asset.accessUrl,
-            projectId: heroJob.projectId,
-            projectName: heroJob.projectName ?? project.name ?? null,
-            href: `/projects/${heroJob.projectId}`,
-          };
-        }
-      }
-    } catch {
-      heroPhoto = null;
-    }
-  }
   const rows = prioritizeTodayAttention(attention);
   const attentionSources = new Set(["schedule", "jobs-overdue", "tasks", "proposals", "proposals-unsigned", "invoices", "approvals", "conflicts"]);
   const attentionUnavailable = sources.some((source) => (attentionSources.has(source.id) || [...attentionSources].some((id) => source.id === `${id}-coverage`)) && ["unavailable", "partial"].includes(source.state));
@@ -315,7 +325,7 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
     heroPhoto,
     companyName: settings.settings.companyName?.trim() || "TradeOS",
     ...(manager ? { dispatchOrganizationId: settings.orgId } : {}),
-    viewer: { name, role, presentation: field ? "field" : owner ? "owner" : "office", timeZone, estimateHandoffIdentity: buildAthenaEstimateIdentity(session.sub, settings.orgId) }, generatedAt,
+    viewer: { name, role, presentation: field ? "field" : owner ? "owner" : "office", timeZone, estimateHandoffIdentity: buildAthenaEstimateIdentity(session.sub, settings.orgId), userId: settings.currentUserId ?? null }, generatedAt,
     stats: [
       { id: "active-jobs", label: field ? "My active jobs" : "Active jobs", value: summaryValue?.activeJobs ?? null, href: field ? "/field" : "/dispatch", helper: summaryValue?.scope.source === "assigned_only" ? "Assigned jobs only" : "Organization operational summary", helperScope: summaryValue?.scope.source === "assigned_only" },
       { id: "people", label: "People scheduled", value: todayJobsComplete ? people : null, href: field ? "/field" : "/dispatch?scheduled=today", helper: "Distinct assigned people on today's active jobs; crew groups are unavailable" },

@@ -69,7 +69,7 @@ export interface TodayData {
   heroPhoto?: TodayHeroPhoto | null;
   companyName?: string;
   dispatchOrganizationId?: string;
-  viewer: { name: string; role: string; presentation: TodayPresentation; timeZone: string; estimateHandoffIdentity?: string | null };
+  viewer: { name: string; role: string; presentation: TodayPresentation; timeZone: string; estimateHandoffIdentity?: string | null; /** Authenticated app user id; scopes the per-user hero-style preference on this device. */ userId?: string | null };
   generatedAt: string;
   stats: TodayStat[];
   attention: TodayAttentionItem[];

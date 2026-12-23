@@ -11,12 +11,14 @@ import { cn } from "@/lib/utils";
 
 /**
  * Personal Today hero style (Billy, 2026-12-23: "give those options in
- * settings"). Per-user device preference like theme — it changes only
- * your Today screen, never the organization's. Plain text is the
- * approved canonical default.
+ * settings"). Per-user device preference like theme — scoped to the
+ * authenticated user, it changes only your Today screen, never the
+ * organization's. Plain text is the approved canonical default.
+ * Native radio inputs (shared name) provide arrow-key navigation and
+ * roving tabIndex; the label is the 44px+ touch target.
  */
-export function TodayHeroStylePicker() {
-  const current = useTodayHeroStyle();
+export function TodayHeroStylePicker({ userScope }: { userScope?: string | null }) {
+  const current = useTodayHeroStyle(userScope);
 
   return (
     <section
@@ -34,19 +36,23 @@ export function TodayHeroStylePicker() {
         {TODAY_HERO_STYLES.map((style) => {
           const selected = current === style.id;
           return (
-            <button
+            <label
               key={style.id}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              onClick={() => setStoredTodayHeroStyle(style.id as TodayHeroStyle)}
               className={cn(
-                "flex min-h-11 items-start gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                "flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 text-left transition-colors has-[:focus-visible]:outline-none has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50",
                 selected
                   ? "border-primary bg-accent text-accent-foreground"
                   : "border-border bg-background hover:bg-muted",
               )}
             >
+              <input
+                type="radio"
+                name="today-hero-style"
+                value={style.id}
+                checked={selected}
+                onChange={() => setStoredTodayHeroStyle(style.id as TodayHeroStyle, userScope)}
+                className="sr-only"
+              />
               <span
                 aria-hidden="true"
                 className={cn(
@@ -62,7 +68,7 @@ export function TodayHeroStylePicker() {
                   {style.description}
                 </span>
               </span>
-            </button>
+            </label>
           );
         })}
       </div>
