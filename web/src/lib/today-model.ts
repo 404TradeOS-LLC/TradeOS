@@ -55,7 +55,18 @@ export interface TodayStat { id: string; label: string; value: number | null; hr
   /** True when the helper carries a scope qualifier (e.g. assigned-only)
    *  that must stay visible at every width, including mobile. */
   helperScope?: boolean }
+/** Latest photo from today's first active job, for the opt-in photo
+ *  hero styles. `url` is the authenticated private-proxy access URL
+ *  resolved server-side from the storage path (never a user-supplied
+ *  URL — #870 rule); absent when no job today has a stored photo. */
+export interface TodayHeroPhoto {
+  url: string;
+  projectId: string;
+  projectName: string | null;
+  href: string;
+}
 export interface TodayData {
+  heroPhoto?: TodayHeroPhoto | null;
   companyName?: string;
   dispatchOrganizationId?: string;
   viewer: { name: string; role: string; presentation: TodayPresentation; timeZone: string; estimateHandoffIdentity?: string | null };

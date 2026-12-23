@@ -69,6 +69,12 @@ function createLoader(role = "owner", overrides: Record<string, (...args: unknow
     listAssignedJobTasks: async () => [], listOrganizationProjectTasks: async () => [], listProposalQueue: async () => ({ items: [], total: 0, nextCursor: null }),
     listEstimateQueue: async () => ({ items: [], total: 0, nextCursor: null }), listInvoiceQueue: async () => ({ items: [], total: 0, nextCursor: null }),
     listAthenaApprovals: async () => [], getScheduleConflicts: async () => ({ conflicts: [] }),
+    // Hero-photo read (2026-12-23): default fixture project has a stored
+    // photo plus a legacy fileUrl-only photo that must never be used.
+    getProject: async () => ({ id: "project-a", name: "Kitchen", projectFiles: [
+      { id: "file-legacy", fileType: "photo", fileUrl: "https://example.invalid/legacy.jpg", fileName: "legacy.jpg", storagePath: null, createdAt: "2026-10-26T11:00:00Z" },
+      { id: "file-photo", fileType: "photo", fileUrl: "", fileName: "kitchen.jpg", storagePath: "org-a/project-a/kitchen.jpg", createdAt: "2026-10-26T10:00:00Z" },
+    ] }),
   };
   const api = Object.fromEntries(Object.entries({ ...base, ...overrides }).map(([method, fn]) => [method, async (...args: unknown[]) => { calls.push({ method, args }); return fn(...args); }]));
   const code = ts.transpileModule(readFileSync(new URL("./today-data.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -99,6 +105,9 @@ function createLoader(role = "owner", overrides: Record<string, (...args: unknow
         // deterministic and offline. The pin cap comes from the real
         // module so the constant cannot drift from the stub.
         case "./geocode": return { geocodeAddress: async () => null };
+        // Storage asset resolution stubbed to the private-proxy shape:
+        // the loader must only accept accessMode "private-proxy".
+        case "./storage": return { resolveProjectFileAssets: (projectId: string, files: Array<Record<string, unknown>>) => files.map((file) => ({ ...file, accessUrl: `/api/projects/${projectId}/files/${String(file.id)}`, accessMode: "private-proxy" })) };
         case "./today-map": return todayMap;
         case "./dashboard-weather": return dashboardWeather;
         default: throw new Error(`Unstubbed dependency ${specifier}`);
@@ -115,6 +124,10 @@ test("actual loader preserves authenticated owner scope and never serializes cre
   assert.equal(data.viewer.timeZone, "America/Indiana/Indianapolis"); assert.equal(data.companyName, "Acme");
   assert.equal(data.stats.find((stat) => stat.id === "active-jobs")?.value, 3);
   assert.equal(data.work[0].title, "Paint cabinets");
+  // Hero photo: stored photo via private proxy; legacy fileUrl ignored.
+  assert.equal(data.heroPhoto?.url, "/api/projects/project-a/files/file-photo");
+  assert.equal(data.heroPhoto?.href, "/projects/project-a");
+  assert.equal(JSON.stringify(data).includes("example.invalid"), false);
   assert.ok(fixture.calls.every((call) => call.args[0] === "private-test-token"));
   assert.equal(JSON.stringify(data).includes("private-test-token"), false);
 });

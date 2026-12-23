@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { hasPermission, isSupportedRole, normalizeRole } from "../../../app/domain/contracts";
 import {
-  getScheduleConflicts,
+  getProject, getScheduleConflicts,
   listAthenaApprovals, listEstimateQueue, listInvoiceQueue, listJobsForDispatch,
   listAssignedJobTasks, listOrganizationProjectTasks, listProposalQueue, toInclusiveEndBoundary,
   type DispatchJob, type DispatchSummary,
@@ -14,7 +14,8 @@ import { getStaleProposalCutoffIso, buildAttentionInvoiceRows, buildAttentionPro
 import { geocodeAddress } from "./geocode";
 import { selectDashboardWeatherJob } from "./dashboard-weather";
 import { MAX_DAY_MAP_PINS } from "./today-map";
-import { prioritizeTodayAttention, safeTodayTimeZone, taskNeedsAttention, isTodayTask, type TodayAttentionItem, type TodayData, type TodaySource, type TodayWorkItem } from "./today-model";
+import { prioritizeTodayAttention, safeTodayTimeZone, taskNeedsAttention, isTodayTask, type TodayAttentionItem, type TodayData, type TodayHeroPhoto, type TodaySource, type TodayWorkItem } from "./today-model";
+import { resolveProjectFileAssets } from "./storage";
 
 const LIMIT = 50;
 const JOB_PAGE_LIMIT = 5;
@@ -274,12 +275,44 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
   else if (manager) sources.push({ id: "conflicts", label: "Scheduling conflicts", state: "unavailable", message: "Schedule context is unavailable, so conflicts cannot be determined." });
   else restricted("conflicts", "Scheduling conflicts", "Organization conflict review requires dispatch access.");
   await Promise.all(requests);
+  // Opt-in photo hero styles (Settings, 2026-12-23): latest stored
+  // photo from today's first active job. One bounded project read,
+  // fail-soft to null (plain hero). Only files with a storagePath are
+  // eligible — the URL is the authenticated private proxy resolved
+  // from that path, never a user-supplied fileUrl (#870 rule). The
+  // read carries the viewer's JWT, so tenant isolation is the same
+  // membership + forced-RLS path as every other Today read.
+  let heroPhoto: TodayHeroPhoto | null = null;
+  const heroJob = work.find((item) => item.kind === "job" && item.projectId);
+  if (heroJob?.projectId) {
+    try {
+      const project = await getProject(token, heroJob.projectId);
+      const photos = (project.projectFiles ?? [])
+        .filter((file) => file.fileType === "photo" && file.storagePath)
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      const latest = photos[0];
+      if (latest) {
+        const [asset] = resolveProjectFileAssets(heroJob.projectId, [latest]);
+        if (asset?.accessMode === "private-proxy") {
+          heroPhoto = {
+            url: asset.accessUrl,
+            projectId: heroJob.projectId,
+            projectName: heroJob.projectName ?? project.name ?? null,
+            href: `/projects/${heroJob.projectId}`,
+          };
+        }
+      }
+    } catch {
+      heroPhoto = null;
+    }
+  }
   const rows = prioritizeTodayAttention(attention);
   const attentionSources = new Set(["schedule", "jobs-overdue", "tasks", "proposals", "proposals-unsigned", "invoices", "approvals", "conflicts"]);
   const attentionUnavailable = sources.some((source) => (attentionSources.has(source.id) || [...attentionSources].some((id) => source.id === `${id}-coverage`)) && ["unavailable", "partial"].includes(source.state));
   const summaryValue = summary as DispatchSummary | null;
   const people = new Set(todayJobs.flatMap((job) => job.assignedTechnicians.map((tech) => tech.userId))).size;
   return {
+    heroPhoto,
     companyName: settings.settings.companyName?.trim() || "TradeOS",
     ...(manager ? { dispatchOrganizationId: settings.orgId } : {}),
     viewer: { name, role, presentation: field ? "field" : owner ? "owner" : "office", timeZone, estimateHandoffIdentity: buildAthenaEstimateIdentity(session.sub, settings.orgId) }, generatedAt,
