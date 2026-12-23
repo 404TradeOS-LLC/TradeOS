@@ -874,17 +874,19 @@ test("estimate line waits are scoped to the saved-items list (strict-mode safe)"
 });
 
 test("estimate finalize completes the Review readiness checklist first (DES-10-F2)", () => {
-  // DES-10-F2 gates Finalize on two persisted attestations; the button
-  // stays disabled until both are saved, so a bare Finalize click times
-  // out (staging orchestrator 45472743863, last checkpoint
-  // 05-estimate-reloaded). The script must check both boxes through the
-  // UI and settle on the persisted "Checklist complete" state first.
-  // The clicks must be .click(), not .check(): the checkboxes are
-  // controlled by persisted server state, so their checked state only
-  // flips after the PATCH + refetch — and Playwright's .check() verifies
-  // the state immediately after clicking instead of polling, throwing
-  // "Clicking the checkbox did not change its state" (Codex P2 on PR
-  // #1083, verified empirically against a 2s delayed state flip).
+  // DES-10-F2 gates Finalize on two persisted attestations, so a bare
+  // Finalize click before checking the boxes cannot succeed (staging
+  // orchestrator 45472743863, last checkpoint 05-estimate-reloaded).
+  // The script must check both boxes through the UI and settle on the
+  // PERSISTED attestations before clicking Finalize: since the
+  // optimistic checklist (issue #1392) the "Checklist complete" text
+  // and the enabled Finalize button render from the query cache while
+  // the second PATCH is still in flight, and clicking Finalize in
+  // that window races the PATCH into a server 409 (Beta Evidence run
+  // 51283767147 at 768px). The clicks must be .click(), not .check():
+  // Playwright's .check() verifies the checked state immediately after
+  // clicking instead of polling, throwing "Clicking the checkbox did
+  // not change its state" when the flip lags (Codex P2 on PR #1083).
   // The locator must be getByRole("checkbox", { name }), not getByLabel:
   // Base UI's Checkbox renders a visible <span role="checkbox"
   // aria-labelledby> AND a hidden <input type="checkbox" aria-hidden>
@@ -901,6 +903,16 @@ test("estimate finalize completes the Review readiness checklist first (DES-10-F
   assert.match(capture, /Checklist complete/);
   assert.ok(capture.indexOf('getByRole("checkbox", { name: "Exclusions reviewed"') < capture.indexOf(finalizeClick));
   assert.ok(capture.indexOf('getByRole("checkbox", { name: "Price sources reviewed"') < capture.indexOf(finalizeClick));
+  // The persisted-attestation settle must sit between the checkbox
+  // clicks and the Finalize click, and its assertion must name both
+  // server timestamps — the optimistic "Checklist complete" text alone
+  // is not proof the finalize gate will pass (run 51283767147).
+  const attestationPoll = capture.indexOf("waitForChecklistAttestations(page, estimateId)");
+  assert.ok(attestationPoll !== -1, "expected the persisted-attestation poll in the capture script");
+  assert.ok(capture.indexOf('getByRole("checkbox", { name: "Price sources reviewed"') < attestationPoll);
+  assert.ok(attestationPoll < capture.indexOf(finalizeClick));
+  assert.match(capture, /readiness checklist attestations persist server-side before finalize/);
+  assert.match(capture, /attestedEstimate\?\.exclusionsReviewedAt != null && attestedEstimate\?\.priceSourcesReviewedAt != null/);
   // The finalized-state wait must match the RENDERED badge label
   // "Ready": StatusBadge title-cases the API status via
   // formatStatusLabel, and exact text matching is case-sensitive, so

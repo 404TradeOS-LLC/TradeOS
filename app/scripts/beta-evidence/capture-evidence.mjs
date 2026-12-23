@@ -10,6 +10,7 @@ import { betaBrowserLaunchOptions, safeEvidenceError, isPreviewFeedbackRequest, 
 import { verifyProposalPdfDownload } from "./lib/proposal-pdf.mjs";
 import { openEstimateCustomEntry } from "./lib/estimate-entry.mjs";
 import { waitForEstimateTotal } from "./lib/estimate-total-poll.mjs";
+import { waitForChecklistAttestations } from "./lib/checklist-attestation-poll.mjs";
 import { createdCustomerIdFromUrl } from "./lib/customer-detail-url.mjs";
 import { createdProjectIdFromUrl } from "./lib/project-detail-url.mjs";
 import { createdProposalIdFromUrl } from "./lib/proposal-detail-url.mjs";
@@ -965,13 +966,19 @@ try {
 
   await navigateEstimateStage("Review");
   // DES-10-F2: Finalize is gated on the Review readiness checklist —
-  // the button stays disabled until both attestations are saved server
-  // side, and the server enforces the same preconditions in finalize(),
-  // so a bare click on the disabled button times out after 30s (staging
+  // the server enforces both persisted attestations in finalize(), so
+  // a bare click before checking the boxes cannot succeed (staging
   // orchestrator 45472743863 failed exactly here, last checkpoint
   // 05-estimate-reloaded). Check both boxes through the UI, then settle
-  // on the persisted state: the "Checklist complete" text renders only
-  // after both PATCH refetches land.
+  // on the PERSISTED state via the authoritative estimate detail. The
+  // "Checklist complete" text is NOT that signal anymore: since the
+  // optimistic checklist (issue #1392) it renders from the query cache
+  // the instant the second box is tapped, while its PATCH is still in
+  // flight, and Finalize is enabled on the same optimistic state.
+  // Clicking Finalize in that window races the PATCH and the server
+  // correctly refuses 409 "cannot be finalized until price sources has
+  // been reviewed" (Beta Evidence run 51283767147 at 768px; 1440/1024
+  // passed only because the PATCH won the race there).
   //
   // Use getByRole("checkbox", { name }) with .click() — NOT getByLabel
   // and NOT .check(). Two independent hazards, both verified
@@ -984,21 +991,24 @@ try {
   // orchestrator 45479023041). getByRole only matches elements in the
   // accessibility tree, so the aria-hidden input is excluded and the
   // locator resolves to exactly the visible checkbox.
-  // (2) The checkboxes are controlled by the persisted timestamp
-  // props, so their checked state only flips after the PATCH + query
-  // refetch — and Playwright's .check() verifies the state immediately
+  // (2) Playwright's .check() verifies the checked state immediately
   // after clicking instead of polling for the async update, throwing
-  // "Clicking the checkbox did not change its state" (.check() throws
-  // within ~1s when the state flips after a 2s round-trip; Codex P2
-  // on PR #1083). .click() returns after the click action, and the
-  // waitForFunction below is the retrying settle signal for both
-  // mutations.
+  // "Clicking the checkbox did not change its state" when the flip
+  // lags the click (Codex P2 on PR #1083). .click() returns after the
+  // click action; the settle signals below are the rendered checklist
+  // text plus the persisted-attestation poll.
   await page.getByRole("checkbox", { name: "Exclusions reviewed", exact: true }).click();
   await page.getByRole("checkbox", { name: "Price sources reviewed", exact: true }).click();
   await page.waitForFunction(
     () => document.body.innerText.includes("Checklist complete"),
     undefined,
     { timeout: 30_000 },
+  );
+  const attestedEstimate = await waitForChecklistAttestations(page, estimateId);
+  assertBusiness(
+    "readiness checklist attestations persist server-side before finalize",
+    attestedEstimate?.exclusionsReviewedAt != null && attestedEstimate?.priceSourcesReviewedAt != null,
+    `expected both attestations persisted, got exclusionsReviewedAt=${attestedEstimate?.exclusionsReviewedAt ?? null} priceSourcesReviewedAt=${attestedEstimate?.priceSourcesReviewedAt ?? null}`,
   );
   await page.getByRole("button", { name: "Finalize estimate" }).click();
   // The builder renders the estimate status badge twice (page-header
