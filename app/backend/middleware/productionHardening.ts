@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from "express";
 import { randomUUID } from "node:crypto";
 import { logInfo } from "../logging";
+import { emitJourneySignal } from "../slo";
 
 export function parseTrustProxy(raw: string | undefined): boolean | number | string {
   if (!raw || raw.trim().length === 0) return false;
@@ -36,6 +37,15 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
       statusCode: res.statusCode,
       durationMs: Number(durationMs.toFixed(1)),
       ip: req.ip,
+    });
+    // S076: allowlisted SLO journey signal (journey id/method/status/
+    // duration only — never the raw path above). No-op for unmeasured
+    // paths and never throws into the measured journey.
+    emitJourneySignal({
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: res.statusCode,
+      durationMs,
     });
   });
 

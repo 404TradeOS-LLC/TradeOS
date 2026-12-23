@@ -1,5 +1,10 @@
 import { basePrisma } from "../db/client";
 import { logError, logWarn } from "./logging";
+import {
+  buildDependencySignals,
+  sloRegistrySummary,
+  type SloDependencySignal,
+} from "./slo";
 
 export type RuntimeEnvironment = "production" | "preview" | "development";
 
@@ -42,6 +47,23 @@ export interface ReadinessPayload {
       checkedColumns?: number;
       missingColumns?: string[];
     };
+  };
+  // S076 additive SLO summary: named-journey registry (thresholds/owners)
+  // plus dependency signals derived from the checks above. Registry
+  // constants and check status/latency only — no customer data, no
+  // secrets, no project ref. Existing consumers ignore it; retained
+  // staging evidence asserts signal shape and leakage-negative properties
+  // against the exact deployed SHA.
+  slo: {
+    journeys: ReturnType<typeof sloRegistrySummary>;
+    dependencies: SloDependencySignal[];
+  };
+}
+
+function sloReadinessSummary(checks: ReadinessPayload["checks"]): ReadinessPayload["slo"] {
+  return {
+    journeys: sloRegistrySummary(),
+    dependencies: buildDependencySignals(checks),
   };
 }
 
@@ -297,28 +319,32 @@ export async function checkReadiness(now: Date = new Date()): Promise<ReadinessP
         component: "schema",
         missingColumns,
       });
+      const checks: ReadinessPayload["checks"] = {
+        database: { status: "ok", latencyMs: Number(latencyMs.toFixed(1)), ...(projectRef ? { projectRef } : {}) },
+        schema: { status: "error", checkedColumns: FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS.length, missingColumns },
+      };
       return {
         status: "not_ready",
         service: serviceMetadata().service,
         timestamp: now.toISOString(),
-        checks: {
-          database: { status: "ok", latencyMs: Number(latencyMs.toFixed(1)), ...(projectRef ? { projectRef } : {}) },
-          schema: { status: "error", checkedColumns: FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS.length, missingColumns },
-        },
+        checks,
+        slo: sloReadinessSummary(checks),
       };
     }
+    const checks: ReadinessPayload["checks"] = {
+      database: {
+        status: "ok",
+        latencyMs: Number(latencyMs.toFixed(1)),
+        ...(projectRef ? { projectRef } : {}),
+      },
+      schema: { status: "ok", checkedColumns: FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS.length },
+    };
     return {
       status: "ready",
       service: serviceMetadata().service,
       timestamp: now.toISOString(),
-      checks: {
-        database: {
-          status: "ok",
-          latencyMs: Number(latencyMs.toFixed(1)),
-          ...(projectRef ? { projectRef } : {}),
-        },
-        schema: { status: "ok", checkedColumns: FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS.length },
-      },
+      checks,
+      slo: sloReadinessSummary(checks),
     };
   } catch (error) {
     const latencyMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
@@ -328,18 +354,20 @@ export async function checkReadiness(now: Date = new Date()): Promise<ReadinessP
       error: error instanceof Error ? error.message : "Unknown readiness error",
     });
 
+    const checks: ReadinessPayload["checks"] = {
+      database: {
+        status: "error",
+        latencyMs: Number(latencyMs.toFixed(1)),
+        ...(projectRef ? { projectRef } : {}),
+      },
+      schema: { status: "error" },
+    };
     return {
       status: "not_ready",
       service: serviceMetadata().service,
       timestamp: now.toISOString(),
-      checks: {
-        database: {
-          status: "error",
-          latencyMs: Number(latencyMs.toFixed(1)),
-          ...(projectRef ? { projectRef } : {}),
-        },
-        schema: { status: "error" },
-      },
+      checks,
+      slo: sloReadinessSummary(checks),
     };
   }
 }
