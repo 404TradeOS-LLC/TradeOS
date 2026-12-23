@@ -6,15 +6,15 @@ const source = (path: string) => readFile(new URL(path, import.meta.url), "utf8"
 
 test("Today exposes the compact existing Athena workspace first and no stale directional copy", async () => {
   const today = await source("../dashboard/today-experience.tsx");
-  // 2026-12-02: the Athena block is no longer the page title. The toggle
-  // header ("Athena" / "Operations partner") is gone; the compact composer
-  // card sits below the greeting hero and before the stats, on the today
-  // view only. The full workspace still lives at /athena.
+  // Canonical frames 1245:2446/1245:2492: Athena first below 1024px,
+  // hero/nav above Athena at desktop. The keyed blocks are emitted in
+  // DOM order matching the active breakpoint so keyboard focus follows
+  // the visual order at both widths; CSS pins the visual positions.
   const workspacePosition = today.indexOf("<AthenaWorkspace");
-  const heroPosition = today.indexOf('className="today-hero"');
   const metricsPosition = today.indexOf('aria-label="Operational indicators"');
-  assert.ok(workspacePosition > heroPosition, "composer card sits below the greeting hero");
   assert.ok(workspacePosition >= 0 && workspacePosition < metricsPosition, "composer card comes before the stats");
+  assert.match(today, /window\.matchMedia\("\(min-width: 1024px\)"\)/);
+  assert.match(today, /!desktopOverview \? \[athenaBlock, heroBlock, navBlock\] : \[heroBlock, navBlock, athenaBlock\]/);
   assert.equal(today.split("<AthenaWorkspace").length - 1, 1);
   assert.doesNotMatch(today, /athenaOpen|today-athena-toggle|Operations partner/);
   assert.match(today, /selectedScope=\{\{ page: "\/dashboard" \}\} scopeOptions=\{buildAthenaScopeOptions\(data\)\} compact/);
@@ -37,6 +37,20 @@ test("preset starter prompts never become contractor-owned scope by pressing Sen
   assert.match(workspace, /trimmed !== selectedStarter/);
   assert.match(workspace, /setSelectedStarter\(starter\)/);
   assert.match(workspace, /setSelectedStarter\(null\)/);
+});
+
+// PR #1563 review: appending a space to a starter cleared selectedStarter
+// in both composer variants while the trimmed submission stayed the
+// verbatim starter, making it eligible for estimate notes. Eligibility
+// is decided from the normalized submitted text against the active
+// starter prompts, so whitespace-only edits cannot admit a starter;
+// substantive contractor-authored text stays eligible.
+test("whitespace-only edits cannot make a starter eligible for estimate notes", async () => {
+  const workspace = await source("./athena-workspace.tsx");
+  assert.match(workspace, /function normalizeStarterText\(text: string\): string \{\s*return text\.trim\(\)\.replace\(\/\\s\+\/g, " "\);/);
+  assert.match(workspace, /const normalized = normalizeStarterText\(trimmed\);/);
+  assert.match(workspace, /\(starters \?\? STARTERS\)\.some\(\s*\(starter\) => normalizeStarterText\(starter\) === normalized/);
+  assert.match(workspace, /canAddToEstimate: !options\.photo && trimmed !== selectedStarter && !isStarterPrompt/);
 });
 
 // 2026-11-25 draft-refusal regression (production side effect): every typed

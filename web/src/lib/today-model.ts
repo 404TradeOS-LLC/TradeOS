@@ -51,7 +51,10 @@ export interface TodaySource {
   state: "ready" | "partial" | "unavailable" | "restricted";
   message?: string;
 }
-export interface TodayStat { id: string; label: string; value: number | null; href: string; helper: string }
+export interface TodayStat { id: string; label: string; value: number | null; href: string; helper: string;
+  /** True when the helper carries a scope qualifier (e.g. assigned-only)
+   *  that must stay visible at every width, including mobile. */
+  helperScope?: boolean }
 export interface TodayData {
   companyName?: string;
   dispatchOrganizationId?: string;

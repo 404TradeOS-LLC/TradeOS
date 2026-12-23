@@ -34,7 +34,7 @@ for (const width of [390, 768, 1024, 1440]) {
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       await openSyntheticToday(page, '?failure=attention&theme=' + theme);
-      await expect(page.getByRole('heading', { name: 'Good morning, Synthetic Owner.' })).toBeVisible();
+      await expect(page.getByText('Good morning, Synthetic Owner.', { exact: true })).toBeVisible();
       await expect(page.locator('.today-view-nav').getByRole('link', { name: 'Needs You —', exact: true })).toBeVisible();
       await expect(page.locator('.today-attention .today-count')).toHaveText('—');
       await expect(page.getByText('Synthetic kitchen framing', { exact: true }).first()).toBeVisible();
@@ -56,9 +56,9 @@ for (const width of [390, 768, 1024, 1440]) {
       await expect(workspace).not.toBeVisible();
       await expect(timeline.getByRole('button', { name: /Synthetic kitchen framing/ })).toBeFocused();
 
-      // The Athena toggle is gone by design: Today carries a composer card
-      // below the greeting, not a collapsible "Athena / Operations partner"
-      // header. With Athena unavailable the card is a plain fallback line.
+      // Canonical frames 1245:2446/1245:2492: no Athena toggle; the
+      // workspace card is always present. With Athena unavailable the
+      // card is a plain fallback line.
       await expect(page.getByRole('button', { name: /Athena Operations partner/ })).toHaveCount(0);
       await expect(page.getByText('Athena is unavailable for this workspace.', { exact: false })).toBeVisible();
 

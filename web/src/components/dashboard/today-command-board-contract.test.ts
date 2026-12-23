@@ -65,14 +65,19 @@ test("real Athena component carries page scope and remains capability gated", as
   assert.match(ui, /data.athenaEnabled \?/);
   assert.match(ui, /<AthenaWorkspace key=\{data\.viewer\.estimateHandoffIdentity \?\? "no-estimate-handoff"\} selectedScope=\{\{ page:/);
   assert.doesNotMatch(ui, /approve.*onClick|Action completed successfully|Math.random/);
-  // 2026-12-02: the composer card lives below the greeting hero, not above
-  // it as a titled toggle section. Scope comes from already-loaded Today
+  // Canonical frames 1245:2446/1245:2492 (approved 2026-12-23): Athena
+  // first below 1024px, hero/nav above Athena at desktop. CSS pins the
+  // visual positions; the keyed blocks are emitted in DOM order matching
+  // the active breakpoint so focus order follows visual order at both
+  // widths (PR #1563 review). Scope comes from already-loaded Today
   // records (no fetch), offered as an explicit picker in the workspace.
-  const workspacePosition = ui.indexOf("<AthenaWorkspace");
-  const heroPosition = ui.indexOf('className="today-hero"');
-  assert.ok(workspacePosition > heroPosition, "composer card sits below the greeting hero");
+  assert.match(ui, /window\.matchMedia\("\(min-width: 1024px\)"\)/);
+  assert.match(ui, /!desktopOverview \? \[athenaBlock, heroBlock, navBlock\] : \[heroBlock, navBlock, athenaBlock\]/);
+  assert.match(ui, /key="today-athena"/);
+  assert.match(ui, /key="today-hero"/);
+  assert.match(ui, /key="today-view-nav"/);
   assert.match(ui, /scopeOptions=\{buildAthenaScopeOptions\(data\)\}/);
-  assert.doesNotMatch(ui, /today-athena-toggle|Operations partner|athenaOpen/);
+  assert.doesNotMatch(ui, /today-athena-toggle|athenaOpen/);
 });
 test("Needs You queue filters carry per-source counts from the loaded queue", async () => {
   const ui = await read("./today-experience.tsx");
@@ -110,13 +115,38 @@ test("Needs You subtitle states the passive-activity exclusion (frame 48:2, DESI
   // consequence-ranked exceptions enter data.attention.
   assert.match(ui, /Passive activity stays out of this queue/);
 });
-test("Today composer uses the frame's scope-entry copy (frame 295:9)", async () => {
+test("Today composer uses the canonical frame copy (1245:2446/1245:2492)", async () => {
   const ui = await read("./today-experience.tsx");
-  // "Price the next job / Give Athena a rough scope / Build estimate packet":
-  // the packet action is the existing "Turn a scope into an estimate"
-  // starter; the entry copy is the per-route composer placeholder, the same
-  // pattern the job route uses for "Ask about this job…".
-  assert.match(ui, /composerPlaceholder="Give Athena a rough scope…"/);
+  const workspace = await read("../athena/athena-workspace.tsx");
+  const css = await read("./today-experience.css");
+  // Approved 2026-12-23: canonical placeholder, operations-partner header,
+  // Start here from real loaded attention (never invented), starter chips.
+  assert.match(ui, /composerPlaceholder="Ask Athena about your business or describe work to estimate…"/);
+  assert.match(ui, /startHere=\{data\.attention\.slice\(0, 3\)\.map\(item => item\.action\)\}/);
+  assert.match(workspace, /Athena · Operations partner/);
+  assert.match(workspace, /Each submission is independent in this build/);
+  // Plain text hero (no image card) and canonical visual order.
+  assert.doesNotMatch(ui, /today-hero-image|today-hero-caption/);
+  assert.match(css, /\.today-overview>\.today-athena\{order:2/);
+  assert.match(css, /grid-template-areas:"toolbar toolbar" "notice notice" "hero hero" "nav nav" "athena stats" "athena main"/);
+});
+test("simultaneous service notices stack in one container instead of sharing a grid cell", async () => {
+  const ui = await read("./today-experience.tsx");
+  const css = await read("./today-experience.css");
+  // Saved-task confirmation, offline/stale warning, and the
+  // unavailable-source details can all render at once. At >=1024px the
+  // overview grid must assign their shared container to the "notice"
+  // area — assigning each notice individually put them all in the same
+  // cell, painting over one another (PR #1563 review).
+  const containerStart = ui.indexOf('className="today-service-notices"');
+  assert.ok(containerStart > 0, "notices render inside the stacking container");
+  const container = ui.slice(containerStart, ui.indexOf('!desktopOverview ? [athenaBlock'));
+  assert.equal(container.match(/className="today-service-notice"/g)?.length, 4,
+    "all notice variants (feedback, offline, stale, unavailable) live in the container");
+  assert.match(css, /\.today-service-notices\{display:flex;flex-direction:column\}/);
+  assert.match(css, /\.today-overview>\.today-service-notices\{order:1\}/);
+  assert.match(css, /\.today-overview>\.today-service-notices\{grid-area:notice\}/);
+  assert.doesNotMatch(css, /\.today-overview>\.today-service-notice\{/);
 });
 test("overview keeps the founder-directed rhythm: Needs You before Today's Work", async () => {
   const ui = await read("./today-experience.tsx");
@@ -150,4 +180,45 @@ test("lockout screen is not a dead end: it offers sign-in as a different user vi
   assert.match(ui, /Sign in as a different user/);
   assert.match(ui, /logoutAction/);
   assert.match(ui, /<form action=\{logoutAction\}>/);
+});
+
+test("assigned-only scope qualifier stays visible on mobile", async () => {
+  const ui = await read("./today-experience.tsx");
+  const css = await read("./today-experience.css");
+  const data = await read("../../lib/today-data.ts");
+  const model = await read("../../lib/today-model.ts");
+  // PR #1563 review: below 768px every stat helper is hidden, which for
+  // viewer/estimator roles removed the only "Assigned jobs only"
+  // qualifier on the Active jobs tile (and from the link's accessible
+  // name). The scope flag travels from the loader to a modifier class
+  // that stays visible; non-scope helpers keep the mobile composition.
+  assert.match(data, /helperScope: summaryValue\?\.scope\.source === "assigned_only"/);
+  // The field tasks-due count is likewise scoped (shared tasks on the
+  // viewer's assigned active jobs), so its qualifier carries the same
+  // scope flag; the organization-wide count does not (PR #1563 review).
+  assert.match(data, /id: "tasks-due"[^}]*helperScope: field/);
+  assert.match(model, /helperScope\?: boolean/);
+  assert.match(ui, /cn\("today-stat-helper", stat\.helperScope && "today-stat-helper-scope"\)/);
+  const hidePosition = css.indexOf(".today-stat-helper{display:none}");
+  const scopePosition = css.indexOf(".today-stat-helper-scope{display:block}");
+  assert.ok(hidePosition >= 0 && scopePosition > hidePosition,
+    "scope helper override follows the mobile hide rule so it wins");
+});
+
+test("breakpoint reorder preserves focus inside the moved blocks", async () => {
+  const ui = await read("./today-experience.tsx");
+  // PR #1563 review: crossing 1024px reorders the keyed hero/nav/Athena
+  // blocks, and moving a DOM node drops focus from its subtree (the
+  // Athena composer textarea upward, hero/nav links downward). The
+  // breakpoint sync captures the focused element before the state
+  // update; an effect keyed on the breakpoint restores it after the
+  // reorder commits, only if still connected and focus was lost.
+  const capturePosition = ui.indexOf("focusRestoreRef.current = active instanceof HTMLElement");
+  const updatePosition = ui.indexOf("setDesktopOverview(query.matches)");
+  assert.ok(capturePosition >= 0 && updatePosition > capturePosition,
+    "focused element is captured before the breakpoint state update");
+  assert.match(ui, /active !== document\.body/);
+  assert.match(ui, /element\?\.isConnected && document\.activeElement !== element/);
+  assert.match(ui, /element\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(ui, /\}, \[desktopOverview\]\);/);
 });
