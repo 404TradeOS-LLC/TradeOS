@@ -284,7 +284,7 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
     ...(manager ? { dispatchOrganizationId: settings.orgId } : {}),
     viewer: { name, role, presentation: field ? "field" : owner ? "owner" : "office", timeZone, estimateHandoffIdentity: buildAthenaEstimateIdentity(session.sub, settings.orgId) }, generatedAt,
     stats: [
-      { id: "active-jobs", label: field ? "My active jobs" : "Active jobs", value: summaryValue?.activeJobs ?? null, href: field ? "/field" : "/dispatch", helper: summaryValue?.scope.source === "assigned_only" ? "Assigned jobs only" : "Organization operational summary" },
+      { id: "active-jobs", label: field ? "My active jobs" : "Active jobs", value: summaryValue?.activeJobs ?? null, href: field ? "/field" : "/dispatch", helper: summaryValue?.scope.source === "assigned_only" ? "Assigned jobs only" : "Organization operational summary", helperScope: summaryValue?.scope.source === "assigned_only" },
       { id: "people", label: "People scheduled", value: todayJobsComplete ? people : null, href: field ? "/field" : "/dispatch?scheduled=today", helper: "Distinct assigned people on today's active jobs; crew groups are unavailable" },
       { id: "tasks-due", label: "Tasks due today", value: dueTasks, href: "/dashboard/work", helper: field ? "Shared tasks on your assigned active jobs; stored due day" : "Open tasks due on the organization's local day" },
       { id: "attention", label: "Needs you", value: attentionUnavailable ? null : rows.length, href: "/dashboard/needs-you", helper: attentionUnavailable ? "Some sources are unavailable or only partially loaded" : "Unresolved actions in accessible queues" },

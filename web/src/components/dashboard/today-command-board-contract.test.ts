@@ -65,13 +65,17 @@ test("real Athena component carries page scope and remains capability gated", as
   assert.match(ui, /data.athenaEnabled \?/);
   assert.match(ui, /<AthenaWorkspace key=\{data\.viewer\.estimateHandoffIdentity \?\? "no-estimate-handoff"\} selectedScope=\{\{ page:/);
   assert.doesNotMatch(ui, /approve.*onClick|Action completed successfully|Math.random/);
-  // Canonical frames 1245:2446/1245:2492 (approved 2026-12-23): DOM keeps
-  // hero before Athena; CSS orders Athena first on mobile and into the
-  // left column on desktop. Scope comes from already-loaded Today
+  // Canonical frames 1245:2446/1245:2492 (approved 2026-12-23): Athena
+  // first below 1024px, hero/nav above Athena at desktop. CSS pins the
+  // visual positions; the keyed blocks are emitted in DOM order matching
+  // the active breakpoint so focus order follows visual order at both
+  // widths (PR #1563 review). Scope comes from already-loaded Today
   // records (no fetch), offered as an explicit picker in the workspace.
-  const workspacePosition = ui.indexOf("<AthenaWorkspace");
-  const heroPosition = ui.indexOf('className="today-hero"');
-  assert.ok(workspacePosition > heroPosition, "DOM order hero then Athena; CSS carries the canonical visual order");
+  assert.match(ui, /window\.matchMedia\("\(min-width: 1024px\)"\)/);
+  assert.match(ui, /!desktopOverview \? \[athenaBlock, heroBlock, navBlock\] : \[heroBlock, navBlock, athenaBlock\]/);
+  assert.match(ui, /key="today-athena"/);
+  assert.match(ui, /key="today-hero"/);
+  assert.match(ui, /key="today-view-nav"/);
   assert.match(ui, /scopeOptions=\{buildAthenaScopeOptions\(data\)\}/);
   assert.doesNotMatch(ui, /today-athena-toggle|athenaOpen/);
 });
@@ -136,7 +140,7 @@ test("simultaneous service notices stack in one container instead of sharing a g
   // cell, painting over one another (PR #1563 review).
   const containerStart = ui.indexOf('className="today-service-notices"');
   assert.ok(containerStart > 0, "notices render inside the stacking container");
-  const container = ui.slice(containerStart, ui.indexOf('className="today-hero"'));
+  const container = ui.slice(containerStart, ui.indexOf('!desktopOverview ? [athenaBlock'));
   assert.equal(container.match(/className="today-service-notice"/g)?.length, 4,
     "all notice variants (feedback, offline, stale, unavailable) live in the container");
   assert.match(css, /\.today-service-notices\{display:flex;flex-direction:column\}/);
@@ -176,4 +180,23 @@ test("lockout screen is not a dead end: it offers sign-in as a different user vi
   assert.match(ui, /Sign in as a different user/);
   assert.match(ui, /logoutAction/);
   assert.match(ui, /<form action=\{logoutAction\}>/);
+});
+
+test("assigned-only scope qualifier stays visible on mobile", async () => {
+  const ui = await read("./today-experience.tsx");
+  const css = await read("./today-experience.css");
+  const data = await read("../../lib/today-data.ts");
+  const model = await read("../../lib/today-model.ts");
+  // PR #1563 review: below 768px every stat helper is hidden, which for
+  // viewer/estimator roles removed the only "Assigned jobs only"
+  // qualifier on the Active jobs tile (and from the link's accessible
+  // name). The scope flag travels from the loader to a modifier class
+  // that stays visible; non-scope helpers keep the mobile composition.
+  assert.match(data, /helperScope: summaryValue\?\.scope\.source === "assigned_only"/);
+  assert.match(model, /helperScope\?: boolean/);
+  assert.match(ui, /cn\("today-stat-helper", stat\.helperScope && "today-stat-helper-scope"\)/);
+  const hidePosition = css.indexOf(".today-stat-helper{display:none}");
+  const scopePosition = css.indexOf(".today-stat-helper-scope{display:block}");
+  assert.ok(hidePosition >= 0 && scopePosition > hidePosition,
+    "scope helper override follows the mobile hide rule so it wins");
 });

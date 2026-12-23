@@ -65,6 +65,9 @@
   .today-coming .today-panel-heading{border-bottom:0;padding-left:0;padding-right:0}
   .today-coming .today-work-row{padding-left:0;padding-right:0}
   .today-stat-helper{display:none}
+  /* Scope qualifiers (assigned-only counts) stay visible on mobile:
+     hiding them would present a scoped count as organization-wide. */
+  .today-stat-helper-scope{display:block}
 }
 @media(min-width:1024px){
   .today-overview{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);column-gap:16px;align-items:start;grid-template-areas:"toolbar toolbar" "notice notice" "hero hero" "nav nav" "athena stats" "athena main" "timeline timeline" "coming coming" "progress progress" "quick quick" "caps caps" "footer footer"}

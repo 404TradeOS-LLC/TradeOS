@@ -104,6 +104,12 @@ const STARTERS = [
   "Draft a follow-up",
 ] as const;
 
+/** Whitespace-insensitive comparison form: a starter edited only by
+ *  adding/removing/repeating whitespace is still the verbatim starter. */
+function normalizeStarterText(text: string): string {
+  return text.trim().replace(/\s+/g, " ");
+}
+
 function scopeLabel(scope?: AthenaSelectedScope) {
   if (scope?.jobId) return "Job scoped";
   if (scope?.estimateId) return "Estimate scoped";
@@ -407,8 +413,16 @@ export function AthenaWorkspace({
       const userId = nextTurnIdRef.current++;
       // Starter prompts are real chat requests, not contractor-authored
       // scope. A verbatim starter records canAddToEstimate false so its
-      // turn never offers the estimate-notes action.
-      setTurns([{ id: userId, role: "user", text: trimmed, canAddToEstimate: !options.photo && trimmed !== selectedStarter }]);
+      // turn never offers the estimate-notes action. Eligibility is
+      // decided from the normalized submitted text against the active
+      // starter prompts — not from selectedStarter alone, which any
+      // edit (including appending a space, in either composer variant)
+      // clears while the trimmed submission stays the unchanged starter.
+      const normalized = normalizeStarterText(trimmed);
+      const isStarterPrompt = (starters ?? STARTERS).some(
+        (starter) => normalizeStarterText(starter) === normalized
+      );
+      setTurns([{ id: userId, role: "user", text: trimmed, canAddToEstimate: !options.photo && trimmed !== selectedStarter && !isStarterPrompt }]);
       setSelectedStarter(null);
       setHandoffError(null);
     } else {
