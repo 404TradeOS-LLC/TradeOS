@@ -20,7 +20,7 @@ staging evidence at all: on the staging path the resolver no longer
 consults the variable — it is set but updated only out-of-band (no workflow
 sets it), and a stale value used to fail every staging push before any live
 check ran. The variable is still consulted, as defence in depth, when
-`require_sha_correlation` is set (`s052`, `s053`, `s054`, `s055`, `s056`, `s057`, `s058`, `s060`, `s064`, `s065`, `s066`, `s067`, `beta_pdf`): if it is
+`require_sha_correlation` is set (`s052`, `s053`, `s054`, `s055`, `s056`, `s057`, `s058`, `s060`, `s064`, `s065`, `s066`, `s067`, `s076`, `beta_pdf`): if it is
 supplied there and conflicts, the resolver still refuses it.
 `rc-target.json` records `shaCorrelationSource=live-staging-web-api`. Preview correlation retains its
 existing configured-metadata path. This is live configuration/source binding,
@@ -72,6 +72,18 @@ validator can report PASS. Contracts:
 `docs/testing/S064_ASSEMBLY_PICKER_EVIDENCE.md`,
 `docs/testing/S065_PROJECT_TAKEOFF_EVIDENCE.md`, and
 `docs/testing/S060_TODAY_COMMAND_BOARD_EVIDENCE.md`.
+
+The workflow also supports an opt-in `s076` scenario for SLO and
+error-budget instrumentation certification. It is staging-only and
+certification-only: it asserts the exact named-journey registry,
+dependency signals, threshold configuration, and leakage-negative shape
+on the API `/ready` `slo` summary, plus authenticated per-journey probes
+and unauthenticated 401 probes against the synthetic TEST Org (no new
+secret). Signal emission (`slo.journey_completed` log lines) and
+`evaluateJourney` threshold evaluation are server-side only and not
+HTTP-observable; the retained report records that gap verbatim and the
+validator fails a report that drops it. See
+`docs/testing/S076_SLO_EVIDENCE.md`.
 
 The workflow also supports an opt-in `s054` scenario for proposal and
 customer acceptance certification. It is certification-only: it reuses the
@@ -183,6 +195,7 @@ resolve RC target  ->  authenticate  ->  capture per viewport  ->  validate  -> 
 | S060 Today board | `s060-today-evidence.mjs` | For `s060` only, prove Today counts/labels/amounts/destinations agree with seeded Job/task/estimate/proposal/invoice sources at 1440/1024/768/390, mutation refresh without stale counts, truthful empty/filter states, technician field presentation, and foreign-job absence/denial without persisting storage state |
 | S064 assembly picker | `s064-assembly-picker-evidence.mjs` | For `s064` only, prove installed-assembly search/preview/quantity/explicit add with provenance and reload persistence, setup-required starter guidance without a write, and foreign-estimate denial without persisting storage state |
 | S065 project takeoff | `s065-takeoff-evidence.mjs` | For `s065` only, prove panel takeoff creation with server-recomputed quantities/formulas, revision immutability, draft-apply refusal, reviewed Estimate Engine apply with sourceKey provenance, reload persistence at 1440/1024/768/390, and technician/portal/foreign-project denial without persisting storage state |
+| S076 SLO | `s076-slo-evidence.mjs` | For `s076` only (staging), prove the exact `/ready` `slo` registry/dependency/threshold contract, leakage-negative summary shape, authenticated per-journey probes, and unauthenticated 401 probes, recording signal emission / threshold evaluation as not HTTP-observable |
 | Isolate | `tenant-isolation.mjs` | Prove the smoke identity cannot read another tenant's resources |
 | Validate | `validate-artifacts.mjs` | Verify the artifact bundle, emit `metadata.json` and the Actions summary |
 | Orchestrate | `run.mjs` | Local entrypoint (`npm run beta:evidence`) |
@@ -406,7 +419,7 @@ export BETA_EXPECTED_ENVIRONMENT=preview
 export BETA_SMOKE_EMAIL="<rc smoke identity>"
 export BETA_SMOKE_PASSWORD="<rc smoke password>"
 export BETA_SMOKE_ORG_LABEL="TradeOS Beta Smoke"
-export BETA_SMOKE_ORG_ID="<smoke organization UUID; required for s054/s055/s056/s057/s058/s060/s064/s065/s066/s067>"
+export BETA_SMOKE_ORG_ID="<smoke organization UUID; required for s054/s055/s056/s057/s058/s060/s064/s065/s066/s067/s076>"
 export BETA_RC_SUPABASE_PROJECT_REF="<non-production project ref>"
 export BETA_RC_FOREIGN_PROJECT_ID="<a project id in another synthetic tenant>"
 
@@ -989,6 +1002,7 @@ beta-evidence/
   s065-takeoff-report.json # present for s065 scenario
   s066-field-workspace-report.json # present for s066 scenario
   s067-schedule-visit-report.json  # present for s067 scenario
+  s076-slo-report.json             # present for s076 scenario
   1440/ screenshots/ capture-report.json workflow-records.json
   1024/ ...
   768/  ...

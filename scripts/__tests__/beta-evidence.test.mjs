@@ -518,6 +518,8 @@ const s064Assembly = read("app/scripts/beta-evidence/s064-assembly-picker-eviden
 const s065Takeoff = read("app/scripts/beta-evidence/s065-takeoff-evidence.mjs");
 const s066FieldWorkspace = read("app/scripts/beta-evidence/s066-field-workspace-evidence.mjs");
 const s067ScheduleVisit = read("app/scripts/beta-evidence/s067-schedule-visit-evidence.mjs");
+const s076Slo = read("app/scripts/beta-evidence/s076-slo-evidence.mjs");
+const s076SloLib = read("app/scripts/beta-evidence/lib/s076-slo.mjs");
 const scenarioSession = read("app/scripts/beta-evidence/lib/scenario-session.mjs");
 const seedGuard = read("app/db/seed/productionGuard.ts");
 const seed = read("app/db/seed/seed.ts");
@@ -534,10 +536,10 @@ test("S052 evidence is opt-in, fixture-gated, and cannot pass without explicit r
   assert.match(workflow, /node scripts\/beta-evidence\/s052-role-evidence\.mjs/);
   assert.equal((workflow.match(/HAS_S052_ADMIN_EMAIL:/g) ?? []).length, 1);
   assert.equal((workflow.match(/BETA_SCENARIO" = "s052"/g) ?? []).length, 2);
-  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s060\|s064\|s065\|s066\|s067\|beta_pdf>/);
-  assert.match(runner, /\["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
+  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s060\|s064\|s065\|s066\|s067\|s076\|beta_pdf>/);
+  assert.match(runner, /\["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
   assert.match(runner, /S052 admin and inactive-membership evidence/);
-  assert.match(capture, /\["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "beta_pdf"\]\.includes\(scenario\)/);
+  assert.match(capture, /\["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "beta_pdf"\]\.includes\(scenario\)/);
   assert.match(capture, /S052 smoke identity is the owner role/);
   assert.match(capture, /s052-customer-created/);
   assert.match(capture, /s052-customer-service-address/);
@@ -590,7 +592,7 @@ test("S052 evidence is opt-in, fixture-gated, and cannot pass without explicit r
 });
 
 test("S056 evidence is opt-in, fixture-gated, and cannot pass without explicit dispatch proof", () => {
-  assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053[\s\S]*- s054[\s\S]*- s055[\s\S]*- s056[\s\S]*- s057[\s\S]*- s058[\s\S]*- s060[\s\S]*- s064[\s\S]*- s065[\s\S]*- s066[\s\S]*- s067[\s\S]*- beta_pdf/);
+  assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053[\s\S]*- s054[\s\S]*- s055[\s\S]*- s056[\s\S]*- s057[\s\S]*- s058[\s\S]*- s060[\s\S]*- s064[\s\S]*- s065[\s\S]*- s066[\s\S]*- s067[\s\S]*- s076[\s\S]*- beta_pdf/);
   assert.match(workflow, /BETA_S056_TECHNICIAN_EMAIL: \$\{\{ secrets\.BETA_RC_S056_TECHNICIAN_EMAIL \}\}/);
   assert.match(workflow, /BETA_S056_TECHNICIAN_PASSWORD: \$\{\{ secrets\.BETA_RC_S056_TECHNICIAN_PASSWORD \}\}/);
   assert.match(workflow, /BETA_FOREIGN_JOB_ID: \$\{\{ secrets\.BETA_RC_FOREIGN_JOB_ID \}\}/);
@@ -1105,10 +1107,10 @@ test("S053 evidence is opt-in and defaults do not change the canonical beta flow
   assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053/);
   assert.match(workflow, /BETA_SCENARIO: \$\{\{ inputs\.scenario \}\}/);
   assert.match(workflow, /BETA_RC_FOREIGN_ESTIMATE_ID is required for the s053 scenario/);
-  assert.match(workflow, /BETA_REQUIRE_SHA_CORRELATION: \$\{\{ inputs\.scenario == 's052' \|\| inputs\.scenario == 's053' \|\| inputs\.scenario == 's054' \|\| inputs\.scenario == 's055' \|\| inputs\.scenario == 's056' \|\| inputs\.scenario == 's057' \|\| inputs\.scenario == 's058' \|\| inputs\.scenario == 's060' \|\| inputs\.scenario == 's064' \|\| inputs\.scenario == 's065' \|\| inputs\.scenario == 's066' \|\| inputs\.scenario == 's067' \|\| inputs\.scenario == 'beta_pdf' \|\| inputs\.require_sha_correlation \}\}/);
-  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s060\|s064\|s065\|s066\|s067\|beta_pdf>/);
+  assert.match(workflow, /BETA_REQUIRE_SHA_CORRELATION: \$\{\{ inputs\.scenario == 's052' \|\| inputs\.scenario == 's053' \|\| inputs\.scenario == 's054' \|\| inputs\.scenario == 's055' \|\| inputs\.scenario == 's056' \|\| inputs\.scenario == 's057' \|\| inputs\.scenario == 's058' \|\| inputs\.scenario == 's060' \|\| inputs\.scenario == 's064' \|\| inputs\.scenario == 's065' \|\| inputs\.scenario == 's066' \|\| inputs\.scenario == 's067' \|\| inputs\.scenario == 's076' \|\| inputs\.scenario == 'beta_pdf' \|\| inputs\.require_sha_correlation \}\}/);
+  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s060\|s064\|s065\|s066\|s067\|s076\|beta_pdf>/);
   assert.match(runner, /const scenario = flagValue\("scenario"\) \|\| process\.env\.BETA_SCENARIO \|\| "canonical"/);
-  assert.match(runner, /BETA_REQUIRE_SHA_CORRELATION: \["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
+  assert.match(runner, /BETA_REQUIRE_SHA_CORRELATION: \["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
   assert.match(capture, /const scenario = process\.env\.BETA_SCENARIO \|\| "canonical"/);
   assert.match(capture, /if \(scenario === "s053" \|\| scenario === "beta_pdf"\)/);
 });
@@ -2066,4 +2068,46 @@ test("S055 evidence is opt-in, fixture-gated, and cannot pass without explicit c
   assert.match(validator, /S055 contract signature report is stale or belongs to another run/);
   assert.match(validator, /S055 certification requires exact SHA correlation/);
   assert.match(validator, /foreign contract fixture existence and distinct tenant ownership were not proven/);
+});
+
+test("S076 evidence is opt-in, staging-only, and cannot pass without the exact SLO contract and gap record", () => {
+  assert.match(workflow, /node scripts\/beta-evidence\/s076-slo-evidence\.mjs/);
+  assert.match(workflow, /inputs\.scenario == 's076'/);
+  // Preflight s076 block and full-run s076 block; the generic foreign
+  // customer/project gate still applies (no exemption for s076).
+  assert.equal((workflow.match(/BETA_SCENARIO" = "s076"/g) ?? []).length, 2);
+  assert.match(workflow, /smoke_org_id \(BETA_SMOKE_ORG_ID\) is required for s076/);
+  assert.doesNotMatch(workflow, /BETA_RC_S076_/);
+  assert.match(runner, /S076 SLO instrumentation evidence/);
+  assert.match(runner, /S076 only: BETA_SMOKE_ORG_ID/);
+  // Staging-only: API origin is the pinned canonical staging alias, never
+  // guessed from a preview host.
+  assert.match(s076Slo, /STAGING_API_ORIGIN/);
+  assert.match(s076Slo, /deriveEnvironmentFromUrl\(parsedBaseUrl\.origin\) !== "staging"/);
+  assert.doesNotMatch(s076Slo, /BETA_S076_/);
+  assert.doesNotMatch(s076Slo, /storageState/);
+  for (const checkName of [
+    "stagingTargetVerified",
+    "ownerIdentityVerified",
+    "readySloRegistryExact",
+    "readySloDependenciesExact",
+    "thresholdConfigurationConsistent",
+    "readySloLeakageNegative",
+    "authenticatedJourneyProbesAccepted",
+    "authenticatedClientErrorProbeDenied",
+    "unauthenticatedJourneyProbesRefused401",
+    "observabilityGapRecorded",
+  ]) {
+    assert.match(s076Slo, new RegExp(checkName), `s076 script missing check ${checkName}`);
+    assert.match(validator, new RegExp(`"${checkName}"`), `validator missing S076 check ${checkName}`);
+  }
+  // The observability gap is asserted exact in scenario, lib, and
+  // validator: emission/evaluation must never be claimed from HTTP.
+  assert.match(s076SloLib, /signalEmission: "not-http-observable"/);
+  assert.match(s076SloLib, /thresholdEvaluation: "not-http-observable"/);
+  assert.match(validator, /observability gap for signal emission \/ threshold evaluation was not recorded exact/);
+  assert.match(s076Slo, /s076-slo-report\.json/);
+  assert.match(validator, /s076-slo-report\.json/);
+  assert.match(validator, /S076 SLO report is stale or belongs to another run/);
+  assert.match(validator, /S076 certification requires exact SHA correlation/);
 });

@@ -42,7 +42,7 @@ function startupFailure(message) {
 if (!baseUrlInput) startupFailure("BETA_RC_BASE_URL_RESOLVED is required. Run resolve-rc-target.mjs first.");
 if (!storageState) startupFailure("BETA_STORAGE_STATE_PATH is required. Run auth-setup.mjs first.");
 if (!runId) startupFailure("BETA_RUN_ID is required so synthetic records can be correlated with this run.");
-if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "beta_pdf"].includes(scenario)) startupFailure(`BETA_SCENARIO must be canonical, s052, s053, s054, s055, s056, s057, s058, s060, s064, s065, s066, s067, or beta_pdf; received "${scenario}".`);
+if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "beta_pdf"].includes(scenario)) startupFailure(`BETA_SCENARIO must be canonical, s052, s053, s054, s055, s056, s057, s058, s060, s064, s065, s066, s067, s076, or beta_pdf; received "${scenario}".`);
 if (scenario === "beta_pdf") {
   for (const name of ["BETA_FOREIGN_OWNER_EMAIL", "BETA_FOREIGN_OWNER_PASSWORD", "BETA_FOREIGN_OWNER_ORG_ID"]) {
     if (!process.env[name]?.trim()) startupFailure(`${name} is required before beta_pdf capture.`);

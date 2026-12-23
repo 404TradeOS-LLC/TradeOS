@@ -80,6 +80,7 @@ const s064AssemblyEvidence = await readJsonIfPresent(path.join(outDir, "s064-ass
 const s065TakeoffEvidence = await readJsonIfPresent(path.join(outDir, "s065-takeoff-report.json"));
 const s066FieldWorkspaceEvidence = await readJsonIfPresent(path.join(outDir, "s066-field-workspace-report.json"));
 const s067ScheduleVisitEvidence = await readJsonIfPresent(path.join(outDir, "s067-schedule-visit-report.json"));
+const s076SloEvidence = await readJsonIfPresent(path.join(outDir, "s076-slo-report.json"));
 
 const viewportReports = {};
 for (const viewport of viewports) {
@@ -115,7 +116,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -927,6 +928,32 @@ const boundedScenarioGates = {
       ...["390", "768"].map((name) => [name, "09m", "s067-visit-history"]),
     ],
   },
+  s076: {
+    label: "S076",
+    shaMessage: "deployment identity: S076 certification requires exact SHA correlation",
+    evidence: s076SloEvidence,
+    reportFile: "s076-slo-report.json",
+    staleMessage: "SLO evidence: S076 SLO report is stale or belongs to another run",
+    passMessage: "SLO evidence: S076 SLO instrumentation report did not pass",
+    checkPrefix: "SLO evidence: S076 check",
+    // No scenario-specific isolation probe or screenshot: SLO
+    // instrumentation has no tenant record or UI surface. Canonical
+    // capture + tenant isolation still run and must pass overall.
+    probes: [],
+    checks: [
+      "stagingTargetVerified",
+      "ownerIdentityVerified",
+      "readySloRegistryExact",
+      "readySloDependenciesExact",
+      "thresholdConfigurationConsistent",
+      "readySloLeakageNegative",
+      "authenticatedJourneyProbesAccepted",
+      "authenticatedClientErrorProbeDenied",
+      "unauthenticatedJourneyProbesRefused401",
+      "observabilityGapRecorded",
+    ],
+    screenshots: [],
+  },
 };
 
 if (boundedScenarioGates[scenario]) {
@@ -997,6 +1024,18 @@ if (boundedScenarioGates[scenario]) {
         !uuid.test(projectProof?.projectId ?? "") || !uuid.test(projectProof?.smokeOrgId ?? "") || !uuid.test(projectProof?.ownerOrgId ?? "") ||
         projectProof.ownerOrgId.toLowerCase() === projectProof.smokeOrgId.toLowerCase() || ![403, 404].includes(projectProof?.apiStatus)) {
       scenarioFailures.push("takeoff evidence: foreign project fixture existence and distinct tenant ownership were not proven");
+    }
+  }
+  if (scenario === "s076") {
+    // The retained run must carry the exact observability gap: signal
+    // emission and threshold evaluation are not HTTP-observable, and a
+    // report that drops or softens that record cannot pass.
+    const gap = s076SloEvidence?.observabilityGap;
+    if (gap?.signalEmission !== "not-http-observable" ||
+        gap?.thresholdEvaluation !== "not-http-observable" ||
+        !String(gap?.detail ?? "").includes("slo.journey_completed") ||
+        !String(gap?.detail ?? "").includes("evaluateJourney")) {
+      scenarioFailures.push("SLO evidence: S076 observability gap for signal emission / threshold evaluation was not recorded exact");
     }
   }
   if (gate.evidence?.result !== "PASS") {
@@ -1074,6 +1113,7 @@ const metadata = {
     s055ContractEvidence: scenario === "s055" ? (s055ContractEvidence?.result ?? "FAIL") : null,
     s060TodayEvidence: scenario === "s060" ? (s060TodayEvidence?.result ?? "FAIL") : null,
     s065TakeoffEvidence: scenario === "s065" ? (s065TakeoffEvidence?.result ?? "FAIL") : null,
+    s076SloEvidence: scenario === "s076" ? (s076SloEvidence?.result ?? "FAIL") : null,
     viewports: Object.fromEntries(viewports.map((viewport) => [viewport.width, viewportResult(viewport.name)])),
   },
   screenshotCount: captured.length,
