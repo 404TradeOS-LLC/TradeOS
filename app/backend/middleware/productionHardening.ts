@@ -45,8 +45,11 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
     // so emission is guarded on the auth context requireAuth sets on
     // success (present by finish time): unauthenticated 401s must not
     // dilute journey availability, while authenticated 4xx/5xx stay in
-    // the population.
-    if ((req as Request & { auth?: unknown }).auth) {
+    // the population. A 5xx without an auth context is a server-side
+    // failure during authentication itself (e.g. the auth-context
+    // transaction failing in a database outage) — that is exactly the
+    // availability loss the error budget must see, so it emits too.
+    if ((req as Request & { auth?: unknown }).auth || res.statusCode >= 500) {
       emitJourneySignal({
         method: req.method,
         path: req.originalUrl,

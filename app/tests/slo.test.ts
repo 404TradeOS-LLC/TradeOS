@@ -163,6 +163,17 @@ describe("S076 SLO signal emission", () => {
       logSpy.mockClear();
       const serverError = runRequest({ userId: "u1" }, 500);
       expect(serverError[1]).toMatchObject({ journey: "today-and-projects", outcome: "server_error" });
+
+      // A 5xx before req.auth is set is a server-side failure during
+      // authentication (e.g. auth-context DB outage): it must consume
+      // the error budget, not vanish from the population.
+      logSpy.mockClear();
+      const authOutage = runRequest(undefined, 500);
+      expect(authOutage.map((entry) => entry.message)).toEqual([
+        "request.completed",
+        "slo.journey_completed",
+      ]);
+      expect(authOutage[1]).toMatchObject({ journey: "today-and-projects", outcome: "server_error" });
     } finally {
       logSpy.mockRestore();
     }
