@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-10-06
+last_verified: 2026-12-23
 source_of_truth: false
 related_code:
   - app/backend/start.ts
@@ -276,6 +276,49 @@ The frontend is a standard Next.js app that talks to the backend over `BACKEND_A
 
 Server components and server actions call the backend directly on the server.
 Client components use the same-origin proxy route so bearer tokens stay out of browser JavaScript.
+
+## Merge trains and staging promotion
+
+Adopted 2026-12-23 (founder direction: implement all five Vercel
+optimizations, stay on Hobby). Ready PRs land as **one merge train per
+hourly PR-queue run**, followed by **exactly one staging promotion per
+train** — never merge → promote → merge → promote.
+
+1. **Evaluate all first.** Before merging any PR, evaluate every open PR
+   against the full merge bar (non-draft, genuinely green required checks
+   on the exact head, current branch, zero unresolved threads, no stale
+   `CHANGES_REQUESTED` review standing, no do-not-merge hold, ADR-009
+   record where required) and record the train manifest: which PRs pass,
+   which are held and why, and the merge order.
+2. **Merge in dependency order in the same run:** base/stacked PRs before
+   their dependents, migration/schema PRs before code that depends on
+   them, then project-plan priority, then oldest-first. Re-verify the
+   full bar immediately before each merge; a PR made behind, conflicted,
+   or check-stale by an earlier train merge waits for the next train
+   unless it is updated and genuinely green on its new exact head within
+   the same run. A held PR does not block the rest of the train unless a
+   later PR depends on it. Do not enable auto-merge as a substitute for
+   the train — ready PRs land inside the run, not one-by-one outside it.
+3. **Promote staging exactly once, after the train closes.** From a fresh
+   worktree at `origin/staging`, merge `origin/main`, preserve the
+   nine-file staging delta exactly (137+/6−; verify with
+   `git diff --stat origin/main...HEAD` before pushing), push with an
+   explicit refspec (`HEAD:staging`), and verify the remote head with
+   `git ls-remote`. If the delta cannot be preserved exactly, stop and
+   record — never force it, and never attempt a second promotion in the
+   same run.
+4. **Alias repoint over rebuild.** Before any redeploy, retrigger, or
+   empty commit, check Vercel for an existing READY deployment of the
+   exact target staging SHA (both projects). If one exists, repoint the
+   staging alias(es) to it instead of rebuilding; rebuild only when no
+   READY deployment for the target SHA exists or it is in an error state.
+   An alias can stay pinned to an old build, so verify staging `/ready`
+   and `/health` report the target SHA afterwards.
+5. **Update `BETA_RC_DEPLOYMENT_SHA` once**, to the promoted staging SHA,
+   after `/ready` + `/health` verification. Respect the deployment guard
+   on a rolling-24h basis (Vercel's limit is rolling-24h, not
+   calendar-day; count with limit 100/project, not a 20-per-project list
+   cap; hold at 80+/reserve).
 
 ## Required environment variables
 
