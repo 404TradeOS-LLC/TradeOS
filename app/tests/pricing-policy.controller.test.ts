@@ -69,6 +69,14 @@ describe("pricingPolicyController", () => {
     { mode: "targetMargin", targetMarginPct: 99.995 },
     { mode: "markup", markupPct: 999.995 },
     { mode: "markup", markupPct: 20, overheadPct: 999.995 },
+    // Non-number JSON values must reject, never coerce to 0:
+    // null/"" /false would otherwise activate a silent 0% policy.
+    { mode: "markup", markupPct: null, activate: true },
+    { mode: "markup", markupPct: "" },
+    { mode: "markup", markupPct: false },
+    { mode: "markup", markupPct: "20" },
+    { mode: "targetMargin", targetMarginPct: null },
+    { mode: "markup", markupPct: 20, overheadPct: null },
   ])("rejects invalid create body %j before the service", async (body) => {
     await expect(pricingPolicyController.create(buildRequest("owner", body), buildResponse())).rejects.toThrow();
     expect(createPolicyMock).not.toHaveBeenCalled();

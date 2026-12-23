@@ -10,14 +10,14 @@ const service = new PricingPolicyService();
 // trips the column CHECK as a 500. The service stores the same
 // rounded value it validated.
 const roundsWithin = (max: number) => (value: number) => Math.round(value * 100) / 100 <= max;
-const percent = z.coerce.number().finite().min(0).refine(roundsWithin(999.99), {
+const percent = z.number().finite().min(0).refine(roundsWithin(999.99), {
   message: "must be at most 999.99 at two-decimal precision",
 });
 const createSchema = z
   .object({
     mode: z.enum(["markup", "targetMargin"]),
     markupPct: percent.optional(),
-    targetMarginPct: z.coerce
+    targetMarginPct: z
       .number()
       .finite()
       .min(0)
