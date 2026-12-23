@@ -56,6 +56,12 @@ if (scenario === "s054" && (!foreignOwnerEmail || !foreignOwnerPassword || !fore
   startupFailure("s054 requires BETA_FOREIGN_PROPOSAL_ID and BETA_FOREIGN_ESTIMATE_ID plus dedicated foreign owner credentials and organization UUID so the foreign proposal and estimate fixture existence can be proven before their denial.");
 }
 
+// S065 reuses the foreign project fixture and positive control; the
+// fixture's existence is proven by the foreign-owner positive control in
+// s065-takeoff-evidence.mjs, adjacent to its own denial probes.
+if (scenario === "s065" && (!foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId || !foreignProjectId)) {
+  startupFailure("s065 requires BETA_FOREIGN_PROJECT_ID plus dedicated foreign owner credentials and organization UUID so the foreign project fixture existence can be proven before its denial.");
+}
 if (scenario === "beta_pdf" && (!foreignOwnerEmail || !foreignOwnerPassword || !foreignOwnerOrgId || !foreignProposalId)) {
   startupFailure("beta_pdf requires dedicated foreign owner credentials, organization UUID and Proposal fixture.");
 }
