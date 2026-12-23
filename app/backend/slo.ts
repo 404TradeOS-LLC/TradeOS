@@ -12,8 +12,9 @@ import { logInfo } from "./logging";
 //
 // Leakage contract: a signal is built ONLY from the allowlisted fields
 // below — journey id, HTTP method, status code/class, duration, outcome,
-// and the journey's own thresholds. Raw paths, query strings, resource ids,
-// org/user ids, headers, bodies, and error text are never read into a
+// emission timestamp, and the journey's own thresholds. Raw paths, query
+// strings, resource ids, org/user ids, headers, bodies, and error text
+// are never read into a
 // signal, so customer data and secrets cannot leak through one. The
 // structured logger's redaction remains as defense in depth, not the
 // primary control. Leakage-negative tests live in app/tests/slo.test.ts.
@@ -139,6 +140,8 @@ export type SloOutcome = "success" | "client_error" | "server_error";
 
 export interface SloJourneySignal {
   journey: string;
+  /** ISO-8601 emission time; bounds evaluation to the rolling window. */
+  timestamp: string;
   method: string;
   statusCode: number;
   statusClass: "2xx" | "3xx" | "4xx" | "5xx" | "other";
@@ -181,7 +184,10 @@ function outcomeFor(statusCode: number): SloOutcome {
  * registered prefix is retained.
  */
 export function classifyJourney(path: string): SloJourney | undefined {
-  const pathname = path.split(/[?#]/, 1)[0] ?? "";
+  // Express routing is case-insensitive by default, so a request that
+  // reached a journey route as /API/V1/Projects/... is the same journey.
+  // Registered prefixes are lowercase; compare lowercased.
+  const pathname = (path.split(/[?#]/, 1)[0] ?? "").toLowerCase();
   return SLO_JOURNEYS.find((candidate) =>
     candidate.routePrefixes.some(
       (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
@@ -199,10 +205,13 @@ export function buildJourneySignal(input: {
   method: string;
   statusCode: number;
   durationMs: number;
+  /** Emission time; defaults to now. Injectable for window tests. */
+  timestamp?: Date;
 }): SloJourneySignal {
   const durationMs = Number(Math.max(0, input.durationMs).toFixed(1));
   return {
     journey: input.journey.id,
+    timestamp: (input.timestamp ?? new Date()).toISOString(),
     method: input.method.toUpperCase(),
     statusCode: input.statusCode,
     statusClass: statusClass(input.statusCode),
@@ -223,6 +232,7 @@ export function emitJourneySignal(input: {
   path: string;
   statusCode: number;
   durationMs: number;
+  timestamp?: Date;
 }): SloJourneySignal | undefined {
   try {
     const matched = classifyJourney(input.path);
@@ -282,20 +292,31 @@ export interface SloEvaluation {
 /**
  * Evaluate emitted journey signals against the journey's thresholds.
  * Pure and deterministic so staging evidence and unit tests evaluate the
- * exact same logic operators read in logs. Warning at >=50% budget
- * consumption (or a p95 breach); exhausted at >=100%.
+ * exact same logic operators read in logs. Only signals inside the
+ * rolling window (now - windowDays, now] count; older, future, or
+ * unparseable-timestamp signals are excluded. Warning at >=50% budget
+ * consumption (or a p95 breach); exhausted at >=100%. Thresholds compare
+ * the unrounded consumption; rounding is display-only, so a value just
+ * under a threshold cannot round up into the next status.
  */
 export function evaluateJourney(
   journeyDef: SloJourney,
   signals: readonly SloJourneySignal[],
+  now: Date = new Date(),
 ): SloEvaluation {
-  const own = signals.filter((signal) => signal.journey === journeyDef.id);
+  const windowStartMs = now.getTime() - journeyDef.windowDays * 24 * 60 * 60 * 1000;
+  const own = signals.filter((signal) => {
+    if (signal.journey !== journeyDef.id) return false;
+    const emittedMs = Date.parse(signal.timestamp);
+    return emittedMs > windowStartMs && emittedMs <= now.getTime();
+  });
   const serverErrors = own.filter((signal) => signal.outcome === "server_error").length;
   const clientErrors = own.filter((signal) => signal.outcome === "client_error").length;
   const samples = own.length;
   const errorRate = samples === 0 ? 0 : serverErrors / samples;
-  const errorBudgetConsumed =
-    journeyDef.errorBudgetRate === 0 ? 0 : Number((errorRate / journeyDef.errorBudgetRate).toFixed(4));
+  const errorBudgetConsumedRaw =
+    journeyDef.errorBudgetRate === 0 ? 0 : errorRate / journeyDef.errorBudgetRate;
+  const errorBudgetConsumed = Number(errorBudgetConsumedRaw.toFixed(4));
   const durations = own.map((signal) => signal.durationMs).sort((a, b) => a - b);
   const latencyP95Ms =
     durations.length === 0
@@ -305,9 +326,9 @@ export function evaluateJourney(
   const status: SloEvaluation["status"] =
     samples === 0
       ? "no_data"
-      : errorBudgetConsumed >= 1
+      : errorBudgetConsumedRaw >= 1
         ? "exhausted"
-        : errorBudgetConsumed >= 0.5 || latencyBreached
+        : errorBudgetConsumedRaw >= 0.5 || latencyBreached
           ? "warning"
           : "ok";
   return {

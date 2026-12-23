@@ -40,13 +40,20 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
     });
     // S076: allowlisted SLO journey signal (journey id/method/status/
     // duration only — never the raw path above). No-op for unmeasured
-    // paths and never throws into the measured journey.
-    emitJourneySignal({
-      method: req.method,
-      path: req.originalUrl,
-      statusCode: res.statusCode,
-      durationMs,
-    });
+    // paths and never throws into the measured journey. Journeys are
+    // authenticated surfaces, but requestLogger runs before requireAuth,
+    // so emission is guarded on the auth context requireAuth sets on
+    // success (present by finish time): unauthenticated 401s must not
+    // dilute journey availability, while authenticated 4xx/5xx stay in
+    // the population.
+    if ((req as Request & { auth?: unknown }).auth) {
+      emitJourneySignal({
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: res.statusCode,
+        durationMs,
+      });
+    }
   });
 
   next();

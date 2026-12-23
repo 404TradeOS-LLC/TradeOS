@@ -7,6 +7,8 @@ import {
   evaluateJourney,
   sloRegistrySummary,
 } from "../backend/slo";
+import { requestLogger } from "../backend/middleware/productionHardening";
+import type { Request, Response } from "express";
 
 const SIGNAL_KEYS = [
   "durationMs",
@@ -17,6 +19,7 @@ const SIGNAL_KEYS = [
   "outcome",
   "statusClass",
   "statusCode",
+  "timestamp",
 ];
 
 describe("S076 SLO journey registry", () => {
@@ -44,6 +47,9 @@ describe("S076 SLO journey registry", () => {
     expect(classifyJourney("/api/v1/projects/abc-123")?.id).toBe("today-and-projects");
     expect(classifyJourney("/api/v1/invoices/abc/payments")?.id).toBe("invoices-payments");
     expect(classifyJourney("/api/v1/estimates?org=secret-org")?.id).toBe("estimates");
+    // Express routing is case-insensitive by default; classification is too.
+    expect(classifyJourney("/API/V1/Projects/abc")?.id).toBe("today-and-projects");
+    expect(classifyJourney("/Api/V1/CUSTOMERS")?.id).toBe("customers");
     // Segment boundary: a longer sibling segment is not the journey prefix.
     expect(classifyJourney("/api/v1/projects-archive")).toBeUndefined();
     // Unauthenticated / unmeasured surfaces are not journeys.
@@ -58,10 +64,18 @@ describe("S076 SLO journey registry", () => {
 describe("S076 SLO signal emission", () => {
   it("builds an allowlisted signal with outcome and latency breach flagging", () => {
     const journey = SLO_JOURNEYS.find((candidate) => candidate.id === "invoices-payments")!;
-    const ok = buildJourneySignal({ journey, method: "post", statusCode: 201, durationMs: 120.04 });
+    const emittedAt = new Date("2026-12-23T00:00:00.000Z");
+    const ok = buildJourneySignal({
+      journey,
+      method: "post",
+      statusCode: 201,
+      durationMs: 120.04,
+      timestamp: emittedAt,
+    });
     expect(Object.keys(ok).sort()).toEqual(SIGNAL_KEYS);
     expect(ok).toMatchObject({
       journey: "invoices-payments",
+      timestamp: "2026-12-23T00:00:00.000Z",
       method: "POST",
       statusCode: 201,
       statusClass: "2xx",
@@ -104,6 +118,51 @@ describe("S076 SLO signal emission", () => {
         emitJourneySignal({ method: "GET", path: "/health", statusCode: 200, durationMs: 1 }),
       ).toBeUndefined();
       expect(logSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it("requestLogger emits journey signals only for authenticated requests", () => {
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const runRequest = (auth: unknown, statusCode: number) => {
+        let finish: (() => void) | undefined;
+        const req = {
+          method: "GET",
+          originalUrl: "/api/v1/projects/abc",
+          ip: "127.0.0.1",
+          ...(auth !== undefined ? { auth } : {}),
+        } as unknown as Request;
+        const res = {
+          locals: { requestId: "req-1" },
+          statusCode,
+          on: (_event: string, handler: () => void) => {
+            finish = handler;
+          },
+        } as unknown as Response;
+        requestLogger(req, res, jest.fn());
+        finish?.();
+        return logSpy.mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>);
+      };
+
+      // Unauthenticated 401 (requireAuth never set req.auth): request log
+      // only, no journey signal diluting availability.
+      const unauthenticated = runRequest(undefined, 401);
+      expect(unauthenticated.map((entry) => entry.message)).toEqual(["request.completed"]);
+
+      // Authenticated 4xx and 5xx stay in the journey population.
+      logSpy.mockClear();
+      const clientError = runRequest({ userId: "u1" }, 422);
+      expect(clientError.map((entry) => entry.message)).toEqual([
+        "request.completed",
+        "slo.journey_completed",
+      ]);
+      expect(clientError[1]).toMatchObject({ journey: "today-and-projects", outcome: "client_error" });
+
+      logSpy.mockClear();
+      const serverError = runRequest({ userId: "u1" }, 500);
+      expect(serverError[1]).toMatchObject({ journey: "today-and-projects", outcome: "server_error" });
     } finally {
       logSpy.mockRestore();
     }
@@ -165,16 +224,22 @@ describe("S076 leakage-negative checks", () => {
 describe("S076 error-budget evaluation", () => {
   const journey = SLO_JOURNEYS.find((candidate) => candidate.id === "customers")!;
 
-  function signals(successes: number, serverErrors: number, clientErrors = 0, durationMs = 100) {
+  function signals(
+    successes: number,
+    serverErrors: number,
+    clientErrors = 0,
+    durationMs = 100,
+    timestamp?: Date,
+  ) {
     return [
       ...Array.from({ length: successes }, () =>
-        buildJourneySignal({ journey, method: "GET", statusCode: 200, durationMs }),
+        buildJourneySignal({ journey, method: "GET", statusCode: 200, durationMs, timestamp }),
       ),
       ...Array.from({ length: serverErrors }, () =>
-        buildJourneySignal({ journey, method: "GET", statusCode: 500, durationMs }),
+        buildJourneySignal({ journey, method: "GET", statusCode: 500, durationMs, timestamp }),
       ),
       ...Array.from({ length: clientErrors }, () =>
-        buildJourneySignal({ journey, method: "GET", statusCode: 422, durationMs }),
+        buildJourneySignal({ journey, method: "GET", statusCode: 422, durationMs, timestamp }),
       ),
     ];
   }
@@ -211,6 +276,41 @@ describe("S076 error-budget evaluation", () => {
     expect(evaluation.latencyP95Ms).toBe(journey.latencyP95BudgetMs + 500);
     expect(evaluation.latencyBreached).toBe(true);
     expect(evaluation.status).toBe("warning");
+  });
+
+  it("counts only signals inside the rolling window", () => {
+    const now = new Date("2026-12-23T12:00:00.000Z");
+    const dayMs = 24 * 60 * 60 * 1000;
+    const inWindow = signals(10, 0, 0, 100, new Date(now.getTime() - 29 * dayMs));
+    const justInside = signals(1, 0, 0, 100, new Date(now.getTime() - 30 * dayMs + 1));
+    const atBoundary = signals(1, 0, 0, 100, new Date(now.getTime() - 30 * dayMs));
+    const stale = signals(0, 50, 0, 100, new Date(now.getTime() - 31 * dayMs));
+    const future = signals(0, 50, 0, 100, new Date(now.getTime() + dayMs));
+    const evaluation = evaluateJourney(
+      journey,
+      [...inWindow, ...justInside, ...atBoundary, ...stale, ...future],
+      now,
+    );
+    expect(evaluation.windowDays).toBe(30);
+    expect(evaluation.samples).toBe(11);
+    expect(evaluation.serverErrors).toBe(0);
+    expect(evaluation.status).toBe("ok");
+    // Everything stale => no_data, not an exhausted budget from old errors.
+    expect(evaluateJourney(journey, stale, now).status).toBe("no_data");
+  });
+
+  it("compares budget thresholds unrounded; rounding is display-only", () => {
+    // Customers: 99.5% target => 0.5% budget. 100/20,001 errors consumes
+    // 0.99995 of the budget — displays as 1.0 but is not exhausted yet.
+    const justUnder = evaluateJourney(journey, signals(19_901, 100));
+    expect(justUnder.samples).toBe(20_001);
+    expect(justUnder.errorBudgetConsumed).toBe(1);
+    expect(justUnder.status).toBe("warning");
+    // 100/20,000 is exactly the full budget.
+    const exactlyFull = evaluateJourney(journey, signals(19_900, 100));
+    expect(exactlyFull.samples).toBe(20_000);
+    expect(exactlyFull.errorBudgetConsumed).toBe(1);
+    expect(exactlyFull.status).toBe("exhausted");
   });
 
   it("ignores signals from other journeys", () => {
