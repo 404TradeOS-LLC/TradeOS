@@ -193,10 +193,32 @@ test("assigned-only scope qualifier stays visible on mobile", async () => {
   // name). The scope flag travels from the loader to a modifier class
   // that stays visible; non-scope helpers keep the mobile composition.
   assert.match(data, /helperScope: summaryValue\?\.scope\.source === "assigned_only"/);
+  // The field tasks-due count is likewise scoped (shared tasks on the
+  // viewer's assigned active jobs), so its qualifier carries the same
+  // scope flag; the organization-wide count does not (PR #1563 review).
+  assert.match(data, /id: "tasks-due"[^}]*helperScope: field/);
   assert.match(model, /helperScope\?: boolean/);
   assert.match(ui, /cn\("today-stat-helper", stat\.helperScope && "today-stat-helper-scope"\)/);
   const hidePosition = css.indexOf(".today-stat-helper{display:none}");
   const scopePosition = css.indexOf(".today-stat-helper-scope{display:block}");
   assert.ok(hidePosition >= 0 && scopePosition > hidePosition,
     "scope helper override follows the mobile hide rule so it wins");
+});
+
+test("breakpoint reorder preserves focus inside the moved blocks", async () => {
+  const ui = await read("./today-experience.tsx");
+  // PR #1563 review: crossing 1024px reorders the keyed hero/nav/Athena
+  // blocks, and moving a DOM node drops focus from its subtree (the
+  // Athena composer textarea upward, hero/nav links downward). The
+  // breakpoint sync captures the focused element before the state
+  // update; an effect keyed on the breakpoint restores it after the
+  // reorder commits, only if still connected and focus was lost.
+  const capturePosition = ui.indexOf("focusRestoreRef.current = active instanceof HTMLElement");
+  const updatePosition = ui.indexOf("setDesktopOverview(query.matches)");
+  assert.ok(capturePosition >= 0 && updatePosition > capturePosition,
+    "focused element is captured before the breakpoint state update");
+  assert.match(ui, /active !== document\.body/);
+  assert.match(ui, /element\?\.isConnected && document\.activeElement !== element/);
+  assert.match(ui, /element\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(ui, /\}, \[desktopOverview\]\);/);
 });

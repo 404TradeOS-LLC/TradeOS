@@ -188,13 +188,34 @@ export function TodayExperience({ data, initialView = "today", weather, crewGps 
   // active breakpoint — keyboard focus never jumps backward around
   // the composer, and reordering preserves Athena composer state.
   const [desktopOverview, setDesktopOverview] = useState(false);
+  // Reordering the keyed blocks moves their DOM nodes, which drops
+  // focus from whatever was focused inside a moved block (e.g. the
+  // Athena composer textarea crossing 1024px upward, hero/nav links
+  // crossing downward). Capture the focused element before the
+  // breakpoint state update and restore it after the reorder commits
+  // if it is still connected and focus was actually lost.
+  const focusRestoreRef = useRef<HTMLElement | null>(null);
+  const desktopOverviewRef = useRef(false);
   useEffect(() => {
     const query = window.matchMedia("(min-width: 1024px)");
-    const sync = () => setDesktopOverview(query.matches);
+    const sync = () => {
+      if (query.matches === desktopOverviewRef.current) return;
+      const active = document.activeElement;
+      focusRestoreRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+      desktopOverviewRef.current = query.matches;
+      setDesktopOverview(query.matches);
+    };
     sync();
     query.addEventListener("change", sync);
     return () => query.removeEventListener("change", sync);
   }, []);
+  useEffect(() => {
+    const element = focusRestoreRef.current;
+    focusRestoreRef.current = null;
+    if (element?.isConnected && document.activeElement !== element) {
+      element.focus({ preventScroll: true });
+    }
+  }, [desktopOverview]);
   const heroBlock = initialView === "today" ? <section key="today-hero" className="today-hero"><p className="today-eyebrow">Your day. Under control.</p><h1 className="mt-2 font-heading text-3xl font-semibold tracking-tight sm:text-4xl">Today<span className="text-primary">.</span></h1><p className="mt-2 text-xs text-muted-foreground">{new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date(now))} · {localTime(now, timeZone)}</p><p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground"><span className="font-medium text-foreground">{greeting}, {data.viewer.name}.</span>{" "}{attentionCount == null ? "Some attention sources are unavailable. Review the visible items before assuming everything is clear." : attentionCount > 0 ? `${attentionCount} items need attention. Start with the highest-priority action, then keep today's work moving.` : "No unresolved items in the available attention sources. Review today's work and your next commitments."}</p>{next ? <button className="today-primary mt-4" type="button" onClick={() => setSelected(next)}>{next.action}<ArrowRight size={16} /></button> : <Link href={data.viewer.presentation === "field" ? "/field" : "/dispatch"} className="today-primary mt-4">Review today’s work <ArrowRight size={16} /></Link>}</section> : <div key="today-hero" className="py-4"><Link href="/dashboard" className="text-sm text-muted-foreground hover:text-foreground">← Back to Today</Link><h1 className="mt-5 font-heading text-3xl font-semibold">{initialView === "attention" ? "Needs You" : "Today’s Work"}</h1><p className="mt-2 text-sm text-muted-foreground">{initialView === "attention" ? "Decisions and unresolved actions, ordered by urgency. Passive activity stays out of this queue." : "Scheduled work, assignments, and the next commitment."}</p></div>;
   const navBlock = <nav key="today-view-nav" className="today-view-nav" aria-label="Today views"><Link aria-current={initialView === "today" ? "page" : undefined} href="/dashboard">Overview</Link><Link aria-current={initialView === "attention" ? "page" : undefined} href="/dashboard/needs-you">Needs You <span>{attentionBadge}</span></Link><Link aria-current={initialView === "work" ? "page" : undefined} href="/dashboard/work">Today’s Work</Link><span className="ml-auto hidden text-xs text-muted-foreground sm:block">Snapshot {localTime(data.generatedAt, timeZone)}</span></nav>;
   const athenaBlock = initialView === "today" ? <div key="today-athena" className="today-athena">{data.athenaEnabled ? <AthenaWorkspace key={data.viewer.estimateHandoffIdentity ?? "no-estimate-handoff"} selectedScope={{ page: "/dashboard" }} scopeOptions={buildAthenaScopeOptions(data)} compact composerPlaceholder="Ask Athena about your business or describe work to estimate…" startHere={data.attention.slice(0, 3).map(item => item.action)} canCreateEstimate={canUseUniversalCreate("estimate", data.viewer.role, data.athenaEnabled)} estimateHandoffIdentity={data.viewer.estimateHandoffIdentity} /> : <div className="today-panel p-4 sm:p-5"><p className="text-sm text-muted-foreground">Athena is unavailable for this workspace. Your operational records remain available.</p></div>}</div> : null;
