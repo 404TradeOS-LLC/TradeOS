@@ -350,6 +350,249 @@ export function evaluateJourney(
   };
 }
 
+// S094 — Critical workflow performance budgets.
+//
+// Bounded percentile budgets over the S076 registry: one p50/p95 budget per
+// named journey (the S076 p95 value is the starting p95 budget, referenced
+// from the journey definition so it can never drift or silently loosen;
+// p50 starts at half the p95 budget), Costbook search cold (first-hit per
+// distinct term), warm, and concurrent budgets, and rendered Today loading
+// budgets at the certified 1440/390 viewports. Every budget carries an
+// explicit sample floor — below the floor the verdict is `no_data`, never a
+// pass — a named regression owner, and an explicit failure threshold.
+// Measurement is synthetic-fixture only (bounded `s094` Beta Evidence
+// scenario, synthetic TEST Org on staging, exact SHA correlation); this
+// module only defines budgets and the pure evaluation both the scenario
+// and unit tests share. Threshold action preserves the S076 contract:
+// owner review in the hourly PR-queue/incident process, repair PR,
+// recorded verdict; no paging, no notification, no vendor, no spend.
+// Loosening any budget or floor requires founder review (S094 boundary).
+
+export type PerformanceBudgetKind =
+  | "journey"
+  | "costbook-search-cold"
+  | "costbook-search-warm"
+  | "costbook-search-concurrent"
+  | "rendered-loading";
+
+export interface PerformanceBudget {
+  /** Stable budget identifier recorded in evidence reports. */
+  id: string;
+  kind: PerformanceBudgetKind;
+  /** S076 journey this budget belongs to, when journey-scoped. */
+  journeyId: string | null;
+  /** Human-readable budget name for docs and evidence. */
+  name: string;
+  /** Median budget in milliseconds. */
+  p50BudgetMs: number;
+  /** p95 budget in milliseconds (nearest-rank over the sample set). */
+  p95BudgetMs: number;
+  /**
+   * Minimum samples before a verdict exists. Below the floor the status
+   * is `no_data` — never a pass — however fast the samples were.
+   */
+  sampleFloor: number;
+  /** Named regression owner accountable for a breach of this budget. */
+  regressionOwner: string;
+  /** Explicit failure threshold; a breach fails the evidence scenario. */
+  failureThreshold: string;
+  /** What the owner does on breach. No paging (S076 contract). */
+  thresholdAction: string;
+}
+
+function failureThreshold(p50BudgetMs: number, p95BudgetMs: number, sampleFloor: number): string {
+  return (
+    `Fail when nearest-rank p50 > ${p50BudgetMs} ms or p95 > ${p95BudgetMs} ms ` +
+    `over at least ${sampleFloor} samples; below ${sampleFloor} samples the verdict ` +
+    `is no_data, never a pass.`
+  );
+}
+
+function budget(
+  partial: Omit<PerformanceBudget, "regressionOwner" | "failureThreshold" | "thresholdAction">,
+): PerformanceBudget {
+  return {
+    ...partial,
+    regressionOwner: OWNER,
+    failureThreshold: failureThreshold(partial.p50BudgetMs, partial.p95BudgetMs, partial.sampleFloor),
+    thresholdAction: REVIEW_ACTION,
+  };
+}
+
+// Journey budgets derive from SLO_JOURNEYS so the p95 budget is the S076
+// value by construction. Sample floor 20: nearest-rank p95 at n=20 is the
+// 19th ordered sample, so one slow outlier is visible without dominating.
+const JOURNEY_BUDGETS: PerformanceBudget[] = SLO_JOURNEYS.map((journeyDef) =>
+  budget({
+    id: `journey-${journeyDef.id}`,
+    kind: "journey",
+    journeyId: journeyDef.id,
+    name: `${journeyDef.name} (authenticated read)`,
+    p50BudgetMs: journeyDef.latencyP95BudgetMs / 2,
+    p95BudgetMs: journeyDef.latencyP95BudgetMs,
+    sampleFloor: 20,
+  }),
+);
+
+// Costbook search budgets anchor to the estimates journey (which owns the
+// /api/v1/costbook prefix): warm and concurrent search must hold the
+// journey p95; cold first-hit search (first query for a distinct term,
+// catalog/cache cold for that term) gets a wider starting budget because
+// it pays first-touch catalog cost. True instance cold start is not
+// seedable from an evidence runner and is recorded gap-exact there.
+const ESTIMATES_P95_MS =
+  SLO_JOURNEYS.find((journeyDef) => journeyDef.id === "estimates")?.latencyP95BudgetMs ?? 3_000;
+
+export const PERFORMANCE_BUDGETS: readonly PerformanceBudget[] = [
+  ...JOURNEY_BUDGETS,
+  budget({
+    id: "costbook-search-cold",
+    kind: "costbook-search-cold",
+    journeyId: "estimates",
+    name: "Costbook search, cold first-hit per distinct term",
+    p50BudgetMs: 2_000,
+    p95BudgetMs: 4_000,
+    sampleFloor: 10,
+  }),
+  budget({
+    id: "costbook-search-warm",
+    kind: "costbook-search-warm",
+    journeyId: "estimates",
+    name: "Costbook search, warm repeat query",
+    p50BudgetMs: ESTIMATES_P95_MS / 2,
+    p95BudgetMs: ESTIMATES_P95_MS,
+    sampleFloor: 20,
+  }),
+  budget({
+    id: "costbook-search-concurrent",
+    kind: "costbook-search-concurrent",
+    journeyId: "estimates",
+    name: "Costbook search, concurrent (10 in flight)",
+    p50BudgetMs: ESTIMATES_P95_MS / 2,
+    p95BudgetMs: ESTIMATES_P95_MS,
+    sampleFloor: 30,
+  }),
+  // Rendered loading: full Today page load (navigation to rendered
+  // dashboard) at the certified desktop/phone viewports. Wider than any
+  // single API budget because it includes document, assets, and render;
+  // floor 5 loads per viewport keeps the scenario bounded.
+  budget({
+    id: "rendered-today-1440",
+    kind: "rendered-loading",
+    journeyId: "today-and-projects",
+    name: "Rendered Today loading at 1440px viewport",
+    p50BudgetMs: 2_500,
+    p95BudgetMs: 5_000,
+    sampleFloor: 5,
+  }),
+  budget({
+    id: "rendered-today-390",
+    kind: "rendered-loading",
+    journeyId: "today-and-projects",
+    name: "Rendered Today loading at 390px viewport",
+    p50BudgetMs: 2_500,
+    p95BudgetMs: 5_000,
+    sampleFloor: 5,
+  }),
+];
+
+/**
+ * Nearest-rank percentile over a sample set: the smallest sample at or
+ * above the p-th percentile rank. Returns null for an empty set. Pure;
+ * the s094 evidence lib mirrors this exact math.
+ */
+export function nearestRankPercentile(samplesMs: readonly number[], percentile: number): number | null {
+  if (samplesMs.length === 0) return null;
+  const sorted = [...samplesMs].sort((a, b) => a - b);
+  const rank = Math.min(sorted.length, Math.max(1, Math.ceil((percentile / 100) * sorted.length)));
+  return sorted[rank - 1] ?? null;
+}
+
+export interface PerformanceBudgetEvaluation {
+  budget: string;
+  kind: PerformanceBudgetKind;
+  journeyId: string | null;
+  regressionOwner: string;
+  /** Raw sample count retained with the verdict. */
+  samples: number;
+  sampleFloor: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  p50BudgetMs: number;
+  p95BudgetMs: number;
+  failureThreshold: string;
+  thresholdAction: string;
+  /** `no_data` below the sample floor — never a pass. */
+  status: "pass" | "breach" | "no_data";
+}
+
+/**
+ * Evaluate measured samples (milliseconds) against one budget. Pure and
+ * deterministic so staging evidence and unit tests share the verdict
+ * logic. A forced-breach sample set fails closed as `breach`.
+ */
+export function evaluatePerformanceBudget(
+  budgetDef: PerformanceBudget,
+  samplesMs: readonly number[],
+): PerformanceBudgetEvaluation {
+  const p50Ms = nearestRankPercentile(samplesMs, 50);
+  const p95Ms = nearestRankPercentile(samplesMs, 95);
+  const status: PerformanceBudgetEvaluation["status"] =
+    samplesMs.length < budgetDef.sampleFloor
+      ? "no_data"
+      : (p50Ms !== null && p50Ms > budgetDef.p50BudgetMs) ||
+          (p95Ms !== null && p95Ms > budgetDef.p95BudgetMs)
+        ? "breach"
+        : "pass";
+  return {
+    budget: budgetDef.id,
+    kind: budgetDef.kind,
+    journeyId: budgetDef.journeyId,
+    regressionOwner: budgetDef.regressionOwner,
+    samples: samplesMs.length,
+    sampleFloor: budgetDef.sampleFloor,
+    p50Ms: p50Ms === null ? null : Number(p50Ms.toFixed(1)),
+    p95Ms: p95Ms === null ? null : Number(p95Ms.toFixed(1)),
+    p50BudgetMs: budgetDef.p50BudgetMs,
+    p95BudgetMs: budgetDef.p95BudgetMs,
+    failureThreshold: budgetDef.failureThreshold,
+    thresholdAction: budgetDef.thresholdAction,
+    status,
+  };
+}
+
+/**
+ * Budget registry summary published on the readiness surface beside the
+ * S076 journey summary so retained s094 evidence can verify budgets,
+ * floors, and regression owners at the exact deployed SHA. Registry
+ * constants only: no customer data, no secrets, no runtime state.
+ */
+export function performanceBudgetSummary(): Array<{
+  budget: string;
+  kind: PerformanceBudgetKind;
+  journeyId: string | null;
+  name: string;
+  p50BudgetMs: number;
+  p95BudgetMs: number;
+  sampleFloor: number;
+  regressionOwner: string;
+  failureThreshold: string;
+  thresholdAction: string;
+}> {
+  return PERFORMANCE_BUDGETS.map((budgetDef) => ({
+    budget: budgetDef.id,
+    kind: budgetDef.kind,
+    journeyId: budgetDef.journeyId,
+    name: budgetDef.name,
+    p50BudgetMs: budgetDef.p50BudgetMs,
+    p95BudgetMs: budgetDef.p95BudgetMs,
+    sampleFloor: budgetDef.sampleFloor,
+    regressionOwner: budgetDef.regressionOwner,
+    failureThreshold: budgetDef.failureThreshold,
+    thresholdAction: budgetDef.thresholdAction,
+  }));
+}
+
 /**
  * Registry summary published on the readiness surface so retained staging
  * evidence can verify named journeys, thresholds, and owners — and run

@@ -136,6 +136,38 @@ checks on the report, and named regression ownership present for every
 budget. Unseedable/unobservable legs are gap-exact with same-SHA test proof,
 never asserted around.
 
+## Implementation (2026-12-23, local commit; evidence pending)
+
+Implemented on branch `feat/s094-critical-workflow-performance-budgets`
+(local only at first commit — deployment guard; push/PR/staging promotion/
+evidence dispatch follow once guard capacity returns):
+
+- Budget registry `PERFORMANCE_BUDGETS` in `app/backend/slo.ts`, published
+  on `/ready` as `slo.performanceBudgets`: one p50/p95 budget per S076
+  journey (p95 is the S076 value by construction, p50 = half the p95,
+  sample floor 20), Costbook search cold first-hit (p50 2000 ms / p95
+  4000 ms, floor 10 distinct terms), warm (1500/3000, floor 20),
+  concurrent 10-in-flight (1500/3000, floor 30), and rendered Today
+  loading at 1440/390 (2500/5000, floor 5 loads each). Every budget names
+  its regression owner (Billy Showalter, founder — the S076 owner) and an
+  explicit failure threshold; below the sample floor the verdict is
+  `no_data`, never a pass. Pure evaluation (`nearestRankPercentile`,
+  `evaluatePerformanceBudget`) is shared by unit tests and mirrored in
+  the evidence lib.
+- Bounded `s094` Beta Evidence scenario
+  (`app/scripts/beta-evidence/s094-performance-evidence.mjs` + pure
+  contract `lib/s094-performance.mjs`), registered in the runner, capture,
+  artifact validator, and `beta-evidence.yml` (smoke-org pin only, exact
+  SHA correlation). It samples journeys/Costbook/rendered surfaces on the
+  synthetic TEST Org, retains raw samples and counts, proves forced
+  breach fails closed and below-floor is `no_data`, and records the
+  instance-cold leg gap-exact (`costbook-instance-cold-not-seedable`):
+  cold is measured first-hit per distinct term because true serverless
+  instance cold start cannot be seeded from the runner.
+- No schema/migration, vendor, spend, paging, or production load. S094
+  stays `READY` until the retained staging evidence run passes at the
+  exact promoted SHA.
+
 ## Required implementation validation
 
 Focused registry/scenario tests (percentile math, sample-floor `no_data`,

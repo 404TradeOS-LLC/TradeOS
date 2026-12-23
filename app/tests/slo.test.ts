@@ -1,10 +1,14 @@
 import {
+  PERFORMANCE_BUDGETS,
   SLO_JOURNEYS,
   buildDependencySignals,
   buildJourneySignal,
   classifyJourney,
   emitJourneySignal,
   evaluateJourney,
+  evaluatePerformanceBudget,
+  nearestRankPercentile,
+  performanceBudgetSummary,
   sloRegistrySummary,
 } from "../backend/slo";
 import { requestLogger } from "../backend/middleware/productionHardening";
@@ -330,5 +334,95 @@ describe("S076 error-budget evaluation", () => {
     const evaluation = evaluateJourney(journey, [foreign]);
     expect(evaluation.samples).toBe(0);
     expect(evaluation.status).toBe("no_data");
+  });
+});
+
+describe("S094 critical workflow performance budgets", () => {
+  it("defines a p50/p95 budget per journey anchored to the S076 p95, plus Costbook and rendered budgets", () => {
+    const ids = PERFORMANCE_BUDGETS.map((budget) => budget.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const journey of SLO_JOURNEYS) {
+      const budget = PERFORMANCE_BUDGETS.find((candidate) => candidate.id === `journey-${journey.id}`)!;
+      expect(budget).toBeDefined();
+      expect(budget.kind).toBe("journey");
+      expect(budget.journeyId).toBe(journey.id);
+      // S076 p95 is the starting budget by construction — never loosened.
+      expect(budget.p95BudgetMs).toBe(journey.latencyP95BudgetMs);
+      expect(budget.p50BudgetMs).toBe(journey.latencyP95BudgetMs / 2);
+      expect(budget.sampleFloor).toBe(20);
+    }
+    const byId = new Map(PERFORMANCE_BUDGETS.map((budget) => [budget.id, budget]));
+    expect(byId.get("costbook-search-cold")).toMatchObject({ p50BudgetMs: 2_000, p95BudgetMs: 4_000, sampleFloor: 10 });
+    expect(byId.get("costbook-search-warm")).toMatchObject({ p50BudgetMs: 1_500, p95BudgetMs: 3_000, sampleFloor: 20 });
+    expect(byId.get("costbook-search-concurrent")).toMatchObject({ p50BudgetMs: 1_500, p95BudgetMs: 3_000, sampleFloor: 30 });
+    expect(byId.get("rendered-today-1440")).toMatchObject({ p50BudgetMs: 2_500, p95BudgetMs: 5_000, sampleFloor: 5 });
+    expect(byId.get("rendered-today-390")).toMatchObject({ p50BudgetMs: 2_500, p95BudgetMs: 5_000, sampleFloor: 5 });
+    for (const budget of PERFORMANCE_BUDGETS) {
+      expect(budget.regressionOwner.length).toBeGreaterThan(0);
+      expect(budget.failureThreshold).toMatch(/no_data, never a pass/);
+      expect(budget.thresholdAction).toMatch(/no page or notification/i);
+      expect(budget.p50BudgetMs).toBeLessThan(budget.p95BudgetMs);
+      expect(budget.sampleFloor).toBeGreaterThan(0);
+    }
+  });
+
+  it("computes nearest-rank percentiles exactly", () => {
+    expect(nearestRankPercentile([], 95)).toBeNull();
+    expect(nearestRankPercentile([42], 50)).toBe(42);
+    const samples = Array.from({ length: 20 }, (_, index) => (index + 1) * 100);
+    expect(nearestRankPercentile(samples, 50)).toBe(1_000);
+    expect(nearestRankPercentile(samples, 95)).toBe(1_900);
+    expect(nearestRankPercentile([...samples].reverse(), 95)).toBe(1_900);
+  });
+
+  it("reports no_data below the sample floor, never a pass", () => {
+    const budget = PERFORMANCE_BUDGETS[0]!;
+    const belowFloor = evaluatePerformanceBudget(
+      budget,
+      Array.from({ length: budget.sampleFloor - 1 }, () => 1),
+    );
+    expect(belowFloor.status).toBe("no_data");
+    expect(belowFloor.samples).toBe(budget.sampleFloor - 1);
+    expect(evaluatePerformanceBudget(budget, []).status).toBe("no_data");
+  });
+
+  it("fails closed on a forced breach and passes within budget", () => {
+    const budget = PERFORMANCE_BUDGETS[0]!;
+    const breached = evaluatePerformanceBudget(
+      budget,
+      Array.from({ length: budget.sampleFloor }, () => budget.p95BudgetMs + 1),
+    );
+    expect(breached.status).toBe("breach");
+    expect(breached.p95Ms).toBe(budget.p95BudgetMs + 1);
+    expect(breached.regressionOwner).toBe(budget.regressionOwner);
+    const passing = evaluatePerformanceBudget(
+      budget,
+      Array.from({ length: budget.sampleFloor }, () => 100),
+    );
+    expect(passing.status).toBe("pass");
+    expect(passing.samples).toBe(budget.sampleFloor);
+  });
+
+  it("publishes a leakage-free budget summary for the readiness surface", () => {
+    const summary = performanceBudgetSummary();
+    expect(summary).toHaveLength(PERFORMANCE_BUDGETS.length);
+    const serialized = JSON.stringify(summary);
+    expect(serialized).not.toMatch(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i);
+    expect(serialized).not.toMatch(/https?:\/\//i);
+    expect(serialized).not.toContain("?");
+    for (const entry of summary) {
+      expect(Object.keys(entry).sort()).toEqual([
+        "budget",
+        "failureThreshold",
+        "journeyId",
+        "kind",
+        "name",
+        "p50BudgetMs",
+        "p95BudgetMs",
+        "regressionOwner",
+        "sampleFloor",
+        "thresholdAction",
+      ]);
+    }
   });
 });
