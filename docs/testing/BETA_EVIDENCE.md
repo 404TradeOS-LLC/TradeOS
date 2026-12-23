@@ -20,7 +20,7 @@ staging evidence at all: on the staging path the resolver no longer
 consults the variable — it is set but updated only out-of-band (no workflow
 sets it), and a stale value used to fail every staging push before any live
 check ran. The variable is still consulted, as defence in depth, when
-`require_sha_correlation` is set (`s052`, `s053`, `s054`, `s055`, `s056`, `s057`, `s058`, `s060`, `s064`, `s065`, `s066`, `s067`, `s076`, `beta_pdf`): if it is
+`require_sha_correlation` is set (`s052`, `s053`, `s054`, `s055`, `s056`, `s057`, `s058`, `s060`, `s064`, `s065`, `s066`, `s067`, `s076`, `s077`, `beta_pdf`): if it is
 supplied there and conflicts, the resolver still refuses it.
 `rc-target.json` records `shaCorrelationSource=live-staging-web-api`. Preview correlation retains its
 existing configured-metadata path. This is live configuration/source binding,
@@ -84,6 +84,21 @@ secret). Signal emission (`slo.journey_completed` log lines) and
 HTTP-observable; the retained report records that gap verbatim and the
 validator fails a report that drops it. See
 `docs/testing/S076_SLO_EVIDENCE.md`.
+
+The workflow also supports an opt-in `s077` scenario for retry and
+dead-letter operator-controls certification. It is staging-only and
+certification-only: redacted owner/admin inspect, seeded synthetic
+invite/portal email legs (pending dispatch-now single-send and/or
+terminal mark-reviewed never-resend over the real settled state),
+password-reset invisibility, Athena replay when a dead letter exists,
+supplier re-run/job-runs ledger, technician 403 and foreign-tenant
+denial, and the operations page at four viewports, reusing the S056
+technician and foreign-owner fixtures (no new secret). Operator
+mutations must be enabled on staging for the run. Legs that cannot be
+seeded or observed over HTTP (audit rows, flag-off 404, Athena replay
+with no subscriber, supplier rerun with no configured target) are
+recorded verbatim as gap records and the validator fails a report that
+drops them. See `docs/testing/S077_OPERATOR_EVIDENCE.md`.
 
 The workflow also supports an opt-in `s054` scenario for proposal and
 customer acceptance certification. It is certification-only: it reuses the
@@ -419,7 +434,7 @@ export BETA_EXPECTED_ENVIRONMENT=preview
 export BETA_SMOKE_EMAIL="<rc smoke identity>"
 export BETA_SMOKE_PASSWORD="<rc smoke password>"
 export BETA_SMOKE_ORG_LABEL="TradeOS Beta Smoke"
-export BETA_SMOKE_ORG_ID="<smoke organization UUID; required for s054/s055/s056/s057/s058/s060/s064/s065/s066/s067/s076>"
+export BETA_SMOKE_ORG_ID="<smoke organization UUID; required for s054/s055/s056/s057/s058/s060/s064/s065/s066/s067/s076/s077>"
 export BETA_RC_SUPABASE_PROJECT_REF="<non-production project ref>"
 export BETA_RC_FOREIGN_PROJECT_ID="<a project id in another synthetic tenant>"
 
@@ -1003,6 +1018,7 @@ beta-evidence/
   s066-field-workspace-report.json # present for s066 scenario
   s067-schedule-visit-report.json  # present for s067 scenario
   s076-slo-report.json             # present for s076 scenario
+  s077-operator-report.json        # present for s077 scenario
   1440/ screenshots/ capture-report.json workflow-records.json
   1024/ ...
   768/  ...
