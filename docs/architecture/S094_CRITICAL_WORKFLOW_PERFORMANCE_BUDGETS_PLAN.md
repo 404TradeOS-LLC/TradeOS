@@ -139,8 +139,8 @@ never asserted around.
 ## Required implementation validation
 
 Focused registry/scenario tests (percentile math, sample-floor `no_data`,
-breach failure, cold/warm separation, leakage-negative); `cd app && npm
-test && npm run lint && npm run build`; `cd web && npm test && npm run lint
-&& npm run build` if web surfaces change; `npm run docs:check -- --base
+breach failure, cold/warm separation, leakage-negative); `(cd app && npm
+test && npm run lint && npm run build)`; `(cd web && npm test && npm run
+lint && npm run build)` if web surfaces change; `npm run docs:check -- --base
 origin/main`; `npm run pr:test`; `npm run docs:test`; `git diff --check`;
 `node scripts/sprint-state-check.mjs`.
