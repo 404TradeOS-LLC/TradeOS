@@ -45,6 +45,7 @@ on:
           - s065
           - s066
           - s067
+          - s076
           - beta_pdf
       rc_base_url:
         description: Approved non-production RC base URL (tradeos-costbook-web-*.vercel.app)
@@ -160,10 +161,10 @@ jobs:
       BETA_SMOKE_ORG_ID: ${{ inputs.smoke_org_id }}
       BETA_USE_TEST_ORG: ${{ inputs.use_test_org }}
       BETA_EXPECTED_SHA: ${{ inputs.expected_sha }}
-      BETA_REQUIRE_SHA_CORRELATION: ${{ inputs.scenario == 's052' || inputs.scenario == 's053' || inputs.scenario == 's054' || inputs.scenario == 's055' || inputs.scenario == 's056' || inputs.scenario == 's057' || inputs.scenario == 's058' || inputs.scenario == 's060' || inputs.scenario == 's064' || inputs.scenario == 's065' || inputs.scenario == 's066' || inputs.scenario == 's067' || inputs.scenario == 'beta_pdf' || inputs.require_sha_correlation }}
+      BETA_REQUIRE_SHA_CORRELATION: ${{ inputs.scenario == 's052' || inputs.scenario == 's053' || inputs.scenario == 's054' || inputs.scenario == 's055' || inputs.scenario == 's056' || inputs.scenario == 's057' || inputs.scenario == 's058' || inputs.scenario == 's060' || inputs.scenario == 's064' || inputs.scenario == 's065' || inputs.scenario == 's066' || inputs.scenario == 's067' || inputs.scenario == 's076' || inputs.scenario == 'beta_pdf' || inputs.require_sha_correlation }}
       BETA_RC_DEPLOYMENT_URL: ${{ vars.BETA_RC_DEPLOYMENT_URL }}
       # BETA_RC_DEPLOYMENT_SHA is consulted only when
-      # BETA_REQUIRE_SHA_CORRELATION is true (s052/s053/s054/s055/s056/s057/s058/s060/s064/s065/s066/s067/beta_pdf); the
+      # BETA_REQUIRE_SHA_CORRELATION is true (s052/s053/s054/s055/s056/s057/s058/s060/s064/s065/s066/s067/s076/beta_pdf); the
       # staging path ignores it and proves the SHA from live runtime
       # identity instead. The variable is set but updated only out-of-band.
       BETA_RC_DEPLOYMENT_SHA: ${{ vars.BETA_RC_DEPLOYMENT_SHA }}
@@ -281,7 +282,7 @@ jobs:
             echo "| BETA_RC_S056_TECHNICIAN_PASSWORD | ${HAS_S056_TECHNICIAN_PASSWORD} |"
             echo "| S056 technician identity | $([ "${HAS_S056_TECHNICIAN_EMAIL}" = "true" ] && [ "${HAS_S056_TECHNICIAN_PASSWORD}" = "true" ] && echo true || echo false) |"
             echo "| BETA_RC_FOREIGN_JOB_ID (required for s056/s057/s060/s066/s067) | ${HAS_FOREIGN_JOB} |"
-            echo "| smoke_org_id / BETA_SMOKE_ORG_ID (required for s054/s055/s056/s057/s058/s060/s064/s065/s066/s067) | ${HAS_SMOKE_ORG_ID} |"
+            echo "| smoke_org_id / BETA_SMOKE_ORG_ID (required for s054/s055/s056/s057/s058/s060/s064/s065/s066/s067/s076) | ${HAS_SMOKE_ORG_ID} |"
             echo "| BETA_RC_FOREIGN_PROPOSAL_ID (required for s054) | ${HAS_FOREIGN_PROPOSAL} |"
             echo "| BETA_RC_FOREIGN_ESTIMATE_ID (required for s054/s064) | ${HAS_FOREIGN_ESTIMATE} |"
             echo "| S055 technician identity | $([ "${HAS_S056_TECHNICIAN_EMAIL}" = "true" ] && [ "${HAS_S056_TECHNICIAN_PASSWORD}" = "true" ] && echo true || echo false) |"
@@ -336,6 +337,9 @@ jobs:
             for flag in "$HAS_S056_TECHNICIAN_EMAIL" "$HAS_S056_TECHNICIAN_PASSWORD" "$HAS_FOREIGN_PROJECT_S052" "$HAS_SMOKE_ORG_ID" "$HAS_FOREIGN_OWNER_EMAIL" "$HAS_FOREIGN_OWNER_PASSWORD" "$HAS_FOREIGN_OWNER_ORG"; do
               [ "$flag" = "true" ] || missing=1
             done
+          fi
+          if [ "$BETA_SCENARIO" = "s076" ]; then
+            [ "$HAS_SMOKE_ORG_ID" = "true" ] || missing=1
           fi
           if [ "$BETA_SCENARIO" = "beta_pdf" ]; then
             for flag in "$HAS_FOREIGN_CUSTOMER" "$HAS_FOREIGN_PROJECT_S052" "$HAS_FOREIGN_ESTIMATE" "$HAS_FOREIGN_PROPOSAL" "$HAS_FOREIGN_OWNER_EMAIL" "$HAS_FOREIGN_OWNER_PASSWORD" "$HAS_FOREIGN_OWNER_ORG"; do
@@ -486,6 +490,12 @@ jobs:
               fail=1
             fi
           fi
+          if [ "$BETA_SCENARIO" = "s076" ]; then
+            if [ -z "${BETA_SMOKE_ORG_ID}" ]; then
+              echo "::error::smoke_org_id (BETA_SMOKE_ORG_ID) is required for s076; label-only tenant configuration cannot certify SLO instrumentation against the synthetic TEST Org."
+              fail=1
+            fi
+          fi
           if [ "$BETA_SCENARIO" = "s053" ] && [ -z "${BETA_FOREIGN_ESTIMATE_ID}" ]; then
             echo "::error::BETA_RC_FOREIGN_ESTIMATE_ID is required for the s053 scenario so a foreign Athena draft request can be denied explicitly."
             fail=1
@@ -579,6 +589,10 @@ jobs:
       - name: Capture S067 scheduling and visit continuity evidence
         if: ${{ inputs.mode == 'full' && inputs.scenario == 's067' }}
         run: node scripts/beta-evidence/s067-schedule-visit-evidence.mjs
+
+      - name: Capture S076 SLO instrumentation evidence
+        if: ${{ inputs.mode == 'full' && inputs.scenario == 's076' }}
+        run: node scripts/beta-evidence/s076-slo-evidence.mjs
 
       - name: Validate artifacts and write metadata
         if: ${{ always() && inputs.mode == 'full' }}
