@@ -438,4 +438,29 @@ describe("explicit apply only", () => {
     await engine.setPricingMode({ estimateId: "estimate-1", orgId: "org-1", mode: "markup", markupPct: 15 });
     expect(state.estimate).toMatchObject({ profitPct: 15, appliedPricingPolicyId: null, appliedMarkupPct: null });
   });
+
+  it("tax-only save resending unchanged overhead keeps the snapshot; changed overhead clears it", async () => {
+    const v1 = await service.createPolicy(owner, {
+      mode: "markup",
+      markupPct: 25,
+      overheadPct: 10,
+      activate: true,
+    });
+    await service.applyToEstimate(owner, "estimate-1", v1.id);
+    const engine = new EstimateEngineService();
+    // Builder overhead/tax save always sends both fields.
+    await engine.updateEstimate({ estimateId: "estimate-1", orgId: "org-1", overheadPct: 10, taxPct: 6 });
+    expect(state.estimate).toMatchObject({
+      overheadPct: 10,
+      taxPct: 6,
+      appliedPricingPolicyId: v1.id,
+      appliedOverheadPct: 10,
+    });
+    await engine.updateEstimate({ estimateId: "estimate-1", orgId: "org-1", overheadPct: 12, taxPct: 6 });
+    expect(state.estimate).toMatchObject({
+      overheadPct: 12,
+      appliedPricingPolicyId: null,
+      appliedOverheadPct: null,
+    });
+  });
 });

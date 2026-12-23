@@ -594,15 +594,26 @@ export class EstimateEngineService {
     };
     // S081: a manual overhead edit means the estimate is no longer
     // priced under the applied policy snapshot; clear it so provenance
-    // never describes pricing that is no longer on the estimate.
+    // never describes pricing that is no longer on the estimate. The
+    // builder's overhead/tax save always sends both fields, so only an
+    // overhead value that actually changes clears the snapshot — a
+    // tax-only save resending the same overhead keeps provenance.
     if (input.overheadPct !== undefined) {
-      data.appliedPricingPolicyId = null;
-      data.appliedPricingPolicyVersion = null;
-      data.appliedPricingMode = null;
-      data.appliedMarkupPct = null;
-      data.appliedTargetMarginPct = null;
-      data.appliedOverheadPct = null;
-      data.appliedPricingPolicyAt = null;
+      const current = await prisma.estimate.findFirst({
+        where: { id: input.estimateId, orgId: input.orgId },
+        select: { overheadPct: true },
+      });
+      const overheadUnchanged =
+        current !== null && round2(Number(current.overheadPct)) === round2(input.overheadPct);
+      if (!overheadUnchanged) {
+        data.appliedPricingPolicyId = null;
+        data.appliedPricingPolicyVersion = null;
+        data.appliedPricingMode = null;
+        data.appliedMarkupPct = null;
+        data.appliedTargetMarginPct = null;
+        data.appliedOverheadPct = null;
+        data.appliedPricingPolicyAt = null;
+      }
     }
     // DES-10-F2: a review flag records the review time; clearing the
     // flag clears the attestation. Undefined leaves the stored value
