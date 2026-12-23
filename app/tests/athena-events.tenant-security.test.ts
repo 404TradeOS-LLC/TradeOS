@@ -20,7 +20,7 @@ const ORG_A = "org-a";
 const ORG_B = "org-b";
 
 function actorFor(orgId: string, userId: string): AthenaEventActor {
-  return { type: "user", id: userId, orgId };
+  return { type: "user", id: userId, orgId, role: "owner" };
 }
 
 function buildInput(overrides: Partial<AthenaPublishEventInput> = {}): AthenaPublishEventInput {

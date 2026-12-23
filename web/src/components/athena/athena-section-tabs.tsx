@@ -12,6 +12,7 @@ export const ATHENA_SECTIONS = [
   { key: "tools", href: "/athena/tools", label: "Tool Health" },
   { key: "models", href: "/athena/models", label: "Models & Cost" },
   { key: "events", href: "/athena/events", label: "Events & DLQ" },
+  { key: "operations", href: "/athena/operations", label: "Operations" },
 ] as const;
 
 export type AthenaSectionKey = (typeof ATHENA_SECTIONS)[number]["key"];

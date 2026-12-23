@@ -23,6 +23,8 @@ import {
   syncCountyWageDeterminations,
 } from "../../modules/costbook/davisBaconSync";
 import { prismaDavisBaconStore } from "../../modules/costbook/davisBaconStore";
+import { recordBackgroundJobRun } from "../../modules/operations/jobRuns";
+import { randomUUID } from "crypto";
 
 export function isAuthorizedCronRequest(req: Request): boolean {
   const cronSecret = process.env.CRON_SECRET?.trim();
@@ -73,6 +75,8 @@ export async function handleDavisBaconSyncCron(_req: Request, res: Response): Pr
   let failedJobs = 0;
 
   for (const spec of jobSpecs) {
+    const startedAt = new Date();
+    const correlationId = randomUUID();
     try {
       const report = await syncCountyWageDeterminations(spec, {
         client,
@@ -94,6 +98,18 @@ export async function handleDavisBaconSyncCron(_req: Request, res: Response): Pr
         });
       }
       reports.push({ status: report.failed.length > 0 ? "failed" as const : "succeeded" as const, report });
+      // S077 run ledger (recording only; no new schedule).
+      await recordBackgroundJobRun({
+        orgId: spec.orgId, sessionUserId: spec.userId, jobName: "davis-bacon-sync",
+        status: report.failed.length > 0 ? "retryable_failure" : "succeeded",
+        attempt: 1, correlationId,
+        failureCode: report.failed.length > 0 ? "determinations_failed" : null,
+        counts: {
+          checked: report.checked, added: report.added, updated: report.updated,
+          unchanged: report.unchanged, retired: report.retired, failed: report.failed.length,
+        },
+        triggerSource: "cron", startedAt,
+      });
     } catch (error) {
       failedJobs += 1;
       const message = error instanceof Error ? error.message : String(error);
@@ -109,6 +125,12 @@ export async function handleDavisBaconSyncCron(_req: Request, res: Response): Pr
         state: spec.state,
         county: spec.county,
         error: message,
+      });
+      await recordBackgroundJobRun({
+        orgId: spec.orgId, sessionUserId: spec.userId, jobName: "davis-bacon-sync",
+        status: "retryable_failure", attempt: 1, correlationId,
+        failureCode: "davis_bacon_sync_failed", counts: {},
+        triggerSource: "cron", startedAt,
       });
     }
   }

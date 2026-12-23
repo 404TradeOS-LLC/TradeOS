@@ -174,6 +174,39 @@ select format(
 where to_regprocedure('tradeos_private.update_email_outbox_sealed_payload(uuid,uuid,text,text)') is not null
 \gexec
 
+-- S077 operator controls: redacted email reads + make-due go through the
+-- reviewed SECURITY DEFINER wrappers; the audit table is append-only and
+-- the run ledger is never deleted by the runtime role (grant-level
+-- boundary on top of forced RLS, re-applied on every reprovision).
+select format(
+  'grant execute on function tradeos_private.list_email_outbox_for_operator(uuid, text, integer, integer) to %I',
+  :'role_name'
+)
+where to_regprocedure('tradeos_private.list_email_outbox_for_operator(uuid,text,integer,integer)') is not null
+\gexec
+
+select format(
+  'grant execute on function tradeos_private.get_email_outbox_for_operator(uuid, uuid) to %I',
+  :'role_name'
+)
+where to_regprocedure('tradeos_private.get_email_outbox_for_operator(uuid,uuid)') is not null
+\gexec
+
+select format(
+  'grant execute on function tradeos_private.make_email_outbox_due_for_operator(uuid, uuid) to %I',
+  :'role_name'
+)
+where to_regprocedure('tradeos_private.make_email_outbox_due_for_operator(uuid,uuid)') is not null
+\gexec
+
+select format('revoke update, delete on table public.operator_action_audit from %I', :'role_name')
+where to_regclass('public.operator_action_audit') is not null
+\gexec
+
+select format('revoke delete on table public.background_job_runs from %I', :'role_name')
+where to_regclass('public.background_job_runs') is not null
+\gexec
+
 -- AIE-011 §2 (CodeRabbit round on PR #1280): separate database roles
 -- for the document runtime and the document importer. The runtime
 -- role must have no effective mutation grants on

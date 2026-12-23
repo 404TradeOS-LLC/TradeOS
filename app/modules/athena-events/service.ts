@@ -44,6 +44,10 @@ function assertCallerOrgMatches(orgId: string, actor: AthenaEventActor, correlat
   }
 }
 
+function isOperatorActor(actor: AthenaEventActor): boolean {
+  return actor.role === "owner" || actor.role === "admin";
+}
+
 function clampDispatchLimit(limit: number | undefined): number {
   if (!limit || !Number.isFinite(limit) || limit <= 0) return DEFAULT_DISPATCH_LIMIT;
   return Math.min(Math.floor(limit), MAX_DISPATCH_LIMIT);
@@ -98,11 +102,14 @@ export function createAthenaEventService(deps: AthenaEventServiceDeps = {}): Ath
     async replayDeadLetter(orgId, actor, deadLetterId) {
       const correlationId = randomUUID();
       assertCallerOrgMatches(orgId, actor, correlationId);
-      return replayAthenaDeadLetter(repository, { orgId, deadLetterId });
+      if (!isOperatorActor(actor)) {
+        throw athenaEventAuthorizationDeniedError(correlationId);
+      }
+      return replayAthenaDeadLetter(repository, { orgId, deadLetterId, resolvedByUserId: actor.id ?? "" });
     },
 
     async listDeadLetters(orgId, actor, eventId) {
-      if (!orgId || actor.orgId !== orgId) return [];
+      if (!orgId || actor.orgId !== orgId || !isOperatorActor(actor)) return [];
       return repository.listDeadLetters(orgId, eventId);
     },
   };

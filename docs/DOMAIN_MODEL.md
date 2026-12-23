@@ -873,3 +873,21 @@ recorded without those fields keep them absent and are never rewritten.
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters on these routes are rejected with the central Zod `400 Validation failed` before the controller runs, instead of reaching Prisma's UUID columns and returning a generic `500`. Well-formed UUIDs, authorization, and tenant scoping are unchanged.
+
+## S077 operator controls
+
+`BackgroundJobRun` is the org-scoped run ledger for scheduled seams that
+previously persisted nothing (supplier price sync, Davis-Bacon sync): job
+name, status (`running|succeeded|retryable_failure|terminal_failure|
+skipped_unconfigured`), attempt, correlation id, bounded failure code,
+counts, trigger source (`cron|operator`), and started/finished timestamps.
+`OperatorActionAudit` is the append-only audit of operator mutations (and
+dead-letter snapshot detail inspects): org, actor user/role, seam, action,
+target, before/after status, outcome, redacted metadata; forced RLS,
+owner/admin SELECT, session-bound INSERT, no UPDATE/DELETE.
+`AthenaEventDeadLetter` gains nullable resolution fields
+(`resolvedAt/resolvedByUserId/resolution/replayDeliveryId`) claimed
+atomically by single-flight guarded replay. Email operator reads go through
+org-filtered redacted `tradeos_private` SECURITY DEFINER functions;
+`email_outbox` RLS is unchanged (INSERT-only) and terminal rows are never
+resent (sealed payload stays wiped).
