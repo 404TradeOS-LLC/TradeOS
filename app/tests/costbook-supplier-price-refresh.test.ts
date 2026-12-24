@@ -189,6 +189,25 @@ describe("F3 supplier price refresh fetcher", () => {
     expect(outcome).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
   });
 
+  it("preserves ambiguity when a duplicate catalog entry has an invalid handle", async () => {
+    // A duplicate exact-title entry with handle: null must not be
+    // silently discarded: that would leave one match and verify a
+    // price the catalog never uniquely identified.
+    const outcome = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" },
+      {
+        now,
+        fetchFn: fetchReturning({
+          products: [
+            { title: '8" 3 Hole Block', handle: "8-3-hole-block" },
+            { title: '8" 3 Hole Block', handle: null },
+          ],
+        }),
+      }
+    );
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "invalid_response" });
+  });
+
   it("accepts the collection-scoped product URL form as a direct handle", async () => {
     const outcome = await refreshSupplierPrice(
       {
@@ -212,9 +231,14 @@ describe("F3 supplier price refresh fetcher", () => {
 
   it("shares one collection catalog fetch across rows via the run cache", async () => {
     let catalogFetches = 0;
+    const productUrls: string[] = [];
     const fetchFn = jest.fn(async (url: string) => {
       const isCatalog = url.includes("/products.json");
-      if (isCatalog) catalogFetches += 1;
+      if (isCatalog) {
+        catalogFetches += 1;
+      } else {
+        productUrls.push(url);
+      }
       const payload = isCatalog
         ? { products: [{ title: '8" 3 Hole Block', handle: "8-3-hole-block" }] }
         : {
@@ -225,12 +249,20 @@ describe("F3 supplier price refresh fetcher", () => {
     }) as unknown as typeof fetch;
     const jonesCollectionCache = new Map();
     const row = { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" };
-    await refreshSupplierPrice(row, { now, fetchFn, jonesCollectionCache });
-    await refreshSupplierPrice(
+    const first = await refreshSupplierPrice(row, { now, fetchFn, jonesCollectionCache });
+    const second = await refreshSupplierPrice(
       { ...row, productKey: "JONES-BLOCK-8-3HOLE-2" },
       { now, fetchFn, jonesCollectionCache }
     );
+    // Both rows verify from the shared catalog, each still fetching
+    // its own product; only the catalog fetch is shared.
+    expect(first).toMatchObject({ status: "verified", price: 2.56 });
+    expect(second).toMatchObject({ status: "verified", price: 2.56 });
     expect(catalogFetches).toBe(1);
+    expect(productUrls).toEqual([
+      "https://jonesandsons.com/products/8-3-hole-block.js",
+      "https://jonesandsons.com/products/8-3-hole-block.js",
+    ]);
   });
 
   it("does not fetch a catalog for a normalized-unit collection row", async () => {
@@ -364,6 +396,51 @@ describe("F3 supplier price refresh fetcher", () => {
       }
     );
     expect(lGravel).toMatchObject({ status: "verified", price: 29, unit: "TON" });
+
+    // The row name may omit "scoop" while the selected Terre Haute
+    // variant is sold by the scoop: the guard applies to the variant
+    // title too, so its scoop price must not verify as per-TON.
+    const variantScoop = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productName: "Slate Chips",
+        unit: "TON",
+        sourceUrl: "https://jonesandsons.com/products/slate-chips",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "Slate Chips",
+          variants: [
+            { title: "Washington / Full Scoop (1,850 lbs)", price: 4000, available: true },
+            { title: "Terre Haute / Full Scoop (1,850 lbs)", price: 4200, available: true },
+          ],
+        }),
+      }
+    );
+    expect(variantScoop).toMatchObject({
+      status: "unverifiable",
+      code: "unit_conversion_unproven",
+    });
+
+    // A selected variant scoop stated at exactly 2,000 lbs is one
+    // ton, so it still verifies.
+    const variantTonScoop = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productName: "L-Gravel",
+        unit: "TON",
+        sourceUrl: "https://jonesandsons.com/products/l-gravel",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "L-Gravel",
+          variants: [{ title: "Terre Haute / Scoop (2,000 lbs)", price: 2900, available: true }],
+        }),
+      }
+    );
+    expect(variantTonScoop).toMatchObject({ status: "verified", price: 29, unit: "TON" });
   });
 
   it("does not match a feet title against the inches version of the same numbers", async () => {

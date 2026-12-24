@@ -211,17 +211,19 @@ function isPurchaseUnit(unit: string): boolean {
  * understates the ton price, and no proven scoop-to-ton conversion is
  * recorded (2026-12-24 holdback, PR #1582). A scoop stated at exactly
  * 2,000 lbs (L-Gravel) IS one ton, so its price verifies as-is. Any
- * other scoop weight — or a scoop with no stated weight — refuses
- * before any network call.
+ * other scoop weight — or a scoop with no stated weight — refuses.
+ * Text-based so the same guard runs on the row name before any
+ * network call and on the selected variant title after selection: a
+ * TON row whose name omits "scoop" can still select a scoop variant.
  */
-function isUnprovenScoopTonRow(row: SupplierPriceObservation): boolean {
-  if (row.unit.trim().toUpperCase().replace(/^\$\//, "") !== "TON") {
+function isUnprovenScoopTonText(text: string, unit: string): boolean {
+  if (unit.trim().toUpperCase().replace(/^\$\//, "") !== "TON") {
     return false;
   }
-  if (!/\bscoop\b/i.test(row.productName)) {
+  if (!/\bscoop\b/i.test(text)) {
     return false;
   }
-  const pounds = /([\d,]+)\s*lbs?\b/i.exec(row.productName)?.[1];
+  const pounds = /([\d,]+)\s*lbs?\b/i.exec(text)?.[1];
   return !pounds || Number(pounds.replace(/,/g, "")) !== 2000;
 }
 
@@ -582,17 +584,31 @@ async function fetchJonesCollectionCatalog(
       };
     }
     for (const raw of products) {
+      // Fail closed on any unvalidatable entry instead of discarding
+      // it: a discarded duplicate exact-title entry (e.g. handle:
+      // null) would hide ambiguity and let the surviving match
+      // verify a price the catalog never uniquely identified.
       if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-        continue;
+        return {
+          ok: false,
+          code: "invalid_response",
+          message: "Jones & Sons collection catalog contains a non-object product entry.",
+        };
       }
       const product = raw as { title?: unknown; handle?: unknown };
       if (
-        typeof product.title === "string" &&
-        typeof product.handle === "string" &&
-        JONES_HANDLE.test(product.handle)
+        typeof product.title !== "string" ||
+        typeof product.handle !== "string" ||
+        !JONES_HANDLE.test(product.handle)
       ) {
-        entries.push({ title: product.title, handle: product.handle });
+        return {
+          ok: false,
+          code: "invalid_response",
+          message:
+            "Jones & Sons collection catalog contains a product entry without a valid title/handle; refusing to treat it as absent.",
+        };
       }
+      entries.push({ title: product.title, handle: product.handle });
     }
     if (products.length < CATALOG_PAGE_SIZE) {
       return { ok: true, entries };
@@ -684,8 +700,8 @@ async function refreshJonesAndSons(
   }
 
   // Scoop guard before any network call: a scoop-priced aggregate in
-  // a TON row can never verify as per-TON (see isUnprovenScoopTonRow).
-  if (isUnprovenScoopTonRow(row)) {
+  // a TON row can never verify as per-TON (see isUnprovenScoopTonText).
+  if (isUnprovenScoopTonText(row.productName, row.unit)) {
     return unverifiable(
       "unit_conversion_unproven",
       `Baseline price is per ${row.unit}, but "${row.productName}" is sold by the scoop and no proven scoop-to-ton conversion is recorded for this row; refusing to label a scoop price as per-${row.unit}. Record the proven conversion before refresh.`
@@ -779,6 +795,15 @@ async function refreshJonesAndSons(
     return unverifiable(
       "variant_unavailable",
       `Selected variant "${selected.title}" is unavailable; its listed price is not a current offer.`
+    );
+  }
+  // Scoop guard on the selected variant title: the row name may omit
+  // "scoop" while the Terre Haute (or uniform) variant is sold by
+  // the scoop, and its price must not verify as per-TON either.
+  if (isUnprovenScoopTonText(selected.title, row.unit)) {
+    return unverifiable(
+      "unit_conversion_unproven",
+      `Selected variant "${selected.title}" is sold by the scoop; refusing to label a scoop price as per-${row.unit}. Record the proven conversion before refresh.`
     );
   }
 
