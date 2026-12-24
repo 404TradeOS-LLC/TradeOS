@@ -7,6 +7,7 @@ import { ActivityTimelineService } from "../intelligence/service";
 import { InvoicesService } from "../invoices/service";
 import {
   centsToDollars,
+  deriveAuthoredSchedule,
   deriveSchedule,
   displayDollars,
   dollarsToCents,
@@ -158,8 +159,21 @@ export class PaymentTermsService {
       include: { rows: { orderBy: { sortOrder: "asc" } } },
     });
     if (terms) {
-      const totalCents = dollarsToCents(scope.finalPrice) ?? Number(terms.totalCents);
-      const derived = deriveSchedule(totalCents, { rows: terms.rows.map(toRowInput) });
+      const pricedTotal = dollarsToCents(scope.finalPrice);
+      if (pricedTotal === null) {
+        // Unpriced authored terms (intake draft): rows persist, amounts
+        // derive when a final price is set. Never customer-facing.
+        const authored = deriveAuthoredSchedule(null, { rows: terms.rows.map(toRowInput) });
+        return {
+          proposalId,
+          totalCents: 0,
+          paymentTermsNote: terms.paymentTermsNote,
+          rows: authored.rows,
+          legacy: false,
+          depositWarning: authored.depositWarning,
+        };
+      }
+      const derived = deriveSchedule(pricedTotal, { rows: terms.rows.map(toRowInput) });
       return {
         proposalId,
         totalCents: derived.totalCents,
@@ -196,7 +210,7 @@ export class PaymentTermsService {
     const scope = await this.proposalScope(proposalId, orgId);
     this.assertEditable(scope);
     const note = normalizeNote(input.paymentTermsNote);
-    const derived = deriveSchedule(dollarsToCents(scope.finalPrice), input);
+    const derived = deriveAuthoredSchedule(dollarsToCents(scope.finalPrice), input);
     await this.persistTerms(scope, derived.rows, derived.totalCents, note);
     return {
       proposalId,
@@ -248,10 +262,15 @@ export class PaymentTermsService {
     });
     // Rows are authoritative; the JSON column becomes a display mirror for
     // percent-only readers and bumps the proposal revision so a customer
-    // holding a pre-edit approval page cannot accept stale terms.
+    // holding a pre-edit approval page cannot accept stale terms. Unpriced
+    // (intake) terms have no truthful percent mirror, so the mirror clears
+    // until a final price prices the rows.
     await this.db.proposal.update({
       where: { id: scope.id },
-      data: { paymentScheduleJson: legacyMirror(rows, totalCents), updatedAt: new Date() },
+      data: {
+        paymentScheduleJson: totalCents > 0 ? legacyMirror(rows, totalCents) : Prisma.DbNull,
+        updatedAt: new Date(),
+      },
     });
   }
 
@@ -265,6 +284,11 @@ export class PaymentTermsService {
     if (!delegatesAvailable(this.db)) return null;
     const terms = await this.getTerms(proposalId, orgId);
     if (!terms) return null;
+    if (terms.totalCents <= 0) {
+      throw new ApiError(400, "Set a final price before sending a proposal with a payment schedule", {
+        code: "SCHEDULE_REQUIRES_FINAL_PRICE",
+      });
+    }
     return {
       totalCents: terms.totalCents,
       paymentTermsNote: terms.paymentTermsNote,
@@ -312,7 +336,7 @@ export class PaymentTermsService {
     const source = await this.getTermsSafe(sourceProposalId, orgId);
     if (!source) return;
     const target = await this.proposalScope(targetProposalId, orgId);
-    const derived = deriveSchedule(dollarsToCents(target.finalPrice), {
+    const derived = deriveAuthoredSchedule(dollarsToCents(target.finalPrice), {
       rows: source.rows.map((row) => ({
         kind: row.kind,
         label: row.label,
@@ -722,7 +746,9 @@ export class PaymentTermsService {
         where: { id: milestone.invoiceId },
         select: { status: true },
       });
-      if (invoice && invoice.status !== "void" && invoice.status !== "draft") {
+      if (invoice && invoice.status !== "void") {
+        // Draft included: a live linked draft could still be sent and
+        // collected after the waiver, charging a waived milestone.
         throw new ApiError(409, `Void the invoice for "${milestone.label}" before waiving the milestone`);
       }
     }

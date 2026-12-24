@@ -1313,6 +1313,25 @@ describe("InvoicesService", () => {
       expect(mockPrisma.invoice.updateMany).not.toHaveBeenCalled();
       expect(mockEnqueueDocumentEmail).not.toHaveBeenCalled();
     });
+
+    it("refuses to send an invoice whose milestone was waived (S102)", async () => {
+      mockPrisma.invoice.findFirst.mockResolvedValue({
+        ...draftRow,
+        amount: 300,
+        billingMilestoneId: "milestone-1",
+      });
+      mockPrisma.billingMilestone.findFirst.mockResolvedValue({
+        label: "Deposit",
+        amountCents: 30000n,
+        status: "waived",
+      });
+
+      await expect(new InvoicesService().send("invoice-1", "org-1", "owner-1", "owner")).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      expect(mockPrisma.invoice.updateMany).not.toHaveBeenCalled();
+      expect(mockEnqueueDocumentEmail).not.toHaveBeenCalled();
+    });
   });
 
   describe("markViewed", () => {

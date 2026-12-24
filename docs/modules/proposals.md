@@ -429,7 +429,9 @@ same shown package, never the unseen live edit (a malformed frozen package
 refuses acceptance until resend). Relational rows are authoritative over
 the rounded legacy mirror: send/offline-accept validate the rows and apply
 the legacy percent guards only to a true legacy schedule, so a valid fixed
-row that mirrors to 0% still sends. Org defaults are editable in Settings and prefill new
+row that mirrors to 0% still sends. Intake-only drafts defer fixed pricing:
+authored terms persist unpriced (total/amounts 0, mirror cleared), re-derive
+exactly when a final price is set, and send/acceptance refuse until priced. Org defaults are editable in Settings and prefill new
 proposals for review, never auto-applied unseen. No payment collection in
 S102 (S103, hard-gated). Staging/production migration apply and live
 evidence follow merge; production migration approval is Billy's click.

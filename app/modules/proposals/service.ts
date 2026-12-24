@@ -24,7 +24,7 @@ import {
   enqueueDocumentEmail,
 } from "../email/documentDelivery";
 import { PaymentTermsService } from "../payment-terms/service";
-import { deriveSchedule, dollarsToCents } from "../payment-terms/math";
+import { deriveAuthoredSchedule, dollarsToCents } from "../payment-terms/math";
 import { frozenPaymentScheduleRows, latestFrozenPaymentTerms } from "../payment-terms/snapshot";
 
 /** Proposal/portal totals are rounded whole dollars (Billy, Dec 21). */
@@ -1613,7 +1613,9 @@ export class ProposalsService {
     // so the stored name agrees with what the PDF prints.
     const resolvedCompanyName = input.companyName ?? (await this.resolveDefaultCompanyName(input.orgId, undefined));
     if (input.paymentTerms) {
-      deriveSchedule(
+      // Range-priced drafts defer pricing: terms persist unpriced and
+      // re-derive when a final price is set (send refuses until then).
+      deriveAuthoredSchedule(
         dollarsToCents(input.finalPrice ?? (hasExplicitRange ? null : finalizedEstimatePrice)),
         input.paymentTerms,
       );
@@ -1666,7 +1668,9 @@ export class ProposalsService {
       measurements: asRecord(latestVisit?.measurementsJson),
     });
 
-    if (input.paymentTerms) deriveSchedule(dollarsToCents(input.finalPrice ?? null), input.paymentTerms);
+    // Intake-only drafts defer fixed pricing to draft review: authored
+    // terms persist unpriced rather than rejecting the normal submission.
+    if (input.paymentTerms) deriveAuthoredSchedule(dollarsToCents(input.finalPrice ?? null), input.paymentTerms);
     const proposal = await prisma.proposal.create({
       data: {
         projectId: project.id,

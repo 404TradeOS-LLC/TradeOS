@@ -814,9 +814,15 @@ export class InvoicesService {
     if (!delegate || typeof delegate.findFirst !== "function") return;
     const milestone = await prisma.billingMilestone.findFirst({
       where: { id: row.billingMilestoneId },
-      select: { label: true, amountCents: true },
+      select: { label: true, amountCents: true, status: true },
     });
     if (!milestone) return;
+    if (milestone.status === "waived" || milestone.status === "void") {
+      throw new ApiError(
+        409,
+        `Invoice ${row.id} bills the "${milestone.label}" payment-schedule milestone, which is ${milestone.status}; void this invoice instead of sending or editing it`,
+      );
+    }
     const amountCents = Math.round(amountDollars * 100);
     if (amountCents !== Number(milestone.amountCents)) {
       throw new ApiError(

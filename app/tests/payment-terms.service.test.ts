@@ -714,3 +714,43 @@ describe("S102 review repairs (PR #1604 Codex threads)", () => {
     expect(prepared?.rows.map((row) => row.amountCents)).toEqual([100, 4999900]);
   });
 });
+
+describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
+  it("persists authored terms unpriced on an intake draft and prices them when finalPrice lands", async () => {
+    state.proposal.finalPrice = null as unknown as string;
+    const terms = await service.putTerms("proposal-1", TERMS, "org-1");
+    expect(terms.totalCents).toBe(0);
+    expect(terms.rows.map((row) => row.amountCents)).toEqual([0, 0, 0]);
+    expect(terms.rows.map((row) => row.percentBp)).toEqual([3000, 4000, null]);
+    expect(state.proposal.paymentScheduleJson).toBeDefined();
+    const read = await service.getTerms("proposal-1", "org-1");
+    expect(read?.rows.map((row) => row.label)).toEqual(["Deposit", "Progress", "Balance on completion"]);
+    // Send/acceptance refuse until priced.
+    await expect(service.validateForTransition("proposal-1", "org-1")).rejects.toMatchObject({
+      details: { code: "SCHEDULE_REQUIRES_FINAL_PRICE" },
+    });
+    // Pricing the draft re-derives exact cents from the authored rows.
+    const prepared = await service.revalidateForPriceChange("proposal-1", 7105.07, "org-1");
+    expect(prepared?.rows.map((row) => row.amountCents)).toEqual([213152, 284203, 213152]);
+    state.proposal.finalPrice = "7105.07";
+    await service.applyRevalidatedTerms("proposal-1", prepared!, "org-1");
+    const validated = await service.validateForTransition("proposal-1", "org-1");
+    expect(validated?.totalCents).toBe(710507);
+  });
+
+  it("refuses waiving a milestone with a live linked draft invoice", async () => {
+    await service.putTerms("proposal-1", TERMS, "org-1");
+    const prepared = await service.validateForTransition("proposal-1", "org-1");
+    await service.freezeOnAcceptance({
+      proposalId: "proposal-1", projectId: "project-1", orgId: "org-1",
+      acceptedAt: new Date(), prepared,
+    });
+    const billed = await service.billMilestone("milestone-0", "org-1", {});
+    await expect(
+      service.waiveMilestone("milestone-0", "org-1", "Customer supplied materials"),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    state.invoices.find((row) => row.id === billed.invoiceId)!.status = "void";
+    const waived = await service.waiveMilestone("milestone-0", "org-1", "Customer supplied materials");
+    expect(waived.status).toBe("waived");
+  });
+});

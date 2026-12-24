@@ -439,3 +439,11 @@ test("actual loader surfaces due deposit milestones in attention without billing
   assert.equal(item?.href, "/projects/project-a#billing-plan");
   assert.equal(item?.action, "Create invoice");
 });
+
+test("actual loader marks due-milestone read failures unavailable, not empty (S102)", async () => {
+  const fixture = createLoader("owner", {
+    listDueBillingMilestones: async () => { throw new Error("billing milestones 500"); },
+  });
+  const data = await fixture.run(); assert.ok(data);
+  assert.ok(data.sources.some((source) => source.id === "billing-milestones" && source.state === "unavailable"));
+});

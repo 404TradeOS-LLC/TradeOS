@@ -616,6 +616,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     forceRls: true,
     policies: [
       { name: "billing_milestones_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
+      { name: "billing_milestones_job_trigger_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "billing_milestones_portal_acceptance_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "billing_milestones_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "billing_milestones_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
@@ -629,6 +630,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     forceRls: true,
     policies: [
       { name: "billing_plans_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
+      { name: "billing_plans_job_link_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "billing_plans_portal_acceptance_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "billing_plans_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "billing_plans_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },

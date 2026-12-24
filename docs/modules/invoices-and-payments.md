@@ -334,6 +334,10 @@ Change-order adjustment milestones reconcile with the Option A
 writes its ledger row in the invoice transaction, and an adjustment already
 billed (full or partial) through an estimate-derived invoice refuses
 milestone billing instead of double-charging; voiding releases the amount.
+Waiving requires voiding any linked invoice first (draft included), and a
+waived/void milestone's invoice cannot be sent. Commercial writes are
+operations-writer RLS only; technicians get one column-guarded write —
+marking their job's on_job_start/on_completion milestones due.
 Approved change orders append adjustment milestones (negative for credits);
 paid/invoiced milestones are never re-priced. Overpayment beyond the
 milestone amount is flagged as unapplied, never silently reallocated.

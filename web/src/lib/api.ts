@@ -1647,11 +1647,20 @@ export interface DueBillingMilestone extends BillingMilestone {
   proposalId: string;
 }
 
-/** Due, unbilled milestones org-wide; [] when the API predates S102. */
+/**
+ * Due, unbilled milestones org-wide. [] only when the API predates S102
+ * (404); operational failures propagate so Today marks the source
+ * unavailable instead of reporting zero due deposits / "On track".
+ */
 export function listDueBillingMilestones(token: string, limit = 50) {
   return apiFetch<DueBillingMilestone[]>(`/api/v1/billing-milestones/due?limit=${limit}`, {
     token,
-  }).catch(() => [] as DueBillingMilestone[]);
+  }).catch((error: unknown) => {
+    if (error instanceof ApiClientError && error.status === 404) {
+      return [] as DueBillingMilestone[];
+    }
+    throw error;
+  });
 }
 
 export function getProjectBillingPlan(token: string, projectId: string) {

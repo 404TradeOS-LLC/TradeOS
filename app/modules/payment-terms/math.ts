@@ -244,3 +244,35 @@ export function legacyScheduleToRows(json: unknown): PaymentTermsRowInput[] | nu
     } satisfies PaymentTermsRowInput;
   });
 }
+
+/**
+ * Authoring derivation: with a final price this is deriveSchedule(). Without
+ * one (intake-only draft, price deferred to draft review) the rows are
+ * validated structurally against a nominal total and returned unpriced
+ * (total/amounts 0) so the authored package persists relationally and
+ * re-derives exactly when a final price is set. Send/acceptance still
+ * refuse until priced — unpriced terms are never customer-facing amounts.
+ */
+export function deriveAuthoredSchedule(
+  totalCents: number | null,
+  input: PaymentTermsInput,
+): { totalCents: number; rows: DerivedPaymentRow[]; depositWarning: boolean; unpriced: boolean } {
+  if (totalCents !== null) {
+    return { ...deriveSchedule(totalCents, input), unpriced: false };
+  }
+  const rows = input?.rows ?? [];
+  const fixedSum = rows
+    .filter((row) => row?.basis === "fixed")
+    .reduce((sum, row) => sum + (Number.isInteger(row.fixedCents) ? (row.fixedCents as number) : 0), 0);
+  const hasAbsorber = rows.some((row) => row?.basis === "percent" || row?.basis === "remainder");
+  // Nominal total large enough that fixed rows never crowd out a remainder;
+  // percent-only packages still must total exactly 100% at any nominal.
+  const nominal = hasAbsorber ? Math.max(10_000_000, fixedSum * 100 + 10_000_000) : fixedSum;
+  const derived = deriveSchedule(nominal, input);
+  return {
+    totalCents: 0,
+    rows: derived.rows.map((row) => ({ ...row, amountCents: 0 })),
+    depositWarning: derived.depositWarning,
+    unpriced: true,
+  };
+}

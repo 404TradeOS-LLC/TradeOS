@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS public.proposal_payment_terms (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   org_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   proposal_id uuid NOT NULL REFERENCES public.proposals(id) ON DELETE CASCADE,
-  total_cents bigint NOT NULL CONSTRAINT proposal_payment_terms_total_check CHECK (total_cents > 0),
+  -- total_cents = 0 marks unpriced authored terms (intake draft, price deferred).
+  total_cents bigint NOT NULL CONSTRAINT proposal_payment_terms_total_check CHECK (total_cents >= 0),
   payment_terms_note text CONSTRAINT proposal_payment_terms_note_check CHECK (payment_terms_note IS NULL OR char_length(payment_terms_note) <= 2000),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -47,7 +48,7 @@ CREATE TABLE IF NOT EXISTS public.proposal_payment_schedule_rows (
   basis text NOT NULL CONSTRAINT proposal_payment_schedule_rows_basis_check CHECK (basis IN ('percent', 'fixed', 'remainder')),
   percent_bp integer CONSTRAINT proposal_payment_schedule_rows_percent_check CHECK (percent_bp IS NULL OR percent_bp BETWEEN 1 AND 10000),
   fixed_cents bigint CONSTRAINT proposal_payment_schedule_rows_fixed_check CHECK (fixed_cents IS NULL OR fixed_cents > 0),
-  amount_cents bigint NOT NULL CONSTRAINT proposal_payment_schedule_rows_amount_check CHECK (amount_cents > 0),
+  amount_cents bigint NOT NULL CONSTRAINT proposal_payment_schedule_rows_amount_check CHECK (amount_cents >= 0),
   due_trigger text NOT NULL DEFAULT 'manual' CONSTRAINT proposal_payment_schedule_rows_trigger_check CHECK (due_trigger IN ('on_acceptance', 'on_job_start', 'on_completion', 'fixed_date', 'manual')),
   due_date date,
   notes text CONSTRAINT proposal_payment_schedule_rows_notes_check CHECK (notes IS NULL OR char_length(notes) <= 500),
@@ -129,7 +130,12 @@ ALTER TABLE public.billing_plans FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.billing_milestones ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.billing_milestones FORCE ROW LEVEL SECURITY;
 
--- Staff org scope: read own org; write own org with write permission.
+-- Staff org scope: read own org; commercial writes only for operations
+-- writers (owner/admin/dispatcher/estimator — billing.write holders).
+-- Technicians hold billing.read only (20261219070000 precedent), so
+-- current_app_can_write() must not grant them terms/milestone writes;
+-- their one legitimate write (job-triggered due state) is narrowly
+-- authorized below with column-guard triggers.
 -- Write policies also pin the parent row to the same org: FK checks bypass
 -- RLS, so org_id alone would let an own-org row reference a foreign
 -- proposal/project/plan (the change_order_billings lesson).
@@ -137,7 +143,7 @@ CREATE POLICY proposal_payment_terms_select_policy ON public.proposal_payment_te
 FOR SELECT USING (org_id = (SELECT public.current_app_org_id()));
 CREATE POLICY proposal_payment_terms_write_policy ON public.proposal_payment_terms
 FOR ALL USING (
-  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write())
+  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write_operations())
   AND EXISTS (
     SELECT 1 FROM public.proposals proposal
     JOIN public.projects project ON project.id = proposal.project_id
@@ -145,7 +151,7 @@ FOR ALL USING (
       AND project.org_id = proposal_payment_terms.org_id
   )
 ) WITH CHECK (
-  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write())
+  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write_operations())
   AND EXISTS (
     SELECT 1 FROM public.proposals proposal
     JOIN public.projects project ON project.id = proposal.project_id
@@ -158,14 +164,14 @@ CREATE POLICY proposal_payment_schedule_rows_select_policy ON public.proposal_pa
 FOR SELECT USING (org_id = (SELECT public.current_app_org_id()));
 CREATE POLICY proposal_payment_schedule_rows_write_policy ON public.proposal_payment_schedule_rows
 FOR ALL USING (
-  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write())
+  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write_operations())
   AND EXISTS (
     SELECT 1 FROM public.proposal_payment_terms terms
     WHERE terms.id = proposal_payment_schedule_rows.terms_id
       AND terms.org_id = proposal_payment_schedule_rows.org_id
   )
 ) WITH CHECK (
-  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write())
+  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write_operations())
   AND EXISTS (
     SELECT 1 FROM public.proposal_payment_terms terms
     WHERE terms.id = proposal_payment_schedule_rows.terms_id
@@ -177,7 +183,7 @@ CREATE POLICY billing_plans_select_policy ON public.billing_plans
 FOR SELECT USING (org_id = (SELECT public.current_app_org_id()));
 CREATE POLICY billing_plans_write_policy ON public.billing_plans
 FOR ALL USING (
-  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write())
+  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write_operations())
   AND EXISTS (
     SELECT 1 FROM public.projects project
     WHERE project.id = billing_plans.project_id
@@ -189,7 +195,7 @@ FOR ALL USING (
       AND proposal.project_id = billing_plans.project_id
   )
 ) WITH CHECK (
-  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write())
+  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write_operations())
   AND EXISTS (
     SELECT 1 FROM public.projects project
     WHERE project.id = billing_plans.project_id
@@ -206,20 +212,116 @@ CREATE POLICY billing_milestones_select_policy ON public.billing_milestones
 FOR SELECT USING (org_id = (SELECT public.current_app_org_id()));
 CREATE POLICY billing_milestones_write_policy ON public.billing_milestones
 FOR ALL USING (
-  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write())
+  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write_operations())
   AND EXISTS (
     SELECT 1 FROM public.billing_plans plan
     WHERE plan.id = billing_milestones.plan_id
       AND plan.org_id = billing_milestones.org_id
   )
 ) WITH CHECK (
-  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write())
+  org_id = (SELECT public.current_app_org_id()) AND (SELECT public.current_app_can_write_operations())
   AND EXISTS (
     SELECT 1 FROM public.billing_plans plan
     WHERE plan.id = billing_milestones.plan_id
       AND plan.org_id = billing_milestones.org_id
   )
 );
+
+-- Technician job-trigger path: field arrival/completion marks the job's
+-- own on_job_start/on_completion milestones due (visibility only). RLS
+-- cannot restrict columns, so guard triggers pin every other column;
+-- a technician session can neither re-price, waive, insert, nor delete.
+CREATE POLICY billing_milestones_job_trigger_update_policy ON public.billing_milestones
+FOR UPDATE USING (
+  org_id = (SELECT public.current_app_org_id())
+  AND (SELECT public.current_app_role()) = 'technician'
+  AND status = 'scheduled'
+  AND due_trigger IN ('on_job_start', 'on_completion')
+  AND EXISTS (
+    SELECT 1 FROM public.billing_plans plan
+    WHERE plan.id = billing_milestones.plan_id
+      AND plan.org_id = billing_milestones.org_id
+  )
+) WITH CHECK (
+  org_id = (SELECT public.current_app_org_id())
+  AND (SELECT public.current_app_role()) = 'technician'
+  AND status = 'due'
+  AND due_at IS NOT NULL
+  AND due_trigger IN ('on_job_start', 'on_completion')
+);
+
+CREATE POLICY billing_plans_job_link_update_policy ON public.billing_plans
+FOR UPDATE USING (
+  org_id = (SELECT public.current_app_org_id())
+  AND (SELECT public.current_app_role()) = 'technician'
+  AND job_id IS NULL
+) WITH CHECK (
+  org_id = (SELECT public.current_app_org_id())
+  AND (SELECT public.current_app_role()) = 'technician'
+  AND job_id IS NOT NULL
+);
+
+CREATE OR REPLACE FUNCTION public.guard_billing_milestone_technician_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $function$
+BEGIN
+  IF public.current_app_role() = 'technician' THEN
+    IF OLD.status <> 'scheduled' OR NEW.status <> 'due' OR NEW.due_at IS NULL
+       OR NEW.id IS DISTINCT FROM OLD.id
+       OR NEW.org_id IS DISTINCT FROM OLD.org_id
+       OR NEW.plan_id IS DISTINCT FROM OLD.plan_id
+       OR NEW.sort_order IS DISTINCT FROM OLD.sort_order
+       OR NEW.kind IS DISTINCT FROM OLD.kind
+       OR NEW.label IS DISTINCT FROM OLD.label
+       OR NEW.amount_cents IS DISTINCT FROM OLD.amount_cents
+       OR NEW.due_trigger IS DISTINCT FROM OLD.due_trigger
+       OR NEW.due_date IS DISTINCT FROM OLD.due_date
+       OR NEW.invoice_id IS DISTINCT FROM OLD.invoice_id
+       OR NEW.change_order_id IS DISTINCT FROM OLD.change_order_id
+       OR NEW.waive_reason IS DISTINCT FROM OLD.waive_reason
+       OR NEW.notes IS DISTINCT FROM OLD.notes
+       OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+      RAISE EXCEPTION 'technician sessions may only mark job-triggered milestones due'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+
+CREATE TRIGGER billing_milestones_technician_update_guard
+BEFORE UPDATE ON public.billing_milestones
+FOR EACH ROW EXECUTE FUNCTION public.guard_billing_milestone_technician_update();
+
+CREATE OR REPLACE FUNCTION public.guard_billing_plan_technician_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $function$
+BEGIN
+  IF public.current_app_role() = 'technician' THEN
+    IF OLD.job_id IS NOT NULL OR NEW.job_id IS NULL
+       OR NEW.id IS DISTINCT FROM OLD.id
+       OR NEW.org_id IS DISTINCT FROM OLD.org_id
+       OR NEW.project_id IS DISTINCT FROM OLD.project_id
+       OR NEW.proposal_id IS DISTINCT FROM OLD.proposal_id
+       OR NEW.total_cents IS DISTINCT FROM OLD.total_cents
+       OR NEW.payment_terms_note IS DISTINCT FROM OLD.payment_terms_note
+       OR NEW.accepted_at IS DISTINCT FROM OLD.accepted_at
+       OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+      RAISE EXCEPTION 'technician sessions may only link a billing plan to its job'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+
+CREATE TRIGGER billing_plans_technician_update_guard
+BEFORE UPDATE ON public.billing_plans
+FOR EACH ROW EXECUTE FUNCTION public.guard_billing_plan_technician_update();
 
 -- Portal read scope: a portal session carries the contractor's app.org_id, so
 -- the org-wide SELECT policies above would expose every customer's schedule.

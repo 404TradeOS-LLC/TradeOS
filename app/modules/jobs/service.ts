@@ -5,6 +5,7 @@ import { prisma } from "../../db/client";
 import { getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 import { ActivityTimelineService } from "../intelligence/service";
 import { PaymentTermsService } from "../payment-terms/service";
+import { frozenPaymentScheduleRows, latestFrozenPaymentTerms } from "../payment-terms/snapshot";
 import { getDefaultAthenaEventService } from "../athena-events/service";
 import { jobStatuses, JobStatus } from "../../domain/contracts";
 import { normalizeProposalStatus } from "../../domain";
@@ -295,7 +296,7 @@ export class JobsService {
 
       const proposal = await tx.proposal.findFirst({
         where: { id: input.proposalId, project: { orgId: input.orgId } },
-        include: { project: true },
+        include: { project: true, deliveries: { orderBy: { occurredAt: "desc" } } },
       });
       if (!proposal) throw new ApiError(404, "Proposal not found");
       if (normalizeProposalStatus(proposal.status) !== "accepted") {
@@ -335,8 +336,16 @@ export class JobsService {
         input.serviceAddressId
       );
       const paymentTermsService = new PaymentTermsService(this.db);
-      const acceptedTerms = await paymentTermsService.getTermsSafe(proposal.id, input.orgId);
       const billingPlan = await paymentTermsService.getBillingPlanForProposal(proposal.id, input.orgId);
+      // Frozen shown package governs: an explicitly frozen absence (or a
+      // malformed frozen package) suppresses live terms added after send;
+      // only a legacy proposal with no frozen package falls back to live.
+      const frozenTerms = latestFrozenPaymentTerms(proposal.deliveries ?? [], proposal.id);
+      const acceptedTerms = billingPlan
+        ? null
+        : frozenTerms.found
+          ? frozenTerms.terms
+          : await paymentTermsService.getTermsSafe(proposal.id, input.orgId);
       const acceptedBaselineJson: Record<string, unknown> = {
         // S102: v2 baselines carry cent-exact milestones; v1 percent-only
         // baselines are never rewritten and readers tolerate both.
@@ -364,7 +373,9 @@ export class JobsService {
         finalPrice: proposal.finalPrice?.toString() ?? null,
         priceLow: proposal.priceLow?.toString() ?? null,
         priceHigh: proposal.priceHigh?.toString() ?? null,
-        paymentScheduleJson: proposal.paymentScheduleJson ?? null,
+        paymentScheduleJson: frozenTerms.found
+          ? frozenPaymentScheduleRows(frozenTerms.terms)
+          : (proposal.paymentScheduleJson ?? null),
         billingPlanId: billingPlan?.id ?? null,
         // Frozen billing-plan milestones win over live terms: acceptance
         // froze the package the customer was shown, and a post-send staff

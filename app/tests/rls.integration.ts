@@ -2205,6 +2205,64 @@ describe("live organization row-level security", () => {
           })
         )
       ).rejects.toThrow();
+
+      // A technician (billing.read only) cannot re-price, waive, or insert
+      // commercial rows; the only technician write is the narrow
+      // job-triggered scheduled -> due transition (column-guarded).
+      const completionMilestoneS102 = "10000000-0000-0000-0000-000000000155";
+      await adminClient.billingMilestone.create({
+        data: {
+          id: completionMilestoneS102,
+          orgId: orgA,
+          planId: planS102,
+          sortOrder: 1,
+          kind: "final",
+          label: "Balance on completion",
+          amountCents: 497355n,
+          dueTrigger: "on_completion",
+          status: "scheduled",
+        },
+      });
+      await expect(
+        inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().billingMilestone.update({
+            where: { id: completionMilestoneS102 },
+            data: { amountCents: 1n },
+          })
+        )
+      ).rejects.toThrow();
+      await expect(
+        inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().billingMilestone.update({
+            where: { id: completionMilestoneS102 },
+            data: { status: "waived", waiveReason: "technician probe" },
+          })
+        )
+      ).rejects.toThrow();
+      await expect(
+        inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().proposalPaymentScheduleRow.create({
+            data: {
+              orgId: orgA,
+              termsId: termsS102,
+              sortOrder: 0,
+              kind: "deposit",
+              label: "Technician deposit",
+              basis: "percent",
+              percentBp: 3000,
+              amountCents: 213152n,
+              dueTrigger: "on_acceptance",
+            },
+          })
+        )
+      ).rejects.toThrow(/row-level security/i);
+      const dueTransition = await inSession(technicianUser, orgA, "technician", async () =>
+        currentTransaction().billingMilestone.updateMany({
+          where: { id: completionMilestoneS102, status: "scheduled", dueTrigger: "on_completion" },
+          data: { status: "due", dueAt: new Date() },
+        })
+      );
+      expect(dueTransition.count).toBe(1);
     } finally {
       await adminClient.proposal.delete({ where: { id: proposalS102 } }).catch(() => undefined);
     }

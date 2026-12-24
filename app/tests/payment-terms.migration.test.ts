@@ -53,10 +53,17 @@ describe("S102 payment terms + billing milestones migration", () => {
     ]) {
       expect(migration).toContain(policy);
     }
-    expect(migration).toContain("current_app_can_write()");
+    // Commercial writes are operations-writer only (technician billing.read);
+    // the technician job-trigger path is narrow + column-guarded.
+    expect(migration).toContain("current_app_can_write_operations()");
+    expect(migration).not.toContain("(SELECT public.current_app_can_write())");
+    expect(migration).toContain("billing_milestones_job_trigger_update_policy");
+    expect(migration).toContain("billing_plans_job_link_update_policy");
+    expect(migration).toContain("guard_billing_milestone_technician_update");
+    expect(migration).toContain("guard_billing_plan_technician_update");
     // FK checks bypass RLS, so the parent pin must appear in USING + WITH CHECK.
     expect(migration.split("project.org_id = proposal_payment_terms.org_id").length - 1).toBe(2);
-    expect(migration.split("plan.org_id = billing_milestones.org_id").length - 1).toBe(2);
+    expect(migration.split("plan.org_id = billing_milestones.org_id").length - 1).toBe(3);
   });
 
   it("restricts portal reads to the verified customer and portal writes to the acceptance freeze", () => {
