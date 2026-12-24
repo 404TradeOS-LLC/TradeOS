@@ -43,10 +43,12 @@ export function ProjectDocumentDelete({ projectId, fileId, fileName }: ProjectDo
             try {
               const result = await deleteProjectFileAction(formData);
               if (result?.cleanupFailed) {
+                // Carry the notice in the URL: this component lives inside
+                // the deleted row, so row-scoped state would unmount with
+                // the row on refresh/revalidation and the warning would
+                // vanish. The project page renders the banner instead.
+                router.push(`/projects/${projectId}?tab=documents&cleanupFailed=1`);
                 router.refresh();
-                setError(
-                  "Document removed from the project, but storage cleanup didn't finish. No retry needed — the remaining file is queued for cleanup.",
-                );
                 return;
               }
               // The action redirects back to the Documents tab; if it ever

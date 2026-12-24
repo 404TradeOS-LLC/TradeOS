@@ -793,6 +793,10 @@ export async function deleteProjectFileAction(
     revalidatePath(`/projects/${projectId}`);
     revalidatePath(`/projects/${projectId}/intake`);
     if (returnToDocuments) return { cleanupFailed: true };
+    // Photo callers land back on intake; carry the partial-deletion
+    // notice there instead of hiding the cleanup failure. Retrying the
+    // delete cannot help — the metadata is already gone.
+    redirect(`/projects/${projectId}/intake?cleanupFailed=1`);
   }
 
   revalidatePath(`/projects/${projectId}`);

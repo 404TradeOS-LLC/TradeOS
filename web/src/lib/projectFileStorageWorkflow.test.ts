@@ -127,16 +127,29 @@ test("successful deletion authorizes metadata before storage cleanup", async () 
 });
 
 test("cleanup failure after metadata deletion reports partial deletion, not failure", async () => {
-  const result = await deleteAuthorizedProjectFileStorage({
-    projectId: PROJECT_ID,
-    fileId: FILE_ID,
-    listProjectFiles: async () => [{ id: FILE_ID, storagePath: STORAGE_PATH }],
-    deleteMetadata: async () => {},
-    removeStorage: async () => {
-      throw new Error("storage unavailable");
-    },
-  });
+  const warnings: unknown[][] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args); };
+  let result;
+  try {
+    result = await deleteAuthorizedProjectFileStorage({
+      projectId: PROJECT_ID,
+      fileId: FILE_ID,
+      listProjectFiles: async () => [{ id: FILE_ID, storagePath: STORAGE_PATH }],
+      deleteMetadata: async () => {},
+      removeStorage: async () => {
+        throw new Error("storage unavailable");
+      },
+    });
+  } finally {
+    console.warn = originalWarn;
+  }
   assert.deepEqual(result, { removed: false, reason: "cleanup-failed" });
+  // Diagnostics keep the cause and object path for orphan reconciliation.
+  assert.deepEqual(warnings, [[
+    "storage cleanup failed after metadata deletion",
+    { storagePath: STORAGE_PATH, message: "storage unavailable" },
+  ]]);
 });
 
 test("unexpected storage path is never removed after authorized metadata deletion", async () => {

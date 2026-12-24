@@ -53,3 +53,15 @@ test("documents tab exposes delete for uploaded files only to crm.write roles", 
   // deletable files: the control is attached once, to uploaded files only.
   assert.equal(workspaceSource.match(/<ProjectDocumentDelete/g)?.length, 1);
 });
+
+test("cleanup warning is carried in the URL so it survives row removal", () => {
+  // Row-scoped state unmounts with the deleted row; the page banner keyed
+  // off cleanupFailed=1 is the persistent owner of the warning.
+  assert.match(source, /router\.push\(`\/projects\/\$\{projectId\}\?tab=documents&cleanupFailed=1`\)/);
+  assert.doesNotMatch(source, /storage cleanup didn't finish/);
+});
+
+test("photo delete form wrapper is a Server Action", () => {
+  const panel = fs.readFileSync(path.join(here, "project-photo-panel.tsx"), "utf8");
+  assert.match(panel, /action=\{async \(formData\) => \{\s*"use server";/);
+});

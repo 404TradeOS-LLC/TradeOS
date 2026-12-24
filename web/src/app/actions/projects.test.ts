@@ -112,6 +112,11 @@ test("project-file deletion returns to the Documents tab only for the allowliste
   assert.match(source, /revalidatePath\(`\/projects\/\$\{projectId\}`\);/);
 });
 
+test("photo cleanup failure lands on intake with a partial-deletion notice", () => {
+  const source = readActionSource("deleteProjectFileAction");
+  assert.match(source, /redirect\(`\/projects\/\$\{projectId\}\/intake\?cleanupFailed=1`\);/);
+});
+
 test("change-order create forwards an optional amount so a priced order is created in one step", () => {
   const source = readActionSource("createChangeOrderAction");
 
