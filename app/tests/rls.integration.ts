@@ -1699,23 +1699,6 @@ describe("live organization row-level security", () => {
           })
         ),
       ).rejects.toThrow();
-      // Org A cannot attach org B's change order to its milestone.
-      await expect(
-        inSession(adminUser, orgA, "admin", async () =>
-          currentTransaction().billingMilestone.create({
-            data: {
-              orgId: orgA,
-              planId: planS102,
-              sortOrder: 3,
-              kind: "milestone",
-              label: "Foreign CO adjustment",
-              amountCents: 100n,
-              dueTrigger: "manual",
-              changeOrderId: changeOrderB,
-            },
-          })
-        )
-      ).rejects.toThrow();
     } finally {
       await adminClient.jobExpenseEvent.deleteMany({ where: { expenseId: { in: [expenseA, expenseB] } } });
       await adminClient.jobExpense.deleteMany({ where: { id: { in: [expenseA, expenseB] } } });
@@ -2345,6 +2328,23 @@ describe("live organization row-level security", () => {
           currentTransaction().invoice.update({
             where: { id: invoiceForPaymentB },
             data: { billingMilestoneId: milestoneS102 },
+          })
+        )
+      ).rejects.toThrow();
+      // Org A cannot attach org B's change order to its milestone.
+      await expect(
+        inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().billingMilestone.create({
+            data: {
+              orgId: orgA,
+              planId: planS102,
+              sortOrder: 3,
+              kind: "milestone",
+              label: "Foreign CO adjustment",
+              amountCents: 100n,
+              dueTrigger: "manual",
+              changeOrderId: changeOrderB,
+            },
           })
         )
       ).rejects.toThrow();
