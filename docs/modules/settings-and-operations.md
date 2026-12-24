@@ -56,6 +56,24 @@ The Knowledge Engine Settings section reports diagnostics, embedding selection a
 
 Athena's version 1 organization draft policy is stored at `OrganizationSettings.settingsJson.athenaOrganizationPolicy`. Missing policy inherits the product default, which allows drafts when deployment configuration permits them. Administrators can pause or allow model drafts. A revision mismatch requires reloading the policy before another write. The kernel reads policy before generation and records changes in Athena's existing audit store.
 
+## Athena actuals learning settings (Q4, dark by default)
+
+Owner/admin-only surface under `/api/v1/settings/athena-learning`
+(status, acknowledge, toggle, job confirm, forget; see
+`docs/API_REFERENCE.md`). Consent state lives in
+`OrganizationSettings.settingsJson.athenaActualsLearning` (the settings
+merge preserves unknown keys); the acknowledgement record is notice
+version + timestamp + actor + choice. The org default is ON once the
+environment flag `ATHENA_ACTUALS_LEARNING_ENABLED` is enabled —
+including existing beta orgs (Billy overrides 2026-12-23) — with an
+equal-weight opt-out; turning off stops capture immediately, and
+"Forget my pricing history" deletes facts + profile aggregates without
+touching source records and stays reachable while dark or opted out.
+No web UI yet: the Settings → Athena learning page and the notice
+surfaces are enablement blockers, not merge blockers for the dark
+slice. Do not enable the flag before that UI ships in the same release
+and staging isolation proof passes.
+
 ## Concurrent organization settings saves
 
 Workspace Settings and CRM update the same organization settings JSON document. An update of the parent organization serializes the two save paths before either reads and merges the document.

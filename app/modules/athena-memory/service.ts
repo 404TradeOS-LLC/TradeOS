@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DomainPermission } from "../../domain";
+import { normalizeRole, type DomainPermission } from "../../domain";
 import { evaluateAthenaPermission } from "../athena-permissions/policy";
 import { AthenaMemoryError, athenaMemoryAuthorizationDeniedError, athenaMemoryInvalidInputError, athenaMemoryStorageUnavailableError } from "./errors";
 import { createPrismaAthenaMemoryRepository } from "./store";
@@ -34,6 +34,18 @@ function assertCallerOrgMatches(orgId: string, actor: AthenaMemoryActor, correla
   if (!orgId || actor.orgId !== orgId) {
     throw athenaMemoryAuthorizationDeniedError(correlationId);
   }
+}
+
+// Learned pricing aggregates (athena-actuals-learning profile kinds)
+// carry margin-derived financial facts: owner/admin only, mirroring
+// athena_job_actuals RLS. Other org memory stays org-readable.
+export function isRestrictedPricingMemoryKind(kind: string): boolean {
+  return kind === "pricing.markup_habit" || kind === "pricing.supplier_habits" || kind.startsWith("pricing.variance.");
+}
+function canReadMemoryKind(kind: string, actor: AthenaMemoryActor): boolean {
+  if (!isRestrictedPricingMemoryKind(kind)) return true;
+  const role = normalizeRole(actor.role);
+  return role === "owner" || role === "admin";
 }
 
 function isSubjectReadableByActor(scope: AthenaMemoryScope, subjectId: string, orgId: string, actor: AthenaMemoryActor): boolean {
@@ -204,6 +216,7 @@ export function createAthenaMemoryService(deps: AthenaMemoryServiceDeps = {}): A
       const correlationId = randomUUID();
       assertCallerOrgMatches(input.orgId, input.actor, correlationId);
       if (!isSubjectReadableByActor(input.scope, input.subjectId, input.orgId, input.actor)) return null;
+      if (!canReadMemoryKind(input.kind, input.actor)) return null;
 
       const record = await runRepositoryOp(() => repository.findActiveByStableKey(input.orgId, input.scope, input.subjectId, input.kind), correlationId);
       if (!record || !isCallerVisibleRecord(record)) return null;
@@ -223,6 +236,7 @@ export function createAthenaMemoryService(deps: AthenaMemoryServiceDeps = {}): A
       const record = await runRepositoryOp(() => repository.findById(input.orgId, input.id), correlationId);
       if (!record || !isCallerVisibleRecord(record)) return null;
       if (!isSubjectReadableByActor(record.scope, record.subjectId, input.orgId, input.actor)) return null;
+      if (!canReadMemoryKind(record.kind, input.actor)) return null;
 
       try {
         await repository.touchLastAccessed(input.orgId, record.id, new Date().toISOString());
@@ -236,14 +250,17 @@ export function createAthenaMemoryService(deps: AthenaMemoryServiceDeps = {}): A
       const correlationId = randomUUID();
       assertCallerOrgMatches(input.orgId, input.actor, correlationId);
       if (!isSubjectReadableByActor(input.scope, input.subjectId, input.orgId, input.actor)) return [];
-      return runRepositoryOp(() => repository.listActive(input.orgId, input.scope, input.subjectId, input.kind, clampLimit(input.limit)), correlationId);
+      if (input.kind && !canReadMemoryKind(input.kind, input.actor)) return [];
+      const records = await runRepositoryOp(() => repository.listActive(input.orgId, input.scope, input.subjectId, input.kind, clampLimit(input.limit)), correlationId);
+      return records.filter((record) => canReadMemoryKind(record.kind, input.actor));
     },
 
     async list(input) {
       const correlationId = randomUUID();
       assertCallerOrgMatches(input.orgId, input.actor, correlationId);
       if (!isSubjectReadableByActor(input.scope, input.subjectId, input.orgId, input.actor)) return [];
-      return runRepositoryOp(() => repository.listActive(input.orgId, input.scope, input.subjectId, undefined, clampLimit(input.limit)), correlationId);
+      const records = await runRepositoryOp(() => repository.listActive(input.orgId, input.scope, input.subjectId, undefined, clampLimit(input.limit)), correlationId);
+      return records.filter((record) => canReadMemoryKind(record.kind, input.actor));
     },
 
     async forget(input) {
