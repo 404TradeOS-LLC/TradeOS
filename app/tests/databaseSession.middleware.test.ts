@@ -135,6 +135,21 @@ describe("databaseSession S094 read fan-out pool selection", () => {
     expect(isFanoutGet("GET", "/api/v1/customers")).toBe(false);
   });
 
+  it("read-after-write-sensitive Today GETs stay on the shared pool", () => {
+    // Write response finishes before commit; redirected reads must
+    // queue behind the write on the shared pool (CodeRabbit #1602).
+    expect(isFanoutGet("GET", "/api/v1/projects?limit=1")).toBe(false);
+    expect(isFanoutGet("GET", "/api/v1/projects/assigned-job-tasks?limit=50")).toBe(false);
+    expect(isFanoutGet("GET", "/api/v1/onboarding/state")).toBe(false);
+    expect(isFanoutGet("GET", "/api/v1/projects/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d")).toBe(false);
+    // Writes and nested project sub-resources stay on the shared pool.
+    expect(isFanoutGet("POST", "/api/v1/projects")).toBe(false);
+    expect(isFanoutGet("PATCH", "/api/v1/projects/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d")).toBe(false);
+    expect(isFanoutGet("PATCH", "/api/v1/onboarding/state")).toBe(false);
+    expect(isFanoutGet("GET", "/api/v1/projects/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d/files")).toBe(false);
+    expect(isFanoutGet("GET", "/api/v1/projects/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d/tasks")).toBe(false);
+  });
+
   it("runs an allowlisted fan-out GET on the round-robin pool client", async () => {
     const app = express();
     app.get(
