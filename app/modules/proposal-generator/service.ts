@@ -71,6 +71,7 @@ export class ProposalGeneratorService {
       priceHigh: snapshot ? snapshot.priceHigh : input.priceHigh,
       finalPrice: snapshot ? snapshot.finalPrice : input.finalPrice,
       paymentScheduleJson: input.paymentScheduleJson,
+      paymentTermsNote: input.paymentTermsNote,
       acceptance: input.acceptance,
       verifiedSnapshot: snapshot,
     });
@@ -102,7 +103,29 @@ export class ProposalGeneratorService {
 
     const brand = await getDocumentBrand(input.orgId, proposal.companyName ?? proposal.project.organization?.name ?? "Your Company Name");
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
-    const buffer = await renderProjectProposalPdf(proposal, brand, logoImage, { verifiedSnapshot: input.verifiedSnapshot });
+    // A caller-supplied schedule is the S102 frozen package (possibly []
+    // for frozen-no-terms); only legacy/no-freeze renders read live terms.
+    let paymentScheduleJson = input.paymentScheduleJson;
+    let paymentTermsNote = input.paymentTermsNote;
+    if (paymentScheduleJson === undefined) {
+      const { PaymentTermsService } = await import("../payment-terms/service");
+      const terms = await new PaymentTermsService().getTermsSafe(input.proposalId, input.orgId);
+      paymentScheduleJson = terms
+        ? terms.rows.map((row) => ({
+            label: row.label,
+            amountCents: row.amountCents,
+            dueTrigger: row.dueTrigger,
+            dueDate: row.dueDate,
+            notes: row.notes ?? undefined,
+          }))
+        : undefined;
+      paymentTermsNote = terms?.paymentTermsNote ?? null;
+    }
+    const buffer = await renderProjectProposalPdf(proposal, brand, logoImage, {
+      verifiedSnapshot: input.verifiedSnapshot,
+      paymentScheduleJson,
+      paymentTermsNote,
+    });
     return {
       buffer,
       filename: `proposal-${proposal.project.name.replace(/\s+/g, "-").toLowerCase()}-draft.pdf`,
@@ -170,7 +193,7 @@ interface ProposalWithRelations {
 
 export async function renderEstimateProposalPdf(
   estimate: EstimateWithRelations,
-  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string; assumptions?: string; exclusions?: string; timeline?: string; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; logoImage?: Buffer | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
+  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string; assumptions?: string; exclusions?: string; timeline?: string; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; logoImage?: Buffer | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
 ): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
@@ -235,7 +258,7 @@ export async function renderEstimateProposalPdf(
     writeTextSection(doc, fonts, "Assumptions", opts.assumptions ?? "This proposal assumes currently documented site conditions and available access.");
     writeTextSection(doc, fonts, "Exclusions", opts.exclusions ?? "Exclusions will be finalized before issue.");
     writeTextSection(doc, fonts, "Estimated Timeline", opts.timeline ?? "Scheduling to be confirmed after scope approval.");
-    writePaymentScheduleSection(doc, fonts, opts.paymentScheduleJson);
+    writePaymentScheduleSection(doc, fonts, opts.paymentScheduleJson, opts.paymentTermsNote);
     writeWarrantySection(doc, fonts, estimate.project.warrantyRecords);
     writeTextSection(doc, fonts, "Pricing Notes", "This estimate is presented as a client-facing proposal and may be refined if field conditions or selections change.");
     writeTextSection(doc, fonts, "Terms & Conditions", opts.termsAndConditions);
@@ -258,7 +281,7 @@ export async function renderProjectProposalPdf(
   proposal: ProposalWithRelations,
   brand: DocumentFrameBrand,
   logoImage?: Buffer | null,
-  opts?: { projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot },
+  opts?: { projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot; paymentScheduleJson?: unknown; paymentTermsNote?: string | null },
 ): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
@@ -318,7 +341,7 @@ export async function renderProjectProposalPdf(
     writeTextSection(doc, fonts, "Assumptions", proposal.assumptions ?? "This draft assumes currently documented site conditions and available access.");
     writeTextSection(doc, fonts, "Exclusions", proposal.exclusions ?? "Exclusions will be finalized before issue.");
     writeTextSection(doc, fonts, "Estimated Timeline", proposal.timeline ?? "Scheduling to be confirmed after scope approval.");
-    writePaymentScheduleSection(doc, fonts, proposal.paymentScheduleJson);
+    writePaymentScheduleSection(doc, fonts, opts?.paymentScheduleJson ?? proposal.paymentScheduleJson, opts?.paymentTermsNote);
     writeWarrantySection(doc, fonts, proposal.project.warrantyRecords);
     writeTextSection(doc, fonts, "Terms & Conditions", proposal.termsAndConditions ?? DEFAULT_TERMS);
     writeAcceptanceBlock(doc, fonts, {
@@ -594,17 +617,42 @@ function normalizeLineBreaks(text: string): string {
   return text.replace(/\r\n|\r|\u2028|\u2029/g, "\n");
 }
 
-function writePaymentScheduleSection(doc: any, fonts: CopperlineFonts, paymentScheduleJson: unknown) {
+function writePaymentScheduleSection(
+  doc: any,
+  fonts: CopperlineFonts,
+  paymentScheduleJson: unknown,
+  paymentTermsNote?: string | null,
+) {
   const paymentSchedule = Array.isArray(paymentScheduleJson) ? paymentScheduleJson : [];
-  const content =
+  const note = paymentTermsNote?.trim() ? paymentTermsNote.trim() : null;
+  const scheduleContent =
     paymentSchedule.length === 0
-      ? "Payment schedule to be finalized before proposal issue."
+      ? note
+        ? ""
+        : "Payment schedule to be finalized before proposal issue."
       : paymentSchedule
           .map((item) => {
-            const entry = item as { label?: string; amountPercent?: number; notes?: string };
-            return `${entry.label ?? "Payment"} — ${entry.amountPercent ?? 0}%${entry.notes ? `\n${entry.notes}` : ""}`;
+            const entry = item as {
+              label?: string;
+              amountPercent?: number;
+              amountCents?: number;
+              dueTrigger?: string;
+              dueDate?: string | null;
+              notes?: string;
+            };
+            // S102 customer PDF: rounded whole dollars (2026-12-21); the
+            // cent-exact ledger is API-asserted, never eyeballed here.
+            const amount =
+              typeof entry.amountCents === "number"
+                ? `$${(Math.sign(entry.amountCents) * Math.floor((Math.abs(entry.amountCents) + 50) / 100)).toLocaleString("en-US")}`
+                : `${entry.amountPercent ?? 0}%`;
+            const due = entry.dueTrigger
+              ? ` (${entry.dueTrigger.replaceAll("_", " ")}${entry.dueDate ? ` ${entry.dueDate}` : ""})`
+              : "";
+            return `${entry.label ?? "Payment"} — ${amount}${due}${entry.notes ? `\n${entry.notes}` : ""}`;
           })
           .join("\n\n");
+  const content = [scheduleContent, note].filter(Boolean).join("\n\n");
   writeTextSection(doc, fonts, "Payment Schedule", content);
 }
 

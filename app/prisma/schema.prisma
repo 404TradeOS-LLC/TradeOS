@@ -82,6 +82,10 @@ model Organization {
   proposalDeliveries ProposalDelivery[]
   proposalSelections ProposalSelection[]
   proposalAllowances ProposalAllowance[]
+  proposalPaymentTerms ProposalPaymentTerms[]
+  proposalPaymentScheduleRows ProposalPaymentScheduleRow[]
+  billingPlans BillingPlan[]
+  billingMilestones BillingMilestone[]
   invoiceDeliveries InvoiceDelivery[]
   contractEvents  ContractEvent[]
   notifications  Notification[]
@@ -1189,6 +1193,7 @@ model Project {
   feeReviews   CodesFeeReview[]
   jobs         Job[]
   serviceAgreements ServiceAgreement[]
+  billingPlans BillingPlan[]
 
   @@index([orgId])
   @@index([customerId])
@@ -1308,6 +1313,7 @@ model ChangeOrder {
   estimate  Estimate?             @relation(fields: [estimateId], references: [id], onDelete: SetNull)
   lineItems ChangeOrderLineItem[]
   billings  ChangeOrderBilling[]
+  billingMilestones BillingMilestone[]
 
   @@unique([projectId, coNumber])
   @@map("change_orders")
@@ -1401,6 +1407,8 @@ model Proposal {
   deliveries ProposalDelivery[]
   selections ProposalSelection[]
   allowances ProposalAllowance[]
+  paymentTerms ProposalPaymentTerms?
+  billingPlan BillingPlan?
 
   @@unique([projectId, idempotencyKey], map: "proposals_project_id_idempotency_key_key")
   @@index([projectId])
@@ -1458,6 +1466,113 @@ model ProposalAllowance {
 
   @@index([proposalId, sortOrder, createdAt])
   @@map("proposal_allowances")
+}
+
+// S102 deposit + payment-schedule terms (design approved 2026-12-21, D1-D9).
+// Relational rows, integer cents, basis points for percents. The deposit is
+// schedule row 1 with kind="deposit" so the sum-to-finalPrice invariant
+// covers it structurally. Absent ProposalPaymentTerms row = no terms; legacy
+// proposals (percent-only paymentScheduleJson) are unchanged and never
+// backfilled (D8). orgId on every row for direct forced-RLS scoping, set by
+// the service from the owning proposal/project, never caller input.
+model ProposalPaymentTerms {
+  id               String   @id @default(uuid())
+  orgId            String   @map("org_id")
+  proposalId       String   @unique @map("proposal_id")
+  // Total the schedule was validated against; server-derived from
+  // Proposal.finalPrice at each save, never client-supplied.
+  totalCents       BigInt   @map("total_cents")
+  paymentTermsNote String?  @map("payment_terms_note")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization                 @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  proposal     Proposal                     @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  rows         ProposalPaymentScheduleRow[]
+
+  @@map("proposal_payment_terms")
+}
+
+model ProposalPaymentScheduleRow {
+  id          String    @id @default(uuid())
+  orgId       String    @map("org_id")
+  termsId     String    @map("terms_id")
+  sortOrder   Int       @map("sort_order")
+  kind        String    @default("milestone") // deposit | milestone | final
+  label       String
+  basis       String // percent | fixed | remainder
+  percentBp   Int?      @map("percent_bp") // 1..10000, set iff basis=percent
+  fixedCents  BigInt?   @map("fixed_cents") // > 0, set iff basis=fixed
+  // Server-derived cent amount against terms.totalCents, recomputed on save.
+  amountCents BigInt    @map("amount_cents")
+  dueTrigger  String    @default("manual") @map("due_trigger")
+  // on_acceptance | on_job_start | on_completion | fixed_date | manual
+  dueDate     DateTime? @map("due_date") @db.Date // set iff dueTrigger=fixed_date
+  notes       String?
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization         @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  terms        ProposalPaymentTerms @relation(fields: [termsId], references: [id], onDelete: Cascade)
+
+  @@index([termsId, sortOrder])
+  @@map("proposal_payment_schedule_rows")
+}
+
+// Frozen at acceptance (all three acceptance paths, same transaction).
+// One plan per accepted proposal; milestones are the ledger S103 collects
+// against. Change orders append adjustment milestones (D6); the plan total
+// is accepted total + sum of adjustments, derived, never edited in place.
+model BillingPlan {
+  id               String   @id @default(uuid())
+  orgId            String   @map("org_id")
+  projectId        String   @map("project_id")
+  proposalId       String   @unique @map("proposal_id")
+  jobId            String?  @map("job_id")
+  totalCents       BigInt   @map("total_cents")
+  paymentTermsNote String?  @map("payment_terms_note")
+  acceptedAt       DateTime @map("accepted_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  project      Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  proposal     Proposal           @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  job          Job?               @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  milestones   BillingMilestone[]
+
+  @@index([orgId, projectId])
+  @@map("billing_plans")
+}
+
+model BillingMilestone {
+  id            String    @id @default(uuid())
+  orgId         String    @map("org_id")
+  planId        String    @map("plan_id")
+  sortOrder     Int       @map("sort_order")
+  kind          String // deposit | milestone | final
+  label         String
+  amountCents   BigInt    @map("amount_cents") // frozen; CO adjustments append rows
+  dueTrigger    String    @map("due_trigger")
+  dueDate       DateTime? @map("due_date") @db.Date
+  dueAt         DateTime? @map("due_at") // when the trigger fired / marked due
+  status        String    @default("scheduled")
+  // scheduled | due | invoiced | partially_paid | paid | waived | void
+  // Derived + cached: recomputed server-side from dueAt/invoice/payments.
+  invoiceId     String?   @unique @map("invoice_id")
+  changeOrderId String?   @unique @map("change_order_id") // adjustment rows (D6)
+  waiveReason   String?   @map("waive_reason")
+  notes         String?
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  plan         BillingPlan  @relation(fields: [planId], references: [id], onDelete: Cascade)
+  invoice      Invoice?     @relation("MilestoneInvoice")
+  changeOrder  ChangeOrder? @relation(fields: [changeOrderId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, planId, sortOrder])
+  @@map("billing_milestones")
 }
 
 model SiteVisit {
@@ -1745,6 +1860,7 @@ model Job {
   expenses       JobExpense[]
   athenaJobActuals AthenaJobActual[]
   expenseEvents JobExpenseEvent[]
+  billingPlans BillingPlan[]
 
   @@unique([orgId, jobNumber])
   @@index([orgId, status])
@@ -2079,6 +2195,7 @@ model Invoice {
   projectId       String    @map("project_id")
   estimateId      String?   @map("estimate_id")
   proposalId      String?   @map("proposal_id")
+  billingMilestoneId String? @unique @map("billing_milestone_id")
   invoiceNumber   Int       @map("invoice_number")
   createRequestKey  String? @map("create_request_key")
   createRequestHash String? @map("create_request_hash")
@@ -2108,6 +2225,7 @@ model Invoice {
   warrantyRecords WarrantyRecord[]
   changeOrderBillings ChangeOrderBilling[]
   portalPaymentAttempts PortalPaymentAttempt[]
+  billingMilestone BillingMilestone? @relation("MilestoneInvoice", fields: [billingMilestoneId], references: [id], onDelete: SetNull)
 
   @@unique([projectId, invoiceNumber])
   @@unique([projectId, createRequestKey], map: "invoices_project_create_request_key")

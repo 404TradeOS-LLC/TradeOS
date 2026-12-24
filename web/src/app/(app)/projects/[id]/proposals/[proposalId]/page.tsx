@@ -145,7 +145,34 @@ export default async function ProposalDetailPage({
               <CardTitle>Payment schedule</CardTitle>
             </CardHeader>
             <CardContent>
-              {paymentSchedule.length === 0 ? (
+              {proposal.paymentTerms ? (
+                <ul className="space-y-3 text-sm">
+                  {proposal.paymentTerms.rows.map((row) => (
+                    <li key={`${row.label}-${row.sortOrder}`} className="rounded-lg border border-border/60 p-3">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <span className="font-medium">
+                          {row.label}
+                          {row.kind === "deposit" ? " (deposit)" : ""}
+                        </span>
+                        <span>{formatInvoiceCurrency(row.amountCents / 100)}</span>
+                      </div>
+                      <div className="text-muted-foreground">
+                        {row.basis === "percent" && row.percentBp !== null
+                          ? `${row.percentBp / 100}% · `
+                          : row.basis === "remainder"
+                            ? "Balance · "
+                            : ""}
+                        {row.dueTrigger.replaceAll("_", " ")}
+                        {row.dueDate ? ` · ${row.dueDate}` : ""}
+                      </div>
+                      {row.notes && <div className="mt-1 text-muted-foreground">{row.notes}</div>}
+                    </li>
+                  ))}
+                  {proposal.paymentTerms.paymentTermsNote && (
+                    <li className="text-muted-foreground">{proposal.paymentTerms.paymentTermsNote}</li>
+                  )}
+                </ul>
+              ) : paymentSchedule.length === 0 ? (
                 <EmptyState title="No payment schedule saved." description="Add milestone payments before sending the proposal." />
               ) : (
                 <ul className="space-y-3 text-sm">

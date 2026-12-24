@@ -610,6 +610,89 @@ describe("ProposalsService", () => {
     expect(mockPrisma.project.update).not.toHaveBeenCalled();
   });
 
+  it("sends relational terms whose legacy mirror rounds a row to 0% (S102)", async () => {
+    // $1 booking fee + remainder on $50,000: valid relational terms whose
+    // rounded legacy mirror is 0%/100%. The mirror must not veto the send.
+    const mirror = [
+      { label: "Booking fee", amountPercent: 0 },
+      { label: "Balance", amountPercent: 100 },
+    ];
+    const draft = {
+      ...proposalRow("draft"),
+      finalPrice: 50000,
+      scopeOfWork: "Build the addition",
+      paymentScheduleJson: mirror,
+    };
+    const scope = {
+      id: "proposal-1",
+      projectId: "project-1",
+      status: "draft",
+      finalPrice: "50000.00",
+      paymentScheduleJson: mirror,
+      project: { orgId: "org-1" },
+      contracts: [],
+    };
+    const relationalTerms = {
+      id: "terms-1",
+      orgId: "org-1",
+      proposalId: "proposal-1",
+      totalCents: 5000000n,
+      paymentTermsNote: null,
+      rows: [
+        {
+          kind: "deposit", label: "Booking fee", basis: "fixed", percentBp: null,
+          fixedCents: 100n, dueTrigger: "on_acceptance", dueDate: null, notes: null,
+        },
+        {
+          kind: "final", label: "Balance", basis: "remainder", percentBp: null,
+          fixedCents: null, dueTrigger: "on_completion", dueDate: null, notes: null,
+        },
+      ],
+    };
+    const prismaAny = mockPrisma as unknown as Record<string, unknown>;
+    prismaAny.proposalPaymentTerms = { findUnique: jest.fn().mockResolvedValue(relationalTerms) };
+    prismaAny.billingPlan = { findFirst: jest.fn().mockResolvedValue(null) };
+    prismaAny.billingMilestone = { findFirst: jest.fn().mockResolvedValue(null) };
+    try {
+      mockPrisma.estimate.findFirst.mockResolvedValue({
+        id: "estimate-1", orgId: "org-1", projectId: "project-1",
+        pricingBasis: "catalog", statedTotal: null, totalPrice: 50000, lineItems: [],
+      });
+      mockPrisma.proposal.findFirst
+        .mockResolvedValueOnce(draft)
+        .mockResolvedValueOnce(scope)
+        .mockResolvedValueOnce({ ...draft, status: "sent", sentAt: new Date() })
+        .mockResolvedValueOnce(scope);
+      mockPrisma.proposal.updateMany.mockResolvedValue({ count: 1 });
+      mockPrisma.proposalDelivery.create.mockResolvedValue({ id: "delivery-1" });
+      mockPrisma.project.update.mockResolvedValue({});
+
+      const proposal = await new ProposalsService().send("proposal-1", "org-1", "owner-1");
+
+      expect(proposal.status).toBe("sent");
+      expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            metadataJson: expect.objectContaining({
+              paymentTerms: expect.objectContaining({
+                totalCents: 5000000,
+                legacy: false,
+                rows: [
+                  expect.objectContaining({ label: "Booking fee", amountCents: 100 }),
+                  expect.objectContaining({ label: "Balance", amountCents: 4999900 }),
+                ],
+              }),
+            }),
+          }),
+        }),
+      );
+    } finally {
+      delete prismaAny.proposalPaymentTerms;
+      delete prismaAny.billingPlan;
+      delete prismaAny.billingMilestone;
+    }
+  });
+
   it("rejects sending a proposal that has already been sent", async () => {
     mockPrisma.proposal.findFirst.mockResolvedValue({ id: "proposal-1", status: "sent" });
 
@@ -730,7 +813,7 @@ describe("ProposalsService", () => {
             previousStatus: "sent",
             newStatus: "accepted",
             signerName: "Jamie Carter",
-            source: "staff_recorded",
+            source: "staff_recorded", paymentTerms: null,
           },
         }),
       })
@@ -796,7 +879,7 @@ describe("ProposalsService", () => {
     await service.accept("proposal-1", "org-1", "owner-1", STAFF_ACCEPT_INPUT);
 
     expect(mockPrisma.proposal.updateMany).toHaveBeenCalledWith({
-      where: { id: "proposal-1", status: "viewed", project: { orgId: "org-1" } },
+      where: { id: "proposal-1", status: "viewed", updatedAt: proposalUpdatedAt, project: { orgId: "org-1" } },
       data: expect.objectContaining({
         status: "accepted",
         respondedAt: expect.any(Date),
@@ -809,7 +892,7 @@ describe("ProposalsService", () => {
       expect.objectContaining({
         data: expect.objectContaining({
           eventType: "proposal.accepted",
-          metadataJson: { previousStatus: "viewed", newStatus: "accepted", signerName: "Jamie Carter", source: "staff_recorded" },
+          metadataJson: { previousStatus: "viewed", newStatus: "accepted", signerName: "Jamie Carter", source: "staff_recorded", paymentTerms: null },
         }),
       })
     );
@@ -1105,6 +1188,7 @@ describe("ProposalsService", () => {
       priceHigh: 15000,
       finalPrice: 12000,
       paymentScheduleJson: undefined,
+      paymentTermsNote: null,
       acceptance: {
         signerName: null,
         signerEmail: null,
@@ -1135,7 +1219,45 @@ describe("ProposalsService", () => {
     expect(mockProposalGenerator.generateProjectProposal).toHaveBeenCalledWith({
       proposalId: "proposal-project-1",
       orgId: "org-1",
+      verifiedSnapshot: undefined,
+      paymentScheduleJson: undefined,
+      paymentTermsNote: undefined,
     });
+  });
+
+  it("passes the frozen payment-terms note to the proposal PDF (S102)", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      id: "proposal-1",
+      estimateId: "estimate-1",
+      status: "sent",
+      companyName: "Acme Co",
+      showLineItemDetail: false,
+      termsAndConditions: null,
+      priceLow: null,
+      priceHigh: null,
+      finalPrice: 7105.07,
+      paymentScheduleJson: undefined,
+      deliveries: [
+        {
+          metadataJson: {
+            paymentTerms: {
+              totalCents: 710507,
+              paymentTermsNote: "Deposit due on signing.",
+              rows: [
+                { sortOrder: 0, kind: "deposit", label: "Deposit", basis: "percent", percentBp: 3000, fixedCents: null, amountCents: 213152, dueTrigger: "on_acceptance", dueDate: null, notes: null },
+                { sortOrder: 1, kind: "final", label: "Balance", basis: "remainder", percentBp: null, fixedCents: null, amountCents: 497355, dueTrigger: "on_completion", dueDate: null, notes: null },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    mockProposalGenerator.generateProposal.mockResolvedValue({ buffer: Buffer.from("pdf"), filename: "p.pdf", contentType: "application/pdf" });
+    const service = new ProposalsService();
+    await service.getPdf("proposal-1", "org-1");
+    expect(mockProposalGenerator.generateProposal).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentTermsNote: "Deposit due on signing." }),
+    );
   });
 
   it("creates a project-first proposal draft from site visit context", async () => {

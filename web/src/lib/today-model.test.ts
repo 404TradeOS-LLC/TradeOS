@@ -67,7 +67,7 @@ function createLoader(role = "owner", overrides: Record<string, (...args: unknow
     getAthenaCapabilities: async () => ({ kernelEnabled: true }),
     listJobsForDispatch: async () => ({ items: [{ id: "job-a", title: "Paint cabinets", jobNumber: "J1", status: "scheduled", archivedAt: null, scheduledStart: "2026-10-26T12:00:00Z", scheduledEnd: "2026-10-26T16:00:00Z", project: { id: "project-a", name: "Kitchen" }, customer: null, assignedTechnicians: [{ userId: "user-a", name: "Billy" }], isOverdue: false }], total: 1 }),
     listAssignedJobTasks: async () => [], listOrganizationProjectTasks: async () => [], listProposalQueue: async () => ({ items: [], total: 0, nextCursor: null }),
-    listEstimateQueue: async () => ({ items: [], total: 0, nextCursor: null }), listInvoiceQueue: async () => ({ items: [], total: 0, nextCursor: null }),
+    listEstimateQueue: async () => ({ items: [], total: 0, nextCursor: null }), listInvoiceQueue: async () => ({ items: [], total: 0, nextCursor: null }), listDueBillingMilestones: async () => [],
     listAthenaApprovals: async () => [], getScheduleConflicts: async () => ({ conflicts: [] }),
     // Hero-photo read (2026-12-23): default fixture project has a stored
     // photo plus a legacy fileUrl-only photo that must never be used.
@@ -421,4 +421,29 @@ test("field loader grants edit targets only to explicit personal identity on ass
   const own = data.work.find(row => row.id === "task-own"); assert.equal(own?.task?.access, "assigned-field"); assert.equal(own?.task?.jobId, "job-a");
   assert.equal(data.work.find(row => row.id === "task-other")?.task, undefined);
   assert.equal(data.work.find(row => row.id === "task-legacy")?.task, undefined);
+});
+
+test("actual loader surfaces due deposit milestones in attention without billing them", async () => {
+  const milestone = {
+    id: "milestone-a", planId: "plan-a", sortOrder: 0, kind: "deposit", label: "Deposit",
+    amountCents: 213152, displayAmountDollars: 2132, dueTrigger: "on_acceptance", dueDate: null,
+    dueAt: FIXTURE_NOW, status: "due", invoiceId: null, paidCents: 0, balanceCents: 213152,
+    unappliedCents: 0, waiveReason: null, notes: null, changeOrderId: null, projectId: "project-a",
+    projectName: "Kitchen", customerName: "Customer", proposalId: "proposal-a",
+  };
+  const fixture = createLoader("owner", { listDueBillingMilestones: async () => [milestone] });
+  const data = await fixture.run(); assert.ok(data);
+  const item = data.attention.find((entry) => entry.id === "billing-milestone-milestone-a");
+  assert.equal(item?.title, "Deposit due · Kitchen");
+  assert.equal(item?.balanceDue, 2131.52);
+  assert.equal(item?.href, "/projects/project-a#billing-plan-plan-a");
+  assert.equal(item?.action, "Create invoice");
+});
+
+test("actual loader marks due-milestone read failures unavailable, not empty (S102)", async () => {
+  const fixture = createLoader("owner", {
+    listDueBillingMilestones: async () => { throw new Error("billing milestones 500"); },
+  });
+  const data = await fixture.run(); assert.ok(data);
+  assert.ok(data.sources.some((source) => source.id === "billing-milestones" && source.state === "unavailable"));
 });

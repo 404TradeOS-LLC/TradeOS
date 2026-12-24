@@ -4,6 +4,8 @@ import { ApiError } from "../../backend/middleware/errorHandler";
 import { prisma } from "../../db/client";
 import { getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 import { ActivityTimelineService } from "../intelligence/service";
+import { PaymentTermsService } from "../payment-terms/service";
+import { frozenPaymentScheduleRows, latestFrozenPaymentTerms } from "../payment-terms/snapshot";
 import { getDefaultAthenaEventService } from "../athena-events/service";
 import { jobStatuses, JobStatus } from "../../domain/contracts";
 import { normalizeProposalStatus } from "../../domain";
@@ -294,7 +296,7 @@ export class JobsService {
 
       const proposal = await tx.proposal.findFirst({
         where: { id: input.proposalId, project: { orgId: input.orgId } },
-        include: { project: true },
+        include: { project: true, deliveries: { orderBy: { occurredAt: "desc" } } },
       });
       if (!proposal) throw new ApiError(404, "Proposal not found");
       if (normalizeProposalStatus(proposal.status) !== "accepted") {
@@ -333,8 +335,21 @@ export class JobsService {
         proposal.project.customerId,
         input.serviceAddressId
       );
+      const paymentTermsService = new PaymentTermsService(this.db);
+      const billingPlan = await paymentTermsService.getBillingPlanForProposal(proposal.id, input.orgId);
+      // Frozen shown package governs: an explicitly frozen absence (or a
+      // malformed frozen package) suppresses live terms added after send;
+      // only a legacy proposal with no frozen package falls back to live.
+      const frozenTerms = latestFrozenPaymentTerms(proposal.deliveries ?? [], proposal.id);
+      const acceptedTerms = billingPlan
+        ? null
+        : frozenTerms.found
+          ? frozenTerms.terms
+          : await paymentTermsService.getTermsSafe(proposal.id, input.orgId);
       const acceptedBaselineJson: Record<string, unknown> = {
-        version: 1,
+        // S102: v2 baselines carry cent-exact milestones; v1 percent-only
+        // baselines are never rewritten and readers tolerate both.
+        version: billingPlan || acceptedTerms ? 2 : 1,
         proposalId: proposal.id,
         estimateId: proposal.estimateId,
         projectId: proposal.projectId,
@@ -358,7 +373,30 @@ export class JobsService {
         finalPrice: proposal.finalPrice?.toString() ?? null,
         priceLow: proposal.priceLow?.toString() ?? null,
         priceHigh: proposal.priceHigh?.toString() ?? null,
-        paymentScheduleJson: proposal.paymentScheduleJson ?? null,
+        paymentScheduleJson: frozenTerms.found
+          ? frozenPaymentScheduleRows(frozenTerms.terms)
+          : (proposal.paymentScheduleJson ?? null),
+        billingPlanId: billingPlan?.id ?? null,
+        // Frozen billing-plan milestones win over live terms: acceptance
+        // froze the package the customer was shown, and a post-send staff
+        // edit must not leak into the accepted baseline.
+        paymentMilestones: billingPlan
+          ? billingPlan.milestones.filter((row) => !row.changeOrderId).map((row) => ({
+              label: row.label,
+              kind: row.kind,
+              amountCents: row.amountCents,
+              dueTrigger: row.dueTrigger,
+              dueDate: row.dueDate,
+            }))
+          : acceptedTerms
+            ? acceptedTerms.rows.map((row) => ({
+                label: row.label,
+                kind: row.kind,
+                amountCents: row.amountCents,
+                dueTrigger: row.dueTrigger,
+                dueDate: row.dueDate,
+              }))
+            : null,
         termsAndConditions: proposal.termsAndConditions,
       };
 
@@ -861,12 +899,21 @@ export class JobsService {
 
   async arrive(jobId: string, input: JobTransitionInput): Promise<JobDTO> {
     assertFieldWorker(input.actor.role);
-    return this.transition(jobId, input, "arrive", "job.arrived", {
+    const job = await this.transition(jobId, input, "arrive", "job.arrived", {
       title: "Arrived on site",
       data: (job) => ({
         actualStart: job.actualStart ?? new Date(),
       }),
     });
+    // S102 D4/D9: on_job_start milestones become due (visibility only).
+    await new PaymentTermsService(this.db).fireJobTrigger({
+      jobId: job.id,
+      projectId: job.projectId,
+      orgId: input.orgId,
+      trigger: "on_job_start",
+      at: new Date(),
+    });
+    return job;
   }
 
   async pause(jobId: string, input: JobTransitionInput): Promise<JobDTO> {
@@ -894,6 +941,14 @@ export class JobsService {
         completedAt: new Date(),
         completedById: input.actor.userId,
       }),
+    });
+    // S102 D4/D9: on_completion milestones become due (visibility only).
+    await new PaymentTermsService(this.db).fireJobTrigger({
+      jobId: job.id,
+      projectId: job.projectId,
+      orgId: input.orgId,
+      trigger: "on_completion",
+      at: new Date(),
     });
     const athenaEvent = await this.publishJobEvent({
       orgId: input.orgId,

@@ -6,6 +6,7 @@ import { requireAuthContext, requireOrgId, requirePermissions } from "../request
 import { commaSeparatedEnum, strictOptionalBoolean } from "../queryParams";
 import { proposalStatuses } from "../../domain";
 import { sanitizeDownloadFilename } from "../../modules/documents/format";
+import { paymentTermsSchema } from "./paymentTerms.controller";
 
 const service = new TransactionalProposalsService();
 
@@ -34,6 +35,7 @@ const createSchema = z.object({
   priceHigh: z.number().nullable().optional(),
   finalPrice: z.number().nullable().optional(),
   paymentScheduleJson: z.unknown().optional(),
+  paymentTerms: paymentTermsSchema.nullable().optional(),
   termsAndConditions: z.string().optional(),
   // DES-10 Status Check: the contractor explicitly confirmed on the Status
   // Check screen that no proposal for this project and estimate was present
@@ -56,6 +58,7 @@ const updateSchema = z.object({
   priceHigh: z.number().nullable().optional(),
   finalPrice: z.number().nullable().optional(),
   paymentScheduleJson: z.unknown().optional(),
+  paymentTerms: paymentTermsSchema.nullable().optional(),
   termsAndConditions: z.string().optional(),
 });
 

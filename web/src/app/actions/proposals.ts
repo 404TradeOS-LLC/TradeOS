@@ -16,34 +16,7 @@ import {
   PROPOSAL_STATUS_CHECK_NO_MATCH_TITLE,
 } from "@/lib/proposal-status-check";
 import { FormActionState } from "./customers";
-
-function readPaymentSchedule(formData: FormData) {
-  const schedule = [0, 1, 2]
-    .map((index) => {
-      const label = String(formData.get(`paymentLabel${index}`) ?? "").trim();
-      const amountPercentRaw = String(formData.get(`paymentPercent${index}`) ?? "").trim();
-      const notes = String(formData.get(`paymentNotes${index}`) ?? "").trim();
-      const amountPercent = amountPercentRaw ? Number(amountPercentRaw) : NaN;
-
-      if (!label && !amountPercentRaw && !notes) return null;
-      if (!label || Number.isNaN(amountPercent)) return { invalid: true as const };
-
-      return {
-        label,
-        amountPercent,
-        ...(notes ? { notes } : {}),
-      };
-    })
-    .filter((entry) => entry !== null);
-
-  if (schedule.some((entry) => "invalid" in entry)) {
-    return { error: "Each payment row needs a label and percent." };
-  }
-
-  return {
-    value: schedule.length ? schedule : undefined,
-  };
-}
+import { readPaymentTerms } from "@/lib/payment-terms-form";
 
 type CreateProposalActionState =
   | FormActionState
@@ -61,7 +34,7 @@ export async function createProposalAction(_prev: CreateProposalActionState, for
   const exclusions = String(formData.get("exclusions") ?? "").trim();
   const timeline = String(formData.get("timeline") ?? "").trim();
   const termsAndConditions = String(formData.get("termsAndConditions") ?? "").trim();
-  const paymentSchedule = readPaymentSchedule(formData);
+  const paymentSchedule = readPaymentTerms(formData);
   // DES-10 Status Check: set only when the contractor explicitly confirmed
   // on the Status Check screen that no proposal for this project and
   // estimate was present in the loaded list, then created again. The
@@ -99,7 +72,7 @@ export async function createProposalAction(_prev: CreateProposalActionState, for
         assumptions: assumptions || undefined,
         exclusions: exclusions || undefined,
         timeline: timeline || undefined,
-        paymentScheduleJson: paymentSchedule.value,
+        paymentTerms: paymentSchedule.value,
         termsAndConditions: termsAndConditions || undefined,
         ...(confirmedNoMatch ? { confirmedNoMatch: true } : {}),
       }),
@@ -199,7 +172,7 @@ export async function updateProposalAction(_prev: FormActionState, formData: For
   const priceLowRaw = String(formData.get("priceLow") ?? "").trim();
   const priceHighRaw = String(formData.get("priceHigh") ?? "").trim();
   const finalPriceRaw = String(formData.get("finalPrice") ?? "").trim();
-  const paymentSchedule = readPaymentSchedule(formData);
+  const paymentSchedule = readPaymentTerms(formData);
 
   if ("error" in paymentSchedule) {
     return { error: paymentSchedule.error };
@@ -219,7 +192,7 @@ export async function updateProposalAction(_prev: FormActionState, formData: For
         priceLow: priceLowRaw ? Number(priceLowRaw) : null,
         priceHigh: priceHighRaw ? Number(priceHighRaw) : null,
         finalPrice: finalPriceRaw ? Number(finalPriceRaw) : null,
-        paymentScheduleJson: paymentSchedule.value,
+        paymentTerms: paymentSchedule.value,
       }),
     });
   } catch (err) {

@@ -305,3 +305,5 @@ security boundary pending exact-head CI and nonproduction acceptance.
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): customer-portal `:id` path parameters (access-token revoke, project, proposal, invoice, contract) are UUID-gated at the router, after the existing portal-session middleware for session routes; malformed values return `400 Validation failed` instead of reaching Prisma's UUID columns. Authentication, portal-session, and tenant-scoping behavior for well-formed IDs is unchanged.
+
+S102 tenancy (prep, local only, 2026-12-21): the four new tables use forced RLS with org-scoped staff policies whose write clauses also pin the parent row to the same org (FK checks bypass RLS). Portal reads are restricted to the verified customer's projects; the portal acceptance transaction may insert the billing plan/milestones for exactly the proposal named by `app.portal_proposal_id`, mirroring the portal proposal-response policy shape. No new session type, role, or credential.

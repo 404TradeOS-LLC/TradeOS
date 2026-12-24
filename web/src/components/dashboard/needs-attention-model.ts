@@ -49,6 +49,9 @@ export interface AttentionInvoiceRow {
   balanceDue: number;
   dueDate: string | null;
   overdue: boolean;
+  /** S102: schedule milestone this invoice bills, when linked. */
+  milestoneKind: "deposit" | "milestone" | "final" | null;
+  milestoneLabel: string | null;
 }
 
 /**
@@ -173,6 +176,8 @@ function toInvoiceRow(item: InvoiceQueueItem, overdue: boolean): AttentionInvoic
     balanceDue: item.balanceDue,
     dueDate: item.dueDate,
     overdue,
+    milestoneKind: item.milestoneKind ?? null,
+    milestoneLabel: item.milestoneLabel ?? null,
   };
 }
 

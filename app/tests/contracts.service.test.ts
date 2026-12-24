@@ -92,6 +92,60 @@ describe("ContractsService", () => {
     expect(contract.events[0]?.eventType).toBe("contract.created");
   });
 
+  it("snapshots the frozen accepted schedule, not the live mirror (S102)", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      id: "proposal-1",
+      projectId: "project-1",
+      status: "accepted",
+      termsAndConditions: "Custom terms",
+      finalPrice: 1000,
+      companyName: "Canonical Builders",
+      scopeOfWork: "Build the agreed scope.",
+      assumptions: null,
+      exclusions: null,
+      timeline: null,
+      // Live mirror edited to 50/50 after send; frozen package is 30/70.
+      paymentScheduleJson: [
+        { label: "Deposit", amountPercent: 50 },
+        { label: "Balance", amountPercent: 50 },
+      ],
+      deliveries: [
+        {
+          metadataJson: {
+            paymentTerms: {
+              totalCents: 100000,
+              paymentTermsNote: null,
+              rows: [
+                { sortOrder: 0, kind: "deposit", label: "Deposit", basis: "percent", percentBp: 3000, fixedCents: null, amountCents: 30000, dueTrigger: "on_acceptance", dueDate: null, notes: null },
+                { sortOrder: 1, kind: "final", label: "Balance", basis: "remainder", percentBp: null, fixedCents: null, amountCents: 70000, dueTrigger: "on_completion", dueDate: null, notes: null },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    mockPrisma.contract.create.mockResolvedValue({
+      id: "contract-1", projectId: "project-1", proposalId: "proposal-1",
+      status: "pending_signature", termsText: "Custom terms", contractAmount: 1000,
+      snapshotJson: {}, signerName: null, signerEmail: null, signatureDataUrl: null,
+      signatureIpReported: null, signedAt: null, createdAt: new Date(),
+    });
+    mockPrisma.contract.findFirst.mockResolvedValue({
+      id: "contract-1", projectId: "project-1", proposalId: "proposal-1",
+      status: "pending_signature", termsText: "Custom terms", contractAmount: 1000,
+      snapshotJson: {}, signerName: null, signerEmail: null, signatureDataUrl: null,
+      signatureIpReported: null, signatureUserAgentReported: null, signedAt: null,
+      createdAt: new Date(), events: [], project: { id: "project-1", orgId: "org-1" },
+    });
+    const service = new ContractsService();
+    await service.create({ orgId: "org-1", actorUserId: "user-1", actorRole: "admin", proposalId: "proposal-1" });
+    const snapshot = mockPrisma.contract.create.mock.calls[0][0].data.snapshotJson;
+    expect(snapshot.paymentSchedule).toEqual([
+      expect.objectContaining({ label: "Deposit", amountCents: 30000 }),
+      expect.objectContaining({ label: "Balance", amountCents: 70000 }),
+    ]);
+  });
+
   it("normalizes a historical pending_signature row to canonical sent on read", async () => {
     mockPrisma.contract.findFirst.mockResolvedValue({
       id: "contract-1",

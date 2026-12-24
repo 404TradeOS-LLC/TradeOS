@@ -391,3 +391,47 @@ PDFKit is loaded lazily via `app/modules/documents/pdfkit-loader.ts` (cached dyn
 ## Real email send (Lane 1, 2026-12-23)
 
 Real email send (Lane 1, 2026-12-23): invoice send, proposal send, and proposal resend queue customer email through the S074 durable outbox (`invoice_sent` / `proposal_sent` kinds, migration `20261224010000_add_document_email_outbox_kinds`), atomic with the status transition in the request transaction. Send refuses 409 with no linked customer email and 503 when email delivery is not configured, before any mutation — no in-app-only fallback. Invoice totals render cent-exact; proposal totals whole dollars from the verified send-gate snapshot with D2 labels verbatim. No portal link or PDF attachment rides the email. Delivery events record `deliveryChannel: "email"` with the outbox id. See [resend-delivery.md](resend-delivery.md).
+## S102 deposit + payment-schedule terms (2026-12-21 design; PR #1604)
+
+Reconciliation (base `6b0c7069`): `EXISTING_WORK_FOUND` — a percent-only
+schedule already existed end to end (`Proposal.paymentScheduleJson`,
+`normalizePaymentSchedule` totalling 100% ± 0.01, 3-row authoring cap,
+acceptance baseline + contract copies) and is extended, not duplicated. The
+subscription `BillingPlan` type in `app/modules/billing` is unrelated SaaS
+pricing. `NEW_WORK_REQUIRED` — no relational terms, deposit concept, due
+triggers, cent amounts, or milestone/invoice linkage existed.
+
+Design approved by Billy 2026-12-21 (D1–D9): deposit is schedule row 1
+`kind=deposit`; a trailing remainder ("balance") row is allowed; deposit
+over 50% warns in the UI only; due triggers (`on_acceptance`, `on_job_start`,
+`on_completion`, `fixed_date`, `manual`) set visibility state only and never
+auto-create or auto-send an invoice; org defaults prefill new proposals;
+change orders append adjustment milestones; the schedule sums to
+`finalPrice`; legacy accepted proposals are not backfilled.
+
+Implementation: `app/modules/payment-terms/` (integer cents, basis points,
+whole-package replace). Authored terms live in `proposal_payment_terms` +
+`proposal_payment_schedule_rows`; acceptance (portal, staff, offline) freezes
+them into `billing_plans` + `billing_milestones` in the acceptance
+transaction, deposit due immediately. Schedule math is server-derived and
+cent-exact; a sum mismatch refuses save/send/resend/acceptance with
+`SCHEDULE_SUM_MISMATCH` naming the delta, and a `finalPrice` edit that breaks
+the invariant is refused. Legacy percent JSON converts on read (last row
+becomes the remainder so 100% schedules convert exactly on odd-cent totals)
+and persists as rows on the next terms save; `paymentScheduleJson` remains a
+display mirror during the dual-read window. Portal and customer PDF display
+rounded whole dollars, including the frozen payment-terms note; contractor UI and API are cent-exact. Terms freeze
+into the gated-transition delivery metadata at send/resend/acceptance:
+portal and customer PDF render that frozen package (including frozen
+absence of terms), so a post-send staff edit stays customer-invisible until
+a re-gated resend — and acceptance of a sent/viewed proposal freezes that
+same shown package, never the unseen live edit (a malformed frozen package
+refuses acceptance until resend). Relational rows are authoritative over
+the rounded legacy mirror: send/offline-accept validate the rows and apply
+the legacy percent guards only to a true legacy schedule, so a valid fixed
+row that mirrors to 0% still sends. Intake-only drafts defer fixed pricing:
+authored terms persist unpriced (total/amounts 0, mirror cleared), re-derive
+exactly when a final price is set, and send/acceptance refuse until priced. Org defaults are editable in Settings and prefill new
+proposals for review, never auto-applied unseen. No payment collection in
+S102 (S103, hard-gated). Staging/production migration apply and live
+evidence follow merge; production migration approval is Billy's click.

@@ -13,7 +13,7 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
   const [state, formAction, isPending] = useActionState(updateProposalAction, undefined);
 
   return (
-    <form action={formAction} className="grid gap-5">
+    <form action={formAction} className="grid gap-5" onReset={(event) => event.preventDefault()}>
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="proposalId" value={proposal.id} />
 
@@ -66,6 +66,9 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
 
       <PaymentScheduleFields
         schedule={Array.isArray(proposal.paymentScheduleJson) ? (proposal.paymentScheduleJson as Array<{ label: string; amountPercent: number; notes?: string }>) : []}
+        terms={proposal.paymentTerms ?? null}
+        preserveEmpty
+        totalCents={proposal.finalPrice != null ? Math.round(Number(proposal.finalPrice) * 100) : null}
       />
 
       {state?.error && <p className="text-sm text-destructive">{state.error}</p>}

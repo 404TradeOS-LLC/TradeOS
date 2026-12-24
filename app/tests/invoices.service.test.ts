@@ -18,6 +18,10 @@ const mockPrisma = {
   changeOrderBilling: {
     groupBy: jest.fn(),
   },
+  billingMilestone: {
+    findFirst: jest.fn(),
+    findMany: jest.fn().mockResolvedValue([]),
+  },
   payment: {
     findFirst: jest.fn(),
   },
@@ -81,6 +85,8 @@ describe("InvoicesService", () => {
     mockPrisma.changeOrder.findMany.mockResolvedValue([]);
     mockPrisma.changeOrderBilling.groupBy.mockResolvedValue([]);
     mockPrisma.payment.findFirst.mockResolvedValue(null);
+    mockPrisma.billingMilestone.findFirst.mockResolvedValue(null);
+    mockPrisma.billingMilestone.findMany.mockResolvedValue([]);
   });
 
   it("creates a full invoice from custom line items and numbers it sequentially", async () => {
@@ -1289,6 +1295,43 @@ describe("InvoicesService", () => {
       expect(mockPrisma.invoice.updateMany).not.toHaveBeenCalled();
       expect(mockEnqueueDocumentEmail).not.toHaveBeenCalled();
     });
+
+    it("refuses to send a milestone-linked invoice at other than the frozen milestone amount (S102)", async () => {
+      mockPrisma.invoice.findFirst.mockResolvedValue({
+        ...draftRow,
+        amount: 100,
+        billingMilestoneId: "milestone-1",
+      });
+      mockPrisma.billingMilestone.findFirst.mockResolvedValue({
+        label: "Deposit",
+        amountCents: 30000n,
+      });
+
+      await expect(new InvoicesService().send("invoice-1", "org-1", "owner-1", "owner")).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      expect(mockPrisma.invoice.updateMany).not.toHaveBeenCalled();
+      expect(mockEnqueueDocumentEmail).not.toHaveBeenCalled();
+    });
+
+    it("refuses to send an invoice whose milestone was waived (S102)", async () => {
+      mockPrisma.invoice.findFirst.mockResolvedValue({
+        ...draftRow,
+        amount: 300,
+        billingMilestoneId: "milestone-1",
+      });
+      mockPrisma.billingMilestone.findFirst.mockResolvedValue({
+        label: "Deposit",
+        amountCents: 30000n,
+        status: "waived",
+      });
+
+      await expect(new InvoicesService().send("invoice-1", "org-1", "owner-1", "owner")).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      expect(mockPrisma.invoice.updateMany).not.toHaveBeenCalled();
+      expect(mockEnqueueDocumentEmail).not.toHaveBeenCalled();
+    });
   });
 
   describe("markViewed", () => {
@@ -1722,6 +1765,39 @@ describe("InvoicesService", () => {
       );
       expect(mockPrisma.invoice.update).not.toHaveBeenCalled();
       expect(mockPrisma.invoiceDelivery.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses amount edits on a milestone-linked draft but allows same-total and nonfinancial edits (S102)", async () => {
+      mockPrisma.billingMilestone.findFirst.mockResolvedValue({
+        label: "Deposit",
+        amountCents: 15000n,
+      });
+      mockPrisma.invoice.findFirst.mockResolvedValue(
+        draftRow({ billingMilestoneId: "milestone-1" })
+      );
+      await expect(
+        new InvoicesService().update({
+          id: "invoice-1",
+          orgId: "org-1",
+          actorRole: "admin",
+          lineItems: [{ description: "Deposit", quantity: 1, unitOfMeasure: "job", unitPrice: 100 }],
+        })
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(mockPrisma.invoiceLineItem.deleteMany).not.toHaveBeenCalled();
+      expect(mockPrisma.invoice.update).not.toHaveBeenCalled();
+
+      // Same frozen total with a corrected description is allowed.
+      mockPrisma.invoice.findFirst
+        .mockResolvedValueOnce(draftRow({ billingMilestoneId: "milestone-1" }))
+        .mockResolvedValueOnce(updatedRow({ billingMilestoneId: "milestone-1" }));
+      mockPrisma.invoice.update.mockResolvedValue({});
+      const invoice = await new InvoicesService().update({
+        id: "invoice-1",
+        orgId: "org-1",
+        actorRole: "admin",
+        lineItems: [{ description: "Deposit (corrected)", quantity: 1, unitOfMeasure: "job", unitPrice: 150 }],
+      });
+      expect(invoice.amount).toBe(150);
     });
 
     it("rejects invoice updates for roles without billing.write", async () => {

@@ -25,7 +25,7 @@ test("renders the frozen approved price and scope without recomputing from Costb
   assert.equal(source.finalPrice, "7125.37");
 });
 test("standalone jobs or invalid versions cannot invent an accepted baseline", () => {
-  for (const input of [null, {}, [], { proposalId: "proposal-1", version: 2 }, { version: 1, proposalId: "" }]) {
+  for (const input of [null, {}, [], { proposalId: "proposal-1", version: 3 }, { version: 1, proposalId: "" }]) {
     assert.equal(readApprovedJobBaseline(input), null);
   }
 });
@@ -48,8 +48,8 @@ test("only valid milestone percentages are presented", () => {
     ],
   });
   assert.deepEqual(output?.paymentMilestones, [
-    { label: "Start", amountPercent: 50 },
-    { label: "Finish", amountPercent: 50 },
+    { label: "Start", amountPercent: 50, amountCents: null, kind: null },
+    { label: "Finish", amountPercent: 50, amountCents: null, kind: null },
   ]);
 });
 test("exposes the frozen accepted customer and service address", () => {
@@ -95,4 +95,22 @@ test("older baselines without frozen identity read as null, never invented", () 
     serviceAddress: { id: "address-1", addressLine1: "123 Main St" },
   });
   assert.equal(malformedAddress?.acceptedServiceAddress, null);
+});
+
+test("S102 v2 baselines present cent-exact milestones with deposit kind", () => {
+  const output = readApprovedJobBaseline({
+    version: 2,
+    proposalId: "proposal-1",
+    billingPlanId: "plan-1",
+    finalPrice: "7105.07",
+    paymentMilestones: [
+      { label: "Deposit", kind: "deposit", amountCents: 213152, dueTrigger: "on_acceptance", dueDate: null },
+      { label: "Balance", kind: "final", amountCents: 497355, dueTrigger: "on_completion", dueDate: null },
+      { label: "Broken", kind: "milestone", amountCents: 1.5 },
+    ],
+  });
+  assert.deepEqual(output?.paymentMilestones, [
+    { label: "Deposit", amountPercent: null, amountCents: 213152, kind: "deposit" },
+    { label: "Balance", amountPercent: null, amountCents: 497355, kind: "final" },
+  ]);
 });
