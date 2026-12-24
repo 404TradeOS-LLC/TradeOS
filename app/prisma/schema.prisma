@@ -111,6 +111,7 @@ model Organization {
   athenaAuditEvents AthenaAuditEvent[]
   athenaConversations AthenaConversation[]
   athenaConversationTurns AthenaConversationTurn[]
+  athenaWebResearchFindings AthenaWebResearchFinding[]
   backgroundJobRuns BackgroundJobRun[]
   operatorActionAudits OperatorActionAudit[]
   pricingPolicies OrganizationPricingPolicy[]
@@ -339,6 +340,7 @@ model AppUser {
   athenaAuditEvents AthenaAuditEvent[]
   athenaConversations AthenaConversation[]
   athenaConversationTurns AthenaConversationTurn[]
+  athenaWebResearchFindings AthenaWebResearchFinding[]
   createdCustomerPortalTokens CustomerPortalAccessToken[] @relation("CustomerPortalTokenCreator")
   triggeredBackgroundJobRuns BackgroundJobRun[] @relation("BackgroundJobRunTriggeredBy")
   operatorActionAudits OperatorActionAudit[] @relation("OperatorActionAuditActor")
@@ -3300,6 +3302,37 @@ model AthenaConversationTurn {
   @@index([conversationId, createdAt])
   @@index([orgId, userId, createdAt])
   @@map("athena_conversation_turns")
+}
+
+// Athena web-research findings (Slice S-B, approved design Dec 23, 2026).
+// Org-scoped, forced RLS (migration 20261224120000): one org's research
+// never surfaces in another's context and there is no shared cross-org
+// cache v1 (D5). A finding is unverified reference data pending contractor
+// confirmation — never a priced line or customer-facing claim (AIE-003);
+// status transitions (confirm/discard/review) are S-C. Citations are the
+// grounding-metadata redirect URIs with server-decided tiers; excerpts are
+// bounded supported segments, never mirrored page text.
+model AthenaWebResearchFinding {
+  id            String   @id @default(uuid()) @db.Uuid
+  orgId         String   @map("org_id") @db.Uuid
+  createdById   String   @map("created_by_id") @db.Uuid
+  status        String   @default("pending_confirmation")
+  questionClass String   @map("question_class")
+  queryText     String   @map("query_text")
+  claimText     String   @map("claim_text")
+  label         String
+  citationsJson Json     @map("citations_json")
+  retrievedAt   DateTime @map("retrieved_at") @db.Timestamptz(6)
+  expiresAt     DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy    AppUser      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([orgId, status, retrievedAt])
+  @@index([orgId, expiresAt])
+  @@map("athena_web_research_findings")
 }
 
 // ABC shared catalog (issue #735, Phase 1). Org-less reference data by

@@ -163,6 +163,30 @@ export function classifyWebResearchSource(rawUrl: string): WebResearchSourceClas
   return { tier: 3, host, reason: "unknown-host-discard", usable: false };
 }
 
+/**
+ * Classify a bare publisher domain (Slice S-B). Gemini grounding chunks do
+ * not return the publisher URL: `groundingChunks[].web.uri` is a Google
+ * redirect (vertexaisearch.cloud.google.com/...) and the publisher identity
+ * arrives as `web.domain` (falling back to a domain-shaped `web.title`).
+ * Tier must therefore be decided from that domain, never from the redirect
+ * host — classifying the redirect would discard every finding, and trusting
+ * it would let any publisher inherit Google's host. Fail-closed like the URL
+ * classifier: anything that is not a clean registrable-looking hostname is
+ * blocked, and path-scoped CDN seeds (James Hardie's Contentful space) do
+ * not match on domain alone, so a bare CDN domain stays Tier 3.
+ */
+export function classifyWebResearchDomain(rawDomain: string): WebResearchSourceClassification {
+  const domain = rawDomain.trim().toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+  if (
+    domain.length === 0 ||
+    domain.length > 253 ||
+    !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(domain)
+  ) {
+    return { tier: "blocked", host: null, reason: "unparseable-domain", usable: false };
+  }
+  return classifyWebResearchSource(`https://${domain}/`);
+}
+
 export interface WebResearchCitationFilter<T> {
   usable: Array<{ citation: T; classification: WebResearchSourceClassification }>;
   discarded: Array<{ citation: T; classification: WebResearchSourceClassification }>;

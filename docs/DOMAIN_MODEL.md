@@ -961,3 +961,15 @@ and Supabase `session_id`-bound proof, org `mfa_policy` default
 `optional`. Enablement still requires staging migration + evidence,
 key placement, Billy-approved production migration, and Billy's own
 enrollment custody step.
+## Athena web-research findings (2026-12-24, dark)
+
+Org-scoped research findings (`athena_web_research_findings`, migration
+`20261224120000_add_athena_web_research_findings`, forced RLS, no shared
+cross-org cache) hold one pending-confirmation claim with grounding-metadata
+citations (server-decided Tier 1/2 publisher domains, bounded excerpts),
+the D2 label verbatim enforced by CHECK, retrieval time, and 30-day expiry.
+Claim/citations/scope are immutable after insert (guard trigger); only
+status transitions (confirm/discard/review, S-C) may change. A finding is
+unverified reference data — never a priced line or customer-facing claim
+without contractor confirmation. The tool is unregistered/unrouted and both
+the global flag and per-org opt-in default OFF; nothing is enabled.
