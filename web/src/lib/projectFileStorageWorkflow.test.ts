@@ -126,9 +126,13 @@ test("successful deletion authorizes metadata before storage cleanup", async () 
   assert.deepEqual(calls, ["list", "delete", `remove:${STORAGE_PATH}`]);
 });
 
-test("cleanup failure aborts the action path instead of reporting deletion success", async () => {
-  await assert.rejects(
-    deleteAuthorizedProjectFileStorage({
+test("cleanup failure after metadata deletion reports partial deletion, not failure", async () => {
+  const warnings: unknown[][] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args); };
+  let result;
+  try {
+    result = await deleteAuthorizedProjectFileStorage({
       projectId: PROJECT_ID,
       fileId: FILE_ID,
       listProjectFiles: async () => [{ id: FILE_ID, storagePath: STORAGE_PATH }],
@@ -136,9 +140,16 @@ test("cleanup failure aborts the action path instead of reporting deletion succe
       removeStorage: async () => {
         throw new Error("storage unavailable");
       },
-    }),
-    /Storage cleanup failed/
-  );
+    });
+  } finally {
+    console.warn = originalWarn;
+  }
+  assert.deepEqual(result, { removed: false, reason: "cleanup-failed" });
+  // Diagnostics keep the cause and object path for orphan reconciliation.
+  assert.deepEqual(warnings, [[
+    "storage cleanup failed after metadata deletion",
+    { storagePath: STORAGE_PATH, message: "storage unavailable" },
+  ]]);
 });
 
 test("unexpected storage path is never removed after authorized metadata deletion", async () => {

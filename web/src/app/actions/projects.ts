@@ -744,11 +744,17 @@ export async function rejectChangeOrderAction(formData: FormData): Promise<void>
   redirect(`/projects/${projectId}?tab=change-orders`);
 }
 
-export async function deleteProjectFileAction(formData: FormData): Promise<void> {
+export async function deleteProjectFileAction(
+  formData: FormData,
+): Promise<{ cleanupFailed: true } | void> {
   const token = await getSessionToken();
   if (!token) throw new Error("Authentication is required.");
   const projectId = String(formData.get("projectId") ?? "");
   const fileId = String(formData.get("fileId") ?? "");
+  // Allowlisted return destination only: the Documents tab asks to land
+  // back on itself; every other caller (photo panel) keeps the intake
+  // redirect. The submitted value is never used as a URL.
+  const returnToDocuments = String(formData.get("returnTo") ?? "") === "documents";
   const bucket = PROJECT_FILES_BUCKET;
 
   if (!isSafeProjectId(projectId) || !isSafeProjectId(fileId)) {
@@ -779,10 +785,23 @@ export async function deleteProjectFileAction(formData: FormData): Promise<void>
   if (deleteResult.reason === "unexpected-path") {
     console.warn("deleteProjectFileAction: refused to remove unexpected storage path", { fileId });
   }
+  if (deleteResult.reason === "cleanup-failed") {
+    // Partial deletion: metadata is gone, the storage object remains for
+    // orphan reconciliation. Report it distinctly (Documents caller shows
+    // cleanup guidance; retrying delete cannot finish cleanup).
+    console.warn("deleteProjectFileAction: metadata deleted, storage cleanup failed", { fileId });
+    revalidatePath(`/projects/${projectId}`);
+    revalidatePath(`/projects/${projectId}/intake`);
+    if (returnToDocuments) return { cleanupFailed: true };
+    // Photo callers land back on intake; carry the partial-deletion
+    // notice there instead of hiding the cleanup failure. Retrying the
+    // delete cannot help — the metadata is already gone.
+    redirect(`/projects/${projectId}/intake?cleanupFailed=1`);
+  }
 
   revalidatePath(`/projects/${projectId}`);
   revalidatePath(`/projects/${projectId}/intake`);
-  redirect(`/projects/${projectId}/intake`);
+  redirect(returnToDocuments ? `/projects/${projectId}?tab=documents` : `/projects/${projectId}/intake`);
 }
 
 function splitTextareaLines(value: string) {
