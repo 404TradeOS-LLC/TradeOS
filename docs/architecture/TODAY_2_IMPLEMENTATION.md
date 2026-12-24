@@ -126,3 +126,32 @@ task counts unknown. No schema, RLS policy or mutation authority changed.
 Figma nodes `652:17076` and `652:17192` inform the dedicated queue. The Needs You route uses source chips alongside search, priority and assignee filters. The desktop rail summarizes overdue invoices and stale proposals from the authenticated snapshot. Unavailable sources are labeled unavailable and partial results show the loaded count. Invoice rows show the saved balance and due date. The queue preserves the existing urgency/date ordering and source workspace actions.
 
 The dedicated Needs You route also loads recently sent unsigned proposals as a lower priority than stale proposals. Eligible overdue invoices link directly to the role-gated manual payment form in their source workspace. The form still requires deliberate submission.
+
+## Today hero style options in Settings (2026-12-23)
+
+During authenticated staging pixel acceptance of the canonical Athena
+frames (1245:2446 / 1245:2492), Billy explored hero alternatives
+(image-card mockups) instead of a plain PASS/FAIL, then directed:
+"Can we give those options in settings." Acceptance is therefore:
+options shipped, then Billy picks his style.
+
+Settings now offers four per-user hero styles, persisted on-device in
+localStorage exactly like the theme preference (`tradeos-today-hero-style`;
+no backend or org-setting contract change):
+
+1. **Plain text** — the canonical-frame hero; the default, unchanged
+   for anyone who doesn't opt in.
+2. **Today's job photo** — latest stored photo from today's first
+   active job as a photo card, tap opens the project. The URL is the
+   authenticated private-proxy access URL resolved server-side from
+   the storage path; legacy `fileUrl`-only files are ineligible
+   (#870 rule: never render a user-supplied URL). No photo → plain.
+3. **Slim photo strip** — ~140px photo banner; Athena stays
+   first-screen on mobile. No photo → plain.
+4. **Dynamic status** — big numbers from real loaded records (jobs
+   today, loaded overdue balance due, urgent/blocked count). Amount
+   due is omitted, never $0, when no invoice balance is loaded.
+
+The hero photo is one bounded, fail-soft project read in the Today
+loader carrying the viewer's JWT (same membership + forced-RLS path).
+All styles keep the same headline, date, greeting and next action.
