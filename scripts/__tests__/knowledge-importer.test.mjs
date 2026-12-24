@@ -118,8 +118,9 @@ test("acceptance SQL pins the digest and probes two tenant contexts", () => {
   const digest = "63fe4f6129a348ba27dcdc433f9c7f3c26c2db902b2e7800a50345ad0ece73d5";
   assert.match(acceptanceSql(digest), new RegExp(digest));
   assert.throws(() => acceptanceSql("not-a-digest"), /64 lowercase hex/);
-  const visibility = visibilitySql();
-  assert.equal(visibility.match(/SET ROLE tradeos_app;/g).length, 2);
+  const visibility = visibilitySql("00000000-0000-4000-8000-000000000001");
+  assert.doesNotMatch(visibility, /SET ROLE/);
+  assert.match(visibility, /app\.org_id/);
   assert.match(visibility, /visible_withdrawn/);
   assert.match(tenantCountsSql(), /cost_items/);
 });

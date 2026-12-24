@@ -74,6 +74,7 @@ jobs:
       EXPECTED_DIGEST: ${{ inputs.expected_digest }}
       KNOWLEDGE_IMPORTER_DATABASE_URL: ${{ secrets.KNOWLEDGE_IMPORTER_DATABASE_URL }}
       STAGING_DATABASE_ADMIN_URL: ${{ secrets.STAGING_DATABASE_ADMIN_URL }}
+      STAGING_APP_DB_ROLE_PASSWORD: ${{ secrets.STAGING_APP_DB_ROLE_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -115,6 +116,7 @@ jobs:
       EXPECTED_DIGEST: ${{ inputs.expected_digest }}
       KNOWLEDGE_IMPORTER_DATABASE_URL: ${{ secrets.KNOWLEDGE_IMPORTER_DATABASE_URL }}
       DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
+      APP_DB_ROLE_PASSWORD: ${{ secrets.APP_DB_ROLE_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
