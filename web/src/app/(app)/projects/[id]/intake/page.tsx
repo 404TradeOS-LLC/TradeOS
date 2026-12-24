@@ -20,7 +20,7 @@ export default async function ProjectIntakePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ job?: string | string[] }>;
+  searchParams: Promise<{ job?: string | string[]; cleanupFailed?: string }>;
 }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
   const token = await getSessionToken();
@@ -65,6 +65,13 @@ export default async function ProjectIntakePage({
           <StatusBadge status={project.status} />
         </div>
       </header>
+
+      {query.cleanupFailed === "1" ? (
+        <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground">
+          Photo removed from the project, but storage cleanup didn’t finish. No retry needed — retrying
+          the delete can’t finish cleanup; the remaining file is queued for cleanup.
+        </p>
+      ) : null}
 
       {linkedJob ? (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/5 px-4 py-3" aria-label="Linked scheduled job">

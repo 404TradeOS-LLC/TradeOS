@@ -948,3 +948,13 @@ S048 delete-on-request and a 90-day retention ceiling, behind
 enabled in any environment). Voice dictation transport carries
 provenance with no audio stored; stored-photo references route into
 material-intake extraction by storage reference only (#870 rule).
+## TOTP two-factor, dark-flagged (2026-12-23)
+
+App-level TOTP implemented behind `TOTP_ENROLLMENT_ENABLED` /
+`TOTP_ENFORCEMENT_ENABLED` (both default off, nobody enrolled, no
+production enablement): additive migration
+`20261224020000_add_totp_full_implementation`, local-login challenge
+and Supabase `session_id`-bound proof, org `mfa_policy` default
+`optional`. Enablement still requires staging migration + evidence,
+key placement, Billy-approved production migration, and Billy's own
+enrollment custody step.

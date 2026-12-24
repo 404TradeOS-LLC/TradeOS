@@ -6,6 +6,7 @@ import { ApiError } from "../middleware/errorHandler";
 import { getRolePermissions, normalizeRole, SupportedRole } from "../../domain";
 import { getDatabaseTransactionMaxWait } from "../../db/requestSession";
 import { buildAthenaSecurityAuditEvent } from "../../modules/athena-audit/securityEvents";
+import { hashOpaqueValue, isTotpEnforcementEnabled, policyAppliesToRole, policyGraceEndsAt, type MfaPolicy } from "../../modules/auth/totp";
 import { createPrismaAthenaAuditStore } from "../../modules/athena-audit/store";
 
 type KnownMembership = { orgId: string; role: string };
@@ -39,7 +40,31 @@ async function recordAuthenticationFailure(
   }
 }
 
-export async function resolveAuthContext(claims: AuthClaims): Promise<AuthContext> {
+export interface ResolveAuthContextOptions {
+  /** Request pathname (no query) for the MFA gate allowlist. */
+  pathname?: string;
+  method?: string;
+  /** Staging fixture identity: never MFA-gated (synthetic, no credential). */
+  mfaGateExempt?: boolean;
+}
+
+const MFA_REQUIRED_ALLOWLIST = new Set([
+  "GET /api/v1/account/2fa",
+  "POST /api/v1/account/2fa/challenge/verify",
+  "POST /api/v1/auth/logout",
+  "GET /api/v1/auth/memberships",
+]);
+const MFA_ENROLLMENT_ALLOWLIST = new Set([
+  ...MFA_REQUIRED_ALLOWLIST,
+  "POST /api/v1/account/2fa/enroll/start",
+  "POST /api/v1/account/2fa/enroll/confirm",
+  "POST /api/v1/auth/select-organization",
+]);
+
+export async function resolveAuthContext(
+  claims: AuthClaims,
+  options: ResolveAuthContextOptions = {},
+): Promise<AuthContext> {
   const auth = await basePrisma.$transaction(async (transaction) => {
     await transaction.$queryRaw(Prisma.sql`select set_config('app.auth_subject', ${claims.sub}, true)`);
 
@@ -92,7 +117,7 @@ export async function resolveAuthContext(claims: AuthClaims): Promise<AuthContex
         ...(claims.orgId ? { orgId: claims.orgId } : {}),
       },
       orderBy: { createdAt: "asc" },
-      select: { orgId: true, role: true },
+      select: { orgId: true, role: true, createdAt: true },
     });
     if (!membership) {
       const knownMembership = await transaction.organizationMembership.findFirst({
@@ -106,6 +131,58 @@ export async function resolveAuthContext(claims: AuthClaims): Promise<AuthContex
 
     await transaction.$queryRaw(Prisma.sql`select set_config('app.org_id', ${membership.orgId}, true)`);
 
+    // MFA gate (design §2.1), dark behind TOTP_ENFORCEMENT_ENABLED. The
+    // flag stays off until the TOTP migration is applied, so these queries
+    // never run against a pre-migration schema. Fail closed: an enrolled
+    // user without session proof gets 403 mfa_required on every
+    // non-allowlisted route, on BOTH auth planes (local mfa claim or
+    // Supabase session_id binding) — skipping the web verify page gains
+    // nothing. Org policy past grace without enrollment gets
+    // mfa_enrollment_required with enrollment routes allowlisted.
+    let mfaVerified = claims.mfa === true;
+    let mfaEnrolled = false;
+    if (isTotpEnforcementEnabled() && !options.mfaGateExempt) {
+      const credential = await transaction.userTotpCredential.findUnique({
+        where: { userId: user.id },
+        select: { enabledAt: true },
+      });
+      mfaEnrolled = Boolean(credential?.enabledAt);
+      const routeKey = `${options.method ?? ""} ${options.pathname ?? ""}`;
+      if (mfaEnrolled && !mfaVerified && claims.sessionId) {
+        const proof = await transaction.authMfaSession.findUnique({
+          where: {
+            userId_sessionIdHash: { userId: user.id, sessionIdHash: hashOpaqueValue(claims.sessionId) },
+          },
+          select: { expiresAt: true, revokedAt: true },
+        });
+        mfaVerified = Boolean(proof && !proof.revokedAt && proof.expiresAt > new Date());
+      }
+      if (mfaEnrolled && !mfaVerified && !MFA_REQUIRED_ALLOWLIST.has(routeKey)) {
+        throw new ApiError(403, "Two-factor verification is required for this session.", {
+          code: "mfa_required",
+        });
+      }
+      if (!mfaEnrolled) {
+        const organization = await transaction.organization.findUnique({
+          where: { id: membership.orgId },
+          select: { mfaPolicy: true, mfaPolicyGraceDays: true, mfaPolicyChangedAt: true },
+        });
+        const policy = (organization?.mfaPolicy ?? "optional") as MfaPolicy;
+        const graceEndsAt = policyGraceEndsAt(organization, membership.createdAt);
+        if (
+          policyAppliesToRole(policy, membership.role) &&
+          graceEndsAt !== null &&
+          graceEndsAt <= new Date() &&
+          !MFA_ENROLLMENT_ALLOWLIST.has(routeKey)
+        ) {
+          throw new ApiError(403, "Two-factor enrollment is required by your organization.", {
+            code: "mfa_enrollment_required",
+            graceEndsAt: graceEndsAt.toISOString(),
+          });
+        }
+      }
+    }
+
     return {
       userId: user.id,
       orgId: membership.orgId,
@@ -113,6 +190,9 @@ export async function resolveAuthContext(claims: AuthClaims): Promise<AuthContex
       canonicalRole: normalizeRole(membership.role),
       permissions: getRolePermissions(membership.role),
       email: user.email,
+      mfaVerified,
+      mfaEnrolled,
+      sessionId: claims.sessionId,
     };
   }, { maxWait: getDatabaseTransactionMaxWait() });
 

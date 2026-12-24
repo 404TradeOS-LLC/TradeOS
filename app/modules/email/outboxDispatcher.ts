@@ -260,7 +260,7 @@ export async function dispatchEmailOutbox(input: {
             : null
           : buildEmailProviderRequest(
               row.kind,
-              { to: payload.to, token: payload.token ?? "", expiresAt: new Date(payload.expiresAt ?? 0), role: payload.role },
+              { to: payload.to, token: payload.token ?? "", expiresAt: new Date(payload.expiresAt ?? 0), role: payload.role, notice: payload.notice },
               env,
             );
         if (!providerRequest) {

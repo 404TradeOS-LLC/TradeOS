@@ -22,6 +22,9 @@ model Organization {
   address              String?
   defaultLaborRate     Decimal?  @map("default_labor_rate") @db.Decimal(10, 2)
   defaultMarkupPercent Decimal?  @map("default_markup_percent") @db.Decimal(5, 2)
+  mfaPolicy            String    @default("optional") @map("mfa_policy")
+  mfaPolicyGraceDays   Int       @default(14) @map("mfa_policy_grace_days")
+  mfaPolicyChangedAt   DateTime? @map("mfa_policy_changed_at")
   createdAt            DateTime  @default(now()) @map("created_at")
   updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at")
 
@@ -297,6 +300,10 @@ model AppUser {
   passwordResetTokens PasswordResetToken[]
   refreshTokens AuthRefreshToken[]
   totpCredential UserTotpCredential?
+  totpRecoveryCodes UserTotpRecoveryCode[]
+  mfaChallenges AuthMfaChallenge[]
+  mfaSessions AuthMfaSession[]
+  securityEvents AuthSecurityEvent[]
   sentInvites   OrganizationInvite[] @relation("InviteSender")
   createdJobs   Job[]                @relation("JobCreatedBy")
   assignedPermitTasks CodesPermitTask[] @relation("CodesPermitTaskAssignee")
@@ -2174,6 +2181,7 @@ model AuthRefreshToken {
   lastUsedAt     DateTime? @map("last_used_at")
   revokedAt      DateTime? @map("revoked_at")
   replacedById   String?   @map("replaced_by_id")
+  mfaVerifiedAt  DateTime? @map("mfa_verified_at")
   createdAt      DateTime  @default(now()) @map("created_at")
 
   organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
@@ -2199,16 +2207,88 @@ model PasswordResetToken {
 }
 
 model UserTotpCredential {
-  id              String    @id @default(uuid())
-  userId          String    @unique @map("user_id")
-  secretEncrypted String    @map("secret_encrypted")
-  enabledAt       DateTime? @map("enabled_at")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+  id                     String    @id @default(uuid())
+  userId                 String    @unique @map("user_id")
+  secretEncrypted        String    @map("secret_encrypted")
+  secretKeyId            String?   @map("secret_key_id")
+  pendingSecretEncrypted String?   @map("pending_secret_encrypted")
+  pendingSecretKeyId     String?   @map("pending_secret_key_id")
+  pendingExpiresAt       DateTime? @map("pending_expires_at")
+  pendingAttempts        Int       @default(0) @map("pending_attempts")
+  lastUsedStep           BigInt?   @map("last_used_step")
+  failedAttempts         Int       @default(0) @map("failed_attempts")
+  lockedUntil            DateTime? @map("locked_until")
+  lockoutCount           Int       @default(0) @map("lockout_count")
+  lastLockoutAt          DateTime? @map("last_lockout_at")
+  enabledAt              DateTime? @map("enabled_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at")
 
   user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("user_totp_credentials")
+}
+
+model UserTotpRecoveryCode {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  codeHash  String    @map("code_hash")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, codeHash])
+  @@index([userId, usedAt])
+  @@map("user_totp_recovery_codes")
+}
+
+model AuthMfaChallenge {
+  id           String    @id @default(uuid())
+  userId       String    @map("user_id")
+  tokenHash    String    @unique @map("token_hash")
+  orgId        String?   @map("org_id")
+  membershipId String?   @map("membership_id")
+  attempts     Int       @default(0)
+  expiresAt    DateTime  @map("expires_at")
+  consumedAt   DateTime? @map("consumed_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("auth_mfa_challenges")
+}
+
+model AuthMfaSession {
+  id            String    @id @default(uuid())
+  userId        String    @map("user_id")
+  sessionIdHash String    @map("session_id_hash")
+  verifiedAt    DateTime  @default(now()) @map("verified_at")
+  expiresAt     DateTime  @map("expires_at")
+  revokedAt     DateTime? @map("revoked_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, sessionIdHash])
+  @@index([userId, expiresAt])
+  @@map("auth_mfa_sessions")
+}
+
+model AuthSecurityEvent {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  orgId     String?  @map("org_id")
+  eventType String   @map("event_type")
+  outcome   String
+  metadata  Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("auth_security_events")
 }
 
 model CustomerPortalAccessToken {

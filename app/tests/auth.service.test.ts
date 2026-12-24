@@ -36,6 +36,25 @@ const mockTransactionClient = {
   },
   userTotpCredential: {
     findUnique: jest.fn(),
+    update: jest.fn(),
+  },
+  userTotpRecoveryCode: {
+    updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    count: jest.fn().mockResolvedValue(0),
+  },
+  authMfaChallenge: {
+    create: jest.fn(),
+    findUnique: jest.fn(),
+    update: jest.fn(),
+    updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+  },
+  authMfaSession: {
+    updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    upsert: jest.fn(),
+    findUnique: jest.fn(),
+  },
+  authSecurityEvent: {
+    create: jest.fn(),
   },
 };
 
@@ -137,6 +156,7 @@ describe("AuthService", () => {
     const service = new AuthService();
     const result = await service.login({ email: "owner@example.com", password: "correct-password" });
 
+    if (!("user" in result)) throw new Error("expected session");
     expect(result.user.email).toBe("owner@example.com");
     expect(result.organization).toEqual({ id: "org-1", name: "Acme Co" });
     expect(result.role).toBe("owner");
@@ -170,6 +190,7 @@ describe("AuthService", () => {
         email: "owner@example.com",
         password: "correct-password",
       });
+      if (!("token" in result)) throw new Error("expected session");
       const claims = verifyAuthToken(result.token, process.env.AUTH_JWT_SECRET ?? "");
 
       expect(claims).toEqual(
@@ -329,6 +350,7 @@ describe("AuthService", () => {
     mockTransactionClient.organization.findUnique.mockResolvedValue({ id: "org-1", name: "Acme Co" });
 
     const result = await new AuthService().acceptInvite({ token: "synthetic-invite", password: "replacement-password" });
+    if (!("role" in result)) throw new Error("expected session");
     expect(result.role).toBe("technician");
     expect(typeof result.refreshToken).toBe("string");
     expect(mockTransactionClient.organizationInvite.updateMany).toHaveBeenCalledWith({
@@ -370,7 +392,7 @@ describe("AuthService", () => {
     mockTransactionClient.passwordResetToken.updateMany.mockResolvedValue({ count: 1 });
 
     await expect(new AuthService().resetPassword({ token: "synthetic-reset", password: "replacement-password" }))
-      .resolves.toEqual({ success: true });
+      .resolves.toEqual({ success: true, totpStillRequired: false });
     expect(mockTransactionClient.passwordResetToken.updateMany).toHaveBeenCalledWith({
       where: { id: "reset-1", consumedAt: null, expiresAt: { gt: expect.any(Date) } },
       data: { consumedAt: expect.any(Date) },
@@ -541,7 +563,7 @@ describe("AuthService", () => {
     expect(mockTransactionClient.organizationMembership.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ userId: "user-1" }) })
     );
-    expect(mockTransactionClient.organization.findUnique).toHaveBeenCalledWith({ where: { id: "org-1" } });
+    expect(mockTransactionClient.organization.findUnique).toHaveBeenCalledWith({ where: { id: "org-1" }, select: { id: true, name: true } });
   });
 
   it("rejects bootstrap for an inactive existing application user", async () => {
@@ -835,6 +857,55 @@ describe("AuthService", () => {
       "Authenticated user does not belong to the requested organization"
     );
   });
+  it("returns an MFA challenge instead of a session when TOTP is enabled (501 retired)", async () => {
+    const passwordHash = await hashPassword("correct-password");
+    mockTransactionClient.appUser.findUnique.mockResolvedValue({
+      id: "user-1",
+      authSubject: "local:abc",
+      email: "owner@example.com",
+      fullName: "Owner Person",
+      isActive: true,
+      passwordHash,
+    });
+    mockTransactionClient.organizationMembership.findFirst.mockResolvedValue({ id: "membership-1", orgId: "org-1", role: "owner" });
+    mockTransactionClient.organization.findUnique.mockResolvedValue({ id: "org-1", name: "Acme Co" });
+    mockTransactionClient.userTotpCredential.findUnique.mockResolvedValue({ enabledAt: new Date() });
+
+    const result = await new AuthService().login({ email: "owner@example.com", password: "correct-password" });
+
+    expect(result).toMatchObject({ mfaRequired: true });
+    expect(result).not.toHaveProperty("token");
+    expect(mockTransactionClient.authMfaChallenge.create).toHaveBeenCalled();
+    expect(mockTransactionClient.authRefreshToken.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses refresh from a pre-TOTP chain for an enrolled user", async () => {
+    mockTransactionClient.authRefreshToken.findUnique.mockResolvedValue({
+      id: "refresh-1",
+      orgId: "org-1",
+      userId: "user-1",
+      membershipId: "membership-1",
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: null,
+      mfaVerifiedAt: null,
+    });
+    mockTransactionClient.appUser.findUnique.mockResolvedValue({
+      id: "user-1",
+      authSubject: "local:abc",
+      email: "owner@example.com",
+      fullName: "Owner Person",
+      isActive: true,
+    });
+    mockTransactionClient.organizationMembership.findFirst.mockResolvedValue({ id: "membership-1", orgId: "org-1", role: "owner" });
+    mockTransactionClient.organization.findUnique.mockResolvedValue({ id: "org-1", name: "Acme Co" });
+    mockTransactionClient.userTotpCredential.findUnique.mockResolvedValue({ enabledAt: new Date() });
+
+    await expect(new AuthService().refresh({ refreshToken: "refresh-token" })).rejects.toMatchObject({
+      statusCode: 401,
+      details: { code: "mfa_required" },
+    });
+  });
+
 });
 
 

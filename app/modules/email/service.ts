@@ -70,7 +70,7 @@ interface EmailMessage {
   // would silently drop the TEST marking the proof depends on.
   forceInline?: boolean;
   template: {
-    id: "tradeos-password-reset" | "tradeos-team-invitation" | "tradeos-customer-portal-access" | "tradeos-athena-alert";
+    id: "tradeos-password-reset" | "tradeos-team-invitation" | "tradeos-customer-portal-access" | "tradeos-athena-alert" | "tradeos-security-notice";
     variables: Record<string, string>;
   };
 }
@@ -120,13 +120,14 @@ export class EmailProviderError extends Error {
  * the key and, for portal links, revoke the staff-issued link).
  */
 export function providerIdempotencyKeyFor(
-  kind: "password_reset" | "team_invite" | "customer_portal_access",
+  kind: "password_reset" | "team_invite" | "customer_portal_access" | "security_notice",
   token: string,
 ): string {
   const prefix = {
     password_reset: "password-reset-",
     team_invite: "team-invite-",
     customer_portal_access: "customer-portal-access-",
+    security_notice: "security-notice-",
   }[kind];
   return prefix + digest(token);
 }
@@ -257,7 +258,35 @@ function customerPortalAccessMessage(input: CustomerPortalAccessEmailInput, env:
     idempotencyKey: providerIdempotencyKeyFor("customer_portal_access", input.token),
   };
 }
-export type EmailOutboxKind = "password_reset" | "team_invite" | "customer_portal_access";
+const SECURITY_NOTICE_TEXT: Record<string, string> = {
+  totp_enrolled: "Two-factor authentication was enabled for your TradeOS account.",
+  totp_replaced: "The authenticator for your TradeOS account was replaced. Your recovery codes were regenerated.",
+  totp_disabled: "Two-factor authentication was disabled for your TradeOS account.",
+  recovery_code_used: "A recovery code was used to sign in to your TradeOS account.",
+  recovery_codes_regenerated: "New recovery codes were generated for your TradeOS account. Previous codes no longer work.",
+  totp_locked_out: "Two-factor verification was temporarily locked after repeated incorrect codes.",
+  mfa_policy_changed: "The two-factor authentication policy for your organization was changed.",
+};
+
+function securityNoticeMessage(input: { to: string; token: string; notice?: string }): EmailMessage {
+  const line = SECURITY_NOTICE_TEXT[input.notice ?? ""] ?? "A security change was made to your TradeOS account.";
+  return {
+    to: input.to,
+    template: {
+      id: "tradeos-security-notice",
+      variables: { NOTICE: line },
+    },
+    subject: "TradeOS security notice",
+    html: [
+      "<p>" + escapeHtml(line) + "</p>",
+      "<p>If this was not you, sign in and review Settings &rarr; Security, and change your password.</p>",
+    ].join(""),
+    text: [line, "If this was not you, sign in and review Settings -> Security, and change your password."].join("\n\n"),
+    idempotencyKey: providerIdempotencyKeyFor("security_notice", input.token),
+  };
+}
+
+export type EmailOutboxKind = "password_reset" | "team_invite" | "customer_portal_access" | "security_notice";
 
 /**
  * Freeze the exact provider request body for one outbox row from the
@@ -269,7 +298,7 @@ export type EmailOutboxKind = "password_reset" | "team_invite" | "customer_porta
  */
 export function buildEmailProviderRequest(
   kind: EmailOutboxKind,
-  input: { to: string; token: string; expiresAt: Date; role?: "dispatcher" | "technician" },
+  input: { to: string; token: string; expiresAt: Date; role?: "dispatcher" | "technician"; notice?: string },
   env: NodeJS.ProcessEnv = process.env,
 ): EmailProviderRequest | null {
   const from = env.EMAIL_FROM?.trim();
@@ -287,10 +316,12 @@ export function buildEmailProviderRequest(
       ? passwordResetMessage(input, env)
       : kind === "team_invite"
         ? teamInviteMessage({ ...input, role: input.role ?? "dispatcher" }, env)
-        : customerPortalAccessMessage(input, env);
+        : kind === "security_notice"
+          ? securityNoticeMessage(input)
+          : customerPortalAccessMessage(input, env);
   // Published Resend templates are opt-in (see send()); the frozen body
   // captures whichever representation was in effect at freeze time.
-  if (env.RESEND_TEMPLATE_MODE === "dashboard") {
+  if (env.RESEND_TEMPLATE_MODE === "dashboard" && kind !== "security_notice") {
     return {
       from,
       to: [message.to],

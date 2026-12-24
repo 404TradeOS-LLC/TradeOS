@@ -92,6 +92,7 @@ export const OUTBOUND_EMAIL_KINDS = [
   "customer_portal_access",
   "invoice_sent",
   "proposal_sent",
+  "security_notice",
 ] as const;
 export type OutboundEmailKind = (typeof OUTBOUND_EMAIL_KINDS)[number];
 

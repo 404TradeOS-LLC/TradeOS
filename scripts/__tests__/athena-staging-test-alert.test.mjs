@@ -23,7 +23,8 @@ test("secret-rotation offers the staging-env sync target and keeps repo-sync ref
     /target == "vercel-preview-staging\+github-staging-env" and name != "CRON_SECRET"/,
   );
   // Sealing key stays Vercel-only across every GitHub target shape.
-  assert.match(rotation, /EMAIL_OUTBOX_SEALING_KEY is Vercel-only/);
+  assert.match(rotation, /\{"EMAIL_OUTBOX_SEALING_KEY", "TOTP_SECRET_ENCRYPTION_KEY"\}/);
+  assert.match(rotation, /is Vercel-only; staging and production values must stay distinct/);
 });
 
 test("secret-rotation preflights staging environment-secret write before rotating", () => {

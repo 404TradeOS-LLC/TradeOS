@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { AuthService } from "../../modules/auth/service";
+import { TotpService } from "../../modules/auth/totpService";
 import { scheduleEmailAfterResponse } from "../../modules/email/service";
 import { verifyAnyAuthToken } from "../auth/jwt";
 import { extractBearerToken } from "../auth/bearer";
@@ -8,6 +9,7 @@ import { ApiError } from "../middleware/errorHandler";
 import { requireAuthContext, requireOrgId, requireRoles } from "../requestContext";
 
 const service = new AuthService();
+const totpService = new TotpService();
 
 const signupSchema = z
   .object({
@@ -68,6 +70,29 @@ const inviteSchema = z
   .object({
     email: z.string().trim().email().max(320),
     role: z.enum(["dispatcher", "technician"]),
+  })
+  .strict();
+
+const loginTotpSchema = z
+  .object({
+    challengeToken: z.string().min(1).max(512),
+    code: z.string().trim().min(6).max(32),
+  })
+  .strict();
+
+const codeSchema = z.string().trim().min(6).max(32);
+const passwordSchema = z.string().min(1).max(1024).optional();
+const enrollStartSchema = z.object({ password: passwordSchema }).strict();
+const enrollConfirmSchema = z.object({ code: codeSchema }).strict();
+const replaceStartSchema = z.object({ password: passwordSchema, code: codeSchema }).strict();
+const disableSchema = z.object({ password: passwordSchema, code: codeSchema }).strict();
+const challengeVerifySchema = z.object({ code: codeSchema }).strict();
+const orgPolicySchema = z
+  .object({
+    policy: z.enum(["optional", "required_privileged", "required_all"]),
+    graceDays: z.number().int().min(0).max(90).optional(),
+    password: passwordSchema,
+    code: codeSchema.optional(),
   })
   .strict();
 
@@ -141,9 +166,55 @@ export const authController = {
   async acceptInvite(req: Request, res: Response) {
     res.status(201).json(await service.acceptInvite(acceptInviteSchema.parse(req.body)));
   },
+  async loginTotp(req: Request, res: Response) {
+    res.json(await service.loginTotp(loginTotpSchema.parse(req.body)));
+  },
   async totpStatus(req: Request, res: Response) {
     const auth = requireAuthContext(req);
-    res.json(await service.getTotpSetupStatus(auth.userId));
+    res.json(
+      await totpService.getStatus(auth.userId, requireOrgId(req), auth.sessionId, auth.mfaVerified),
+    );
+  },
+  async totpEnrollStart(req: Request, res: Response) {
+    const auth = requireAuthContext(req);
+    const input = enrollStartSchema.parse(req.body ?? {});
+    res.json(await totpService.startEnrollment(auth.userId, requireOrgId(req), input.password));
+  },
+  async totpEnrollConfirm(req: Request, res: Response) {
+    const auth = requireAuthContext(req);
+    const input = enrollConfirmSchema.parse(req.body);
+    res.json(
+      await totpService.confirmEnrollment(auth.userId, requireOrgId(req), input.code, auth.sessionId),
+    );
+  },
+  async totpReplaceStart(req: Request, res: Response) {
+    const auth = requireAuthContext(req);
+    const input = replaceStartSchema.parse(req.body);
+    res.json(await totpService.startReplace(auth.userId, requireOrgId(req), input.password, input.code));
+  },
+  async totpDisable(req: Request, res: Response) {
+    const auth = requireAuthContext(req);
+    const input = disableSchema.parse(req.body);
+    res.json(await totpService.disable(auth.userId, requireOrgId(req), input.password, input.code));
+  },
+  async totpRegenerateRecoveryCodes(req: Request, res: Response) {
+    const auth = requireAuthContext(req);
+    const input = disableSchema.parse(req.body);
+    res.json(
+      await totpService.regenerateRecoveryCodes(auth.userId, requireOrgId(req), input.password, input.code),
+    );
+  },
+  async totpChallengeVerify(req: Request, res: Response) {
+    const auth = requireAuthContext(req);
+    const input = challengeVerifySchema.parse(req.body);
+    res.json(
+      await totpService.verifySessionChallenge(auth.userId, requireOrgId(req), auth.sessionId, input.code),
+    );
+  },
+  async orgMfaPolicy(req: Request, res: Response) {
+    const auth = requireAuthContext(req);
+    const input = orgPolicySchema.parse(req.body);
+    res.json(await totpService.setOrgPolicy(auth.userId, requireOrgId(req), input));
   },
   async listMemberships(req: Request, res: Response) {
     const auth = requireAuthContext(req);
@@ -152,6 +223,6 @@ export const authController = {
   async selectOrganization(req: Request, res: Response) {
     const auth = requireAuthContext(req);
     const input = selectOrganizationSchema.parse(req.body);
-    res.json(await service.selectOrganization(auth.userId, input.orgId));
+    res.json(await service.selectOrganization(auth.userId, input.orgId, auth.mfaVerified));
   },
 };

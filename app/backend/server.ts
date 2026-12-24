@@ -43,7 +43,7 @@ import { supplierIntegrationRouter, abcOAuthCallbackRouter } from "./routes/supp
 import { supplierPriceSyncCronRouter } from "./routes/supplierPriceSyncCron.routes";
 import { organizationProvisioningRouter } from "./routes/organizationProvisioning.routes";
 import { authRouter } from "./routes/auth.routes";
-import { accountRouter } from "./routes/account.routes";
+import { accountRouter, totpRouter } from "./routes/account.routes";
 import { projectIntakeRouter } from "./routes/projectIntake.routes";
 import { knowledgeRuntimeRouter } from "./routes/knowledgeRuntime.routes";
 import { settingsRouter } from "./routes/settings.routes";
@@ -146,6 +146,9 @@ export function createServer() {
   // Athena chat route; the controller establishes the validated session
   // actor and tenant reads/writes open short RLS sessions from it.
   app.use("/api/v1/operations", operationsRouter);
+  // TOTP account routes: after requireAuth, before databaseSession (see
+  // account.routes.ts — failure counters must survive error responses).
+  app.use("/api/v1/account", totpRouter);
   app.use("/api/v1", databaseSession);
   app.use("/api/v1/account", accountRouter);
   app.use("/api/v1/billing", billingRouter);

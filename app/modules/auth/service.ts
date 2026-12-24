@@ -11,6 +11,7 @@ import {
   InviteTeamMemberInput,
   InviteTeamMemberResult,
   LoginInput,
+  LoginResult,
   PasswordResetRequestResult,
   RefreshSessionInput,
   RequestPasswordResetInput,
@@ -30,6 +31,14 @@ import { EmailDispatchScheduler, scheduleEmailInBackground } from "../email/serv
 import { isEmailOutboxSealingConfigured } from "../email/outbox";
 import { dispatchEmailOutboxRowImmediately } from "../email/outboxDispatcher";
 import { emailOutboxStore, enqueueEmailOutbox } from "../../db/emailOutboxStore";
+import { hashOpaqueValue } from "./totp";
+import {
+  auditSecurityEvent,
+  createMfaChallengeInTransaction,
+  MAX_CHALLENGE_ATTEMPTS,
+  verifyCodeInTransaction,
+  verifyFailureError,
+} from "./totpService";
 
 const INVALID_CREDENTIALS = "Invalid email or password";
 const REFRESH_TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30;
@@ -86,7 +95,7 @@ export class AuthService {
     });
   }
 
-  async login(input: LoginInput): Promise<AuthSessionResult> {
+  async login(input: LoginInput): Promise<LoginResult> {
     const normalizedEmail = input.email.toLowerCase();
 
     const result = await authTransaction(async (transaction) => {
@@ -99,15 +108,11 @@ export class AuthService {
       if (!valid) throw new ApiError(401, INVALID_CREDENTIALS);
 
       // Identity is established once the password verifies. Bind
-      // app.user_id before the TOTP scaffold check: credential RLS is
-      // self-only (migration 20261219080000_bind_totp_and_reset_token_rls),
-      // so checking under the login-lookup flag alone would silently
-      // see zero rows and bypass an enabled credential.
+      // app.user_id before the TOTP check: credential RLS is self-only
+      // (migration 20261219080000_bind_totp_and_reset_token_rls), so
+      // checking under the login-lookup flag alone would silently see
+      // zero rows and bypass an enabled credential.
       await transaction.$queryRaw(Prisma.sql`select set_config('app.user_id', ${user.id}, true)`);
-
-      if (await this.hasPendingTotp(transaction, user.id)) {
-        throw new ApiError(501, "TOTP 2FA is scaffolded but not enabled in this sprint");
-      }
 
       const membership = await transaction.organizationMembership.findFirst({
         where: { userId: user.id, status: "active" },
@@ -117,22 +122,149 @@ export class AuthService {
 
       await transaction.$queryRaw(Prisma.sql`select set_config('app.org_id', ${membership.orgId}, true)`);
 
-      const organization = await transaction.organization.findUnique({ where: { id: membership.orgId } });
+      const organization = await transaction.organization.findUnique({
+        where: { id: membership.orgId },
+        select: { id: true, name: true },
+      });
       if (!organization) throw new ApiError(401, INVALID_CREDENTIALS);
+
+      // Enabled TOTP: password alone issues NO session (the old 501 is
+      // gone). A single-use 5-minute challenge is returned instead;
+      // POST /auth/login/totp exchanges it + a code for the session.
+      // This is never flag-gated: an enabled credential always challenges.
+      const credential = await transaction.userTotpCredential.findUnique({
+        where: { userId: user.id },
+        select: { enabledAt: true },
+      });
+      if (credential?.enabledAt) {
+        const challenge = await createMfaChallengeInTransaction(
+          transaction,
+          user.id,
+          membership.orgId,
+          membership.id,
+        );
+        return { challenge };
+      }
 
       return { user, membership, organization };
     });
 
+    if ("challenge" in result && result.challenge) {
+      return {
+        mfaRequired: true,
+        challengeToken: result.challenge.challengeToken,
+        expiresAt: result.challenge.expiresAt.toISOString(),
+      };
+    }
+    const session = result as Exclude<typeof result, { challenge: unknown }>;
     return this.issueSession({
-      userId: result.user.id,
-      authSubject: result.user.authSubject,
-      email: result.user.email,
-      fullName: result.user.fullName,
-      orgId: result.membership.orgId,
-      orgName: result.organization.name,
-      membershipId: result.membership.id,
-      role: result.membership.role,
+      userId: session.user.id,
+      authSubject: session.user.authSubject,
+      email: session.user.email,
+      fullName: session.user.fullName,
+      orgId: session.membership.orgId,
+      orgName: session.organization.name,
+      membershipId: session.membership.id,
+      role: session.membership.role,
     });
+  }
+
+  /**
+   * Exchange a post-password MFA challenge + code for a session carrying
+   * the mfa:true claim. Failure counters/lockout commit before the error
+   * surfaces (the transaction returns, then we throw).
+   */
+  async loginTotp(input: { challengeToken: string; code: string }): Promise<AuthSessionResult> {
+    const tokenHash = hashOpaqueValue(input.challengeToken);
+    const result = await authTransaction(async (transaction) => {
+      await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
+      const challenge = await transaction.authMfaChallenge.findUnique({ where: { tokenHash } });
+      if (!challenge || challenge.consumedAt || challenge.expiresAt <= new Date()) {
+        return { error: new ApiError(401, "Invalid code", { code: "mfa_invalid_code" }) };
+      }
+      await transaction.$queryRaw(Prisma.sql`
+        select
+          set_config('app.user_id', ${challenge.userId}, true),
+          set_config('app.org_id', ${challenge.orgId ?? ""}, true)
+      `);
+      const user = await transaction.appUser.findUnique({ where: { id: challenge.userId } });
+      if (!user || !user.isActive) {
+        return { error: new ApiError(401, "Invalid code", { code: "mfa_invalid_code" }) };
+      }
+      const credential = await transaction.userTotpCredential.findUnique({
+        where: { userId: user.id },
+      });
+      if (!credential?.enabledAt) {
+        return { error: new ApiError(401, "Invalid code", { code: "mfa_invalid_code" }) };
+      }
+      const verified = await verifyCodeInTransaction(transaction, user, credential, input.code, {
+        orgId: challenge.orgId,
+      });
+      if (!verified.ok) {
+        const attempts = challenge.attempts + 1;
+        await transaction.authMfaChallenge.update({
+          where: { id: challenge.id },
+          data: {
+            attempts,
+            ...(attempts >= MAX_CHALLENGE_ATTEMPTS ? { consumedAt: new Date() } : {}),
+          },
+        });
+        return { error: verifyFailureError(verified) };
+      }
+      const claimed = await transaction.authMfaChallenge.updateMany({
+        where: { id: challenge.id, consumedAt: null, expiresAt: { gt: new Date() } },
+        data: { consumedAt: new Date() },
+      });
+      if (claimed.count !== 1) {
+        return { error: new ApiError(401, "Invalid code", { code: "mfa_invalid_code" }) };
+      }
+      const membership = await transaction.organizationMembership.findFirst({
+        where: { id: challenge.membershipId ?? undefined, userId: user.id, status: "active" },
+      });
+      if (!membership) return { error: new ApiError(401, INVALID_CREDENTIALS) };
+      await transaction.$queryRaw(Prisma.sql`select set_config('app.org_id', ${membership.orgId}, true)`);
+      const organization = await transaction.organization.findUnique({
+        where: { id: membership.orgId },
+        select: { id: true, name: true },
+      });
+      if (!organization) return { error: new ApiError(401, INVALID_CREDENTIALS) };
+      await auditSecurityEvent(transaction, {
+        userId: user.id,
+        orgId: membership.orgId,
+        eventType: "totp_challenge_succeeded",
+        outcome: "success",
+        metadata: { via: verified.via, plane: "local" },
+      });
+      const refreshToken = createOpaqueToken();
+      await transaction.authRefreshToken.create({
+        data: {
+          orgId: organization.id,
+          userId: user.id,
+          membershipId: membership.id,
+          tokenHash: hashOpaqueToken(refreshToken),
+          expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+          mfaVerifiedAt: new Date(),
+        },
+      });
+      return {
+        session: this.buildSessionResult(
+          {
+            userId: user.id,
+            authSubject: user.authSubject,
+            email: user.email,
+            fullName: user.fullName,
+            orgId: organization.id,
+            orgName: organization.name,
+            membershipId: membership.id,
+            role: membership.role,
+            mfaVerified: true,
+          },
+          refreshToken,
+        ),
+      };
+    });
+    if ("error" in result && result.error) throw result.error;
+    return result.session as AuthSessionResult;
   }
 
   /**
@@ -185,7 +317,7 @@ export class AuthService {
    * switch. A user with no active membership in the org gets 403; the
    * requested orgId is never trusted on its own.
    */
-  async selectOrganization(userId: string, orgId: string): Promise<AuthSessionResult> {
+  async selectOrganization(userId: string, orgId: string, mfaVerified = false): Promise<AuthSessionResult> {
     const result = await authTransaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
 
@@ -205,9 +337,25 @@ export class AuthService {
 
       await transaction.$queryRaw(Prisma.sql`select set_config('app.org_id', ${membership.orgId}, true)`);
 
-      const organization = await transaction.organization.findUnique({ where: { id: membership.orgId } });
+      const organization = await transaction.organization.findUnique({
+        where: { id: membership.orgId },
+        select: { id: true, name: true },
+      });
       if (!organization) {
         throw new ApiError(403, "Authenticated user does not belong to the requested organization");
+      }
+
+      // Workspace switching never mints MFA proof: an enrolled user whose
+      // current session has not passed challenge cannot switch into a
+      // fresh session (design §1.2 refresh/select-org bypass).
+      const credential = await transaction.userTotpCredential.findUnique({
+        where: { userId: user.id },
+        select: { enabledAt: true },
+      });
+      if (credential?.enabledAt && !mfaVerified) {
+        throw new ApiError(403, "Two-factor verification is required for this session.", {
+          code: "mfa_required",
+        });
       }
 
       return { user, membership, organization };
@@ -222,6 +370,7 @@ export class AuthService {
       orgName: result.organization.name,
       membershipId: result.membership.id,
       role: result.membership.role,
+      mfaVerified,
     });
   }
 
@@ -233,6 +382,15 @@ export class AuthService {
 
       const existing = await transaction.authRefreshToken.findUnique({
         where: { tokenHash },
+        select: {
+          id: true,
+          orgId: true,
+          userId: true,
+          membershipId: true,
+          expiresAt: true,
+          revokedAt: true,
+          mfaVerifiedAt: true,
+        },
       });
       if (!existing || existing.revokedAt || existing.expiresAt <= new Date()) {
         throw new ApiError(401, "Invalid refresh token");
@@ -252,8 +410,24 @@ export class AuthService {
       });
       if (!membership) throw new ApiError(401, "Invalid refresh token");
 
-      const organization = await transaction.organization.findUnique({ where: { id: existing.orgId } });
+      const organization = await transaction.organization.findUnique({
+        where: { id: existing.orgId },
+        select: { id: true, name: true },
+      });
       if (!organization) throw new ApiError(401, "Invalid refresh token");
+
+      // A pre-TOTP refresh chain cannot keep an enrolled account alive:
+      // without mfa_verified_at the chain dies and the user signs in
+      // through password + challenge (design §1.2/§5.4).
+      const credential = await transaction.userTotpCredential.findUnique({
+        where: { userId: existing.userId },
+        select: { enabledAt: true },
+      });
+      if (credential?.enabledAt && !existing.mfaVerifiedAt) {
+        throw new ApiError(401, "Two-factor verification is required. Sign in again.", {
+          code: "mfa_required",
+        });
+      }
 
       const replacementToken = createOpaqueToken();
       const replacementHash = hashOpaqueToken(replacementToken);
@@ -279,6 +453,7 @@ export class AuthService {
           membershipId: existing.membershipId,
           tokenHash: replacementHash,
           expiresAt,
+          mfaVerifiedAt: existing.mfaVerifiedAt,
         },
       });
 
@@ -292,6 +467,7 @@ export class AuthService {
           orgName: organization.name,
           membershipId: membership.id,
           role: membership.role,
+          mfaVerified: Boolean(existing.mfaVerifiedAt),
         },
         replacementToken
       );
@@ -363,11 +539,11 @@ export class AuthService {
       ...(reset && process.env.NODE_ENV !== "production" ? { resetToken: reset.token } : {}),
     };
   }
-  async resetPassword(input: ResetPasswordInput): Promise<{ success: true }> {
+  async resetPassword(input: ResetPasswordInput): Promise<{ success: true; totpStillRequired: boolean }> {
     const tokenHash = hashOpaqueToken(input.token);
     const passwordHash = await hashPassword(input.password);
 
-    await authTransaction(async (transaction) => {
+    const totpStillRequired = await authTransaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.login_lookup', 'true', true)`);
       const row = await transaction.passwordResetToken.findUnique({ where: { tokenHash } });
       if (!row || row.consumedAt || row.expiresAt <= new Date()) {
@@ -394,9 +570,29 @@ export class AuthService {
         where: { userId: row.userId, revokedAt: null },
         data: { revokedAt: new Date(), lastUsedAt: new Date() },
       });
+      // Reset NEVER disables, bypasses, or satisfies TOTP (design §6):
+      // the credential is untouched, MFA session proof is revoked, and
+      // the next login still faces the challenge.
+      await transaction.authMfaSession.updateMany({
+        where: { userId: row.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      const credential = await transaction.userTotpCredential.findUnique({
+        where: { userId: row.userId },
+        select: { enabledAt: true },
+      });
+      const totpEnabled = Boolean(credential?.enabledAt);
+      if (totpEnabled) {
+        await auditSecurityEvent(transaction, {
+          userId: row.userId,
+          eventType: "password_reset_with_totp_enabled",
+          outcome: "success",
+        });
+      }
+      return totpEnabled;
     });
 
-    return { success: true };
+    return { success: true, totpStillRequired };
   }
 
   async logout(userId: string): Promise<void> {
@@ -405,6 +601,11 @@ export class AuthService {
       await transaction.authRefreshToken.updateMany({
         where: { userId, revokedAt: null },
         data: { revokedAt: new Date(), lastUsedAt: new Date() },
+      });
+      await transaction.$queryRaw(Prisma.sql`select set_config('app.user_id', ${userId}, true)`);
+      await transaction.authMfaSession.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
       });
     });
   }
@@ -464,7 +665,7 @@ export class AuthService {
     };
   }
 
-  async acceptInvite(input: AcceptInviteInput): Promise<AuthSessionResult> {
+  async acceptInvite(input: AcceptInviteInput): Promise<LoginResult> {
     const tokenHash = hashOpaqueToken(input.token);
     const passwordHash = await hashPassword(input.password);
 
@@ -545,8 +746,39 @@ export class AuthService {
         },
       });
 
-      const organization = await transaction.organization.findUnique({ where: { id: invite.orgId } });
+      const organization = await transaction.organization.findUnique({
+        where: { id: invite.orgId },
+        select: { id: true, name: true },
+      });
       if (!organization) throw new ApiError(404, `Organization ${invite.orgId} not found`);
+
+      // Invite acceptance is not a recovery path: an existing user with
+      // enabled TOTP is challenged, never handed a direct session
+      // (design §5.1). Invite claim + password set already committed in
+      // this transaction; only the session waits for the challenge.
+      const credential = await transaction.userTotpCredential.findUnique({
+        where: { userId: user.id },
+        select: { enabledAt: true },
+      });
+      if (credential?.enabledAt) {
+        const challenge = await createMfaChallengeInTransaction(
+          transaction,
+          user.id,
+          organization.id,
+          membership.id,
+        );
+        await auditSecurityEvent(transaction, {
+          userId: user.id,
+          orgId: organization.id,
+          eventType: "invite_accept_challenged",
+          outcome: "success",
+        });
+        return {
+          mfaRequired: true as const,
+          challengeToken: challenge.challengeToken,
+          expiresAt: challenge.expiresAt.toISOString(),
+        };
+      }
 
       const refreshToken = createOpaqueToken();
       await transaction.authRefreshToken.create({
@@ -614,7 +846,10 @@ export class AuthService {
 
       await transaction.$queryRaw(Prisma.sql`select set_config('app.org_id', ${membership.orgId}, true)`);
 
-      const organization = await transaction.organization.findUnique({ where: { id: membership.orgId } });
+      const organization = await transaction.organization.findUnique({
+        where: { id: membership.orgId },
+        select: { id: true, name: true },
+      });
 
       return { user, membership, organization };
     });
@@ -663,12 +898,12 @@ export class AuthService {
     };
   }
 
-  async getTotpSetupStatus(userId: string): Promise<{ enabled: boolean; message: string }> {
-    const row = await prisma.userTotpCredential.findUnique({ where: { userId } });
-    return {
-      enabled: Boolean(row?.enabledAt),
-      message: "TOTP storage is scaffolded. Secret generation, verification, and recovery codes remain future work.",
-    };
+  async getTotpSetupStatus(userId: string): Promise<{ enabled: boolean }> {
+    const row = await prisma.userTotpCredential.findUnique({
+      where: { userId },
+      select: { enabledAt: true },
+    });
+    return { enabled: Boolean(row?.enabledAt) };
   }
 
   private async issueSession(context: SessionContext): Promise<AuthSessionResult> {
@@ -687,6 +922,7 @@ export class AuthService {
           membershipId: context.membershipId,
           tokenHash: hashOpaqueToken(refreshToken),
           expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+          mfaVerifiedAt: context.mfaVerified ? new Date() : null,
         },
       });
     });
@@ -704,6 +940,7 @@ export class AuthService {
         email: context.email,
         orgId: context.orgId,
         role: normalizeRole(context.role),
+        ...(context.mfaVerified ? { mfa: true } : {}),
         iss: process.env.AUTH_ISSUER,
         aud: process.env.AUTH_AUDIENCE,
       },
@@ -719,20 +956,10 @@ export class AuthService {
     };
   }
 
-  private async hasPendingTotp(
-    transaction: {
-      userTotpCredential: {
-        findUnique(args: { where: { userId: string } }): Promise<{ enabledAt: Date | null } | null>;
-      };
-    },
-    userId: string
-  ): Promise<boolean> {
-    const row = await transaction.userTotpCredential.findUnique({ where: { userId } });
-    return Boolean(row?.enabledAt);
-  }
 }
 
 interface SessionContext {
+  mfaVerified?: boolean;
   userId: string;
   authSubject: string;
   email: string;

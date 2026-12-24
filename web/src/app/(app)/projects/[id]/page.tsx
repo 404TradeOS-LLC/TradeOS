@@ -52,7 +52,7 @@ export default async function ProjectDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string; estimateStart?: string; statusCheck?: string; estimateId?: string; key?: string; statusError?: string; updated?: string }>;
+  searchParams: Promise<{ tab?: string; estimateStart?: string; statusCheck?: string; estimateId?: string; key?: string; statusError?: string; updated?: string; cleanupFailed?: string }>;
 }) {
   const [{ id }, resolvedSearchParams] = await Promise.all([params, searchParams]);
   const token = await getSessionToken();
@@ -192,6 +192,13 @@ export default async function ProjectDetailPage({
         The status change could not be saved, so nothing was changed. Try again in a moment.
       </p>
     ) : null;
+  const cleanupFailedNotice =
+    resolvedSearchParams.cleanupFailed === "1" ? (
+      <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground">
+        File removed from the project, but storage cleanup didn’t finish. No retry needed — retrying the
+        delete can’t finish cleanup; the remaining file is queued for cleanup.
+      </p>
+    ) : null;
   const showCanonicalLeadOverview =
     activeTab === "overview" &&
     project.estimates.length === 0 &&
@@ -233,6 +240,7 @@ export default async function ProjectDetailPage({
     <div className="flex flex-col gap-6">
       {estimateStartNotice}
       {statusErrorNotice}
+      {cleanupFailedNotice}
       {expenseUpdatedNotice}
       <ProjectHeader
         project={project}
