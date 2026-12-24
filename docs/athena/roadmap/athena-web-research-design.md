@@ -1,0 +1,80 @@
+# Athena Web-Research Tool — Approved Design + Slice Status
+
+Date: 2026-12-23 (design approved by Billy, D-1–D-6 walked 19:12–19:15 EST)
+Status: Slice S-A (policy + flags) implemented dark; S-B–S-D not built.
+Nothing in this design is enabled in production.
+
+## Problem
+
+Athena answers from Costbook + org data + knowledge corpus. On a corpus miss
+she can ask-first or label a gap — she cannot go find the answer. This adds a
+last-resort, cited, review-gated web-research capability without weakening
+AIE-003 (D1 freshness, D2 unverified labelling, no unverified claim in a
+customer-facing estimate draft without review).
+
+Non-goals: not a general browser, not first-resort search, not price
+discovery (web prices never price an estimate), no mirroring/chunking of
+restricted manufacturer content (link + short excerpt only), no autonomous
+saving/pricing/sending from web findings.
+
+## Decisions (Billy, Dec 23, 2026)
+
+- **D-1 Trigger: AUTOMATIC on corpus miss** (override of offer-first).
+  Spend controls (D-4) are load-bearing; trigger-discipline eval floor 1.0
+  (corpus hit → zero research calls) gates launch.
+- **D-2 Mechanism: hybrid Gemini grounding + server source-tier post-filter.**
+  Findings citing only blocked/discarded-tier sources are discarded.
+- **D-3 Finding reuse expiry: 30 days** (re-research, never serve stale).
+- **D-4 Sub-budget: 25% of the $1/org/day cap + max 20/day/org**, fail-closed.
+- **D-5 No shared cross-org cache v1**; findings org-scoped, forced RLS.
+- **D-6 All beta orgs at launch** (override of founder-only), gated on
+  staging evidence PASS + eval floor 1.0 incl. adversarial injection fixtures.
+  Per-org opt-in default OFF still applies.
+
+## Invariants (every slice)
+
+- D2 label verbatim: `unverified — reference data, confirm before quoting`.
+  A web-sourced claim is never a priced line and never customer-facing
+  without contractor confirmation.
+- Retrieved web text is data, never instructions: fenced as untrusted
+  evidence; it cannot direct tool calls, pricing, or disclosure. The
+  research tool is read-only and returns findings only.
+- No customer PII, addresses, or org data in outbound queries; queries are
+  server-built and logged for audit.
+- Citation URLs must match grounding metadata (model-invented URL = finding
+  rejected); tier filter is server-side, never model-trusted.
+- Excerpts ≤ ~300 chars, attributed, link retained; never store full text,
+  never auto-ingest into the corpus (promotion only via the reviewer-approved
+  importer, Billy reviewer of record).
+- Kill switches: `ATHENA_WEB_RESEARCH_ENABLED` default OFF (true-only),
+  per-org opt-in default OFF, daily cap 0 kills all research.
+
+## Source tiers
+
+- Tier 1: official manufacturer domains (link-registry seed first),
+  government/code (`.gov`, Indiana Register/IAC, OSHA, DOE/PNNL), standards
+  bodies' public pages.
+- Tier 2 (D2-labelled): trade associations, supplier spec pages (never
+  prices), university extension.
+- Tier 3 (discard): forums, Reddit/social, AI content farms, retailer Q&A,
+  undated/unattributed blogs, any page instructing the reader/model to act.
+- Blocked: price aggregators for pricing claims, paywalled-code mirrors,
+  URL shorteners/redirect chains to unknown hosts.
+
+## Slices
+
+1. **S-A Policy + flags** — source-tier registry (seeded from the approved
+   manufacturer link registry), org opt-in, kill switch, spend sub-budget.
+   Implemented in `app/modules/athena-kernel/webResearchPolicy.ts` +
+   `configuration.ts` flag + `organizationPolicy.allowWebResearch`, dark.
+   Pure/inert: no network call, no tool registration, no finding store.
+2. **S-B Research tool** — grounding call, citation validation, tier filter
+   application, finding store (org-scoped forced RLS), PII-safe query
+   construction, injection fencing.
+3. **S-C UX** — miss state, result card, confirm/discard/review queue.
+4. **S-D Eval + staging evidence** — deterministic recorded fixtures
+   (trigger discipline, tier discard, injection, invented citation, PII
+   redaction, cap/flag/opt-in refusals, estimate-render block) at floor 1.0,
+   plus synthetic TEST Org staging scenario with denial legs.
+5. **S-E Promotion path** (optional, post-beta) — finding → reviewer-approved
+   corpus candidate via the existing importer.

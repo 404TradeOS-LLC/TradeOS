@@ -13,6 +13,7 @@ export interface AthenaFeatureFlags {
   routerPlannerEnabled: boolean;
   actionEngineEnabled: boolean;
   observabilityEnabled: boolean;
+  webResearchEnabled: boolean;
 }
 
 function parseBooleanFlag(value: string | undefined, fallback: boolean): boolean {
@@ -55,6 +56,14 @@ export function getAthenaFlags(env: NodeJS.ProcessEnv = process.env): AthenaFeat
     // rollout posture, and so an operator dashboard is never reachable
     // before it has been explicitly turned on for a deployment.
     observabilityEnabled: parseBooleanFlag(env.ATHENA_OBSERVABILITY_ENABLED, false),
+    // Web-research Slice S-A kill switch (approved design Dec 23, 2026).
+    // Default OFF, true-only parsing like every dark flag above. S-A ships
+    // policy only — no grounding call exists yet — and even once S-B lands,
+    // this flag alone never enables research: the per-org opt-in
+    // (organizationPolicy.allowWebResearch, default OFF), a corpus miss, and
+    // the D4 sub-budget must also pass (webResearchPolicy.ts). Do not set
+    // this in production until staging evidence + eval floor 1.0 pass.
+    webResearchEnabled: parseBooleanFlag(env.ATHENA_WEB_RESEARCH_ENABLED, false),
   };
 }
 

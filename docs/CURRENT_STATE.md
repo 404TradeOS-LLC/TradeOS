@@ -3181,3 +3181,5 @@ already used by the photo panel, with a named-file confirm and an
 allowlisted return landing. No route, contract, permission, or schema
 change. Staging proof (synthetic records only) follows merge-train
 promotion; no production deletion is part of that proof.
+
+Note (2026-12-24, web-research Slice S-A, dark): policy only — `app/modules/athena-kernel/webResearchPolicy.ts` encodes the approved Dec 23 design (automatic on corpus miss, hybrid grounding + server source-tier filter, 30-day expiry, 25% of $1/org/day + 20/day/org fail-closed, no shared cross-org cache, D2 label verbatim) behind `ATHENA_WEB_RESEARCH_ENABLED` (default OFF) and per-org `allowWebResearch` opt-in (default OFF). No grounding call, tool, or finding store exists yet (S-B); nothing is enabled in production. See docs/athena/roadmap/athena-web-research-design.md.
