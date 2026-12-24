@@ -25,22 +25,32 @@ describe('Supplier prices 47802', () => {
     expect(SUPPLIER_PRICES_47802_SOURCE).toMatch(/2026-09-13\/14/);
     expect(SUPPLIER_PRICES_47802_SOURCE).toMatch(/2026-12-11/);
     expect(SUPPLIER_PRICES_47802_SOURCE).toMatch(/2026-12-14/);
+    expect(SUPPLIER_PRICES_47802_SOURCE).toMatch(/2026-12-24/);
   });
 
-  it('carries the 2026-12-11 and 2026-12-14 Jones & Sons refreshes and no other fresh dates', () => {
-    // 222 rows refreshed 2026-12-11; 23 of them re-verified again
-    // 2026-12-14 by the F3 scheduled run (issue #1425), plus the
-    // 8-inch 3-hole block from September. The 25th verified row
-    // (clear liquid release) was not applied — bucket price
-    // mislabelled per-GAL — so it keeps its 2026-12-11 date.
+  it('carries the Jones & Sons refreshes and no other fresh dates', () => {
+    // 222 rows refreshed 2026-12-11 and 24 on 2026-12-14 (F3
+    // scheduled refresh, issue #1425). On 2026-12-24 the scheduled
+    // run verified 223 Jones & Sons rows once collection-page rows
+    // resolved by unique exact title; 217 were applied (176
+    // re-verified at unchanged prices, 41 previously stale rows
+    // refreshed) and 6 held back for human review (four
+    // duplicate-title rows, two full-scoop aggregates whose scoop
+    // price must not be labelled per-TON), keeping September dates.
+    // The 47 remaining 2026-12-11 rows are the ones the fetcher still
+    // cannot verify (normalized LF/SF/GAL units, unresolvable
+    // identifiers, throttled fetches); every 2026-12-14 row was
+    // re-verified. Corpus: 264 fresh, 2,924 stale-labelled.
+    const dec24 = SUPPLIER_PRICES_47802.filter((p) => p.observedAt === '2026-12-24');
+    expect(dec24).toHaveLength(217);
+    expect(dec24.every((p) => p.supplier === 'JonesAndSons')).toBe(true);
+    expect(dec24.every((p) => p.sourceUrl.includes('/products/'))).toBe(true);
     const dec11 = SUPPLIER_PRICES_47802.filter((p) => p.observedAt === '2026-12-11');
-    expect(dec11).toHaveLength(222 - 23);
+    expect(dec11).toHaveLength(47);
     expect(dec11.every((p) => p.supplier === 'JonesAndSons')).toBe(true);
-    const dec14 = SUPPLIER_PRICES_47802.filter((p) => p.observedAt === '2026-12-14');
-    expect(dec14).toHaveLength(24);
-    expect(dec14.every((p) => p.supplier === 'JonesAndSons')).toBe(true);
+    expect(SUPPLIER_PRICES_47802.filter((p) => p.observedAt === '2026-12-14')).toHaveLength(0);
     const september = SUPPLIER_PRICES_47802.filter((p) => p.observedAt.startsWith('2026-09-'));
-    expect(september).toHaveLength(3188 - 222 - 1);
+    expect(september).toHaveLength(3188 - 217 - 47);
   });
 
   it('filters by supplier', () => {
