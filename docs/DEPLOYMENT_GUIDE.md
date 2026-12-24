@@ -139,7 +139,12 @@ PRODUCTION
   Preview (never staging or Production) diffs against the merge-base with
   `main` if that ref exists in the clone and skips only when the branch's
   whole diff vs `main` touches no build inputs; otherwise it fails open to
-  a build, as before.
+  a build, as before. The same first-push fallback and staging fail-open
+  apply to `forge-agent/` and `forge-worker/`, so evidence/docs/workflow-only
+  branches (`app/scripts/beta-evidence/**`, `docs/**`, `specs/**`,
+  `.github/workflows/**`, root `scripts/**`, `tests/playwright/**`) skip
+  Previews in all four projects, first push included; bundling any runtime
+  change with them still builds.
 
 ### Which branches deploy where
 
