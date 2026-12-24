@@ -59,6 +59,7 @@ import { operationsRouter } from "./routes/operations.routes";
 import { customerPortalRouter } from "./routes/customerPortal.routes";
 import { billingRouter } from "./routes/billing.routes";
 import { stripeWebhookRouter } from "./routes/stripeWebhook.routes";
+import { portalPaymentsRouter, stripeConnectWebhookRouter } from "./routes/portalPayments.routes";
 import { resendWebhookRouter } from "./routes/resendWebhook.routes";
 
 export function createServer() {
@@ -77,6 +78,9 @@ export function createServer() {
   // middleware. The handler resolves TradeOS tenant metadata from Stripe and
   // establishes its own tenant-scoped database session before writing.
   app.use("/api/v1/webhooks/stripe", express.raw({ type: "application/json" }), stripeWebhookRouter);
+  // S103 Connect webhook: separate endpoint + signing secret from S090
+  // billing; fail-closed unless the sandbox fence is configured.
+  app.use("/api/v1/webhooks/stripe-connect", express.raw({ type: "application/json" }), stripeConnectWebhookRouter);
   // Resend also signs the exact raw bytes. Fail closed without a dedicated signing secret.
   // The route verifies first, commits its durable journal transaction, then acknowledges.
   app.use("/api/v1/webhooks/resend", express.raw({ type: "application/json", limit: "64kb" }), resendWebhookRouter);
@@ -159,6 +163,10 @@ export function createServer() {
   // TOTP account routes: after requireAuth, before databaseSession (see
   // account.routes.ts — failure counters must survive error responses).
   app.use("/api/v1/account", totpRouter);
+  // S103 staff portal-payments: refund/onboarding provider calls must
+  // not hold the request transaction — reservations commit in short
+  // staff transactions inside the service first (sandbox fence there).
+  app.use("/api/v1/portal-payments", portalPaymentsRouter);
   app.use("/api/v1", databaseSession);
   app.use("/api/v1/account", accountRouter);
   app.use("/api/v1/billing", billingRouter);

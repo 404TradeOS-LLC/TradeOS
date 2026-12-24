@@ -2,8 +2,9 @@
 // route (web/src/app/api/customer-portal/[...path]/route.ts).
 //
 // The backend portal router (app/backend/routes/customerPortal.routes.ts)
-// exposes exactly three POSTs behind requireCustomerPortalSession:
-// proposal accept, proposal decline, and contract sign. Those — and only
+// exposes exactly four POSTs behind requireCustomerPortalSession:
+// proposal accept, proposal decline, contract sign, and S103 invoice
+// self-pay (sandbox-fenced server-side; 503 when not enabled). Those — and only
 // those — may be forwarded by the web route. Everything else stays 405,
 // including the staff-only access-token issue/revoke endpoints and the
 // one-time magic-link redeem endpoint, which must never be reachable
@@ -24,6 +25,7 @@ const ALLOWED_MUTATIONS: ReadonlyArray<readonly [string, string]> = [
   ["proposals", "accept"],
   ["proposals", "decline"],
   ["contracts", "sign"],
+  ["invoices", "pay"],
 ];
 
 export function isAllowedCustomerPortalMutation(path: string[]): boolean {

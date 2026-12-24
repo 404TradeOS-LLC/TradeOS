@@ -1330,6 +1330,19 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     pendingReason: "S077 append-only operator audit: owner/admin SELECT, session-bound INSERT, no UPDATE/DELETE policy; behavioral coverage in app/tests/operations.rls.integration.ts, matrix cells pending.",
   },
   {
+    table: "org_payment_accounts",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "org_payment_accounts_portal_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "org_payment_accounts_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "org_payment_accounts_webhook_lookup_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "org_payment_accounts_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S103 portal payments sandbox (livemode fence off): forced-RLS policy inventory declared; behavioral coverage in app/tests/s103.portal-payments.integration.ts, matrix cells pending.",
+  },
+  {
     table: "organization_billing",
     rls: true,
     forceRls: true,
@@ -1486,6 +1499,18 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     },
   },
   {
+    table: "payment_refunds",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "payment_refunds_portal_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "payment_refunds_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "payment_refunds_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S103 portal payments sandbox (livemode fence off): forced-RLS policy inventory declared; behavioral coverage in app/tests/s103.portal-payments.integration.ts, matrix cells pending.",
+  },
+  {
     table: "payments",
     rls: true,
     forceRls: true,
@@ -1502,6 +1527,20 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       update: row("0AAAA0000000AA"),
       delete: row("0AAAA0000000AA"),
     },
+  },
+  {
+    table: "portal_payment_attempts",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "portal_payment_attempts_admin_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "portal_payment_attempts_portal_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "portal_payment_attempts_portal_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "portal_payment_attempts_portal_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "portal_payment_attempts_staff_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S103 portal payments sandbox (livemode fence off): forced-RLS policy inventory declared; behavioral coverage in app/tests/s103.portal-payments.integration.ts, matrix cells pending.",
   },
   {
     table: "project_closeouts",
@@ -1779,6 +1818,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "stripe_webhook_events_connect_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "stripe_webhook_events_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "stripe_webhook_events_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
     ],

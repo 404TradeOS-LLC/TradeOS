@@ -300,3 +300,19 @@ PDFKit is loaded lazily via `app/modules/documents/pdfkit-loader.ts` (cached dyn
 ## Real email send (Lane 1, 2026-12-23)
 
 Real email send (Lane 1, 2026-12-23): invoice send, proposal send, and proposal resend queue customer email through the S074 durable outbox (`invoice_sent` / `proposal_sent` kinds, migration `20261224010000_add_document_email_outbox_kinds`), atomic with the status transition in the request transaction. Send refuses 409 with no linked customer email and 503 when email delivery is not configured, before any mutation — no in-app-only fallback. Invoice totals render cent-exact; proposal totals whole dollars from the verified send-gate snapshot with D2 labels verbatim. No portal link or PDF attachment rides the email. Delivery events record `deliveryChannel: "email"` with the outbox id. See [resend-delivery.md](resend-delivery.md).
+
+## S103 review repairs (2026-12-24, sandbox only)
+
+Succeeded portal refunds and lost-dispute reversals (`payment_refunds`
+rows) reduce net paid in the shared invoice financials
+(`calculateInvoiceFinancials`), the invoice queue aggregate, project
+invoice projections, and the invoice PDF — the original payment row
+stays for audit, so a refunded invoice reopens with a truthful
+balance everywhere. Pending/failed refunds do not move balances;
+terminal refund failure (`refund.failed`/`refund.updated`) releases
+its reservation. Checkout attempts and refund reservations commit in
+short transactions before any Stripe call and are reused (same
+idempotency identity) on retry, so provider timeouts cannot orphan
+or duplicate money operations. Connect onboarding returns to the
+real `/settings/payments` page, whose authenticated action mints a
+fresh account link for expired links. Livemode fence unchanged/OFF.

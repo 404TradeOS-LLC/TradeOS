@@ -40,6 +40,9 @@ function stubRequire(specifier: string) {
     return { Card: cardContents, CardContent: cardContents, CardHeader: nullComponent, CardTitle: nullComponent };
   }
   if (specifier === "@/components/shared/activity-timeline") return { ActivityTimeline: nullComponent };
+  if (specifier === "@/components/customer-portal/portal-pay-invoice") {
+    return { PortalPayInvoice: nullComponent };
+  }
   if (specifier === "@/components/proposals/proposal-selections-allowances-readonly") {
     return { ProposalSelectionsAllowancesReadonly: nullComponent };
   }

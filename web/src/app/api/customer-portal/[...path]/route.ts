@@ -36,8 +36,8 @@ async function handle(request: NextRequest, path: string[]): Promise<Response> {
 // server actions, but API callers on the web origin (the S055 evidence
 // scenario's accept + sign refusal matrix) POST to this catch-all, which
 // previously exported only GET and answered 405. POST now forwards ONLY
-// the three backend portal-session mutations (proposal accept/decline,
-// contract sign — see lib/customer-portal-proxy.ts) with the JSON body,
+// the four backend portal-session mutations (proposal accept/decline,
+// contract sign, S103 invoice pay — see lib/customer-portal-proxy.ts) with the JSON body,
 // behind the same same-origin mutation guard as the staff proxy. Every
 // other POST stays 405, preserving the S068/S069 certified negatives
 // (no portal change-order decision or closeout mutation exists) and
