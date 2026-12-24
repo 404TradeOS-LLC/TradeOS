@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { getSessionToken, setLocalSession } from "@/lib/session";
-import { actionErrorMessage } from "@/lib/action-errors";
+import { actionErrorMessage, logActionError } from "@/lib/action-errors";
 
 /**
  * TOTP server actions (dark-flagged backend). The enrollment secret and
@@ -48,7 +48,8 @@ export async function getTotpStatusAction(): Promise<TotpStatus | null> {
   if (!token) return null;
   try {
     return await apiFetch<TotpStatus>("/api/v1/account/2fa", { token, cache: "no-store" });
-  } catch {
+  } catch (err) {
+    logActionError(err, { action: "getTotpStatusAction" });
     return null;
   }
 }
