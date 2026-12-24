@@ -41,7 +41,14 @@ export function ProjectDocumentDelete({ projectId, fileId, fileName }: ProjectDo
             formData.set("fileId", fileId);
             formData.set("returnTo", "documents");
             try {
-              await deleteProjectFileAction(formData);
+              const result = await deleteProjectFileAction(formData);
+              if (result?.cleanupFailed) {
+                router.refresh();
+                setError(
+                  "Document removed from the project, but storage cleanup didn't finish. No retry needed — the remaining file is queued for cleanup.",
+                );
+                return;
+              }
               // The action redirects back to the Documents tab; if it ever
               // returns without redirecting, refresh so the list drops the
               // deleted file instead of showing a stale row.

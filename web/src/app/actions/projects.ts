@@ -744,7 +744,9 @@ export async function rejectChangeOrderAction(formData: FormData): Promise<void>
   redirect(`/projects/${projectId}?tab=change-orders`);
 }
 
-export async function deleteProjectFileAction(formData: FormData): Promise<void> {
+export async function deleteProjectFileAction(
+  formData: FormData,
+): Promise<{ cleanupFailed: true } | void> {
   const token = await getSessionToken();
   if (!token) throw new Error("Authentication is required.");
   const projectId = String(formData.get("projectId") ?? "");
@@ -782,6 +784,15 @@ export async function deleteProjectFileAction(formData: FormData): Promise<void>
 
   if (deleteResult.reason === "unexpected-path") {
     console.warn("deleteProjectFileAction: refused to remove unexpected storage path", { fileId });
+  }
+  if (deleteResult.reason === "cleanup-failed") {
+    // Partial deletion: metadata is gone, the storage object remains for
+    // orphan reconciliation. Report it distinctly (Documents caller shows
+    // cleanup guidance; retrying delete cannot finish cleanup).
+    console.warn("deleteProjectFileAction: metadata deleted, storage cleanup failed", { fileId });
+    revalidatePath(`/projects/${projectId}`);
+    revalidatePath(`/projects/${projectId}/intake`);
+    if (returnToDocuments) return { cleanupFailed: true };
   }
 
   revalidatePath(`/projects/${projectId}`);

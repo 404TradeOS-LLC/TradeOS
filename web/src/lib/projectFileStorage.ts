@@ -39,10 +39,12 @@ async function removeStorageOrThrow(
   try {
     await removeStorage(storagePath);
     return { removed: true, reason: "removed" };
-  } catch (error) {
-    throw new Error("Project file metadata was deleted, but Storage cleanup failed. Retry the deletion cleanup.", {
-      cause: error,
-    });
+  } catch {
+    // Metadata is already deleted, so this is a partial deletion, not a
+    // failed one: report it distinctly instead of throwing, since a
+    // retry would fail at the metadata lookup before cleanup could run.
+    // Orphan reconciliation owns removing the remaining object.
+    return { removed: false, reason: "cleanup-failed" };
   }
 }
 
