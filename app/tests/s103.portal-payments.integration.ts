@@ -155,6 +155,30 @@ describe("S103 portal payments sandbox (live PostgreSQL RLS evidence)", () => {
     ).rejects.toThrow();
   });
 
+  it("portal insert cannot create a succeeded attempt; settled attempt is portal-immutable", async () => {
+    await expect(
+      runWithPortalDatabaseSession(app, portalA, () =>
+        prisma.portalPaymentAttempt.create({
+          data: {
+            orgId: orgA,
+            invoiceId: invoiceA,
+            customerId: customerA,
+            amountCents: BigInt(100),
+            status: "succeeded",
+            expiresAt: new Date(Date.now() + 60_000),
+          },
+        }),
+      ),
+    ).rejects.toThrow();
+    await admin.portalPaymentAttempt.update({ where: { id: attemptA }, data: { status: "succeeded" } });
+    const updated = await runWithPortalDatabaseSession(app, portalA, () =>
+      prisma.portalPaymentAttempt.updateMany({ where: { id: attemptA }, data: { status: "expired" } }),
+    );
+    expect(updated.count).toBe(0);
+    const row = await admin.portalPaymentAttempt.findUnique({ where: { id: attemptA } });
+    expect(row?.status).toBe("succeeded");
+  });
+
   it("refund writes are admin-plane only; portal session denied", async () => {
     await expect(
       runWithPortalDatabaseSession(app, portalA, () =>
@@ -194,5 +218,16 @@ describe("S103 portal payments sandbox (live PostgreSQL RLS evidence)", () => {
       () => prisma.paymentRefund.findMany({ where: { paymentId: paymentA } }),
     );
     expect(foreign).toHaveLength(0);
+
+    // Portal balance math reads own-invoice refunds; foreign portal
+    // session sees none.
+    const ownRefunds = await runWithPortalDatabaseSession(app, portalA, () =>
+      prisma.paymentRefund.findMany({ where: { paymentId: paymentA } }),
+    );
+    expect(ownRefunds).toHaveLength(1);
+    const foreignRefunds = await runWithPortalDatabaseSession(app, portalB, () =>
+      prisma.paymentRefund.findMany({ where: { paymentId: paymentA } }),
+    );
+    expect(foreignRefunds).toHaveLength(0);
   });
 });

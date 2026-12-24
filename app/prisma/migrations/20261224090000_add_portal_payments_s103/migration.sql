@@ -144,14 +144,25 @@ for insert with check (
   org_id = (select public.current_app_org_id())
   and (select public.current_app_role()) = 'portal_customer'
   and customer_id = (select public.current_app_portal_customer_id())::uuid
+  -- Only the initial state, with no provider linkage: a portal session
+  -- can never insert an attempt that already looks paid/processing.
+  and status = 'created'
+  and checkout_session_id is null
+  and payment_intent_id is null
+  and charge_id is null
+  and payment_id is null
 );
 create policy portal_payment_attempts_portal_update_policy on portal_payment_attempts
 for update using (
   org_id = (select public.current_app_org_id())
   and (select public.current_app_role()) = 'portal_customer'
   and customer_id = (select public.current_app_portal_customer_id())::uuid
+  -- Source-state fence: terminal/settled attempts are immutable to the
+  -- portal; only open attempts may move (expire/cancel/fail/open).
+  and status in ('created','checkout_open')
 ) with check (
   org_id = (select public.current_app_org_id())
+  and (select public.current_app_role()) = 'portal_customer'
   and customer_id = (select public.current_app_portal_customer_id())::uuid
   -- A portal session can never mark its own attempt paid; only the
   -- verified webhook (administer plane) reaches processing/succeeded.
@@ -171,9 +182,43 @@ for select using (
   org_id = (select public.current_app_org_id())
   and (select public.current_app_role()) is distinct from 'portal_customer'
 );
+-- Portal balance math must see succeeded refunds on its own invoices
+-- (a refunded invoice reopens and must be repayable through the
+-- portal). Read-only and customer-scoped through payment->invoice->
+-- project; refund writes stay admin-plane only below.
+create policy payment_refunds_portal_select_policy on payment_refunds
+for select using (
+  org_id = (select public.current_app_org_id())
+  and (select public.current_app_role()) = 'portal_customer'
+  and exists (
+    select 1
+    from payments p
+    join invoices i on i.id = p.invoice_id
+    join projects pr on pr.id = i.project_id
+    where p.id = payment_refunds.payment_id
+      and pr.org_id = payment_refunds.org_id
+      and pr.customer_id = (select public.current_app_portal_customer_id())::uuid
+  )
+);
 create policy payment_refunds_write_policy on payment_refunds
 for all using (
   org_id = (select public.current_app_org_id()) and (select public.current_app_can_administer())
 ) with check (
   org_id = (select public.current_app_org_id()) and (select public.current_app_can_administer())
+);
+
+-- Quarantine outcome update on the webhook journal: the Connect
+-- webhook runs org-scoped with app.role='owner' (can_administer) and
+-- session_source 'stripe_connect_webhook'; without an UPDATE policy
+-- the quarantine statement silently touched zero rows under forced
+-- RLS and rejected events stayed marked 'processed'.
+create policy stripe_webhook_events_connect_update_policy on stripe_webhook_events
+for update using (
+  org_id = (select public.current_app_org_id())
+  and (select public.current_app_can_administer())
+  and (select public.current_app_session_source()) = 'stripe_connect_webhook'
+) with check (
+  org_id = (select public.current_app_org_id())
+  and (select public.current_app_can_administer())
+  and (select public.current_app_session_source()) = 'stripe_connect_webhook'
 );

@@ -163,10 +163,13 @@ export function createServer() {
   // TOTP account routes: after requireAuth, before databaseSession (see
   // account.routes.ts — failure counters must survive error responses).
   app.use("/api/v1/account", totpRouter);
+  // S103 staff portal-payments: refund/onboarding provider calls must
+  // not hold the request transaction — reservations commit in short
+  // staff transactions inside the service first (sandbox fence there).
+  app.use("/api/v1/portal-payments", portalPaymentsRouter);
   app.use("/api/v1", databaseSession);
   app.use("/api/v1/account", accountRouter);
   app.use("/api/v1/billing", billingRouter);
-  app.use("/api/v1/portal-payments", portalPaymentsRouter);
   app.use("/api/v1/costbook", costbookRouter);
   app.use("/api/v1/cost-database", costDatabaseRouter);
   app.use("/api/v1/labor-rates", laborDatabaseRouter);

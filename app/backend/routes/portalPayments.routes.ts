@@ -12,7 +12,8 @@ const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value:
   }
 };
 
-/** Staff surfaces (mounted behind requireAuth + databaseSession). */
+/** Staff surfaces (mounted after requireAuth, BEFORE databaseSession:
+ * provider calls run outside transactions; service opens short ones). */
 export const portalPaymentsRouter = Router();
 portalPaymentsRouter.param("paymentId", uuidPathParam);
 portalPaymentsRouter.get("/account", asyncHandler(ctrl.account));

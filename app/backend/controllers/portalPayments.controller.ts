@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { requireRoles } from "../requestContext";
-import type { CustomerPortalRequest } from "../middleware/customerPortal";
+import { getPortalSessionHash, type CustomerPortalRequest } from "../middleware/customerPortal";
 import { ApiError } from "../middleware/errorHandler";
 import { PortalPaymentsService } from "../../modules/portal-payments/service";
 import { requirePortalPaymentsConfig } from "../../modules/portal-payments/portalPayments";
@@ -29,12 +29,12 @@ export const portalPaymentsController = {
 
   async pay(req: Request, res: Response) {
     const input = paySchema.parse(req.body ?? {});
-    res.status(201).json(await service.createCheckout(portalContext(req), String(req.params.id), input.amountCents));
+    res.status(201).json(await service.createCheckout(portalContext(req), String(req.params.id), input.amountCents, getPortalSessionHash(req as CustomerPortalRequest)));
   },
 
   async account(req: Request, res: Response) {
     const auth = requireRoles(req, ["owner", "admin"]);
-    res.json(await service.getAccount(auth.orgId));
+    res.json(await service.getAccount(auth));
   },
 
   async onboardingLink(req: Request, res: Response) {

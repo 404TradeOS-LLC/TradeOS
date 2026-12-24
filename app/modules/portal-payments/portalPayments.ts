@@ -128,6 +128,7 @@ export type ConnectEventAction =
   | "failed"
   | "expired"
   | "refund_confirmed"
+  | "refund_updated" // refund.created/updated/failed: terminal states preserved
   | "dispute_opened"
   | "dispute_closed"
   | "account_updated"
@@ -141,12 +142,21 @@ export function classifyConnectEvent(type: string, object: Record<string, unknow
     case "checkout.session.async_payment_succeeded":
       return "record_payment";
     case "checkout.session.async_payment_failed":
-    case "payment_intent.payment_failed":
       return "failed";
+    case "payment_intent.payment_failed":
+      // A declined card inside hosted Checkout is retryable in the same
+      // session; failing the attempt would release the one-active slot
+      // while the original session stays payable (double-collect risk).
+      // Only session closure (expired/async failure) ends the attempt.
+      return "ignore";
     case "checkout.session.expired":
       return "expired";
     case "charge.refunded":
       return "refund_confirmed";
+    case "refund.created":
+    case "refund.updated":
+    case "refund.failed":
+      return "refund_updated";
     case "charge.dispute.created":
       return "dispute_opened";
     case "charge.dispute.closed":
@@ -172,4 +182,21 @@ export function nextAttemptStatus(
   const to = target[action];
   if (!to || to === current) return null;
   return canTransition(current, to) ? to : null;
+}
+
+export type RefundStatus = "pending" | "succeeded" | "failed";
+
+/** Stripe refund status -> local status. Terminal failure must be
+ * preserved: a failed refund releases its reservation against the
+ * refundable amount instead of blocking retries forever as "pending". */
+export function mapRefundStatus(stripeStatus: string | undefined): RefundStatus {
+  if (stripeStatus === "succeeded") return "succeeded";
+  if (stripeStatus === "failed" || stripeStatus === "canceled") return "failed";
+  return "pending"; // pending / requires_action / unknown: still reserved
+}
+
+/** Recorded payment method from the authoritative charge, never from
+ * event order (async success can precede the processing event). */
+export function methodFromChargeType(type: string | undefined): "ach" | "card" {
+  return type === "us_bank_account" ? "ach" : "card";
 }

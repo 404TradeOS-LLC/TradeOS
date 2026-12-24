@@ -287,7 +287,11 @@ export const projectsController = {
           orderBy: { createdAt: "desc" },
           include: {
             lineItems: { orderBy: { sortOrder: "asc" } },
-            payments: { where: { status: "recorded" }, orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }] },
+            payments: {
+              where: { status: "recorded" },
+              orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
+              include: { refunds: { where: { status: "succeeded" }, select: { amountCents: true, status: true } } },
+            },
             deliveries: { orderBy: { occurredAt: "desc" } },
           },
         },

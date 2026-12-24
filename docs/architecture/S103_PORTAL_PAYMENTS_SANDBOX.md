@@ -74,3 +74,19 @@ live webhook registration; production flag default-off, per-org
 enablement, kill switch tested; dispute/refund operations + daily
 reconciliation; first-live smallest-amount founder-org protocol;
 rollback/export path.
+
+## S103 review repairs (2026-12-24, sandbox only)
+
+Succeeded portal refunds and lost-dispute reversals (`payment_refunds`
+rows) reduce net paid in the shared invoice financials
+(`calculateInvoiceFinancials`), the invoice queue aggregate, project
+invoice projections, and the invoice PDF — the original payment row
+stays for audit, so a refunded invoice reopens with a truthful
+balance everywhere. Pending/failed refunds do not move balances;
+terminal refund failure (`refund.failed`/`refund.updated`) releases
+its reservation. Checkout attempts and refund reservations commit in
+short transactions before any Stripe call and are reused (same
+idempotency identity) on retry, so provider timeouts cannot orphan
+or duplicate money operations. Connect onboarding returns to the
+real `/settings/payments` page, whose authenticated action mints a
+fresh account link for expired links. Livemode fence unchanged/OFF.

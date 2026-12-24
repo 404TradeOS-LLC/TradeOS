@@ -269,7 +269,11 @@ export class InvoicesService {
     const rows = await prisma.invoice.findMany({
       where: { projectId, project: orgId ? { orgId } : undefined },
       include: {
-        payments: { where: { status: "recorded" }, orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }] },
+        payments: {
+          where: { status: "recorded" },
+          orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
+          include: { refunds: { where: { status: "succeeded" }, select: { amountCents: true, status: true } } },
+        },
         deliveries: { orderBy: { occurredAt: "desc" } },
       },
       orderBy: { invoiceNumber: "asc" },
@@ -355,7 +359,7 @@ export class InvoicesService {
           i.updated_at,
           p.name as project_name,
           c.name as customer_name,
-          coalesce(pt.paid_amount, 0) as paid_amount,
+          greatest(coalesce(pt.paid_amount, 0), 0) as paid_amount,
           case
             when i.status = 'paid' then 0
             else greatest(i.amount - coalesce(pt.paid_amount, 0), 0)
@@ -364,10 +368,18 @@ export class InvoicesService {
         join projects p on p.id = i.project_id
         left join customers c on c.id = p.customer_id
         left join (
-          select invoice_id, sum(amount) as paid_amount
-          from payments
-          where org_id = ${filters.orgId}::uuid and status = 'recorded'
-          group by invoice_id
+          select
+            p.invoice_id,
+            sum(p.amount) - coalesce(sum(r.refunded_cents), 0) / 100.0 as paid_amount
+          from payments p
+          left join (
+            select payment_id, sum(amount_cents) as refunded_cents
+            from payment_refunds
+            where org_id = ${filters.orgId}::uuid and status = 'succeeded'
+            group by payment_id
+          ) r on r.payment_id = p.id
+          where p.org_id = ${filters.orgId}::uuid and p.status = 'recorded'
+          group by p.invoice_id
         ) pt on pt.invoice_id = i.id
         where p.org_id = ${filters.orgId}::uuid
       )
@@ -400,7 +412,11 @@ export class InvoicesService {
       where: { id, project: orgId ? { orgId } : undefined },
       include: {
         lineItems: { orderBy: { sortOrder: "asc" } },
-        payments: { where: { status: "recorded" }, orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }] },
+        payments: {
+          where: { status: "recorded" },
+          orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
+          include: { refunds: { where: { status: "succeeded" }, select: { amountCents: true, status: true } } },
+        },
         deliveries: { orderBy: { occurredAt: "desc" } },
       },
     });
@@ -414,7 +430,11 @@ export class InvoicesService {
       where: { id, project: orgId ? { orgId } : undefined },
       include: {
         lineItems: { orderBy: { sortOrder: "asc" } },
-        payments: { where: { status: "recorded" }, orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }] },
+        payments: {
+          where: { status: "recorded" },
+          orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
+          include: { refunds: { where: { status: "succeeded" }, select: { amountCents: true, status: true } } },
+        },
         project: { include: { customer: true, organization: true } },
       },
     });
@@ -1186,6 +1206,7 @@ export function toInvoiceDTO(
       paymentDate: Date;
       method: string;
       createdAt: Date;
+      refunds?: Array<{ amountCents: bigint | number; status: string }>;
     }>;
     deliveries?: Array<{
       id: string;
@@ -1206,7 +1227,7 @@ export function toInvoiceDTO(
   }
 ): InvoiceDTO {
   const payments = (row.payments ?? []).map(toInvoicePaymentDTO);
-  const financials = calculateInvoiceFinancials(row.amount, row.status, payments);
+  const financials = calculateInvoiceFinancials(row.amount, row.status, row.payments ?? []);
 
   return {
     id: row.id,

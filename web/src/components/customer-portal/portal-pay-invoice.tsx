@@ -44,10 +44,19 @@ export function PortalPayInvoice({ invoiceId }: { invoiceId: string }) {
 
   if (!eligibility?.enabled) return null;
 
-  const partialCents = partial.trim() === "" ? null : Math.round(Number(partial) * 100);
-  const amountCents =
-    partialCents !== null && Number.isFinite(partialCents) ? partialCents : eligibility.balanceDueCents;
-  const amountValid = amountCents >= 100 && amountCents <= eligibility.balanceDueCents;
+  const trimmed = partial.trim();
+  const parsedCents = trimmed === "" ? null : Math.round(Number(trimmed) * 100);
+  // Nonblank non-numeric input is invalid (never silently full balance);
+  // display and submission use this one validated amount. A sub-$1
+  // amount is allowed only when it clears the whole balance, matching
+  // the server rule.
+  const inputValid = parsedCents === null || Number.isFinite(parsedCents);
+  const amountCents = parsedCents !== null && Number.isFinite(parsedCents) ? parsedCents : eligibility.balanceDueCents;
+  const amountValid =
+    inputValid &&
+    amountCents > 0 &&
+    amountCents <= eligibility.balanceDueCents &&
+    (amountCents >= 100 || amountCents === eligibility.balanceDueCents);
 
   async function pay() {
     setBusy(true);
@@ -56,7 +65,7 @@ export function PortalPayInvoice({ invoiceId }: { invoiceId: string }) {
       const res = await fetch(`/api/customer-portal/invoices/${invoiceId}/pay`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(partialCents !== null ? { amountCents: partialCents } : {}),
+        body: JSON.stringify(trimmed === "" ? {} : { amountCents }),
       });
       const data = (await res.json().catch(() => null)) as { checkoutUrl?: string; error?: string } | null;
       if (!res.ok || !data?.checkoutUrl) {
@@ -89,7 +98,7 @@ export function PortalPayInvoice({ invoiceId }: { invoiceId: string }) {
         ) : (
           <>
             <label className="grid gap-1">
-              <span className="text-muted-foreground">Pay a different amount (optional, minimum $1.00)</span>
+              <span className="text-muted-foreground">Pay a different amount (optional; $1.00 minimum unless paying the full balance)</span>
               <input
                 inputMode="decimal"
                 placeholder={exactDollars(eligibility.balanceDueCents)}

@@ -7,6 +7,8 @@ import {
   deriveOnboardingStatus,
   dollarsToCents,
   invoicePayable,
+  mapRefundStatus,
+  methodFromChargeType,
   nextAttemptStatus,
   requirePortalPaymentsConfig,
 } from "../modules/portal-payments/portalPayments";
@@ -59,8 +61,25 @@ describe("S103 sandbox slices — pure logic", () => {
     expect(classifyConnectEvent("checkout.session.async_payment_succeeded", {})).toBe("record_payment");
     expect(classifyConnectEvent("checkout.session.async_payment_failed", {})).toBe("failed");
     expect(classifyConnectEvent("charge.refunded", {})).toBe("refund_confirmed");
+    expect(classifyConnectEvent("refund.failed", {})).toBe("refund_updated");
+    expect(classifyConnectEvent("refund.updated", {})).toBe("refund_updated");
+    expect(classifyConnectEvent("refund.created", {})).toBe("refund_updated");
+    // Retryable card decline stays inside the active Checkout session.
+    expect(classifyConnectEvent("payment_intent.payment_failed", {})).toBe("ignore");
     expect(classifyConnectEvent("account.updated", {})).toBe("account_updated");
     expect(classifyConnectEvent("payout.paid", {})).toBe("ignore");
+  });
+
+  it("refund terminal failure is preserved; method derives from charge", () => {
+    expect(mapRefundStatus("succeeded")).toBe("succeeded");
+    expect(mapRefundStatus("failed")).toBe("failed");
+    expect(mapRefundStatus("canceled")).toBe("failed");
+    expect(mapRefundStatus("pending")).toBe("pending");
+    expect(mapRefundStatus("requires_action")).toBe("pending");
+    expect(mapRefundStatus(undefined)).toBe("pending");
+    expect(methodFromChargeType("us_bank_account")).toBe("ach");
+    expect(methodFromChargeType("card")).toBe("card");
+    expect(methodFromChargeType(undefined)).toBe("card");
   });
 
   it("attempt transitions stay monotonic under out-of-order delivery", () => {
@@ -98,5 +117,12 @@ describe("S103 migration shape", () => {
     expect(migration).toContain("payment_refunds_write_policy");
     expect(migration).toContain("current_app_can_administer()");
     expect(migration).toContain("stripe_connect_webhook_lookup");
+    // Review repairs: portal insert initial-state fence, portal update
+    // source-state fence, customer-scoped refund reads, quarantine
+    // journal UPDATE authorization.
+    expect(migration).toContain("and status = 'created'");
+    expect(migration).toContain("and status in ('created','checkout_open')");
+    expect(migration).toContain("payment_refunds_portal_select_policy");
+    expect(migration).toContain("stripe_webhook_events_connect_update_policy");
   });
 });

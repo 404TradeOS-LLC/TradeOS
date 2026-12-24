@@ -65,6 +65,13 @@ export default async function SettingsPage({
           <CreditCard className="size-4 text-primary" aria-hidden="true" />
           Billing & Plan
         </Link>
+        <Link
+          href="/settings/payments"
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground shadow-(--elev-1) transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          <CreditCard className="size-4 text-primary" aria-hidden="true" />
+          Payments
+        </Link>
       </div>
       <TodayHeroStylePicker userScope={persisted?.currentUserId ?? null} />
       <SettingsConsole

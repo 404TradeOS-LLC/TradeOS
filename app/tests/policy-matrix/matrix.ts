@@ -1503,6 +1503,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "payment_refunds_portal_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "payment_refunds_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "payment_refunds_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
@@ -1817,6 +1818,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "stripe_webhook_events_connect_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "stripe_webhook_events_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "stripe_webhook_events_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
     ],
