@@ -14,8 +14,12 @@ name: Knowledge import (approved manifests)
 # Guardrails:
 # - workflow_dispatch only, and only from main.
 # - The job declares the target GitHub environment: staging has no
-#   reviewer gate; production waits on Billy's approval click for
-#   every publish. KNOWLEDGE_IMPORTER_DATABASE_URL and the admin URL
+#   reviewer gate; production waits on Billy's approval click.
+#   mode=batch-all publishes every approved manifest in order inside
+#   ONE job, so production needs ONE approval for the whole batch
+#   (Billy 2026-12-24); digests pin from committed digests.json, the
+#   loop fail-stops at the first failed manifest, and a runtime
+#   visibility preflight runs before anything publishes. KNOWLEDGE_IMPORTER_DATABASE_URL and the admin URL
 #   come from that environment's secrets (importer URL placed by
 #   secret-rotation.yml knowledge-importer targets).
 # - manifest must match knowledge-manifests/<path>.json.gz in the
@@ -37,9 +41,17 @@ on:
         options:
           - staging
           - production
-      manifest:
-        description: "Committed manifest path (knowledge-manifests/...json.gz)"
+      mode:
+        description: "single manifest, or batch-all approved manifests in one job"
         required: true
+        type: choice
+        options:
+          - single
+          - batch-all
+        default: single
+      manifest:
+        description: "Committed manifest path (single mode; ignored in batch-all)"
+        required: false
         type: string
       expected_digest:
         description: "Pinned manifest digest (64 hex, optional but recommended)"
@@ -67,7 +79,7 @@ jobs:
     name: Publish manifest to staging
     if: github.ref == 'refs/heads/main' && inputs.environment == 'staging'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 180
     environment: staging
     env:
       CONFIRMATION: ${{ inputs.confirmation }}
@@ -93,23 +105,47 @@ jobs:
         working-directory: app
         run: npm ci
 
-      - name: Publish manifest and run acceptance
+      - name: Publish manifest(s) and run acceptance
         env:
+          MODE: ${{ inputs.mode }}
           MANIFEST: ${{ inputs.manifest }}
           PROVE_DUPLICATE: ${{ inputs.prove_duplicate }}
         run: |
           set -euo pipefail
-          args=(--target staging --manifest "$MANIFEST")
-          if [ "$PROVE_DUPLICATE" = "true" ]; then
-            args+=(--prove-duplicate)
+          if [ "$MODE" = "batch-all" ]; then
+            # One job = one environment approval for the whole batch.
+            # Preflight first: runtime visibility must pass before any
+            # manifest publishes. Then publish in approved order with
+            # pinned digests; set -e fail-stops at the first failure.
+            # Already-published manifests re-publish as duplicate
+            # no-ops (acceptance still runs in full).
+            EXPECTED_DIGEST="" node scripts/knowledge-import-run.mjs \
+              --target staging \
+              --manifest knowledge-manifests/doe/doe-manifest-04.json.gz \
+              --probe-only
+            count=0
+            while read -r manifest digest; do
+              count=$((count + 1))
+              echo "::group::Batch manifest $count: $manifest"
+              EXPECTED_DIGEST="$digest" node scripts/knowledge-import-run.mjs \
+                --target staging --manifest "$manifest" --prove-duplicate
+              echo "::endgroup::"
+            done < <(node scripts/knowledge-import-batch-list.mjs)
+            echo "Batch complete: $count manifests published/verified on staging."
+          else
+            test -n "$MANIFEST" || { echo "::error::manifest is required in single mode"; exit 1; }
+            args=(--target staging --manifest "$MANIFEST")
+            if [ "$PROVE_DUPLICATE" = "true" ]; then
+              args+=(--prove-duplicate)
+            fi
+            node scripts/knowledge-import-run.mjs "${args[@]}"
           fi
-          node scripts/knowledge-import-run.mjs "${args[@]}"
 
   import-production:
     name: Publish manifest to production
     if: github.ref == 'refs/heads/main' && inputs.environment == 'production'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 180
     environment: production
     env:
       CONFIRMATION: ${{ inputs.confirmation }}
@@ -135,14 +171,38 @@ jobs:
         working-directory: app
         run: npm ci
 
-      - name: Publish manifest and run acceptance
+      - name: Publish manifest(s) and run acceptance
         env:
+          MODE: ${{ inputs.mode }}
           MANIFEST: ${{ inputs.manifest }}
           PROVE_DUPLICATE: ${{ inputs.prove_duplicate }}
         run: |
           set -euo pipefail
-          args=(--target production --manifest "$MANIFEST")
-          if [ "$PROVE_DUPLICATE" = "true" ]; then
-            args+=(--prove-duplicate)
+          if [ "$MODE" = "batch-all" ]; then
+            # One job = one environment approval for the whole batch.
+            # Preflight first: runtime visibility must pass before any
+            # manifest publishes. Then publish in approved order with
+            # pinned digests; set -e fail-stops at the first failure.
+            # Already-published manifests re-publish as duplicate
+            # no-ops (acceptance still runs in full).
+            EXPECTED_DIGEST="" node scripts/knowledge-import-run.mjs \
+              --target production \
+              --manifest knowledge-manifests/doe/doe-manifest-04.json.gz \
+              --probe-only
+            count=0
+            while read -r manifest digest; do
+              count=$((count + 1))
+              echo "::group::Batch manifest $count: $manifest"
+              EXPECTED_DIGEST="$digest" node scripts/knowledge-import-run.mjs \
+                --target production --manifest "$manifest" --prove-duplicate
+              echo "::endgroup::"
+            done < <(node scripts/knowledge-import-batch-list.mjs)
+            echo "Batch complete: $count manifests published/verified on production."
+          else
+            test -n "$MANIFEST" || { echo "::error::manifest is required in single mode"; exit 1; }
+            args=(--target production --manifest "$MANIFEST")
+            if [ "$PROVE_DUPLICATE" = "true" ]; then
+              args+=(--prove-duplicate)
+            fi
+            node scripts/knowledge-import-run.mjs "${args[@]}"
           fi
-          node scripts/knowledge-import-run.mjs "${args[@]}"
