@@ -289,7 +289,14 @@ train** — never merge → promote → merge → promote.
    on the exact head, current branch, zero unresolved threads, no stale
    `CHANGES_REQUESTED` review standing, no do-not-merge hold, ADR-009
    record where required) and record the train manifest: which PRs pass,
-   which are held and why, and the merge order.
+   which are held and why, and the merge order. Check the deployment
+   guard first: take the rolling-24h count (limit 100/project, paged for
+   completeness) and confirm sufficient reserve before merging or
+   pushing anything, since both start Vercel builds. Effective regime:
+   until Dec 26, 2026 21:15 EST the temporary 3x allowance applies
+   (limit 300, DAY hold 240 / 60-slot reserve, NIGHT 23:00-07:00 hold
+   210 / 90-slot reserve; below hold, build constantly); at/after expiry
+   it auto-reverts to limit 100, DAY hold 80 / 20, NIGHT hold 70 / 30.
 2. **Merge in dependency order in the same run:** base/stacked PRs before
    their dependents, migration/schema PRs before code that depends on
    them, then project-plan priority, then oldest-first. Re-verify the
@@ -301,8 +308,11 @@ train** — never merge → promote → merge → promote.
    the train — ready PRs land inside the run, not one-by-one outside it.
 3. **Promote staging exactly once, after the train closes.** From a fresh
    worktree at `origin/staging`, merge `origin/main`, preserve the
-   nine-file staging delta exactly (137+/6−; verify with
-   `git diff --stat origin/main...HEAD` before pushing), push with an
+   nine-file staging delta exactly (137+/6−; verify the delta's actual
+   contents, not only its statistics — compare
+   `git diff origin/main...HEAD` against the authorized staging delta
+   file by file before pushing, since different changes can share the
+   same counts), re-check the deployment guard count/reserve, then push with an
    explicit refspec (`HEAD:staging`), and verify the remote head with
    `git ls-remote`. If the delta cannot be preserved exactly, stop and
    record — never force it, and never attempt a second promotion in the
@@ -312,13 +322,18 @@ train** — never merge → promote → merge → promote.
    exact target staging SHA (both projects). If one exists, repoint the
    staging alias(es) to it instead of rebuilding; rebuild only when no
    READY deployment for the target SHA exists or it is in an error state.
-   An alias can stay pinned to an old build, so verify staging `/ready`
-   and `/health` report the target SHA afterwards.
+   An alias can stay pinned to an old build, so verify afterwards that
+   `/health` reports `commitSha` equal to the target SHA (`/ready`
+   carries no SHA) and `/ready` reports `status: "ready"`.
+   If the train included migrations, apply the staging migration
+   workflow for the promoted SHA and confirm it succeeds before
+   treating staging as serving the train — migration-dependent code
+   can fail while `/ready` still reports ready, since `/ready` does not
+   check every new table. Production migrations remain Billy's
+   approval click.
 5. **Update `BETA_RC_DEPLOYMENT_SHA` once**, to the promoted staging SHA,
-   after `/ready` + `/health` verification. Respect the deployment guard
-   on a rolling-24h basis (Vercel's limit is rolling-24h, not
-   calendar-day; count with limit 100/project, not a 20-per-project list
-   cap; hold at 80+/reserve).
+   after `/health` SHA + `/ready` status verification (and staging
+   migration apply, when the train carried migrations).
 
 ## Required environment variables
 
