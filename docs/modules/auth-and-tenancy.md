@@ -219,7 +219,7 @@ The already-orphaned production account (`hello@404tradeos.com`, created before 
   New tables (`user_totp_recovery_codes`, `auth_mfa_challenges`,
   `auth_mfa_sessions`, `auth_security_events`) are forced-RLS
   self-only / self-or-login-lookup (migration
-  `20261223200000_add_totp_full_implementation`); TOTP routes run
+  `20261224020000_add_totp_full_implementation`); TOTP routes run
   outside `databaseSession` so failure counters survive error
   responses. Security notices ride the S074 outbox as the tokenless
   `security_notice` kind. Remaining before enablement: migration apply,

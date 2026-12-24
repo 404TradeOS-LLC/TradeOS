@@ -113,8 +113,8 @@
     "20261222120000_add_project_takeoffs",
     "20261223120000_add_operator_controls",
     "20261223160000_add_organization_pricing_policy",
-    "20261223200000_add_totp_full_implementation",
     "20261224010000_add_document_email_outbox_kinds",
+    "20261224020000_add_totp_full_implementation",
     "20261224030000_add_athena_conversations"
   ]
 }

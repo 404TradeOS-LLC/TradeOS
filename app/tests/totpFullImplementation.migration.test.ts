@@ -5,7 +5,7 @@ import { join } from "node:path";
 // Behavioral RLS proof lives in tests/totp-rls.integration.ts.
 describe("TOTP full implementation migration", () => {
   const sql = readFileSync(
-    join(__dirname, "../prisma/migrations/20261223200000_add_totp_full_implementation/migration.sql"),
+    join(__dirname, "../prisma/migrations/20261224020000_add_totp_full_implementation/migration.sql"),
     "utf8",
   );
   const manifest = JSON.parse(
@@ -13,7 +13,7 @@ describe("TOTP full implementation migration", () => {
   ) as { migrations: string[] };
 
   it("is registered in the migration manifest", () => {
-    expect(manifest.migrations).toContain("20261223200000_add_totp_full_implementation");
+    expect(manifest.migrations).toContain("20261224020000_add_totp_full_implementation");
   });
 
   it("is additive: no drops of tables or columns, no data rewrite", () => {

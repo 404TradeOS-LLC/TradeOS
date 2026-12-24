@@ -178,19 +178,19 @@ end $$;
 alter table public.email_outbox drop constraint if exists email_outbox_kind_check;
 alter table public.email_outbox
   add constraint email_outbox_kind_check
-  check (kind in ('password_reset', 'team_invite', 'customer_portal_access', 'security_notice'));
+  check (kind in ('password_reset', 'team_invite', 'customer_portal_access', 'invoice_sent', 'proposal_sent', 'security_notice'));
 alter table public.email_outbox drop constraint if exists email_outbox_kind_scope_check;
 alter table public.email_outbox
   add constraint email_outbox_kind_scope_check check (
     (kind in ('password_reset', 'security_notice') and org_id is null and user_id is not null)
-    or (kind in ('team_invite', 'customer_portal_access') and org_id is not null and user_id is null)
+    or (kind in ('team_invite', 'customer_portal_access', 'invoice_sent', 'proposal_sent') and org_id is not null and user_id is null)
   );
 
 drop policy if exists email_outbox_insert_policy on public.email_outbox;
 create policy email_outbox_insert_policy on public.email_outbox
 for insert with check (
   (
-    kind in ('team_invite', 'customer_portal_access')
+    kind in ('team_invite', 'customer_portal_access', 'invoice_sent', 'proposal_sent')
     and org_id is not null
     and org_id = (select public.current_app_org_id())
     and (select public.current_app_role()) <> 'portal_customer'
@@ -213,7 +213,7 @@ for insert with check (
 alter table public.email_delivery_messages drop constraint if exists email_delivery_messages_kind_check;
 alter table public.email_delivery_messages
   add constraint email_delivery_messages_kind_check
-  check (kind in ('password_reset', 'team_invite', 'customer_portal_access', 'security_notice'));
+  check (kind in ('password_reset', 'team_invite', 'customer_portal_access', 'invoice_sent', 'proposal_sent', 'security_notice'));
 
 -- complete_email_outbox: same body as 20261219160000, kind list extended.
 create or replace function tradeos_private.complete_email_outbox(
@@ -232,7 +232,7 @@ declare
   v_updated integer;
 begin
   if p_id is null or p_claim_token is null
-     or p_kind not in ('password_reset', 'team_invite', 'customer_portal_access', 'security_notice')
+     or p_kind not in ('password_reset', 'team_invite', 'customer_portal_access', 'invoice_sent', 'proposal_sent', 'security_notice')
      or (p_provider_message_id is not null and char_length(p_provider_message_id) not between 1 and 256)
      or p_recipient_digest is null or p_recipient_digest !~ '^[0-9a-f]{64}$' then
     raise exception 'Invalid email outbox completion arguments' using errcode = '22023';

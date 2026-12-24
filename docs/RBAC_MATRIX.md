@@ -323,7 +323,7 @@ Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): a non-UUID 
 App-level TOTP implemented behind `TOTP_ENROLLMENT_ENABLED` /
 `TOTP_ENFORCEMENT_ENABLED` (both default off, nobody enrolled, no
 production enablement): additive migration
-`20261223200000_add_totp_full_implementation`, local-login challenge
+`20261224020000_add_totp_full_implementation`, local-login challenge
 and Supabase `session_id`-bound proof, org `mfa_policy` default
 `optional`. Enablement still requires staging migration + evidence,
 key placement, Billy-approved production migration, and Billy's own
