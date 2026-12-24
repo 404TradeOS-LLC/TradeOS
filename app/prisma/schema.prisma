@@ -105,6 +105,8 @@ model Organization {
   athenaAlerts AthenaAlert[]
   athenaApprovals AthenaApproval[]
   athenaAuditEvents AthenaAuditEvent[]
+  athenaConversations AthenaConversation[]
+  athenaConversationTurns AthenaConversationTurn[]
   backgroundJobRuns BackgroundJobRun[]
   operatorActionAudits OperatorActionAudit[]
   pricingPolicies OrganizationPricingPolicy[]
@@ -324,6 +326,8 @@ model AppUser {
   athenaGenerationReviews AthenaGenerationReview[]
   athenaApprovals AthenaApproval[]
   athenaAuditEvents AthenaAuditEvent[]
+  athenaConversations AthenaConversation[]
+  athenaConversationTurns AthenaConversationTurn[]
   createdCustomerPortalTokens CustomerPortalAccessToken[] @relation("CustomerPortalTokenCreator")
   triggeredBackgroundJobRuns BackgroundJobRun[] @relation("BackgroundJobRunTriggeredBy")
   operatorActionAudits OperatorActionAudit[] @relation("OperatorActionAuditActor")
@@ -3028,6 +3032,60 @@ model AthenaAuditEvent {
   @@index([orgId, approvalId, createdAt])
   @@index([orgId, actionId, createdAt])
   @@map("athena_audit_events")
+}
+
+// Durable Athena multi-turn conversations (dark behind
+// ATHENA_CONVERSATIONS_ENABLED; design in
+// docs/athena/roadmap/athena-voice-photo-conversation-transport-design.md).
+// Org- AND user-scoped: a conversation is private to its author inside the
+// org. Forced RLS + same-org/same-user turn guard live in the migration
+// SQL (Prisma cannot express either). Retention: hard delete on request,
+// retentionExpiresAt = last activity + 90 days (S048-aligned ceiling).
+// Attachments are stored-photo references (bucket + path) only, never
+// URLs or inline bytes (#870 rule); dictation provenance never holds audio.
+model AthenaConversation {
+  id                 String   @id @default(uuid())
+  orgId              String   @map("org_id")
+  userId             String   @map("user_id")
+  title              String?
+  status             String   @default("active")
+  selectedScopeJson  Json?    @map("selected_scope_json")
+  turnCount          Int      @default(0) @map("turn_count")
+  lastActivityAt     DateTime @default(now()) @map("last_activity_at")
+  retentionExpiresAt DateTime @map("retention_expires_at")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization              @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user         AppUser                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  turns        AthenaConversationTurn[]
+
+  @@index([orgId, userId, lastActivityAt])
+  @@index([retentionExpiresAt])
+  @@map("athena_conversations")
+}
+
+model AthenaConversationTurn {
+  id             String   @id @default(uuid())
+  conversationId String   @map("conversation_id")
+  orgId          String   @map("org_id")
+  userId         String   @map("user_id")
+  role           String
+  channel        String   @default("text")
+  text           String
+  attachmentJson Json?    @map("attachment_json")
+  dictationJson  Json?    @map("dictation_json")
+  clientTurnId   String?  @map("client_turn_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  conversation AthenaConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  organization Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user         AppUser            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, clientTurnId])
+  @@index([conversationId, createdAt])
+  @@index([orgId, userId, createdAt])
+  @@map("athena_conversation_turns")
 }
 
 // ABC shared catalog (issue #735, Phase 1). Org-less reference data by

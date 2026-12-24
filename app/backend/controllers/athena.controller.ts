@@ -17,6 +17,10 @@ import {
 } from "../../modules/athena-kernel/organizationPolicy";
 import { isAthenaKernelEnabled } from "../../modules/athena-kernel/flags";
 import { isAthenaVoiceEnabled } from "../../modules/athena-mobile/policy";
+import {
+  isAthenaConversationsEnabled,
+  isAthenaPhotoIntakeEnabled,
+} from "../../modules/athena-transport/service";
 import { createChannelAwareAthenaToolRegistry } from "../../modules/athena-mobile/toolRegistry";
 import { createProductionAthenaToolRegistry } from "../../modules/athena-tools/registry";
 import { requireAuthContext, requireOrgAdmin, requireOrgId } from "../requestContext";
@@ -94,6 +98,14 @@ export const athenaController = {
     res.json({
       kernelEnabled: flags.kernelEnabled,
       draftConfiguration: { version, ...draftCapability },
+      // Transport slices, all dark by default: web gates its voice/photo/
+      // conversation affordances on these instead of probing 404s. Voice
+      // channel sends are rejected server-side while voiceEnabled is false.
+      transport: {
+        voiceEnabled: isAthenaVoiceEnabled(),
+        photoIntakeEnabled: isAthenaPhotoIntakeEnabled(),
+        conversationsEnabled: isAthenaConversationsEnabled(),
+      },
     });
   },
 
