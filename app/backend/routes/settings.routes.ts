@@ -2,6 +2,7 @@ import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import { settingsController } from "../controllers/settings.controller";
 import { pricingPolicyController } from "../controllers/pricingPolicy.controller";
+import { athenaActualsLearningController } from "../controllers/athenaActualsLearning.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
 
 export const settingsRouter = Router();
@@ -17,6 +18,7 @@ const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value:
   }
 };
 settingsRouter.param("id", uuidPathParam);
+settingsRouter.param("jobId", uuidPathParam);
 
 settingsRouter.get("/", asyncHandler(settingsController.get));
 settingsRouter.patch("/", asyncHandler(settingsController.update));
@@ -33,3 +35,14 @@ settingsRouter.get("/pricing-policy/audit", asyncHandler(pricingPolicyController
 settingsRouter.post("/pricing-policy", asyncHandler(pricingPolicyController.create));
 settingsRouter.post("/pricing-policy/:id/activate", asyncHandler(pricingPolicyController.activate));
 settingsRouter.post("/pricing-policy/:id/rollback", asyncHandler(pricingPolicyController.rollback));
+
+// Athena actuals learning (Q4), dark behind
+// ATHENA_ACTUALS_LEARNING_ENABLED: status (counts + notice copy),
+// recorded acknowledgement, equal-weight opt-out toggle, closeout
+// confirmation, and "Forget my pricing history". Owner/admin only
+// (service-enforced, RLS-mirrored). No suggestion surface yet.
+settingsRouter.get("/athena-learning", asyncHandler(athenaActualsLearningController.getStatus));
+settingsRouter.post("/athena-learning/acknowledge", asyncHandler(athenaActualsLearningController.acknowledgeNotice));
+settingsRouter.patch("/athena-learning", asyncHandler(athenaActualsLearningController.setEnabled));
+settingsRouter.post("/athena-learning/jobs/:jobId/confirm", asyncHandler(athenaActualsLearningController.confirmJobActuals));
+settingsRouter.post("/athena-learning/forget", asyncHandler(athenaActualsLearningController.forgetPricingHistory));

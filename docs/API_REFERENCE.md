@@ -30,7 +30,7 @@ For a successful Gemini draft, an existing `contextUsed` entry has optional `mod
 
 ## Athena organization draft policy
 
-`GET /api/v1/athena/organization-policy` requires the existing organization-admin Settings permission and returns `{ version: 1, revision, allowModelDrafts, allowWebResearch }`. The default for a workspace with no policy is revision 0, drafts allowed by organization policy, and web research not opted in (`allowWebResearch: false`, Slice S-A dark; stored pre-S-A policies without the field read as false). `PATCH` at the same path requires `{ version: 1, expectedRevision, allowModelDrafts }` and accepts optional `allowWebResearch` (omitted preserves the current opt-in, so existing clients cannot reset it) and returns the persisted policy. A stale revision receives HTTP 409. Organization and actor are derived from authenticated context. Deployment gates remain authoritative.
+`GET /api/v1/athena/organization-policy` requires the existing organization-admin Settings permission and returns `{ version: 1, revision, allowModelDrafts, allowWebResearch }`. The default for a workspace with no policy is revision 0, drafts allowed by organization policy, and web research not opted in (`allowWebResearch: false`, Slice S-A dark; stored pre-S-A policies without the field read as false). `PATCH` at the same path requires `{ version: 1, expectedRevision, allowModelDrafts }` and accepts optional `allowWebResearch` (omitted preserves the current opt-in, so existing clients cannot reset it) and returns the persisted policy. A stale revision receives HTTP 409. Organization and actor are derived from authenticated context. Deployment gates remain authoritative. Slice S-B adds no endpoint: the web-research tool is unregistered and unrouted (dark), so no API surface can trigger research yet; S-C wires the corpus-miss trigger and result card.
 
 ## Athena Gemini usage estimates
 
@@ -1940,5 +1940,19 @@ reprices through `recalculate()` and snapshots the applied policy version
 and values on the estimate; a stale `policyId` or non-draft estimate is
 409. Manual `pricing-mode`/overhead edits clear the snapshot. Technician
 and portal identities have no policy surface.
+
+Athena actuals learning (Q4, dark by default): owner/admin only under
+`/api/v1/settings/athena-learning` — `GET` status (environment flag, org
+default-on/opt-out state, notice copy + acknowledgement, confirmed-job
+count vs the 3-job cold-start floor), `POST /acknowledge`
+(`{choice: keep_on|turn_off}`, recorded with notice version/timestamp/
+actor), `PATCH` toggle (`{enabled}`; off stops capture immediately),
+`POST /jobs/:jobId/confirm` (`{decision: complete|not_yet|exclude|allow}`;
+only `complete` on a completed job with an accepted estimate baseline
+captures a fact, and capture returns 404 while
+`ATHENA_ACTUALS_LEARNING_ENABLED` is not `true`), and `POST /forget`
+(deletes facts + profile aggregates; source records untouched; reachable
+while dark/opted out). No suggestion surface yet. See
+docs/athena/roadmap/athena-actuals-learning.md.
 
 Athena transport (2026-12-23, dark by default): `GET /athena/capabilities` includes `transport: {voiceEnabled, photoIntakeEnabled, conversationsEnabled}`. Durable conversation routes — `POST/GET /athena/conversations`, `GET /athena/conversations/:id`, `POST /athena/conversations/:id/turns`, `POST /athena/conversations/:id/archive`, `DELETE /athena/conversations/:id` — return 404 unless `ATHENA_CONVERSATIONS_ENABLED=true`; when enabled they are authenticated, org+user-scoped (forced RLS), turn appends dedupe on `clientTurnId`, archived appends are 409, and delete is hard delete (204). Turn attachments are stored-photo references (bucket + path) only; dictation provenance carries no audio. See docs/athena/roadmap/athena-voice-photo-conversation-transport-design.md.
