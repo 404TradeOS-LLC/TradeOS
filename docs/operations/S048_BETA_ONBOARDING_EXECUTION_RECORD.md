@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-21
+last_verified: 2026-12-23
 source_of_truth: true
 related_docs:
   - docs/architecture/S048_BETA_TENANT_ONBOARDING_PLAN.md
@@ -54,8 +54,8 @@ document.
 
 | Run | Status |
 | --- | --- |
-| `rc-smoke.yml` dispatch (S047 release-candidate authenticated smoke suite) against the approved non-production target | **PENDING — run URL recorded here** (checklist step 6). |
-| `beta-evidence.yml` dispatch, `mode: full`, required scenario | **PENDING — run URL recorded here** (checklist step 6). A `preflight` run does not satisfy this step. |
+| `rc-smoke.yml` dispatch (S047 release-candidate authenticated smoke suite) against the approved non-production target | **PASS 2026-12-23** — run [51486932772](https://github.com/404TradeOS-LLC/TradeOS/actions/runs/51486932772), dispatched from the rc-smoke repair branch against staging `2099044a6b048af19dee45eb1aaf731e623735dc` (web/API identity verified, `/ready` schema 43, `BETA_RC_DEPLOYMENT_SHA` equal), synthetic TEST Org tenant. Auth smoke, route smoke (6/6), estimate-deliverability golden workflow, and RC business-flow smoke (portal checks, full invoice payment, field job create/assign/schedule/dispatch, technician Start travel → Arrived → Complete) all passed. A confirming dispatch from `main` after the repair merges is still owed before this row is treated as mainline evidence. |
+| `beta-evidence.yml` dispatch, `mode: full`, required scenario | **Satisfied by retained full-mode passes** — S057 run [50688110226](https://github.com/404TradeOS-LLC/TradeOS/actions/runs/50688110226) (30/30, staging `ab861af1`) and S053 run [50698075151](https://github.com/404TradeOS-LLC/TradeOS/actions/runs/50698075151) (staging `34604938`), both exact-SHA-correlated against the synthetic TEST Org. Reasoning recorded 2026-12-23: checklist step 6 requires a `mode: full` dispatch for "the required scenario" without naming a canonical scenario, and the 2026-12-21 reconciliation below — the later, authoritative enumeration of remaining gaps — lists only the rc-smoke dispatch and the PENDING release-evidence rows, citing these two passes. A fresh `canonical` full run is therefore not required for S048; it remains the cleanest S050 launch evidence. A `preflight` run would not satisfy this step. |
 
 ## Founder confirmations (due at/before Dec 1)
 
@@ -120,3 +120,25 @@ acknowledgement; checklist steps 8/11–15). General dogfooding
 permission and staging lifecycle testing do not supply those
 receipts. S048 stays IN_REVIEW until rc-smoke passes AND each
 PENDING row is populated or formally reconciled here.
+
+## Reconciliation 2026-12-23 (rc-smoke step 6 closed on branch evidence)
+
+The rc-smoke half of checklist step 6 now passes: run 51486932772
+(above). Getting there required repairing the suite itself, which had
+not run since 2026-10-01 — the golden workflow predated detail-route
+redirects, estimate stage navigation, the Review readiness checklist,
+proposal send-confirmation/staff-acceptance, and several renamed
+controls, and the field leg still pointed at the retired
+`TradeOS Beta Smoke` tenant fixtures after the `BETA_RC_SMOKE_*` owner
+identity switched to the synthetic TEST Org owner on 2026-11-09. The
+correct `smoke_tenant_label` pairing for the current identity is
+`TEST Org — Delete Me`; the field technician is that org's dedicated
+staging technician. The Beta Evidence half of step 6 is satisfied by
+the retained S053/S057 full passes for the reasoning recorded in the
+evidence table. Remaining S048 gaps are unchanged and founder-owned:
+the explicit PENDING rows above (production SHA at onboarding,
+exact-release GO/CONDITIONAL GO, Dec 1 identity/provisioning,
+same-org-only access, guided exercise, and support-path receipts),
+plus a confirming rc-smoke dispatch from `main` once the repair
+merges. S048 stays IN_REVIEW and S050 stays unpromotable until those
+close; no GO, launch approval, or second tenant is recorded here.

@@ -20,7 +20,7 @@ test("RC workflow uses real routes and runs every S047 smoke surface", () => {
   assert.match(workflow, /node scripts\/estimate-deliverability-golden\.mjs/);
   assert.match(workflow, /node scripts\/rc-business-flow-smoke\.mjs/);
   assert.doesNotMatch(workflow, /RC_E2E_LIFECYCLE_AUTH_EMAIL/);
-  assert.match(workflow, /RC_E2E_LIFECYCLE_AUTH_PASSWORD/);
+  assert.match(workflow, /BETA_RC_S056_TECHNICIAN_PASSWORD/);
   assert.match(workflow, /RC_E2E_LIFECYCLE_AUTH_REJECTED_PASSWORD/);
   assert.match(workflow, /RC_FIELD_PASSWORD/);
   assert.match(workflow, /BETA_RC_SMOKE_EMAIL/);
@@ -124,13 +124,13 @@ test("golden estimate line waits are scoped to the saved-items list (strict-mode
   // A bare page.getByText(...) wait trips Playwright strict mode once the
   // duplicates land.
   assert.match(golden, /const savedItems = page\.locator\('ul\[aria-label="Saved estimate items"\]'\)/);
-  assert.match(golden, /savedItems\.getByText\("Remove glued-down linoleum", \{ exact: true \}\)\.waitFor\(\)/);
-  assert.match(golden, /savedItems\.getByText\("Flooring material allowance", \{ exact: true \}\)\.waitFor\(\)/);
-  assert.match(golden, /savedItems\.getByText\("Remove glued-down linoleum \(revised\)", \{ exact: true \}\)\.waitFor\(\)/);
+  assert.match(golden, /savedItems\.getByText\("Remove glued-down linoleum", \{ exact: true \}\)\.waitFor\(/);
+  assert.match(golden, /savedItems\.getByText\("Flooring material allowance", \{ exact: true \}\)\.waitFor\(/);
+  assert.match(golden, /savedItemsAfterReload\.getByText\("Remove glued-down linoleum \(revised\)", \{ exact: true \}\)\.waitFor\(/);
   assert.doesNotMatch(golden, /page\.getByText\("Remove glued-down linoleum/);
   assert.doesNotMatch(golden, /page\.getByText\("Flooring material allowance"/);
   // The status badge renders twice (header actions row + Review panel).
-  assert.match(golden, /getByRole\("region", \{ name: "Estimate workflow" \}\)\.getByText\("Ready", \{ exact: true \}\)\.waitFor\(\)/);
+  assert.match(golden, /getByRole\("region", \{ name: "Estimate workflow" \}\)\.getByText\("Ready", \{ exact: true \}\)\.waitFor\(/);
   assert.doesNotMatch(golden, /getByText\("ready", \{ exact: true \}\)\.waitFor\(\)/);
 });
 
@@ -153,6 +153,8 @@ test("business-flow smoke selects the matching smoke technician and executes pay
   assert.match(business, /9814bd72-626a-42f4-8871-cd755cb9d685/);
   assert.match(business, /rc-field-tech@tradeos\.invalid/);
   assert.match(business, /08d28981-52e8-4459-bcbb-1ef996baea92/);
+  assert.match(business, /d86d0874-6ba3-4b06-94b6-bd0ae99fe532/);
+  assert.match(business, /staytrue201\+staging-technician@gmail\.com/);
   assert.match(business, /resolveFieldFixture/);
   assert.match(business, /proxyJson\(page, "\/settings"\)/);
   assert.match(business, /settings\?\.orgId !== fieldFixture\.orgId/);
@@ -165,7 +167,7 @@ test("business-flow smoke selects the matching smoke technician and executes pay
   assert.match(business, /method: "PUT"/);
   assert.match(business, /`\/jobs\/\$\{job\.id\}\/dispatch`/);
   assert.match(business, /Start travel/);
-  assert.match(business, /Arrived on site/);
+  assert.match(business, /"Arrived", "on_site"/);
   assert.match(business, /Complete job/);
   assert.match(business, /expectedStatus.*completed/);
   assert.match(business, /finalOwnerJob\?\.status === "completed"/);

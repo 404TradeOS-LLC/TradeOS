@@ -697,6 +697,14 @@ digests. The OSHA packet proposes one original summary. RedGard stays
 link-only. The publishing path remains owned by AIE-011 (#1280).
 See [the intake procedure](athena/roadmap/aie-015-publication-intake.md).
 
+## S048 rc-smoke repair (2026-12-23)
+
+The S047 rc-smoke suite was repaired to the shipped flow and synthetic
+TEST Org fixtures and passed against staging (run 51486932772; details
+in `docs/operations/S048_BETA_ONBOARDING_EXECUTION_RECORD.md`). A
+confirming dispatch from `main` after the repair merges is still owed;
+S048 remains IN_REVIEW on its founder-owned PENDING rows.
+
 ## Next Eligible Sprint
 Sprint ID: S094
 Eligibility: S094 is sole `READY` in the backlog (promoted 2026-12-23 in this governance PR after S081 reached DONE on retained run 51391296361); implementation has not started and auto-starts from a fresh worktree of merged main once this governance PR merges (Dec 20 auto-start rule). S097 is next behind S094 in backlog order (prior records naming S097 next behind S081 overlooked S094 — corrected); S102 dependency-eligible but PLANNED. S061 and S048 remain `IN_REVIEW`.
