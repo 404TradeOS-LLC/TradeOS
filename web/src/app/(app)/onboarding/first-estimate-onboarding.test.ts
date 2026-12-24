@@ -68,9 +68,23 @@ test("dashboard bypass sends only a brand-new org to onboarding and fails open",
   const dashboard = read("../dashboard/page.tsx");
   assert.match(dashboard, /isFirstRunRedirectNeeded/);
   assert.match(dashboard, /redirect\("\/onboarding"\)/);
+  // S094: the gate and the Today load start concurrently (the gate used
+  // to serialize ahead of the whole fan-out), but the redirect decision
+  // is still awaited before the Today data is, so a brand-new org never
+  // renders the empty Today view.
   assert.ok(
-    dashboard.indexOf('redirect("/onboarding")') < dashboard.indexOf("await loadTodayData()"),
-    "the bypass must run before the dashboard loads",
+    dashboard.indexOf("const firstRunPromise = isFirstRunRedirectNeeded();") <
+      dashboard.indexOf("await firstRunPromise"),
+    "the bypass check starts before it is awaited",
+  );
+  assert.ok(
+    dashboard.indexOf("const dataPromise = loadTodayData();") <
+      dashboard.indexOf("await firstRunPromise"),
+    "the Today load starts concurrently with the bypass check",
+  );
+  assert.ok(
+    dashboard.indexOf('redirect("/onboarding")') < dashboard.indexOf("await dataPromise"),
+    "the bypass decision must land before the dashboard data is awaited",
   );
   assert.ok(!dashboard.includes("finish-setup"), "dashboard must not reroute onboarding through /finish-setup");
 

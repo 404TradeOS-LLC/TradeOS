@@ -22,12 +22,20 @@ const JOB_PAGE_LIMIT = 5;
 // One Census geocode lookup per site address, run in parallel. 2s bounds
 // the slowest lookup; the map step runs off the schedule read so it
 // overlaps the other queue reads instead of stacking onto the load.
-const GEOCODE_TIMEOUT_MS = 2000;
+// S094: tightened 2000 -> 1250. Geocoding chains off the schedule read,
+// so when schedule is the slowest queue its cap stacks on top of it
+// before Promise.all settles; pins are fail-soft decoration (a timeout
+// drops the pin, never the timeline) and repeat addresses hit the
+// geocoder's 30-minute fetch revalidate cache.
+const GEOCODE_TIMEOUT_MS = 1250;
 // Optional hero-photo project read deadline. The signal reaches the API
 // fetch (getProject -> apiFetch), so a stalled endpoint is cancelled,
 // not merely abandoned by the caller. Short: the photo is decoration
 // for an opt-in hero style and must never hold the Today payload.
-const HERO_PHOTO_TIMEOUT_MS = 1500;
+// S094: tightened 1500 -> 1000 for the same stacking reason as the
+// geocode cap above; a single project read that cannot land in 1s
+// yields the plain hero, exactly as a slower failure already did.
+const HERO_PHOTO_TIMEOUT_MS = 1000;
 
 /** Bounded operational view. Every backend read retains JWT, membership and forced RLS. */
 export const loadTodayData = cache(async (includeRecentUnsigned = false): Promise<TodayData | null> => {

@@ -173,8 +173,8 @@ test("stalled hero photo read is cancelled at its deadline and loaded records su
   assert.equal(data.heroPhoto, null);
   assert.equal(data.work.length, 1);
   assert.equal(data.work[0].title, "Paint cabinets");
-  // Bounded by the 1.5s hero deadline, not the stalled endpoint.
-  assert.ok(elapsed >= 1400 && elapsed < 4000, `elapsed ${elapsed}ms`);
+  // Bounded by the 1s hero deadline (S094 tightening), not the stalled endpoint.
+  assert.ok(elapsed >= 900 && elapsed < 2500, `elapsed ${elapsed}ms`);
 });
 
 test("actual field loader skips commercial, organization-task, approval and manager-conflict reads", async () => {
