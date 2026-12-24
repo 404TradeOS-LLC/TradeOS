@@ -595,8 +595,46 @@ export class EmailService {
 
 export const emailService = new EmailService();
 
-function buildAppUrl(path: string, env: NodeJS.ProcessEnv = process.env): string {
+// Bearer links (invite/reset/portal) must never point at an ephemeral
+// Vercel deployment hostname: branch previews are deleted when the branch
+// merges, so a link minted from a stale preview-scoped APP_BASE_URL dies
+// with DEPLOYMENT_NOT_FOUND while the token is still valid (2026-12-24
+// incident: Preview APP_BASE_URL still pointed at the merged
+// fix/rc-dashboard-api-error preview from 2026-09-01). When the configured
+// host is an ephemeral *.vercel.app deployment, substitute the canonical
+// stable host for the running environment instead of trusting the value.
+const CANONICAL_PRODUCTION_APP_URL = "https://app.404tradeos.com";
+const CANONICAL_STAGING_APP_URL =
+  "https://tradeos-costbook-web-git-staging-billykshowalters.vercel.app";
+const STABLE_VERCEL_HOSTS = new Set([
+  "tradeos-costbook-web.vercel.app",
+  "tradeos-costbook-web-git-staging-billykshowalters.vercel.app",
+]);
+
+export function resolveAppBaseUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const baseUrl = env.APP_BASE_URL?.trim();
+  if (!baseUrl) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    return baseUrl;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host.endsWith(".vercel.app") || STABLE_VERCEL_HOSTS.has(host)) {
+    return baseUrl;
+  }
+  const canonical =
+    env.VERCEL_ENV === "preview" ? CANONICAL_STAGING_APP_URL : CANONICAL_PRODUCTION_APP_URL;
+  logWarn("email.app_base_url_ephemeral_host_replaced", {
+    configuredHost: host,
+    canonicalHost: new URL(canonical).hostname,
+  });
+  return canonical;
+}
+
+function buildAppUrl(path: string, env: NodeJS.ProcessEnv = process.env): string {
+  const baseUrl = resolveAppBaseUrl(env);
   if (!baseUrl) {
     if (env.NODE_ENV === "production") {
       throw new Error("APP_BASE_URL is not configured");
@@ -612,7 +650,7 @@ function buildAppUrl(path: string, env: NodeJS.ProcessEnv = process.env): string
 }
 
 function buildActionUrl(path: string, token: string, env: NodeJS.ProcessEnv = process.env): string {
-  const baseUrl = env.APP_BASE_URL?.trim();
+  const baseUrl = resolveAppBaseUrl(env);
   if (!baseUrl) {
     if (env.NODE_ENV === "production") {
       throw new Error("APP_BASE_URL is not configured");
