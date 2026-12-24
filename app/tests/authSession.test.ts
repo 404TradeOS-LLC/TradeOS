@@ -15,7 +15,12 @@ const mockPrisma = {
   $transaction: jest.fn(),
 };
 
-jest.mock("../db/client", () => ({ basePrisma: mockPrisma, prisma: mockPrisma }));
+const mockGetAuthClient = jest.fn(() => mockPrisma);
+jest.mock("../db/client", () => ({
+  basePrisma: mockPrisma,
+  prisma: mockPrisma,
+  getAuthClient: mockGetAuthClient,
+}));
 
 import { resolveAuthContext } from "../backend/auth/session";
 import type { AuthClaims } from "../backend/auth/jwt";
@@ -187,6 +192,32 @@ describe("resolveAuthContext (production schema compatibility)", () => {
     expect(auth.canonicalRole).toBe("admin");
     expect(auth.orgId).toBe("org-1");
     expect(auth.userId).toBe("user-1");
+  });
+
+  it("resolves on the dedicated auth pool, not the shared request pool (S094)", async () => {
+    mockPrisma.appUser.findUnique.mockResolvedValue(migrationThreeUser);
+    mockPrisma.organizationMembership.findFirst.mockResolvedValue(activeMembership);
+
+    await resolveAuthContext(buildClaims({ orgId: "org-1" }));
+
+    // Pipelining: resolution of the next request must not queue behind
+    // the previous request's databaseSession transaction on the shared
+    // pool's sole connection.
+    expect(mockGetAuthClient).toHaveBeenCalled();
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips the app.org_id set_config round trip when MFA enforcement is off (S094)", async () => {
+    mockPrisma.appUser.findUnique.mockResolvedValue(migrationThreeUser);
+    mockPrisma.organizationMembership.findFirst.mockResolvedValue(activeMembership);
+
+    await resolveAuthContext(buildClaims({ orgId: "org-1" }));
+
+    const statements = queryRaw.mock.calls.map((call) =>
+      ((call[0] as { strings?: string[] }).strings ?? []).join(" "),
+    );
+    expect(statements.some((sql) => sql.includes("app.auth_subject"))).toBe(true);
+    expect(statements.some((sql) => sql.includes("app.org_id"))).toBe(false);
   });
 
   it("still normalizes a legacy stored role to its canonical equivalent (unchanged behavior)", async () => {

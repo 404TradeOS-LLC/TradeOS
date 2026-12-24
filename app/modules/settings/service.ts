@@ -42,14 +42,33 @@ export class OrganizationSettingsService {
     const parsed: Partial<OrganizationSettingsSnapshot> = isSettingsSnapshot(row?.settingsJson) ? row.settingsJson : {};
     const profile = await prisma.brandProfile.findUnique({ where: { organizationId: orgId } });
     const adoption = buildLazyBrandProfileAdoption(parsed, organization, profile);
+    // Conditional adoption (CodeRabbit on PR #1601): GET /settings is on
+    // the S094 fan-out allowlist, so this lazy write can now run beside a
+    // settings PATCH on another pool connection in the same instance.
+    // Adoption must only fill fields still null in the database, never
+    // overwrite a value a concurrent save just committed: per-field
+    // guarded updateMany when a profile row exists, and a create-only
+    // upsert (no-op update) when it does not — if a concurrent save
+    // created the row first, its values win and any remaining adoption
+    // lands on the next GET through the guarded path.
     const adoptedProfile = adoption
-      ? await runInDatabaseTransaction(prisma, async (transaction) =>
-          transaction.brandProfile.upsert({
-            where: { organizationId: orgId },
-            update: adoption,
-            create: { organizationId: orgId, ...adoption },
-          })
-        )
+      ? await runInDatabaseTransaction(prisma, async (transaction) => {
+          if (!profile) {
+            return transaction.brandProfile.upsert({
+              where: { organizationId: orgId },
+              update: {},
+              create: { organizationId: orgId, ...adoption },
+            });
+          }
+          for (const [field, value] of Object.entries(adoption)) {
+            if (value === null || value === undefined) continue;
+            await transaction.brandProfile.updateMany({
+              where: { organizationId: orgId, [field]: null },
+              data: { [field]: value },
+            });
+          }
+          return transaction.brandProfile.findUnique({ where: { organizationId: orgId } });
+        })
       : profile;
     const canManageWorkspace = auth.role === "owner" || auth.role === "admin";
     const teamMembers = canManageWorkspace ? await this.getTeamMembers(orgId) : [];

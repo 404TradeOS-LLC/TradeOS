@@ -5,12 +5,17 @@ import request from "supertest";
 const mockPrisma = { $transaction: jest.fn() };
 const transaction = { $queryRaw: jest.fn().mockResolvedValue([]) };
 
-jest.mock("../db/client", () => ({ basePrisma: mockPrisma }));
+const mockFanoutPrisma = { $transaction: jest.fn() };
+const mockNextFanoutPoolClient = jest.fn(() => mockFanoutPrisma);
+jest.mock("../db/client", () => ({
+  basePrisma: mockPrisma,
+  nextFanoutPoolClient: mockNextFanoutPoolClient,
+}));
 
 import { getRequestDatabaseClient } from "../db/requestSession";
 import type { AuthContext } from "../backend/auth/context";
 import { AuthedRequest } from "../backend/middleware/auth";
-import { databaseSession } from "../backend/middleware/databaseSession";
+import { databaseSession, isFanoutGet } from "../backend/middleware/databaseSession";
 import { ApiError, errorHandler } from "../backend/middleware/errorHandler";
 
 function buildApp(handler: express.RequestHandler) {
@@ -106,5 +111,57 @@ describe("databaseSession middleware transaction lifecycle", () => {
     expect(tracked.getOutcome()).toBe("rolled back");
     expect(next).toHaveBeenCalledTimes(1);
     expect(next).toHaveBeenCalledWith();
+  });
+});
+
+describe("databaseSession S094 read fan-out pool selection", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockFanoutPrisma.$transaction.mockImplementation(
+      async (operation: (tx: typeof transaction) => Promise<unknown>) => operation(transaction),
+    );
+    mockPrisma.$transaction.mockImplementation(
+      async (operation: (tx: typeof transaction) => Promise<unknown>) => operation(transaction),
+    );
+  });
+
+  it("allowlist is GET-only and exact-path", () => {
+    expect(isFanoutGet("GET", "/api/v1/jobs?scheduledFrom=x")).toBe(true);
+    expect(isFanoutGet("GET", "/api/v1/jobs/dispatch-summary")).toBe(true);
+    expect(isFanoutGet("GET", "/api/v1/settings")).toBe(true);
+    expect(isFanoutGet("POST", "/api/v1/jobs")).toBe(false);
+    expect(isFanoutGet("PATCH", "/api/v1/settings")).toBe(false);
+    expect(isFanoutGet("GET", "/api/v1/jobs/some-id")).toBe(false);
+    expect(isFanoutGet("GET", "/api/v1/customers")).toBe(false);
+  });
+
+  it("runs an allowlisted fan-out GET on the round-robin pool client", async () => {
+    const app = express();
+    app.get(
+      "/api/v1/jobs",
+      (req, _res, next) => {
+        (req as AuthedRequest).auth = { userId: "user-1", orgId: "org-1", role: "owner" } as AuthContext;
+        next();
+      },
+      databaseSession,
+      (_req, res) => { res.status(200).json({ ok: true }); },
+    );
+    app.use(errorHandler);
+
+    const response = await request(app).get("/api/v1/jobs?page=1");
+
+    expect(response.status).toBe(200);
+    expect(mockNextFanoutPoolClient).toHaveBeenCalledTimes(1);
+    expect(mockFanoutPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("keeps non-allowlisted reads on the shared pool", async () => {
+    const response = await request(buildApp((_req, res) => { res.status(200).json({ ok: true }); }))
+      .get("/transaction");
+
+    expect(response.status).toBe(200);
+    expect(mockNextFanoutPoolClient).not.toHaveBeenCalled();
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
   });
 });

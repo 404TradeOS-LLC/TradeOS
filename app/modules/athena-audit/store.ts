@@ -237,7 +237,7 @@ export function createPrismaAthenaAuditStore(database: AthenaAuditDatabase = pri
   return {
     async record(event) {
       // An explicitly supplied database already owns its transaction and
-      // session (e.g. resolveAuthContext's direct basePrisma.$transaction
+      // session (e.g. resolveAuthContext's direct auth-pool $transaction
       // in app/backend/auth/session.ts, or an in-memory stand-in): run the
       // correlation lookup and insert on it directly. Wrapping it in
       // runInDatabaseTransaction would open a second transaction on

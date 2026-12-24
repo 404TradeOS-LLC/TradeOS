@@ -8,6 +8,7 @@ const globalForPrisma = global as unknown as {
   prisma?: PrismaClient;
   abcTokenRotationPrisma?: PrismaClient;
   authPrisma?: PrismaClient;
+  fanoutPrisma?: PrismaClient;
   documentImporterPrisma?: PrismaClient;
 };
 
@@ -81,6 +82,55 @@ export function getAuthClient(): PrismaClient {
  * runtime role, and set this variable for the operator running the
  * CLI. No password is created, rotated, or stored here.
  */
+/**
+ * A separate, lazy, bounded Prisma pool for read fan-out (S094 rendered
+ * Today / costbook-search-concurrent, retained run 51589963371).
+ *
+ * One dashboard load fires ~10 authenticated GETs at the API at once
+ * (settings, dispatch summary, three job lists, task/proposal/estimate/
+ * invoice queues, approvals, conflicts). On Vercel those concurrent
+ * requests land on one Fluid instance whose shared pool is a single
+ * connection (`connection_limit=1`), so every request-scoped RLS
+ * transaction queues behind the previous one: rendered Today measured
+ * a tight ~5.45 s cluster (budget p50 2.5 s) and 10-in-flight Costbook
+ * search a ~230 ms-per-request serialization slope (p50 2293 ms,
+ * budget 1500 ms), while single reads were ~360-480 ms.
+ *
+ * The shared `connection_limit` stays at 1 by design (see
+ * getAuthClient above); instead, the allowlisted fan-out GETs in
+ * `databaseSession` and the Costbook search short transaction
+ * round-robin between the shared pool and this second single-
+ * connection pool, halving the serialized transaction queue. Same
+ * restricted `DATABASE_URL`, same transaction-pooler configuration,
+ * same RLS session variables per transaction — only the connection a
+ * given read transaction runs on changes. Writes never take this pool:
+ * the allowlist is GET-only, and Costbook search is a read-only GET.
+ * Follows the getAuthClient / getSupplierTokenRotationClient
+ * dedicated-pool precedent (issue #1358).
+ */
+export function getFanoutClient(): PrismaClient {
+  if (!globalForPrisma.fanoutPrisma) {
+    globalForPrisma.fanoutPrisma = new PrismaClient(
+      runtimeDatabaseUrl ? { datasources: { db: { url: runtimeDatabaseUrl } } } : undefined,
+    );
+  }
+  return globalForPrisma.fanoutPrisma;
+}
+
+let fanoutRoundRobin = 0;
+
+/**
+ * Alternates between the shared pool and the fan-out pool so a burst of
+ * concurrent fan-out reads splits across both single connections
+ * instead of queueing on one. Module-level counter: JS increments are
+ * atomic within the instance, and exact fairness across instances does
+ * not matter — only that one instance's burst does not serialize.
+ */
+export function nextFanoutPoolClient(): PrismaClient {
+  fanoutRoundRobin += 1;
+  return fanoutRoundRobin % 2 === 0 ? basePrisma : getFanoutClient();
+}
+
 export function getDocumentImporterClient(): PrismaClient {
   const importerDatabaseUrl = resolveRuntimeDatabaseUrl(process.env.KNOWLEDGE_IMPORTER_DATABASE_URL);
   if (!importerDatabaseUrl) {

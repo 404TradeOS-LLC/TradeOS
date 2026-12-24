@@ -55,3 +55,18 @@ test("decoration caps stay bounded where they stack after the schedule read", as
   assert.equal(today.match(/requests\.push\(schedule\.then\(async \(\) => \{/g)?.length, 2);
   assert.doesNotMatch(today, /AbortSignal\.timeout\((?!GEOCODE_TIMEOUT_MS|HERO_PHOTO_TIMEOUT_MS)/);
 });
+
+test("first-run gate skips count reads when active jobs prove projects exist (S094 round 2)", async () => {
+  const firstRun = await read("./onboarding-first-run.ts");
+  // Same request-cached summary loadTodayData makes; no extra backend call.
+  assert.match(firstRun, /getCachedDispatchSummary\(\s*token,\s*AbortSignal\.timeout\(SUMMARY_WAIT_TIMEOUT_MS\),\s*\)\.catch\(\(\) => null\)/);
+  assert.match(firstRun, /if \(summary && summary\.activeJobs > 0\) return false;/);
+  // The short-circuit precedes the count reads, and a zero/failed summary
+  // still falls through to them (fail-open, new-org redirect unchanged).
+  assert.ok(
+    firstRun.indexOf("summary.activeJobs > 0") < firstRun.indexOf("listProjects(token"),
+    "active-jobs proof is checked before the project count read",
+  );
+  assert.match(firstRun, /listProjects\(token, \{ limit: 1 \}\)/);
+  assert.match(firstRun, /getOnboardingState\(token\)/);
+});
