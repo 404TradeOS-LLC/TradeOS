@@ -184,6 +184,35 @@ describe("Costbook Knowledge Engine reference fallback (beta item #5)", () => {
       const results = await service.search("window", ORG_ID, { includeReference: false });
       expect(results).toEqual([]);
     });
+
+    // S094: the org query selects only the fields the DTO exposes, so
+    // notes/timestamps never leave the database for a search response.
+    it("selects only DTO fields in the org search query", async () => {
+      const service = new CostDatabaseService();
+      await service.searchOrgCostItems("window", ORG_ID);
+
+      expect(mockPrisma.costItem.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ orgId: ORG_ID, isActive: true }),
+          orderBy: { name: "asc" },
+          take: 50,
+          select: {
+            id: true,
+            orgId: true,
+            subcategoryId: true,
+            code: true,
+            name: true,
+            unitOfMeasure: true,
+            productionRate: true,
+            laborRateId: true,
+            materialId: true,
+            equipmentId: true,
+            subcontractorId: true,
+            isActive: true,
+          },
+        })
+      );
+    });
   });
 
   describe("AssembliesDatabaseService.search", () => {

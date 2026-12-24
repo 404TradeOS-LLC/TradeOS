@@ -16,6 +16,19 @@ const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value:
   }
 };
 
+/**
+ * Cost-item search alias (S094, costbook-search-concurrent), mounted in
+ * server.ts after requireAuth but BEFORE databaseSession — the same
+ * short-transaction split as costbookCostItemSearchRouter in
+ * costbook.routes.ts, for the /cost-database namespace alias of the same
+ * handler. The controller establishes the validated session actor and
+ * runs the one org-scoped query in its own short RLS transaction; the
+ * reference merge runs after it commits. Do not move this route back
+ * into costDatabaseRouter.
+ */
+export const costDatabaseSearchRouter = Router();
+costDatabaseSearchRouter.get("/cost-items/search", asyncHandler(ctrl.search));
+
 export const costDatabaseRouter = Router();
 costDatabaseRouter.param("subcategoryId", uuidPathParam);
 costDatabaseRouter.param("id", uuidPathParam);
@@ -26,7 +39,9 @@ costDatabaseRouter.post("/categories", asyncHandler(ctrl.createCategory));
 costDatabaseRouter.post("/subcategories", asyncHandler(ctrl.createSubcategory));
 costDatabaseRouter.get("/subcategories/:subcategoryId/cost-items", asyncHandler(ctrl.listSubcategoryCostItems));
 
-costDatabaseRouter.get("/cost-items/search", asyncHandler(ctrl.search));
+// GET /cost-items/search lives in costDatabaseSearchRouter (mounted in
+// server.ts BEFORE databaseSession, S094 short-transaction split) instead
+// of costDatabaseRouter. Do not move it back here.
 costDatabaseRouter.get("/cost-items/:id", asyncHandler(ctrl.getById));
 costDatabaseRouter.get("/cost-items/:id/unit-cost", asyncHandler(ctrl.getUnitCost));
 costDatabaseRouter.post("/cost-items", asyncHandler(ctrl.create));

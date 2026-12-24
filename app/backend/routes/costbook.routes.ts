@@ -68,6 +68,21 @@ costbookStoredCatalogRouter.get("/abc/stored-catalog", asyncHandler(ctrl.abcStor
 costbookStoredCatalogRouter.get("/abc/stored-catalog/items/:itemNumber", asyncHandler(ctrl.abcStoredCatalogItem));
 costbookStoredCatalogRouter.get("/abc/stored-catalog/hierarchy", asyncHandler(ctrl.abcStoredCatalogHierarchy));
 
+/**
+ * Cost-item search (S094, costbook-search-concurrent), mounted in
+ * server.ts after requireAuth but BEFORE databaseSession (same pattern as
+ * costbookStoredCatalogRouter above): the reference-search CPU and
+ * response serialization must not hold the request-scoped RLS transaction
+ * (and its pool connection) while concurrent searches queue. The handler
+ * is still JWT-authenticated and permission-gated (costbook.read); the
+ * controller establishes the validated session actor and runs the one
+ * org-scoped query in its own short RLS transaction, then merges the
+ * shared reference rows after it commits. Do not move this route back
+ * into costbookRouter.
+ */
+export const costbookCostItemSearchRouter = Router();
+costbookCostItemSearchRouter.get("/cost-items/search", asyncHandler(costItemCtrl.search));
+
 costbookRouter.get("/workspace", asyncHandler(ctrl.workspace));
 // Advisory official references only: no pricing, permit approval or parcel determination.
 costbookRouter.get("/codes", asyncHandler(costbookCodesController.list));
@@ -129,7 +144,9 @@ costbookRouter.post("/codes/assessments", asyncHandler(codesJurisdictionCtrl.cre
 costbookRouter.post("/codes/assessments/:id/sign-off", asyncHandler(codesJurisdictionCtrl.signOffAssessment));
 
 costbookRouter.get("/cost-items", asyncHandler(costItemCtrl.list));
-costbookRouter.get("/cost-items/search", asyncHandler(costItemCtrl.search));
+// GET /cost-items/search lives in costbookCostItemSearchRouter (mounted in
+// server.ts BEFORE databaseSession, S094 short-transaction split) instead
+// of costbookRouter. Do not move it back here.
 costbookRouter.get("/cost-items/:id/unit-cost", asyncHandler(costItemCtrl.getUnitCost));
 costbookRouter.get("/cost-items/:id", asyncHandler(costItemCtrl.getById));
 costbookRouter.post("/cost-items", asyncHandler(costItemCtrl.create));

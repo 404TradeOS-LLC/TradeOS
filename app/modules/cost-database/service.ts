@@ -64,6 +64,21 @@ export class CostDatabaseService {
   }
 
   async search(query: string, orgId?: string, options?: { includeReference?: boolean }): Promise<CostItemDTO[]> {
+    const orgItems = await this.searchOrgCostItems(query, orgId);
+    return this.withReferenceResults(orgItems, query, options);
+  }
+
+  /**
+   * The database half of search(): the org-scoped CostItem query only.
+   * Split out for S094 (costbook-search-concurrent) so the HTTP search
+   * routes can run exactly this read inside a short RLS transaction and
+   * release the pooled connection before the reference-search CPU and
+   * response serialization, instead of holding the request-scoped
+   * transaction (and, on Vercel, the sole connection_limit=1 connection)
+   * across all of it. Selects only the fields toDTO exposes — notes and
+   * timestamps never leave the database for a search response.
+   */
+  async searchOrgCostItems(query: string, orgId?: string): Promise<CostItemDTO[]> {
     const rows = await prisma.costItem.findMany({
       where: {
         orgId,
@@ -75,8 +90,35 @@ export class CostDatabaseService {
       },
       orderBy: { name: "asc" },
       take: 50,
+      select: {
+        id: true,
+        orgId: true,
+        subcategoryId: true,
+        code: true,
+        name: true,
+        unitOfMeasure: true,
+        productionRate: true,
+        laborRateId: true,
+        materialId: true,
+        equipmentId: true,
+        subcontractorId: true,
+        isActive: true,
+      },
     });
-    const orgItems = rows.map(toDTO);
+    return rows.map(toDTO);
+  }
+
+  /**
+   * The in-memory half of search(): merge Knowledge Engine reference rows
+   * behind the org rows. Pure CPU over the vendored snapshot — no Prisma,
+   * no tenant data — so it is safe (and intended) to run after the org
+   * query's transaction has committed.
+   */
+  withReferenceResults(
+    orgItems: CostItemDTO[],
+    query: string,
+    options?: { includeReference?: boolean }
+  ): CostItemDTO[] {
     // Beta item #5: a fresh org has no CostItem rows, so a bare org-only
     // search returns nothing even though the vendored Knowledge Engine
     // dataset holds matches. Org rows stay first; reference rows only fill
