@@ -3127,3 +3127,11 @@ Real email send (Lane 1, 2026-12-23): invoice send, proposal send, and proposal 
 
 Three flag-gated slices landed as code, none enabled in any environment: stored-photo reference transport into material-intake extraction input (`ATHENA_PHOTO_INTAKE_ENABLED`, #870 reference-only), final-transcript dictation envelope with provenance/no audio (voice policy unchanged under `ATHENA_VOICE_ENABLED`), and durable org+user-scoped conversations with forced RLS, S048 delete-on-request and 90-day retention ceiling (`ATHENA_CONVERSATIONS_ENABLED`, routes 404 while dark, migration `20261224010000_add_athena_conversations`). Existing inline photo attach and client dictation were verified on main and not rebuilt; `/chat` behavior unchanged. Remaining: storage reader + intake endpoint, web voice-channel wiring, chat-turn persistence/context-window consumption, staging migration + signed-in proof with Billy watching. Design: docs/athena/roadmap/athena-voice-photo-conversation-transport-design.md.
 Three flag-gated slices landed as code, none enabled in any environment: stored-photo reference transport into material-intake extraction input (`ATHENA_PHOTO_INTAKE_ENABLED`, #870 reference-only), final-transcript dictation envelope with provenance/no audio (voice policy unchanged under `ATHENA_VOICE_ENABLED`), and durable org+user-scoped conversations with forced RLS, S048 delete-on-request and 90-day retention ceiling (`ATHENA_CONVERSATIONS_ENABLED`, routes 404 while dark, migration `20261224030000_add_athena_conversations`). Existing inline photo attach and client dictation were verified on main and not rebuilt; `/chat` behavior unchanged. Remaining: storage reader + intake endpoint, web voice-channel wiring, chat-turn persistence/context-window consumption, staging migration + signed-in proof with Billy watching. Design: docs/athena/roadmap/athena-voice-photo-conversation-transport-design.md.
+## Documents delete control for non-photo documents (2026-12-23)
+
+The project Documents tab gains a delete control for non-photo
+documents, surfacing the existing delete path and `crm.write` gate
+already used by the photo panel, with a named-file confirm and an
+allowlisted return landing. No route, contract, permission, or schema
+change. Staging proof (synthetic records only) follows merge-train
+promotion; no production deletion is part of that proof.
