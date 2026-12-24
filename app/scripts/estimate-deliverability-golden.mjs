@@ -184,7 +184,7 @@ async function runWorkflow(page, runNumber) {
   await navigateEstimateStage(page, "Price");
   await page.getByRole("button", { name: "Markup %" }).click();
   await page.getByLabel("Percentage").fill("20");
-  await page.getByRole("button", { name: "Apply" }).click();
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
   const markedUpEstimate = await waitForEstimateTotal(page, estimateId, 7105.07);
   if (Math.abs(Number(markedUpEstimate?.totalPrice) - 7105.07) >= 0.005 ||
       Math.abs(Number(markedUpEstimate?.preTaxTotalPrice) - 6732.00) >= 0.005) {
