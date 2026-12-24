@@ -160,11 +160,15 @@ async function createFieldJob(page) {
   await page.locator('input[name="jobType"]').fill("RC lifecycle verification");
   await page.locator('textarea[name="description"]').fill("Sanitized RC lifecycle job used to verify scheduling, dispatch, technician travel, arrival, and completion.");
   await page.locator('input[name="estimatedDurationMinutes"]').fill("120");
-  const city = page.locator('[name="city"]');
+  const city = page.locator('input[name="city"]');
   if (await city.isVisible().catch(() => false)) {
+    // The golden customer has no saved service address and the project
+    // address is unstructured, so the street line is empty and browser
+    // validation would block submit before any POST fires.
+    await page.locator('input[name="addressLine1"]').fill("100 Deliverability Way");
     await city.fill("Terre Haute");
-    await page.locator('[name="state"]').fill("IN");
-    await page.locator('[name="postalCode"]').fill("47802");
+    await page.locator('input[name="state"]').fill("IN");
+    await page.locator('input[name="postalCode"]').fill("47802");
   }
 
   const responsePromise = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/proxy/jobs", { timeout: 60_000 });
