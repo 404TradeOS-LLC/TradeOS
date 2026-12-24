@@ -97,7 +97,7 @@ describe("resolveAuthContext (production schema compatibility)", () => {
       select: { createdAt: true, orgId: true, role: true },
     });
     const call = mockPrisma.organizationMembership.findFirst.mock.calls[0][0];
-    expect(Object.keys(call.select)).toEqual(["createdAt", "orgId", "role"]);
+    expect(Object.keys(call.select)).toEqual(["orgId", "role", "createdAt"]);
   });
 
   it("succeeds when the resolved user object has no password_hash field at all (migration-3 schema)", async () => {
