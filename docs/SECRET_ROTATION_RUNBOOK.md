@@ -72,7 +72,8 @@ Actions → "Secret rotation (CI-generated)" → Run workflow, from
 
 - `secret_name` — allowlist only: `EMAIL_OUTBOX_SEALING_KEY`,
   `CRON_SECRET`, `ABC_CATALOG_READ_DATABASE_URL`,
-  `PRODUCTION_STORAGE_VERIFY_DATABASE_URL`. Extend the allowlist
+  `PRODUCTION_STORAGE_VERIFY_DATABASE_URL`,
+  `KNOWLEDGE_IMPORTER_DATABASE_URL`. Extend the allowlist
   only by PR.
 - `target` — `vercel-preview-staging` (Preview, git branch `staging`),
   `vercel-production`, `github-repo`, a `+github-repo` sync target that
@@ -84,11 +85,14 @@ Actions → "Secret rotation (CI-generated)" → Run workflow, from
   `ABC_CATALOG_READ_DATABASE_URL`), or
   `storage-verify-reader-staging-rehearsal` /
   `storage-verify-reader-production` (valid only for
-  `PRODUCTION_STORAGE_VERIFY_DATABASE_URL`; every other combination
-  is refused).
+  `PRODUCTION_STORAGE_VERIFY_DATABASE_URL`), or
+  `knowledge-importer-staging` / `knowledge-importer-production`
+  (valid only for `KNOWLEDGE_IMPORTER_DATABASE_URL`; every other
+  combination is refused).
 - `format` — `base64-32-bytes` (required for the sealing key:
   canonical base64 of 32 bytes) or `hex-32-bytes` (64 hex chars;
-  required for the Layerbase reader so the password is URL-safe;
+  required for the Layerbase reader and the knowledge importer so the
+  password is URL-safe;
   `CRON_SECRET` is an opaque bearer compared constant-time, either
   format works).
 - `confirmation` — exactly `ROTATE_<secret_name>`.
@@ -257,6 +261,62 @@ error states the password was rotated but the secret was not stored —
 re-dispatch the same inputs (fresh password each time, idempotent).
 Re-running the production dispatch later is also how the reader
 password is rotated; the only consumer reads the repo secret.
+
+## KNOWLEDGE_IMPORTER_DATABASE_URL procedure (document importer, AIE-011)
+
+Billy directed 2026-12-23 ("run the importer"; DOE Building America
+batch approved 2026-12-21, Billy reviewer of record). This provisions
+the dedicated `tradeos_importer` database role (SELECT/INSERT/UPDATE
+on `knowledge_document_passage` only, no DELETE, no other table
+grants, no BYPASSRLS) and stores its session-pooler URL as the target
+environment's `KNOWLEDGE_IMPORTER_DATABASE_URL` secret, without anyone
+seeing the password. `knowledge-import.yml` declares the same
+environment to publish committed manifests from `knowledge-manifests/`,
+so a production publish also waits on Billy's approval click; staging
+publishes run unattended. There is no document-search feature flag in
+the code — publishing to an environment is what enables search there,
+so staging publishes and passes acceptance before production.
+
+One dispatch per environment, staging first:
+
+1. Dispatch `KNOWLEDGE_IMPORTER_DATABASE_URL` →
+   `knowledge-importer-staging`, format `hex-32-bytes`, confirmation
+   `ROTATE_KNOWLEDGE_IMPORTER_DATABASE_URL`, from `main`. The job
+   (environment: staging, no reviewer gate) preflights
+   environment-secret write capability, generates and masks the
+   password, then runs the governed joint provisioning SQL
+   (`app/scripts/sql/provision-app-role.sql`, passwords on psql stdin
+   via `\set`, never argv) as admin: runtime role re-grant + passage
+   DML revoke, importer role create/rotate + passage grants +
+   ingestion SELECT policy binding, one idempotent run. It then audits
+   privileges fail-closed (importer passage-only, runtime
+   INSERT/UPDATE/DELETE denied, no role memberships), proves the
+   importer over the session pooler with the ingestion flag set, proves
+   DELETE is denied, and only then stores the URL as the staging
+   environment secret (names-only verified). Inputs it reads from the
+   staging environment: `STAGING_DATABASE_ADMIN_URL` (pooler form) and
+   `STAGING_APP_DB_ROLE_PASSWORD` (current runtime password, re-grant
+   run).
+2. Publish the acceptance manifest to staging:
+   `knowledge-import.yml`, environment `staging`, manifest
+   `knowledge-manifests/doe/doe-manifest-04.json.gz`, pinned
+   `expected_digest`, `prove_duplicate=true`, confirmation
+   `IMPORT_STAGING`. Acceptance must PASS (counts/digest, duplicate
+   no-op, runtime DML denied, withdrawn invisible, two-tenant
+   visibility, tenant tables untouched) before the remaining DOE
+   manifests publish to staging, and before any production step.
+3. Production mirrors staging: dispatch
+   `knowledge-importer-production` (environment: production — Billy's
+   approval click; reads `DATABASE_ADMIN_URL` +
+   `APP_DB_ROLE_PASSWORD`), then publish the same manifest digests via
+   `knowledge-import.yml` environment `production`, confirmation
+   `IMPORT_PRODUCTION`, each publish waiting on his click.
+
+Re-dispatching either target rotates the importer password and
+re-stores the URL; the only consumer reads the environment secret. If
+any step after the password is set fails, the run error states the
+password was rotated but the secret was not stored — re-dispatch the
+same inputs (fresh password each time, idempotent).
 
 ## Guardrails and limits
 
