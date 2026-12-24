@@ -2,6 +2,7 @@ import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import { athenaApprovalsController } from "../controllers/athenaApprovals.controller";
 import { athenaController } from "../controllers/athena.controller";
+import { athenaConversationsController } from "../controllers/athenaConversations.controller";
 import { athenaMemoryController } from "../controllers/athenaMemory.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
 
@@ -29,6 +30,7 @@ const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value:
 
 export const athenaRouter = Router();
 athenaRouter.param("approvalId", uuidPathParam);
+athenaRouter.param("conversationId", uuidPathParam);
 athenaRouter.get("/capabilities", asyncHandler(athenaController.capabilities));
 athenaRouter.get("/organization-policy", asyncHandler(athenaController.getOrganizationPolicy));
 athenaRouter.patch("/organization-policy", asyncHandler(athenaController.updateOrganizationPolicy));
@@ -37,3 +39,12 @@ athenaRouter.get("/approvals", asyncHandler(athenaApprovalsController.list));
 athenaRouter.get("/approvals/:approvalId", asyncHandler(athenaApprovalsController.get));
 athenaRouter.post("/approvals", asyncHandler(athenaApprovalsController.submit));
 athenaRouter.post("/approvals/:approvalId/review", asyncHandler(athenaApprovalsController.review));
+// Durable multi-turn conversations: dark behind ATHENA_CONVERSATIONS_ENABLED
+// (controller 404s when off, same posture as voice). Behind databaseSession
+// RLS like the rest of this router; see athenaConversations.controller.
+athenaRouter.post("/conversations", asyncHandler(athenaConversationsController.create));
+athenaRouter.get("/conversations", asyncHandler(athenaConversationsController.list));
+athenaRouter.get("/conversations/:conversationId", asyncHandler(athenaConversationsController.get));
+athenaRouter.post("/conversations/:conversationId/turns", asyncHandler(athenaConversationsController.appendTurn));
+athenaRouter.post("/conversations/:conversationId/archive", asyncHandler(athenaConversationsController.archive));
+athenaRouter.delete("/conversations/:conversationId", asyncHandler(athenaConversationsController.remove));
