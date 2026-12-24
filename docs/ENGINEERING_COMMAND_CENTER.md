@@ -781,3 +781,10 @@ S055 (sole READY after S058/S064 DONE, governance PR #1540 `f455c516`) implement
 builds that are still building/queued (never READY/finished, never
 main/staging/production), bounding deployment waste under the rolling
 guard. Live end-to-end proof is owed after merge.
+## S048 rc-smoke repair (2026-12-23)
+
+The S047 rc-smoke suite was repaired to the shipped flow and synthetic
+TEST Org fixtures and passed against staging (run 51486932772; details
+in `docs/operations/S048_BETA_ONBOARDING_EXECUTION_RECORD.md`). A
+confirming dispatch from `main` after the repair merges is still owed;
+S048 remains IN_REVIEW on its founder-owned PENDING rows.

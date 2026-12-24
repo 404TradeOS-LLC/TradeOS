@@ -703,3 +703,11 @@ Eligibility: S094 is sole `READY` in the backlog (promoted 2026-12-23 in this go
 Dependencies: S052 DONE, S053 DONE, S054 DONE, S055 DONE, S056 DONE, S057 DONE, S058 DONE, S059 DONE, S060 DONE, S076 DONE.
 Overlap check: no S094 branch, lane, or open PR owns this scope at promotion (sole open PR #1572 is a CodeRabbit post-merge doc, disjoint); recheck live PRs/branches/worktrees before starting and repair/advance any existing S094 work rather than creating a competing branch.
 Startup prompt: Implement S094 per `docs/architecture/S094_CRITICAL_WORKFLOW_PERFORMANCE_BUDGETS_PLAN.md` and the backlog readiness contract — per-journey p50/p95 budgets over the S076 registry plus Costbook cold/concurrent and rendered loading budgets, synthetic fixtures only, explicit sample floors and failure thresholds, per-budget regression ownership, bounded `s094` Beta Evidence scenario; S094 is DONE only on a retained full staging PASS at the exact promoted SHA, after which run a fresh eligibility and overlap check in backlog order (S097 next) before naming the next promotion. Never loosen an S076 budget to pass; no vendor/spend/paging/production load. Production clicks remain Billy's: S081 + S077 production migration approvals, then production operator-controls flag enablement.
+
+## S048 rc-smoke repair (2026-12-23)
+
+The S047 rc-smoke suite was repaired to the shipped flow and synthetic
+TEST Org fixtures and passed against staging (run 51486932772; details
+in `docs/operations/S048_BETA_ONBOARDING_EXECUTION_RECORD.md`). A
+confirming dispatch from `main` after the repair merges is still owed;
+S048 remains IN_REVIEW on its founder-owned PENDING rows.
