@@ -159,7 +159,10 @@ async function createFieldJob(page) {
 
   await page.locator('input[name="jobType"]').fill("RC lifecycle verification");
   await page.locator('textarea[name="description"]').fill("Sanitized RC lifecycle job used to verify scheduling, dispatch, technician travel, arrival, and completion.");
-  await page.locator('input[name="estimatedDurationMinutes"]').fill("120");
+  // min=1 step=15 makes 120 step-invalid in browser validation (run
+  // 51483829094 invalidFields=["estimatedDurationMinutes"]); 121 is the
+  // nearest valid value to the intended two hours.
+  await page.locator('input[name="estimatedDurationMinutes"]').fill("121");
   // The service-address section renders only after its load settles; a
   // visibility probe during loading skips the address fills and browser
   // validation then blocks submit before any POST fires.
