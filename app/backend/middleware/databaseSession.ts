@@ -1,8 +1,40 @@
 import { NextFunction, Response } from "express";
-import { basePrisma } from "../../db/client";
+import { basePrisma, nextFanoutPoolClient } from "../../db/client";
 import { runWithDatabaseSession } from "../../db/requestSession";
 import { AuthedRequest } from "./auth";
 import { ApiError } from "./errorHandler";
+
+/**
+ * S094 read fan-out allowlist: the authenticated GETs one Today load
+ * fires in parallel (plus the same queue lists other surfaces reuse).
+ * These round-robin between the shared pool and the dedicated fan-out
+ * pool (see getFanoutClient) so the burst's request-scoped RLS
+ * transactions run two-wide instead of queueing on the shared pool's
+ * sole connection. GET-only and exact-path: every write, and every
+ * other read, stays on the shared pool exactly as before. The
+ * transaction itself is identical on either pool — same session
+ * variables, same forced RLS, same rollback-on-error-response rule.
+ * (GET /settings can lazily adopt a brand profile; that write is
+ * conditional per field — it only fills still-null fields — so running
+ * beside a settings PATCH on the other pool cannot overwrite a save.)
+ */
+const FANOUT_GET_PATHS = new Set([
+  "/api/v1/settings",
+  "/api/v1/jobs",
+  "/api/v1/jobs/dispatch-summary",
+  "/api/v1/schedule/conflicts",
+  "/api/v1/projects/tasks",
+  "/api/v1/proposals",
+  "/api/v1/estimates",
+  "/api/v1/invoices",
+  "/api/v1/athena/approvals",
+]);
+
+export function isFanoutGet(method: string, originalUrl: string): boolean {
+  if (method !== "GET") return false;
+  const path = originalUrl.split("?")[0];
+  return FANOUT_GET_PATHS.has(path);
+}
 
 export function databaseSession(req: AuthedRequest, res: Response, next: NextFunction): void {
   if (!req.auth) {
@@ -10,7 +42,10 @@ export function databaseSession(req: AuthedRequest, res: Response, next: NextFun
     return;
   }
 
-  void runWithDatabaseSession(basePrisma, req.auth, () => waitForResponse(res, next)).catch((error) => {
+  const client = isFanoutGet(req.method, req.originalUrl ?? req.url ?? "")
+    ? nextFanoutPoolClient()
+    : basePrisma;
+  void runWithDatabaseSession(client, req.auth, () => waitForResponse(res, next)).catch((error) => {
     if (!res.headersSent && !res.destroyed) next(error);
   });
 }

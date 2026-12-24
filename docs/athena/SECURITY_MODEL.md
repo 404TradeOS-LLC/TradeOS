@@ -105,8 +105,9 @@ Provider selection and capability discovery share the same server-side decision.
 The authenticated contractor workspace uses the existing Athena trust boundary
 rather than creating a browser-side authority layer.
 
-- `GET /api/v1/athena/capabilities` is mounted behind the normal authenticated
-  API middleware and re-resolves authenticated context before returning the
+- `GET /api/v1/athena/capabilities` is mounted behind `requireAuth` (before
+  `databaseSession`, since it reads no database rows — S094) and asserts the
+  authenticated actor before returning the
   deployment's `kernelEnabled` flag and versioned draft capability. The
   response contains no credential values or tenant data and grants no permission.
 - Browser-supplied `selectedScope` on `POST /api/v1/athena/chat` is validated

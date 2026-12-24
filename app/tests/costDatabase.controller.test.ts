@@ -17,12 +17,20 @@ const mockService = {
 // (and serialization) happen outside the transaction.
 const txBoundary: string[] = [];
 const sessionActors: unknown[] = [];
+const txClients: unknown[] = [];
 
 jest.mock("../modules/cost-database/service", () => ({
   CostDatabaseService: jest.fn().mockImplementation(() => mockService),
 }));
 
-jest.mock("../db/client", () => ({ basePrisma: { fake: "basePrisma" }, prisma: {} }));
+// S094 round 2: the search short transaction takes its client from the
+// fan-out round-robin; the fake records which pool client was handed in.
+const mockNextFanoutPoolClient = jest.fn(() => ({ fake: "fanoutPoolClient" }));
+jest.mock("../db/client", () => ({
+  basePrisma: { fake: "basePrisma" },
+  prisma: {},
+  nextFanoutPoolClient: mockNextFanoutPoolClient,
+}));
 
 jest.mock("../db/requestSession", () => ({
   runWithSessionActor: jest.fn(async (actor: unknown, operation: () => Promise<unknown>) => {
@@ -30,7 +38,8 @@ jest.mock("../db/requestSession", () => ({
     txBoundary.push("actor-established");
     return operation();
   }),
-  runInDatabaseTransaction: jest.fn(async (_client: unknown, operation: () => Promise<unknown>) => {
+  runInDatabaseTransaction: jest.fn(async (client: unknown, operation: () => Promise<unknown>) => {
+    txClients.push(client);
     txBoundary.push("tx-open");
     try {
       return await operation();
@@ -132,6 +141,8 @@ describe("costDatabaseController CostItem permissions", () => {
     jest.clearAllMocks();
     txBoundary.length = 0;
     sessionActors.length = 0;
+    txClients.length = 0;
+    mockNextFanoutPoolClient.mockClear();
     mockService.searchOrgCostItems.mockResolvedValue([{ id: "org-item-1" }]);
     mockService.withReferenceResults.mockImplementation((orgItems: unknown) => {
       txBoundary.push("reference-merge");
@@ -171,6 +182,10 @@ describe("costDatabaseController CostItem permissions", () => {
       expect.objectContaining({ userId: "user-1", orgId: "org-from-auth", role: "technician" }),
     ]);
     expect(txBoundary).toEqual(["actor-established", "tx-open", "tx-closed", "reference-merge"]);
+    // S094 round 2: the short transaction's client comes from the
+    // fan-out round-robin, not always the shared pool.
+    expect(mockNextFanoutPoolClient).toHaveBeenCalledTimes(1);
+    expect(txClients).toEqual([{ fake: "fanoutPoolClient" }]);
   });
 
   it("denies search to a role without costbook.read before any database work", async () => {

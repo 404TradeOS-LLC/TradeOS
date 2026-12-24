@@ -338,7 +338,8 @@ from the response `usageMetadata` only, and `estimatedUsd` is a telemetry
 estimate at the checked paid-tier rates ($0.30/1M input, $2.50/1M output,
 checked 2026-11-23), never the bill.
 `GET /api/v1/athena/capabilities` reports kernel state and versioned draft
-configuration. A missing Google key reports an unconfigured draft capability.
+configuration. It is configuration-only and mounts before `databaseSession`
+(S094), still behind `requireAuth`. A missing Google key reports an unconfigured draft capability.
 A configured key can still fail on a chat request, which returns a safe error
 summary. Staging-first verification with a real Gemini call is required before any
 production env change; the API key is a Vercel env var only, supplied by the

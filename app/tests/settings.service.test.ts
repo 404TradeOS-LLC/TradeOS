@@ -13,6 +13,7 @@ type MockPrisma = {
   brandProfile: {
     findUnique: jest.Mock;
     upsert: jest.Mock;
+    updateMany: jest.Mock;
   };
   organizationMembership: {
     findMany: jest.Mock;
@@ -38,6 +39,7 @@ const mockPrisma: MockPrisma = {
   brandProfile: {
     findUnique: jest.fn(),
     upsert: jest.fn(),
+    updateMany: jest.fn(),
   },
   organizationMembership: {
     findMany: jest.fn(),
@@ -569,6 +571,8 @@ describe("OrganizationSettingsService", () => {
 
       expect(mockPrisma.brandProfile.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
+          // Create-only: a concurrent save that created the row first wins.
+          update: {},
           create: expect.objectContaining({
             organizationId: "org-1",
             companyDisplayName: "Legacy Name",
@@ -598,6 +602,38 @@ describe("OrganizationSettingsService", () => {
       expect(result.settings.logoUrl).toBe("");
       const upsert = mockPrisma.brandProfile.upsert.mock.calls[0]?.[0];
       expect(upsert?.create).not.toHaveProperty("logoUrl");
+    });
+
+    it("adopts into an existing profile only through still-null guards (PR #1601)", async () => {
+      mockPrisma.organization.findUnique.mockResolvedValue({
+        id: "org-1",
+        name: "Shell Name",
+        phone: "",
+        address: "",
+        logoUrl: "",
+      });
+      mockPrisma.organizationSettings.findUnique.mockResolvedValue({
+        settingsJson: { companyName: "Legacy Name" },
+        updatedAt: null,
+      });
+      const existing = { companyDisplayName: null, logoUrl: "https://canonical.example.com/logo.png" };
+      mockPrisma.brandProfile.findUnique
+        .mockResolvedValueOnce(existing)
+        .mockResolvedValueOnce({ ...existing, companyDisplayName: "Legacy Name" });
+      mockPrisma.brandProfile.updateMany.mockResolvedValue({ count: 1 });
+
+      const result = await new OrganizationSettingsService().getSettings("org-1", ownerAuth);
+
+      // Never an unguarded upsert update: each adopted field is written
+      // only where it is still null, so a concurrent PATCH cannot be
+      // overwritten by this GET's lazy adoption.
+      expect(mockPrisma.brandProfile.upsert).not.toHaveBeenCalled();
+      expect(mockPrisma.brandProfile.updateMany).toHaveBeenCalledWith({
+        where: { organizationId: "org-1", companyDisplayName: null },
+        data: { companyDisplayName: "Legacy Name" },
+      });
+      expect(result.settings.companyName).toBe("Legacy Name");
+      expect(result.settings.logoUrl).toBe("https://canonical.example.com/logo.png");
     });
   });
 

@@ -15,6 +15,15 @@ import { asyncHandler } from "../middleware/asyncHandler";
 export const athenaChatRouter = Router();
 athenaChatRouter.post("/chat", asyncHandler(athenaController.chat));
 
+// S094: GET /capabilities answers from deployment configuration only —
+// it reads no database rows — so it mounts before databaseSession like
+// /chat instead of paying a request-scoped RLS transaction (BEGIN +
+// set_config + COMMIT on the shared pool's sole connection) on every
+// app-shell load. requireAuth still runs first and the controller still
+// asserts the authenticated actor; only the empty transaction is gone.
+export const athenaCapabilitiesRouter = Router();
+athenaCapabilitiesRouter.get("/capabilities", asyncHandler(athenaController.capabilities));
+
 // Same UUID path-param gate as jobs/expenses/crew-groups/invoices/proposals
 // routes (#1427): a malformed ID (e.g. /undefined) is a client error —
 // reject with the central Zod 400 before it reaches Prisma's UUID column
@@ -31,7 +40,6 @@ const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value:
 export const athenaRouter = Router();
 athenaRouter.param("approvalId", uuidPathParam);
 athenaRouter.param("conversationId", uuidPathParam);
-athenaRouter.get("/capabilities", asyncHandler(athenaController.capabilities));
 athenaRouter.get("/organization-policy", asyncHandler(athenaController.getOrganizationPolicy));
 athenaRouter.patch("/organization-policy", asyncHandler(athenaController.updateOrganizationPolicy));
 athenaRouter.get("/memory/personal", asyncHandler(athenaMemoryController.listPersonal));

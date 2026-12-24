@@ -12,6 +12,12 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S094 performance repair round 2 — 2026-12-24
+
+- Retained `s094` run 51589963371 (staging `944cf334`, #1593/#1594 merged in) breached costbook-search-concurrent p50 2292.8/1500ms and rendered-today p50 ~5455/2500ms at both viewports; nine budgets passed, single reads ~360-480ms. S094 remains not DONE; budgets/sample floors unchanged (Billy: optimize, do not loosen).
+- Root cause: two serialized transactions per authenticated request (auth resolution + handler) on the shared pool's sole connection; Today's ~14-request fan-out queues behind itself. Repair on `fix/s094-today-costbook-perf-round2` from main `923d1be4` (overlap `NEW_WORK_REQUIRED`; open drafts #1599/#1600 are Athena slices, disjoint): auth resolution on the dedicated auth pool + skip `app.org_id` set_config when MFA enforcement is off; lazy fan-out pool round-robin for allowlisted Today GETs and Costbook search short transaction (shared `connection_limit=1` unchanged, identical RLS variables); capabilities (config-only) before `databaseSession`; first-run gate short-circuit on cached summary activeJobs>0; job-list count skip on partial first page.
+- Next: PR review/merge at the bar (parent verifies; ADR-009 record in PR body — auth/tenancy-adjacent), staging promotion, retained `s094` evidence re-run at exact promoted SHA showing concurrent p50 <=1500ms and rendered p50 <=2500ms at both viewports. Beta posture unchanged: founder dogfooding only.
+
 ## S094 rendered-Today breach + repair branch — 2026-12-24
 
 - S094 implementation merged (#1587/#1588); retained `s094` run 51495082322 breached rendered-today-1440 (p50 4796/2500ms, p95 10266/5000ms) and rendered-today-390 (p50 4780/2500ms), 5 samples each, journey single-reads p50 270-356ms. S094 remains sole READY, not DONE; budgets/sample floors unchanged.

@@ -284,7 +284,8 @@ client-side shape validation. That browser input is still untrusted narrowing
 context: it cannot choose an organization, grant a role or permission, approve
 an action, or bypass provider/service object checks. The authenticated
 `GET /api/v1/athena/capabilities` route reports only whether the Athena kernel
-feature is enabled for navigation gating; it does not hydrate business context
+feature is enabled for navigation gating (configuration-only, mounted before
+`databaseSession` since S094, still authenticated); it does not hydrate business context
 or widen the Context Engine scope.
 
 The Google Gemini model adapter renders the minimal A1 snapshot into a compact
