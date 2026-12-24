@@ -121,6 +121,35 @@ ALTER TABLE public.invoices
 CREATE UNIQUE INDEX IF NOT EXISTS invoices_billing_milestone_key
   ON public.invoices (billing_milestone_id);
 
+-- FK checks bypass RLS: an invoice may only link a milestone from its own
+-- org and project, never reserve a foreign org's milestone UUID.
+CREATE OR REPLACE FUNCTION public.guard_invoice_billing_milestone_scope()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $function$
+BEGIN
+  IF NEW.billing_milestone_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1
+    FROM public.billing_milestones milestone
+    JOIN public.billing_plans plan ON plan.id = milestone.plan_id
+    JOIN public.projects project ON project.id = NEW.project_id
+    WHERE milestone.id = NEW.billing_milestone_id
+      AND milestone.org_id = project.org_id
+      AND plan.org_id = project.org_id
+      AND plan.project_id = NEW.project_id
+  ) THEN
+    RAISE EXCEPTION 'billing milestone does not belong to the invoice org/project'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+
+CREATE TRIGGER invoices_billing_milestone_scope_guard
+BEFORE INSERT OR UPDATE OF billing_milestone_id, project_id ON public.invoices
+FOR EACH ROW EXECUTE FUNCTION public.guard_invoice_billing_milestone_scope();
+
 ALTER TABLE public.proposal_payment_terms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.proposal_payment_terms FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.proposal_payment_schedule_rows ENABLE ROW LEVEL SECURITY;

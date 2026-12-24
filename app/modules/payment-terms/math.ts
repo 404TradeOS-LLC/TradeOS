@@ -264,7 +264,39 @@ export function deriveAuthoredSchedule(
   const fixedSum = rows
     .filter((row) => row?.basis === "fixed")
     .reduce((sum, row) => sum + (Number.isInteger(row.fixedCents) ? (row.fixedCents as number) : 0), 0);
-  const hasAbsorber = rows.some((row) => row?.basis === "percent" || row?.basis === "remainder");
+  const hasFixed = rows.some((row) => row?.basis === "fixed");
+  const hasPercent = rows.some((row) => row?.basis === "percent");
+  const hasRemainder = rows.some((row) => row?.basis === "remainder");
+  if (hasFixed && hasPercent && !hasRemainder) {
+    // Mixed fixed+percent without a remainder sums exactly at exactly one
+    // eventual price; no fictional nominal can validate it. Validate the
+    // structure and defer the exact sum check to pricing (revalidate /
+    // send), refusing only packages impossible at any price.
+    if (!Array.isArray(rows) || rows.length < 1 || rows.length > MAX_SCHEDULE_ROWS) {
+      throw invalid(`Payment schedule must include 1-${MAX_SCHEDULE_ROWS} rows`);
+    }
+    const normalized = rows.map((row, index) => normalizeRow(row, index, rows.length));
+    if (normalized.filter((row) => row.kind === "deposit").length > 1) {
+      throw invalid("A payment schedule may have at most one deposit row");
+    }
+    if (normalized.filter((row) => row.kind === "final").length > 1) {
+      throw invalid("A payment schedule may have at most one final row");
+    }
+    const percentBpSum = normalized.reduce((sum, row) => sum + (row.percentBp ?? 0), 0);
+    if (percentBpSum >= 10000) {
+      throw invalid(
+        "Percent rows already total 100% or more; fixed rows cannot also fit the proposal total",
+        "SCHEDULE_SUM_MISMATCH",
+      );
+    }
+    return {
+      totalCents: 0,
+      rows: normalized.map((row) => ({ ...row, amountCents: 0 })),
+      depositWarning: false,
+      unpriced: true,
+    };
+  }
+  const hasAbsorber = hasPercent || hasRemainder;
   // Nominal total large enough that fixed rows never crowd out a remainder;
   // percent-only packages still must total exactly 100% at any nominal.
   const nominal = hasAbsorber ? Math.max(10_000_000, fixedSum * 100 + 10_000_000) : fixedSum;

@@ -726,6 +726,12 @@ export class PaymentTermsService {
           projectId: milestone.plan.projectId,
           proposalId: milestone.plan.proposalId,
           type: "full",
+          // Fixed-date milestones carry their accepted deadline onto the
+          // invoice so overdue follow-up can see it after billing.
+          dueDate:
+            milestone.dueTrigger === "fixed_date" && milestone.dueDate
+              ? milestone.dueDate.toISOString().slice(0, 10)
+              : undefined,
           notes: `Payment schedule: ${milestone.label}`,
           lineItems: [
             {

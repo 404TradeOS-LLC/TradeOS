@@ -899,6 +899,47 @@ describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
     expect(read?.rows[0].dueTrigger).toBe("on_acceptance");
   });
 
+  it("saves unpriced mixed fixed+percent terms and prices them exactly later", async () => {
+    state.proposal.finalPrice = null as unknown as string;
+    const rows = [
+      { kind: "deposit" as const, label: "Deposit", basis: "fixed" as const, fixedCents: 20000, dueTrigger: "on_acceptance" as const },
+      { kind: "final" as const, label: "Balance", basis: "percent" as const, percentBp: 5000, dueTrigger: "on_completion" as const },
+    ];
+    const terms = await service.putTerms("proposal-1", { rows }, "org-1");
+    expect(terms.totalCents).toBe(0);
+    // $200 fixed + 50% sums exactly at a $400 total.
+    const prepared = await service.revalidateForPriceChange("proposal-1", 400, "org-1");
+    expect(prepared?.rows.map((row) => row.amountCents)).toEqual([20000, 20000]);
+    // Impossible at any price: percent already totals 100% plus fixed.
+    await expect(
+      service.putTerms("proposal-1", {
+        rows: [rows[0], { ...rows[1], percentBp: 10000 }],
+      }, "org-1"),
+    ).rejects.toMatchObject({ details: { code: "SCHEDULE_SUM_MISMATCH" } });
+    // Defaults take the same unpriced path.
+    const saved = await service.putOrgDefaults("org-1", { rows, paymentTermsNote: null });
+    expect(saved.rows).toHaveLength(2);
+  });
+
+  it("carries a fixed-date milestone deadline onto the generated invoice", async () => {
+    await service.putTerms("proposal-1", {
+      rows: [
+        { kind: "deposit", label: "Deposit", basis: "percent", percentBp: 3000, dueTrigger: "fixed_date", dueDate: "2027-01-15" },
+        { kind: "final", label: "Balance", basis: "remainder", dueTrigger: "on_completion" },
+      ],
+    }, "org-1");
+    const prepared = await service.validateForTransition("proposal-1", "org-1");
+    await service.freezeOnAcceptance({
+      proposalId: "proposal-1", projectId: "project-1", orgId: "org-1",
+      acceptedAt: new Date(), prepared,
+    });
+    await service.billMilestone("milestone-0", "org-1", {});
+    expect(mockCreateInvoice).toHaveBeenCalledWith(
+      expect.objectContaining({ dueDate: "2027-01-15" }),
+      expect.any(String),
+    );
+  });
+
   it("saves fixed defaults above the old nominal cap", async () => {
     const saved = await service.putOrgDefaults("org-1", {
       rows: [

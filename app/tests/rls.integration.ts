@@ -2321,6 +2321,16 @@ describe("live organization row-level security", () => {
         })
       );
       expect(stamped.count).toBe(1);
+      // Org B cannot reserve org A's milestone on its invoice (FK checks
+      // bypass RLS; the scope guard trigger enforces org/project match).
+      await expect(
+        inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().invoice.update({
+            where: { id: invoiceForPaymentB },
+            data: { billingMilestoneId: milestoneS102 },
+          })
+        )
+      ).rejects.toThrow();
     } finally {
       await adminClient.job
         .update({ where: { id: jobA }, data: { sourceProposalId: null } })
