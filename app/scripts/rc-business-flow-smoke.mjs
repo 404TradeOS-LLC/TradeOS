@@ -232,9 +232,18 @@ try {
     const status = response?.status() ?? 0;
     const finalUrl = dispatchPage.url();
     const finalOrigin = new URL(finalUrl);
-    const bodyText = await dispatchPage.locator("body").innerText();
     const expectedTexts = Array.isArray(expectedText) ? expectedText : [expectedText];
-    const passed = status > 0 && status < 400 && bodyText.trim().length > 0 && expectedTexts.every((text) => bodyText.includes(text)) && !bodyText.includes("Couldn't load dispatch data") && finalOrigin.protocol === "https:" && finalOrigin.origin === parsedBaseUrl.origin && finalOrigin.pathname !== "/login";
+    // innerText reflects CSS text-transform (the portal eyebrow renders
+    // "CUSTOMER PORTAL"), and a bare read right after navigation can race
+    // the refetch; settle on the expected text case-insensitively first.
+    await dispatchPage.waitForFunction(
+      (texts) => texts.every((text) =>
+        document.body.innerText.toLowerCase().includes(text.toLowerCase())),
+      expectedTexts,
+      { timeout: 30_000 },
+    ).catch(() => {});
+    const bodyText = await dispatchPage.locator("body").innerText();
+    const passed = status > 0 && status < 400 && bodyText.trim().length > 0 && expectedTexts.every((text) => bodyText.toLowerCase().includes(text.toLowerCase())) && !bodyText.includes("Couldn't load dispatch data") && finalOrigin.protocol === "https:" && finalOrigin.origin === parsedBaseUrl.origin && finalOrigin.pathname !== "/login";
     results.push({ name, route, finalUrl, status, bodyTextLength: bodyText.trim().length, passed });
     if (!passed) throw new Error(`${name} failed smoke check: status=${status}, finalUrl=${finalUrl}.`);
   }
