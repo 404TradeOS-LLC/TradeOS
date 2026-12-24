@@ -919,6 +919,16 @@ describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
     // Defaults take the same unpriced path.
     const saved = await service.putOrgDefaults("org-1", { rows, paymentTermsNote: null });
     expect(saved.rows).toHaveLength(2);
+    // Fixed + percent + remainder also validates structurally unpriced.
+    const withRemainder = await service.putOrgDefaults("org-1", {
+      rows: [
+        { kind: "deposit", label: "Deposit", basis: "fixed", fixedCents: 20000, dueTrigger: "on_acceptance" },
+        { kind: "milestone", label: "Progress", basis: "percent", percentBp: 9990, dueTrigger: "manual" },
+        { kind: "final", label: "Balance", basis: "remainder", dueTrigger: "on_completion" },
+      ],
+      paymentTermsNote: null,
+    });
+    expect(withRemainder.rows).toHaveLength(3);
   });
 
   it("carries a fixed-date milestone deadline onto the generated invoice", async () => {

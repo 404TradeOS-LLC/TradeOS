@@ -267,9 +267,9 @@ export function deriveAuthoredSchedule(
   const hasFixed = rows.some((row) => row?.basis === "fixed");
   const hasPercent = rows.some((row) => row?.basis === "percent");
   const hasRemainder = rows.some((row) => row?.basis === "remainder");
-  if (hasFixed && hasPercent && !hasRemainder) {
-    // Mixed fixed+percent without a remainder sums exactly at exactly one
-    // eventual price; no fictional nominal can validate it. Validate the
+  if (hasFixed && hasPercent) {
+    // Mixed fixed+percent (with or without a remainder) allocates against
+    // the eventual price; no fictional nominal can validate it. Validate the
     // structure and defer the exact sum check to pricing (revalidate /
     // send), refusing only packages impossible at any price.
     if (!Array.isArray(rows) || rows.length < 1 || rows.length > MAX_SCHEDULE_ROWS) {
