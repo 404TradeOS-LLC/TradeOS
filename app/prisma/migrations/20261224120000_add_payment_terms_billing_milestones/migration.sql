@@ -150,6 +150,35 @@ CREATE TRIGGER invoices_billing_milestone_scope_guard
 BEFORE INSERT OR UPDATE OF billing_milestone_id, project_id ON public.invoices
 FOR EACH ROW EXECUTE FUNCTION public.guard_invoice_billing_milestone_scope();
 
+-- Same FK-bypasses-RLS class: a milestone's change-order reference must
+-- belong to the plan's org and project, never reserve a foreign CO UUID.
+CREATE OR REPLACE FUNCTION public.guard_billing_milestone_change_order_scope()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $function$
+BEGIN
+  IF NEW.change_order_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1
+    FROM public.change_orders change_order
+    JOIN public.projects project ON project.id = change_order.project_id
+    JOIN public.billing_plans plan ON plan.id = NEW.plan_id
+    WHERE change_order.id = NEW.change_order_id
+      AND project.org_id = NEW.org_id
+      AND plan.org_id = NEW.org_id
+      AND change_order.project_id = plan.project_id
+  ) THEN
+    RAISE EXCEPTION 'change order does not belong to the billing plan org/project'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+
+CREATE TRIGGER billing_milestones_change_order_scope_guard
+BEFORE INSERT OR UPDATE OF change_order_id, plan_id, org_id ON public.billing_milestones
+FOR EACH ROW EXECUTE FUNCTION public.guard_billing_milestone_change_order_scope();
+
 ALTER TABLE public.proposal_payment_terms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.proposal_payment_terms FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.proposal_payment_schedule_rows ENABLE ROW LEVEL SECURITY;

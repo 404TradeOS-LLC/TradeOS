@@ -940,6 +940,20 @@ describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
     );
   });
 
+  it("mark-due after waive refuses; waive after mark-due succeeds", async () => {
+    await service.putTerms("proposal-1", TERMS, "org-1");
+    const prepared = await service.validateForTransition("proposal-1", "org-1");
+    await service.freezeOnAcceptance({
+      proposalId: "proposal-1", projectId: "project-1", orgId: "org-1",
+      acceptedAt: new Date(), prepared,
+    });
+    const due = await service.markMilestoneDue("milestone-1", "org-1");
+    expect(due.status).toBe("due");
+    const waived = await service.waiveMilestone("milestone-1", "org-1", "Scope removed");
+    expect(waived.status).toBe("waived");
+    await expect(service.markMilestoneDue("milestone-1", "org-1")).rejects.toMatchObject({ statusCode: 409 });
+  });
+
   it("saves fixed defaults above the old nominal cap", async () => {
     const saved = await service.putOrgDefaults("org-1", {
       rows: [

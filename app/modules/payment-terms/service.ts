@@ -628,6 +628,15 @@ export class PaymentTermsService {
     };
   }
 
+  /** Row lock serializing milestone transitions (bill/mark-due/waive). */
+  private async lockMilestone(milestoneId: string): Promise<void> {
+    if (typeof this.db.$queryRaw !== "function") return;
+    await this.db.$queryRaw(Prisma.sql`
+      SELECT id FROM public.billing_milestones
+      WHERE id = CAST(${milestoneId} AS uuid) FOR UPDATE
+    `);
+  }
+
   private async milestoneOrThrow(milestoneId: string, orgId: string) {
     const milestone = await this.db.billingMilestone.findFirst({
       where: { id: milestoneId, orgId },
@@ -648,12 +657,7 @@ export class PaymentTermsService {
     actor: { userId?: string; role?: string } = {},
   ): Promise<{ milestone: BillingMilestoneDTO; invoiceId: string; replayed: boolean }> {
     return runInDatabaseTransaction(basePrisma, async () => {
-      if (typeof this.db.$queryRaw === "function") {
-        await this.db.$queryRaw(Prisma.sql`
-          SELECT id FROM public.billing_milestones
-          WHERE id = CAST(${milestoneId} AS uuid) FOR UPDATE
-        `);
-      }
+      await this.lockMilestone(milestoneId);
       const milestone = await this.milestoneOrThrow(milestoneId, orgId);
       if (milestone.status === "waived" || milestone.status === "void") {
         throw new ApiError(409, `Billing milestone "${milestone.label}" is ${milestone.status} and cannot be billed`);
@@ -773,6 +777,8 @@ export class PaymentTermsService {
 
   /** Contractor marks a milestone due (manual trigger / early visibility). */
   async markMilestoneDue(milestoneId: string, orgId: string, actorUserId?: string): Promise<BillingMilestoneDTO> {
+    return runInDatabaseTransaction(basePrisma, async () => {
+    await this.lockMilestone(milestoneId);
     const milestone = await this.milestoneOrThrow(milestoneId, orgId);
     if (["waived", "void", "paid"].includes(milestone.status)) {
       throw new ApiError(409, `Billing milestone "${milestone.label}" is ${milestone.status} and cannot be marked due`);
@@ -788,6 +794,7 @@ export class PaymentTermsService {
       milestoneId: milestone.id,
     });
     return this.milestoneDTO(updated);
+    });
   }
 
   /** Waive: contractor-only, reason required, audited; amount stays visible. */
@@ -801,6 +808,8 @@ export class PaymentTermsService {
     if (trimmed.length < 3 || trimmed.length > 500) {
       throw new ApiError(400, "Waiving a milestone requires a reason (3-500 characters)");
     }
+    return runInDatabaseTransaction(basePrisma, async () => {
+    await this.lockMilestone(milestoneId);
     const milestone = await this.milestoneOrThrow(milestoneId, orgId);
     if (milestone.status === "paid" || milestone.status === "partially_paid") {
       throw new ApiError(409, `Billing milestone "${milestone.label}" has recorded payments and cannot be waived`);
@@ -826,6 +835,7 @@ export class PaymentTermsService {
       amountCents: Number(milestone.amountCents),
     });
     return this.milestoneDTO(updated);
+    });
   }
 
   /**
