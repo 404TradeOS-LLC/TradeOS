@@ -205,30 +205,49 @@ export class PaymentTermsService {
     }
   }
 
+  /**
+   * Serialize terms replacement against acceptance: lock the proposal row
+   * (acceptance commits through a conditional update on it) before reading
+   * editable state, inside the same transaction as the terms write.
+   */
+  private async lockProposal(proposalId: string): Promise<void> {
+    if (typeof this.db.$queryRaw !== "function") return;
+    await this.db.$queryRaw(Prisma.sql`
+      SELECT id FROM public.proposals
+      WHERE id = CAST(${proposalId} AS uuid) FOR UPDATE
+    `);
+  }
+
   /** Whole-package replace (spec §9): one request, one validation, atomic. */
   async putTerms(proposalId: string, input: PaymentTermsInput, orgId?: string): Promise<PaymentTermsDTO> {
-    const scope = await this.proposalScope(proposalId, orgId);
-    this.assertEditable(scope);
-    const note = normalizeNote(input.paymentTermsNote);
-    const derived = deriveAuthoredSchedule(dollarsToCents(scope.finalPrice), input);
-    await this.persistTerms(scope, derived.rows, derived.totalCents, note);
-    return {
-      proposalId,
-      totalCents: derived.totalCents,
-      paymentTermsNote: note,
-      rows: derived.rows,
-      legacy: false,
-      depositWarning: derived.depositWarning,
-    };
+    return runInDatabaseTransaction(basePrisma, async () => {
+      await this.lockProposal(proposalId);
+      const scope = await this.proposalScope(proposalId, orgId);
+      this.assertEditable(scope);
+      const note = normalizeNote(input.paymentTermsNote);
+      const derived = deriveAuthoredSchedule(dollarsToCents(scope.finalPrice), input);
+      await this.persistTerms(scope, derived.rows, derived.totalCents, note);
+      return {
+        proposalId,
+        totalCents: derived.totalCents,
+        paymentTermsNote: note,
+        rows: derived.rows,
+        legacy: false,
+        depositWarning: derived.depositWarning,
+      };
+    });
   }
 
   async deleteTerms(proposalId: string, orgId?: string): Promise<void> {
-    const scope = await this.proposalScope(proposalId, orgId);
-    this.assertEditable(scope);
-    await this.db.proposalPaymentTerms.deleteMany({ where: { proposalId, orgId: scope.orgId } });
-    await this.db.proposal.update({
-      where: { id: proposalId },
-      data: { paymentScheduleJson: Prisma.DbNull, updatedAt: new Date() },
+    return runInDatabaseTransaction(basePrisma, async () => {
+      await this.lockProposal(proposalId);
+      const scope = await this.proposalScope(proposalId, orgId);
+      this.assertEditable(scope);
+      await this.db.proposalPaymentTerms.deleteMany({ where: { proposalId, orgId: scope.orgId } });
+      await this.db.proposal.update({
+        where: { id: proposalId },
+        data: { paymentScheduleJson: Prisma.DbNull, updatedAt: new Date() },
+      });
     });
   }
 
@@ -326,8 +345,12 @@ export class PaymentTermsService {
 
   /** Persist a re-derived package after a finalPrice edit lands. */
   async applyRevalidatedTerms(proposalId: string, prepared: PreparedAcceptanceTerms, orgId?: string): Promise<void> {
-    const scope = await this.proposalScope(proposalId, orgId);
-    await this.persistTerms(scope, prepared.rows, prepared.totalCents, prepared.paymentTermsNote);
+    return runInDatabaseTransaction(basePrisma, async () => {
+      await this.lockProposal(proposalId);
+      const scope = await this.proposalScope(proposalId, orgId);
+      this.assertEditable(scope);
+      await this.persistTerms(scope, prepared.rows, prepared.totalCents, prepared.paymentTermsNote);
+    });
   }
 
   /** Copy authored terms onto a duplicated proposal, revalidated (spec §5). */
@@ -433,22 +456,36 @@ export class PaymentTermsService {
     if (!delegatesAvailable(this.db)) return [];
     const take = Math.min(Math.max(Math.trunc(limit) || 50, 1), 100);
     const now = new Date();
-    const milestones = await this.db.billingMilestone.findMany({
-      where: {
-        orgId,
-        invoiceId: null,
-        amountCents: { gt: 0n },
-        status: { notIn: ["waived", "void", "paid"] },
-        OR: [
-          { dueAt: { not: null } },
-          { status: "due" },
-          { dueTrigger: "fixed_date", dueDate: { lte: now } },
-        ],
-      },
+    // Deposit priority applies in selection, before the limit: deposits
+    // fill first (oldest first), then the rest — sorting a truncated
+    // subset could never recover a deposit crowded out by older rows.
+    const dueWhere: Prisma.BillingMilestoneWhereInput = {
+      orgId,
+      invoiceId: null,
+      amountCents: { gt: 0n },
+      status: { notIn: ["waived", "void", "paid"] },
+      OR: [
+        { dueAt: { not: null } },
+        { status: "due" },
+        { dueTrigger: "fixed_date", dueDate: { lte: now } },
+      ],
+    };
+    const deposits = await this.db.billingMilestone.findMany({
+      where: { ...dueWhere, kind: "deposit" },
       include: { plan: { select: { projectId: true, proposalId: true } } },
       orderBy: [{ dueAt: "asc" }, { dueDate: "asc" }, { createdAt: "asc" }],
       take,
     });
+    const rest =
+      deposits.length < take
+        ? await this.db.billingMilestone.findMany({
+            where: { ...dueWhere, kind: { not: "deposit" } },
+            include: { plan: { select: { projectId: true, proposalId: true } } },
+            orderBy: [{ dueAt: "asc" }, { dueDate: "asc" }, { createdAt: "asc" }],
+            take: take - deposits.length,
+          })
+        : [];
+    const milestones = [...deposits, ...rest] as typeof deposits;
     if (milestones.length === 0) return [];
     const projectIds = [...new Set(milestones.map((milestone) => milestone.plan.projectId))];
     const projects = await this.db.project.findMany({
@@ -946,8 +983,19 @@ export class PaymentTermsService {
     // Defaults have no proposal price yet: validate structure with the
     // unpriced derivation (no nominal-price cap on fixed rows) so a broken
     // template is refused at save time, not on the next proposal.
-    const rows = defaults.rows ?? [];
-    deriveAuthoredSchedule(null, { rows });
+    const derived = deriveAuthoredSchedule(null, { rows: defaults.rows ?? [] });
+    // Persist normalized rows (kind/dueTrigger defaults applied) so a
+    // deposit saved without dueTrigger hydrates as on_acceptance, not manual.
+    const rows: PaymentTermsRowInput[] = derived.rows.map((row) => ({
+      kind: row.kind,
+      label: row.label,
+      basis: row.basis,
+      percentBp: row.percentBp,
+      fixedCents: row.fixedCents,
+      dueTrigger: row.dueTrigger,
+      dueDate: row.dueDate,
+      notes: row.notes,
+    }));
     const note = normalizeNote(defaults.paymentTermsNote);
     // Serialize with the workspace-settings / company-profile writers:
     // same organization-row lock, read-merge-replace inside it, so a

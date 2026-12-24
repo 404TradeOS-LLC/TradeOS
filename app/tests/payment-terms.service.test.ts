@@ -141,10 +141,14 @@ const mockPrisma: Record<string, unknown> = {
     }),
   },
   billingMilestone: {
-    findMany: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+    findMany: jest.fn(async ({ where, take }: { where: Record<string, unknown>; take?: number }) =>
       state.milestones
         .filter(
           (row) =>
+            (where.kind === undefined ||
+              (typeof where.kind === "string"
+                ? row.kind === where.kind
+                : row.kind !== (where.kind as { not: string }).not)) &&
             row.orgId === where.orgId &&
             row.invoiceId === null &&
             Number(row.amountCents) > 0 &&
@@ -158,7 +162,8 @@ const mockPrisma: Record<string, unknown> = {
         .map((row) => ({
           ...row,
           plan: { projectId: state.plan?.projectId, proposalId: state.plan?.proposalId },
-        })),
+        }))
+        .slice(0, take ?? Number.MAX_SAFE_INTEGER),
     ),
     findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) => {
       const found = state.milestones.find(
@@ -857,6 +862,41 @@ describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
     await service.recomputeForInvoice(billed.invoiceId, "org-1");
     expect(row.status).toBe("due");
     expect(row.invoiceId).toBeNull();
+  });
+
+  it("refuses terms replacement on an accepted proposal", async () => {
+    state.proposal.status = "accepted";
+    await expect(service.putTerms("proposal-1", TERMS, "org-1")).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.deleteTerms("proposal-1", "org-1")).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("applies deposit priority before the due-milestone limit", async () => {
+    await service.putTerms("proposal-1", TERMS, "org-1");
+    const prepared = await service.validateForTransition("proposal-1", "org-1");
+    await service.freezeOnAcceptance({
+      proposalId: "proposal-1", projectId: "project-1", orgId: "org-1",
+      acceptedAt: new Date(), prepared,
+    });
+    // Progress + balance due as well; limit 1 must still return the deposit.
+    for (const row of state.milestones) {
+      row.status = "due";
+      row.dueAt = new Date();
+    }
+    const due = await service.listDueMilestones("org-1", 1);
+    expect(due).toHaveLength(1);
+    expect(due[0].kind).toBe("deposit");
+  });
+
+  it("persists normalized defaults so a deposit keeps on_acceptance", async () => {
+    await service.putOrgDefaults("org-1", {
+      rows: [
+        { kind: "deposit", label: "Deposit", basis: "percent", percentBp: 3000 },
+        { kind: "final", label: "Balance", basis: "remainder", dueTrigger: "on_completion" },
+      ],
+      paymentTermsNote: null,
+    });
+    const read = await service.getOrgDefaults("org-1");
+    expect(read?.rows[0].dueTrigger).toBe("on_acceptance");
   });
 
   it("saves fixed defaults above the old nominal cap", async () => {

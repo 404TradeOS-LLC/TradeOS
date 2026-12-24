@@ -29,7 +29,7 @@ export function PaymentTermsDefaultsForm({ defaults }: { defaults: PaymentTermsD
           percentBp: row.percentBp ?? null,
           fixedCents: row.fixedCents ?? null,
           amountCents: 0,
-          dueTrigger: row.dueTrigger ?? "manual",
+          dueTrigger: row.dueTrigger ?? (row.kind === "deposit" ? "on_acceptance" : "manual"),
           dueDate: row.dueDate ?? null,
           notes: row.notes ?? null,
         })),
