@@ -160,6 +160,14 @@ async function createFieldJob(page) {
   await page.locator('input[name="jobType"]').fill("RC lifecycle verification");
   await page.locator('textarea[name="description"]').fill("Sanitized RC lifecycle job used to verify scheduling, dispatch, technician travel, arrival, and completion.");
   await page.locator('input[name="estimatedDurationMinutes"]').fill("120");
+  // The service-address section renders only after its load settles; a
+  // visibility probe during loading skips the address fills and browser
+  // validation then blocks submit before any POST fires.
+  await page.waitForFunction(
+    () => !document.body.innerText.includes("Loading service addresses"),
+    undefined,
+    { timeout: 30_000 },
+  );
   const city = page.locator('input[name="city"]');
   if (await city.isVisible().catch(() => false)) {
     // The golden customer has no saved service address and the project
@@ -173,7 +181,13 @@ async function createFieldJob(page) {
 
   const responsePromise = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/proxy/jobs", { timeout: 60_000 });
   await page.getByRole("button", { name: "Create job and open Dispatch" }).click();
-  const response = await responsePromise;
+  const response = await responsePromise.catch(async (error) => {
+    const alert = await page.locator('[role="alert"]').first().innerText().catch(() => "");
+    const invalid = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("input:invalid, select:invalid, textarea:invalid"))
+        .map((element) => element.getAttribute("name") || element.tagName));
+    throw new Error(`Create job POST never fired; alert=${JSON.stringify(alert)} invalidFields=${JSON.stringify(invalid)} (${error.message})`);
+  });
   const responseText = await response.text();
   if (!response.ok()) throw new Error(`Create job UI returned HTTP ${response.status()}: ${responseText}`);
   const job = JSON.parse(responseText);
