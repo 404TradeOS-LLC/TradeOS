@@ -2,6 +2,7 @@ import { basePrisma } from "../db/client";
 import { logError, logWarn } from "./logging";
 import {
   buildDependencySignals,
+  performanceBudgetSummary,
   sloRegistrySummary,
   type SloDependencySignal,
 } from "./slo";
@@ -57,6 +58,10 @@ export interface ReadinessPayload {
   slo: {
     journeys: ReturnType<typeof sloRegistrySummary>;
     dependencies: SloDependencySignal[];
+    // S094 additive performance-budget registry (p50/p95 budgets, sample
+    // floors, regression owners). Registry constants only, same leakage
+    // contract as the journey summary above.
+    performanceBudgets: ReturnType<typeof performanceBudgetSummary>;
   };
 }
 
@@ -64,6 +69,7 @@ function sloReadinessSummary(checks: ReadinessPayload["checks"]): ReadinessPaylo
   return {
     journeys: sloRegistrySummary(),
     dependencies: buildDependencySignals(checks),
+    performanceBudgets: performanceBudgetSummary(),
   };
 }
 

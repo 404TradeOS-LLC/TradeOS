@@ -17,6 +17,7 @@ import {
 } from "./lib/evidence-artifacts.mjs";
 import { isAcceptedS052AdminRole } from "./lib/s052-admin-role.mjs";
 import { assessGapRecords } from "./lib/s081-pricing-policy.mjs";
+import { INSTANCE_COLD_GAP, assessVerdicts } from "./lib/s094-performance.mjs";
 
 const outDir = process.env.BETA_EVIDENCE_DIR || "../artifacts/beta-evidence";
 const summaryPath = process.env.GITHUB_STEP_SUMMARY;
@@ -84,6 +85,7 @@ const s067ScheduleVisitEvidence = await readJsonIfPresent(path.join(outDir, "s06
 const s076SloEvidence = await readJsonIfPresent(path.join(outDir, "s076-slo-report.json"));
 const s077OperatorEvidence = await readJsonIfPresent(path.join(outDir, "s077-operator-report.json"));
 const s081PricingPolicyEvidence = await readJsonIfPresent(path.join(outDir, "s081-pricing-policy-report.json"));
+const s094PerformanceEvidence = await readJsonIfPresent(path.join(outDir, "s094-performance-report.json"));
 
 const viewportReports = {};
 for (const viewport of viewports) {
@@ -119,7 +121,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -1036,6 +1038,35 @@ const boundedScenarioGates = {
     ],
     screenshots: [],
   },
+  s094: {
+    label: "S094",
+    shaMessage: "deployment identity: S094 certification requires exact SHA correlation",
+    evidence: s094PerformanceEvidence,
+    reportFile: "s094-performance-report.json",
+    staleMessage: "performance evidence: S094 performance report is stale or belongs to another run",
+    passMessage: "performance evidence: S094 critical workflow performance budgets report did not pass",
+    checkPrefix: "performance evidence: S094 check",
+    // Budgets are measured on the synthetic TEST Org owner only; no
+    // tenant record or screenshot surface. Canonical capture + tenant
+    // isolation still run and must pass overall.
+    probes: [],
+    checks: [
+      "stagingTargetVerified",
+      "ownerIdentityVerified",
+      "readyPerformanceBudgetsExact",
+      "readyPerformanceBudgetsLeakageNegative",
+      "journeyBudgetsPassed",
+      "costbookColdBudgetPassed",
+      "costbookWarmBudgetPassed",
+      "costbookConcurrentBudgetPassed",
+      "renderedLoadingBudgetsPassed",
+      "forcedBreachFailsClosed",
+      "belowFloorIsNoData",
+      "instanceColdGapRecorded",
+      "reportLeakageNegative",
+    ],
+    screenshots: [],
+  },
 };
 
 if (boundedScenarioGates[scenario]) {
@@ -1170,6 +1201,22 @@ if (boundedScenarioGates[scenario]) {
       scenarioFailures.push(`pricing policy evidence: S081 ${problem}`);
     }
   }
+  if (scenario === "s094") {
+    // Every budget verdict must reproduce from its retained raw samples
+    // at/above its sample floor (no_data never passes), and the
+    // instance-cold gap must be retained exact.
+    for (const problem of assessVerdicts(s094PerformanceEvidence?.verdicts ?? [])) {
+      scenarioFailures.push(`performance evidence: S094 ${problem}`);
+    }
+    const gaps = s094PerformanceEvidence?.gaps ?? [];
+    if (gaps.length !== 1 || gaps[0]?.code !== INSTANCE_COLD_GAP.code || gaps[0]?.detail !== INSTANCE_COLD_GAP.detail) {
+      scenarioFailures.push("performance evidence: S094 instance-cold gap was not recorded exact");
+    }
+    if (s094PerformanceEvidence?.thresholdFixtures?.forcedBreach?.status !== "breach" ||
+        s094PerformanceEvidence?.thresholdFixtures?.belowFloor?.status !== "no_data") {
+      scenarioFailures.push("performance evidence: S094 threshold fixtures did not fail closed");
+    }
+  }
   if (gate.evidence?.result !== "PASS") {
     scenarioFailures.push(gate.passMessage);
   }
@@ -1248,6 +1295,7 @@ const metadata = {
     s076SloEvidence: scenario === "s076" ? (s076SloEvidence?.result ?? "FAIL") : null,
     s077OperatorEvidence: scenario === "s077" ? (s077OperatorEvidence?.result ?? "FAIL") : null,
     s081PricingPolicyEvidence: scenario === "s081" ? (s081PricingPolicyEvidence?.result ?? "FAIL") : null,
+    s094PerformanceEvidence: scenario === "s094" ? (s094PerformanceEvidence?.result ?? "FAIL") : null,
     viewports: Object.fromEntries(viewports.map((viewport) => [viewport.width, viewportResult(viewport.name)])),
   },
   screenshotCount: captured.length,

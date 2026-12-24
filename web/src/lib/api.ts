@@ -1091,7 +1091,7 @@ export function searchKnowledge(token: string, input: { query: string; type?: "a
   return apiFetch<KnowledgeSearchResult[]>(`/api/v1/knowledge/search?${params.toString()}`, { token });
 }
 
-export function getProject(token: string, id: string) {
+export function getProject(token: string, id: string, signal?: AbortSignal) {
   return apiFetch<
     Project & {
       customer: Customer | null;
@@ -1105,7 +1105,7 @@ export function getProject(token: string, id: string) {
       tasks: ProjectTask[];
       jobs: JobSummary[];
     }
-  >(`/api/v1/projects/${id}`, { token }).then((project) => ({
+  >(`/api/v1/projects/${id}`, { token, signal }).then((project) => ({
     ...project,
     status: normalizeStatus(project.status, legacyProjectStatusMap, projectStatuses, "lead"),
     estimates: project.estimates.map((estimate) => ({ ...estimate, status: normalizeStatus(estimate.status, legacyEstimateStatusMap, estimateStatuses, "draft") })),

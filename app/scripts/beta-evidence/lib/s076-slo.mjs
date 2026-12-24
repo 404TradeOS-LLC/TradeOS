@@ -125,9 +125,16 @@ export function assessReadySlo(payload, { forbiddenStrings = [] } = {}) {
   const leakageProblems = [];
 
   const slo = payload?.slo;
-  if (!sameKeys(slo, ["dependencies", "journeys"])) {
-    registryProblems.push("ready slo summary must carry exactly { journeys, dependencies }");
+  // S094 added the performanceBudgets registry beside journeys/dependencies;
+  // its exact budget table is assessed by lib/s094-performance.mjs, while
+  // this assessor requires its presence and leakage-checks the whole slo
+  // subtree below.
+  if (!sameKeys(slo, ["dependencies", "journeys", "performanceBudgets"])) {
+    registryProblems.push("ready slo summary must carry exactly { journeys, dependencies, performanceBudgets }");
     return { registryProblems, dependencyProblems, thresholdProblems, leakageProblems };
+  }
+  if (!Array.isArray(slo.performanceBudgets) || slo.performanceBudgets.length === 0) {
+    registryProblems.push("ready slo performanceBudgets must be a non-empty budget registry array");
   }
 
   const journeys = slo.journeys;

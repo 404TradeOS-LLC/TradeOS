@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CreditCard } from "lucide-react";
 import { SettingsConsole } from "@/components/settings/settings-console";
+import { TodayHeroStylePicker } from "@/components/settings/today-hero-style-picker";
 import { resolveDisplayEnvironment } from "@/lib/runtime-environment";
 import { getAthenaDraftStatus } from "@/components/settings/athena-draft-status";
 import { ATHENA_CAPABILITY_TIMEOUT_MS, getCachedAthenaCapabilities } from "@/lib/cached-org-reads";
@@ -58,6 +59,7 @@ export default async function SettingsPage({
           Billing & Plan
         </Link>
       </div>
+      <TodayHeroStylePicker userScope={persisted?.currentUserId ?? null} />
       <SettingsConsole
         supplierWorkflowIdentity={supplierWorkflowIdentity}
         authSubject={authSubject}
