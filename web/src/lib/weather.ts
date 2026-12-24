@@ -3,7 +3,12 @@ import { type ForecastPeriodCandidate, selectRelevantForecastPeriod } from "@/li
 
 const USER_AGENT = "TradeOS (https://app.404tradeos.com, support@404tradeos.com)";
 const REVALIDATE_SECONDS = 1800;
-const TOTAL_TIMEOUT_MS = 10_000;
+// S094: 2.5s total deadline for both sequential NWS fetches (one shared
+// AbortSignal). Weather is fail-soft decoration inside a Suspense
+// boundary, but the pending stream still delays the document load event
+// the rendered-Today budget measures; 10s let a slow NWS hold it open.
+// A timeout renders the existing "Forecast unavailable" state.
+const TOTAL_TIMEOUT_MS = 2_500;
 
 interface NwsPointsResponse {
   properties?: {

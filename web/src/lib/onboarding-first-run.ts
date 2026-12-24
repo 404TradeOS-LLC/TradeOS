@@ -2,7 +2,8 @@ import "server-only";
 
 import { cookies } from "next/headers";
 import { hasPermission } from "../../../app/domain/contracts";
-import { getOnboardingState, getOrganizationSettings, listEstimateQueue, listProjects } from "@/lib/api";
+import { getOnboardingState, listEstimateQueue, listProjects } from "@/lib/api";
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { getSessionToken } from "@/lib/session";
 import { ONBOARDING_SKIPPED_COOKIE, shouldRedirectToOnboarding } from "./onboarding";
 
@@ -32,7 +33,10 @@ export async function isFirstRunRedirectNeeded(): Promise<boolean> {
 
   try {
     const [settings, projects, estimates, onboarding] = await Promise.all([
-      getOrganizationSettings(token),
+      // Cached read: shares the one settings fetch the (app) layout and
+      // loadTodayData already make this request (React cache() dedupe)
+      // instead of a second uncached backend call on every dashboard load.
+      getCachedOrganizationSettings(token),
       listProjects(token, { limit: 1 }),
       listEstimateQueue(token, { status: "draft,ready", limit: 1 }),
       // A failed state read must not block the bypass: treat it as

@@ -6,7 +6,10 @@ const read = (path: string) => readFile(new URL(path, import.meta.url), "utf8");
 test("all Today entry points share the authenticated loader and interactive experience", async () => {
   for (const route of ["dashboard/page.tsx", "dashboard/needs-you/page.tsx", "dashboard/work/page.tsx"]) {
     const page = await read(`../../app/(app)/${route}`);
-    assert.match(page, route.includes("needs-you") ? /await loadTodayData\(true\)/ : /await loadTodayData\(\)/);
+    // S094: the dashboard overview starts loadTodayData() concurrently
+    // with the first-run gate and awaits the promise after the redirect
+    // decision; the subpages still await the loader directly.
+    assert.match(page, route.includes("needs-you") ? /await loadTodayData\(true\)/ : route === "dashboard/page.tsx" ? /const dataPromise = loadTodayData\(\);[\s\S]*const data = await dataPromise;/ : /await loadTodayData\(\)/);
     assert.match(page, /if \(!data\) return <TodayAccessState/);
     assert.match(page, /TodayExperience\s+data=\{data\}/);
   }
