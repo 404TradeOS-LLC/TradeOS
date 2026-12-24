@@ -157,9 +157,9 @@ async function createFieldJob(page) {
     throw new Error("Service-address loading failed on the Create job UI.");
   }
 
-  await page.locator('[name="jobType"]').fill("RC lifecycle verification");
-  await page.locator('[name="description"]').fill("Sanitized RC lifecycle job used to verify scheduling, dispatch, technician travel, arrival, and completion.");
-  await page.locator('[name="estimatedDurationMinutes"]').fill("120");
+  await page.locator('input[name="jobType"]').fill("RC lifecycle verification");
+  await page.locator('textarea[name="description"]').fill("Sanitized RC lifecycle job used to verify scheduling, dispatch, technician travel, arrival, and completion.");
+  await page.locator('input[name="estimatedDurationMinutes"]').fill("120");
   const city = page.locator('[name="city"]');
   if (await city.isVisible().catch(() => false)) {
     await city.fill("Terre Haute");
