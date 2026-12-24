@@ -1,14 +1,10 @@
 import type { LucideIcon } from "lucide-react";
 import {
-  Activity,
   Bell,
   Bot,
   Briefcase,
   Building2,
-  CreditCard,
   FileStack,
-  Globe,
-  HardDrive,
   KeyRound,
   Palette,
   Receipt,
@@ -18,7 +14,6 @@ import {
   Shield,
   SwatchBook,
   Users,
-  Workflow,
   Wrench,
 } from "lucide-react";
 import { defaultTradeOsSettingsDraft, type TradeOsSettingsDraft } from "@/lib/settings";
@@ -135,7 +130,7 @@ export const settingsSections: SettingsSectionDefinition[] = [
     icon: Settings2,
     keywords: ["timezone", "currency", "theme", "language", "accent"],
     stats: [
-      { label: "Workspace", value: "Production ready", tone: "good" },
+      { label: "Workspace", value: "Organization settings" },
       { label: "Theme", value: initialSettingsDraft.theme },
       { label: "Locale", value: `${initialSettingsDraft.language} / ${initialSettingsDraft.currency}` },
     ],
@@ -234,11 +229,7 @@ export const settingsSections: SettingsSectionDefinition[] = [
     summary: "Contact info, licensing, insurance, and business profile.",
     icon: Building2,
     keywords: ["logo", "address", "phone", "website", "tax", "license", "insurance"],
-    stats: [
-      { label: "Licensing", value: "2 active credentials", tone: "good" },
-      { label: "Insurance", value: "Verified through 2027", tone: "good" },
-      { label: "Website", value: "Connected" },
-    ],
+    stats: [{ label: "Profile", value: "Organization settings" }],
     cards: [
       {
         kind: "assets",
@@ -311,23 +302,14 @@ export const settingsSections: SettingsSectionDefinition[] = [
     summary: "Permission-aware team and access posture.",
     icon: Users,
     keywords: ["users", "seats", "invite", "teammates"],
-    stats: [
-      { label: "Seats", value: "14 / 20" },
-      { label: "Pending invites", value: "3", tone: "warn" },
-      { label: "Last sync", value: "8 minutes ago", tone: "good" },
-    ],
+    stats: [{ label: "Directory", value: "Live membership" }],
     cards: [
       {
         kind: "records",
         id: "team-directory",
         title: "Active Team",
-        description: "Current users, roles, and recent activity.",
-        rows: [
-          { title: "Maya Chen", subtitle: "Owner", meta: "Last active 4 min ago", status: "Verified" },
-          { title: "Chris Romero", subtitle: "Estimator", meta: "Last active 19 min ago", status: "MFA enabled" },
-          { title: "Alyssa Dean", subtitle: "Project Manager", meta: "Last active 1 hr ago", status: "Mobile app" },
-          { title: "Rafael Ortiz", subtitle: "Office Admin", meta: "Invited yesterday", status: "Pending invite" },
-        ],
+        description: "Live organization membership from the current workspace.",
+        rows: [],
       },
     ],
   },
@@ -338,23 +320,14 @@ export const settingsSections: SettingsSectionDefinition[] = [
     summary: "Role policy snapshots and access posture.",
     icon: Scale,
     keywords: ["permissions", "roles", "authorization", "admin"],
-    stats: [
-      { label: "Custom roles", value: "4" },
-      { label: "Restricted actions", value: "12" },
-      { label: "Policy drift", value: "None detected", tone: "good" },
-    ],
+    stats: [{ label: "Profiles", value: "Live membership model" }],
     cards: [
       {
         kind: "records",
         id: "roles-summary",
         title: "Permission Profiles",
-        description: "High-level roles to refine once backend permission endpoints are connected.",
-        rows: [
-          { title: "Owner", subtitle: "Full workspace control", meta: "2 members", status: "All scopes" },
-          { title: "Operations Lead", subtitle: "Projects, documents, AI controls", meta: "3 members", status: "Elevated" },
-          { title: "Estimator", subtitle: "Estimating, proposals, intake", meta: "5 members", status: "Scoped" },
-          { title: "Field Manager", subtitle: "Tasks, photos, site visit execution", meta: "4 members", status: "Scoped" },
-        ],
+        description: "Live role inventory based on the current membership model.",
+        rows: [],
       },
     ],
   },
@@ -728,33 +701,6 @@ export const settingsSections: SettingsSectionDefinition[] = [
     ],
   },
   {
-    id: "templates",
-    title: "Templates",
-    description: "Reusable content blocks and copy systems for consistent output.",
-    summary: "Template families for the full customer document stack.",
-    icon: Workflow,
-    keywords: ["templates", "snippets", "proposal copy"],
-    stats: [
-      { label: "Library status", value: "Stable", tone: "good" },
-      { label: "Shared blocks", value: "28" },
-      { label: "Needs review", value: "2", tone: "warn" },
-    ],
-    cards: [
-      {
-        kind: "records",
-        id: "template-library",
-        sampleData: true,
-        title: "Template Families",
-        description: "Suggested structure until backend template versioning is connected.",
-        rows: [
-          { title: "Storm restoration", subtitle: "Proposal + invoice package", meta: "Updated 2 days ago", status: "Default" },
-          { title: "Retail re-roof", subtitle: "Contract + proposal package", meta: "Updated last week", status: "Published" },
-          { title: "Insurance supplement", subtitle: "Change order + supporting docs", meta: "Updated yesterday", status: "Reviewing" },
-        ],
-      },
-    ],
-  },
-  {
     id: "notifications",
     title: "Communication",
     description: "How teams and customers hear about the work that matters.",
@@ -827,40 +773,6 @@ export const settingsSections: SettingsSectionDefinition[] = [
     ],
   },
   {
-    id: "integrations",
-    title: "Connections",
-    description: "Future-ready connection points for communication, accounting, and infrastructure.",
-    summary: "Connection status across office, comms, accounting, and platform services.",
-    icon: Globe,
-    keywords: ["google", "microsoft", "quickbooks", "stripe", "square", "twilio", "resend", "supabase", "cloudflare", "vercel"],
-    stats: [
-      { label: "Connected", value: "4 / 10" },
-      { label: "Needs attention", value: "2", tone: "warn" },
-      { label: "Last health check", value: "6 min ago", tone: "good" },
-    ],
-    cards: [
-      {
-        kind: "records",
-        id: "integration-status",
-        sampleData: true,
-        title: "Connection Status",
-        description: "Scaffolded surfaces for future OAuth and token-based integrations.",
-        rows: [
-          { title: "Google Workspace", subtitle: "Calendar + Drive sync", meta: "Last checked 6 min ago", status: "Connected" },
-          { title: "Microsoft 365", subtitle: "Mail + Calendar", meta: "Not yet configured", status: "Available" },
-          { title: "QuickBooks", subtitle: "Accounting export", meta: "Credentials expiring soon", status: "Needs review" },
-          { title: "Stripe", subtitle: "Payments + billing", meta: "Sandbox connected", status: "Connected" },
-          { title: "Square", subtitle: "Field collection", meta: "Not configured", status: "Available" },
-          { title: "Twilio", subtitle: "SMS delivery", meta: "Last message 1 hour ago", status: "Connected" },
-          { title: "Resend", subtitle: "Transactional email", meta: "DNS pending", status: "Needs review" },
-          { title: "Supabase", subtitle: "Storage + auth", meta: "Healthy", status: "Connected" },
-          { title: "Cloudflare", subtitle: "DNS + edge services", meta: "Ready to connect", status: "Available" },
-          { title: "Vercel", subtitle: "Deployments + environments", meta: "Preview only", status: "Connected" },
-        ],
-      },
-    ],
-  },
-  {
     id: "api-keys",
     title: "API Keys",
     description: "Token surfaces for service integrations and developer workflows.",
@@ -868,8 +780,7 @@ export const settingsSections: SettingsSectionDefinition[] = [
     icon: KeyRound,
     keywords: ["api keys", "tokens", "credentials", "secret"],
     stats: [
-      { label: "Active tokens", value: "7" },
-      { label: "Expiring soon", value: "2", tone: "warn" },
+      { label: "Issued keys", value: "Not exposed" },
       { label: "Rotation policy", value: initialSettingsDraft.apiTokenPolicy },
     ],
     cards: [
@@ -892,18 +803,6 @@ export const settingsSections: SettingsSectionDefinition[] = [
           }),
         ],
       },
-      {
-        kind: "records",
-        id: "api-key-inventory",
-        sampleData: true,
-        title: "Issued Credentials",
-        description: "Placeholder inventory to wire to key-management endpoints later.",
-        rows: [
-          { title: "Estimate Engine Worker", subtitle: "Server-to-server", meta: "Created Jun 20, 2026", status: "Rotates in 14d" },
-          { title: "Mobile Capture Beta", subtitle: "Internal app token", meta: "Created Jun 12, 2026", status: "Active" },
-          { title: "QuickBooks Sync", subtitle: "Integration token", meta: "Created May 30, 2026", status: "Expiring soon" },
-        ],
-      },
     ],
   },
   {
@@ -915,8 +814,7 @@ export const settingsSections: SettingsSectionDefinition[] = [
     keywords: ["security", "password", "mfa", "sessions", "login history", "devices"],
     stats: [
       { label: "MFA", value: initialSettingsDraft.mfaRequired ? "Required" : "Optional", tone: "good" },
-      { label: "Sessions", value: "23 active" },
-      { label: "Risk posture", value: "Low", tone: "good" },
+      { label: "Sessions", value: "Not exposed" },
     ],
     cards: [
       {
@@ -962,101 +860,6 @@ export const settingsSections: SettingsSectionDefinition[] = [
           }),
         ],
       },
-      {
-        kind: "records",
-        id: "security-devices",
-        sampleData: true,
-        title: "Device Management",
-        description: "Recent devices and sessions to eventually back with live auth data.",
-        rows: [
-          { title: "Maya's MacBook Pro", subtitle: "Chrome on macOS", meta: "Indianapolis, IN", status: "Current session" },
-          { title: "Chris's iPad", subtitle: "Safari on iPadOS", meta: "Carmel, IN", status: "Verified" },
-          { title: "Unknown Windows device", subtitle: "Edge on Windows 11", meta: "Louisville, KY", status: "Review" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "billing",
-    title: "Billing",
-    description: "Commercial overview for seats, usage, storage, and invoices.",
-    summary: "Plan posture and future SaaS billing visibility.",
-    icon: CreditCard,
-    keywords: ["billing", "plan", "usage", "ai consumption", "storage", "invoice"],
-    stats: [
-      { label: "Current plan", value: "RC1 Pro" },
-      { label: "Seats", value: "14 / 20" },
-      { label: "Upcoming invoice", value: "$1,248 on Jul 15" },
-    ],
-    cards: [
-      {
-        kind: "status",
-        id: "billing-usage",
-        sampleData: true,
-        title: "Usage Snapshot",
-        description: "Placeholder billing data until live subscription endpoints are available.",
-        items: [
-          { label: "Current plan", value: "RC1 Pro", description: "Priority support, AI estimating, advanced documents." },
-          { label: "Seats", value: "14 of 20", description: "6 seats available before overage pricing." },
-          { label: "AI consumption", value: "$612 / $1,800", description: "34% of monthly AI budget consumed." },
-          { label: "Storage", value: "128 GB / 250 GB", description: "Photos and documents dominate usage." },
-          { label: "Upcoming invoices", value: "$1,248 on Jul 15", description: "Includes sandbox Stripe billing trial." },
-        ],
-      },
-    ],
-  },
-  {
-    id: "backups",
-    title: "Backups",
-    description: "Recovery posture and data export readiness.",
-    summary: "Snapshot cadence, retention, and export health.",
-    icon: HardDrive,
-    keywords: ["backup", "restore", "retention", "export"],
-    stats: [
-      { label: "Last backup", value: "23 min ago", tone: "good" },
-      { label: "Retention", value: "30 days" },
-      { label: "Restore test", value: "Passed Jul 1", tone: "good" },
-    ],
-    cards: [
-      {
-        kind: "records",
-        id: "backup-history",
-        sampleData: true,
-        title: "Backup Timeline",
-        description: "Recovery scaffolding ready for infrastructure-backed status data.",
-        rows: [
-          { title: "Nightly workspace snapshot", subtitle: "Full database + documents manifest", meta: "Completed 23 min ago", status: "Healthy" },
-          { title: "Weekly restore validation", subtitle: "Sandbox recovery verification", meta: "Completed Jul 1", status: "Passed" },
-          { title: "CostBook export package", subtitle: "Regional pricing snapshot", meta: "Completed yesterday", status: "Ready" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "audit-log",
-    title: "Audit Log",
-    description: "A searchable timeline of what changed and who changed it.",
-    summary: "Visibility into configuration changes and access events.",
-    icon: Activity,
-    keywords: ["audit", "history", "logs", "who changed"],
-    stats: [
-      { label: "Events today", value: "38" },
-      { label: "Critical actions", value: "3", tone: "warn" },
-      { label: "Retention", value: "1 year" },
-    ],
-    cards: [
-      {
-        kind: "records",
-        id: "audit-events",
-        sampleData: true,
-        title: "Recent Activity",
-        description: "Recent administrative events ready to connect to backend audit endpoints.",
-        rows: [
-          { title: "AI budget updated", subtitle: "Changed from $1,500 to $1,800", meta: "Maya Chen • 22 min ago", status: "Settings" },
-          { title: "QuickBooks token rotated", subtitle: "Integration credentials refreshed", meta: "Chris Romero • 3 hrs ago", status: "Security" },
-          { title: "New estimator invited", subtitle: "Rafael Ortiz added to Team", meta: "Alyssa Dean • yesterday", status: "Team" },
-        ],
-      },
     ],
   },
   {
@@ -1067,24 +870,22 @@ export const settingsSections: SettingsSectionDefinition[] = [
     icon: Wrench,
     keywords: ["version", "environment", "git commit", "build", "database", "feature flags", "health"],
     stats: [
-      { label: "Release channel", value: "RC1" },
-      { label: "Health", value: "Nominal", tone: "good" },
-      { label: "Flags", value: "6 loaded" },
+      { label: "Health", value: "Not exposed" },
     ],
     cards: [
       {
         kind: "status",
         id: "developer-metadata",
         title: "Runtime Metadata",
-        description: "Server-provided build details plus placeholders for deeper platform telemetry.",
+        description: "Server-provided build details. Values not exposed by a diagnostics source are labelled as such.",
         items: [
-          { label: "Version", value: "0.1.0", description: "Frontend package version." },
-          { label: "Environment", value: "Development", description: "Current Next.js runtime environment." },
-          { label: "Git commit", value: "local-dev", description: "Wire to deployment environment variables." },
-          { label: "Build number", value: "2026.07.03-rc1", description: "Placeholder build identifier." },
-          { label: "Database version", value: "Awaiting API", description: "Expose via backend diagnostics endpoint." },
-          { label: "Feature flags", value: "project-workspace, ai-estimate-assist, estimate-compare", description: "Representative flag inventory." },
-          { label: "Health status", value: "Nominal", tone: "good", description: "App shell, proxy, and document surfaces responding." },
+          { label: "Version", value: "Not exposed", description: "Shown from server metadata when available." },
+          { label: "Environment", value: "Not exposed", description: "Shown from server metadata when available." },
+          { label: "Git commit", value: "Not exposed", description: "Shown from deployment metadata when available." },
+          { label: "Build number", value: "Not exposed", description: "Shown from deployment metadata when available." },
+          { label: "Database version", value: "Not exposed", description: "No diagnostics source exposes this yet." },
+          { label: "Feature flags", value: "Not exposed", description: "No diagnostics source exposes this yet." },
+          { label: "Health status", value: "Not exposed", description: "No live health claim is shown until a diagnostics source exposes it." },
         ],
       },
     ],

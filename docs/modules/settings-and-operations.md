@@ -347,7 +347,7 @@ Settings uses the repository's request-scoped Prisma transaction boundary. A pri
 
 ## Frontend surfaces
 
-- `/settings` is the contractor-facing Control Center. It opens on Pricing and prioritizes Company, Pricing, Estimating, Team & Access, Communication, Athena, and Connections before Advanced/admin tooling.
+- `/settings` is the contractor-facing Control Center. It opens on Pricing and prioritizes Company, Pricing, Estimating, Team & Access, Communication, and Athena before Advanced/admin tooling.
 - `/settings/billing` remains the dedicated live subscription surface.
 - internal admin HTML surface at `/admin`
 
@@ -357,7 +357,7 @@ The backend `PATCH /settings` controller validates the complete organization-set
 
 Pricing remains a defaults surface, not a competing Costbook. Labor/markup/overhead/profit/waste/material/supplier defaults can be configured here, but Costbook provenance remains authoritative for price trust and Settings does not upgrade stale, placeholder, or unverified supplier data. The labor rate and markup percent saved here must be non-negative numbers: the settings service rejects a negative value with a 400 instead of writing it, and the estimate engine treats any negative value already stored as unset rather than applying it to pricing.
 
-Schema cards marked `sampleData` remain clearly labeled and are grouped under Advanced/admin where appropriate. Runtime metadata reports missing diagnostics as not exposed/unavailable rather than synthesizing a healthy state.
+Settings shows no sample-data sections or invented records: Templates, Connections, Billing, Backups, and Audit Log scaffold sections were removed (Dec 24, 2026) until live backends exist; `/settings/billing` remains the dedicated live subscription surface, and live ABC controls remain under Pricing. API Keys and Security keep only their live policy fields, with issued-key/session inventories reported as not exposed. Runtime metadata reports missing diagnostics as not exposed/unavailable rather than synthesizing a healthy state.
 
 The Team & Access section uses the existing permission-aware membership/role response. It does not enable or integrate the separate staging-gated Team & Time workspace.
 
