@@ -910,7 +910,20 @@ export class PaymentTermsService {
       where: { planId: plan.id, orgId: input.orgId, dueTrigger: input.trigger, status: "scheduled" },
       data: { status: "due", dueAt: input.at },
     });
-    return updated.count;
+    // Already-invoiced milestones keep their financial status but still
+    // record the trigger: voiding that invoice later must restore due,
+    // not scheduled, or the balance vanishes from the due queue.
+    const stamped = await this.db.billingMilestone.updateMany({
+      where: {
+        planId: plan.id,
+        orgId: input.orgId,
+        dueTrigger: input.trigger,
+        status: { in: ["invoiced", "partially_paid"] },
+        dueAt: null,
+      },
+      data: { dueAt: input.at },
+    });
+    return updated.count + stamped.count;
   }
 
   /** Org defaults (D5) from OrganizationSettings.settingsJson.paymentTermsDefaults. */

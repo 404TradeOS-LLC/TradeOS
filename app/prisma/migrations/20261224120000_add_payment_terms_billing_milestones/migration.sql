@@ -235,7 +235,10 @@ CREATE POLICY billing_milestones_job_trigger_update_policy ON public.billing_mil
 FOR UPDATE USING (
   org_id = (SELECT public.current_app_org_id())
   AND (SELECT public.current_app_role()) = 'technician'
-  AND status = 'scheduled'
+  AND (
+    status = 'scheduled'
+    OR (status IN ('invoiced', 'partially_paid') AND due_at IS NULL)
+  )
   AND due_trigger IN ('on_job_start', 'on_completion')
   AND EXISTS (
     SELECT 1
@@ -252,7 +255,7 @@ FOR UPDATE USING (
 ) WITH CHECK (
   org_id = (SELECT public.current_app_org_id())
   AND (SELECT public.current_app_role()) = 'technician'
-  AND status = 'due'
+  AND status IN ('due', 'invoiced', 'partially_paid')
   AND due_at IS NOT NULL
   AND due_trigger IN ('on_job_start', 'on_completion')
   AND EXISTS (
@@ -296,7 +299,15 @@ SET search_path = ''
 AS $function$
 BEGIN
   IF public.current_app_role() = 'technician' THEN
-    IF OLD.status <> 'scheduled' OR NEW.status <> 'due' OR NEW.due_at IS NULL
+    IF NOT (
+         (OLD.status = 'scheduled' AND NEW.status = 'due')
+         OR (
+           OLD.status IN ('invoiced', 'partially_paid')
+           AND NEW.status = OLD.status
+           AND OLD.due_at IS NULL
+         )
+       )
+       OR NEW.due_at IS NULL
        OR NEW.id IS DISTINCT FROM OLD.id
        OR NEW.org_id IS DISTINCT FROM OLD.org_id
        OR NEW.plan_id IS DISTINCT FROM OLD.plan_id

@@ -193,7 +193,17 @@ const mockPrisma: Record<string, unknown> = {
     updateMany: jest.fn(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
       let count = 0;
       for (const row of state.milestones) {
-        if (row.planId === where.planId && row.dueTrigger === where.dueTrigger && row.status === where.status) {
+        const statusClause = where.status as string | { in: string[] };
+        const statusMatches =
+          typeof statusClause === "string"
+            ? row.status === statusClause
+            : statusClause.in.includes(String(row.status));
+        if (
+          row.planId === where.planId &&
+          row.dueTrigger === where.dueTrigger &&
+          statusMatches &&
+          (where.dueAt === undefined || row.dueAt === where.dueAt)
+        ) {
           Object.assign(row, data);
           count += 1;
         }
@@ -822,6 +832,31 @@ describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
     expect(credit?.unappliedCents).toBe(0);
     plan = await service.getBillingPlanForProject("project-1", "org-1");
     expect(plan!.milestones.find((row) => row.amountCents === -10000)?.unappliedCents).toBe(0);
+  });
+
+  it("stamps dueAt on already-invoiced milestones when the job trigger fires", async () => {
+    await service.putTerms("proposal-1", TERMS, "org-1");
+    const prepared = await service.validateForTransition("proposal-1", "org-1");
+    await service.freezeOnAcceptance({
+      proposalId: "proposal-1", projectId: "project-1", orgId: "org-1",
+      acceptedAt: new Date(), prepared,
+    });
+    state.jobs.push({ id: "job-1", orgId: "org-1", projectId: "project-1", sourceProposalId: "proposal-1" });
+    // Bill the completion milestone before the job completes.
+    const billed = await service.billMilestone("milestone-2", "org-1", {});
+    const at = new Date("2026-12-24T12:00:00Z");
+    const fired = await service.fireJobTrigger({
+      jobId: "job-1", projectId: "project-1", orgId: "org-1", trigger: "on_completion", at,
+    });
+    expect(fired).toBe(1);
+    const row = state.milestones.find((entry) => entry.id === "milestone-2")!;
+    expect(row.status).toBe("invoiced");
+    expect(row.dueAt).toEqual(at);
+    // Voiding the invoice restores due (trigger recorded), not scheduled.
+    state.invoices.find((entry) => entry.id === billed.invoiceId)!.status = "void";
+    await service.recomputeForInvoice(billed.invoiceId, "org-1");
+    expect(row.status).toBe("due");
+    expect(row.invoiceId).toBeNull();
   });
 
   it("saves fixed defaults above the old nominal cap", async () => {

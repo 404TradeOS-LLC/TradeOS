@@ -2294,6 +2294,33 @@ describe("live organization row-level security", () => {
         })
       );
       expect(dueTransition.count).toBe(1);
+      // Already-invoiced completion milestone: technician stamps due_at
+      // only, financial status preserved.
+      const invoicedMilestoneS102 = "10000000-0000-0000-0000-000000000156";
+      await adminClient.billingMilestone.create({
+        data: {
+          id: invoicedMilestoneS102,
+          orgId: orgA,
+          planId: planS102,
+          sortOrder: 2,
+          kind: "milestone",
+          label: "Progress on completion",
+          amountCents: 10000n,
+          dueTrigger: "on_completion",
+          status: "invoiced",
+        },
+      });
+      const stamped = await inSession(technicianUser, orgA, "technician", async () =>
+        currentTransaction().billingMilestone.updateMany({
+          where: {
+            id: invoicedMilestoneS102,
+            status: { in: ["invoiced", "partially_paid"] },
+            dueAt: null,
+          },
+          data: { dueAt: new Date() },
+        })
+      );
+      expect(stamped.count).toBe(1);
     } finally {
       await adminClient.job
         .update({ where: { id: jobA }, data: { sourceProposalId: null } })
