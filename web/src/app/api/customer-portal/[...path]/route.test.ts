@@ -7,7 +7,7 @@ import * as portalProxy from "../../../../lib/customer-portal-proxy.ts";
 import { shouldRejectProxyMutation } from "../../../../lib/proxy-origin.ts";
 
 // Behavioral coverage for the S055 repair: POST through the portal
-// catch-all forwards only the three backend portal-session mutations
+// catch-all forwards only the four backend portal-session mutations (incl. S103 invoice pay)
 // (proposal accept/decline, contract sign) with the JSON body and the
 // server-side portal-session header, behind the same-origin mutation
 // guard. Every other POST stays 405 (S068/S069 certified negatives),

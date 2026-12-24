@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 112,
+  "count": 113,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",
@@ -115,6 +115,7 @@
     "20261223160000_add_organization_pricing_policy",
     "20261224010000_add_document_email_outbox_kinds",
     "20261224020000_add_totp_full_implementation",
-    "20261224030000_add_athena_conversations"
+    "20261224030000_add_athena_conversations",
+    "20261224090000_add_portal_payments_s103"
   ]
 }

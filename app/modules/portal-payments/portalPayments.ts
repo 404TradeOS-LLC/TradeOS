@@ -59,3 +59,117 @@ export function checkoutIdempotencyKey(attemptId: string): string {
 export function refundIdempotencyKey(refundId: string): string {
   return `tradeos-refund-${refundId}`;
 }
+export function onboardingIdempotencyKey(orgId: string): string {
+  return `tradeos-connect-account-${orgId}`;
+}
+
+/** Fail-closed config (design §9/§13): sandbox flag + test key + test
+ * webhook secret + never production. Live keys are refused outright —
+ * the livemode fence stays OFF until Billy's explicit live word. */
+export function requirePortalPaymentsConfig(env: NodeJS.ProcessEnv = process.env): {
+  secretKey: string;
+  webhookSecret: string;
+} | null {
+  if (!portalPaymentsEnabled(env)) return null;
+  const webhookSecret = env.STRIPE_CONNECT_WEBHOOK_SECRET?.trim() ?? "";
+  if (!webhookSecret.startsWith("whsec_")) return null;
+  return { secretKey: env.STRIPE_CONNECT_SECRET_KEY!.trim(), webhookSecret };
+}
+
+/** Decimal dollars (string/number from Prisma) -> integer cents, exact. */
+export function dollarsToCents(value: string | number): number {
+  const text = typeof value === "number" ? value.toFixed(2) : value.trim();
+  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(text);
+  if (!match) throw new Error(`Cannot convert amount to cents: ${text}`);
+  const cents = Number(match[2]) * 100 + Number((match[3] ?? "").padEnd(2, "0"));
+  return match[1] === "-" ? -cents : cents;
+}
+export function centsToDollars(cents: number): string {
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(cents);
+  return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+}
+
+export const PAYABLE_INVOICE_STATUSES = ["sent", "viewed", "partially_paid", "overdue"] as const;
+export function invoicePayable(status: string): boolean {
+  return (PAYABLE_INVOICE_STATUSES as readonly string[]).includes(status);
+}
+
+export type RefundDecision =
+  | { ok: true; amountCents: number }
+  | { ok: false; reason: "not_integer_cents" | "below_minimum" | "exceeds_net_collected" };
+
+/** Refund may not exceed net collected (collected - prior succeeded/pending refunds). */
+export function decideRefund(collectedCents: number, priorRefundCents: number, requestedCents?: number): RefundDecision {
+  const net = collectedCents - priorRefundCents;
+  const amount = requestedCents ?? net;
+  if (!Number.isInteger(amount)) return { ok: false, reason: "not_integer_cents" };
+  if (amount <= 0) return { ok: false, reason: "below_minimum" };
+  if (amount > net) return { ok: false, reason: "exceeds_net_collected" };
+  return { ok: true, amountCents: amount };
+}
+
+/** Express onboarding status derivation from a Stripe account object. */
+export function deriveOnboardingStatus(account: {
+  charges_enabled?: boolean;
+  payouts_enabled?: boolean;
+  details_submitted?: boolean;
+  requirements?: { currently_due?: string[]; disabled_reason?: string | null } | null;
+}): "pending" | "complete" | "restricted" | "disabled" {
+  if (account.requirements?.disabled_reason) return "disabled";
+  if (account.charges_enabled && account.payouts_enabled) return "complete";
+  if (account.details_submitted && (account.requirements?.currently_due?.length ?? 0) > 0) return "restricted";
+  return "pending";
+}
+
+export type ConnectEventAction =
+  | "record_payment" // confirmed success (card, or ACH async success)
+  | "processing" // ACH initiated, not settled; balance must not move
+  | "failed"
+  | "expired"
+  | "refund_confirmed"
+  | "dispute_opened"
+  | "dispute_closed"
+  | "account_updated"
+  | "ignore";
+
+/** Classify a Connect webhook event; payment_status distinguishes ACH. */
+export function classifyConnectEvent(type: string, object: Record<string, unknown>): ConnectEventAction {
+  switch (type) {
+    case "checkout.session.completed":
+      return object.payment_status === "paid" ? "record_payment" : "processing";
+    case "checkout.session.async_payment_succeeded":
+      return "record_payment";
+    case "checkout.session.async_payment_failed":
+    case "payment_intent.payment_failed":
+      return "failed";
+    case "checkout.session.expired":
+      return "expired";
+    case "charge.refunded":
+      return "refund_confirmed";
+    case "charge.dispute.created":
+      return "dispute_opened";
+    case "charge.dispute.closed":
+      return "dispute_closed";
+    case "account.updated":
+      return "account_updated";
+    default:
+      return "ignore";
+  }
+}
+
+/** Attempt status after a webhook action, or null = no transition (monotonic). */
+export function nextAttemptStatus(
+  current: PortalPaymentAttemptStatus,
+  action: ConnectEventAction,
+): PortalPaymentAttemptStatus | null {
+  const target: Partial<Record<ConnectEventAction, PortalPaymentAttemptStatus>> = {
+    record_payment: "succeeded",
+    processing: "processing",
+    failed: "failed",
+    expired: "expired",
+  };
+  const to = target[action];
+  if (!to || to === current) return null;
+  return canTransition(current, to) ? to : null;
+}
