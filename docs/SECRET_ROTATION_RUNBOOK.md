@@ -71,7 +71,8 @@ Actions → "Secret rotation (CI-generated)" → Run workflow, from
 `main` (branch dispatches are refused). Inputs:
 
 - `secret_name` — allowlist only: `EMAIL_OUTBOX_SEALING_KEY`,
-  `CRON_SECRET`, `ABC_CATALOG_READ_DATABASE_URL`,
+  `TOTP_SECRET_ENCRYPTION_KEY`, `CRON_SECRET`,
+  `ABC_CATALOG_READ_DATABASE_URL`,
   `PRODUCTION_STORAGE_VERIFY_DATABASE_URL`,
   `KNOWLEDGE_IMPORTER_DATABASE_URL`. Extend the allowlist
   only by PR.
@@ -125,6 +126,26 @@ separately (GitHub sync targets are refused for this secret):
    so nothing could be sealed under them). For later rotations with
    pending rows, extend the workflow allowlist by PR before rotating —
    do not rotate blind over undrained rows.
+
+## TOTP_SECRET_ENCRYPTION_KEY procedure
+
+Dedicated AES-256-GCM key sealing enrolled TOTP secrets (dark-flagged
+TOTP; design 2026-12-21). Staging and production values must stay
+distinct; GitHub sync targets are refused.
+
+1. Initial placement only: dispatch `TOTP_SECRET_ENCRYPTION_KEY` →
+   `vercel-preview-staging`, format `base64-32-bytes`, confirmation
+   `ROTATE_TOTP_SECRET_ENCRYPTION_KEY`; redeploy staging; run the TOTP
+   synthetic evidence. Then the same for `vercel-production` before
+   production enrollment is ever enabled.
+2. **Never bare-rotate once anyone is enrolled.** Overwriting the
+   current key without preserving it strands every enrolled secret
+   (break-glass for all). Rotation requires first preserving the
+   current value as `TOTP_SECRET_ENCRYPTION_KEY_PREVIOUS` inside CI
+   (value masked, never seen) — that workflow extension must land by
+   PR before any post-enrollment rotation. Losing the key entirely =
+   documented break-glass per enrolled user; there is no recovery
+   endpoint.
 
 ## CRON_SECRET procedure
 

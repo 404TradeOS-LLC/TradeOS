@@ -658,3 +658,13 @@ TEST Org fixtures and passed against staging (run 51486932772; details
 in `docs/operations/S048_BETA_ONBOARDING_EXECUTION_RECORD.md`). A
 confirming dispatch from `main` after the repair merges is still owed;
 S048 remains IN_REVIEW on its founder-owned PENDING rows.
+## TOTP two-factor, dark-flagged (2026-12-23)
+
+App-level TOTP implemented behind `TOTP_ENROLLMENT_ENABLED` /
+`TOTP_ENFORCEMENT_ENABLED` (both default off, nobody enrolled, no
+production enablement): additive migration
+`20261224020000_add_totp_full_implementation`, local-login challenge
+and Supabase `session_id`-bound proof, org `mfa_policy` default
+`optional`. Enablement still requires staging migration + evidence,
+key placement, Billy-approved production migration, and Billy's own
+enrollment custody step.

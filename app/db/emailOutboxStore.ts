@@ -70,6 +70,7 @@ export async function enqueueEmailOutbox(
         token: input.payload.token ?? "",
         expiresAt: new Date(input.payload.expiresAt ?? 0),
         role: input.payload.role,
+        notice: input.payload.notice,
       });
   const sealed = sealEmailOutboxPayload(input.kind, dedupeKey, {
     ...input.payload,

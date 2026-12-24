@@ -83,3 +83,12 @@ export interface InviteTeamMemberResult {
   expiresAt: Date;
   inviteToken?: string;
 }
+
+/** Password proved, second factor still owed. No session is issued. */
+export interface MfaChallengeResult {
+  mfaRequired: true;
+  challengeToken: string;
+  expiresAt: string;
+}
+
+export type LoginResult = AuthSessionResult | MfaChallengeResult;

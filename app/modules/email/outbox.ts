@@ -100,7 +100,8 @@ export interface EmailOutboxPayload {
   role?: "dispatcher" | "technician";
   /** Document kinds only. */
   document?: EmailDocumentPayload;
-  /** Frozen provider request; absent only until first dispatch freezes it. */
+  /** security_notice only: allowlisted notice label, never a code/secret. */
+  notice?: string;  /** Frozen provider request; absent only until first dispatch freezes it. */
   providerRequest?: EmailProviderRequest;
 }
 
@@ -229,6 +230,7 @@ export function unsealEmailOutboxPayload(
       typeof parsed.to !== "string" || parsed.to.length === 0 ||
       (!bearerShape && !documentShape) ||
       (parsed.role !== undefined && parsed.role !== "dispatcher" && parsed.role !== "technician") ||
+      (parsed.notice !== undefined && (typeof parsed.notice !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(parsed.notice))) ||
       (parsed.providerRequest !== undefined && !isEmailProviderRequest(parsed.providerRequest))
     ) {
       throw new Error("bad sealed payload fields");
@@ -238,6 +240,7 @@ export function unsealEmailOutboxPayload(
       ...(bearerShape ? { token: parsed.token, expiresAt: parsed.expiresAt } : {}),
       ...(documentShape ? { document: parsed.document } : {}),
       ...(parsed.role ? { role: parsed.role } : {}),
+      ...(parsed.notice ? { notice: parsed.notice } : {}),
       ...(parsed.providerRequest ? { providerRequest: parsed.providerRequest } : {}),
     };
   } catch (error) {

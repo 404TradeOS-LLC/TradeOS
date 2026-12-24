@@ -118,6 +118,7 @@ test("a valid invite provisions a new user under the restricted role", async () 
     tokenHash: digest(token), expiresAt: new Date(Date.now() + 60_000),
   } });
   const result = await new AuthService().acceptInvite({ token, password: "synthetic-new-user" });
+  if (!("user" in result)) throw new Error("expected session");
   expect(result).toMatchObject({ role: "dispatcher", organization: { id: orgId }, user: { email: invitedEmail } });
   expect(await admin.organizationMembership.count({ where: { orgId, userId: result.user.id, status: "active" } })).toBe(1);
   expect(await admin.authRefreshToken.count({ where: { orgId, userId: result.user.id } })).toBe(1);
@@ -153,6 +154,7 @@ test("a later session failure rolls back invite claim, user, membership and refr
   expect(await admin.appUser.findUnique({ where: { email: invitedEmail } })).toBeNull();
   // Retry proves the rolled-back token is still usable, without a partial user.
   const result = await new AuthService().acceptInvite({ token, password: "synthetic-retry" });
+  if (!("user" in result)) throw new Error("expected session");
   expect(await admin.organizationMembership.count({ where: { orgId, userId: result.user.id } })).toBe(1);
   expect(await admin.authRefreshToken.count({ where: { orgId, userId: result.user.id } })).toBe(1);
 }, 30_000);

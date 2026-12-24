@@ -317,3 +317,14 @@ unreleased until reviewed and staged.
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): a non-UUID path parameter now returns `400 Validation failed` before the controller; this is input validation only and changes no role, permission, or tenant-access rule. A well-formed UUID belonging to another organization still follows the existing authorization path.
+
+## TOTP two-factor, dark-flagged (2026-12-23)
+
+App-level TOTP implemented behind `TOTP_ENROLLMENT_ENABLED` /
+`TOTP_ENFORCEMENT_ENABLED` (both default off, nobody enrolled, no
+production enablement): additive migration
+`20261224020000_add_totp_full_implementation`, local-login challenge
+and Supabase `session_id`-bound proof, org `mfa_policy` default
+`optional`. Enablement still requires staging migration + evidence,
+key placement, Billy-approved production migration, and Billy's own
+enrollment custody step.

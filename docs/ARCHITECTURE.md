@@ -298,3 +298,14 @@ behavior until protected staging acceptance and merge are complete.
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters on these routes are rejected with the central Zod `400 Validation failed` before the controller runs, instead of reaching Prisma's UUID columns and returning a generic `500`. Well-formed UUIDs, authorization, and tenant scoping are unchanged.
+
+## TOTP two-factor, dark-flagged (2026-12-23)
+
+App-level TOTP implemented behind `TOTP_ENROLLMENT_ENABLED` /
+`TOTP_ENFORCEMENT_ENABLED` (both default off, nobody enrolled, no
+production enablement): additive migration
+`20261224020000_add_totp_full_implementation`, local-login challenge
+and Supabase `session_id`-bound proof, org `mfa_policy` default
+`optional`. Enablement still requires staging migration + evidence,
+key placement, Billy-approved production migration, and Billy's own
+enrollment custody step.

@@ -243,10 +243,11 @@ describe("GAP-FOREIGN-TOTP: user_totp_credentials is self-only", () => {
     expect(deleted.count).toBe(1);
   });
 
-  it("login with an enabled TOTP credential hits the scaffold gate (501), not a silent bypass", async () => {
-    await expect(
-      new AuthService().login({ email: victimEmail, password: victimPassword })
-    ).rejects.toMatchObject({ statusCode: 501 });
+  it("login with an enabled TOTP credential returns a challenge, never a session (501 retired)", async () => {
+    const result = await new AuthService().login({ email: victimEmail, password: victimPassword });
+    expect(result).toMatchObject({ mfaRequired: true });
+    expect(result).not.toHaveProperty("token");
+    expect(result).not.toHaveProperty("refreshToken");
   });
 });
 
@@ -358,6 +359,7 @@ describe("GAP-FOREIGN-RESET: password_reset_tokens is self / login-lookup only",
       email: resetEmail,
       password: "synthetic-new-password",
     });
+    if (!("user" in session)) throw new Error("expected session");
     expect(session.user.id).toBe(resetUser);
   }, 30_000);
 });

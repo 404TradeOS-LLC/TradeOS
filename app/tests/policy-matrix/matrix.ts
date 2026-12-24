@@ -520,6 +520,40 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
   },
   {
+    table: "auth_mfa_challenges",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "auth_mfa_challenges_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "auth_mfa_challenges_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "auth_mfa_challenges_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "TOTP full implementation (dark-flagged): self-only / self-or-login-lookup forced RLS; behavioral coverage in app/tests/totp-rls.integration.ts, matrix cells pending.",
+  },
+  {
+    table: "auth_mfa_sessions",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "auth_mfa_sessions_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "auth_mfa_sessions_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "TOTP full implementation (dark-flagged): self-only / self-or-login-lookup forced RLS; behavioral coverage in app/tests/totp-rls.integration.ts, matrix cells pending.",
+  },
+  {
+    table: "auth_security_events",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "auth_security_events_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "auth_security_events_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "TOTP full implementation (dark-flagged): self-only / self-or-login-lookup forced RLS; behavioral coverage in app/tests/totp-rls.integration.ts, matrix cells pending.",
+  },
+  {
     table: "auth_refresh_tokens",
     rls: true,
     forceRls: true,
@@ -1885,6 +1919,17 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     ],
     coverage: "pending",
     pendingReason: "No policies (deny-all for app role); access only via SECURITY DEFINER wrappers / service plane. Behavioral cells pending Suite A extension.",
+  },
+  {
+    table: "user_totp_recovery_codes",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "user_totp_recovery_codes_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "user_totp_recovery_codes_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "TOTP full implementation (dark-flagged): self-only / self-or-login-lookup forced RLS; behavioral coverage in app/tests/totp-rls.integration.ts, matrix cells pending.",
   },
   {
     table: "user_totp_credentials",

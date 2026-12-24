@@ -6,6 +6,11 @@ export interface AuthClaims {
   email?: string;
   orgId?: string;
   role?: string;
+  /** Local-plane MFA proof: minted only by a session that passed TOTP challenge. */
+  mfa?: boolean;
+  /** Supabase session_id (surfaced for auth_mfa_sessions binding; never logged). */
+  sessionId?: string;
+  aal?: string;
   iss?: string;
   aud?: string | string[];
   exp?: number;
@@ -92,6 +97,9 @@ export function verifyAuthToken(token: string, secret: string): AuthClaims {
   if (payload.role !== undefined && typeof payload.role !== "string") {
     throw new ApiError(401, "JWT payload has invalid role claim");
   }
+  if (payload.mfa !== undefined && typeof payload.mfa !== "boolean") {
+    throw new ApiError(401, "JWT payload has invalid mfa claim");
+  }
   if (payload.iss !== undefined && typeof payload.iss !== "string") {
     throw new ApiError(401, "JWT payload has invalid issuer claim");
   }
@@ -156,6 +164,8 @@ async function verifySupabaseToken(token: string): Promise<AuthClaims> {
     return {
       sub: payload.sub,
       email: typeof payload.email === "string" ? payload.email : undefined,
+      sessionId: typeof payload.session_id === "string" ? payload.session_id : undefined,
+      aal: typeof payload.aal === "string" ? payload.aal : undefined,
       iss: typeof payload.iss === "string" ? payload.iss : undefined,
       aud: Array.isArray(payload.aud) ? payload.aud.filter((value): value is string => typeof value === "string") : typeof payload.aud === "string" ? payload.aud : undefined,
       exp: payload.exp,

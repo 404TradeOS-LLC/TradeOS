@@ -10,6 +10,7 @@ export const authRouter = Router();
 
 authRouter.post("/signup", authRateLimit, asyncHandler(authController.signup));
 authRouter.post("/login", authRateLimit, asyncHandler(authController.login));
+authRouter.post("/login/totp", authRateLimit, asyncHandler(authController.loginTotp));
 authRouter.post("/refresh", authRateLimit, asyncHandler(authController.refresh));
 authRouter.post("/bootstrap", authRateLimit, asyncHandler(authController.bootstrap));
 authRouter.post("/password-reset/request", authRateLimit, asyncHandler(authController.requestPasswordReset));
