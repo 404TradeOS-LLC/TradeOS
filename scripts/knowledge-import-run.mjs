@@ -189,7 +189,8 @@ export function probeVisibility(runtimeConnection, scrub, runPsql = psqlReadOnly
 }
 
 function fail(message) {
-  console.error(`::error title=Knowledge import BLOCKED::${message}`);
+  const safeMessage = scrubSecrets(typeof message === "string" ? message : String(message));
+  console.error(`::error title=Knowledge import BLOCKED::${safeMessage}`);
   return 1;
 }
 
