@@ -15,7 +15,10 @@
  *   npm run costbook:refresh-47802 -- --supplier LOWES
  */
 import { SUPPLIER_PRICES_47802 } from "../modules/costbook/supplierPrices47802";
-import { refreshSupplierPrice } from "../modules/costbook/supplierPriceRefresh";
+import {
+  refreshSupplierPrice,
+  type JonesCollectionCatalogCache,
+} from "../modules/costbook/supplierPriceRefresh";
 
 function argValue(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
@@ -39,8 +42,9 @@ async function main(): Promise<void> {
   }
 
   const outcomes = [];
+  const jonesCollectionCache: JonesCollectionCatalogCache = new Map();
   for (const row of rows) {
-    outcomes.push(await refreshSupplierPrice(row));
+    outcomes.push(await refreshSupplierPrice(row, { jonesCollectionCache }));
   }
 
   const summary = {
