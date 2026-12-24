@@ -33,10 +33,7 @@ export function TotpSecurity({ initialStatus }: { initialStatus: TotpStatus | nu
   const [graceDays, setGraceDays] = useState(14);
 
   useEffect(() => {
-    if (!pending) {
-      setQrDataUrl(null);
-      return;
-    }
+    if (!pending) return;
     let cancelled = false;
     QRCode.toDataURL(pending.otpauthUri, { width: 220, margin: 1 })
       .then((url) => {
@@ -156,7 +153,7 @@ export function TotpSecurity({ initialStatus }: { initialStatus: TotpStatus | nu
       ) : pending ? (
         <section className="rounded-xl border border-border bg-card p-5">
           <h3 className="font-semibold text-foreground">Scan with your authenticator app</h3>
-          {qrDataUrl ? (
+          {pending && qrDataUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={qrDataUrl} alt="Two-factor enrollment QR code" className="mt-3 rounded-lg bg-white p-2" width={220} height={220} />
           ) : null}
