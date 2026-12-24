@@ -15,8 +15,8 @@ import { ApiError } from "./errorHandler";
  * transaction itself is identical on either pool — same session
  * variables, same forced RLS, same rollback-on-error-response rule.
  * (GET /settings can lazily adopt a brand profile; that write is
- * transactional and org-scoped on either pool, as it already is when
- * concurrent instances serve it today.)
+ * conditional per field — it only fills still-null fields — so running
+ * beside a settings PATCH on the other pool cannot overwrite a save.)
  */
 const FANOUT_GET_PATHS = new Set([
   "/api/v1/settings",

@@ -24,6 +24,8 @@ import { ONBOARDING_SKIPPED_COOKIE, shouldRedirectToOnboarding } from "./onboard
  * Once onboarding completes, the created draft estimate makes the org
  * non-empty, so the redirect clears itself without stored state.
  */
+const SUMMARY_WAIT_TIMEOUT_MS = 1500;
+
 export async function isFirstRunRedirectNeeded(): Promise<boolean> {
   const cookieStore = await cookies();
   if (cookieStore.get(ONBOARDING_SKIPPED_COOKIE)?.value === "1") return false;
@@ -39,7 +41,13 @@ export async function isFirstRunRedirectNeeded(): Promise<boolean> {
     // no extra backend call; a failed or zero summary falls through to
     // the full count check exactly as before (fail-open preserved, and
     // an assigned-only technician summary of zero never suppresses it).
-    const summary = await getCachedDispatchSummary(token).catch(() => null);
+    // Bounded wait (CodeRabbit on PR #1601): the signal caps only this
+    // gate's wait via withSignal — the shared fetch keeps running for
+    // loadTodayData — and a timeout falls through to the count checks.
+    const summary = await getCachedDispatchSummary(
+      token,
+      AbortSignal.timeout(SUMMARY_WAIT_TIMEOUT_MS),
+    ).catch(() => null);
     if (summary && summary.activeJobs > 0) return false;
 
     const [settings, projects, estimates, onboarding] = await Promise.all([
