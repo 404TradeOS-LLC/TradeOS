@@ -105,10 +105,25 @@ describe("F3 supplier price refresh fetcher", () => {
     expect(outcome).toMatchObject({ status: "unverifiable", code: "branch_variant_required" });
   });
 
-  it("refuses collection-page identifiers and title mismatches", async () => {
+  it("refuses unresolvable identifiers and title mismatches", async () => {
+    // A non-product, non-collection URL never resolves and never fetches.
+    const fetchFn = jest.fn() as unknown as typeof fetch;
+    const contact = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/pages/contact" },
+      { now, fetchFn }
+    );
+    expect(contact).toMatchObject({ status: "unverifiable", code: "identifier_not_product_page" });
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    // A collection catalog with no exact-title product does not resolve.
     const collection = await refreshSupplierPrice(
       { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/aggregates" },
-      { now, fetchFn: fetchReturning({}) }
+      {
+        now,
+        fetchFn: fetchReturning({
+          products: [{ title: "#53 Crushed Limestone", handle: "53-crushed-limestone" }],
+        }),
+      }
     );
     expect(collection).toMatchObject({ status: "unverifiable", code: "identifier_not_product_page" });
 
@@ -120,6 +135,313 @@ describe("F3 supplier price refresh fetcher", () => {
       }),
     });
     expect(mismatch).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
+  });
+
+  it("resolves a collection-page row by unique exact title, then verifies the product", async () => {
+    const urls: string[] = [];
+    const fetchFn = jest.fn(async (url: string) => {
+      urls.push(url);
+      const payload = url.includes("/products.json")
+        ? {
+            products: [
+              { title: '8" Half Corner Block', handle: "8-half-corner-block" },
+              { title: '8" 3 Hole Block', handle: "8-3-hole-block" },
+            ],
+          }
+        : {
+            title: '8" 3 Hole Block',
+            variants: [
+              { title: "Washington", price: 230, available: true },
+              { title: "Terre Haute", price: 256, available: true },
+            ],
+          };
+      return { ok: true, status: 200, text: async () => JSON.stringify(payload) };
+    }) as unknown as typeof fetch;
+    const outcome = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" },
+      { now, fetchFn }
+    );
+    expect(outcome).toMatchObject({
+      status: "verified",
+      price: 2.56,
+      provenance: "terre_haute_variant",
+      sourceUrl: "https://jonesandsons.com/products/8-3-hole-block",
+    });
+    expect(urls).toEqual([
+      "https://jonesandsons.com/collections/concrete-block/products.json?limit=250&page=1",
+      "https://jonesandsons.com/products/8-3-hole-block.js",
+    ]);
+  });
+
+  it("refuses an ambiguous collection title instead of picking a product", async () => {
+    const outcome = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" },
+      {
+        now,
+        fetchFn: fetchReturning({
+          products: [
+            { title: '8" 3 Hole Block', handle: "8-3-hole-block" },
+            { title: '8" 3 Hole Block', handle: "8-3-hole-block-lw" },
+          ],
+        }),
+      }
+    );
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
+  });
+
+  it("preserves ambiguity when a duplicate catalog entry has an invalid handle", async () => {
+    // A duplicate exact-title entry with handle: null must not be
+    // silently discarded: that would leave one match and verify a
+    // price the catalog never uniquely identified.
+    const fetchFn = fetchReturning({
+      products: [
+        { title: '8" 3 Hole Block', handle: "8-3-hole-block" },
+        { title: '8" 3 Hole Block', handle: null },
+      ],
+    });
+    const outcome = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" },
+      { now, fetchFn }
+    );
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "invalid_response" });
+    // Exactly one request (the catalog): if the invalid duplicate were
+    // discarded, the surviving entry would trigger a product fetch.
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts the collection-scoped product URL form as a direct handle", async () => {
+    const outcome = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        sourceUrl: "https://jonesandsons.com/collections/concrete-block/products/8-3-hole-block",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: '8" 3 Hole Block',
+          variants: [{ title: "Default Title", price: 256, available: true }],
+        }),
+      }
+    );
+    expect(outcome).toMatchObject({
+      status: "verified",
+      price: 2.56,
+      sourceUrl: "https://jonesandsons.com/products/8-3-hole-block",
+    });
+  });
+
+  it("shares one collection catalog fetch across rows via the run cache", async () => {
+    let catalogFetches = 0;
+    const productUrls: string[] = [];
+    const fetchFn = jest.fn(async (url: string) => {
+      const isCatalog = url.includes("/products.json");
+      if (isCatalog) {
+        catalogFetches += 1;
+      } else {
+        productUrls.push(url);
+      }
+      const payload = isCatalog
+        ? { products: [{ title: '8" 3 Hole Block', handle: "8-3-hole-block" }] }
+        : {
+            title: '8" 3 Hole Block',
+            variants: [{ title: "Default Title", price: 256, available: true }],
+          };
+      return { ok: true, status: 200, text: async () => JSON.stringify(payload) };
+    }) as unknown as typeof fetch;
+    const jonesCollectionCache = new Map();
+    const row = { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" };
+    const first = await refreshSupplierPrice(row, { now, fetchFn, jonesCollectionCache });
+    const second = await refreshSupplierPrice(
+      { ...row, productKey: "JONES-BLOCK-8-3HOLE-2" },
+      { now, fetchFn, jonesCollectionCache }
+    );
+    // Both rows verify from the shared catalog, each still fetching
+    // its own product; only the catalog fetch is shared.
+    expect(first).toMatchObject({ status: "verified", price: 2.56 });
+    expect(second).toMatchObject({ status: "verified", price: 2.56 });
+    expect(catalogFetches).toBe(1);
+    expect(productUrls).toEqual([
+      "https://jonesandsons.com/products/8-3-hole-block.js",
+      "https://jonesandsons.com/products/8-3-hole-block.js",
+    ]);
+  });
+
+  it("does not fetch a catalog for a normalized-unit collection row", async () => {
+    const fetchFn = jest.fn() as unknown as typeof fetch;
+    const outcome = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        unit: "LF",
+        sourceUrl: "https://jonesandsons.com/collections/concrete-accessories",
+      },
+      { now, fetchFn }
+    );
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "unit_conversion_unproven" });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("retries a throttled Jones & Sons fetch instead of failing the row", async () => {
+    let calls = 0;
+    const fetchFn = jest.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return { ok: false, status: 429, text: async () => "Too Many Requests" };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            title: '8" 3 Hole Block',
+            variants: [{ title: "Default Title", price: 256, available: true }],
+          }),
+      };
+    }) as unknown as typeof fetch;
+    const outcome = await refreshSupplierPrice(jonesRow, { now, fetchFn });
+    expect(outcome).toMatchObject({ status: "verified", price: 2.56 });
+    expect(calls).toBe(2);
+  });
+
+  it("retries a catalog body-stream failure instead of caching fetch_failed", async () => {
+    // HTTP 200, then the body read throws (connection dropped
+    // mid-stream): the retry boundary must cover body consumption,
+    // or the run cache preserves the failure for every row in the
+    // collection. JSON/schema failures stay non-retryable.
+    let catalogCalls = 0;
+    const fetchFn = jest.fn(async (url: string) => {
+      if (url.includes("/products.json")) {
+        catalogCalls += 1;
+        if (catalogCalls === 1) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => {
+              throw new Error("body stream aborted");
+            },
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({ products: [{ title: '8" 3 Hole Block', handle: "8-3-hole-block" }] }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            title: '8" 3 Hole Block',
+            variants: [{ title: "Default Title", price: 256, available: true }],
+          }),
+      };
+    }) as unknown as typeof fetch;
+    const outcome = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" },
+      { now, fetchFn }
+    );
+    expect(outcome).toMatchObject({ status: "verified", price: 2.56 });
+    expect(catalogCalls).toBe(2);
+
+    // A malformed JSON body is not a network failure: no retry.
+    let badJsonCalls = 0;
+    const badJsonFetch = jest.fn(async () => {
+      badJsonCalls += 1;
+      return { ok: true, status: 200, text: async () => "not json" };
+    }) as unknown as typeof fetch;
+    const badJson = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" },
+      { now, fetchFn: badJsonFetch }
+    );
+    expect(badJson).toMatchObject({ status: "unverifiable", code: "fetch_failed" });
+    expect(badJsonCalls).toBe(1);
+  });
+
+  it("refuses scoop-priced TON rows but verifies a 2,000-lb scoop and per-ton rows", async () => {
+    // Slate chips (~1,850 lbs) and trap rock (~1,960 lbs) are sold by
+    // the full scoop; their scoop price must not verify as per-TON
+    // (2026-12-24 holdback). Refusal happens before any fetch.
+    const fetchFn = jest.fn() as unknown as typeof fetch;
+    for (const productName of [
+      "Slate Chips - Full Scoop (Approx 1,850 lbs)",
+      "Trap Rock - Full Scoop (Approx 1,960 lbs)",
+    ]) {
+      const outcome = await refreshSupplierPrice(
+        {
+          ...jonesRow,
+          productName,
+          unit: "TON",
+          sourceUrl: "https://jonesandsons.com/collections/aggregates",
+        },
+        { now, fetchFn }
+      );
+      expect(outcome).toMatchObject({ status: "unverifiable", code: "unit_conversion_unproven" });
+    }
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    // A scoop stated at exactly 2,000 lbs is one ton: price verifies.
+    const lGravel = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productName: "L-Gravel - Full Scoop (Approx 2,000 lbs)",
+        unit: "TON",
+        sourceUrl: "https://jonesandsons.com/products/l-gravel-full-scoop-approx-2-000-lbs",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "L-Gravel - Full Scoop (Approx 2,000 lbs)",
+          variants: [{ title: "Default Title", price: 2900, available: true }],
+        }),
+      }
+    );
+    expect(lGravel).toMatchObject({ status: "verified", price: 29, unit: "TON" });
+
+    // The row name may omit "scoop" while the selected Terre Haute
+    // variant is sold by the scoop: the guard applies to the variant
+    // title too, so its scoop price must not verify as per-TON.
+    const variantScoop = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productName: "Slate Chips",
+        unit: "TON",
+        sourceUrl: "https://jonesandsons.com/products/slate-chips",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "Slate Chips",
+          variants: [
+            { title: "Washington / Full Scoop (1,850 lbs)", price: 4000, available: true },
+            { title: "Terre Haute / Full Scoop (1,850 lbs)", price: 4200, available: true },
+          ],
+        }),
+      }
+    );
+    expect(variantScoop).toMatchObject({
+      status: "unverifiable",
+      code: "unit_conversion_unproven",
+    });
+
+    // A selected variant scoop stated at exactly 2,000 lbs is one
+    // ton, so it still verifies.
+    const variantTonScoop = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productName: "L-Gravel",
+        unit: "TON",
+        sourceUrl: "https://jonesandsons.com/products/l-gravel",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "L-Gravel",
+          variants: [{ title: "Terre Haute / Scoop (2,000 lbs)", price: 2900, available: true }],
+        }),
+      }
+    );
+    expect(variantTonScoop).toMatchObject({ status: "verified", price: 29, unit: "TON" });
   });
 
   it("does not match a feet title against the inches version of the same numbers", async () => {

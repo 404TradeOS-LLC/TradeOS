@@ -26,7 +26,14 @@ import type { SupplierPriceObservation } from "./supplierPrices47802";
  *
  * Jones & Sons is the only bulk-price-refreshable source today (Shopify
  * product JSON with exact titles/prices and branch variants where
- * separated). Menards rows with a resolved identifier are identity-
+ * separated). Rows carrying only a collection-page URL (275 of 347)
+ * resolve through that collection's public Shopify catalog
+ * (products.json): exactly one exact-title product resolves the row
+ * to its product handle, which is then verified through the same
+ * product-JSON path; zero or multiple exact matches fail closed.
+ * Collection-scoped product URLs
+ * (/collections/<collection>/products/<handle>, 32 rows) name the
+ * handle directly. Menards rows with a resolved identifier are identity-
  * checked against the live product page instead of returning the old
  * blanket `blocked` outcome; unresolved Menards rows (category-page
  * URLs, or a product page whose identifier segment is not the row's
@@ -117,10 +124,50 @@ const BLOCKED_SUPPLIERS: Record<string, { code: RefreshBlockedCode; message: str
 export interface SupplierPriceRefreshDeps {
   fetchFn?: typeof fetch;
   now?: Date;
+  /**
+   * Run-scoped cache of Jones & Sons collection catalogs (collection
+   * handle -> catalog promise), shared by the scheduled/manual runners
+   * so each collection's products.json is fetched once per run instead
+   * of once per row. Callers that omit it get a per-call cache, which
+   * still bounds a single row to one catalog fetch sequence.
+   */
+  jonesCollectionCache?: JonesCollectionCatalogCache;
 }
 
-const JONES_PRODUCT_HANDLE = /^https:\/\/jonesandsons\.com\/products\/([a-z0-9][a-z0-9-]*)\/?(?:[?#].*)?$/;
+/** One exact-title candidate from a Jones & Sons collection catalog. */
+export interface JonesCollectionCatalogEntry {
+  title: string;
+  handle: string;
+}
+
+export type JonesCollectionCatalogCache = Map<
+  string,
+  Promise<
+    | { ok: true; entries: JonesCollectionCatalogEntry[] }
+    | { ok: false; code: RefreshUnverifiableCode; message: string }
+  >
+>;
+
+// Direct product page, plus the collection-scoped product URL form
+// (/collections/<collection>/products/<handle>) that 32 baseline rows
+// carry — both name the same Shopify product handle.
+const JONES_PRODUCT_HANDLE =
+  /^https:\/\/jonesandsons\.com\/(?:collections\/[a-z0-9][a-z0-9-]*\/)?products\/([a-z0-9][a-z0-9-]*)\/?(?:[?#].*)?$/;
+// Bare collection page: 275 baseline rows carry only this identifier.
+// The row is resolvable only if the collection's public Shopify
+// catalog (products.json) contains exactly one product whose title
+// exactly matches the baseline product name; the resolved handle is
+// then verified through the same product-JSON path as a direct row.
+const JONES_COLLECTION_HANDLE =
+  /^https:\/\/jonesandsons\.com\/collections\/([a-z0-9][a-z0-9-]*)\/?(?:[?#].*)?$/;
+const JONES_HANDLE = /^[a-z0-9][a-z0-9-]*$/;
 const MAX_RESPONSE_BYTES = 2_000_000;
+// Collection catalog pages carry body HTML and image metadata per
+// product, so a 250-product page legitimately exceeds the product
+// cap; the page count cap bounds the total work per collection.
+const MAX_CATALOG_PAGE_BYTES = 10_000_000;
+const CATALOG_PAGE_SIZE = 250;
+const MAX_CATALOG_PAGES = 20;
 
 /**
  * Units where one Shopify variant is one purchase unit, so the variant
@@ -155,6 +202,29 @@ const PURCHASE_UNITS = new Set([
 
 function isPurchaseUnit(unit: string): boolean {
   return PURCHASE_UNITS.has(unit.trim().toUpperCase().replace(/^\$\//, ""));
+}
+
+/**
+ * TON is a purchase unit only for a genuine per-ton offer. Decorative
+ * aggregates sold by the scoop (slate chips ~1,850 lbs, trap rock
+ * ~1,960 lbs) carry a scoop price in a TON row; labelling it per-TON
+ * understates the ton price, and no proven scoop-to-ton conversion is
+ * recorded (2026-12-24 holdback, PR #1582). A scoop stated at exactly
+ * 2,000 lbs (L-Gravel) IS one ton, so its price verifies as-is. Any
+ * other scoop weight — or a scoop with no stated weight — refuses.
+ * Text-based so the same guard runs on the row name before any
+ * network call and on the selected variant title after selection: a
+ * TON row whose name omits "scoop" can still select a scoop variant.
+ */
+function isUnprovenScoopTonText(text: string, unit: string): boolean {
+  if (unit.trim().toUpperCase().replace(/^\$\//, "") !== "TON") {
+    return false;
+  }
+  if (!/\bscoop\b/i.test(text)) {
+    return false;
+  }
+  const pounds = /([\d,]+)\s*lbs?\b/i.exec(text)?.[1];
+  return !pounds || Number(pounds.replace(/,/g, "")) !== 2000;
 }
 
 interface JonesVariant {
@@ -391,6 +461,217 @@ async function refreshMenards(
   };
 }
 
+/**
+ * Fetch one Jones & Sons collection's public Shopify catalog
+ * (products.json, paginated). Only title/handle pairs are kept: the
+ * catalog is an identifier-resolution step, never a price source —
+ * the resolved product is re-fetched and title/variant-checked
+ * through the product-JSON path before any price can verify. The
+ * collection handle comes from the strictly validated row URL and
+ * every catalog handle is charset-validated before it can be
+ * interpolated into a fetch URL, so this is not an SSRF primitive.
+ */
+/**
+ * Jones & Sons is a small retailer storefront and a full-baseline run
+ * fetches it sequentially a few hundred times; a transient 429/5xx or
+ * network error must not fail a whole collection (catalog failures
+ * are cached per run) or a product row. Retry twice with backoff on
+ * throw, 429, or 5xx; any other status returns immediately so a real
+ * 404 still fails closed as fetch_failed.
+ */
+type JonesTextResult =
+  | { ok: true; body: string }
+  | { ok: false; status: number }
+  | { ok: false; oversize: true };
+
+/**
+ * Fetch + body read as one retryable operation: an HTTP 200 whose
+ * body stream fails mid-read is the same transient network failure
+ * as a thrown fetch, and a catalog failure is cached per run, so it
+ * must retry here rather than poison every row in the collection.
+ * Permanent HTTP statuses return immediately (a real 404 fails
+ * closed), an oversize body is a schema failure, and JSON parsing
+ * stays with the caller — none of those retry.
+ */
+async function fetchJonesTextWithRetry(
+  fetchFn: typeof fetch,
+  url: string,
+  maxBytes: number
+): Promise<JonesTextResult> {
+  const backoffMs = [500, 2000];
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= backoffMs.length; attempt += 1) {
+    try {
+      const response = await fetchFn(url, {
+        headers: { accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) {
+        if ((response.status === 429 || response.status >= 500) && attempt < backoffMs.length) {
+          // fall through to backoff and retry
+        } else {
+          return { ok: false, status: response.status };
+        }
+      } else {
+        const body = await response.text();
+        if (body.length > maxBytes) {
+          return { ok: false, oversize: true };
+        }
+        return { ok: true, body };
+      }
+    } catch (error) {
+      lastError = error;
+      if (attempt === backoffMs.length) {
+        throw error;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, backoffMs[attempt]));
+  }
+  throw lastError instanceof Error ? lastError : new Error("Jones & Sons fetch failed.");
+}
+
+async function fetchJonesCollectionCatalog(
+  collectionHandle: string,
+  fetchFn: typeof fetch
+): Promise<
+  | { ok: true; entries: JonesCollectionCatalogEntry[] }
+  | { ok: false; code: RefreshUnverifiableCode; message: string }
+> {
+  const entries: JonesCollectionCatalogEntry[] = [];
+  for (let page = 1; page <= MAX_CATALOG_PAGES; page += 1) {
+    const catalogUrl =
+      `https://jonesandsons.com/collections/${collectionHandle}/products.json` +
+      `?limit=${CATALOG_PAGE_SIZE}&page=${page}`;
+    let payload: unknown;
+    try {
+      const result = await fetchJonesTextWithRetry(fetchFn, catalogUrl, MAX_CATALOG_PAGE_BYTES);
+      if (!result.ok && "status" in result) {
+        return {
+          ok: false,
+          code: "fetch_failed",
+          message: `Jones & Sons collection catalog fetch returned HTTP ${result.status} (${collectionHandle} page ${page}).`,
+        };
+      }
+      if (!result.ok) {
+        return {
+          ok: false,
+          code: "invalid_response",
+          message: "Jones & Sons collection catalog response exceeds the size limit.",
+        };
+      }
+      payload = JSON.parse(result.body);
+    } catch (error) {
+      return {
+        ok: false,
+        code: "fetch_failed",
+        message: `Jones & Sons collection catalog fetch failed: ${error instanceof Error ? error.message : "unknown error"}.`,
+      };
+    }
+    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+      return {
+        ok: false,
+        code: "invalid_response",
+        message: "Jones & Sons collection catalog response is not a catalog object.",
+      };
+    }
+    const products = (payload as { products?: unknown }).products;
+    if (!Array.isArray(products)) {
+      return {
+        ok: false,
+        code: "invalid_response",
+        message: "Jones & Sons collection catalog response has no products list.",
+      };
+    }
+    for (const raw of products) {
+      // Fail closed on any unvalidatable entry instead of discarding
+      // it: a discarded duplicate exact-title entry (e.g. handle:
+      // null) would hide ambiguity and let the surviving match
+      // verify a price the catalog never uniquely identified.
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        return {
+          ok: false,
+          code: "invalid_response",
+          message: "Jones & Sons collection catalog contains a non-object product entry.",
+        };
+      }
+      const product = raw as { title?: unknown; handle?: unknown };
+      if (
+        typeof product.title !== "string" ||
+        typeof product.handle !== "string" ||
+        !JONES_HANDLE.test(product.handle)
+      ) {
+        return {
+          ok: false,
+          code: "invalid_response",
+          message:
+            "Jones & Sons collection catalog contains a product entry without a valid title/handle; refusing to treat it as absent.",
+        };
+      }
+      entries.push({ title: product.title, handle: product.handle });
+    }
+    if (products.length < CATALOG_PAGE_SIZE) {
+      return { ok: true, entries };
+    }
+  }
+  return {
+    ok: false,
+    code: "invalid_response",
+    message: `Jones & Sons collection "${collectionHandle}" exceeds ${MAX_CATALOG_PAGES} catalog pages; refusing a partial catalog.`,
+  };
+}
+
+/**
+ * Resolve a collection-page row to a product handle by exact title.
+ * Fail-closed in both directions: zero exact matches means the row's
+ * identifier does not resolve (not listed, renamed, or beyond the
+ * catalog), and more than one exact match is ambiguous — neither may
+ * verify a price. Normalized-title equality is the same bar the
+ * product-JSON path applies, dimension markers included.
+ */
+async function resolveJonesCollectionHandle(
+  row: SupplierPriceObservation,
+  collectionHandle: string,
+  deps: SupplierPriceRefreshDeps,
+  fetchFn: typeof fetch
+): Promise<
+  | { ok: true; handle: string }
+  | { ok: false; code: RefreshUnverifiableCode; message: string }
+> {
+  const cache: JonesCollectionCatalogCache = deps.jonesCollectionCache ?? new Map();
+  let catalogPromise = cache.get(collectionHandle);
+  if (!catalogPromise) {
+    catalogPromise = fetchJonesCollectionCatalog(collectionHandle, fetchFn);
+    cache.set(collectionHandle, catalogPromise);
+  }
+  const catalog = await catalogPromise;
+  if (!catalog.ok) {
+    return catalog;
+  }
+  const wanted = normalizeTitle(row.productName);
+  const matches = catalog.entries.filter((entry) => normalizeTitle(entry.title) === wanted);
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      code: "identifier_not_product_page",
+      message:
+        `No product titled "${row.productName}" in the Jones & Sons "${collectionHandle}" ` +
+        "collection catalog; corrected product identifier or branch quote required before refresh.",
+    };
+  }
+  if (matches.length > 1) {
+    return {
+      ok: false,
+      code: "title_mismatch",
+      message:
+        `${matches.length} products titled "${row.productName}" in the Jones & Sons ` +
+        `"${collectionHandle}" collection catalog (${matches.map((m) => m.handle).join(", ")}); ` +
+        "ambiguous identifier, human review required before refresh.",
+    };
+  }
+  return { ok: true, handle: matches[0].handle };
+}
+
 async function refreshJonesAndSons(
   row: SupplierPriceObservation,
   deps: SupplierPriceRefreshDeps
@@ -406,14 +687,29 @@ async function refreshJonesAndSons(
     message,
   });
 
-  const handle = JONES_PRODUCT_HANDLE.exec(row.sourceUrl.trim())?.[1];
-  if (!handle) {
+  const sourceUrl = row.sourceUrl.trim();
+  const directHandle = JONES_PRODUCT_HANDLE.exec(sourceUrl)?.[1];
+  const collectionHandle = directHandle
+    ? undefined
+    : JONES_COLLECTION_HANDLE.exec(sourceUrl)?.[1];
+  if (!directHandle && !collectionHandle) {
     return unverifiable(
       "identifier_not_product_page",
-      `Source URL is not a Jones & Sons product page (${row.sourceUrl}); corrected product identifier required before refresh.`
+      `Source URL is not a Jones & Sons product or collection page (${row.sourceUrl}); corrected product identifier required before refresh.`
     );
   }
 
+  // Scoop guard before any network call: a scoop-priced aggregate in
+  // a TON row can never verify as per-TON (see isUnprovenScoopTonText).
+  if (isUnprovenScoopTonText(row.productName, row.unit)) {
+    return unverifiable(
+      "unit_conversion_unproven",
+      `Baseline price is per ${row.unit}, but "${row.productName}" is sold by the scoop and no proven scoop-to-ton conversion is recorded for this row; refusing to label a scoop price as per-${row.unit}. Record the proven conversion before refresh.`
+    );
+  }
+
+  // Unit guard before any network call: a normalized-unit row can
+  // never verify, so do not spend a catalog/product fetch on it.
   if (!isPurchaseUnit(row.unit)) {
     return unverifiable(
       "unit_conversion_unproven",
@@ -422,22 +718,25 @@ async function refreshJonesAndSons(
   }
 
   const fetchFn = deps.fetchFn ?? fetch;
+  let handle = directHandle;
+  if (!handle && collectionHandle) {
+    const resolved = await resolveJonesCollectionHandle(row, collectionHandle, deps, fetchFn);
+    if (!resolved.ok) {
+      return unverifiable(resolved.code, resolved.message);
+    }
+    handle = resolved.handle;
+  }
   const productUrl = `https://jonesandsons.com/products/${handle}`;
   let payload: unknown;
   try {
-    const response = await fetchFn(`${productUrl}.js`, {
-      headers: { accept: "application/json" },
-      redirect: "error",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!response.ok) {
-      return unverifiable("fetch_failed", `Jones & Sons product fetch returned HTTP ${response.status}.`);
+    const result = await fetchJonesTextWithRetry(fetchFn, `${productUrl}.js`, MAX_RESPONSE_BYTES);
+    if (!result.ok && "status" in result) {
+      return unverifiable("fetch_failed", `Jones & Sons product fetch returned HTTP ${result.status}.`);
     }
-    const body = await response.text();
-    if (body.length > MAX_RESPONSE_BYTES) {
+    if (!result.ok) {
       return unverifiable("invalid_response", "Jones & Sons product response exceeds the size limit.");
     }
-    payload = JSON.parse(body);
+    payload = JSON.parse(result.body);
   } catch (error) {
     return unverifiable(
       "fetch_failed",
@@ -496,6 +795,15 @@ async function refreshJonesAndSons(
     return unverifiable(
       "variant_unavailable",
       `Selected variant "${selected.title}" is unavailable; its listed price is not a current offer.`
+    );
+  }
+  // Scoop guard on the selected variant title: the row name may omit
+  // "scoop" while the Terre Haute (or uniform) variant is sold by
+  // the scoop, and its price must not verify as per-TON either.
+  if (isUnprovenScoopTonText(selected.title, row.unit)) {
+    return unverifiable(
+      "unit_conversion_unproven",
+      `Selected variant "${selected.title}" is sold by the scoop; refusing to label a scoop price as per-${row.unit}. Record the proven conversion before refresh.`
     );
   }
 

@@ -12,9 +12,9 @@ import {
 } from "../modules/athena-material-intake/service";
 import type { MaterialIntakeExtraction } from "../modules/athena-material-intake/types";
 
-// Prototype proof date: fresh Jones & Sons rows were observed 2026-12-11/14
+// Prototype proof date: fresh Jones & Sons rows were observed 2026-12-24
 // (current under the 90-day rule); September rows are stale by then.
-const NOW = new Date("2026-12-21T00:00:00Z");
+const NOW = new Date("2026-12-28T00:00:00Z");
 
 describe("Athena material intake prototype", () => {
   test("sample photo drafts quantities with waste, priced only from Costbook", async () => {
@@ -32,7 +32,7 @@ describe("Athena material intake prototype", () => {
     expect(limestone.quantityWithWaste).toBe(14); // ceil(12 * 1.10)
     expect(limestone.unitPrice).toBe(26.95);
     expect(limestone.costbookTrace?.supplier).toBe("JonesAndSons");
-    expect(limestone.costbookTrace?.observedAt).toBe("2026-12-11");
+    expect(limestone.costbookTrace?.observedAt).toBe("2026-12-24");
     expect(limestone.labels).not.toContain(STALE_LABEL);
 
     // September observation: priced from Costbook but labelled stale/unverified.

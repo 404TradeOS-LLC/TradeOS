@@ -24,6 +24,7 @@ import { writeFileSync } from "node:fs";
 import { SUPPLIER_PRICES_47802 } from "../modules/costbook/supplierPrices47802";
 import {
   refreshSupplierPrice,
+  type JonesCollectionCatalogCache,
   type SupplierPriceRefreshOutcome,
 } from "../modules/costbook/supplierPriceRefresh";
 import {
@@ -50,7 +51,11 @@ async function main(): Promise<void> {
   const calendar = computeSupplierLapseCalendar(SUPPLIER_PRICES_47802, now);
 
   const outcomesBySupplier = new Map<string, SupplierPriceRefreshOutcome[]>();
+  // One catalog fetch per Jones & Sons collection for the whole run,
+  // not one per collection-page row (275 rows, 17 collections).
+  const jonesCollectionCache: JonesCollectionCatalogCache = new Map();
   const verifiedJonesOutcomes: SupplierPriceRefreshOutcome[] = [];
+  const unverifiableJonesOutcomes: SupplierPriceRefreshOutcome[] = [];
   for (const entry of calendar) {
     let rows = SUPPLIER_PRICES_47802.filter((row) => row.supplierCode === entry.supplierCode);
     if (entry.supplierCode === "JONES_AND_SONS" && jonesLimit !== undefined) {
@@ -61,20 +66,29 @@ async function main(): Promise<void> {
       // Sequential on purpose: Jones & Sons is a small retailer site
       // and Menards identity checks are one page per resolved row;
       // blocked/unresolved rows make no network call at all.
-      outcomes.push(await refreshSupplierPrice(row, { now }));
+      outcomes.push(await refreshSupplierPrice(row, { now, jonesCollectionCache }));
     }
     outcomesBySupplier.set(entry.supplierCode, outcomes);
     if (entry.supplierCode === "JONES_AND_SONS") {
       verifiedJonesOutcomes.push(...outcomes.filter((outcome) => outcome.status === "verified"));
+      unverifiableJonesOutcomes.push(
+        ...outcomes.filter((outcome) => outcome.status === "unverifiable")
+      );
     }
   }
 
   const report = buildScheduledRefreshReport({ now, calendar, outcomesBySupplier });
   const markdown = renderScheduledRefreshMarkdown(report);
   // The JSON artifact carries the verified Jones & Sons rows (the
-  // evidence trail a reviewed PR applies from); blocked/unverifiable
-  // rows are summarized by structured code in the report itself.
-  const payload = { ...report, verifiedJonesAndSons: verifiedJonesOutcomes };
+  // evidence trail a reviewed PR applies from) and the unverifiable
+  // Jones & Sons rows with their structured codes/messages (the
+  // worklist the applying lane triages); blocked rows are summarized
+  // by structured code in the report itself.
+  const payload = {
+    ...report,
+    verifiedJonesAndSons: verifiedJonesOutcomes,
+    unverifiableJonesAndSons: unverifiableJonesOutcomes,
+  };
 
   if (outPath) {
     writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`);
