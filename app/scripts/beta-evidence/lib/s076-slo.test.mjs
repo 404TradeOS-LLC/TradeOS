@@ -23,6 +23,7 @@ function readyPayload() {
         { dependency: "database", status: "ok", latencyMs: 12.3, owner: SLO_OWNER, thresholdAction: SLO_THRESHOLD_ACTION },
         { dependency: "schema", status: "ok", owner: SLO_OWNER, thresholdAction: SLO_THRESHOLD_ACTION },
       ],
+      performanceBudgets: [{ budget: "journey-today-and-projects" }],
     },
   };
 }
@@ -42,7 +43,7 @@ test("exact deployed registry summary passes every category", () => {
 test("missing slo summary fails closed instead of passing empty", () => {
   const result = assessReadySlo({ status: "ready" });
   assert.equal(result.registryProblems.length, 1);
-  assert.match(result.registryProblems[0], /exactly \{ journeys, dependencies \}/);
+  assert.match(result.registryProblems[0], /exactly \{ journeys, dependencies, performanceBudgets \}/);
 });
 
 test("registry drift, extra keys, and threshold inconsistency are caught separately", () => {
