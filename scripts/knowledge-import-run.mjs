@@ -264,6 +264,13 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   if (args.probeOnly) {
     try {
       const rows = probeVisibility(runtimeConnection, scrub);
+      if (
+        rows.length !== 2 ||
+        rows.some((r) => r.visible_withdrawn !== 0 || r.visible_unapproved !== 0) ||
+        rows[0].visible_approved !== rows[1].visible_approved
+      ) {
+        return fail(`runtime visibility preflight FAILED on ${target}: ${JSON.stringify(rows)}`);
+      }
       console.log(
         `runtime visibility preflight PASS on ${target}: both tenant contexts see ${rows[0].visible_approved} approved passages`,
       );
