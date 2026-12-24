@@ -223,9 +223,16 @@ async function executeFieldLifecycle(page, job, fieldFixture) {
   await loginFieldTechnician(page, fieldFixture);
   const route = `/field?job=${encodeURIComponent(job.id)}`;
   await page.goto(new URL(route, parsedBaseUrl).toString(), { waitUntil: "networkidle", timeout: 60_000 });
+  // The Field day eyebrow is CSS-uppercased in innerText; settle on the
+  // assigned job title, then assert case-insensitively.
+  await page.waitForFunction(
+    (title) => document.body.innerText.includes(title),
+    job.title,
+    { timeout: 30_000 },
+  ).catch(() => {});
   const initialBody = await page.locator("body").innerText();
-  if (!initialBody.includes("Field day") || !initialBody.includes(job.title) || initialBody.includes("Technician workspace") || initialBody.includes("Couldn't load your field day")) {
-    throw new Error(`Dedicated technician could not load assigned job ${job.id} in /field.`);
+  if (!initialBody.toLowerCase().includes("field day") || !initialBody.includes(job.title) || initialBody.includes("Technician workspace") || initialBody.includes("Couldn't load your field day")) {
+    throw new Error(`Dedicated technician could not load assigned job ${job.id} in /field. Body excerpt: ${initialBody.slice(0, 800)}`);
   }
 
   for (const [buttonName, expectedStatus] of [["Start travel", "traveling"], ["Arrived on site", "on_site"], ["Complete job", "completed"]]) {
