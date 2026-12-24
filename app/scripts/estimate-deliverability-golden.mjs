@@ -258,7 +258,12 @@ async function runWorkflow(page, runNumber) {
   await page.goto(new URL(`/projects/${projectId}/invoices/new`, baseUrl).toString(), { waitUntil: "networkidle", timeout: 60_000 });
   await page.locator("select[name=estimateId]").selectOption(estimateId);
   await page.getByRole("button", { name: "Save invoice draft" }).click();
-  await page.waitForURL(new RegExp(`/projects/${projectId}/invoices/[^/]+$`), { timeout: 60_000 });
+  // A [^/]+ wait matches /invoices/new itself before the create navigates
+  // (run 51477366789 resolved invoiceId "new"); wait for a UUID detail route.
+  await page.waitForURL(
+    (url) => new RegExp(`^/projects/${projectId}/invoices/[0-9a-f-]{36}$`).test(url.pathname),
+    { timeout: 60_000 },
+  );
   const invoiceId = page.url().match(/\/invoices\/([^/?]+)/)?.[1];
   if (!invoiceId) throw new Error(`Could not resolve invoice URL: ${page.url()}`);
   // The invoice workspace renders "Open PDF" twice (mobile top actions,
