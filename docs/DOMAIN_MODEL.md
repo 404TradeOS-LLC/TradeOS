@@ -935,6 +935,22 @@ S048 delete-on-request and a 90-day retention ceiling, behind
 enabled in any environment). Voice dictation transport carries
 provenance with no audio stored; stored-photo references route into
 material-intake extraction by storage reference only (#870 rule).
+## Athena job actuals (Q4, 2026-12-24, dark-flagged)
+
+`AthenaJobActual` (`athena_job_actuals`, migration
+`20261224120000_add_athena_job_actuals`, forced RLS) is one derived
+fact per job whose actuals an owner/admin confirmed complete at
+closeout: estimated vs actual cents, change-order cents, variance by
+type, effective markup/overhead/profit, vendors, and source expense
+ids, with confirmation provenance required for a teachable fact. It is
+deletable/rebuildable derived data, never a source of truth for money,
+and carries no customer-identifying columns. Owner/admin only (facts
+carry margins); dispatcher, technician, portal, foreign org, and anon
+see nothing — there is deliberately no portal policy. A guard trigger
+proves the referenced job/estimate/proposal belong to the same org.
+Profile aggregates live in `athena_memories` via the governed
+athena-memory service; there is no parallel store. Capture runs only
+behind `ATHENA_ACTUALS_LEARNING_ENABLED` (default off).
 ## TOTP two-factor, dark-flagged (2026-12-23)
 
 App-level TOTP implemented behind `TOTP_ENROLLMENT_ENABLED` /

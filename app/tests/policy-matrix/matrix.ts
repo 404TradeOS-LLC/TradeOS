@@ -339,6 +339,19 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     pendingReason: "Athena durable conversations (dark-flagged, org+user scoped); policy inventory declared, behavioral cells pending staging proof.",
   },
   {
+    table: "athena_job_actuals",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "athena_job_actuals_delete_policy", cmd: "DELETE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "athena_job_actuals_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "athena_job_actuals_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "athena_job_actuals_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "Athena Q4 actuals learning facts (dark behind ATHENA_ACTUALS_LEARNING_ENABLED, owner/admin only, no portal policy); behavioral isolation covered by athena-actuals-learning.rls.integration.ts, matrix cells pending staging proof.",
+  },
+  {
     table: "athena_alerts",
     rls: true,
     forceRls: true,

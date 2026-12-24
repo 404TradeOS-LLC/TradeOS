@@ -101,6 +101,24 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
+
+Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4
+actuals-learning capture slice behind `ATHENA_ACTUALS_LEARNING_ENABLED`
+(default off; not enabled in any environment): additive migration
+`20261224120000_add_athena_job_actuals` (manifest 114; tenant-isolated
+`athena_job_actuals` facts, forced RLS, owner/admin only, no portal
+policy, same-org guard trigger), confirmed-closeout capture only,
+profile aggregates through governed athena-memory, org default ON once
+enabled including existing beta orgs (Billy overrides 2026-12-23) with
+recorded acknowledgement, equal-weight opt-out, "Forget my pricing
+history", cold-start silence under 3 confirmed jobs, and an ask-first
+suggestion gate labelled "Your history — confirm before quoting" (never
+silent-apply). No suggestion surface and no web UI yet. **Enablement is
+blocked** on the notice UI shipping in the same release plus staging
+isolation proof; merging the dark slice does not enable anything. See
+`docs/athena/roadmap/athena-actuals-learning.md`.
+
 ## S103 portal online payments — sandbox slices implemented on branch, livemode fence OFF (2026-12-24)
 
 Branch `feat/s103-portal-payments-sandbox` carries the S103 sandbox slices
