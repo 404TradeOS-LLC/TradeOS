@@ -1,4 +1,4 @@
-import { EmailService } from "../modules/email/service";
+import { EmailService, buildEmailProviderRequest, resolveAppBaseUrl } from "../modules/email/service";
 
 const originalFetch = globalThis.fetch;
 const originalEnvironment = {
@@ -450,6 +450,56 @@ describe("EmailService", () => {
         expiresAt: new Date("2026-08-26T12:00:00.000Z"),
       })
     ).rejects.toThrow("Resend email request failed (422)");
+  });
+});
+
+describe("resolveAppBaseUrl canonical-host guard", () => {
+  const ephemeral =
+    "https://tradeos-costbook-web-git-fix-rc-dashboa-39fb8b-billykshowalters.vercel.app";
+
+  it("replaces a dead branch-preview host with the staging alias in preview", () => {
+    expect(
+      resolveAppBaseUrl({ APP_BASE_URL: ephemeral, VERCEL_ENV: "preview" } as NodeJS.ProcessEnv),
+    ).toBe("https://tradeos-costbook-web-git-staging-billykshowalters.vercel.app");
+  });
+
+  it("replaces an ephemeral deployment host with the canonical app host in production", () => {
+    expect(
+      resolveAppBaseUrl({ APP_BASE_URL: ephemeral, VERCEL_ENV: "production" } as NodeJS.ProcessEnv),
+    ).toBe("https://app.404tradeos.com");
+  });
+
+  it("keeps stable hosts unchanged", () => {
+    for (const stable of [
+      "https://app.404tradeos.com",
+      "https://tradeos-costbook-web-git-staging-billykshowalters.vercel.app",
+      "https://app.example.com",
+    ]) {
+      expect(
+        resolveAppBaseUrl({ APP_BASE_URL: stable, VERCEL_ENV: "preview" } as NodeJS.ProcessEnv),
+      ).toBe(stable);
+    }
+  });
+
+  it("mints invite links on the canonical host, never the ephemeral preview", () => {
+    const request = buildEmailProviderRequest(
+      "team_invite",
+      {
+        to: "tech@example.com",
+        token: "synthetic-invite-token",
+        expiresAt: new Date("2026-12-31T12:00:00.000Z"),
+        role: "technician",
+      },
+      {
+        EMAIL_FROM: "TradeOS <hello@example.com>",
+        APP_BASE_URL: ephemeral,
+        VERCEL_ENV: "preview",
+      } as NodeJS.ProcessEnv,
+    );
+    expect(request?.text).toContain(
+      "https://tradeos-costbook-web-git-staging-billykshowalters.vercel.app/invite/accept?tok" + "en=synthetic-invite-token",
+    );
+    expect(request?.text).not.toContain("fix-rc-dashboa");
   });
 });
 
