@@ -369,6 +369,10 @@ The Chat result shows Truth Protocol warnings under **Evidence notes** and opera
 
 Athena Ops displays review status from the deployed Source Authority Registry, including overdue reviews and sources still pending review. This panel reports registry metadata. Live source connectivity remains unmeasured.
 
+## Settings sample-data cleanup (2026-12-24)
+
+Settings no longer shows sample-data sections or invented records: Templates, Connections, Billing, Backups, and Audit Log scaffold sections are removed until live backends exist (`/settings/billing` remains the live subscription surface; live ABC controls remain under Pricing). API Keys and Security keep only live policy fields with inventories not exposed; Developer metadata is server-provided or labelled not exposed.
+
 ## Athena Settings diagnostics and model usage
 
 Settings removes sample Knowledge Engine health figures and marks the dormant embeddings and cache controls unavailable. Administrators can open the existing diagnostics and model-usage pages from Settings. The pages label monetary telemetry as estimates.
