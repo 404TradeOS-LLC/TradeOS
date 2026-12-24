@@ -124,11 +124,11 @@ jobs:
               --manifest knowledge-manifests/doe/doe-manifest-04.json.gz \
               --probe-only
             count=0
-            while read -r manifest digest; do
+            while read -r manifest_path digest; do
               count=$((count + 1))
-              echo "::group::Batch manifest $count: $manifest"
+              echo "::group::Batch manifest $count: $manifest_path"
               EXPECTED_DIGEST="$digest" node scripts/knowledge-import-run.mjs \
-                --target staging --manifest "$manifest" --prove-duplicate
+                --target staging --manifest "$manifest_path" --prove-duplicate
               echo "::endgroup::"
             done < <(node scripts/knowledge-import-batch-list.mjs)
             echo "Batch complete: $count manifests published/verified on staging."
@@ -190,11 +190,11 @@ jobs:
               --manifest knowledge-manifests/doe/doe-manifest-04.json.gz \
               --probe-only
             count=0
-            while read -r manifest digest; do
+            while read -r manifest_path digest; do
               count=$((count + 1))
-              echo "::group::Batch manifest $count: $manifest"
+              echo "::group::Batch manifest $count: $manifest_path"
               EXPECTED_DIGEST="$digest" node scripts/knowledge-import-run.mjs \
-                --target production --manifest "$manifest" --prove-duplicate
+                --target production --manifest "$manifest_path" --prove-duplicate
               echo "::endgroup::"
             done < <(node scripts/knowledge-import-batch-list.mjs)
             echo "Batch complete: $count manifests published/verified on production."
