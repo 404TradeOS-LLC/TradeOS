@@ -2,15 +2,42 @@ const mockService = {
   createDivision: jest.fn(),
   createCategory: jest.fn(),
   createSubcategory: jest.fn(),
-  search: jest.fn(),
+  searchOrgCostItems: jest.fn(),
+  withReferenceResults: jest.fn(),
   getById: jest.fn(),
   create: jest.fn(),
   update: jest.fn(),
   delete: jest.fn(),
 };
 
+// S094 short-transaction split: the search controller establishes the
+// validated session actor and runs the org query inside
+// runInDatabaseTransaction, then merges reference rows after it returns.
+// The fakes record the boundary order so the tests can prove the merge
+// (and serialization) happen outside the transaction.
+const txBoundary: string[] = [];
+const sessionActors: unknown[] = [];
+
 jest.mock("../modules/cost-database/service", () => ({
   CostDatabaseService: jest.fn().mockImplementation(() => mockService),
+}));
+
+jest.mock("../db/client", () => ({ basePrisma: { fake: "basePrisma" }, prisma: {} }));
+
+jest.mock("../db/requestSession", () => ({
+  runWithSessionActor: jest.fn(async (actor: unknown, operation: () => Promise<unknown>) => {
+    sessionActors.push(actor);
+    txBoundary.push("actor-established");
+    return operation();
+  }),
+  runInDatabaseTransaction: jest.fn(async (_client: unknown, operation: () => Promise<unknown>) => {
+    txBoundary.push("tx-open");
+    try {
+      return await operation();
+    } finally {
+      txBoundary.push("tx-closed");
+    }
+  }),
 }));
 
 import { costDatabaseController } from "../backend/controllers/costDatabase.controller";
@@ -103,7 +130,13 @@ describe("costDatabaseController CostItem permissions", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockService.search.mockResolvedValue([]);
+    txBoundary.length = 0;
+    sessionActors.length = 0;
+    mockService.searchOrgCostItems.mockResolvedValue([{ id: "org-item-1" }]);
+    mockService.withReferenceResults.mockImplementation((orgItems: unknown) => {
+      txBoundary.push("reference-merge");
+      return orgItems;
+    });
     mockService.getById.mockResolvedValue({ id: itemId });
     mockService.create.mockResolvedValue({ id: itemId });
     mockService.update.mockResolvedValue({ id: itemId });
@@ -118,8 +151,39 @@ describe("costDatabaseController CostItem permissions", () => {
       res as never
     );
 
-    expect(mockService.search).toHaveBeenCalledWith("wire", "org-from-auth");
-    expect(res.json).toHaveBeenCalledWith([]);
+    expect(mockService.searchOrgCostItems).toHaveBeenCalledWith("wire", "org-from-auth");
+    expect(mockService.withReferenceResults).toHaveBeenCalledWith([{ id: "org-item-1" }], "wire");
+    expect(res.json).toHaveBeenCalledWith([{ id: "org-item-1" }]);
+  });
+
+  // S094: the org query runs inside the short RLS transaction established
+  // from the validated actor; the reference merge runs only after that
+  // transaction has closed, so no pooled connection is held across it.
+  it("runs the org query inside the short transaction and merges reference rows after it closes", async () => {
+    const res = response();
+
+    await costDatabaseController.search(
+      authedRequest({ role: "technician", query: { q: "wire" } }),
+      res as never
+    );
+
+    expect(sessionActors).toEqual([
+      expect.objectContaining({ userId: "user-1", orgId: "org-from-auth", role: "technician" }),
+    ]);
+    expect(txBoundary).toEqual(["actor-established", "tx-open", "tx-closed", "reference-merge"]);
+  });
+
+  it("denies search to a role without costbook.read before any database work", async () => {
+    await expect(
+      costDatabaseController.search(
+        authedRequest({ role: "viewer", query: { q: "wire" } }),
+        response() as never
+      )
+    ).rejects.toThrow("You do not have permission");
+
+    expect(mockService.searchOrgCostItems).not.toHaveBeenCalled();
+    expect(sessionActors).toEqual([]);
+    expect(txBoundary).toEqual([]);
   });
 
   it("denies CostItem create to a read-only Costbook actor", async () => {
@@ -198,5 +262,41 @@ describe("costDatabaseController CostItem permissions", () => {
     ).rejects.toThrow("You do not have permission");
 
     expect(mockService.delete).not.toHaveBeenCalled();
+  });
+});
+
+// S094 short-transaction split: both search aliases must mount after
+// requireAuth and before databaseSession (stored-catalog precedent), and
+// neither may remain registered on the in-session routers.
+describe("cost-item search router mounting (S094)", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const server = fs.readFileSync(path.resolve(__dirname, "../backend/server.ts"), "utf8");
+  const costbookRoutes = fs.readFileSync(
+    path.resolve(__dirname, "../backend/routes/costbook.routes.ts"),
+    "utf8"
+  );
+  const costDatabaseRoutes = fs.readFileSync(
+    path.resolve(__dirname, "../backend/routes/costDatabase.routes.ts"),
+    "utf8"
+  );
+
+  it("mounts both search routers after requireAuth and before databaseSession", () => {
+    const requireAuthAt = server.indexOf('app.use("/api/v1", requireAuth)');
+    const costbookSearchAt = server.indexOf('app.use("/api/v1/costbook", costbookCostItemSearchRouter)');
+    const costDatabaseSearchAt = server.indexOf('app.use("/api/v1/cost-database", costDatabaseSearchRouter)');
+    const databaseSessionAt = server.indexOf('app.use("/api/v1", databaseSession)');
+    expect(requireAuthAt).toBeGreaterThanOrEqual(0);
+    expect(costbookSearchAt).toBeGreaterThan(requireAuthAt);
+    expect(costDatabaseSearchAt).toBeGreaterThan(requireAuthAt);
+    expect(databaseSessionAt).toBeGreaterThan(costbookSearchAt);
+    expect(databaseSessionAt).toBeGreaterThan(costDatabaseSearchAt);
+  });
+
+  it("registers GET /cost-items/search only on the pre-session routers", () => {
+    expect(costbookRoutes).toContain('costbookCostItemSearchRouter.get("/cost-items/search"');
+    expect(costbookRoutes).not.toContain('costbookRouter.get("/cost-items/search"');
+    expect(costDatabaseRoutes).toContain('costDatabaseSearchRouter.get("/cost-items/search"');
+    expect(costDatabaseRoutes).not.toContain('costDatabaseRouter.get("/cost-items/search"');
   });
 });

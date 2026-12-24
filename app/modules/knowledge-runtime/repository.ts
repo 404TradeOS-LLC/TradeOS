@@ -98,12 +98,66 @@ export function getKnowledgeRepositorySnapshot(): KnowledgeRepositorySnapshot {
 
 export function resetKnowledgeRepositoryCache() {
   resetKnowledgeRuntimeCache();
+  searchMemo = null;
+}
+
+// S094 (costbook-search-concurrent): the vendored snapshot is immutable for
+// the life of a process, so a repeat search over it is a pure function of
+// (type, trade, limit, query words). Memoize that pure result in a bounded
+// LRU instead of re-scoring all 1,802 cost items / 293 assemblies per
+// request — under 10-in-flight load the re-scoring CPU ran inside the
+// request-scoped database transaction and serialized on the sole pooled
+// connection. This is not org-result caching (no tenant data is involved:
+// the corpus is shared reference data) and not in-flight coalescing (each
+// request still runs its own org query; only the deterministic reference
+// scoring is reused). Entries are frozen and every return is a copy, so a
+// caller mutating a result cannot poison later searches. The memo is keyed
+// to the snapshot object identity: a cache reset rebuilds the snapshot and
+// the stale memo is dropped with it.
+const SEARCH_MEMO_MAX_ENTRIES = 128;
+let searchMemo: {
+  snapshot: KnowledgeRepositorySnapshot;
+  entries: Map<string, readonly KnowledgeSearchResult[]>;
+} | null = null;
+
+function copySearchResults(results: readonly KnowledgeSearchResult[]): KnowledgeSearchResult[] {
+  return results.map((result) => ({
+    ...result,
+    matchedKeywords: [...result.matchedKeywords],
+    metadata: {
+      ...result.metadata,
+      ...(Array.isArray(result.metadata.schemaRefs)
+        ? { schemaRefs: [...(result.metadata.schemaRefs as string[])] }
+        : {}),
+    },
+  }));
 }
 
 export function searchKnowledge(input: KnowledgeSearchInput): KnowledgeSearchResult[] {
   const repository = getKnowledgeRepositorySnapshot();
   const limit = input.limit ?? 10;
   const trade = input.trade?.trim().toLowerCase();
+
+  // The query-words sequence is the exact input scoring derives from:
+  // queryKeywords (deduped, length >= 3, stopword-filtered) and both phrase
+  // bonuses are pure functions of it, so two raw queries with the same words
+  // ("Window!" / "window") score identically, while "window window" (a
+  // different phrase) keys differently. Words are [a-z0-9]+ by construction,
+  // so the control-character separators cannot collide with word content.
+  const queryWords = tokenizeToWords(input.query);
+  const memoKey = [input.type ?? "all", trade ?? "", String(limit), queryWords.join("\u0001")].join("\u0002");
+
+  if (!searchMemo || searchMemo.snapshot !== repository) {
+    searchMemo = { snapshot: repository, entries: new Map() };
+  }
+  const memoized = searchMemo.entries.get(memoKey);
+  if (memoized) {
+    // Refresh LRU recency.
+    searchMemo.entries.delete(memoKey);
+    searchMemo.entries.set(memoKey, memoized);
+    return copySearchResults(memoized);
+  }
+
   const records =
     input.type === "assembly"
       ? repository.assemblies
@@ -113,7 +167,19 @@ export function searchKnowledge(input: KnowledgeSearchInput): KnowledgeSearchRes
 
   const filteredRecords = trade ? records.filter((record) => record.trade?.toLowerCase() === trade) : records;
 
-  return searchKnowledgeRecords(filteredRecords, input.query, limit);
+  const results = searchKnowledgeRecords(filteredRecords, input.query, limit);
+  const frozen = Object.freeze(
+    copySearchResults(results).map((result) =>
+      Object.freeze({ ...result, matchedKeywords: Object.freeze(result.matchedKeywords) })
+    )
+  ) as readonly KnowledgeSearchResult[];
+  searchMemo.entries.set(memoKey, frozen);
+  while (searchMemo.entries.size > SEARCH_MEMO_MAX_ENTRIES) {
+    const oldest = searchMemo.entries.keys().next().value;
+    if (oldest === undefined) break;
+    searchMemo.entries.delete(oldest);
+  }
+  return copySearchResults(frozen);
 }
 
 export function searchKnowledgeRecords(
@@ -130,40 +196,116 @@ export function searchKnowledgeRecords(
   // keyword set only; queryWords stays whole so a real phrase such as
   // "kitchen and bath" still earns its name/category phrase bonus below.
   const queryKeywords = tokenize(query).filter((keyword) => !KNOWLEDGE_SEARCH_STOPWORDS.has(keyword));
+  const hasContentWord = queryWords.some((word) => !KNOWLEDGE_SEARCH_STOPWORDS.has(word));
 
-  return records
-    .map((record) => {
-      const descriptionWords = new Set(tokenizeToWords(record.description));
-      // AM-003: a keyword match counts only when the record's own NAME or
-      // CATEGORY names it. Assembly keywords also carry every linked
-      // line item's keywords, so a grab-bag "Remodel – Bathroom – 203"
-      // package matched "install, roof, flashing" at 14 points each
-      // through one flashing line item and outranked the package the
-      // scope actually names. The trade signal is not lost: the +10 trade
-      // bonus below still fires on the record's trade keywords.
-      const identityKeywords = new Set([...tokenize(record.name), ...tokenize(record.category)]);
-      const matchedKeywords = queryKeywords.filter((keyword) =>
-        [...identityKeywords].some((identityKeyword) => keywordsMatch(keyword, identityKeyword))
-      );
-      const confidence = scoreRecord(record, queryWords, queryKeywords, matchedKeywords, descriptionWords);
-      return {
-        id: record.id,
-        type: "metadata" in record && "lineItemsCount" in record.metadata ? "assembly" : "costItem",
-        name: record.name,
-        category: record.category,
-        trade: record.trade,
-        unitOfMeasure: record.unitOfMeasure,
-        description: record.description,
-        confidence,
-        matchedKeywords,
-        rationale: buildSearchRationale(record.name, record.trade, matchedKeywords),
-        metadata: record.metadata,
-        provenanceStatus: record.metadata.provenanceStatus,
-      } satisfies KnowledgeSearchResult;
-    })
-    .filter((result) => result.confidence > 0)
+  const results: KnowledgeSearchResult[] = [];
+  for (const record of records) {
+    const index = searchIndexFor(record);
+    // AM-003: a keyword match counts only when the record's own NAME or
+    // CATEGORY names it. Assembly keywords also carry every linked
+    // line item's keywords, so a grab-bag "Remodel – Bathroom – 203"
+    // package matched "install, roof, flashing" at 14 points each
+    // through one flashing line item and outranked the package the
+    // scope actually names. The trade signal is not lost: the +10 trade
+    // bonus below still fires on the record's trade keywords.
+    const matchedKeywords = queryKeywords.filter((keyword) => keywordSetMatches(index.identityKeywords, keyword));
+    const confidence = scoreRecord(index, queryWords, queryKeywords, matchedKeywords, hasContentWord);
+    if (confidence <= 0) continue;
+    results.push({
+      id: record.id,
+      type: "metadata" in record && "lineItemsCount" in record.metadata ? "assembly" : "costItem",
+      name: record.name,
+      category: record.category,
+      trade: record.trade,
+      unitOfMeasure: record.unitOfMeasure,
+      description: record.description,
+      confidence,
+      matchedKeywords,
+      rationale: buildSearchRationale(record.name, record.trade, matchedKeywords),
+      metadata: record.metadata,
+      provenanceStatus: record.metadata.provenanceStatus,
+    } satisfies KnowledgeSearchResult);
+  }
+
+  return results
     .sort((a, b) => b.confidence - a.confidence || a.name.localeCompare(b.name))
     .slice(0, limit);
+}
+
+// S094: pre-tokenized per-record search index. Scoring previously
+// re-tokenized every record's name/category/description and rebuilt its
+// trade keywords on every query (1,802 records x 10 concurrent searches).
+// The index is computed once per record object and held in a WeakMap, so
+// snapshot records keep it for the process life and ad-hoc fixture records
+// (Athena eval corpus) release it with the record. The source strings are
+// retained and compared on every use: if a caller mutates a record's
+// name/category/description/trade after first search, the index rebuilds
+// instead of serving stale tokens.
+interface RecordSearchIndex {
+  name: string;
+  category: string;
+  description: string;
+  trade: string | null;
+  nameWords: string[];
+  categoryWords: string[];
+  identityKeywords: ReadonlySet<string>;
+  descriptionWords: ReadonlySet<string>;
+  tradeKeywords: ReadonlySet<string> | null;
+}
+
+const recordSearchIndexes = new WeakMap<object, RecordSearchIndex>();
+
+function searchIndexFor(record: KnowledgeAssemblyRecord | KnowledgeCostItemRecord): RecordSearchIndex {
+  const cached = recordSearchIndexes.get(record);
+  if (
+    cached &&
+    cached.name === record.name &&
+    cached.category === record.category &&
+    cached.description === record.description &&
+    cached.trade === record.trade
+  ) {
+    return cached;
+  }
+  const index: RecordSearchIndex = {
+    name: record.name,
+    category: record.category,
+    description: record.description,
+    trade: record.trade,
+    nameWords: tokenizeToWords(record.name),
+    categoryWords: tokenizeToWords(record.category),
+    identityKeywords: new Set([...tokenize(record.name), ...tokenize(record.category)]),
+    descriptionWords: new Set(tokenizeToWords(record.description)),
+    tradeKeywords: record.trade != null ? tradeKeywordSet(record.trade) : null,
+  };
+  recordSearchIndexes.set(record, index);
+  return index;
+}
+
+// buildTradeKeywords is a pure function of the trade name; the corpus has a
+// handful of trades, so cache the set per trade instead of rebuilding it
+// for every record on every query. Bounded: ad-hoc fixture trades cannot
+// grow it without limit.
+const TRADE_KEYWORD_CACHE_MAX_ENTRIES = 256;
+const tradeKeywordSets = new Map<string, ReadonlySet<string>>();
+
+function tradeKeywordSet(trade: string): ReadonlySet<string> {
+  const cached = tradeKeywordSets.get(trade);
+  if (cached) return cached;
+  const keywords: ReadonlySet<string> = new Set(buildTradeKeywords(trade));
+  if (tradeKeywordSets.size >= TRADE_KEYWORD_CACHE_MAX_ENTRIES) tradeKeywordSets.clear();
+  tradeKeywordSets.set(trade, keywords);
+  return keywords;
+}
+
+// Exact O(1) form of keywordsMatch(queryKeyword, candidate) over a set:
+// a candidate matches when it equals the query keyword, equals it minus a
+// trailing "s" (query plural, candidate singular), or equals it plus "s"
+// (candidate plural, query singular) — the same three cases keywordsMatch
+// enumerates, with no other stemming.
+function keywordSetMatches(candidates: ReadonlySet<string>, queryKeyword: string): boolean {
+  if (candidates.has(queryKeyword)) return true;
+  if (queryKeyword.endsWith("s") && candidates.has(queryKeyword.slice(0, -1))) return true;
+  return candidates.has(`${queryKeyword}s`);
 }
 
 function toAssemblyRecord(
@@ -532,25 +674,22 @@ function buildTradeKeywords(trade: string, notes?: string) {
 }
 
 function scoreRecord(
-  record: KnowledgeAssemblyRecord | KnowledgeCostItemRecord,
+  index: RecordSearchIndex,
   queryWords: string[],
   queryKeywords: string[],
   matchedKeywords: string[],
-  descriptionWords: ReadonlySet<string>
+  hasContentWord: boolean
 ) {
   let score = matchedKeywords.length * 14;
   // AIE-009: the phrase bonus needs a content word — a stopword-only query
   // such as "and" otherwise still scores +30 on any record whose name
   // contains "and" as a word. "kitchen and bath" keeps its bonus: the
   // phrase contains content words.
-  const hasContentWord = queryWords.some((word) => !KNOWLEDGE_SEARCH_STOPWORDS.has(word));
-  if (hasContentWord && containsSubsequence(tokenizeToWords(record.name), queryWords)) score += 30;
-  if (hasContentWord && containsSubsequence(tokenizeToWords(record.category), queryWords)) score += 12;
-  if (record.trade != null) {
-    const trade = record.trade;
-    if (queryKeywords.some((keyword) => buildTradeKeywords(trade).some((tradeKeyword) => keywordsMatch(keyword, tradeKeyword)))) score += 10;
-  }
-  if (queryKeywords.some((keyword) => [...descriptionWords].some((word) => keywordsMatch(keyword, word)))) score += 6;
+  if (hasContentWord && containsSubsequence(index.nameWords, queryWords)) score += 30;
+  if (hasContentWord && containsSubsequence(index.categoryWords, queryWords)) score += 12;
+  const tradeKeywords = index.tradeKeywords;
+  if (tradeKeywords && queryKeywords.some((keyword) => keywordSetMatches(tradeKeywords, keyword))) score += 10;
+  if (queryKeywords.some((keyword) => keywordSetMatches(index.descriptionWords, keyword))) score += 6;
 
   return Math.min(99, score);
 }

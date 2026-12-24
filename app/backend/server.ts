@@ -18,8 +18,8 @@ import { adminUiRouter } from "./routes/adminUi.routes";
 import { davisBaconSyncCronRouter } from "./routes/davisBaconSyncCron.routes";
 import { athenaObservabilityAlertsCronRouter } from "./routes/athenaObservabilityAlertsCron.routes";
 import { emailOutboxCronRouter } from "./routes/emailOutboxCron.routes";
-import { costbookCodesIngestionRouter, costbookRouter, costbookStoredCatalogRouter } from "./routes/costbook.routes";
-import { costDatabaseRouter } from "./routes/costDatabase.routes";
+import { costbookCodesIngestionRouter, costbookCostItemSearchRouter, costbookRouter, costbookStoredCatalogRouter } from "./routes/costbook.routes";
+import { costDatabaseRouter, costDatabaseSearchRouter } from "./routes/costDatabase.routes";
 import { laborDatabaseRouter } from "./routes/laborDatabase.routes";
 import { materialDatabaseRouter } from "./routes/materialDatabase.routes";
 import { supplierDatabaseRouter } from "./routes/supplierDatabase.routes";
@@ -139,6 +139,16 @@ export function createServer() {
   // session actor and the pricing store opens its own short RLS sessions
   // for eligibility and enrichment.
   app.use("/api/v1/costbook", costbookStoredCatalogRouter);
+  // Cost-item search (S094, costbook-search-concurrent): the reference-
+  // search CPU and response serialization must not hold the request-scoped
+  // RLS transaction (and its pool connection) while concurrent searches
+  // queue on connection_limit=1. Mounted after requireAuth but before
+  // databaseSession, like the stored-catalog reads above; the controller
+  // establishes the validated session actor and runs the one org-scoped
+  // query in a short RLS transaction, merging shared reference rows after
+  // it commits. Both namespace aliases of the same handler split together.
+  app.use("/api/v1/costbook", costbookCostItemSearchRouter);
+  app.use("/api/v1/cost-database", costDatabaseSearchRouter);
   // S077 operator controls: email dispatch-now and supplier re-run open
   // their own claim/background sessions, so they must not hold the
   // request-scoped RLS transaction (and its pool connection) across those
