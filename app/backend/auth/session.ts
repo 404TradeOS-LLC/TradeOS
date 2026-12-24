@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { getAuthClient } from "../../db/client";
+import { nextAuthPoolClient } from "../../db/client";
 import { AuthContext } from "./context";
 import { AuthClaims } from "./jwt";
 import { ApiError } from "../middleware/errorHandler";
@@ -65,18 +65,24 @@ export async function resolveAuthContext(
   claims: AuthClaims,
   options: ResolveAuthContextOptions = {},
 ): Promise<AuthContext> {
-  // S094: auth resolution runs on the dedicated auth pool (the #1358
+  // S094: auth resolution runs on the dedicated auth pools (the #1358
   // getAuthClient precedent), not the shared request pool. Every
   // authenticated request previously queued TWO transactions on the
   // shared pool's sole connection — this resolution, then the
   // databaseSession handler transaction — so a fan-out burst (Today's
-  // ~10 parallel GETs, 10-in-flight Costbook search) serialized both
-  // phases per request. On the auth pool, resolution of request N+1
-  // pipelines with the handler transaction of request N. The
-  // transaction itself is unchanged: same session variables, same
+  // ~14 parallel GETs, 10-in-flight Costbook search) serialized both
+  // phases per request. Round 2 moved resolution to the auth pool so
+  // resolution of request N+1 pipelines with the handler transaction
+  // of request N; round 3 (retained run 51603340965, rendered Today
+  // p50 still 2637/2511 ms vs the 2500 ms budget) round-robins
+  // resolution across the auth pool and a second lazy auth fan-out
+  // pool, because the single auth connection had become the narrowest
+  // queue in the load — every request's resolution still serialized
+  // there before its handler transaction could start. The transaction
+  // itself is unchanged on either pool: same session variables, same
   // queries, same fail-closed outcomes, same audit/revocation writes
   // on the failure paths.
-  const auth = await getAuthClient().$transaction(async (transaction) => {
+  const auth = await nextAuthPoolClient().$transaction(async (transaction) => {
     await transaction.$queryRaw(Prisma.sql`select set_config('app.auth_subject', ${claims.sub}, true)`);
 
     // Explicit select, not a bare findUnique: Prisma's default is to select

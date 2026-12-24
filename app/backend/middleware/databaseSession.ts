@@ -8,15 +8,21 @@ import { ApiError } from "./errorHandler";
  * S094 read fan-out allowlist: the authenticated GETs one Today load
  * fires in parallel (plus the same queue lists other surfaces reuse).
  * These round-robin between the shared pool and the dedicated fan-out
- * pool (see getFanoutClient) so the burst's request-scoped RLS
- * transactions run two-wide instead of queueing on the shared pool's
- * sole connection. GET-only and exact-path: every write, and every
- * other read, stays on the shared pool exactly as before. The
- * transaction itself is identical on either pool — same session
+ * pools (see getFanoutClient / getSecondFanoutClient) so the burst's
+ * request-scoped RLS transactions run three-wide instead of queueing
+ * on the shared pool's sole connection. GET-only: every write, and
+ * every other read, stays on the shared pool exactly as before. The
+ * transaction itself is identical on any pool — same session
  * variables, same forced RLS, same rollback-on-error-response rule.
  * (GET /settings can lazily adopt a brand profile; that write is
  * conditional per field — it only fills still-null fields — so running
- * beside a settings PATCH on the other pool cannot overwrite a save.)
+ * beside a settings PATCH on another pool cannot overwrite a save.)
+ *
+ * Round 3 deliberately does NOT extend this allowlist: a write
+ * response finishes before its request transaction commits, so a
+ * redirected read on another pool could miss the new row
+ * (read-after-write). New paths stay on the shared pool until
+ * commit-before-response ordering exists.
  */
 const FANOUT_GET_PATHS = new Set([
   "/api/v1/settings",

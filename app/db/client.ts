@@ -8,7 +8,9 @@ const globalForPrisma = global as unknown as {
   prisma?: PrismaClient;
   abcTokenRotationPrisma?: PrismaClient;
   authPrisma?: PrismaClient;
+  authFanoutPrisma?: PrismaClient;
   fanoutPrisma?: PrismaClient;
+  secondFanoutPrisma?: PrismaClient;
   documentImporterPrisma?: PrismaClient;
 };
 
@@ -68,6 +70,51 @@ export function getAuthClient(): PrismaClient {
 }
 
 /**
+ * A second lazy auth pool used only to round-robin per-request auth
+ * resolution (`resolveAuthContext`) two-wide (S094 round 3, retained
+ * run 51603340965: rendered Today p50 2637/2511 ms against the 2500 ms
+ * budget after round 2 halved the load, every other budget green).
+ *
+ * Round 2 moved resolution onto the auth pool so it pipelines with
+ * handler transactions, but the auth pool is still a single connection:
+ * one Today load fires ~14 authenticated requests (layout settings /
+ * capabilities / memberships, dispatch summary, nine queue GETs, the
+ * chained hero project read), and every one of them first queues its
+ * resolution transaction — BEGIN, two set_config round trips, the user
+ * and membership selects, COMMIT — on that one connection before its
+ * handler transaction can even start. The handler side already runs
+ * two-wide (shared + fan-out); resolution is now the narrower queue.
+ * Alternating resolution between the auth pool and this pool halves
+ * that queue. The auth service's self-contained transactions (login,
+ * refresh, membership listing, …) stay on `getAuthClient()` exactly as
+ * before — only the per-request resolution fan-out spreads. Same
+ * restricted `DATABASE_URL`, same transaction-pooler configuration,
+ * same session variables and fail-closed outcomes per transaction;
+ * the shared `connection_limit` stays at 1.
+ */
+export function getAuthFanoutClient(): PrismaClient {
+  if (!globalForPrisma.authFanoutPrisma) {
+    globalForPrisma.authFanoutPrisma = new PrismaClient(
+      runtimeDatabaseUrl ? { datasources: { db: { url: runtimeDatabaseUrl } } } : undefined,
+    );
+  }
+  return globalForPrisma.authFanoutPrisma;
+}
+
+let authRoundRobin = 0;
+
+/**
+ * Alternates per-request auth resolution between the auth pool and the
+ * auth fan-out pool so a burst's resolution transactions run two-wide
+ * instead of queueing on one connection. Module-level counter, same
+ * reasoning as `nextFanoutPoolClient` below.
+ */
+export function nextAuthPoolClient(): PrismaClient {
+  authRoundRobin += 1;
+  return authRoundRobin % 2 === 0 ? getAuthClient() : getAuthFanoutClient();
+}
+
+/**
  * A separate, lazy Prisma pool exclusively for the document importer
  * CLI (AIE-011 §2, CodeRabbit round on PR #1280). The runtime role
  * (`DATABASE_URL`) has no effective mutation grants on
@@ -117,18 +164,41 @@ export function getFanoutClient(): PrismaClient {
   return globalForPrisma.fanoutPrisma;
 }
 
+/**
+ * A second lazy fan-out pool (S094 round 3, same retained run
+ * 51603340965 as `getAuthFanoutClient` above). Round 2's two-wide
+ * handler queue (shared + fan-out) still leaves Today's ~11 handler
+ * transactions (settings, dispatch summary, nine queue GETs, plus the
+ * chained hero project read now on the allowlist) queueing ~6 deep on
+ * each connection; a third single-connection pool in the round-robin
+ * cuts that queue depth by a third. Identical terms to
+ * `getFanoutClient`: same restricted `DATABASE_URL`, same RLS session
+ * variables per transaction, GET-only allowlist, writes never take
+ * either fan-out pool, shared `connection_limit` unchanged.
+ */
+export function getSecondFanoutClient(): PrismaClient {
+  if (!globalForPrisma.secondFanoutPrisma) {
+    globalForPrisma.secondFanoutPrisma = new PrismaClient(
+      runtimeDatabaseUrl ? { datasources: { db: { url: runtimeDatabaseUrl } } } : undefined,
+    );
+  }
+  return globalForPrisma.secondFanoutPrisma;
+}
+
 let fanoutRoundRobin = 0;
 
 /**
- * Alternates between the shared pool and the fan-out pool so a burst of
- * concurrent fan-out reads splits across both single connections
+ * Cycles between the shared pool and the two fan-out pools so a burst
+ * of concurrent fan-out reads splits across three single connections
  * instead of queueing on one. Module-level counter: JS increments are
  * atomic within the instance, and exact fairness across instances does
  * not matter — only that one instance's burst does not serialize.
  */
 export function nextFanoutPoolClient(): PrismaClient {
   fanoutRoundRobin += 1;
-  return fanoutRoundRobin % 2 === 0 ? basePrisma : getFanoutClient();
+  const slot = fanoutRoundRobin % 3;
+  if (slot === 0) return basePrisma;
+  return slot === 1 ? getFanoutClient() : getSecondFanoutClient();
 }
 
 export function getDocumentImporterClient(): PrismaClient {
