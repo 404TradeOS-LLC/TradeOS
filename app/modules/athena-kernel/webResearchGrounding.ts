@@ -145,14 +145,18 @@ export function parseWebResearchGroundingPayload(payload: unknown, model: string
     throw new WebResearchGroundingError({ code: "grounding_empty", message: "Web research returned no answer.", ...chargeable, webSearchQueryCount: webSearchQueries.length });
   }
 
-  const chunks: WebResearchGroundingChunk[] = (Array.isArray(metadata?.groundingChunks) ? metadata.groundingChunks : [])
-    .map((chunk): WebResearchGroundingChunk | undefined => {
-      if (!isRecord(chunk) || !isRecord(chunk.web)) return undefined;
-      const uri = asString(chunk.web.uri);
-      if (!uri) return undefined;
-      return { uri, title: asString(chunk.web.title) ?? "", domain: asString(chunk.web.domain) };
-    })
-    .filter((chunk): chunk is WebResearchGroundingChunk => chunk !== undefined);
+  // Preserve original chunk positions: dropping a malformed/non-web
+  // chunk must not compact indices, or a support referencing the dropped
+  // chunk would resolve against the next (possibly Tier 1) source.
+  const chunks: WebResearchGroundingChunk[] = [];
+  const chunkIndexRemap = new Map<number, number>();
+  (Array.isArray(metadata?.groundingChunks) ? metadata.groundingChunks : []).forEach((chunk, originalIndex) => {
+    if (!isRecord(chunk) || !isRecord(chunk.web)) return;
+    const uri = asString(chunk.web.uri);
+    if (!uri) return;
+    chunkIndexRemap.set(originalIndex, chunks.length);
+    chunks.push({ uri, title: asString(chunk.web.title) ?? "", domain: asString(chunk.web.domain) });
+  });
 
   const supports: WebResearchGroundingSupport[] = (Array.isArray(metadata?.groundingSupports) ? metadata.groundingSupports : [])
     .map((support): WebResearchGroundingSupport | undefined => {
@@ -161,6 +165,8 @@ export function parseWebResearchGroundingPayload(payload: unknown, model: string
       if (!segmentText) return undefined;
       const indices = (Array.isArray(support.groundingChunkIndices) ? support.groundingChunkIndices : [])
         .map(asCount)
+        .filter((index): index is number => index !== undefined)
+        .map((index) => chunkIndexRemap.get(index))
         .filter((index): index is number => index !== undefined);
       return { segmentText, groundingChunkIndices: indices };
     })

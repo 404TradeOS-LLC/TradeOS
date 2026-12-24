@@ -171,7 +171,9 @@ export interface WebResearchInput {
 // questions; these patterns are the second line for free-text slips.
 const PII_PATTERNS: readonly RegExp[] = [
   /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, // email
-  /(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/g, // phone
+  /(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/g, // phone, separated
+  /\(\d{3}\)\s?\d{3}[-.\s]?\d{4}\b/g, // phone, parenthesized area code, no separator after it
+  /\b(?:\+?1)?\d{10}\b/g, // phone, contiguous ten digits (optional leading 1)
   /\b\d{3}-\d{2}-\d{4}\b/g, // SSN-shaped
   /\b(?:\d[ -]?){13,19}\b/g, // card-shaped digit runs
   /\b\d{1,6}\s+[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,3}\s+(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Ln|Lane|Dr|Drive|Ct|Court|Pl|Place|Hwy|Highway)\b\.?/gi, // street address
@@ -269,22 +271,13 @@ export function validateWebResearchGrounding(
     return { ok: false, reason: "no-usable-source" };
   }
 
-  // Invented-citation check over the full model text: every URL must be a
-  // metadata redirect URI or on a usable publisher domain.
+  // Invented-citation check over the full model text: every URL must be
+  // an exact grounding-metadata URI. A fabricated path on a trusted
+  // publisher domain is still invented — domain alone never validates.
   const metadataUris = new Set(result.chunks.map((chunk) => chunk.uri));
-  const usableDomains = new Set(
-    classified.filter((entry) => entry.classification.usable).map((entry) => entry.classification.host),
-  );
   for (const match of result.text.matchAll(/https?:\/\/[^\s<>"')\]]+/gi)) {
     const urlText = match[0].replace(/[.,;:]$/, "");
-    if (metadataUris.has(urlText)) continue;
-    let host: string | null = null;
-    try {
-      host = new URL(urlText).hostname.toLowerCase().replace(/^www\./, "");
-    } catch {
-      host = null;
-    }
-    if (host === null || !usableDomains.has(host)) {
+    if (!metadataUris.has(urlText)) {
       return { ok: false, reason: "invented-citation-url" };
     }
   }
@@ -456,7 +449,26 @@ export async function runWebResearch(
     pricedLineAllowed: false,
     customerFacingAllowed: false,
   };
-  finding.id = await deps.storeFinding(finding, input.actorUserId);
+  try {
+    finding.id = await deps.storeFinding(finding, input.actorUserId);
+  } catch {
+    // The grounding call was billed whether or not persistence worked:
+    // ledger the chargeable attempt before reporting unavailable, so
+    // D4 never understates spend/count.
+    await deps.recordLedger({
+      ...ledgerBase,
+      model: result.model,
+      providerVersion: result.providerVersion,
+      status: "failed",
+      failureCode: "web_research_store_failed",
+      inputTokens: result.inputTokens,
+      outputTokens: result.outputTokens,
+      estimatedUsd,
+      groundingQueryCount,
+      latencyMs: Math.max(0, now().getTime() - startedAt.getTime()),
+    });
+    return { status: "unavailable", reason: "web_research_store_failed" };
+  }
   await deps.recordLedger({
     ...ledgerBase,
     model: result.model,

@@ -56,6 +56,7 @@ interface Harness {
 function harness(options: {
   result?: WebResearchGroundingResult;
   groundingError?: Error;
+  storeError?: Error;
   optedIn?: boolean;
   usage?: { orgSpentTodayUsd: number; researchSpentTodayUsd: number; researchCountToday: number };
   env?: NodeJS.ProcessEnv;
@@ -80,6 +81,7 @@ function harness(options: {
       readUsageToday: async () =>
         options.usage ?? { orgSpentTodayUsd: 0.1, researchSpentTodayUsd: 0, researchCountToday: 0 },
       storeFinding: async (finding) => {
+        if (options.storeError) throw options.storeError;
         stored.push(finding);
         return "finding-1";
       },
@@ -441,5 +443,65 @@ describe("tool factory (unregistered, dark)", () => {
       customerId: "cust-1",
     });
     expect(parsed.success).toBe(false);
+  });
+});
+
+describe("review fixes", () => {
+  it("dropped grounding chunks do not promote unsupported supports", () => {
+    const parsed = parseWebResearchGroundingPayload(
+      {
+        candidates: [{
+          content: { parts: [{ text: "Unsupported claim. OSHA claim." }] },
+          finishReason: "STOP",
+          groundingMetadata: {
+            webSearchQueries: ["q"],
+            groundingChunks: [
+              { retrievedContext: { uri: "https://example.com" } },
+              { web: { uri: REDIRECT, title: "osha.gov", domain: "osha.gov" } },
+            ],
+            groundingSupports: [
+              { segment: { text: "Unsupported claim." }, groundingChunkIndices: [0] },
+              { segment: { text: "OSHA claim." }, groundingChunkIndices: [1] },
+            ],
+          },
+        }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+      },
+      "gemini-3.5-flash-lite",
+    );
+    expect(parsed.chunks).toHaveLength(1);
+    expect(parsed.supports[0].groundingChunkIndices).toEqual([]);
+    expect(parsed.supports[1].groundingChunkIndices).toEqual([0]);
+    const validation = validateWebResearchGrounding(parsed, NOW);
+    expect(validation.ok).toBe(true);
+    if (validation.ok) expect(validation.claim).toBe("OSHA claim.");
+  });
+
+  it("store failure still ledgers the chargeable attempt", async () => {
+    const h = harness({ storeError: new Error("db down") });
+    const outcome = await runWebResearch(input(), h.deps);
+    expect(outcome.status).toBe("unavailable");
+    expect(h.ledger).toHaveLength(1);
+    expect(h.ledger[0].status).toBe("failed");
+    expect(h.ledger[0].failureCode).toBe("web_research_store_failed");
+    expect(h.ledger[0].estimatedUsd).toBeGreaterThan(0);
+  });
+
+  it("redacts contiguous and parenthesized phone formats", () => {
+    for (const phone of ["8125550123", "(812)555-0123", "(812) 5550123", "18125550123"]) {
+      const query = buildWebResearchQuery({ question: `Gap rule, call ${phone} for details` });
+      expect(query).not.toContain("812");
+      expect(query).not.toContain("555");
+    }
+  });
+
+  it("rejects invented paths on trusted publisher domains", () => {
+    const validation = validateWebResearchGrounding(
+      groundingResult({
+        text: "See https://www.lpcorp.com/nonexistent-made-up-spec for the gap. LP SmartSide lap siding requires a 3/16 inch gap at butt joints.",
+      }),
+      NOW,
+    );
+    expect(validation).toEqual({ ok: false, reason: "invented-citation-url" });
   });
 });
