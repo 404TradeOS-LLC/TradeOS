@@ -216,6 +216,16 @@ export class InvoicesService {
       if (newLines.length === 0) throw new ApiError(400, "Invoice requires at least one line item");
     }
     assertFiniteLineItems(newLines);
+    if (newLines !== undefined) {
+      // S102: a milestone-linked draft bills the frozen milestone amount.
+      // Line edits that keep that exact total (e.g. a description fix) are
+      // fine; changing the amount would leave the milestone balance
+      // permanently unreconciled, so refuse before touching any lines.
+      const editedAmount = roundCurrency(
+        newLines.reduce((sum, li) => sum + (li.lineTotal ?? li.quantity * li.unitPrice), 0),
+      );
+      await this.assertMilestoneAmount(row, editedAmount);
+    }
 
     const previousAmount = Number(row.amount);
     let amount = previousAmount;
@@ -525,6 +535,9 @@ export class InvoicesService {
     assertInvoiceWriteAccess(actorRole);
     const row = await this.findOrThrow(id, orgId);
     if (row.status !== "draft") throw new ApiError(409, `Invoice ${id} has already been sent`);
+    // S102: never send a milestone-linked invoice at other than the frozen
+    // milestone amount (covers drafts edited before the update guard).
+    await this.assertMilestoneAmount(row, Number(row.amount));
     // Real email delivery (Lane 1): never flip to "sent" with no recipient
     // or no durable delivery path — the status must mean an email was
     // queued to the customer through the S074 outbox. Both refusals run
@@ -782,6 +795,35 @@ export class InvoicesService {
     const { PaymentTermsService } = await import("../payment-terms/service");
     await new PaymentTermsService().recomputeForInvoice(id, orgId);
     return this.getById(updated.id, orgId);
+  }
+
+  /**
+   * Frozen-amount guard for milestone-linked invoices. Unlinked invoices
+   * (and databases still lagging the additive S102 migration, where the
+   * delegate/column is absent) pass untouched; a linked invoice must carry
+   * exactly the milestone's cent amount.
+   */
+  private async assertMilestoneAmount(
+    row: { id: string; billingMilestoneId?: string | null },
+    amountDollars: number,
+  ): Promise<void> {
+    if (!row.billingMilestoneId) return;
+    const delegate = (prisma as unknown as Record<string, unknown>).billingMilestone as
+      | { findFirst?: unknown }
+      | undefined;
+    if (!delegate || typeof delegate.findFirst !== "function") return;
+    const milestone = await prisma.billingMilestone.findFirst({
+      where: { id: row.billingMilestoneId },
+      select: { label: true, amountCents: true },
+    });
+    if (!milestone) return;
+    const amountCents = Math.round(amountDollars * 100);
+    if (amountCents !== Number(milestone.amountCents)) {
+      throw new ApiError(
+        409,
+        `Invoice ${row.id} bills the "${milestone.label}" payment-schedule milestone at a frozen amount and cannot be changed to a different total; void it and re-bill the milestone instead`,
+      );
+    }
   }
 
   private async findOrThrow(id: string, orgId?: string) {

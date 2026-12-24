@@ -321,6 +321,92 @@ describe("ProposalsService portal acceptance (DES-10-F7)", () => {
       expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
     });
 
+    it("freezes the payment terms shown to the customer, not post-send live edits (S102)", async () => {
+      const shownTerms = {
+        totalCents: 97500,
+        paymentTermsNote: null,
+        rows: [
+          {
+            sortOrder: 0, kind: "deposit", label: "Deposit", basis: "percent",
+            percentBp: 3000, fixedCents: null, amountCents: 29250,
+            dueTrigger: "on_acceptance", dueDate: null, notes: null,
+          },
+          {
+            sortOrder: 1, kind: "final", label: "Balance", basis: "remainder",
+            percentBp: null, fixedCents: null, amountCents: 68250,
+            dueTrigger: "on_completion", dueDate: null, notes: null,
+          },
+        ],
+      };
+      // Staff edited the live schedule to 50% after send without resending;
+      // the customer still saw (and signs) the frozen 30% package.
+      const liveEdited = {
+        paymentScheduleJson: [
+          { label: "Deposit", amountPercent: 50 },
+          { label: "Balance", amountPercent: 50 },
+        ],
+        deliveries: [{ metadataJson: { paymentTerms: shownTerms } }],
+      };
+      mockPrisma.proposal.findFirst
+        .mockResolvedValueOnce(proposalRow("sent", liveEdited))
+        .mockResolvedValueOnce(proposalRow("accepted", liveEdited));
+      const service = new ProposalsService();
+
+      const result = await service.acceptAsPortalCustomer("proposal-1", acceptInput);
+
+      expect(result.status).toBe("accepted");
+      expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            metadataJson: expect.objectContaining({
+              paymentTerms: expect.objectContaining({
+                totalCents: 97500,
+                rows: [
+                  expect.objectContaining({ label: "Deposit", amountCents: 29250 }),
+                  expect.objectContaining({ label: "Balance", amountCents: 68250 }),
+                ],
+              }),
+            }),
+          }),
+        })
+      );
+    });
+
+    it("records no payment terms when the sent package froze none, despite later live edits (S102)", async () => {
+      const liveAdded = {
+        paymentScheduleJson: [{ label: "Deposit", amountPercent: 100 }],
+        deliveries: [{ metadataJson: { paymentTerms: null } }],
+      };
+      mockPrisma.proposal.findFirst
+        .mockResolvedValueOnce(proposalRow("sent", liveAdded))
+        .mockResolvedValueOnce(proposalRow("accepted", liveAdded));
+      const service = new ProposalsService();
+
+      await service.acceptAsPortalCustomer("proposal-1", acceptInput);
+
+      expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            metadataJson: expect.objectContaining({ paymentTerms: null }),
+          }),
+        })
+      );
+    });
+
+    it("refuses acceptance when the frozen shown package is malformed (S102)", async () => {
+      mockPrisma.proposal.findFirst.mockResolvedValue(
+        proposalRow("sent", {
+          deliveries: [{ metadataJson: { paymentTerms: { totalCents: 1, rows: [] } } }],
+        })
+      );
+      const service = new ProposalsService();
+
+      await expect(service.acceptAsPortalCustomer("proposal-1", acceptInput)).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    });
+
     it("fails closed when the row changes between read and write", async () => {
       mockPrisma.proposal.findFirst.mockResolvedValue(proposalRow("sent"));
       mockPrisma.proposal.updateMany.mockResolvedValue({ count: 0 });

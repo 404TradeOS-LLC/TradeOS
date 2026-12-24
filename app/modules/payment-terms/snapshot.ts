@@ -21,6 +21,8 @@ import {
 export interface FrozenPaymentTermsState {
   found: boolean;
   terms: PaymentTermsDTO | null;
+  /** Present-but-unparseable package: display suppresses it, acceptance refuses. */
+  malformed?: boolean;
 }
 
 type DeliveryLike = {
@@ -165,7 +167,8 @@ export function latestFrozenPaymentTerms(
     }
     const frozen = metadata.paymentTerms;
     if (frozen === null) return { found: true, terms: null };
-    return { found: true, terms: parseFrozenTerms(frozen, proposalId) };
+    const terms = parseFrozenTerms(frozen, proposalId);
+    return terms ? { found: true, terms } : { found: true, terms: null, malformed: true };
   }
   return { found: false, terms: null };
 }

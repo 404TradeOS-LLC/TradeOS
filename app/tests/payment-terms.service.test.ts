@@ -18,7 +18,11 @@ const state = {
   terms: null as null | Record<string, unknown>,
   rows: [] as Array<Record<string, unknown>>,
   plan: null as null | Record<string, unknown>,
+  extraPlans: [] as Array<Record<string, unknown>>,
   milestones: [] as Array<Record<string, unknown>>,
+  jobs: [] as Array<Record<string, unknown>>,
+  changeOrders: [] as Array<Record<string, unknown>>,
+  coBillings: [] as Array<Record<string, unknown>>,
   invoices: [] as Array<Record<string, unknown>>,
   payments: [] as Array<Record<string, unknown>>,
   settings: null as null | { settingsJson: Record<string, unknown> },
@@ -33,7 +37,13 @@ function resetState() {
   state.terms = null;
   state.rows = [];
   state.plan = null;
+  state.extraPlans = [];
   state.milestones = [];
+  state.jobs = [
+    { id: "job-1", orgId: "org-1", projectId: "project-1", sourceProposalId: "proposal-1" },
+  ];
+  state.changeOrders = [];
+  state.coBillings = [];
   state.invoices = [];
   state.payments = [];
   state.settings = null;
@@ -77,9 +87,20 @@ const mockPrisma: Record<string, unknown> = {
   },
   billingPlan: {
     findUnique: jest.fn(async () => state.plan),
-    findFirst: jest.fn(async () =>
-      state.plan ? { ...state.plan, milestones: [...state.milestones] } : null,
-    ),
+    findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) => {
+      const plans = [state.plan, ...state.extraPlans].filter(Boolean) as Array<Record<string, unknown>>;
+      const matches = (plan: Record<string, unknown>, clause: Record<string, unknown>) =>
+        Object.entries(clause).every(([key, value]) => plan[key] === value);
+      const plan = plans.find((candidate) => {
+        const { OR, ...rest } = where;
+        if (!matches(candidate, rest)) return false;
+        if (Array.isArray(OR)) return OR.some((clause) => matches(candidate, clause as Record<string, unknown>));
+        return true;
+      });
+      return plan
+        ? { ...plan, milestones: state.milestones.filter((row) => row.planId === plan.id) }
+        : null;
+    }),
     create: jest.fn(async ({ data }: { data: Record<string, unknown> & { milestones: { create: Array<Record<string, unknown>> } } }) => {
       const { milestones, ...plan } = data;
       state.plan = { id: "plan-1", ...plan };
@@ -93,9 +114,10 @@ const mockPrisma: Record<string, unknown> = {
       }));
       return state.plan;
     }),
-    update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
-      Object.assign(state.plan ?? {}, data);
-      return state.plan;
+    update: jest.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+      const plan = [state.plan, ...state.extraPlans].find((candidate) => candidate?.id === where.id);
+      Object.assign(plan ?? {}, data);
+      return plan;
     }),
   },
   billingMilestone: {
@@ -179,10 +201,50 @@ const mockPrisma: Record<string, unknown> = {
   },
   payment: {
     findMany: jest.fn(async ({ where }: { where: { invoiceId: string } }) =>
-      state.payments.filter((row) => row.invoiceId === where.invoiceId),
+      state.payments
+        .filter((row) => row.invoiceId === where.invoiceId)
+        .map((row) => ({
+          ...row,
+          refunds: ((row.refunds as Array<Record<string, unknown>>) ?? []).filter(
+            (refund) => refund.status === "succeeded",
+          ),
+        })),
     ),
   },
-  job: { findFirst: jest.fn(async () => null) },
+  job: {
+    findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+      state.jobs.find(
+        (row) =>
+          (where.id === undefined || row.id === where.id) &&
+          (where.sourceProposalId === undefined || row.sourceProposalId === where.sourceProposalId) &&
+          (where.orgId === undefined || row.orgId === where.orgId) &&
+          (where.projectId === undefined || row.projectId === where.projectId),
+      ) ?? null,
+    ),
+  },
+  changeOrder: {
+    findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+      state.changeOrders.find(
+        (row) =>
+          (where.id === undefined || row.id === where.id) &&
+          (where.projectId === undefined || row.projectId === where.projectId),
+      ) ?? null,
+    ),
+  },
+  changeOrderBilling: {
+    groupBy: jest.fn(async ({ where }: { where: { changeOrderId: string } }) => {
+      const billedAmount = state.coBillings
+        .filter((row) => row.changeOrderId === where.changeOrderId)
+        .filter((row) => state.invoices.find((invoice) => invoice.id === row.invoiceId)?.status !== "void")
+        .reduce((sum, row) => sum + Number(row.billedAmount), 0);
+      return billedAmount > 0 ? [{ changeOrderId: where.changeOrderId, _sum: { billedAmount } }] : [];
+    }),
+    create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+      const row = { id: `cob-${state.coBillings.length}`, ...data };
+      state.coBillings.push(row);
+      return row;
+    }),
+  },
   project: {
     findMany: jest.fn(async () => [
       { id: "project-1", name: "Kitchen remodel", customer: { name: "Customer One" } },
@@ -521,5 +583,134 @@ describe("S102 due-milestone queue visibility", () => {
     expect(afterBilling.map((milestone) => milestone.id)).toEqual(["milestone-1"]);
     // Foreign org sees nothing.
     expect(await service.listDueMilestones("org-2")).toEqual([]);
+  });
+});
+
+describe("S102 review repairs (PR #1604 Codex threads)", () => {
+  async function freezePlan() {
+    await service.putTerms("proposal-1", TERMS, "org-1");
+    const prepared = await service.validateForTransition("proposal-1", "org-1");
+    await service.freezeOnAcceptance({
+      proposalId: "proposal-1",
+      projectId: "project-1",
+      orgId: "org-1",
+      acceptedAt: new Date(),
+      prepared,
+    });
+  }
+
+  it("subtracts succeeded refunds from milestone paid/balance (full refund reopens)", async () => {
+    await freezePlan();
+    const billed = await service.billMilestone("milestone-0", "org-1", {});
+    state.payments.push({
+      invoiceId: billed.invoiceId,
+      amount: "2131.52",
+      status: "recorded",
+      refunds: [
+        { amountCents: 100000n, status: "succeeded" },
+        { amountCents: 50000n, status: "pending" },
+      ],
+    });
+    let plan = await service.getBillingPlanForProject("project-1", "org-1");
+    expect(plan?.milestones[0].paidCents).toBe(113152);
+    expect(plan?.milestones[0].balanceCents).toBe(100000);
+    expect(plan?.milestones[0].status).toBe("partially_paid");
+    // Refund the rest: no longer paid, full balance back.
+    (state.payments[0].refunds as Array<Record<string, unknown>>).push({
+      amountCents: 113152n,
+      status: "succeeded",
+    });
+    plan = await service.getBillingPlanForProject("project-1", "org-1");
+    expect(plan?.milestones[0].paidCents).toBe(0);
+    expect(plan?.milestones[0].balanceCents).toBe(213152);
+    expect(plan?.milestones[0].status).toBe("invoiced");
+    expect(plan?.paidCents).toBe(0);
+  });
+
+  it("writes the change-order ledger when billing an adjustment milestone", async () => {
+    await freezePlan();
+    state.changeOrders.push({ id: "co-1", projectId: "project-1", amount: "650.00", status: "approved" });
+    const adjustment = await service.appendChangeOrderAdjustment({
+      projectId: "project-1", orgId: "org-1", changeOrderId: "co-1", coNumber: 1, amount: 650,
+    });
+    const billed = await service.billMilestone(adjustment!.id, "org-1", {});
+    expect(state.coBillings).toEqual([
+      expect.objectContaining({ invoiceId: billed.invoiceId, changeOrderId: "co-1", billedAmount: 650 }),
+    ]);
+  });
+
+  it("refuses to bill an adjustment already billed (full or partial) via another invoice", async () => {
+    await freezePlan();
+    state.changeOrders.push({ id: "co-1", projectId: "project-1", amount: "650.00", status: "approved" });
+    const adjustment = await service.appendChangeOrderAdjustment({
+      projectId: "project-1", orgId: "org-1", changeOrderId: "co-1", coNumber: 1, amount: 650,
+    });
+    state.invoices.push({ id: "invoice-estimate", status: "sent" });
+    state.coBillings.push({ invoiceId: "invoice-estimate", changeOrderId: "co-1", billedAmount: 325 });
+    await expect(service.billMilestone(adjustment!.id, "org-1", {})).rejects.toMatchObject({ statusCode: 409 });
+    expect(mockCreateInvoice).not.toHaveBeenCalled();
+    // Voiding that invoice releases the ledger amount; billing proceeds.
+    state.invoices[0].status = "void";
+    const billed = await service.billMilestone(adjustment!.id, "org-1", {});
+    expect(billed.replayed).toBe(false);
+    expect(state.coBillings).toHaveLength(2);
+  });
+
+  it("scopes job triggers to the job's own plan, never project recency or standalone jobs", async () => {
+    await freezePlan();
+    // Second accepted proposal/job on the same project, accepted later.
+    state.extraPlans.push({
+      id: "plan-2", orgId: "org-1", projectId: "project-1", proposalId: "proposal-2",
+      jobId: null, totalCents: 100000n, paymentTermsNote: null, acceptedAt: new Date(),
+    });
+    state.milestones.push({
+      id: "milestone-plan2-final", orgId: "org-1", planId: "plan-2", sortOrder: 0,
+      kind: "final", label: "Balance", amountCents: 100000n, dueTrigger: "on_completion",
+      dueDate: null, dueAt: null, status: "scheduled", invoiceId: null,
+      changeOrderId: null, waiveReason: null, notes: null,
+    });
+    state.jobs.push(
+      { id: "job-2", orgId: "org-1", projectId: "project-1", sourceProposalId: "proposal-2" },
+      { id: "job-standalone", orgId: "org-1", projectId: "project-1", sourceProposalId: null },
+    );
+    const firedStandalone = await service.fireJobTrigger({
+      jobId: "job-standalone", projectId: "project-1", orgId: "org-1",
+      trigger: "on_completion", at: new Date(),
+    });
+    expect(firedStandalone).toBe(0);
+    const firedA = await service.fireJobTrigger({
+      jobId: "job-1", projectId: "project-1", orgId: "org-1",
+      trigger: "on_completion", at: new Date(),
+    });
+    expect(firedA).toBe(1);
+    expect(state.milestones.find((row) => row.id === "milestone-2")?.status).toBe("due");
+    expect(state.milestones.find((row) => row.id === "milestone-plan2-final")?.status).toBe("scheduled");
+    const firedB = await service.fireJobTrigger({
+      jobId: "job-2", projectId: "project-1", orgId: "org-1",
+      trigger: "on_completion", at: new Date(),
+    });
+    expect(firedB).toBe(1);
+    expect(state.milestones.find((row) => row.id === "milestone-plan2-final")?.status).toBe("due");
+    expect(state.extraPlans[0].jobId).toBe("job-2");
+  });
+
+  it("validates relational terms whose legacy mirror rounds a row to 0%", async () => {
+    state.proposal.finalPrice = "50000.00";
+    const terms = await service.putTerms(
+      "proposal-1",
+      {
+        rows: [
+          { kind: "deposit", label: "Booking fee", basis: "fixed", fixedCents: 100, dueTrigger: "on_acceptance" },
+          { kind: "final", label: "Balance", basis: "remainder", dueTrigger: "on_completion" },
+        ],
+      },
+      "org-1",
+    );
+    expect(terms.rows.map((row) => row.amountCents)).toEqual([100, 4999900]);
+    const mirror = state.proposal.paymentScheduleJson as Array<{ amountPercent: number }>;
+    expect(mirror.map((row) => row.amountPercent)).toEqual([0, 100]);
+    const prepared = await service.validateForTransition("proposal-1", "org-1");
+    expect(prepared?.legacy).toBe(false);
+    expect(prepared?.rows.map((row) => row.amountCents)).toEqual([100, 4999900]);
   });
 });

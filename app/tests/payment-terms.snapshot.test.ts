@@ -91,7 +91,7 @@ describe("S102 frozen payment-terms snapshot", () => {
       ],
       "proposal-1",
     );
-    expect(malformed).toEqual({ found: true, terms: null });
+    expect(malformed).toEqual({ found: true, terms: null, malformed: true });
     expect(frozenPaymentScheduleRows(malformed.terms)).toEqual([]);
   });
 

@@ -340,7 +340,7 @@ export class JobsService {
       const acceptedBaselineJson: Record<string, unknown> = {
         // S102: v2 baselines carry cent-exact milestones; v1 percent-only
         // baselines are never rewritten and readers tolerate both.
-        version: acceptedTerms ? 2 : 1,
+        version: billingPlan || acceptedTerms ? 2 : 1,
         proposalId: proposal.id,
         estimateId: proposal.estimateId,
         projectId: proposal.projectId,
@@ -366,15 +366,26 @@ export class JobsService {
         priceHigh: proposal.priceHigh?.toString() ?? null,
         paymentScheduleJson: proposal.paymentScheduleJson ?? null,
         billingPlanId: billingPlan?.id ?? null,
-        paymentMilestones: acceptedTerms
-          ? acceptedTerms.rows.map((row) => ({
+        // Frozen billing-plan milestones win over live terms: acceptance
+        // froze the package the customer was shown, and a post-send staff
+        // edit must not leak into the accepted baseline.
+        paymentMilestones: billingPlan
+          ? billingPlan.milestones.map((row) => ({
               label: row.label,
               kind: row.kind,
               amountCents: row.amountCents,
               dueTrigger: row.dueTrigger,
               dueDate: row.dueDate,
             }))
-          : null,
+          : acceptedTerms
+            ? acceptedTerms.rows.map((row) => ({
+                label: row.label,
+                kind: row.kind,
+                amountCents: row.amountCents,
+                dueTrigger: row.dueTrigger,
+                dueDate: row.dueDate,
+              }))
+            : null,
         termsAndConditions: proposal.termsAndConditions,
       };
 

@@ -316,7 +316,7 @@ idempotency identity) on retry, so provider timeouts cannot orphan
 or duplicate money operations. Connect onboarding returns to the
 real `/settings/payments` page, whose authenticated action mints a
 fresh account link for expired links. Livemode fence unchanged/OFF.
-## S102 billing milestones (prep implementation, 2026-12-21)
+## S102 billing milestones (2026-12-21 design; PR #1604)
 
 Accepted payment terms freeze into a billing plan whose milestones are the
 ledger. `POST /api/v1/billing-milestones/:id/bill` creates the linked draft
@@ -326,6 +326,14 @@ waive (reason required, audited) are contractor actions; due triggers only
 set visibility state. Recorded payments move the milestone to
 `partially_paid`/`paid` by derivation from the linked invoice; voiding the
 invoice reverts the milestone to due/scheduled and clears the link.
+Milestone paid/balance derivation is net of succeeded refunds/reversals.
+A milestone-linked draft cannot be edited or sent at other than the frozen
+milestone amount (same-total and nonfinancial edits remain allowed).
+Change-order adjustment milestones reconcile with the Option A
+`change_order_billings` ledger under the change-order row lock: billing one
+writes its ledger row in the invoice transaction, and an adjustment already
+billed (full or partial) through an estimate-derived invoice refuses
+milestone billing instead of double-charging; voiding releases the amount.
 Approved change orders append adjustment milestones (negative for credits);
 paid/invoiced milestones are never re-priced. Overpayment beyond the
 milestone amount is flagged as unapplied, never silently reallocated.

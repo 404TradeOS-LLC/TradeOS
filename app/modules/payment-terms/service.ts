@@ -40,6 +40,8 @@ export interface PreparedAcceptanceTerms {
   totalCents: number;
   paymentTermsNote: string | null;
   rows: DerivedPaymentRow[];
+  /** True when derived from the legacy percent JSON, not relational rows. */
+  legacy?: boolean;
 }
 
 interface ProposalScope {
@@ -263,7 +265,12 @@ export class PaymentTermsService {
     if (!delegatesAvailable(this.db)) return null;
     const terms = await this.getTerms(proposalId, orgId);
     if (!terms) return null;
-    return { totalCents: terms.totalCents, paymentTermsNote: terms.paymentTermsNote, rows: terms.rows };
+    return {
+      totalCents: terms.totalCents,
+      paymentTermsNote: terms.paymentTermsNote,
+      rows: terms.rows,
+      legacy: terms.legacy,
+    };
   }
 
   /**
@@ -493,9 +500,21 @@ export class PaymentTermsService {
     if (milestone.invoiceId) {
       const payments = await this.db.payment.findMany({
         where: { invoiceId: milestone.invoiceId, status: "recorded" },
-        select: { amount: true },
+        select: {
+          amount: true,
+          // Succeeded refunds / lost-dispute reversals reopen the balance:
+          // the original payment stays recorded for audit, so net paid
+          // subtracts them exactly like calculateInvoiceFinancials().
+          refunds: { where: { status: "succeeded" }, select: { amountCents: true } },
+        },
       });
-      paidCents = payments.reduce((sum, payment) => sum + (dollarsToCents(payment.amount) ?? 0), 0);
+      const grossCents = payments.reduce((sum, payment) => sum + (dollarsToCents(payment.amount) ?? 0), 0);
+      const refundedCents = payments.reduce(
+        (sum, payment) =>
+          sum + (payment.refunds ?? []).reduce((inner, refund) => inner + Number(refund.amountCents), 0),
+        0,
+      );
+      paidCents = Math.max(grossCents - refundedCents, 0);
     }
     const status = deriveMilestoneStatus({
       storedStatus: milestone.status,
@@ -575,6 +594,48 @@ export class PaymentTermsService {
           `Billing milestone "${milestone.label}" is a credit adjustment and cannot be billed as an invoice`,
         );
       }
+      // Change-order adjustment milestones share the Option A billing
+      // ledger with estimate-derived invoices: the same approved change
+      // order must never be charged once through this milestone and again
+      // through resolveBillableChangeOrders() (or the reverse). Lock the
+      // change-order row — the same lock the estimate path takes before
+      // computing remaining — then reconcile against billed amounts on
+      // non-voided invoices. Any prior billing (full or a progress share)
+      // leaves less than the frozen milestone amount, so billing it here
+      // would double-charge; refuse and leave the remainder to the
+      // estimate-derived flow that already owns it.
+      if (milestone.changeOrderId) {
+        if (typeof this.db.$queryRaw === "function") {
+          await this.db.$queryRaw(Prisma.sql`
+            SELECT id FROM public.change_orders
+            WHERE id = CAST(${milestone.changeOrderId} AS uuid) FOR UPDATE
+          `);
+        }
+        const changeOrder = await this.db.changeOrder.findFirst({
+          where: { id: milestone.changeOrderId, projectId: milestone.plan.projectId, project: { orgId } },
+          select: { id: true, amount: true, status: true },
+        });
+        if (!changeOrder || changeOrder.status !== "approved") {
+          throw new ApiError(
+            409,
+            `Billing milestone "${milestone.label}" references a change order that is not approved and cannot be billed`,
+          );
+        }
+        const billed = await this.db.changeOrderBilling.groupBy({
+          by: ["changeOrderId"],
+          where: { changeOrderId: milestone.changeOrderId, invoice: { status: { not: "void" } } },
+          _sum: { billedAmount: true },
+        });
+        const billedCents = dollarsToCents(billed[0]?._sum.billedAmount ?? 0) ?? 0;
+        const approvedCents = dollarsToCents(changeOrder.amount) ?? 0;
+        if (approvedCents - billedCents < amountCents) {
+          throw new ApiError(
+            409,
+            `Change order for "${milestone.label}" has already been billed through another invoice; ` +
+              `billing this milestone would charge it twice. Waive the milestone or bill any remainder from the estimate invoice.`,
+          );
+        }
+      }
       const { invoice } = await this.invoices.createWithIdempotency(
         {
           orgId,
@@ -597,6 +658,18 @@ export class PaymentTermsService {
         `s102-milestone-${milestone.id}-${randomUUID()}`,
       );
       await this.db.invoice.update({ where: { id: invoice.id }, data: { billingMilestoneId: milestone.id } });
+      if (milestone.changeOrderId) {
+        // Ledger row in the same transaction as the invoice: estimate-derived
+        // invoices now see this change order as billed and skip it. Voiding
+        // the invoice releases it again (void rows are excluded from sums).
+        await this.db.changeOrderBilling.create({
+          data: {
+            invoiceId: invoice.id,
+            changeOrderId: milestone.changeOrderId,
+            billedAmount: centsToDollars(amountCents),
+          },
+        });
+      }
       const updated = await this.db.billingMilestone.update({
         where: { id: milestone.id },
         data: { invoiceId: invoice.id, status: "invoiced" },
@@ -761,11 +834,28 @@ export class PaymentTermsService {
     at: Date;
   }): Promise<number> {
     if (!delegatesAvailable(this.db)) return 0;
+    // Scope to the triggering job's own plan: a project can carry jobs
+    // converted from two accepted proposals, and a standalone job has no
+    // proposal terms at all. Resolve through the job's source proposal
+    // (or an established plan.jobId link) — never project recency, which
+    // would mark another proposal's milestones due.
+    const job = await this.db.job.findFirst({
+      where: { id: input.jobId, orgId: input.orgId, projectId: input.projectId },
+      select: { id: true, sourceProposalId: true },
+    }).catch(() => null);
+    if (!job) return 0;
     const plan = await this.db.billingPlan.findFirst({
-      where: { projectId: input.projectId, orgId: input.orgId },
-      orderBy: { acceptedAt: "desc" },
+      where: {
+        projectId: input.projectId,
+        orgId: input.orgId,
+        OR: [
+          { jobId: input.jobId },
+          ...(job.sourceProposalId ? [{ proposalId: job.sourceProposalId }] : []),
+        ],
+      },
     });
     if (!plan) return 0;
+    if (plan.jobId && plan.jobId !== input.jobId) return 0;
     if (!plan.jobId) {
       await this.db.billingPlan.update({ where: { id: plan.id }, data: { jobId: input.jobId } });
     }

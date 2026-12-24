@@ -771,9 +771,12 @@ export class ProposalsService {
   async send(id: string, orgId?: string, actorUserId?: string): Promise<ProposalDTO> {
     const row = await this.findOrThrow(id, orgId);
     if (row.status !== "draft") throw new ApiError(409, `Proposal ${id} has already been sent`);
-    this.normalizePaymentSchedule(row.paymentScheduleJson);
-    // S102: schedule-sum mismatch refuses the send; nothing is sent.
+    // S102: schedule-sum mismatch refuses the send; nothing is sent. The
+    // relational rows are authoritative — the legacy JSON is only a rounded
+    // display mirror (a valid $1 fixed row on a $50,000 proposal mirrors to
+    // 0%), so its percent guards apply only to a true legacy schedule.
     const sendTerms = await this.paymentTerms.validateForTransition(id, orgId);
+    if (!sendTerms || sendTerms.legacy) this.normalizePaymentSchedule(row.paymentScheduleJson);
     // Recipient guard runs after the draft's own validation and before any
     // mutation, so a malformed draft still reports its own defect first.
     this.assertSendRecipient(row, id);
@@ -1050,7 +1053,7 @@ export class ProposalsService {
     const row = await this.findOrThrow(id, orgId);
     const currentStatus = normalizeProposalStatus(row.status);
     if (!["sent", "viewed"].includes(currentStatus)) throw new ApiError(409, `Proposal ${id} cannot be accepted from status ${currentStatus}`);
-    const acceptTerms = await this.paymentTerms.validateForTransition(id, orgId);
+    const acceptTerms = await this.acceptanceTerms(row, id, orgId);
     const now = new Date();
     const updated = await prisma.proposal.updateMany({
       where: { id, status: currentStatus, project: orgId ? { orgId } : undefined },
@@ -1110,8 +1113,10 @@ export class ProposalsService {
     if (!row.scopeOfWork?.trim() || row.finalPrice == null || !Number.isFinite(Number(row.finalPrice)) || Number(row.finalPrice) <= 0) {
       throw new ApiError(409, "Finish the written scope and final price before recording customer acceptance");
     }
-    this.normalizePaymentSchedule(row.paymentScheduleJson);
+    // Relational terms are authoritative; the rounded legacy mirror is
+    // validated only for a true legacy schedule (see send()).
     const offlineTerms = await this.paymentTerms.validateForTransition(id, orgId);
+    if (!offlineTerms || offlineTerms.legacy) this.normalizePaymentSchedule(row.paymentScheduleJson);
     // The offline-acceptance bypass (design §2): a draft recorded as
     // accepted offline is a customer acceptance of these numbers, so
     // the same unified gate runs before the status flip. A refusal
@@ -1231,7 +1236,7 @@ export class ProposalsService {
       throw new ApiError(404, `Proposal ${id} not found`);
     }
     assertReviewedRevision(row, expectedUpdatedAt);
-    const portalTerms = await this.paymentTerms.validateForTransition(id, input.orgId);
+    const portalTerms = await this.acceptanceTerms(row, id, input.orgId);
 
     // Portal sessions carry app.role = 'portal_customer', so the staff
     // proposals write policy denies them. The 20261124150000 migration
@@ -1463,6 +1468,39 @@ export class ProposalsService {
     // allowances total even though the children were just copied.
     const reloaded = await this.findOrThrow(duplicated.id, orgId);
     return toDTO(reloaded);
+  }
+
+  /**
+   * Terms an acceptance of a sent/viewed proposal freezes: the package
+   * actually shown to the customer. Staff may edit a sent proposal's live
+   * terms without resending; the portal/PDF keep displaying the frozen
+   * send-time package, so acceptance must freeze that same package — never
+   * the unseen live edit (a customer who signed a 30% deposit must not be
+   * recorded at an edited 50%). A frozen absence freezes no plan even if
+   * terms were added after send; a malformed frozen package refuses until
+   * a resend re-freezes readable terms. Legacy proposals with no frozen
+   * package fall back to the live/legacy terms the portal displays.
+   */
+  private async acceptanceTerms(
+    row: { deliveries?: Array<{ metadataJson?: unknown }> },
+    id: string,
+    orgId?: string,
+  ) {
+    const frozen = latestFrozenPaymentTerms(row.deliveries ?? [], id);
+    if (!frozen.found) return this.paymentTerms.validateForTransition(id, orgId);
+    if (frozen.malformed) {
+      throw new ApiError(
+        409,
+        `Proposal ${id} payment terms cannot be verified from the sent package; resend the proposal before acceptance`,
+      );
+    }
+    if (!frozen.terms) return null;
+    return {
+      totalCents: frozen.terms.totalCents,
+      paymentTermsNote: frozen.terms.paymentTermsNote,
+      rows: frozen.terms.rows,
+      legacy: false,
+    };
   }
 
   private async findEditableProposal(proposalId: string, orgId?: string) {
