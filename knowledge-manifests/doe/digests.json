@@ -1,0 +1,30 @@
+[
+ {
+  "file": "doe-manifest-01.json",
+  "digest": "b04510f82883b00044f2ca1250ad12d12fe07943b769bf25de132bd00b3a8d52",
+  "documents": 100,
+  "passages": 2658,
+  "bodyChars": 3017497
+ },
+ {
+  "file": "doe-manifest-02.json",
+  "digest": "195f039fb32d75f35bdf6c7481bbe090365b947a15d979b64824a4e2b2701cab",
+  "documents": 100,
+  "passages": 2674,
+  "bodyChars": 3013599
+ },
+ {
+  "file": "doe-manifest-03.json",
+  "digest": "0b08046c4e8e637a125ace7325f6b3bf9abe61b00ef15cc4f43a64d75de82526",
+  "documents": 100,
+  "passages": 2289,
+  "bodyChars": 2743292
+ },
+ {
+  "file": "doe-manifest-04.json",
+  "digest": "63fe4f6129a348ba27dcdc433f9c7f3c26c2db902b2e7800a50345ad0ece73d5",
+  "documents": 16,
+  "passages": 459,
+  "bodyChars": 549948
+ }
+]

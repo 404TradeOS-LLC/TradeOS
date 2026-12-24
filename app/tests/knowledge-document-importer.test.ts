@@ -1290,7 +1290,7 @@ describe("publishDocumentManifest (recording fake)", () => {
     expect(result.insertedPassages).toBe(2);
     expect(result.supersededDocuments).toBe(0);
     expect(result.duplicateDocuments).toBe(0);
-    expect(fake.inserts).toBe(2);
+    expect(fake.inserts).toBe(1);
     expect(fake.updates).toBe(0);
     expect(fake.calls[0]).toContain("set_config");
     // pg_advisory_xact_lock returns void: the lock goes through
@@ -1339,7 +1339,7 @@ describe("publishDocumentManifest (recording fake)", () => {
     expect(result.supersededDocuments).toBe(1);
     expect(result.insertedDocuments).toBe(1);
     expect(fake.updates).toBe(1);
-    expect(fake.inserts).toBe(2);
+    expect(fake.inserts).toBe(1);
   });
 
   test("a future-effective replacement is rejected before any write", async () => {
@@ -1397,7 +1397,7 @@ describe("publishDocumentManifest (recording fake)", () => {
     expect(result.supersededDocuments).toBe(1);
     expect(result.insertedDocuments).toBe(1);
     expect(fake.updates).toBe(1);
-    expect(fake.inserts).toBe(2);
+    expect(fake.inserts).toBe(1);
   });
 
   test("a different-scope revision under the same document id runs no supersession update", async () => {
@@ -1430,7 +1430,7 @@ describe("publishDocumentManifest (recording fake)", () => {
     expect(result.insertedDocuments).toBe(1);
     expect(result.insertedPassages).toBe(2);
     expect(fake.updates).toBe(0);
-    expect(fake.inserts).toBe(2);
+    expect(fake.inserts).toBe(1);
   });
 
   test("a replacement that expires while the publish runs is rejected at commit", async () => {
@@ -1600,17 +1600,18 @@ describe("supersessionCutoffDate", () => {
 
 describe("documentPublishTimeoutMs", () => {
   test("covers the largest manifest the validator accepts", () => {
-    // 100 documents x 500 passages = 50,000 inserts, inside Prisma's
-    // 300 s transaction ceiling and far above the 5 s default.
-    expect(documentPublishTimeoutMs(50_000)).toBe(265_000);
-    expect(documentPublishTimeoutMs(50_000)).toBeLessThanOrEqual(300_000);
+    // Batched multi-row inserts (100 passages/statement) over the
+    // session pooler; the 459-passage DOE acceptance batch expired
+    // the old 15 s + 5 ms/passage budget live on 2026-12-23.
+    expect(documentPublishTimeoutMs(459)).toBe(105_900);
+    expect(documentPublishTimeoutMs(50_000)).toBe(900_000);
   });
 
   test("grows with the manifest and never drops below the base", () => {
-    expect(documentPublishTimeoutMs(0)).toBe(15_000);
-    expect(documentPublishTimeoutMs(2)).toBe(15_010);
+    expect(documentPublishTimeoutMs(0)).toBe(60_000);
+    expect(documentPublishTimeoutMs(2)).toBe(60_200);
     expect(documentPublishTimeoutMs(100)).toBeGreaterThan(documentPublishTimeoutMs(2));
-    expect(documentPublishTimeoutMs(1_000_000)).toBe(300_000);
+    expect(documentPublishTimeoutMs(1_000_000)).toBe(900_000);
   });
 });
 

@@ -1,0 +1,121 @@
+[
+ {
+  "file": "trades-language-01.json",
+  "digest": "3d5927b9eff17deea2e8f7c766ad82d2f367c3641342e90d46875ae6935cbd14",
+  "documents": 100,
+  "passages": 100,
+  "batch": "trades-language"
+ },
+ {
+  "file": "trades-language-02.json",
+  "digest": "f421ed0a633203f7448e7f0af512fcb32d2d46c43824dcc380c0460cb960e4f6",
+  "documents": 29,
+  "passages": 29,
+  "batch": "trades-language"
+ },
+ {
+  "file": "occupations-onet-01.json",
+  "digest": "f297653c6c978eb17f1b1c7649cdadd0eea7d8c5bf6ca26ccd684ecae46753a0",
+  "documents": 66,
+  "passages": 66,
+  "batch": "business-roles"
+ },
+ {
+  "file": "field-methods-assemblies-tools-usg-com.json",
+  "digest": "222d0262aa4f95706c8dc43c6c89f1258e5d54468eed2af232aeb7093d42cc33",
+  "documents": 3,
+  "passages": 3,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-assets-schluter-com.json",
+  "digest": "6591b6ec6dc85b2f1e04f215246d801457f069a99b975d277366c8a7af49c8b1",
+  "documents": 3,
+  "passages": 3,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-basc-pnnl-gov.json",
+  "digest": "ee002e8cd061a787f4dc61a5291d2becacd36924cbe5db92c07b9fca011893bd",
+  "documents": 9,
+  "passages": 9,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-tcnatile-com.json",
+  "digest": "ed1979856ed891bf0f4224c83f4b68abd115a7f04849a2c9c51124e14f29e067",
+  "documents": 1,
+  "passages": 1,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-vinylsiding-org.json",
+  "digest": "27b6012ef179418c09017542c7238722ea3c40442614f6f6bda542c19fc85cf4",
+  "documents": 2,
+  "passages": 2,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-woodfloors-org.json",
+  "digest": "a1594dcec84f52a479b0b9499fb2eea178968410e6f30b3e8f25e9bf7424ea93",
+  "documents": 2,
+  "passages": 2,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-www-apawood-org.json",
+  "digest": "36ea976dfa080eb4274b33273883d0e09f545ad938b24a8386448caa433c225b",
+  "documents": 2,
+  "passages": 2,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-www-benjaminmoore-com.json",
+  "digest": "c9fc3771e4c1ca5bf30e81a75efb27426918df42c2d80e8f5a121aa01b6c2003",
+  "documents": 2,
+  "passages": 2,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-www-dap-com.json",
+  "digest": "51421338857fe977f9f9252397326a9f9299fdfd014993773030f0400328633d",
+  "documents": 2,
+  "passages": 2,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-www-energystar-gov.json",
+  "digest": "d4465cc3109c2605eaa065eb3033074f15538e4188d094daf924b6f159265fff",
+  "documents": 1,
+  "passages": 1,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-www-jameshardie-com.json",
+  "digest": "a6753acf810ae37d6aeda9572c5f0c4c04824e471077fe736c56a941deb9bd9e",
+  "documents": 1,
+  "passages": 1,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-www-nrmca-org.json",
+  "digest": "a80c8607aba926270adb3923abb5a8cd562abee89b8b93dfced852b6ab7fee2c",
+  "documents": 3,
+  "passages": 3,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-www-oatey-com.json",
+  "digest": "45b95e912545b038bea70beefd435521f125cea89760b667221a5ec38120881b",
+  "documents": 3,
+  "passages": 3,
+  "batch": "field-methods"
+ },
+ {
+  "file": "field-methods-www-quikrete-com.json",
+  "digest": "3a429caed8051ccb14fc5fd0192d6faa0b47d3e669c58e93fd720279d6350d94",
+  "documents": 1,
+  "passages": 1,
+  "batch": "field-methods"
+ }
+]

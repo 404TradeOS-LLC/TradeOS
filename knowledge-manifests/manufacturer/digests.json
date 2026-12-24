@@ -1,0 +1,50 @@
+[
+ {
+  "file": "link-registry-james-hardie-assets-ctfassets-net.json",
+  "digest": "be1cc34cc0fa0ae3a312bfaea692335935eeaf72b786d58c75d7c38cc366f58b",
+  "documents": 5,
+  "passages": 5
+ },
+ {
+  "file": "link-registry-james-hardie-downloads-ctfassets-net.json",
+  "digest": "0b3d013fce53f6d6866a78d1a9e03eeed0037818ca863c5518896ae225a0507e",
+  "documents": 2,
+  "passages": 2
+ },
+ {
+  "file": "link-registry-james-hardie-www-jameshardie-com.json",
+  "digest": "608ed8ee1c32a7326bb1104654cec3e1de405dc6b94b2190764336dd4f560152",
+  "documents": 5,
+  "passages": 5
+ },
+ {
+  "file": "link-registry-lp-smartside-lpcorp-com.json",
+  "digest": "300da70652a9bd8e9e14a1baa11ec216bc16f39ed52da66ab7c84c298c85030d",
+  "documents": 1,
+  "passages": 1
+ },
+ {
+  "file": "link-registry-lp-smartside-www-lpcorp-com.json",
+  "digest": "cd4a227821613b045e9140110e24f8f5a4984c1e3a46ba08bf120ac32f029cda",
+  "documents": 8,
+  "passages": 8
+ },
+ {
+  "file": "link-registry-owens-corning-www-owenscorning-com.json",
+  "digest": "be124498adc2fd2f2e003f6be31d52e81b4eb160ef1c81b848a288be9fb2cb3d",
+  "documents": 3,
+  "passages": 3
+ },
+ {
+  "file": "link-registry-rockwool-brandportal-rockwool-com.json",
+  "digest": "2ea6f7ea698319a06d701d30f673e0724cf9d0518d2fa79175de950c543fd475",
+  "documents": 1,
+  "passages": 1
+ },
+ {
+  "file": "link-registry-rockwool-www-rockwool-com.json",
+  "digest": "785e3c5cb93e5e9af50560413cd466f183246a4de2d489f6c73532655386109e",
+  "documents": 2,
+  "passages": 2
+ }
+]
