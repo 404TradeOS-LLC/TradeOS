@@ -100,13 +100,20 @@ SELECT json_build_object(
 // both tenants and the visible approved count must be identical
 // (shared content). Each probe is its own psql session.
 export function visibilitySql(orgId) {
+  // Transaction-wrapped with a transaction-local setting so the probe
+  // is correct on both session (5432) and transaction (6543) pooler
+  // ports; production session-pooler auth for tradeos_app failed
+  // 2026-12-24 (run 51532236681) while publish succeeded, so the
+  // caller retries across both ports before failing closed.
   return `
-SELECT set_config('app.org_id', '${orgId}', false);
+BEGIN;
+SELECT set_config('app.org_id', '${orgId}', true);
 SELECT json_build_object(
   'visible_approved', (SELECT count(*) FROM public.knowledge_document_passage WHERE review_state = 'approved' AND publication_state IN ('current', 'superseded')),
   'visible_withdrawn', (SELECT count(*) FROM public.knowledge_document_passage WHERE publication_state = 'withdrawn'),
   'visible_unapproved', (SELECT count(*) FROM public.knowledge_document_passage WHERE review_state <> 'approved')
-)::text;`;
+)::text;
+COMMIT;`;
 }
 
 export const VISIBILITY_ORG_IDS = Object.freeze([
@@ -153,6 +160,34 @@ function psqlReadOnly(connection, sql) {
   });
 }
 
+// Runtime visibility probe with pooler-port fallback and bounded
+// retries (auth-cache propagation after provisioning can lag).
+// Fail-closed: throws with the last error after all attempts.
+export function probeVisibility(runtimeConnection, scrub, runPsql = psqlReadOnly) {
+  const ports = [runtimeConnection.port, runtimeConnection.port === "6543" ? "5432" : "6543"];
+  let lastError = "no attempt made";
+  for (const port of ports) {
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        return VISIBILITY_ORG_IDS.map((orgId) => {
+          const run = runPsql({ ...runtimeConnection, port }, visibilitySql(orgId));
+          if (run.status !== 0) {
+            throw new Error(
+              `runtime visibility query failed (port ${port}, psql exit ${run.status}): ${scrub(run.stderr).trim().split("\n")[0]}`,
+            );
+          }
+          const lines = (run.stdout ?? "").trim().split("\n").filter((line) => line.startsWith("{"));
+          return JSON.parse(lines[lines.length - 1]);
+        });
+      } catch (error) {
+        lastError = error.message;
+        if (attempt < 3) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
+      }
+    }
+  }
+  throw new Error(lastError);
+}
+
 function fail(message) {
   console.error(`::error title=Knowledge import BLOCKED::${message}`);
   return 1;
@@ -162,6 +197,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const args = { proveDuplicate: false };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "--prove-duplicate") args.proveDuplicate = true;
+    else if (argv[i] === "--probe-only") args.probeOnly = true;
     else if (argv[i].startsWith("--")) args[argv[i].slice(2)] = argv[i + 1];
   }
   const target = args.target;
@@ -221,6 +257,28 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     );
   }
   const scrub = (text) => scrubSecrets(String(text ?? ""), [adminUrl, importerUrl, appPassword]);
+
+  // Preflight: verify runtime-role visibility BEFORE publishing
+  // anything (batch mode runs this first so an auth failure stops
+  // the batch with zero manifests published).
+  if (args.probeOnly) {
+    try {
+      const rows = probeVisibility(runtimeConnection, scrub);
+      if (
+        rows.length !== 2 ||
+        rows.some((r) => r.visible_withdrawn !== 0 || r.visible_unapproved !== 0) ||
+        rows[0].visible_approved !== rows[1].visible_approved
+      ) {
+        return fail(`runtime visibility preflight FAILED on ${target}: ${JSON.stringify(rows)}`);
+      }
+      console.log(
+        `runtime visibility preflight PASS on ${target}: both tenant contexts see ${rows[0].visible_approved} approved passages`,
+      );
+      return 0;
+    } catch (error) {
+      return fail(error.message);
+    }
+  }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-import-"));
   const manifestPath = path.join(tmpDir, "manifest.json");
@@ -325,16 +383,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     [after] = adminJson(acceptanceSql(digest), "post-import acceptance");
     [tenantAfter] = adminJson(tenantCountsSql(), "tenant snapshot");
     [audit] = adminJson(PRIVILEGE_AUDIT_SQL, "privilege audit");
-    visibility = VISIBILITY_ORG_IDS.map((orgId) => {
-      const run = psqlReadOnly(runtimeConnection, visibilitySql(orgId));
-      if (run.status !== 0) {
-        throw new Error(
-          `runtime visibility query failed (psql exit ${run.status}): ${scrub(run.stderr).trim().split("\n")[0]}`,
-        );
-      }
-      const lines = (run.stdout ?? "").trim().split("\n").filter((line) => line.startsWith("{"));
-      return JSON.parse(lines[lines.length - 1]);
-    });
+    visibility = probeVisibility(runtimeConnection, scrub);
   } catch (error) {
     return fail(error.message);
   }

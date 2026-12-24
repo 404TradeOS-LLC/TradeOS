@@ -11,6 +11,7 @@ import {
   deriveImporterConnection,
   psqlSetLine,
 } from "../knowledge-importer-provision.mjs";
+import { batchManifests } from "../knowledge-import-batch-list.mjs";
 import {
   MANIFEST_PATH_PATTERN,
   acceptanceSql,
@@ -142,4 +143,35 @@ test("committed DOE manifests gunzip to JSON with recorded digests present", () 
       entry.file,
     );
   }
+});
+
+test("batch list is all 38 approved manifests, DOE acceptance first, digests pinned", () => {
+  const batch = batchManifests(process.cwd());
+  assert.equal(batch.length, 38);
+  assert.equal(batch[0].manifest, "knowledge-manifests/doe/doe-manifest-04.json.gz");
+  assert.deepEqual(
+    batch.slice(1, 4).map((e) => e.manifest),
+    [
+      "knowledge-manifests/doe/doe-manifest-01.json.gz",
+      "knowledge-manifests/doe/doe-manifest-02.json.gz",
+      "knowledge-manifests/doe/doe-manifest-03.json.gz",
+    ],
+  );
+  assert.equal(new Set(batch.map((e) => e.manifest)).size, 38);
+  for (const entry of batch) {
+    assert.match(entry.digest, /^[0-9a-f]{64}$/);
+    assert.equal(fs.existsSync(entry.manifest), true, entry.manifest);
+  }
+  // Workflow batch mode: one job, preflight before publish, fail-stop loop.
+  assert.match(importWorkflow, /batch-all/);
+  assert.match(importWorkflow, /--probe-only/);
+  assert.match(importWorkflow, /knowledge-import-batch-list\.mjs/);
+  assert.match(importWorkflow, /set -euo pipefail/);
+});
+
+test("visibility probe is transaction-wrapped for either pooler port", () => {
+  const visibility = visibilitySql("00000000-0000-4000-8000-000000000002");
+  assert.match(visibility, /BEGIN;/);
+  assert.match(visibility, /set_config\('app\.org_id', '[^']+', true\)/);
+  assert.match(visibility, /COMMIT;/);
 });
