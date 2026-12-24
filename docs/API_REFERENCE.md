@@ -1941,4 +1941,18 @@ and values on the estimate; a stale `policyId` or non-draft estimate is
 409. Manual `pricing-mode`/overhead edits clear the snapshot. Technician
 and portal identities have no policy surface.
 
+Athena actuals learning (Q4, dark by default): owner/admin only under
+`/api/v1/settings/athena-learning` — `GET` status (environment flag, org
+default-on/opt-out state, notice copy + acknowledgement, confirmed-job
+count vs the 3-job cold-start floor), `POST /acknowledge`
+(`{choice: keep_on|turn_off}`, recorded with notice version/timestamp/
+actor), `PATCH` toggle (`{enabled}`; off stops capture immediately),
+`POST /jobs/:jobId/confirm` (`{decision: complete|not_yet|exclude|allow}`;
+only `complete` on a completed job with an accepted estimate baseline
+captures a fact, and capture returns 404 while
+`ATHENA_ACTUALS_LEARNING_ENABLED` is not `true`), and `POST /forget`
+(deletes facts + profile aggregates; source records untouched; reachable
+while dark/opted out). No suggestion surface yet. See
+docs/athena/roadmap/athena-actuals-learning.md.
+
 Athena transport (2026-12-23, dark by default): `GET /athena/capabilities` includes `transport: {voiceEnabled, photoIntakeEnabled, conversationsEnabled}`. Durable conversation routes — `POST/GET /athena/conversations`, `GET /athena/conversations/:id`, `POST /athena/conversations/:id/turns`, `POST /athena/conversations/:id/archive`, `DELETE /athena/conversations/:id` — return 404 unless `ATHENA_CONVERSATIONS_ENABLED=true`; when enabled they are authenticated, org+user-scoped (forced RLS), turn appends dedupe on `clientTurnId`, archived appends are 409, and delete is hard delete (204). Turn attachments are stored-photo references (bucket + path) only; dictation provenance carries no audio. See docs/athena/roadmap/athena-voice-photo-conversation-transport-design.md.

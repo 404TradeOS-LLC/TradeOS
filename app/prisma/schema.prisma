@@ -102,6 +102,7 @@ model Organization {
   athenaGenerationRuns AthenaGenerationRun[]
   athenaGenerationReviews AthenaGenerationReview[]
   athenaMemories AthenaMemory[]
+  athenaJobActuals AthenaJobActual[]
   athenaEvents AthenaEvent[]
   athenaEventDeliveries AthenaEventDelivery[]
   athenaEventDeadLetters AthenaEventDeadLetter[]
@@ -1237,6 +1238,7 @@ model Estimate {
   codesJobAssessments CodesJobAssessment[]
   changeOrders ChangeOrder[]
   proposals    Proposal[]
+  athenaJobActuals AthenaJobActual[]
   invoices     Invoice[]
   feeReviews   CodesFeeReview[]
   appliedPricingPolicy OrganizationPricingPolicy? @relation("EstimateAppliedPricingPolicy", fields: [appliedPricingPolicyId], references: [id], onDelete: SetNull)
@@ -1391,6 +1393,7 @@ model Proposal {
   project   Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
   estimate  Estimate?  @relation(fields: [estimateId], references: [id], onDelete: SetNull)
   job       Job?       @relation("JobSourceProposal")
+  athenaJobActuals AthenaJobActual[]
   invoices  Invoice[]
   contracts Contract[]
   deliveries ProposalDelivery[]
@@ -1738,6 +1741,7 @@ model Job {
   warrantyRecords WarrantyRecord[]
   siteVisits     SiteVisit[]
   expenses       JobExpense[]
+  athenaJobActuals AthenaJobActual[]
   expenseEvents JobExpenseEvent[]
 
   @@unique([orgId, jobNumber])
@@ -2903,6 +2907,49 @@ model AthenaMemory {
   @@index([orgId, scope, subjectId, status])
   @@index([orgId, scope, subjectId, kind, status])
   @@map("athena_memories")
+}
+
+// Athena actuals learning (Q4) facts layer: one row per job whose
+// actuals an owner/admin confirmed complete at closeout. Derived data
+// — deletable and rebuildable from source records; never a source of
+// truth for money. orgId is non-null so a learning row without a
+// tenant is impossible, not filtered. Profile aggregates live in
+// AthenaMemory (governed, ADR-005), not a parallel store. Dark behind
+// ATHENA_ACTUALS_LEARNING_ENABLED; see
+// app/modules/athena-actuals-learning/policy.ts.
+model AthenaJobActual {
+  id                  String    @id @default(uuid())
+  orgId               String    @map("org_id")
+  jobId               String    @map("job_id")
+  estimateId          String?   @map("estimate_id")
+  proposalId          String?   @map("proposal_id")
+  closedAt            DateTime  @map("closed_at")
+  actualsComplete     Boolean   @default(false) @map("actuals_complete")
+  actualsConfirmedBy  String?   @map("actuals_confirmed_by")
+  actualsConfirmedAt  DateTime? @map("actuals_confirmed_at")
+  isSynthetic         Boolean   @default(false) @map("is_synthetic")
+  estimatedCents      BigInt    @map("estimated_cents")
+  actualCents         BigInt    @map("actual_cents")
+  changeOrderCents    BigInt    @default(0) @map("change_order_cents")
+  varianceByType      Json      @map("variance_by_type")
+  effectiveMarkupPct  Decimal?  @map("effective_markup_pct") @db.Decimal(6, 2)
+  overheadPct         Decimal?  @map("overhead_pct") @db.Decimal(5, 2)
+  profitPct           Decimal?  @map("profit_pct") @db.Decimal(5, 2)
+  vendors             Json      @default("[]")
+  sourceExpenseIds    Json      @default("[]") @map("source_expense_ids")
+  computationVersion  Int       @default(1) @map("computation_version")
+  computedAt          DateTime  @default(now()) @map("computed_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  job          Job          @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  estimate     Estimate?    @relation(fields: [estimateId], references: [id], onDelete: SetNull)
+  proposal     Proposal?    @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+
+  @@unique([orgId, jobId])
+  @@index([orgId, closedAt(sort: Desc)])
+  @@map("athena_job_actuals")
 }
 
 // A8 canonical business event persistence
