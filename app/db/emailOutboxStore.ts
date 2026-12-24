@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { basePrisma } from "./client";
 import { getDatabaseTransactionMaxWait } from "./requestSession";
-import { hashRecipientAddress, type OutboundEmailKind } from "../modules/email/deliveryJournal";
+import { hashRecipientAddress, isDocumentEmailKind, type OutboundEmailKind } from "../modules/email/deliveryJournal";
 import { sealEmailOutboxPayload, type EmailOutboxPayload } from "../modules/email/outbox";
 import type { ClaimedEmailOutboxRow, EmailOutboxStore } from "../modules/email/outboxDispatcher";
-import { buildEmailProviderRequest, providerIdempotencyKeyFor } from "../modules/email/service";
+import { buildDocumentEmailProviderRequest, buildEmailProviderRequest, providerIdempotencyKeyFor } from "../modules/email/service";
 
 /**
  * S074 email outbox persistence.
@@ -34,6 +34,12 @@ export interface EnqueueEmailOutboxInput {
   orgId: string | null;
   userId: string | null;
   payload: EmailOutboxPayload;
+  /**
+   * Document kinds only: the caller-derived dedupe / provider
+   * Idempotency-Key naming the exact send transition. Bearer kinds derive
+   * theirs from the token digest and must not pass this.
+   */
+  dedupeKey?: string;
 }
 
 type RawExecutor = Pick<Prisma.TransactionClient, "$executeRaw">;
@@ -42,7 +48,12 @@ export async function enqueueEmailOutbox(
   transaction: RawExecutor,
   input: EnqueueEmailOutboxInput,
 ): Promise<{ id: string; dedupeKey: string }> {
-  const dedupeKey = providerIdempotencyKeyFor(input.kind, input.payload.token);
+  const dedupeKey = isDocumentEmailKind(input.kind)
+    ? input.dedupeKey
+    : providerIdempotencyKeyFor(input.kind, input.payload.token ?? "");
+  if (!dedupeKey) {
+    throw new Error("Document email enqueue requires a dedupe key");
+  }
   // Freeze the exact provider request representation into the sealed
   // payload at enqueue when configuration is complete, so retries send a
   // byte-identical body under the original Idempotency-Key even if
@@ -50,15 +61,16 @@ export async function enqueueEmailOutbox(
   // provider result. When configuration is incomplete the dispatcher
   // freezes it before the first send instead; issuance is not blocked on
   // provider configuration, only on the sealing key.
-  const providerRequest = buildEmailProviderRequest(
-    input.kind,
-    {
-      to: input.payload.to,
-      token: input.payload.token,
-      expiresAt: new Date(input.payload.expiresAt),
-      role: input.payload.role,
-    },
-  );
+  const providerRequest = isDocumentEmailKind(input.kind)
+    ? input.payload.document
+      ? buildDocumentEmailProviderRequest(input.kind, { to: input.payload.to, document: input.payload.document })
+      : null
+    : buildEmailProviderRequest(input.kind, {
+        to: input.payload.to,
+        token: input.payload.token ?? "",
+        expiresAt: new Date(input.payload.expiresAt ?? 0),
+        role: input.payload.role,
+      });
   const sealed = sealEmailOutboxPayload(input.kind, dedupeKey, {
     ...input.payload,
     ...(providerRequest ? { providerRequest } : {}),

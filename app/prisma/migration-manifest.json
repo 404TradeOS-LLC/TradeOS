@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 109,
+  "count": 110,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",
@@ -112,6 +112,7 @@
     "20261219160000_add_email_outbox",
     "20261222120000_add_project_takeoffs",
     "20261223120000_add_operator_controls",
-    "20261223160000_add_organization_pricing_policy"
+    "20261223160000_add_organization_pricing_policy",
+    "20261224010000_add_document_email_outbox_kinds"
   ]
 }

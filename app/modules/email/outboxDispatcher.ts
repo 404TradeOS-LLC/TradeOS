@@ -1,5 +1,5 @@
 import { logError, logInfo, logWarn } from "../../backend/logging";
-import type { OutboundEmailKind } from "./deliveryJournal";
+import { isDocumentEmailKind, type OutboundEmailKind } from "./deliveryJournal";
 import {
   classifyEmailOutboxFailure,
   emailOutboxNextAttemptAt,
@@ -11,6 +11,7 @@ import {
   type EmailOutboxPayload,
 } from "./outbox";
 import {
+  buildDocumentEmailProviderRequest,
   buildEmailProviderRequest,
   isTransactionalEmailConfigured,
   sendEmailProviderRequest,
@@ -207,7 +208,8 @@ export async function dispatchEmailOutbox(input: {
     }
     try {
       let payload = unsealEmailOutboxPayload(row.kind, row.dedupeKey, row.sealedPayload, row.sealKeyId, env);
-      if (Date.parse(payload.expiresAt) <= now.getTime()) {
+      // Document email carries no expiring link; only bearer kinds dead-letter on expiry.
+      if (payload.expiresAt !== undefined && Date.parse(payload.expiresAt) <= now.getTime()) {
         // Never send a dead link. This is the daily-cron vs 30-minute
         // reset-TTL gap made explicit: the immediate dispatch is the
         // common case; a row that only becomes dispatchable after expiry
@@ -252,11 +254,15 @@ export async function dispatchEmailOutbox(input: {
         // and persist the re-sealed payload before the first send, so
         // every retry re-sends this exact representation even if
         // EMAIL_FROM / APP_BASE_URL / template mode change afterwards.
-        const providerRequest = buildEmailProviderRequest(
-          row.kind,
-          { to: payload.to, token: payload.token, expiresAt: new Date(payload.expiresAt), role: payload.role },
-          env,
-        );
+        const providerRequest = isDocumentEmailKind(row.kind)
+          ? payload.document
+            ? buildDocumentEmailProviderRequest(row.kind, { to: payload.to, document: payload.document }, env)
+            : null
+          : buildEmailProviderRequest(
+              row.kind,
+              { to: payload.to, token: payload.token ?? "", expiresAt: new Date(payload.expiresAt ?? 0), role: payload.role },
+              env,
+            );
         if (!providerRequest) {
           throw Object.assign(new Error("Transactional email is not configured"), { code: "provider_not_configured" });
         }
@@ -279,7 +285,7 @@ export async function dispatchEmailOutbox(input: {
         // during the freeze is dead-lettered, never sent. The persisted
         // frozen request is unchanged.
         const beforeSend = readNow();
-        if (Date.parse(payload.expiresAt) <= beforeSend.getTime()) {
+        if (payload.expiresAt !== undefined && Date.parse(payload.expiresAt) <= beforeSend.getTime()) {
           const outcome = await input.store.fail({
             id: row.id,
             claimToken,
