@@ -18,39 +18,28 @@ import { ApiError } from "./errorHandler";
  * conditional per field — it only fills still-null fields — so running
  * beside a settings PATCH on another pool cannot overwrite a save.)
  *
- * Round 3 (retained run 51603340965) adds the remaining Today GETs
- * that were still queueing on the shared pool alone, each verified
- * read-only in its handler: the first-run gate's project count
- * (GET /projects, a findMany) and onboarding state (GET
- * /onboarding/state, a findUnique), the field presentation's assigned
- * tasks (GET /projects/assigned-job-tasks, a service list read), and
- * the hero-photo project read chained off the schedule
- * (GET /projects/<id>, a findFirst with includes — the single-segment
- * pattern below also covers the read-only /projects/tasks,
- * /projects/assigned-job-tasks, and /projects/site-visits lists, and
- * deliberately does not match any nested project sub-resource).
+ * Round 3 deliberately does NOT extend this allowlist: a write
+ * response finishes before its request transaction commits, so a
+ * redirected read on another pool could miss the new row
+ * (read-after-write). New paths stay on the shared pool until
+ * commit-before-response ordering exists.
  */
 const FANOUT_GET_PATHS = new Set([
   "/api/v1/settings",
   "/api/v1/jobs",
   "/api/v1/jobs/dispatch-summary",
   "/api/v1/schedule/conflicts",
-  "/api/v1/projects",
   "/api/v1/projects/tasks",
-  "/api/v1/projects/assigned-job-tasks",
-  "/api/v1/onboarding/state",
   "/api/v1/proposals",
   "/api/v1/estimates",
   "/api/v1/invoices",
   "/api/v1/athena/approvals",
 ]);
 
-const FANOUT_PROJECT_DETAIL_PATH = /^\/api\/v1\/projects\/[^/]+$/;
-
 export function isFanoutGet(method: string, originalUrl: string): boolean {
   if (method !== "GET") return false;
   const path = originalUrl.split("?")[0];
-  return FANOUT_GET_PATHS.has(path) || FANOUT_PROJECT_DETAIL_PATH.test(path);
+  return FANOUT_GET_PATHS.has(path);
 }
 
 export function databaseSession(req: AuthedRequest, res: Response, next: NextFunction): void {

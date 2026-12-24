@@ -663,7 +663,7 @@ Importer publish (operator CLI, not an HTTP route) batches statements for sessio
 - `/api/v1/brand-studio`
 - `/api/v1/intelligence`
 - `/api/v1/athena`
-  - `GET /api/v1/athena/capabilities` — authenticated, read-only deployment capability discovery. Configuration-only (no database read), so it mounts after `requireAuth` but before `databaseSession` (S094); the response shape is unchanged. S094 rounds 2–3 pool routing (auth resolution round-robined across two dedicated auth pools; allowlisted read fan-out GETs cycling shared + two fan-out pools, allowlist extended in round 3 to the remaining verified read-only Today GETs) changes no route, request, or response shape — only which pooled connection a transaction runs on. `kernelEnabled` continues to report the chat route's feature gate. `draftConfiguration` contains `version: 1` and one of these shapes:
+  - `GET /api/v1/athena/capabilities` — authenticated, read-only deployment capability discovery. Configuration-only (no database read), so it mounts after `requireAuth` but before `databaseSession` (S094); the response shape is unchanged. S094 rounds 2–3 pool routing (auth resolution round-robined across two dedicated auth pools; allowlisted read fan-out GETs cycling shared + two fan-out pools) changes no route, request, or response shape — only which pooled connection a transaction runs on. `kernelEnabled` continues to report the chat route's feature gate. `draftConfiguration` contains `version: 1` and one of these shapes:
     - `{ state: "effective", provider: "google" | "fake" }`
     - `{ state: "restricted", reason: "kernel-disabled" | "drafts-disabled" | "daily-spend-disabled" }`
     - `{ state: "unavailable", reason: "provider-disabled" }`
