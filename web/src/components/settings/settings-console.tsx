@@ -134,20 +134,16 @@ interface ToastMessage {
 
 const realSections = settingsSections.filter((section) => section.cards.length > 0);
 
-const contractorSectionIds = ["company", "costbook", "estimating", "team", "notifications", "ai", "integrations"] as const;
+const contractorSectionIds = ["company", "costbook", "estimating", "team", "notifications", "ai"] as const;
 const advancedSectionIds = [
   "general",
   "branding",
   "roles-permissions",
   "crm",
   "documents",
-  "templates",
   "knowledge-engine",
   "api-keys",
   "security",
-  "billing",
-  "backups",
-  "audit-log",
   "developer",
 ] as const;
 
@@ -243,15 +239,14 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
           kind: "status",
           id: "developer-metadata",
           title: "Runtime Metadata",
-          description: "Server-provided build details plus placeholders for deeper platform telemetry.",
-          sampleData: true,
+          description: "Server-provided build details. Values not exposed by a diagnostics source are labelled as such.",
           items: [
             { label: "Version", value: developerMeta.version, description: "Frontend package version." },
             { label: "Environment", value: developerMeta.environment, description: "Deployment environment for this build." },
             { label: "Git commit", value: developerMeta.gitCommit, description: "From deployment environment variables." },
             { label: "Build number", value: developerMeta.buildNumber, description: "Release identifier for this build." },
-            { label: "Database version", value: developerMeta.databaseVersion, description: "Awaiting richer backend diagnostics." },
-            { label: "Feature flags", value: developerMeta.featureFlags, description: "Representative flag inventory." },
+            { label: "Database version", value: developerMeta.databaseVersion, description: "No diagnostics source exposes this yet." },
+            { label: "Feature flags", value: developerMeta.featureFlags, description: "No diagnostics source exposes this yet." },
             { label: "Health status", value: developerMeta.healthStatus, description: "No live health claim is shown until a diagnostics source exposes it." },
           ],
         },

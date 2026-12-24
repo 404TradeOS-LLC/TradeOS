@@ -10,7 +10,7 @@ test("Settings opens on Pricing and separates contractor controls from Advanced"
   const source = await readSource("./settings-console.tsx");
 
   assert.match(source, /useState\("costbook"\)/);
-  assert.match(source, /const contractorSectionIds = \["company", "costbook", "estimating", "team", "notifications", "ai", "integrations"\]/);
+  assert.match(source, /const contractorSectionIds = \["company", "costbook", "estimating", "team", "notifications", "ai"\]/);
   assert.match(source, /Advanced \/ admin/);
   assert.match(source, /<optgroup label="Contractor settings">/);
   assert.match(source, /<optgroup label="Advanced \/ admin">/);
@@ -24,7 +24,7 @@ test("Settings labels match the canonical contractor language", async () => {
   assert.match(schema, /id: "team",\n\s+title: "Team & Access"/);
   assert.match(schema, /id: "notifications",\n\s+title: "Communication"/);
   assert.match(schema, /id: "ai",\n\s+title: "Athena"/);
-  assert.match(schema, /id: "integrations",\n\s+title: "Connections"/);
+  assert.doesNotMatch(schema, /id: "(templates|integrations|billing|backups|audit-log)"/);
 });
 
 test("Settings negotiates the write payload with the authenticated API response", async () => {
@@ -74,7 +74,8 @@ test("developer metadata does not claim live health or hidden inventory", async 
   assert.match(page, /databaseVersion: "Not exposed"/);
   assert.match(page, /featureFlags: "Not exposed"/);
   assert.match(page, /healthStatus: "Not exposed"/);
-  assert.match(source, /sampleData: true/);
+  assert.doesNotMatch(source, /sampleData: true/);
+  assert.doesNotMatch(source, /Representative flag inventory|placeholders for deeper/);
   assert.doesNotMatch(page, /healthStatus: "Nominal"/);
   assert.doesNotMatch(page, /project-workspace, ai-estimate-assist, estimate-compare/);
 });
@@ -296,4 +297,16 @@ test("Athena Models loads monthly estimates independently from historical metric
   assert.match(page, /getAthenaMonthlySpend\(token\)\.catch\(\(\) => null\)/);
   assert.match(page, /Estimated spend this month/);
   assert.match(page, /Monthly spending limit is unconfigured/);
+});
+
+test("Settings shows no sample-data sections or invented records", async () => {
+  const schema = await readSource("./settings-schema.tsx");
+  const source = await readSource("./settings-console.tsx");
+  assert.doesNotMatch(schema, /sampleData: true/);
+  assert.doesNotMatch(schema, /Maya Chen|Chris Romero|RC1 Pro|Storm restoration|Estimate Engine Worker|Nightly workspace snapshot/);
+  assert.doesNotMatch(source, /"(templates|integrations|billing|backups|audit-log)"/);
+  // Live controls survive: token/security policies and ABC under Pricing.
+  assert.match(schema, /id: "api-policy"/);
+  assert.match(schema, /id: "security-policies"/);
+  assert.match(source, /selectedSection\.id === "costbook"/);
 });
