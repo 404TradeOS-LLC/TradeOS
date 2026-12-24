@@ -19,7 +19,7 @@ if [ "$VERCEL_GIT_COMMIT_REF" = "staging" ]; then
   exit 1
 fi
 
-# First push of a branch: VERCEL_GIT_PREVIOUS_SHA may not resolve (no prior
+# First push of a branch: VERCEL_GIT_PREVIOUS_SHA is empty (no prior
 # successful deployment to diff against). For Preview only, fall back to the
 # merge-base with main when that ref exists in the clone: if the branch's
 # entire diff vs main touches no build inputs below (evidence/docs/workflow
@@ -28,6 +28,14 @@ fi
 # the previous Production deployment (never this fallback); every other
 # case (no main ref, shallow clone, unresolvable commit) fails open.
 if ! git cat-file -e "$VERCEL_GIT_PREVIOUS_SHA^{commit}" 2>/dev/null; then
+  # A non-empty previous SHA that does not resolve means a previous
+  # deployment exists but sits outside the shallow clone: fail open to a
+  # build, never skip against the merge-base (the existing deployment may
+  # predate runtime changes already on main). Only an empty previous SHA
+  # confirms a first deployment and may use the fallback below.
+  if [ -n "$VERCEL_GIT_PREVIOUS_SHA" ]; then
+    exit 1
+  fi
   if [ "$VERCEL_ENV" != "preview" ] || [ "$VERCEL_GIT_COMMIT_REF" = "main" ]; then
     exit 1
   fi

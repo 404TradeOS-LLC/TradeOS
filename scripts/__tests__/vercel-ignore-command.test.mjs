@@ -140,11 +140,11 @@ test("backend previews continue when backend inputs changed", () => {
 test("missing previous deployment commit fails open to a build without a main ref", () => {
   const state = fixture();
   assert.equal(
-    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }),
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "" }),
     1,
   );
   assert.equal(
-    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }, "web"),
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "" }, "web"),
     1,
   );
 });
@@ -260,14 +260,14 @@ test("forge production explicit redeploy (same SHA) still builds", () => {
       1,
       dir,
     );
-    // Unknown previous SHA (e.g. outside the shallow clone) fails open.
+    // Empty previous SHA on production fails open (no fallback off Preview).
     assert.equal(
       runIgnoredBuildStep(
         state,
         {
           VERCEL_ENV: "production",
           VERCEL_GIT_COMMIT_REF: "main",
-          VERCEL_GIT_PREVIOUS_SHA: "missing",
+          VERCEL_GIT_PREVIOUS_SHA: "",
         },
         dir,
       ),
@@ -445,11 +445,11 @@ test("first-push previews skip when the diff vs main is docs/tests-only", () => 
   // origin/main at the fixture's initial commit; HEAD adds only README.md.
   git(state.cwd, "update-ref", "refs/remotes/origin/main", state.previousSha);
   assert.equal(
-    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }),
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "" }),
     0,
   );
   assert.equal(
-    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }, "web"),
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "" }, "web"),
     0,
   );
 });
@@ -459,7 +459,7 @@ test("first-push previews build when the diff vs main touches runtime inputs", (
   git(state.cwd, "update-ref", "refs/remotes/origin/main", state.previousSha);
   commitFiles(state, { "app/index.ts": "export const changed = true;\n" }, "runtime");
   assert.equal(
-    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }),
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "" }),
     1,
   );
 
@@ -467,7 +467,7 @@ test("first-push previews build when the diff vs main touches runtime inputs", (
   git(webState.cwd, "update-ref", "refs/remotes/origin/main", webState.previousSha);
   commitFiles(webState, { "web/src/app/page.tsx": "// page\n" }, "web runtime");
   assert.equal(
-    runIgnoredBuildStep(webState, { VERCEL_GIT_PREVIOUS_SHA: "missing" }, "web"),
+    runIgnoredBuildStep(webState, { VERCEL_GIT_PREVIOUS_SHA: "" }, "web"),
     1,
   );
 });
@@ -481,7 +481,7 @@ test("first-push fallback still builds when only the vendor script changed vs ma
     "vendor script",
   );
   assert.equal(
-    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }),
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "" }),
     1,
   );
 });
@@ -493,7 +493,7 @@ test("first-push fallback never skips staging, production, or main", () => {
     assert.equal(
       runIgnoredBuildStep(
         state,
-        { VERCEL_GIT_PREVIOUS_SHA: "missing", VERCEL_GIT_COMMIT_REF: "staging" },
+        { VERCEL_GIT_PREVIOUS_SHA: "", VERCEL_GIT_COMMIT_REF: "staging" },
         dir,
       ),
       1,
@@ -503,7 +503,7 @@ test("first-push fallback never skips staging, production, or main", () => {
       runIgnoredBuildStep(
         state,
         {
-          VERCEL_GIT_PREVIOUS_SHA: "missing",
+          VERCEL_GIT_PREVIOUS_SHA: "",
           VERCEL_ENV: "production",
           VERCEL_GIT_COMMIT_REF: "main",
         },
@@ -516,7 +516,7 @@ test("first-push fallback never skips staging, production, or main", () => {
     assert.equal(
       runIgnoredBuildStep(
         state,
-        { VERCEL_GIT_PREVIOUS_SHA: "missing", VERCEL_ENV: "production" },
+        { VERCEL_GIT_PREVIOUS_SHA: "", VERCEL_ENV: "production" },
         dir,
       ),
       1,
@@ -526,7 +526,7 @@ test("first-push fallback never skips staging, production, or main", () => {
     assert.equal(
       runIgnoredBuildStep(
         state,
-        { VERCEL_GIT_PREVIOUS_SHA: "missing", VERCEL_GIT_COMMIT_REF: "main" },
+        { VERCEL_GIT_PREVIOUS_SHA: "", VERCEL_GIT_COMMIT_REF: "main" },
         dir,
       ),
       1,
@@ -539,12 +539,12 @@ test("first-push preview at the main tip skips, unresolvable commit builds", () 
   const state = fixture();
   git(state.cwd, "update-ref", "refs/remotes/origin/main", state.commitSha);
   assert.equal(
-    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }),
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "" }),
     0,
   );
   assert.equal(
     runIgnoredBuildStep(state, {
-      VERCEL_GIT_PREVIOUS_SHA: "missing",
+      VERCEL_GIT_PREVIOUS_SHA: "",
       VERCEL_GIT_COMMIT_SHA: "missing",
     }),
     1,
@@ -628,7 +628,7 @@ test("first-push evidence/docs/workflow previews skip in every project", () => {
   commitFiles(state, evidenceDocsWorkflowFiles, "evidence docs workflow only");
   for (const dir of ["app", "web", "forge-agent", "forge-worker"]) {
     assert.equal(
-      runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }, dir),
+      runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "" }, dir),
       0,
       dir,
     );
@@ -642,7 +642,7 @@ test("forge first-push fallback never skips staging, production, main, or runtim
     assert.equal(
       runIgnoredBuildStep(
         state,
-        { VERCEL_GIT_PREVIOUS_SHA: "missing", VERCEL_GIT_COMMIT_REF: "staging" },
+        { VERCEL_GIT_PREVIOUS_SHA: "", VERCEL_GIT_COMMIT_REF: "staging" },
         dir,
       ),
       1,
@@ -652,7 +652,7 @@ test("forge first-push fallback never skips staging, production, main, or runtim
       runIgnoredBuildStep(
         state,
         {
-          VERCEL_GIT_PREVIOUS_SHA: "missing",
+          VERCEL_GIT_PREVIOUS_SHA: "",
           VERCEL_ENV: "production",
           VERCEL_GIT_COMMIT_REF: "main",
         },
@@ -664,7 +664,7 @@ test("forge first-push fallback never skips staging, production, main, or runtim
     assert.equal(
       runIgnoredBuildStep(
         state,
-        { VERCEL_GIT_PREVIOUS_SHA: "missing", VERCEL_ENV: "production" },
+        { VERCEL_GIT_PREVIOUS_SHA: "", VERCEL_ENV: "production" },
         dir,
       ),
       1,
@@ -673,7 +673,7 @@ test("forge first-push fallback never skips staging, production, main, or runtim
     assert.equal(
       runIgnoredBuildStep(
         state,
-        { VERCEL_GIT_PREVIOUS_SHA: "missing", VERCEL_GIT_COMMIT_REF: "main" },
+        { VERCEL_GIT_PREVIOUS_SHA: "", VERCEL_GIT_COMMIT_REF: "main" },
         dir,
       ),
       1,
@@ -691,7 +691,7 @@ test("forge first-push fallback never skips staging, production, main, or runtim
   );
   for (const dir of ["forge-agent", "forge-worker"]) {
     assert.equal(
-      runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }, dir),
+      runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "" }, dir),
       1,
       `${dir} runtime`,
     );
@@ -702,7 +702,26 @@ test("forge first-push without a main ref fails open to a build", () => {
   const state = fixture();
   for (const dir of ["forge-agent", "forge-worker"]) {
     assert.equal(
-      runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }, dir),
+      runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "" }, dir),
+      1,
+      dir,
+    );
+  }
+});
+
+test("existing preview with unresolvable previous SHA fails open in every project", () => {
+  const state = fixture();
+  git(state.cwd, "update-ref", "refs/remotes/origin/main", state.previousSha);
+  commitFiles(state, evidenceDocsWorkflowFiles, "evidence docs workflow only");
+  for (const dir of ["app", "web", "forge-agent", "forge-worker"]) {
+    // Non-empty but unresolvable: a previous deployment exists outside the
+    // shallow clone, so the merge-base fallback must not skip the build.
+    assert.equal(
+      runIgnoredBuildStep(
+        state,
+        { VERCEL_GIT_PREVIOUS_SHA: "0123456789abcdef0123456789abcdef01234567" },
+        dir,
+      ),
       1,
       dir,
     );
