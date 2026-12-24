@@ -317,6 +317,8 @@ Live validation (2026-10-06, via browser + ReqBin since the VM egress proxy bloc
 
 S015 is merged and complete. Brand Studio is the canonical organization-brand source; Settings remains its compatibility/admin surface. Canonical values take precedence over legacy Settings fallbacks, legacy non-empty values can be adopted non-destructively, unrelated operational Settings JSON remains owned by Settings, and explicit clears do not repopulate stale shell values.
 
+Lazy adoption on `GET /settings` is conditional per field (PR #1601): when a BrandProfile row exists, each legacy value is written only where that field is still null in the database (guarded `updateMany`), and when no row exists the adoption upsert is create-only. A concurrent settings save therefore always wins over a racing read's adoption, including when the S094 read fan-out runs the GET beside a PATCH on another pool connection.
+
 S016 is also merged and complete. Canonical organization branding is consumed by the authenticated proposal, invoice, contract, and shared document-rendering seams with deterministic fallbacks and safe asset/color/font handling. This supersedes older notes that claimed persisted Settings/Brand Studio fields had no downstream document consumer. Remote PDF logo fetching and arbitrary font loading remain intentionally outside that trust boundary.
 
 ## Settings brand assets
