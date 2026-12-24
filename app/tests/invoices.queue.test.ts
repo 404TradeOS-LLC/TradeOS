@@ -72,6 +72,9 @@ describe("InvoicesService.listOrganizationQueue", () => {
       balanceDue: 600,
       dueDate: "2026-09-01T00:00:00.000Z",
       updatedAt: "2026-08-10T00:00:00.000Z",
+      billingMilestoneId: null,
+      milestoneKind: null,
+      milestoneLabel: null,
     });
     expect(result.total).toBe(1);
   });

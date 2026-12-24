@@ -42,7 +42,7 @@ export function formatCents(cents: number): string {
 /** Decimal dollars (Prisma Decimal / number / string) -> integer cents, half-up. */
 export function dollarsToCents(value: unknown): number | null {
   if (value === null || value === undefined) return null;
-  const text = typeof value === "object" && value !== null && "toString" in value
+  const text = typeof value === "object" && "toString" in value
     ? String(value)
     : String(value);
   if (!/^-?\d+(\.\d+)?$/.test(text.trim())) return null;
