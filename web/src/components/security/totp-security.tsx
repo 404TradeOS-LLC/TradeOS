@@ -25,7 +25,7 @@ export function TotpSecurity({ initialStatus }: { initialStatus: TotpStatus | nu
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState<{ otpauthUri: string; manualKey: string } | null>(null);
-  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [qr, setQr] = useState<{ uri: string; dataUrl: string } | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [savedCodes, setSavedCodes] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,10 +37,10 @@ export function TotpSecurity({ initialStatus }: { initialStatus: TotpStatus | nu
     let cancelled = false;
     QRCode.toDataURL(pending.otpauthUri, { width: 220, margin: 1 })
       .then((url) => {
-        if (!cancelled) setQrDataUrl(url);
+        if (!cancelled) setQr({ uri: pending.otpauthUri, dataUrl: url });
       })
       .catch(() => {
-        if (!cancelled) setQrDataUrl(null);
+        if (!cancelled) setQr(null);
       });
     return () => {
       cancelled = true;
@@ -153,9 +153,9 @@ export function TotpSecurity({ initialStatus }: { initialStatus: TotpStatus | nu
       ) : pending ? (
         <section className="rounded-xl border border-border bg-card p-5">
           <h3 className="font-semibold text-foreground">Scan with your authenticator app</h3>
-          {pending && qrDataUrl ? (
+          {qr && qr.uri === pending.otpauthUri ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={qrDataUrl} alt="Two-factor enrollment QR code" className="mt-3 rounded-lg bg-white p-2" width={220} height={220} />
+            <img src={qr.dataUrl} alt="Two-factor enrollment QR code" className="mt-3 rounded-lg bg-white p-2" width={220} height={220} />
           ) : null}
           <p className="mt-3 text-sm text-muted-foreground">
             Or enter this key manually. Anyone with this key can generate your codes — do not screenshot
