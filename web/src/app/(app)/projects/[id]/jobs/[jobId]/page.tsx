@@ -90,7 +90,7 @@ export default async function JobApprovalHandoffPage({
                 <h3 className="text-sm font-semibold">Payment milestones</h3>
                 <ul className="mt-2 space-y-1 text-sm">
                   {approved.paymentMilestones.map((entry, i) => (
-                    <li key={i}>{entry.label}: {entry.amountPercent}%</li>
+                    <li key={i}>{entry.label}{entry.kind === "deposit" ? " (deposit)" : ""}: {entry.amountCents != null ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(entry.amountCents / 100) : `${entry.amountPercent}%`}</li>
                   ))}
                 </ul>
               </section>

@@ -287,7 +287,7 @@ describe("JobsService", () => {
     expect(job.acceptedBaselineJson).toEqual({ finalPrice: "7125.37" });
     expect(mockDb.proposal.findFirst).toHaveBeenCalledWith({
       where: { id: "proposal-1", project: { orgId: "org-1" } },
-      include: { project: true },
+      include: { project: true, deliveries: { orderBy: { occurredAt: "desc" } } },
     });
     expect(mockDb.$executeRaw).toHaveBeenCalled();
     expect(mockDb.job.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -319,6 +319,32 @@ describe("JobsService", () => {
             postalCode: "46201",
             country: "US",
           },
+        }),
+      }),
+    }));
+  });
+
+  it("preserves frozen absence of payment terms in the accepted baseline (S102)", async () => {
+    // Sent without terms, live terms added after send, customer accepted
+    // the shown package: the baseline must not copy the unseen live terms.
+    mockDb.proposal.findFirst.mockResolvedValue({
+      ...acceptedProposal,
+      deliveries: [{ metadataJson: { paymentTerms: null } }],
+    });
+    const converted = { ...scheduledJob, sourceProposalId: "proposal-1" };
+    mockDb.job.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(converted);
+    mockDb.job.create.mockResolvedValue(converted);
+    const service = new JobsService(mockDb as never);
+
+    await service.createFromAcceptedProposal(conversionInput);
+
+    expect(mockDb.job.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        acceptedBaselineJson: expect.objectContaining({
+          version: 1,
+          paymentMilestones: null,
+          paymentScheduleJson: [],
+          billingPlanId: null,
         }),
       }),
     }));

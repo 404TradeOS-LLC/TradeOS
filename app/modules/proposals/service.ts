@@ -23,6 +23,9 @@ import {
   DocumentEmailNotConfiguredError,
   enqueueDocumentEmail,
 } from "../email/documentDelivery";
+import { PaymentTermsService } from "../payment-terms/service";
+import { deriveAuthoredSchedule, dollarsToCents } from "../payment-terms/math";
+import { frozenPaymentScheduleRows, latestFrozenPaymentTerms } from "../payment-terms/snapshot";
 
 /** Proposal/portal totals are rounded whole dollars (Billy, Dec 21). */
 function formatWholeDollars(value: number): string {
@@ -92,6 +95,7 @@ export class ProposalsService {
   private readonly proposalGenerator = new ProposalGeneratorService();
   private readonly projectIntake = new ProjectIntakeService();
   private readonly activityService = new ActivityTimelineService();
+  private readonly paymentTerms = new PaymentTermsService();
 
   async create(input: CreateProposalInput): Promise<ProposalDTO> {
     const row = input.estimateId
@@ -296,7 +300,12 @@ export class ProposalsService {
 
   async getById(id: string, orgId?: string): Promise<ProposalDTO> {
     const row = await this.findOrThrow(id, orgId);
-    return toDTO(row);
+    const dto = toDTO(row);
+    // S102: cent-exact terms (rows authoritative, legacy JSON converted for
+    // presentation). A broken legacy schedule never breaks the read; the
+    // send/accept gates surface it as a refusal.
+    dto.paymentTerms = await this.paymentTerms.getTermsSafe(id, orgId);
+    return dto;
   }
 
   // --- DES-10-F8: proposal selections (Copperline section 03) ---
@@ -589,7 +598,18 @@ export class ProposalsService {
   }
 
   async update(id: string, input: Omit<CreateProposalInput, "estimateId" | "projectId">, orgId?: string): Promise<ProposalDTO> {
+    // Lock before reading/revalidating terms: a concurrent terms PUT must
+    // not commit between revalidation and applyRevalidatedTerms, or the
+    // stale prepared package would silently restore the old schedule.
+    return this.inProposalMutationTransaction(async () => {
+    await this.lockProposalForMutation(id);
     const existing = await this.findOrThrow(id, orgId);
+    // S102 §4.9: a finalPrice edit revalidates stored terms in the same
+    // request; a broken invariant refuses the price edit with the delta.
+    const revalidatedTerms =
+      input.paymentTerms === undefined
+        ? await this.paymentTerms.revalidateForPriceChange(id, input.finalPrice, orgId)
+        : null;
     const updated = await prisma.proposal.updateMany({
       where: {
         id,
@@ -617,7 +637,14 @@ export class ProposalsService {
     if (updated.count !== 1) {
       throw new ApiError(409, `Proposal ${id} is immutable after acceptance or contract creation; use a change order or duplicate revision`);
     }
+    if (input.paymentTerms !== undefined) {
+      if (input.paymentTerms === null) await this.paymentTerms.deleteTerms(id, orgId);
+      else await this.paymentTerms.putTerms(id, input.paymentTerms, orgId);
+    } else if (revalidatedTerms) {
+      await this.paymentTerms.applyRevalidatedTerms(id, revalidatedTerms, orgId);
+    }
     return this.getById(id, orgId);
+    });
   }
 
   async getPdf(id: string, orgId?: string): Promise<ProposalDocument> {
@@ -628,8 +655,19 @@ export class ProposalsService {
     // a re-gated resend freezes a new snapshot. Drafts and legacy sent
     // proposals (no snapshot) fall back to the live render.
     const snapshot = latestVerifiedSnapshot(row.deliveries ?? []);
+    // S102 §5: customer PDF renders terms frozen at the last gated
+    // transition. A post-send staff edit stays invisible until resend;
+    // a frozen null suppresses the schedule entirely. Legacy proposals
+    // with no frozen package fall back to live/legacy terms below.
+    const frozenTerms = latestFrozenPaymentTerms(row.deliveries ?? [], id);
     if (!row.estimateId) {
-      return this.proposalGenerator.generateProjectProposal({ proposalId: id, orgId, verifiedSnapshot: snapshot ?? undefined });
+      return this.proposalGenerator.generateProjectProposal({
+        proposalId: id,
+        orgId,
+        verifiedSnapshot: snapshot ?? undefined,
+        paymentScheduleJson: frozenTerms.found ? frozenPaymentScheduleRows(frozenTerms.terms) : undefined,
+        paymentTermsNote: frozenTerms.found ? (frozenTerms.terms?.paymentTermsNote ?? null) : undefined,
+      });
     }
     return this.proposalGenerator.generateProposal({
       estimateId: row.estimateId,
@@ -644,7 +682,18 @@ export class ProposalsService {
       priceLow: row.priceLow != null ? Number(row.priceLow) : null,
       priceHigh: row.priceHigh != null ? Number(row.priceHigh) : null,
       finalPrice: row.finalPrice != null ? Number(row.finalPrice) : null,
-      paymentScheduleJson: row.paymentScheduleJson,
+      paymentScheduleJson: frozenTerms.found
+        ? frozenPaymentScheduleRows(frozenTerms.terms)
+        : (await this.paymentTerms.getTermsSafe(id, orgId))?.rows.map((termRow) => ({
+            label: termRow.label,
+            amountCents: termRow.amountCents,
+            dueTrigger: termRow.dueTrigger,
+            dueDate: termRow.dueDate,
+            notes: termRow.notes ?? undefined,
+          })) ?? row.paymentScheduleJson,
+      paymentTermsNote: frozenTerms.found
+        ? (frozenTerms.terms?.paymentTermsNote ?? null)
+        : ((await this.paymentTerms.getTermsSafe(id, orgId))?.paymentTermsNote ?? null),
       verifiedSnapshot: snapshot ?? undefined,
       // The recorded portal signature (if any) renders in the PDF Acceptance
       // block; the project-draft path reads the same fields from the row.
@@ -732,7 +781,12 @@ export class ProposalsService {
   async send(id: string, orgId?: string, actorUserId?: string): Promise<ProposalDTO> {
     const row = await this.findOrThrow(id, orgId);
     if (row.status !== "draft") throw new ApiError(409, `Proposal ${id} has already been sent`);
-    this.normalizePaymentSchedule(row.paymentScheduleJson);
+    // S102: schedule-sum mismatch refuses the send; nothing is sent. The
+    // relational rows are authoritative — the legacy JSON is only a rounded
+    // display mirror (a valid $1 fixed row on a $50,000 proposal mirrors to
+    // 0%), so its percent guards apply only to a true legacy schedule.
+    const sendTerms = await this.paymentTerms.validateForTransition(id, orgId);
+    if (!sendTerms || sendTerms.legacy) this.normalizePaymentSchedule(row.paymentScheduleJson);
     // Recipient guard runs after the draft's own validation and before any
     // mutation, so a malformed draft still reports its own defect first.
     this.assertSendRecipient(row, id);
@@ -783,7 +837,7 @@ export class ProposalsService {
       eventType: "proposal.sent",
       deliveryChannel: "email",
       recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: row.status, newStatus: "sent", verifiedSnapshot: snapshot, emailOutboxId: outbox.id },
+      metadata: { previousStatus: row.status, newStatus: "sent", verifiedSnapshot: snapshot, emailOutboxId: outbox.id, paymentTerms: sendTerms },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
     return this.getById(id, orgId);
@@ -1009,9 +1063,10 @@ export class ProposalsService {
     const row = await this.findOrThrow(id, orgId);
     const currentStatus = normalizeProposalStatus(row.status);
     if (!["sent", "viewed"].includes(currentStatus)) throw new ApiError(409, `Proposal ${id} cannot be accepted from status ${currentStatus}`);
+    const acceptTerms = await this.acceptanceTerms(row, id, orgId);
     const now = new Date();
     const updated = await prisma.proposal.updateMany({
-      where: { id, status: currentStatus, project: orgId ? { orgId } : undefined },
+      where: { id, status: currentStatus, updatedAt: row.updatedAt, project: orgId ? { orgId } : undefined },
       data: {
         status: "accepted",
         respondedAt: now,
@@ -1022,6 +1077,14 @@ export class ProposalsService {
       },
     });
     if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before it could be accepted`);
+    // S102: freeze terms into the billing plan in the acceptance transaction.
+    await this.paymentTerms.freezeOnAcceptance({
+      proposalId: row.id,
+      projectId: row.projectId,
+      orgId: orgId ?? row.project.orgId ?? "",
+      acceptedAt: now,
+      prepared: acceptTerms,
+    });
     await this.recordDeliveryEvent({
       orgId: orgId ?? row.project.orgId ?? undefined,
       proposalId: row.id,
@@ -1029,7 +1092,7 @@ export class ProposalsService {
       actorUserId,
       eventType: "proposal.accepted",
       recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: row.status, newStatus: "accepted", signerName, source: "staff_recorded" },
+      metadata: { previousStatus: row.status, newStatus: "accepted", signerName, source: "staff_recorded", paymentTerms: acceptTerms },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "awarded" } });
     return this.getById(row.id, orgId);
@@ -1060,7 +1123,10 @@ export class ProposalsService {
     if (!row.scopeOfWork?.trim() || row.finalPrice == null || !Number.isFinite(Number(row.finalPrice)) || Number(row.finalPrice) <= 0) {
       throw new ApiError(409, "Finish the written scope and final price before recording customer acceptance");
     }
-    this.normalizePaymentSchedule(row.paymentScheduleJson);
+    // Relational terms are authoritative; the rounded legacy mirror is
+    // validated only for a true legacy schedule (see send()).
+    const offlineTerms = await this.paymentTerms.validateForTransition(id, orgId);
+    if (!offlineTerms || offlineTerms.legacy) this.normalizePaymentSchedule(row.paymentScheduleJson);
     // The offline-acceptance bypass (design §2): a draft recorded as
     // accepted offline is a customer acceptance of these numbers, so
     // the same unified gate runs before the status flip. A refusal
@@ -1071,6 +1137,13 @@ export class ProposalsService {
       data: { status: "accepted", respondedAt: new Date() },
     });
     if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before offline acceptance could be recorded`);
+    await this.paymentTerms.freezeOnAcceptance({
+      proposalId: row.id,
+      projectId: row.projectId,
+      orgId,
+      acceptedAt: new Date(),
+      prepared: offlineTerms,
+    });
 
     await this.recordDeliveryEvent({
       orgId,
@@ -1086,6 +1159,7 @@ export class ProposalsService {
         acceptanceNote: note,
         source: "staff_recorded_offline",
         verifiedSnapshot: snapshot,
+        paymentTerms: offlineTerms,
       },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "awarded" } });
@@ -1172,6 +1246,7 @@ export class ProposalsService {
       throw new ApiError(404, `Proposal ${id} not found`);
     }
     assertReviewedRevision(row, expectedUpdatedAt);
+    const portalTerms = await this.acceptanceTerms(row, id, input.orgId);
 
     // Portal sessions carry app.role = 'portal_customer', so the staff
     // proposals write policy denies them. The 20261124150000 migration
@@ -1195,7 +1270,7 @@ export class ProposalsService {
       where: {
         id,
         status: currentStatus,
-        ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}),
+        updatedAt: expectedUpdatedAt ?? row.updatedAt,
         project: { orgId: input.orgId, customerId: input.customerId },
       },
       data: {
@@ -1210,6 +1285,15 @@ export class ProposalsService {
       },
     });
     if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before it could be accepted`);
+    // S102: freeze inside the portal acceptance transaction; the migration's
+    // portal insert policies scope this to exactly this proposal.
+    await this.paymentTerms.freezeOnAcceptance({
+      proposalId: row.id,
+      projectId: row.projectId,
+      orgId: input.orgId,
+      acceptedAt: now,
+      prepared: portalTerms,
+    });
     await this.recordDeliveryEvent({
       orgId: input.orgId,
       proposalId: row.id,
@@ -1226,6 +1310,7 @@ export class ProposalsService {
         signerName,
         signatureIpReported: input.signatureIpReported ?? null,
         signatureUserAgentReported: input.signatureUserAgentReported ?? null,
+        paymentTerms: portalTerms,
       },
     });
     // Staff accept parity: award the project. Best-effort under the portal
@@ -1311,6 +1396,7 @@ export class ProposalsService {
     // a resend must never re-deliver amounts that were never gated. A
     // refusal leaves the proposal in its previous sent/viewed state.
     const snapshot = await this.assertSendGate(row, orgId);
+    const resendTerms = await this.paymentTerms.validateForTransition(id, orgId);
 
     const sentAt = new Date();
     const updated = await prisma.proposal.updateMany({
@@ -1329,7 +1415,7 @@ export class ProposalsService {
       eventType: "proposal.resent",
       deliveryChannel: "email",
       recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: currentStatus, newStatus: "sent", verifiedSnapshot: snapshot, emailOutboxId: outbox.id },
+      metadata: { previousStatus: currentStatus, newStatus: "sent", verifiedSnapshot: snapshot, emailOutboxId: outbox.id, paymentTerms: resendTerms },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
     return this.getById(id, orgId);
@@ -1385,12 +1471,46 @@ export class ProposalsService {
         })),
       });
     }
+    await this.paymentTerms.copyTermsToProposal(id, duplicated.id, orgId);
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
     // Reload the copy: the bare create result carries no relations, so
     // returning it directly would report empty selections and a zero
     // allowances total even though the children were just copied.
     const reloaded = await this.findOrThrow(duplicated.id, orgId);
     return toDTO(reloaded);
+  }
+
+  /**
+   * Terms an acceptance of a sent/viewed proposal freezes: the package
+   * actually shown to the customer. Staff may edit a sent proposal's live
+   * terms without resending; the portal/PDF keep displaying the frozen
+   * send-time package, so acceptance must freeze that same package — never
+   * the unseen live edit (a customer who signed a 30% deposit must not be
+   * recorded at an edited 50%). A frozen absence freezes no plan even if
+   * terms were added after send; a malformed frozen package refuses until
+   * a resend re-freezes readable terms. Legacy proposals with no frozen
+   * package fall back to the live/legacy terms the portal displays.
+   */
+  private async acceptanceTerms(
+    row: { deliveries?: Array<{ metadataJson?: unknown }> },
+    id: string,
+    orgId?: string,
+  ) {
+    const frozen = latestFrozenPaymentTerms(row.deliveries ?? [], id);
+    if (!frozen.found) return this.paymentTerms.validateForTransition(id, orgId);
+    if (frozen.malformed) {
+      throw new ApiError(
+        409,
+        `Proposal ${id} payment terms cannot be verified from the sent package; resend the proposal before acceptance`,
+      );
+    }
+    if (!frozen.terms) return null;
+    return {
+      totalCents: frozen.terms.totalCents,
+      paymentTermsNote: frozen.terms.paymentTermsNote,
+      rows: frozen.terms.rows,
+      legacy: false,
+    };
   }
 
   private async findEditableProposal(proposalId: string, orgId?: string) {
@@ -1502,6 +1622,14 @@ export class ProposalsService {
     // org's configured company (the same default the form shows), not null,
     // so the stored name agrees with what the PDF prints.
     const resolvedCompanyName = input.companyName ?? (await this.resolveDefaultCompanyName(input.orgId, undefined));
+    if (input.paymentTerms) {
+      // Range-priced drafts defer pricing: terms persist unpriced and
+      // re-derive when a final price is set (send refuses until then).
+      deriveAuthoredSchedule(
+        dollarsToCents(input.finalPrice ?? (hasExplicitRange ? null : finalizedEstimatePrice)),
+        input.paymentTerms,
+      );
+    }
 
     const proposal = await prisma.proposal.create({
       data: {
@@ -1522,6 +1650,7 @@ export class ProposalsService {
         idempotencyHash: idempotency?.requestHash,
       },
     });
+    if (input.paymentTerms) await this.paymentTerms.putTerms(proposal.id, input.paymentTerms, input.orgId);
     await prisma.project.update({ where: { id: estimate.projectId }, data: { status: "estimating" } });
     return proposal;
   }
@@ -1549,6 +1678,9 @@ export class ProposalsService {
       measurements: asRecord(latestVisit?.measurementsJson),
     });
 
+    // Intake-only drafts defer fixed pricing to draft review: authored
+    // terms persist unpriced rather than rejecting the normal submission.
+    if (input.paymentTerms) deriveAuthoredSchedule(dollarsToCents(input.finalPrice ?? null), input.paymentTerms);
     const proposal = await prisma.proposal.create({
       data: {
         projectId: project.id,
@@ -1568,6 +1700,7 @@ export class ProposalsService {
         idempotencyHash: idempotency?.requestHash,
       },
     });
+    if (input.paymentTerms) await this.paymentTerms.putTerms(proposal.id, input.paymentTerms, input.orgId);
     await prisma.project.update({ where: { id: project.id }, data: { status: "estimating" } });
     return proposal;
   }

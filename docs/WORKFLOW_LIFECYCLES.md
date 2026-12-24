@@ -590,3 +590,4 @@ idempotency identity) on retry, so provider timeouts cannot orphan
 or duplicate money operations. Connect onboarding returns to the
 real `/settings/payments` page, whose authenticated action mints a
 fresh account link for expired links. Livemode fence unchanged/OFF.
+S102 lifecycle (prep, local only, 2026-12-21): terms are editable under existing proposal rules (immutable after acceptance/contract), revalidated at send/resend/acceptance with mismatch refusal, frozen into a billing plan at acceptance on all three paths (deposit due immediately), and billed/marked-due/waived by contractor action only. Job arrival/completion fire `on_job_start`/`on_completion` due state; approved change orders append adjustment milestones; invoice void reverts its milestone; recorded payments derive partially-paid/paid. No auto-invoice, auto-email, or collection.

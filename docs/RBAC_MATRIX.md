@@ -337,3 +337,4 @@ and Supabase `session_id`-bound proof, org `mfa_policy` default
 `optional`. Enablement still requires staging migration + evidence,
 key placement, Billy-approved production migration, and Billy's own
 enrollment custody step.
+S102 payment terms (prep, local only, 2026-12-21): terms/plan reads require `billing.read`; terms authoring and org defaults require `documents.manage`; milestone bill/mark-due/waive require `billing.write`. Portal customers read only their own project's terms/plan under restrictive RLS scope policies and may insert the frozen plan/milestones only inside their own proposal-acceptance transaction; they get no update/delete on any S102 table and no pay action (S103).

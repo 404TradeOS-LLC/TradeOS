@@ -316,3 +316,42 @@ idempotency identity) on retry, so provider timeouts cannot orphan
 or duplicate money operations. Connect onboarding returns to the
 real `/settings/payments` page, whose authenticated action mints a
 fresh account link for expired links. Livemode fence unchanged/OFF.
+## S102 billing milestones (2026-12-21 design; PR #1604)
+
+Accepted payment terms freeze into a billing plan whose milestones are the
+ledger. `POST /api/v1/billing-milestones/:id/bill` creates the linked draft
+invoice at exactly the milestone amount (server-derived, idempotent per
+milestone; `invoices.billing_milestone_id` is the 1:1 link). Mark-due and
+waive (reason required, audited) are contractor actions; due triggers only
+set visibility state. Recorded payments move the milestone to
+`partially_paid`/`paid` by derivation from the linked invoice; voiding the
+invoice reverts the milestone to due/scheduled and clears the link.
+Milestone paid/balance derivation is net of succeeded refunds/reversals.
+A milestone-linked draft cannot be edited or sent at other than the frozen
+milestone amount (same-total and nonfinancial edits remain allowed).
+Change-order adjustment milestones reconcile with the Option A
+`change_order_billings` ledger under the change-order row lock: billing one
+writes its ledger row in the invoice transaction, and an adjustment already
+billed (full or partial) through an estimate-derived invoice refuses
+milestone billing instead of double-charging; voiding releases the amount.
+Manual mark-paid settlement of a linked invoice derives the milestone
+paid (no payment row required); negative credit adjustments never
+report unapplied overpayment. Waiving requires voiding any linked invoice first (draft included), and a
+waived/void milestone's invoice cannot be sent. Commercial writes are
+operations-writer RLS only; technicians get one column-guarded write —
+marking their actively assigned job's on_job_start/on_completion
+milestones due, and the
+plan job-link write validates the job's org/project/source proposal at
+the database boundary. A project can carry several accepted plans:
+`GET /api/v1/projects/:id/billing-plans` lists them all (newest first),
+the project and portal pages render every plan, and Today links anchor
+to the milestone's own plan card.
+Approved change orders append adjustment milestones (negative for credits);
+paid/invoiced milestones are never re-priced. Overpayment beyond the
+milestone amount is flagged as unapplied, never silently reallocated.
+Deposit-due state is badged on the project page and shown rounded in the
+portal. `GET /api/v1/billing-milestones/due` lists due, unbilled milestones
+org-wide (deposit first) for invoices-queue/Today visibility, and invoice
+queue items carry milestone kind/label so a billed deposit stays called
+out. Listing/billing never auto-sends or collects. No collection/self-pay
+in S102 (S103, hard-gated).

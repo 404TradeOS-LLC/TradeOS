@@ -190,6 +190,11 @@ export function NeedsAttentionCard({
                           subtitle={`${row.customerName} · ${formatCurrency(row.balanceDue)} owed${row.dueDate ? ` · due ${formatDate(row.dueDate)}` : ""}`}
                         />
                         <div className="flex flex-wrap items-center gap-2">
+                          {row.milestoneKind ? (
+                            <span className="rounded-full border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-xs font-medium">
+                              {row.milestoneKind === "deposit" ? "Deposit" : row.milestoneLabel ?? "Milestone"}
+                            </span>
+                          ) : null}
                           <StatusBadge status={row.overdue ? "overdue" : row.paidAmount > 0 ? "partially_paid" : row.status} />
                           <Link
                             href={`/projects/${row.projectId}/invoices/${row.invoiceId}`}

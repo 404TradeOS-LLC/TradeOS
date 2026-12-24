@@ -29,6 +29,7 @@ import { estimateEngineRouter } from "./routes/estimateEngine.routes";
 import { aiEstimateAssistRouter } from "./routes/aiEstimateAssist.routes";
 import { proposalGeneratorRouter } from "./routes/proposalGenerator.routes";
 import { proposalsRouter } from "./routes/proposals.routes";
+import { paymentTermsRouter } from "./routes/paymentTerms.routes";
 import { invoicesRouter, recoverableInvoiceCreateRouter } from "./routes/invoices.routes";
 import { contractsRouter } from "./routes/contracts.routes";
 import { adminDashboardRouter } from "./routes/adminDashboard.routes";
@@ -188,6 +189,7 @@ export function createServer() {
   app.use("/api/v1/estimates", aiEstimateAssistRouter);
   app.use("/api/v1/proposals", proposalGeneratorRouter);
   app.use("/api/v1/proposals", proposalsRouter);
+  app.use("/api/v1", paymentTermsRouter);
   app.use("/api/v1/invoices", invoicesRouter);
   app.use("/api/v1/invoices", invoicePaymentsRouter);
   app.use("/api/v1/payments", paymentsRouter);

@@ -1,5 +1,8 @@
 import type { ProposalStatus } from "../../domain";
 import type { SendSnapshot } from "./sendClaims";
+import type { PaymentTermsDTO, PaymentTermsInput } from "../payment-terms/types";
+
+export type { PaymentTermsDTO, PaymentTermsInput };
 
 export type ProposalSelectionStatus = "action_required" | "confirmed";
 
@@ -101,6 +104,8 @@ export interface CreateProposalInput {
   priceHigh?: number | null;
   finalPrice?: number | null;
   paymentScheduleJson?: unknown;
+  /** S102 terms package; null clears terms on update. */
+  paymentTerms?: PaymentTermsInput | null;
   termsAndConditions?: string;
   // DES-10 Status Check: set when the contractor explicitly confirmed on
   // the Status Check screen that no proposal for this project and estimate
@@ -131,6 +136,8 @@ export interface ProposalDTO {
   priceHigh: number | null;
   finalPrice: number | null;
   paymentScheduleJson: unknown;
+  /** S102 cent-exact terms; null when no schedule. Set by getById. */
+  paymentTerms?: PaymentTermsDTO | null;
   pdfUrl: string | null;
   termsAndConditions: string | null;
   sentAt: Date | null;

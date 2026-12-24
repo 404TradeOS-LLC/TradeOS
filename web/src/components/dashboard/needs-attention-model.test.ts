@@ -143,3 +143,12 @@ test("buildAttentionInvoiceRows treats an empty overdue result as no overdue inv
   const rows = buildAttentionInvoiceRows([], [invoice({ id: "i1" })]);
   assert.equal(rows.every((row) => !row.overdue), true);
 });
+
+test("buildAttentionInvoiceRows carries S102 milestone identity for deposit visibility", () => {
+  const rows = buildAttentionInvoiceRows([], [
+    invoice({ id: "deposit-invoice", billingMilestoneId: "m1", milestoneKind: "deposit", milestoneLabel: "Deposit" }),
+    invoice({ id: "plain-invoice" }),
+  ]);
+  assert.equal(rows.find((row) => row.invoiceId === "deposit-invoice")?.milestoneKind, "deposit");
+  assert.equal(rows.find((row) => row.invoiceId === "plain-invoice")?.milestoneKind, null);
+});

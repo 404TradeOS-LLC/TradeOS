@@ -2103,6 +2103,259 @@ describe("live organization row-level security", () => {
     }
   });
 
+  it("keeps S102 payment terms and billing milestones tenant-isolated", async () => {
+    // S102: authored terms + frozen billing plan/milestones carry org_id and
+    // forced RLS. A foreign org must neither read them nor attach rows to
+    // them (FK checks bypass RLS, so the write policies pin the parent org).
+    const proposalS102 = "10000000-0000-0000-0000-000000000151";
+    const termsS102 = "10000000-0000-0000-0000-000000000152";
+    const planS102 = "10000000-0000-0000-0000-000000000153";
+    const milestoneS102 = "10000000-0000-0000-0000-000000000154";
+    try {
+      await adminClient.proposal.create({
+        data: { id: proposalS102, projectId: projectA, status: "accepted", finalPrice: 7105.07 },
+      });
+      await adminClient.proposalPaymentTerms.create({
+        data: { id: termsS102, orgId: orgA, proposalId: proposalS102, totalCents: 710507n },
+      });
+      await adminClient.billingPlan.create({
+        data: {
+          id: planS102,
+          orgId: orgA,
+          projectId: projectA,
+          proposalId: proposalS102,
+          totalCents: 710507n,
+          acceptedAt: new Date(),
+        },
+      });
+      await adminClient.billingMilestone.create({
+        data: {
+          id: milestoneS102,
+          orgId: orgA,
+          planId: planS102,
+          sortOrder: 0,
+          kind: "deposit",
+          label: "Deposit",
+          amountCents: 213152n,
+          dueTrigger: "on_acceptance",
+          status: "due",
+        },
+      });
+
+      const visibleTerms = await inSession(adminUser, orgA, "admin", async () =>
+        currentTransaction().proposalPaymentTerms.findUnique({ where: { id: termsS102 } })
+      );
+      expect(Number(visibleTerms?.totalCents)).toBe(710507);
+      const hiddenTerms = await inSession(otherUser, orgB, "owner", async () =>
+        currentTransaction().proposalPaymentTerms.findUnique({ where: { id: termsS102 } })
+      );
+      expect(hiddenTerms).toBeNull();
+      const hiddenPlan = await inSession(otherUser, orgB, "owner", async () =>
+        currentTransaction().billingPlan.findUnique({ where: { id: planS102 } })
+      );
+      expect(hiddenPlan).toBeNull();
+      const hiddenMilestone = await inSession(otherUser, orgB, "owner", async () =>
+        currentTransaction().billingMilestone.findUnique({ where: { id: milestoneS102 } })
+      );
+      expect(hiddenMilestone).toBeNull();
+
+      // Org B cannot attach a schedule row to org A's terms, even naming its
+      // own org_id: the parent-pin clause rejects it.
+      await expect(
+        inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().proposalPaymentScheduleRow.create({
+            data: {
+              orgId: orgB,
+              termsId: termsS102,
+              sortOrder: 0,
+              kind: "deposit",
+              label: "Foreign deposit",
+              basis: "percent",
+              percentBp: 3000,
+              amountCents: 213152n,
+              dueTrigger: "on_acceptance",
+            },
+          })
+        )
+      ).rejects.toThrow(/row-level security/i);
+
+      // Org B cannot append a milestone to org A's plan.
+      await expect(
+        inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().billingMilestone.create({
+            data: {
+              orgId: orgB,
+              planId: planS102,
+              sortOrder: 1,
+              kind: "milestone",
+              label: "Foreign milestone",
+              amountCents: 100n,
+              dueTrigger: "manual",
+            },
+          })
+        )
+      ).rejects.toThrow(/row-level security/i);
+
+      // A viewer in the owning org cannot write terms.
+      await expect(
+        inSession(viewerUser, orgA, "viewer", async () =>
+          currentTransaction().billingMilestone.update({
+            where: { id: milestoneS102 },
+            data: { status: "waived", waiveReason: "viewer probe" },
+          })
+        )
+      ).rejects.toThrow();
+
+      // A technician (billing.read only) cannot re-price, waive, or insert
+      // commercial rows; the only technician write is the narrow
+      // job-triggered scheduled -> due transition (column-guarded).
+      const completionMilestoneS102 = "10000000-0000-0000-0000-000000000155";
+      await adminClient.billingMilestone.create({
+        data: {
+          id: completionMilestoneS102,
+          orgId: orgA,
+          planId: planS102,
+          sortOrder: 1,
+          kind: "final",
+          label: "Balance on completion",
+          amountCents: 497355n,
+          dueTrigger: "on_completion",
+          status: "scheduled",
+        },
+      });
+      await expect(
+        inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().billingMilestone.update({
+            where: { id: completionMilestoneS102 },
+            data: { amountCents: 1n },
+          })
+        )
+      ).rejects.toThrow();
+      await expect(
+        inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().billingMilestone.update({
+            where: { id: completionMilestoneS102 },
+            data: { status: "waived", waiveReason: "technician probe" },
+          })
+        )
+      ).rejects.toThrow();
+      await expect(
+        inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().proposalPaymentScheduleRow.create({
+            data: {
+              orgId: orgA,
+              termsId: termsS102,
+              sortOrder: 0,
+              kind: "deposit",
+              label: "Technician deposit",
+              basis: "percent",
+              percentBp: 3000,
+              amountCents: 213152n,
+              dueTrigger: "on_acceptance",
+            },
+          })
+        )
+      ).rejects.toThrow(/row-level security/i);
+      // Technician cannot link the plan to a foreign org's job (FK checks
+      // bypass RLS; the policy validates org/project/source proposal).
+      await expect(
+        inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().billingPlan.update({
+            where: { id: planS102 },
+            data: { jobId: jobB },
+          })
+        )
+      ).rejects.toThrow();
+      // Unlinked plan: no assigned job, so the technician due update
+      // matches nothing (assignment boundary, not just same org).
+      const unlinkedDue = await inSession(technicianUser, orgA, "technician", async () =>
+        currentTransaction().billingMilestone.updateMany({
+          where: { id: completionMilestoneS102, status: "scheduled", dueTrigger: "on_completion" },
+          data: { status: "due", dueAt: new Date() },
+        })
+      );
+      expect(unlinkedDue.count).toBe(0);
+      // Link the plan to the technician's assigned job (source proposal
+      // matches), then the due transition succeeds.
+      await adminClient.job.update({
+        where: { id: jobA },
+        data: { sourceProposalId: proposalS102 },
+      });
+      await inSession(technicianUser, orgA, "technician", async () =>
+        currentTransaction().billingPlan.update({
+          where: { id: planS102 },
+          data: { jobId: jobA },
+        })
+      );
+      const dueTransition = await inSession(technicianUser, orgA, "technician", async () =>
+        currentTransaction().billingMilestone.updateMany({
+          where: { id: completionMilestoneS102, status: "scheduled", dueTrigger: "on_completion" },
+          data: { status: "due", dueAt: new Date() },
+        })
+      );
+      expect(dueTransition.count).toBe(1);
+      // Already-invoiced completion milestone: technician stamps due_at
+      // only, financial status preserved.
+      const invoicedMilestoneS102 = "10000000-0000-0000-0000-000000000156";
+      await adminClient.billingMilestone.create({
+        data: {
+          id: invoicedMilestoneS102,
+          orgId: orgA,
+          planId: planS102,
+          sortOrder: 2,
+          kind: "milestone",
+          label: "Progress on completion",
+          amountCents: 10000n,
+          dueTrigger: "on_completion",
+          status: "invoiced",
+        },
+      });
+      const stamped = await inSession(technicianUser, orgA, "technician", async () =>
+        currentTransaction().billingMilestone.updateMany({
+          where: {
+            id: invoicedMilestoneS102,
+            status: { in: ["invoiced", "partially_paid"] },
+            dueAt: null,
+          },
+          data: { dueAt: new Date() },
+        })
+      );
+      expect(stamped.count).toBe(1);
+      // Org B cannot reserve org A's milestone on its invoice (FK checks
+      // bypass RLS; the scope guard trigger enforces org/project match).
+      await expect(
+        inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().invoice.update({
+            where: { id: invoiceForPaymentB },
+            data: { billingMilestoneId: milestoneS102 },
+          })
+        )
+      ).rejects.toThrow();
+      // Org A cannot attach org B's change order to its milestone.
+      await expect(
+        inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().billingMilestone.create({
+            data: {
+              orgId: orgA,
+              planId: planS102,
+              sortOrder: 3,
+              kind: "milestone",
+              label: "Foreign CO adjustment",
+              amountCents: 100n,
+              dueTrigger: "manual",
+              changeOrderId: changeOrderB,
+            },
+          })
+        )
+      ).rejects.toThrow();
+    } finally {
+      await adminClient.job
+        .update({ where: { id: jobA }, data: { sourceProposalId: null } })
+        .catch(() => undefined);
+      await adminClient.proposal.delete({ where: { id: proposalS102 } }).catch(() => undefined);
+    }
+  });
+
   it("enforces core service tenant boundaries before foreign reads or writes", async () => {
     const visibleCustomer = await inSession(adminUser, orgA, "admin", async () => new CrmService().getCustomer(orgA, customerA));
     expect(visibleCustomer.id).toBe(customerA);

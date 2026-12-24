@@ -6,7 +6,8 @@ import { TodayHeroStylePicker } from "@/components/settings/today-hero-style-pic
 import { resolveDisplayEnvironment } from "@/lib/runtime-environment";
 import { getAthenaDraftStatus } from "@/components/settings/athena-draft-status";
 import { ATHENA_CAPABILITY_TIMEOUT_MS, getCachedAthenaCapabilities } from "@/lib/cached-org-reads";
-import { getOrganizationSettings } from "@/lib/api";
+import { getOrganizationSettings, getPaymentTermsDefaults } from "@/lib/api";
+import { PaymentTermsDefaultsForm } from "@/components/settings/payment-terms-defaults-form";
 import { mergeTradeOsSettingsDraft } from "@/lib/settings";
 import { resolveSupplierWorkflowIdentity } from "@/lib/supplierWorkflowIdentity";
 import { getSession, getSessionToken } from "@/lib/session";
@@ -22,12 +23,17 @@ export default async function SettingsPage({
   searchParams: Promise<{ abc_oauth?: string | string[] }>;
 }) {
   const token = await getSessionToken();
-  const [persisted, athenaCapabilities] = token
+  const [persisted, athenaCapabilities, paymentTermsDefaultsResult] = token
     ? await Promise.all([
       getOrganizationSettings(token),
       getCachedAthenaCapabilities(token, AbortSignal.timeout(ATHENA_CAPABILITY_TIMEOUT_MS)).catch(() => null),
+      // S102 D5 defaults; null when none saved or API predates S102.
+      // Operational failures surface as unavailable, never as "none saved".
+      getPaymentTermsDefaults(token)
+        .then((defaults) => ({ defaults, unavailable: false }))
+        .catch(() => ({ defaults: null, unavailable: true })),
     ])
-    : [null, null];
+    : [null, null, { defaults: null, unavailable: false }];
   const supplierWorkflowIdentity = resolveSupplierWorkflowIdentity(persisted);
   // The session subject IS the authentication subject: bootstrap stores
   // claims.sub as AppUser.authSubject, local tokens sign sub as the auth
@@ -74,6 +80,7 @@ export default async function SettingsPage({
         </Link>
       </div>
       <TodayHeroStylePicker userScope={persisted?.currentUserId ?? null} />
+      <PaymentTermsDefaultsForm defaults={paymentTermsDefaultsResult.defaults} unavailable={paymentTermsDefaultsResult.unavailable} />
       <SettingsConsole
         supplierWorkflowIdentity={supplierWorkflowIdentity}
         authSubject={authSubject}

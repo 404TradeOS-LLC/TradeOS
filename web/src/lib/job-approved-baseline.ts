@@ -12,7 +12,7 @@ export interface ApprovedJobBaseline {
   priceLow: string | null;
   priceHigh: string | null;
   termsAndConditions: string | null;
-  paymentMilestones: Array<{ label: string; amountPercent: number }>;
+  paymentMilestones: Array<{ label: string; amountPercent: number | null; amountCents: number | null; kind: string | null }>;
   /** DEV-22(b): customer / service-address identity frozen at acceptance. Null on baselines recorded before the freeze. */
   acceptedCustomerId: string | null;
   acceptedServiceAddressId: string | null;
@@ -37,18 +37,31 @@ function priceOrNull(value: unknown): string | null {
 export function readApprovedJobBaseline(value: unknown): ApprovedJobBaseline | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const data = value as Record<string, unknown>;
-  if (data.version !== 1 || !stringOrNull(data.proposalId)) return null;
-  const milestones = Array.isArray(data.paymentScheduleJson)
-    ? data.paymentScheduleJson.flatMap((item: unknown) => {
+  // v1 baselines carry percent-only paymentScheduleJson; S102 v2 baselines
+  // carry cent-exact paymentMilestones. Both stay readable forever; a v2
+  // baseline is never re-derived from live terms.
+  if ((data.version !== 1 && data.version !== 2) || !stringOrNull(data.proposalId)) return null;
+  const milestones = data.version === 2 && Array.isArray(data.paymentMilestones)
+    ? data.paymentMilestones.flatMap((item: unknown) => {
       if (!item || typeof item !== "object" || Array.isArray(item)) return [];
       const entry = item as Record<string, unknown>;
       const label = stringOrNull(entry.label);
-      const amount = entry.amountPercent;
-      return label && typeof amount === "number" && Number.isFinite(amount) && amount > 0 && amount <= 100
-        ? [{ label, amountPercent: amount }]
+      const cents = entry.amountCents;
+      return label && typeof cents === "number" && Number.isSafeInteger(cents) && cents !== 0
+        ? [{ label, amountPercent: null, amountCents: cents, kind: stringOrNull(entry.kind) }]
         : [];
     })
-    : [];
+    : Array.isArray(data.paymentScheduleJson)
+      ? data.paymentScheduleJson.flatMap((item: unknown) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+        const entry = item as Record<string, unknown>;
+        const label = stringOrNull(entry.label);
+        const amount = entry.amountPercent;
+        return label && typeof amount === "number" && Number.isFinite(amount) && amount > 0 && amount <= 100
+          ? [{ label, amountPercent: amount, amountCents: null, kind: null }]
+          : [];
+      })
+      : [];
   const addressRaw = data.serviceAddress;
   const acceptedServiceAddress =
     addressRaw && typeof addressRaw === "object" && !Array.isArray(addressRaw) &&

@@ -32,12 +32,12 @@ The plan's "15" and "93" are corrected here and in the plan's
 implementation-status section; no implementation decision depends on the
 wrong counts.
 
-## The contract: 42 pairs
+## The contract: 48 pairs
 
 The generalized contract is `FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS` in
 `app/backend/health.ts`: the 13 existing pairs (all retained — each is
 named in a `where`/`data`/DTO path of a release-critical read, so a
-missing column breaks the journey) plus 21 Tier-1 additions, 7 site-visit/crew additions (Dec 14, 2026, below), and 1 invoice-notes addition (Dec 15, 2026). Every pair
+missing column breaks the journey) plus 21 Tier-1 additions, 7 site-visit/crew additions (Dec 14, 2026, below), 1 invoice-notes addition (Dec 15, 2026), 1 email-outbox addition (S074, Dec 19, 2026), and 5 payment-terms/billing-milestone additions (S102, Dec 24, 2026). Every pair
 was verified against the Prisma schema (`@map` column name) and the
 migration that added it; the disposable-PostgreSQL integration test
 (`app/tests/s072.readiness.integration.ts`) proves the full set is
@@ -45,7 +45,7 @@ present when all tracked migrations are applied.
 
 Why a list at all, when it cannot be complete: most detail reads are bare
 Prisma `findFirst`/`findMany` with no `select`, so strictly *any* column
-of a bare-queried model breaks its read when missing. The 42 are the
+of a bare-queried model breaks its read when missing. The 48 are the
 pairs with an explicit named read or write in a release-critical journey
 — the same evidential bar as the original 13. Everything else is covered
 by the other half of S072, the migration-head (manifest-vs-ledger) gate,
@@ -105,6 +105,11 @@ code path that names the column.
 | `site_visit_crew_assignments.member_user_ids` | ROUTE crew assign/list on site visits | `crew-groups/service.ts` snapshots/reads member ids | `20261214160000_add_site_visit_crew_assignments` |
 | `site_visit_crew_assignments.lead_user_id` | ROUTE crew assign/list on site visits | `crew-groups/service.ts` lead snapshot read/write | `20261214180000_add_site_visit_crew_assignment_lead_snapshot` |
 | `email_outbox.sealed_payload` | ROUTE invite/password-reset/portal issuance | `db/emailOutboxStore.ts` enqueue writes sealed payload in issuance transaction (S074) | `20261219160000_add_email_outbox` |
+| `proposal_payment_terms.total_cents` | ROUTE payment-terms authoring/read, proposal acceptance | `payment-terms/service.ts` persists and reads `totalCents` on every terms save/read (S102) | `20261224120000_add_payment_terms_billing_milestones` |
+| `proposal_payment_schedule_rows.amount_cents` | ROUTE payment-terms authoring/read, proposal acceptance | `payment-terms/service.ts` writes each schedule row `amountCents`; acceptance freeze derives milestones from it (S102) | `20261224120000_add_payment_terms_billing_milestones` |
+| `billing_plans.total_cents` | ROUTE billing-plan read, proposal acceptance freeze | `payment-terms/service.ts` creates/reads the frozen plan `totalCents` at acceptance (S102) | `20261224120000_add_payment_terms_billing_milestones` |
+| `billing_milestones.amount_cents` | ROUTE billing-plan read, milestone bill/due queue | `payment-terms/service.ts` writes/reads milestone `amountCents`; billing creates the exact-amount draft invoice (S102) | `20261224120000_add_payment_terms_billing_milestones` |
+| `invoices.billing_milestone_id` | ROUTE invoice queue, milestone billing | `invoices/service.ts` queue DTO names `billingMilestoneId`; milestone billing links the draft invoice 1:1 (S102) | `20261224120000_add_payment_terms_billing_milestones` |
 
 ## Caveat: expense pairs are route-justified, not matrix-justified
 

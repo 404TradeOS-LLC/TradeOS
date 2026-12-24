@@ -11,7 +11,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { Estimate, ProposalDraftPreview } from "@/lib/api";
+import type { Estimate, PaymentTerms, ProposalDraftPreview } from "@/lib/api";
 import { resolveInitialProposalEstimateId } from "@/lib/proposal-form-defaults";
 import { buildStatusCheckUrl, getIdempotencyKeyStorage, readProposalIdempotencyKey, resolveProposalIdempotencyKey } from "@/lib/proposal-status-check";
 
@@ -20,6 +20,7 @@ export function NewProposalForm({
   projectId,
   estimates,
   draft,
+  defaultTerms = null,
   initialEstimateId,
   confirmedNoMatch = false,
 }: {
@@ -27,6 +28,7 @@ export function NewProposalForm({
   projectId: string;
   estimates: Estimate[];
   draft: ProposalDraftPreview;
+  defaultTerms?: PaymentTerms | null;
   initialEstimateId?: string;
   // DES-10 Status Check: the contractor confirmed on the Status Check
   // screen that no matching draft was present, then created again. The
@@ -234,7 +236,7 @@ export function NewProposalForm({
               <Textarea id="exclusions" name="exclusions" rows={6} defaultValue={draft.exclusions} />
             </div>
           </div>
-          <PaymentScheduleFields schedule={draft.paymentSchedule} />
+          <PaymentScheduleFields schedule={draft.paymentSchedule} terms={defaultTerms} />
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" name="showLineItemDetail" />
             Show line-item detail on the proposal

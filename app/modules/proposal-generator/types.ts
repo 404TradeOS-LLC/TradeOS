@@ -21,6 +21,7 @@ export interface GenerateProposalInput {
   priceHigh?: number | null;
   finalPrice?: number | null;
   paymentScheduleJson?: unknown;
+  paymentTermsNote?: string | null;
   acceptance?: ProposalAcceptance;
   /**
    * Send-path design §2: the frozen verified amounts + labels from the
@@ -35,6 +36,13 @@ export interface GenerateProjectProposalInput {
   proposalId: string;
   orgId?: string;
   verifiedSnapshot?: SendSnapshot;
+  /**
+   * S102 frozen customer schedule override. Undefined = live/legacy terms;
+   * an empty array = the frozen package had no schedule and none renders.
+   */
+  paymentScheduleJson?: unknown;
+  /** Frozen (or live legacy) payment-terms note rendered with the schedule. */
+  paymentTermsNote?: string | null;
 }
 
 export interface ProposalDocument {

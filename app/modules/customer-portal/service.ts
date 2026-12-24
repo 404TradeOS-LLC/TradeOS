@@ -7,6 +7,9 @@ import { ContractsService } from "../contracts/service";
 import { InvoicesService } from "../invoices/service";
 import { ProposalsService } from "../proposals/service";
 import { CloseoutService } from "../closeout/service";
+import { PaymentTermsService } from "../payment-terms/service";
+import { displayDollars } from "../payment-terms/math";
+import { frozenPaymentScheduleRows, latestFrozenPaymentTerms } from "../payment-terms/snapshot";
 import type { CloseoutChecklist, GetCloseoutResult, ProjectCloseoutDTO, WarrantyRecordDTO } from "../closeout/types";
 import { logError } from "../../backend/logging";
 import { scheduleEmailInBackground } from "../email/service";
@@ -118,6 +121,7 @@ export class CustomerPortalService {
   private readonly invoices = new InvoicesService();
   private readonly contracts = new ContractsService();
   private readonly closeout = new CloseoutService();
+  private readonly paymentTerms = new PaymentTermsService();
 
   async issueAccessToken(input: { orgId: string; customerId: string; createdByUserId?: string }): Promise<IssuedCustomerPortalToken> {
     const customer = await prisma.customer.findFirst({
@@ -292,20 +296,35 @@ export class CustomerPortalService {
 
   async getProject(context: CustomerPortalContext, projectId: string) {
     const project = await this.assertProject(context, projectId);
-    const [proposals, invoices, contracts, closeout] = await Promise.all([
+    const [proposals, invoices, contracts, closeout, billingPlans] = await Promise.all([
       this.proposals.listByProject(project.id, context.orgId),
       this.invoices.listByProject(project.id, context.orgId),
       this.contracts.listByProject(project.id, context.orgId),
       this.getCloseoutHandoff(context, project.id),
+      // S102: milestone ledger with rounded whole-dollar display amounts
+      // (cent-exact fields ride along for API assertion; no pay button, S103).
+      this.paymentTerms.listBillingPlansForProject(project.id, context.orgId),
     ]);
     return {
       ...project,
       title: project.name,
       projectAddress: project.siteAddress,
-      proposals: proposals.filter((proposal) => proposal.status !== "draft").map(redactInternalProposalEvidence),
+      proposals: proposals
+        .filter((proposal) => proposal.status !== "draft")
+        .map((proposal) => {
+          const redacted = redactInternalProposalEvidence(proposal);
+          // S102 §5: never expose live post-send term edits in the portal
+          // list payload; the frozen package (or frozen absence) wins.
+          const frozenTerms = latestFrozenPaymentTerms(proposal.deliveries, proposal.id);
+          return frozenTerms.found
+            ? { ...redacted, paymentScheduleJson: frozenPaymentScheduleRows(frozenTerms.terms) }
+            : redacted;
+        }),
       invoices: invoices.filter((invoice) => invoice.status !== "draft"),
       contracts,
       closeout,
+      billingPlans,
+      billingPlan: billingPlans[0] ?? null,
       estimates: [],
       siteVisits: [],
       projectFiles: [],
@@ -319,7 +338,35 @@ export class CustomerPortalService {
     await this.assertProposal(context, proposalId);
     const proposal = await this.proposals.getById(proposalId, context.orgId);
     if (proposal.status === "draft") throw new ApiError(404, `Proposal ${proposalId} not found`);
-    return redactInternalProposalEvidence(proposal);
+    // S102 §5: the customer sees terms frozen at send/resend/acceptance,
+    // not live staff edits made after send. Legacy proposals without a
+    // frozen package fall back to live/legacy presentation.
+    const frozenTerms = latestFrozenPaymentTerms(proposal.deliveries, proposal.id);
+    const customerTerms = frozenTerms.found ? frozenTerms.terms : proposal.paymentTerms ?? null;
+    // Portal display: rounded whole dollars per row; the cent-exact
+    // paymentTerms payload stays available for API assertion.
+    const paymentScheduleDisplay = customerTerms
+      ? {
+          totalDisplayDollars: displayDollars(customerTerms.totalCents),
+          paymentTermsNote: customerTerms.paymentTermsNote,
+          rows: customerTerms.rows.map((row) => ({
+            label: row.label,
+            kind: row.kind,
+            dueTrigger: row.dueTrigger,
+            dueDate: row.dueDate,
+            displayAmountDollars: displayDollars(row.amountCents),
+            notes: row.notes,
+          })),
+        }
+      : null;
+    return {
+      ...redactInternalProposalEvidence(proposal),
+      paymentTerms: customerTerms,
+      paymentScheduleJson: frozenTerms.found
+        ? frozenPaymentScheduleRows(customerTerms)
+        : proposal.paymentScheduleJson,
+      paymentScheduleDisplay,
+    };
   }
 
   async getInvoice(context: CustomerPortalContext, invoiceId: string) {

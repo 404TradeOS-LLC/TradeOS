@@ -25,6 +25,10 @@ export interface InvoiceQueueItemDTO {
   balanceDue: number;
   dueDate: string | null;
   updatedAt: string;
+  /** S102: payment-schedule milestone this invoice bills, when linked. */
+  billingMilestoneId: string | null;
+  milestoneKind: "deposit" | "milestone" | "final" | null;
+  milestoneLabel: string | null;
 }
 
 export interface InvoiceLineItemInput {
@@ -112,6 +116,8 @@ export interface InvoiceDTO {
   projectId: string;
   estimateId: string | null;
   proposalId: string | null;
+  /** S102: milestone this invoice bills, when billed from a schedule. */
+  billingMilestoneId?: string | null;
   // Optional like viewedAt so hand-built fixtures keep compiling;
   // toInvoiceDTO always sets it.
   contractRelation?: InvoiceContractRelationDTO;
