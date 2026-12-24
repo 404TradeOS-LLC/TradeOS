@@ -3,7 +3,9 @@ import { Camera, CheckCircle2, ClipboardList, Ruler, Sparkles } from "lucide-rea
 import { createEstimateAction } from "@/app/actions/projects";
 import { buttonVariants, Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { MaterialIntakePanel } from "@/components/projects/material-intake-panel";
 import { ProjectPhotoPanel } from "@/components/projects/project-photo-panel";
+import { eligibleIntakePhotos } from "@/lib/material-intake";
 import { RescheduleSiteVisitForm, ScheduleSiteVisitCard, SiteVisitForm } from "@/components/projects/site-visit-form";
 import { AIProgressIndicator } from "@/components/intake/ai-progress-indicator";
 import { MeasurementsCard } from "@/components/intake/measurements-card";
@@ -187,6 +189,14 @@ export default async function ProjectIntakePage({
             projectId={project.id}
             editable
             title="Saved project photos"
+          />
+
+          {/* Athena Q2 material intake: dark behind ATHENA_PHOTO_INTAKE_ENABLED
+              (panel renders nothing while off). Stored JPEG photos only —
+              eligibleIntakePhotos drops legacy fileUrl-only rows (#870). */}
+          <MaterialIntakePanel
+            projectId={project.id}
+            photos={eligibleIntakePhotos(project.projectFiles)}
           />
 
           <Card className="border-border/70">

@@ -14,10 +14,12 @@ live-extraction build (`a5d7d8e2`, never pushed) onto current main,
 preserving #1513's spec-conflict guard and epsilon waste rounding and
 adding fresh-wins + unit-mismatch pricing. Live Gemini vision extraction
 behind a dark-by-default flag, fixture fallback, Costbook-only pricing,
-D2 labels, deterministic eval set. **No route, UI, or estimate write is
-wired yet** — nothing on main or this branch calls the extractor, so
-flipping the staging flag alone changes no behavior. The route/UI slice
-(§8.4) must land before any signed-in staging proof is possible.
+D2 labels, deterministic eval set. **The route/UI slice (§9) is now wired
+on this branch, still dark**: the intake surface 404s / stays hidden
+while `ATHENA_PHOTO_INTAKE_ENABLED` is off, and live extraction
+additionally requires `ATHENA_MATERIAL_INTAKE_LIVE_EXTRACTION_ENABLED`.
+No estimate write exists. Signed-in staging proof (§8.5) is the next
+step; no flag has been enabled in any environment by this branch.
 
 ## 1. What exists today
 
@@ -185,12 +187,58 @@ production enablement.
    (optional), `ATHENA_DAILY_SPEND_CAP_USD` (optional),
    `ATHENA_MATERIAL_INTAKE_LIVE_EXTRACTION_ENABLED` (new; set `true`
    on staging first, leave unset/false in production).
-4. Route + UI wiring (separate slice): authenticated endpoint taking
-   the prepared photo/note, wiring `checkSpendCap` to
-   `getDailySpendStatus`, persisting `usage` to the generation-run
-   ledger, rendering the draft with provenance/fallback labelling and
-   D2 labels, and a review action before any estimate use. No
-   customer-facing path without that review.
-5. Staging proof: flag off → labelled fixture; flag on → live
-   extraction from a real photo and a real note; cap reached → labelled
-   fixture; stale/unmatched/low-confidence labels visible.
+4. ~~Route + UI wiring~~ Done on this branch (§9): authenticated
+   endpoint, spend-cap wiring, usage-ledger persistence, draft UI with
+   provenance/fallback + D2 labelling. Review action before estimate
+   use remains a future slice — this branch writes nothing to an
+   estimate.
+5. Staging proof (Billy watching): surface flag on + live flag off →
+   labelled fixture; live flag on → live extraction from a real stored
+   photo and a real note; cap reached (or cap `0`) → labelled fixture;
+   stale/unmatched/low-confidence labels visible; legacy fileUrl-only
+   photo refused. Production enablement only after that proof passes
+   (Billy Dec 21 authorization, nothing half-enabled).
+
+## 9. Route + UI slice (this branch)
+
+- `POST /api/v1/athena/material-intake/extract`
+  (`athenaMaterialIntake.controller.ts`), mounted after `requireAuth`,
+  before `databaseSession` like `/chat` — the storage download + Gemini
+  wait hold no RLS transaction; the photo-row lookup, spend-cap read,
+  and usage-ledger write each open a short RLS session from the
+  validated actor. Auth + org membership + `billing.read` (Costbook
+  price exposure, same bar as ai-estimate-assist).
+- Two-flag dark posture: `ATHENA_PHOTO_INTAKE_ENABLED` gates the
+  surface (404 + hidden panel while off; the name predates note text
+  and gates photo and note alike).
+  `ATHENA_MATERIAL_INTAKE_LIVE_EXTRACTION_ENABLED` gates the live call
+  inside the extractor. Surface on + live off returns the labelled
+  fixture — that is what makes the §8.5 proof sequence possible.
+  `GET /athena/capabilities` reports both as
+  `transport.photoIntakeEnabled` /
+  `transport.materialIntakeLiveExtractionEnabled`.
+- Stored-photo only (#870): the body carries `{projectId, fileId}` or
+  note text — no URL, no storage path, no inline photo bytes. The path
+  is read from the org-scoped `ProjectFile` row (`fileUrl` is not even
+  selected; legacy fileUrl-only rows are refused with a re-upload
+  message), must match the generated project-file pattern
+  (`<projectId>/<uuid>-<name>`), and the object is downloaded by
+  reference from the pinned private bucket with the service-role key in
+  headers only. Bytes are re-validated as JPEG within the 700k-base64
+  extraction budget. Note: athena-transport's
+  `resolveStoredPhotoForIntake` validates org-prefixed paths and
+  contentType/sizeBytes the ProjectFile model does not carry, so it
+  cannot resolve real project uploads; `storedPhoto.ts` is the
+  project-scoped equivalent and the transport contract is untouched.
+- Spend: `checkSpendCap` wired to `getDailySpendStatus` (fail-closed);
+  live usage persisted via `createAthenaGenerationRecord` to the same
+  ledger the cap reads. A ledger-write failure after the model ran
+  returns the draft with an explicit warning rather than inviting a
+  retry that spends twice.
+- UI: `MaterialIntakePanel` on the project intake page, rendered only
+  when capabilities report the surface on. Stored-JPEG photos only
+  (`eligibleIntakePhotos` drops legacy rows before they reach the
+  client component), note-text alternative, sample-data banner with
+  fallback reason on fixture drafts, per-line labels, priced subtotal
+  with unpriced/stale counts, review-required footer. No estimate
+  write, nothing customer-facing.

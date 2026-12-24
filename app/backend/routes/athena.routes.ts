@@ -3,6 +3,7 @@ import { z } from "zod";
 import { athenaApprovalsController } from "../controllers/athenaApprovals.controller";
 import { athenaController } from "../controllers/athena.controller";
 import { athenaConversationsController } from "../controllers/athenaConversations.controller";
+import { athenaMaterialIntakeController } from "../controllers/athenaMaterialIntake.controller";
 import { athenaMemoryController } from "../controllers/athenaMemory.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
 
@@ -23,6 +24,17 @@ athenaChatRouter.post("/chat", asyncHandler(athenaController.chat));
 // asserts the authenticated actor; only the empty transaction is gone.
 export const athenaCapabilitiesRouter = Router();
 athenaCapabilitiesRouter.get("/capabilities", asyncHandler(athenaController.capabilities));
+
+// Athena Q2 material intake: the storage download + Gemini extraction wait
+// must not hold the request-scoped RLS transaction, so this mounts before
+// databaseSession like /chat. Dark behind ATHENA_PHOTO_INTAKE_ENABLED
+// (controller 404s while off); live extraction additionally requires
+// ATHENA_MATERIAL_INTAKE_LIVE_EXTRACTION_ENABLED inside the extractor.
+export const athenaMaterialIntakeRouter = Router();
+athenaMaterialIntakeRouter.post(
+  "/material-intake/extract",
+  asyncHandler(athenaMaterialIntakeController.extract),
+);
 
 // Same UUID path-param gate as jobs/expenses/crew-groups/invoices/proposals
 // routes (#1427): a malformed ID (e.g. /undefined) is a client error —
