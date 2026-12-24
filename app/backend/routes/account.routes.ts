@@ -1,8 +1,32 @@
 import { Router } from "express";
 import { authController } from "../controllers/auth.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
+import { authRateLimit } from "../middleware/authRateLimit";
 
 export const accountRouter = Router();
 
 accountRouter.post("/invites", asyncHandler(authController.invite));
-accountRouter.get("/2fa", asyncHandler(authController.totpStatus));
+
+/**
+ * TOTP routes run WITHOUT databaseSession (mounted before it in
+ * server.ts): the request-scoped transaction rolls back on any >=400
+ * response, which would erase failed-attempt counters, lockouts, and
+ * audit rows. TotpService opens its own auth-pool transactions with
+ * explicit GUC binding, exactly like login/refresh/memberships.
+ * requireAuth (global /api/v1) still applies, including the MFA gate
+ * allowlist for these paths.
+ */
+export const totpRouter = Router();
+
+totpRouter.get("/2fa", authRateLimit, asyncHandler(authController.totpStatus));
+totpRouter.post("/2fa/enroll/start", authRateLimit, asyncHandler(authController.totpEnrollStart));
+totpRouter.post("/2fa/enroll/confirm", authRateLimit, asyncHandler(authController.totpEnrollConfirm));
+totpRouter.post("/2fa/replace/start", authRateLimit, asyncHandler(authController.totpReplaceStart));
+totpRouter.post("/2fa/disable", authRateLimit, asyncHandler(authController.totpDisable));
+totpRouter.post(
+  "/2fa/recovery-codes/regenerate",
+  authRateLimit,
+  asyncHandler(authController.totpRegenerateRecoveryCodes),
+);
+totpRouter.post("/2fa/challenge/verify", authRateLimit, asyncHandler(authController.totpChallengeVerify));
+totpRouter.put("/2fa/policy", authRateLimit, asyncHandler(authController.orgMfaPolicy));

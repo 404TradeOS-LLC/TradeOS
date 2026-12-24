@@ -34,7 +34,7 @@ export function requireAuth(req: AuthedRequest, _res: Response, next: NextFuncti
   }
   if (matchesStagingFixtureSecret(token)) {
     if (!bypass.enabled) return next(new ApiError(401, "Invalid bearer token"));
-    void resolveAuthContext({ sub: STAGING_AUTH.subject, orgId: STAGING_AUTH.orgId })
+    void resolveAuthContext({ sub: STAGING_AUTH.subject, orgId: STAGING_AUTH.orgId }, { mfaGateExempt: true })
       .then((auth) => {
         if (auth.userId !== STAGING_AUTH.userId || auth.orgId !== STAGING_AUTH.orgId ||
             auth.email !== STAGING_AUTH.email || auth.canonicalRole !== "owner") {
@@ -50,7 +50,12 @@ export function requireAuth(req: AuthedRequest, _res: Response, next: NextFuncti
 
   if (token) {
     void verifyAnyAuthToken(token)
-      .then((claims) => resolveAuthContext(claims))
+      .then((claims) =>
+        resolveAuthContext(claims, {
+          pathname: (req.originalUrl ?? req.url ?? "").split("?")[0],
+          method: req.method,
+        }),
+      )
       .then((auth) => {
         req.auth = auth;
         req.orgId = auth.orgId;

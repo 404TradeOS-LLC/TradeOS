@@ -6,12 +6,25 @@ import { apiFetch, ApiClientError, selectWorkspace } from "@/lib/api";
 import { clearLocalSessionCookies, clearSessionCookie, getSessionToken, setLocalSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import { actionErrorMessage, logActionError } from "@/lib/action-errors";
+import { setMfaChallengeCookie, type TotpStatus } from "@/app/actions/totp";
 
 export type AuthActionState = { error?: string; success?: string; recoveryError?: boolean } | undefined;
 
 interface LocalAuthSession {
   token: string;
   refreshToken: string;
+}
+
+interface LocalMfaChallenge {
+  mfaRequired: true;
+  challengeToken: string;
+  expiresAt: string;
+}
+
+type LocalLoginResult = LocalAuthSession | LocalMfaChallenge;
+
+function isMfaChallenge(result: LocalLoginResult): result is LocalMfaChallenge {
+  return "mfaRequired" in result && result.mfaRequired === true;
 }
 
 // Falls back to localhost for local dev. In Preview/Production this must be
@@ -207,9 +220,9 @@ export async function acceptInviteAction(_prev: AuthActionState, formData: FormD
   if (password.length < 8) return { error: "Your password must be at least 8 characters." };
   if (password !== confirmPassword) return { error: "The passwords do not match." };
 
-  let session: LocalAuthSession;
+  let session: LocalLoginResult;
   try {
-    session = await apiFetch<LocalAuthSession>("/api/v1/auth/invites/accept", {
+    session = await apiFetch<LocalLoginResult>("/api/v1/auth/invites/accept", {
       method: "POST",
       body: JSON.stringify({ token, password, fullName: fullName || undefined }),
     });
@@ -217,6 +230,10 @@ export async function acceptInviteAction(_prev: AuthActionState, formData: FormD
     return { error: actionErrorMessage(err, { action: "acceptInviteAction" }, { fallbackMessage: "Unable to accept this invitation. Please try again." }) };
   }
 
+  if (isMfaChallenge(session)) {
+    await setMfaChallengeCookie(session.challengeToken);
+    redirect("/login/verify");
+  }
   await setLocalSession(session.token, session.refreshToken);
   redirect("/dashboard");
 }
@@ -243,9 +260,9 @@ export async function loginAction(_prev: AuthActionState, formData: FormData): P
   // throws: skip straight to the backend's local auth contract instead of
   // crashing the action.
   if (!isSupabaseConfigured()) {
-    let localOnlySession: LocalAuthSession;
+    let localOnlySession: LocalLoginResult;
     try {
-      localOnlySession = await apiFetch<LocalAuthSession>("/api/v1/auth/login", {
+      localOnlySession = await apiFetch<LocalLoginResult>("/api/v1/auth/login", {
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
@@ -254,6 +271,10 @@ export async function loginAction(_prev: AuthActionState, formData: FormData): P
       // or transport failure must not read as a wrong password silently.
       logActionError(err, { action: "loginAction.localLogin" });
       return { error: "Email or password is incorrect." };
+    }
+    if (isMfaChallenge(localOnlySession)) {
+      await setMfaChallengeCookie(localOnlySession.challengeToken);
+      redirect("/login/verify");
     }
     await setLocalSession(localOnlySession.token, localOnlySession.refreshToken);
     redirect("/dashboard");
@@ -265,15 +286,19 @@ export async function loginAction(_prev: AuthActionState, formData: FormData): P
     // Invited/local accounts use the backend's existing local auth contract.
     // Keep Supabase as the primary path for current accounts, then fall back
     // without changing the public error shape.
-    let localSession: LocalAuthSession;
+    let localSession: LocalLoginResult;
     try {
-      localSession = await apiFetch<LocalAuthSession>("/api/v1/auth/login", {
+      localSession = await apiFetch<LocalLoginResult>("/api/v1/auth/login", {
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
     } catch (err) {
       logActionError(err, { action: "loginAction.localFallback" });
       return { error: error.message };
+    }
+    if (isMfaChallenge(localSession)) {
+      await setMfaChallengeCookie(localSession.challengeToken);
+      redirect("/login/verify");
     }
     await setLocalSession(localSession.token, localSession.refreshToken);
     redirect("/dashboard");
@@ -324,6 +349,27 @@ export async function loginAction(_prev: AuthActionState, formData: FormData): P
     return {
       error: actionErrorMessage(err, { action: "loginAction.bootstrapOrganization" }, { fallbackMessage: "Something went wrong finishing sign-in. Please try again." }),
     };
+  }
+
+  // Two-factor gate (UX mirror; the backend enforces it server-side):
+  // enrolled + unverified session -> /login/verify; org policy past grace
+  // without enrollment -> Settings → Security. A status read failure does
+  // not block sign-in here — the backend gate still 403s data routes.
+  try {
+    const totpStatus = await apiFetch<TotpStatus>("/api/v1/account/2fa", {
+      token: accessToken,
+      cache: "no-store",
+    });
+    if (totpStatus.enabled && !totpStatus.sessionVerified) {
+      redirect("/login/verify");
+    }
+    if (totpStatus.policyRequired && !totpStatus.enabled) {
+      redirect("/settings/security");
+    }
+  } catch (err) {
+    // redirect() throws a control-flow signal that must propagate.
+    if (err && typeof err === "object" && "digest" in err) throw err;
+    logActionError(err, { action: "loginAction.totpStatus" });
   }
 
   redirect("/dashboard");

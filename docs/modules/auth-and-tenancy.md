@@ -197,7 +197,35 @@ The already-orphaned production account (`hello@404tradeos.com`, created before 
 ## Known limitations
 
 - legacy roles still normalize at session time
-- TOTP exists as stored credential scaffolding but is not the primary documented login path
+- TOTP two-factor is implemented dark-flagged (2026-12-23, design
+  2026-12-21): `TOTP_ENROLLMENT_ENABLED` gates enrollment/replace,
+  `TOTP_ENFORCEMENT_ENABLED` gates the `resolveAuthContext` MFA gate +
+  org-policy requirement; both default off and no production enablement
+  has happened. App-level TOTP covers both auth planes — local login
+  returns a single-use challenge (the old 501 is deleted; invite-accept
+  challenges existing enrolled users; pre-TOTP refresh chains die;
+  select-organization cannot mint MFA proof), and Supabase sessions bind
+  proof to `sha256(session_id)` in `auth_mfa_sessions`, enforced
+  server-side with an explicit allowlist (`mfa_required` /
+  `mfa_enrollment_required` 403s). Recovery codes: 10, hashed,
+  single-use, one-time display; regenerate requires a TOTP code.
+  Per-account DB lockout (10 failures, 15m doubling to 4h cap). Email
+  password reset never disables/bypasses/satisfies TOTP; it revokes
+  refresh + MFA sessions and the next login still challenges. Org policy
+  `optional` (default) / `required_privileged` / `required_all` with
+  grace; disable is refused under a requiring policy. Secrets are
+  AES-256-GCM sealed under the dedicated CI-generated
+  `TOTP_SECRET_ENCRYPTION_KEY` (fail-closed, `_PREVIOUS` rotation).
+  New tables (`user_totp_recovery_codes`, `auth_mfa_challenges`,
+  `auth_mfa_sessions`, `auth_security_events`) are forced-RLS
+  self-only / self-or-login-lookup (migration
+  `20261223200000_add_totp_full_implementation`); TOTP routes run
+  outside `databaseSession` so failure counters survive error
+  responses. Security notices ride the S074 outbox as the tokenless
+  `security_notice` kind. Remaining before enablement: migration apply,
+  key placement per scope, staging evidence (incl. Supabase
+  `session_id` stability across refresh), and Billy's own enrollment
+  custody step (authenticator + offline recovery codes)
 - local access-token revocation is bounded by the finite JWT lifetime; immediate invalidation of already-issued local or Supabase bearer tokens would require new token state or provider introspection and remains outside S018
 - a truly transient bootstrap failure (e.g. a momentary backend blip) on an *already-provisioned* returning user now surfaces a "please try again" message on `/login` instead of letting them through to `/dashboard` on that one attempt — a deliberate tradeoff versus the previous best-effort behavior, made because the old behavior's failure mode (silently continuing to a dashboard that then itself crashes for an *unprovisioned* user) was the exact production incident this recovery flow fixes, and `loginAction` cannot yet distinguish "already provisioned, just had a hiccup" from "not provisioned at all" without a second network round trip
 - `app/backend/auth/jwt.ts` verifies Supabase-issued JWTs by dynamically importing `jose` (`await import("jose")`); this project's CommonJS TypeScript build downlevels that into `require("jose")`, so `jose` must stay pinned to a version that ships a CommonJS build (currently `^4.15.9` — `jose` v5+ is ESM-only and throws `ERR_REQUIRE_ESM` at runtime, which is exactly what happened in production before this was caught; see `docs/CURRENT_STATE.md`). `app/tests/jwt.supabase.test.ts` exercises the real `jose` import path end-to-end and will fail the suite if this regresses.
@@ -205,7 +233,10 @@ The already-orphaned production account (`hello@404tradeos.com`, created before 
 
 ## Deferred work
 
-- further credential hardening beyond the current auth and refresh flow
+- TOTP enablement sequence (migration → staging key + evidence →
+  production enrollment flag → Billy enrolls + dogfood → org
+  `required_privileged`); org-assisted delayed TOTP reset (v1.1) and
+  trusted-device cookies are explicitly not v1
 
 ## Last verified date
 
