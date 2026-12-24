@@ -13,7 +13,7 @@ import { actionErrorMessage, logActionError } from "@/lib/action-errors";
  * challenge token rides a short-lived httpOnly cookie only.
  */
 
-export const MFA_CHALLENGE_COOKIE = "tradeos_mfa_challenge";
+const MFA_CHALLENGE_COOKIE = "tradeos_mfa_challenge";
 
 export interface TotpStatus {
   enabled: boolean;
