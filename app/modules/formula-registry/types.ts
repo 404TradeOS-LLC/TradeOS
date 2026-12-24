@@ -1,19 +1,20 @@
 /**
  * Formula registry foundation types.
  *
- * Billy decided the calculator/formula-registry origin for the 31 held
- * construction calculations on 2026-12-23. Every definition in this
- * slice is HELD: no formula is exposed to Athena, a customer surface,
- * or an estimate until Billy approves the exact set as registry
- * definitions (reviewer of record). There is deliberately no
- * environment flag or runtime switch that can enable a held formula;
- * approval lands as a reviewed code change recording the exact set.
+ * Billy decided the calculator/formula-registry origin for the 31
+ * construction calculations on 2026-12-23 and approved the exact set
+ * of 31 definitions as written on 2026-12-24 (reviewer of record;
+ * see FORMULA_EXACT_SET_APPROVAL). Approval is not enablement: no
+ * formula is exposed to Athena, a customer surface, or an estimate
+ * until the approved evaluation path is wired and staging-proved.
+ * There is deliberately no environment flag or runtime switch that
+ * can enable a formula ahead of that slice.
  *
  * Arithmetic is deterministic TypeScript in registry.ts — never an LLM
  * and never evaluation of the display `expression` string.
  */
 
-/** D2 label (AIE-003): on every result, held refusal included. */
+/** D2 label (AIE-003): on every result, unavailable refusal included. */
 export const FORMULA_D2_LABEL =
   "unverified — reference data, confirm before quoting";
 
@@ -27,11 +28,25 @@ export const FORMULA_SAFETY_BANNER =
   "a customer-facing estimate draft without review.";
 
 /**
- * The only status in the foundation slice. A future approval slice adds
- * an approved status together with Billy's exact-set approval record;
- * until then nothing in this module can compute for a caller.
+ * Exact-set approval record. Billy approved all 31 definitions as
+ * written on 2026-12-24. This records approval of the definitions
+ * only; caller computation stays unavailable until the Athena tool
+ * contract is wired and staging-proved.
  */
-export type FormulaStatus = "held_pending_exact_set_approval";
+export const FORMULA_EXACT_SET_APPROVAL = {
+  approvedBy: "Billy Showalter",
+  approvedOn: "2026-12-24",
+  scope: "all 31 formula definitions as written",
+  definitionCount: 31,
+  enablement: "pending_wiring_and_staging_proof",
+} as const;
+
+/**
+ * The only status in this slice: exact set approved 2026-12-24,
+ * wiring + staging proof still pending, so nothing in this module
+ * can compute for a caller yet.
+ */
+export type FormulaStatus = "approved_pending_wiring";
 
 export type FormulaInputGuard =
   | "positive"
@@ -88,9 +103,9 @@ export interface FormulaDefinition {
 /** Caller-supplied values keyed by input name. */
 export type FormulaInputs = Readonly<Record<string, unknown>>;
 
-export interface FormulaHeldRefusal {
+export interface FormulaUnavailableRefusal {
   ok: false;
-  code: "held_pending_exact_set_approval" | "unknown_formula";
+  code: "approved_pending_wiring" | "unknown_formula";
   formulaId: string;
   status: FormulaStatus | null;
   message: string;
@@ -103,7 +118,7 @@ export interface FormulaHeldRefusal {
 export interface FormulaEvalCaseResult {
   caseId: string;
   formulaId: string;
-  kind: "worked_example" | "domain_guard" | "held_gate" | "banner";
+  kind: "worked_example" | "domain_guard" | "unavailable_gate" | "banner";
   passed: boolean;
   detail: string;
 }

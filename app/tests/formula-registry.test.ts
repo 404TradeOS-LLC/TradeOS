@@ -11,16 +11,17 @@ import {
 } from "../modules/formula-registry/service";
 import {
   FORMULA_D2_LABEL,
+  FORMULA_EXACT_SET_APPROVAL,
   FORMULA_SAFETY_BANNER,
 } from "../modules/formula-registry/types";
 
-describe("formula registry foundation (all 31 held)", () => {
-  test("registry carries exactly the 31 held definitions, all held", () => {
+describe("formula registry foundation (31 approved, wiring pending)", () => {
+  test("registry carries exactly the 31 approved definitions", () => {
     const formulas = listFormulas();
     expect(formulas).toHaveLength(31);
     expect(new Set(formulas.map((f) => f.id)).size).toBe(31);
     for (const formula of formulas) {
-      expect(formula.status).toBe("held_pending_exact_set_approval");
+      expect(formula.status).toBe("approved_pending_wiring");
       expect(formula.version).toBe(1);
       expect(formula.inputs.length).toBeGreaterThan(0);
       for (const input of formula.inputs) {
@@ -34,6 +35,19 @@ describe("formula registry foundation (all 31 held)", () => {
       );
       expect(formula.provenance.contentSha256).toMatch(/^[0-9a-f]{64}$/);
     }
+  });
+
+  test("exact-set approval record pins Billy's 2026-12-24 approval", () => {
+    expect(FORMULA_EXACT_SET_APPROVAL).toEqual({
+      approvedBy: "Billy Showalter",
+      approvedOn: "2026-12-24",
+      scope: "all 31 formula definitions as written",
+      definitionCount: 31,
+      enablement: "pending_wiring_and_staging_proof",
+    });
+    expect(listFormulas()).toHaveLength(
+      FORMULA_EXACT_SET_APPROVAL.definitionCount,
+    );
   });
 
   test("every definition has exactly one deterministic calculator", () => {
@@ -50,7 +64,7 @@ describe("formula registry foundation (all 31 held)", () => {
       (f) => f.provenance.supportingReference === null,
     );
     // 15 linked-reference + 16 collector-math records from the archive;
-    // in the registry all 31 are equal citizens, all held.
+    // in the registry all 31 are equal citizens, all approved.
     expect(linked).toHaveLength(15);
     expect(unlinked).toHaveLength(16);
     for (const formula of linked) {
@@ -61,11 +75,11 @@ describe("formula registry foundation (all 31 held)", () => {
     }
   });
 
-  test("public evaluation refuses every held formula, even valid inputs", () => {
+  test("public evaluation refuses every formula pending wiring, even valid inputs", () => {
     for (const formula of FORMULA_DEFINITIONS) {
       const result = evaluateFormula(formula.id, formula.workedExample.inputs);
       expect(result.ok).toBe(false);
-      expect(result.code).toBe("held_pending_exact_set_approval");
+      expect(result.code).toBe("approved_pending_wiring");
       expect(result).not.toHaveProperty("value");
       expect(result.banner).toBe(FORMULA_SAFETY_BANNER);
       expect(result.banner).toContain("wire, beam, footing, pier");

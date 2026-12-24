@@ -1,13 +1,13 @@
 /**
- * Formula registry service (foundation slice, all formulas HELD).
+ * Formula registry service (exact set approved 2026-12-24, wiring pending).
  *
  * Public surface: list/get definitions and `evaluateFormula`, which
- * refuses every held formula. The deterministic calculators below are
- * module-private: the only caller is the fixed-fixture eval runner in
- * eval.ts, so no arbitrary-input computation is reachable until Billy
- * approves the exact set and a follow-up slice wires an approved
- * evaluation path (Athena tool contract included). No environment flag
- * can enable a held formula.
+ * refuses every formula until wiring lands. The deterministic
+ * calculators below are module-private: the only caller is the
+ * fixed-fixture eval runner in eval.ts, so no arbitrary-input
+ * computation is reachable until a follow-up slice wires the approved
+ * evaluation path (Athena tool contract included) and staging proof
+ * passes. No environment flag can enable a formula ahead of that.
  */
 
 import { FORMULA_DEFINITIONS } from "./definitions";
@@ -15,7 +15,7 @@ import {
   FORMULA_D2_LABEL,
   FORMULA_SAFETY_BANNER,
   type FormulaDefinition,
-  type FormulaHeldRefusal,
+  type FormulaUnavailableRefusal,
   type FormulaInputs,
 } from "./types";
 
@@ -31,14 +31,14 @@ export function getFormula(id: string): FormulaDefinition | null {
 
 function refusal(
   formulaId: string,
-  code: FormulaHeldRefusal["code"],
+  code: FormulaUnavailableRefusal["code"],
   message: string,
-): FormulaHeldRefusal {
+): FormulaUnavailableRefusal {
   return {
     ok: false,
     code,
     formulaId,
-    status: code === "unknown_formula" ? null : "held_pending_exact_set_approval",
+    status: code === "unknown_formula" ? null : "approved_pending_wiring",
     message,
     labels: [FORMULA_D2_LABEL],
     banner: FORMULA_SAFETY_BANNER,
@@ -48,25 +48,27 @@ function refusal(
 }
 
 /**
- * The only caller-facing evaluation entrypoint in this slice. Every
- * definition is held, so this always refuses and never returns a value.
- * Inputs are accepted (and ignored) so the future approved contract
- * keeps this shape; validation happens only after exact-set approval.
+ * The only caller-facing evaluation entrypoint in this slice. The
+ * exact set is approved but wiring is pending, so this always refuses
+ * and never returns a value. Inputs are accepted (and ignored) so the
+ * future approved contract keeps this shape; validation happens in
+ * the wiring slice.
  */
 export function evaluateFormula(
   formulaId: string,
   _inputs: FormulaInputs,
-): FormulaHeldRefusal {
+): FormulaUnavailableRefusal {
   const definition = BY_ID.get(formulaId);
   if (!definition) {
     return refusal(formulaId, "unknown_formula", `Unknown formula: ${formulaId}`);
   }
   return refusal(
     formulaId,
-    "held_pending_exact_set_approval",
-    `Formula ${formulaId} v${definition.version} is held pending Billy's ` +
-      "exact-set approval as a registry definition and is unavailable " +
-      "to Athena, customers, and estimates until then.",
+    "approved_pending_wiring",
+    `Formula ${formulaId} v${definition.version} is approved as a ` +
+      "registry definition (Billy, 2026-12-24) but unavailable to " +
+      "Athena, customers, and estimates until wiring and staging " +
+      "proof land.",
   );
 }
 

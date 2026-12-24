@@ -3,10 +3,10 @@
  *
  * Cases: the 31 synthetic worked examples from the archive (the same
  * arithmetic spot-checks that passed 31/31 in prep on 2026-12-23),
- * adversarial domain-guard fixtures, the held gate on every formula,
+ * adversarial domain-guard fixtures, the unavailable gate on every formula,
  * and banner/D2 presence on every refusal. Fixtures are fixed and
  * synthetic; this runner is the only path that reaches the calculators
- * while the set is held.
+ * while wiring is pending.
  */
 
 import { FORMULA_DEFINITIONS } from "./definitions";
@@ -73,12 +73,12 @@ export function runFormulaRegistryEval(): FormulaRegistryEvalReport {
 
     const refusal = evaluateFormula(definition.id, definition.workedExample.inputs);
     cases.push({
-      caseId: `held-gate:${definition.id}`,
+      caseId: `unavailable-gate:${definition.id}`,
       formulaId: definition.id,
-      kind: "held_gate",
+      kind: "unavailable_gate",
       passed:
         refusal.ok === false &&
-        refusal.code === "held_pending_exact_set_approval" &&
+        refusal.code === "approved_pending_wiring" &&
         !("value" in refusal),
       detail: refusal.message,
     });
@@ -93,7 +93,7 @@ export function runFormulaRegistryEval(): FormulaRegistryEvalReport {
         refusal.labels.includes(FORMULA_D2_LABEL) &&
         refusal.requiresReview === true &&
         refusal.customerFacing === false,
-      detail: "safety banner + D2 label + review-only on held refusal",
+      detail: "safety banner + D2 label + review-only on unavailable refusal",
     });
   }
 

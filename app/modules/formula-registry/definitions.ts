@@ -1,13 +1,15 @@
 /**
- * Formula registry definitions: the 31 held construction calculations.
+ * Formula registry definitions: the 31 construction calculations.
  *
  * Generated from the collector archive
  * (TradeOS-Construction-Calculations-and-Formulas.zip, sha256
  * 2226e5eb0c6d77946cfc54c86e7eefdfc2b21a858fabaed174060913b09e30a0,
  * collected 2026-12-03) with input units/guards added by hand.
- * Billy decided the calculator/formula-registry origin on 2026-12-23;
- * every definition stays HELD until he approves the exact set as
- * registry definitions (reviewer of record). Supporting references are
+ * Billy decided the calculator/formula-registry origin on 2026-12-23
+ * and approved the exact set of 31 definitions as written on
+ * 2026-12-24 (reviewer of record; FORMULA_EXACT_SET_APPROVAL in
+ * types.ts). Approval is not enablement: caller computation stays
+ * unavailable pending wiring + staging proof. Supporting references are
  * linked conversion/method references only — they are NOT canonical
  * pages containing the formula and claim no publisher authority for
  * collector-derived arithmetic. Worked examples are synthetic.
@@ -19,7 +21,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "rectangle-area",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "geometry",
     title: "Rectangle area",
     expression: "L*W",
@@ -53,7 +55,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "rectangle-perimeter",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "geometry",
     title: "Closed rectangular perimeter",
     expression: "2*(L+W)",
@@ -87,7 +89,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "triangle-area",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "geometry",
     title: "Triangle area",
     expression: "base*height/2",
@@ -121,7 +123,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "circle-area",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "geometry",
     title: "Circle area",
     expression: "pi*(diameter/2)**2",
@@ -154,7 +156,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "slope-percent",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "geometry",
     title: "Slope as a percent",
     expression: "100*rise/run",
@@ -188,7 +190,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "slab-ft3",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "concrete",
     title: "Rectangular slab volume",
     expression: "L*W*thickness_in/12",
@@ -223,7 +225,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "slab-yd3",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "concrete",
     title: "Slab volume in cubic yards",
     expression: "L*W*thickness_in/324",
@@ -258,7 +260,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "round-pier",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "concrete",
     title: "Cylindrical pier volume",
     expression: "pi*(diameter_in/24)**2*depth_ft*count",
@@ -293,7 +295,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "bag-count",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "concrete",
     title: "Packaged concrete bag count",
     expression: "ceil(volume_ft3*(1+waste)/yield_ft3)",
@@ -328,7 +330,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "bulk-waste",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "takeoff",
     title: "Quantity with a waste allowance",
     expression: "net*(1+waste)",
@@ -356,7 +358,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "pack-count",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "takeoff",
     title: "Package count from installed quantity",
     expression: "ceil(net*(1+waste)/coverage)",
@@ -385,7 +387,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "increment-order",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "takeoff",
     title: "Order quantity in supplier increments",
     expression: "ceil(required/increment)*increment",
@@ -413,7 +415,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "wall-area",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "finish",
     title: "Net area of a rectangular room's walls",
     expression: "2*(L+W)*H-openings",
@@ -449,7 +451,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "paint-gallons",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "painting",
     title: "Theoretical paint gallons",
     expression: "area*coats/coverage",
@@ -484,7 +486,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "tile-cartons",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "tile",
     title: "Tile cartons by area",
     expression: "ceil(net*(1+waste)/carton_coverage)",
@@ -513,7 +515,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "drywall-area-lower-bound",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "drywall",
     title: "Drywall sheet count by area",
     expression: "ceil(area/(sheet_L*sheet_W))",
@@ -542,7 +544,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "stud-line-baseline",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "framing",
     title: "Regular stud positions along a straight wall",
     expression: "ceil(length_in/spacing_in)+1",
@@ -570,7 +572,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "plate-length",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "framing",
     title: "Total lineal feet of continuous plates",
     expression: "wall_length*plate_count",
@@ -598,7 +600,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "roof-slope-factor",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "roofing",
     title: "Single planar slope factor",
     expression: "sqrt(1+(rise_per_12/12)**2)",
@@ -631,7 +633,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "roof-squares",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "roofing",
     title: "Sloped roof coverage in roofing squares",
     expression: "projected_area*sqrt(1+(rise_per_12/12)**2)/100",
@@ -665,7 +667,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "trench-volume",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "sitework",
     title: "Rectangular trench excavation volume",
     expression: "length*width*depth/27",
@@ -700,7 +702,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "material-weight",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "sitework",
     title: "Weight from volume and bulk density",
     expression: "volume*density",
@@ -728,7 +730,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "crew-hours",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "labor",
     title: "Worker-hours from equal crew durations",
     expression: "crew*elapsed",
@@ -756,7 +758,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "crew-productivity",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "labor",
     title: "Actual production per worker-hour",
     expression: "completed/worker_hours",
@@ -784,7 +786,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "estimated-hours",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "labor",
     title: "Estimated labor required",
     expression: "planned/production",
@@ -812,7 +814,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "labor-cost",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "pricing",
     title: "Labor cost from burdened hourly rate",
     expression: "worker_hours*cost_rate",
@@ -840,7 +842,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "extended-material",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "pricing",
     title: "Extended material cost",
     expression: "purchase_qty*unit_price",
@@ -868,7 +870,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "markup-sell",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "pricing",
     title: "Selling price from markup on cost",
     expression: "cost*(1+markup)",
@@ -896,7 +898,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "margin-sell",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "pricing",
     title: "Selling price for a target gross margin",
     expression: "cost/(1-margin)",
@@ -924,7 +926,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "gross-margin-percent",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "pricing",
     title: "Gross margin percent",
     expression: "100*(sell-cost)/sell",
@@ -952,7 +954,7 @@ export const FORMULA_DEFINITIONS: readonly FormulaDefinition[] = [
   {
     id: "break-even-units",
     version: 1,
-    status: "held_pending_exact_set_approval",
+    status: "approved_pending_wiring",
     trade: "business",
     title: "Whole units needed to break even",
     expression: "ceil(fixed/(sale-variable))",
