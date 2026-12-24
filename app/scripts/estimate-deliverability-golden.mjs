@@ -49,11 +49,11 @@ async function runWorkflow(page, runNumber) {
   page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
   page.on("requestfailed", (request) => failedRequests.push(`${request.method()} ${request.url()}`));
 
-  await page.goto(new URL("/customers/new", baseUrl), { waitUntil: "networkidle" });
+  await page.goto(new URL("/customers/new", baseUrl).toString(), { waitUntil: "networkidle" });
   await fillAndSubmit(page, { name: customerName, email: `estimate-${suffix}@example.invalid` }, "Create customer");
   await page.waitForURL(/\/customers(?:\?|$)/);
 
-  await page.goto(new URL("/projects/new", baseUrl), { waitUntil: "networkidle" });
+  await page.goto(new URL("/projects/new", baseUrl).toString(), { waitUntil: "networkidle" });
   await page.locator("select[name=customerId]").selectOption({ label: customerName });
   await fillAndSubmit(page, { name: projectName, jobType: "Residential condo remodel", siteAddress: "100 Deliverability Way", simpleScope: scope }, "Create project");
   await page.waitForURL(/\/projects(?:\?|$)/);
@@ -63,7 +63,7 @@ async function runWorkflow(page, runNumber) {
   const projectId = projectUrl.match(/\/projects\/([^/?]+)/)?.[1];
   if (!projectId) throw new Error(`Could not resolve project URL: ${projectUrl}`);
 
-  await page.goto(new URL(`/projects/${projectId}?tab=estimate-history`, baseUrl), { waitUntil: "networkidle" });
+  await page.goto(new URL(`/projects/${projectId}?tab=estimate-history`, baseUrl).toString(), { waitUntil: "networkidle" });
   await page.getByRole("button", { name: /create first estimate|new estimate/i }).click();
   await page.waitForURL(new RegExp(`/projects/${projectId}/estimates/[^/]+$`));
   const estimateUrl = page.url();
@@ -144,7 +144,7 @@ async function runWorkflow(page, runNumber) {
   const contractId = page.url().match(/\/contracts\/([^/?]+)/)?.[1];
   if (!contractId) throw new Error(`Could not resolve contract URL: ${page.url()}`);
 
-  await page.goto(new URL(`/projects/${projectId}/invoices/new`, baseUrl), { waitUntil: "networkidle" });
+  await page.goto(new URL(`/projects/${projectId}/invoices/new`, baseUrl).toString(), { waitUntil: "networkidle" });
   await page.locator("select[name=estimateId]").selectOption(estimateId);
   await page.getByRole("button", { name: "Save invoice draft" }).click();
   await page.waitForURL(new RegExp(`/projects/${projectId}/invoices/[^/]+$`));
