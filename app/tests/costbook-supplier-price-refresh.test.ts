@@ -193,19 +193,20 @@ describe("F3 supplier price refresh fetcher", () => {
     // A duplicate exact-title entry with handle: null must not be
     // silently discarded: that would leave one match and verify a
     // price the catalog never uniquely identified.
+    const fetchFn = fetchReturning({
+      products: [
+        { title: '8" 3 Hole Block', handle: "8-3-hole-block" },
+        { title: '8" 3 Hole Block', handle: null },
+      ],
+    });
     const outcome = await refreshSupplierPrice(
       { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" },
-      {
-        now,
-        fetchFn: fetchReturning({
-          products: [
-            { title: '8" 3 Hole Block', handle: "8-3-hole-block" },
-            { title: '8" 3 Hole Block', handle: null },
-          ],
-        }),
-      }
+      { now, fetchFn }
     );
     expect(outcome).toMatchObject({ status: "unverifiable", code: "invalid_response" });
+    // Exactly one request (the catalog): if the invalid duplicate were
+    // discarded, the surviving entry would trigger a product fetch.
+    expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
   it("accepts the collection-scoped product URL form as a direct handle", async () => {
