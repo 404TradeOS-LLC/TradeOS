@@ -21,6 +21,7 @@ import {
   isAthenaConversationsEnabled,
   isAthenaPhotoIntakeEnabled,
 } from "../../modules/athena-transport/service";
+import { isLiveExtractionEnabled } from "../../modules/athena-material-intake/extraction";
 import { createChannelAwareAthenaToolRegistry } from "../../modules/athena-mobile/toolRegistry";
 import { createProductionAthenaToolRegistry } from "../../modules/athena-tools/registry";
 import { requireAuthContext, requireOrgAdmin, requireOrgId } from "../requestContext";
@@ -105,6 +106,11 @@ export const athenaController = {
         voiceEnabled: isAthenaVoiceEnabled(),
         photoIntakeEnabled: isAthenaPhotoIntakeEnabled(),
         conversationsEnabled: isAthenaConversationsEnabled(),
+        // Q2 material intake: surface gate is photoIntakeEnabled above;
+        // this reports whether a live Gemini extraction can run, so the
+        // panel can warn that results are labelled sample data while it
+        // is off instead of implying the photo was read.
+        materialIntakeLiveExtractionEnabled: isLiveExtractionEnabled(),
       },
     });
   },

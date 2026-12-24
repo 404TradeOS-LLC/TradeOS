@@ -19,6 +19,8 @@ The model-draft policy is read before provider delivery. Context assembly, autho
 
 ## Athena deployment configuration
 
+Material intake (2026-12-24, dark, PR #1599) does not assemble Athena context: `POST /api/v1/athena/material-intake/extract` is a bounded extraction call (stored photo or note text in, review-only draft out) gated by `ATHENA_PHOTO_INTAKE_ENABLED` + `ATHENA_MATERIAL_INTAKE_LIVE_EXTRACTION_ENABLED`, reported on capabilities as `transport.photoIntakeEnabled` / `transport.materialIntakeLiveExtractionEnabled`. It gathers no context sections, invokes no tools, and writes no domain records; its only persistence is the generation-run usage ledger entry for a live call.
+
 Deployment draft availability is resolved independently of context assembly. The configuration snapshot contains no context, actor identity, or credential value. The resolved deployment adapter controls delivery of the context already admitted by the kernel. The authenticated capability response exposes draft configuration without assembling context. Context providers continue to apply their existing scope and disclosure rules.
 
 ## Required Context Sections
