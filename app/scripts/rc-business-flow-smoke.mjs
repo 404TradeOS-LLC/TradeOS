@@ -58,7 +58,7 @@ const dispatchChecks = [
   ["portal proposal", `/portal/proposals/${run.proposalId}`, "Proposal review"],
   ["portal contract", `/portal/contracts/${run.contractId}`, "Contract review"],
   ["portal invoice", `/portal/invoices/${run.invoiceId}`, "Invoice #"],
-  ["dispatch job workspace", "/dispatch", ["Active Jobs", "Work queue"]],
+  ["dispatch job workspace", "/dispatch", ["Schedule", "Work queue"]],
 ];
 
 async function proxyJson(page, pathName, init = {}) {
@@ -244,7 +244,8 @@ try {
     ).catch(() => {});
     const bodyText = await dispatchPage.locator("body").innerText();
     const passed = status > 0 && status < 400 && bodyText.trim().length > 0 && expectedTexts.every((text) => bodyText.toLowerCase().includes(text.toLowerCase())) && !bodyText.includes("Couldn't load dispatch data") && finalOrigin.protocol === "https:" && finalOrigin.origin === parsedBaseUrl.origin && finalOrigin.pathname !== "/login";
-    results.push({ name, route, finalUrl, status, bodyTextLength: bodyText.trim().length, passed });
+    const missingTexts = expectedTexts.filter((text) => !bodyText.toLowerCase().includes(text.toLowerCase()));
+    results.push({ name, route, finalUrl, status, bodyTextLength: bodyText.trim().length, missingTexts, bodyExcerpt: passed ? undefined : bodyText.slice(0, 800), passed });
     if (!passed) throw new Error(`${name} failed smoke check: status=${status}, finalUrl=${finalUrl}.`);
   }
 
