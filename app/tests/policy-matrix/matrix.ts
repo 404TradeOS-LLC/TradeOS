@@ -356,6 +356,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "athena_web_research_findings_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "athena_web_research_findings_delete_policy", cmd: "DELETE", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "athena_web_research_findings_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "athena_web_research_findings_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },

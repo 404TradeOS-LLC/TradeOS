@@ -7,6 +7,7 @@
 // every fail-closed refusal (flag off, not opted in, D4 budget).
 import {
   parseWebResearchGroundingPayload,
+  WebResearchGroundingError,
   type WebResearchGroundingClient,
   type WebResearchGroundingResult,
 } from "../modules/athena-kernel/webResearchGrounding";
@@ -503,5 +504,31 @@ describe("review fixes", () => {
       NOW,
     );
     expect(validation).toEqual({ ok: false, reason: "invented-citation-url" });
+  });
+});
+
+describe("coderabbit quick fixes", () => {
+  it("rejects currency-code-before-amount prices", () => {
+    const validation = validateWebResearchGrounding(
+      groundingResult({
+        text: "The siding costs USD 100 per panel.",
+        supports: [{ segmentText: "The siding costs USD 100 per panel.", groundingChunkIndices: [0] }],
+      }),
+      NOW,
+    );
+    expect(validation).toEqual({ ok: false, reason: "price-bearing-claim" });
+  });
+
+  it("preflight refusal does not consume D4 allowance", async () => {
+    const h = harness({
+      groundingError: new WebResearchGroundingError({
+        code: "grounding_not_configured",
+        message: "Web research is not configured.",
+        dispatched: false,
+      }),
+    });
+    const outcome = await runWebResearch(input(), h.deps);
+    expect(outcome.status).toBe("unavailable");
+    expect(h.ledger).toHaveLength(0);
   });
 });

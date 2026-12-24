@@ -221,6 +221,7 @@ export function isResearchableQuestion(question: string): boolean {
 const PRICE_PATTERNS: readonly RegExp[] = [
   /\$\s?\d/,
   /\b\d+(?:\.\d+)?\s*(?:dollars|usd)\b/i,
+  /\b(?:usd|dollars?)\s*\d/i,
   /\b(?:price|cost)s?\s+(?:is|of|per)\b/i,
 ];
 
@@ -394,6 +395,11 @@ export async function runWebResearch(
       error instanceof WebResearchGroundingError
         ? error
         : new WebResearchGroundingError({ code: "grounding_unavailable", message: "Web research is temporarily unavailable." });
+    // Preflight refusal (never dispatched) is not chargeable and must
+    // not consume D4 allowance.
+    if (!groundingError.dispatched) {
+      return { status: "unavailable", reason: groundingError.code };
+    }
     // Count the attempt even when billing is unknown (fail-closed D4):
     // at least one query's fee plus any chargeable token usage.
     await deps.recordLedger({

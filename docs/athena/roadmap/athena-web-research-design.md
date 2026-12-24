@@ -82,6 +82,19 @@ saving/pricing/sending from web findings.
    redirect links, so tier is classified from the publisher domain in the
    metadata, never the redirect host. Nothing is registered, routed, or
    enabled; S-C wires the trigger/UX.
+   **Enablement blockers recorded at S-B review (2026-12-24, must close
+   in S-C/S-D before any flag flip):** (a) query construction still
+   forwards the free-form question after identifier-pattern redaction —
+   a customer name in prose is not reliably removable, so S-C must build
+   queries from admitted technical subject data (question/product/
+   jurisdiction) instead of forwarding the sentence; PII-safe query
+   construction is NOT complete until then. (b) D4 admission is
+   check-then-call without an atomic reservation, so concurrent calls
+   can overshoot the sub-budget by the in-flight estimate; S-C must
+   reserve the attempt (counted ledger row) atomically before dispatch
+   and finalize that same row, which also retains accounting if the
+   final ledger write fails. The tool stays unregistered/dark until
+   both close and S-D evidence passes at floor 1.0.
 3. **S-C UX** — miss state, result card, confirm/discard/review queue.
 4. **S-D Eval + staging evidence** — deterministic recorded fixtures
    (trigger discipline, tier discard, injection, invented citation, PII

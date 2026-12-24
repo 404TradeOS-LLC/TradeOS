@@ -63,19 +63,34 @@ CREATE POLICY athena_web_research_findings_insert_policy
   FOR INSERT WITH CHECK (
     org_id = (SELECT public.current_app_org_id())
     AND created_by_id = (SELECT public.current_app_user_id())
+    AND (SELECT public.current_app_role()) IS DISTINCT FROM 'portal_customer'
   );
 -- Status transitions only (guard trigger pins the rest), org-scoped.
 CREATE POLICY athena_web_research_findings_update_policy
   ON public.athena_web_research_findings
-  FOR UPDATE USING (org_id = (SELECT public.current_app_org_id()))
-  WITH CHECK (org_id = (SELECT public.current_app_org_id()));
+  FOR UPDATE USING (
+    org_id = (SELECT public.current_app_org_id())
+    AND (SELECT public.current_app_role()) IS DISTINCT FROM 'portal_customer'
+  )
+  WITH CHECK (
+    org_id = (SELECT public.current_app_org_id())
+    AND (SELECT public.current_app_role()) IS DISTINCT FROM 'portal_customer'
+  );
 -- Author delete (delete-on-request); discard-as-status is the normal path.
 CREATE POLICY athena_web_research_findings_delete_policy
   ON public.athena_web_research_findings
   FOR DELETE USING (
     org_id = (SELECT public.current_app_org_id())
     AND created_by_id = (SELECT public.current_app_user_id())
+    AND (SELECT public.current_app_role()) IS DISTINCT FROM 'portal_customer'
   );
+-- Portal sessions see nothing (repo restrictive-SELECT pattern,
+-- 20261219060000): a portal session carries the customer org id, so the
+-- org check alone would pass.
+CREATE POLICY athena_web_research_findings_customer_portal_scope_policy
+  ON public.athena_web_research_findings
+  AS RESTRICTIVE FOR SELECT
+  USING ((SELECT public.current_app_role()) IS DISTINCT FROM 'portal_customer');
 
 REVOKE ALL ON public.athena_web_research_findings FROM PUBLIC;
 DO $roles$
@@ -98,7 +113,8 @@ LANGUAGE plpgsql
 SET search_path = ''
 AS $function$
 BEGIN
-  IF NEW.org_id IS DISTINCT FROM OLD.org_id
+  IF NEW.id IS DISTINCT FROM OLD.id
+     OR NEW.org_id IS DISTINCT FROM OLD.org_id
      OR NEW.created_by_id IS DISTINCT FROM OLD.created_by_id
      OR NEW.question_class IS DISTINCT FROM OLD.question_class
      OR NEW.query_text IS DISTINCT FROM OLD.query_text

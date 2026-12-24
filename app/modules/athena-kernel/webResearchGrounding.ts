@@ -57,6 +57,8 @@ export class WebResearchGroundingError extends Error {
   readonly outputTokens?: number;
   readonly estimatedTokenUsd?: number;
   readonly webSearchQueryCount: number;
+  /** False only when the call never dispatched (no key / already aborted). */
+  readonly dispatched: boolean;
 
   constructor(input: {
     code: string;
@@ -65,6 +67,7 @@ export class WebResearchGroundingError extends Error {
     outputTokens?: number;
     estimatedTokenUsd?: number;
     webSearchQueryCount?: number;
+    dispatched?: boolean;
   }) {
     super(input.message);
     this.name = "WebResearchGroundingError";
@@ -73,6 +76,7 @@ export class WebResearchGroundingError extends Error {
     this.outputTokens = input.outputTokens;
     this.estimatedTokenUsd = input.estimatedTokenUsd;
     this.webSearchQueryCount = input.webSearchQueryCount ?? 0;
+    this.dispatched = input.dispatched ?? true;
   }
 }
 
@@ -196,10 +200,10 @@ export class GoogleGeminiWebResearchGroundingClient implements WebResearchGround
 
   async research(input: { query: string; signal: AbortSignal; deadline: Date }): Promise<WebResearchGroundingResult> {
     if (!this.apiKey) {
-      throw new WebResearchGroundingError({ code: "grounding_not_configured", message: "Web research is not configured." });
+      throw new WebResearchGroundingError({ code: "grounding_not_configured", message: "Web research is not configured.", dispatched: false });
     }
     if (input.signal.aborted || Date.now() >= input.deadline.getTime()) {
-      throw new WebResearchGroundingError({ code: "grounding_timeout", message: "Web research did not respond in time." });
+      throw new WebResearchGroundingError({ code: "grounding_timeout", message: "Web research did not respond in time.", dispatched: false });
     }
     const url = `${GEMINI_API_BASE_URL}/v1beta/models/${encodeURIComponent(this.model)}:generateContent`;
     const remainingMs = Math.max(0, input.deadline.getTime() - Date.now());

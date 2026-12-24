@@ -8,7 +8,7 @@
 // athena-spend-cap.integration.ts.
 
 import { Prisma, PrismaClient } from "@prisma/client";
-import { runWithDatabaseSession } from "../db/requestSession";
+import { runWithDatabaseSession, runWithPortalDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
 
 function requiredEnvironment(name: string): string {
@@ -163,6 +163,25 @@ describe("Athena web-research findings — org-scoped forced RLS (live Postgres)
         }),
       ),
     ).rejects.toThrow();
+    // Primary key is immutable too.
+    await expect(
+      inSession(ownerA, orgA, "owner", () =>
+        getRequestDatabaseClient()!.athenaWebResearchFinding.update({
+          where: { id: findingA },
+          data: { id: "f0000000-0000-0000-0000-000000000999" },
+        }),
+      ),
+    ).rejects.toThrow();
+    // Portal session (customer org id) sees and changes nothing.
+    const portalRows = await runWithPortalDatabaseSession(
+      appClient,
+      { customerId: "f0000000-0000-0000-0000-000000000777", orgId: orgA, sessionId: "f0000000-0000-0000-0000-000000000778", accessTokenId: "f0000000-0000-0000-0000-000000000779" },
+      async () => {
+        const { getRequestDatabaseClient } = await import("../db/requestSession");
+        return getRequestDatabaseClient()!.athenaWebResearchFinding.findMany({ where: { orgId: orgA } });
+      },
+    );
+    expect(portalRows).toEqual([]);
     // Foreign org cannot update at all (row invisible under RLS).
     await expect(
       inSession(ownerB, orgB, "owner", () =>
