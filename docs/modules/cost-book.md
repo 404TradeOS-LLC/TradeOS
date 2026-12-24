@@ -357,7 +357,7 @@ The unified labor-rate shape uses `role`, optional `description`, `hourlyCost`, 
 The first-class Costbook CostItem surface reuses `CostDatabaseService` and the existing `CostItem` model; the legacy `/api/v1/cost-database/cost-items/*` endpoints remain compatibility aliases over the same implementation.
 
 - `GET /api/v1/costbook/cost-items` requires `costbook.read` and returns a paginated organization-scoped CostItem catalog; `q`, `active`, `subcategoryId`, and supported component-type filters execute server-side, with safe `code`, `name`, `createdAt`, and `updatedAt` sorting.
-- `GET /api/v1/costbook/cost-items/search` requires `costbook.read` and uses the same active organization-scoped search.
+- `GET /api/v1/costbook/cost-items/search` requires `costbook.read` and uses the same active organization-scoped search. S094 (2026-12-24): both search aliases mount before `databaseSession`; `CostDatabaseService.searchOrgCostItems` (DTO-fields-only select) runs in a short RLS transaction from the validated actor and `withReferenceResults` merges shared reference rows after commit, so reference-search CPU and serialization hold no pooled connection under concurrency. Internal `search()` callers keep the previous combined behavior.
 - `GET /api/v1/costbook/cost-items/:id` requires `costbook.read` and returns 404 for missing/cross-organization IDs.
 - `GET /api/v1/costbook/cost-items/:id/unit-cost` requires `costbook.read`; optional `quantity` and same-organization `regionId` feed the existing relationship-derived labor/material/equipment calculation.
 - `POST /api/v1/costbook/cost-items` requires `costbook.write`.

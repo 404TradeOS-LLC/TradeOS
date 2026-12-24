@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { CostDatabaseService } from "../../modules/cost-database/service";
+import { basePrisma } from "../../db/client";
+import { runInDatabaseTransaction, runWithSessionActor } from "../../db/requestSession";
 import { parsePositiveNumber, requireOrgId, requirePermissions } from "../requestContext";
 import { catalogBooleanQuery, catalogQuerySchema, parseCatalogQuery } from "../../modules/shared/catalog-query";
 
@@ -88,11 +90,31 @@ export const costDatabaseController = {
     res.json(items);
   },
 
+  /**
+   * S094 short-transaction split (costbook-search-concurrent), following
+   * the stored-catalog precedent: both search routes are mounted after
+   * requireAuth but before databaseSession, so the reference-search CPU
+   * and response serialization no longer hold the request-scoped RLS
+   * transaction (and, on Vercel, the sole connection_limit=1 connection)
+   * while concurrent searches queue behind it. The permission check is
+   * unchanged (costbook.read, before any database work); the actor comes
+   * only from requireAuth-validated req.auth (auth.orgId is the same org
+   * requireAuth copies to req.orgId); and the one tenant-scoped read —
+   * the org CostItem query — runs inside runInDatabaseTransaction, which
+   * sets the identical app.user_id / app.org_id / app.role /
+   * app.session_source session variables databaseSession sets, so forced
+   * RLS sees exactly the same context. The reference merge is pure CPU
+   * over shared vendored data and runs after that transaction commits.
+   * Read-only GET: no writes, so no rollback semantics are lost by
+   * leaving the request-scoped transaction.
+   */
   async search(req: Request, res: Response) {
-    requirePermissions(req, ["costbook.read"]);
+    const auth = requirePermissions(req, ["costbook.read"]);
     const query = z.string().trim().max(200).catch("").parse(req.query.q);
-    const items = await service.search(query, requireOrgId(req));
-    res.json(items);
+    const orgItems = await runWithSessionActor(auth, () =>
+      runInDatabaseTransaction(basePrisma, () => service.searchOrgCostItems(query, auth.orgId))
+    );
+    res.json(service.withReferenceResults(orgItems, query));
   },
 
   async getById(req: Request, res: Response) {
