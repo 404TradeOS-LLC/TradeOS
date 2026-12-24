@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import { customerPortalController as ctrl } from "../controllers/customerPortal.controller";
+import { portalPaymentsController } from "../controllers/portalPayments.controller";
 import { customerPortalDatabaseSession, requireCustomerPortalSession } from "../middleware/customerPortal";
 import { requireAuth } from "../middleware/auth";
 import { databaseSession } from "../middleware/databaseSession";
@@ -33,6 +34,17 @@ customerPortalRouter.post("/redeem", customerPortalRateLimit, asyncHandler(ctrl.
 customerPortalRouter.post("/access-tokens", customerPortalRateLimit, requireAuth, databaseSession, asyncHandler(ctrl.issue));
 customerPortalRouter.post("/access-tokens/:id/revoke", customerPortalRateLimit, requireAuth, databaseSession, asyncHandler(ctrl.revoke));
 
+// S103 pay runs OUTSIDE the request transaction: the attempt
+// reservation must commit before the Stripe call so a provider
+// timeout cannot orphan a payable session. The service opens its
+// own short portal transactions around the provider wait.
+customerPortalRouter.post(
+  "/invoices/:id/pay",
+  customerPortalRateLimit,
+  requireCustomerPortalSession,
+  asyncHandler(portalPaymentsController.pay),
+);
+
 customerPortalRouter.use(requireCustomerPortalSession, customerPortalDatabaseSession);
 customerPortalRouter.get("/session", asyncHandler(ctrl.session));
 customerPortalRouter.get("/projects", asyncHandler(ctrl.listProjects));
@@ -44,6 +56,8 @@ customerPortalRouter.post("/proposals/:id/accept", asyncHandler(ctrl.acceptPropo
 customerPortalRouter.post("/proposals/:id/decline", asyncHandler(ctrl.declineProposal));
 customerPortalRouter.get("/invoices/:id", asyncHandler(ctrl.getInvoice));
 customerPortalRouter.get("/invoices/:id/pdf", asyncHandler(ctrl.getInvoicePdf));
+// S103 portal self-pay (sandbox fence inside the service; 503 when off).
+customerPortalRouter.get("/invoices/:id/pay/eligibility", asyncHandler(portalPaymentsController.eligibility));
 customerPortalRouter.get("/contracts/:id", asyncHandler(ctrl.getContract));
 customerPortalRouter.get("/contracts/:id/pdf", asyncHandler(ctrl.getContractPdf));
 customerPortalRouter.post("/contracts/:id/sign", asyncHandler(ctrl.signContract));

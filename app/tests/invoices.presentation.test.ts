@@ -16,6 +16,25 @@ describe("invoice presentation financials", () => {
     expect(calculateInvoiceFinancials("0.00", "draft", [])).toEqual({ paidAmount: 0, balanceDue: 0 });
   });
 
+  it("succeeded refunds/reversals reduce net paid and reopen the balance", () => {
+    expect(
+      calculateInvoiceFinancials("100.00", "partially_paid", [
+        { amount: "100.00", refunds: [{ amountCents: BigInt(4000), status: "succeeded" }] },
+      ]),
+    ).toEqual({ paidAmount: 60, balanceDue: 40 });
+    expect(
+      calculateInvoiceFinancials("100.00", "sent", [
+        { amount: "100.00", refunds: [{ amountCents: BigInt(10000), status: "succeeded" }] },
+      ]),
+    ).toEqual({ paidAmount: 0, balanceDue: 100 });
+    // Pending/failed refunds do not move the balance.
+    expect(
+      calculateInvoiceFinancials("100.00", "paid", [
+        { amount: "100.00", refunds: [{ amountCents: BigInt(4000), status: "failed" }] },
+      ]),
+    ).toEqual({ paidAmount: 100, balanceDue: 0 });
+  });
+
   it("clamps an overpayment to a zero presentation balance without changing recorded totals", () => {
     expect(calculateInvoiceFinancials("100.00", "void", [{ amount: "125.00" }])).toEqual({
       paidAmount: 125,

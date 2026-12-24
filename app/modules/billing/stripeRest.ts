@@ -33,7 +33,15 @@ function encodeForm(body: Record<string, StripeFormValue>): URLSearchParams {
 
 export async function stripeRequest<T>(
   path: string,
-  options: { method?: "GET" | "POST"; body?: Record<string, StripeFormValue>; idempotencyKey?: string } = {}
+  options: {
+    method?: "GET" | "POST";
+    body?: Record<string, StripeFormValue>;
+    idempotencyKey?: string;
+    /** S103 Connect: explicit key override (test-mode fenced by caller). */
+    secretKey?: string;
+    /** S103 Connect direct charges: act on the connected account. */
+    stripeAccount?: string;
+  } = {}
 ): Promise<T> {
   const method = options.method ?? "GET";
   let response: Response;
@@ -41,10 +49,11 @@ export async function stripeRequest<T>(
     response = await fetch(`${STRIPE_API_BASE}${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${requireStripeSecretKey()}`,
+        Authorization: `Bearer ${options.secretKey ?? requireStripeSecretKey()}`,
         "Stripe-Version": STRIPE_API_VERSION,
         ...(method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
         ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
+        ...(options.stripeAccount ? { "Stripe-Account": options.stripeAccount } : {}),
       },
       body: method === "POST" && options.body ? encodeForm(options.body) : undefined,
       signal: AbortSignal.timeout(STRIPE_REQUEST_TIMEOUT_MS),
@@ -79,7 +88,11 @@ function safeEqualHex(left: string, right: string): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export function verifyStripeWebhook(rawBody: Buffer, signatureHeader: string | undefined): StripeEventEnvelope {
+export function verifyStripeWebhook(
+  rawBody: Buffer,
+  signatureHeader: string | undefined,
+  webhookSecret: string = requireStripeWebhookSecret(),
+): StripeEventEnvelope {
   if (!signatureHeader) throw new ApiError(400, "Missing Stripe-Signature header");
 
   let timestamp: number | null = null;
@@ -95,7 +108,7 @@ export function verifyStripeWebhook(rawBody: Buffer, signatureHeader: string | u
   if (age > WEBHOOK_TOLERANCE_SECONDS) throw new ApiError(400, "Expired Stripe webhook signature");
 
   const signedPayload = `${timestamp}.${rawBody.toString("utf8")}`;
-  const expected = crypto.createHmac("sha256", requireStripeWebhookSecret()).update(signedPayload).digest("hex");
+  const expected = crypto.createHmac("sha256", webhookSecret).update(signedPayload).digest("hex");
   if (!signatures.some((signature) => safeEqualHex(signature, expected))) {
     throw new ApiError(400, "Invalid Stripe webhook signature");
   }

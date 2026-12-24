@@ -441,6 +441,28 @@ organization or customer id:
 - `POST /api/v1/customer-portal/contracts/:id/sign`
 - `POST /api/v1/customer-portal/proposals/:id/accept` — governed portal acceptance (DES-10-F7; see below)
 - `POST /api/v1/customer-portal/proposals/:id/decline` — governed portal decline (DES-10-F7; see below)
+- `GET /api/v1/customer-portal/invoices/:id/pay/eligibility` — S103 portal
+  self-pay eligibility (sandbox fence; `enabled: false` when off)
+- `POST /api/v1/customer-portal/invoices/:id/pay` — S103 portal self-pay
+  Checkout creation (sandbox only; 503 when the fence is off)
+- `GET /api/v1/portal-payments/account` — staff owner/admin S103 Connect
+  account state (sandbox)
+- `POST /api/v1/portal-payments/onboarding-link` — staff owner/admin S103
+  Express onboarding link (sandbox; 503 when the fence is off)
+- `POST /api/v1/portal-payments/payments/:paymentId/refund` — staff
+  owner/admin S103 refund (sandbox; reason required)
+- `POST /api/v1/webhooks/stripe-connect` — S103 Connect webhook (separate
+  signing secret, raw body; live-mode events rejected by the mode fence)
+
+S103 portal online payments are **sandbox only, livemode fence off**: every
+entry point fails closed (503 / pay UI hidden) unless
+`PORTAL_PAYMENTS_SANDBOX=true` with an `sk_test_` Connect key and a `whsec_`
+Connect webhook secret in a non-production environment. Live keys are
+refused outright; production never enables it. Amounts are server-derived
+from the invoice balance (partial allowed, $1 floor, never over balance);
+only the Connect webhook records money (exactly-once, ACH
+completed-unpaid stays `processing`). See
+`docs/architecture/S103_PORTAL_PAYMENTS_SANDBOX.md`.
 
 Every resource lookup requires the project to belong to both the session's
 organization and customer. A successful `GET /api/v1/customer-portal/invoices/:id`

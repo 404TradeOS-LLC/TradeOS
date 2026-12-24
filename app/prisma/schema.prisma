@@ -114,6 +114,9 @@ model Organization {
   operatorActionAudits OperatorActionAudit[]
   pricingPolicies OrganizationPricingPolicy[]
   pricingPolicyAudits OrganizationPricingPolicyAudit[]
+  paymentAccount OrgPaymentAccount?
+  portalPaymentAttempts PortalPaymentAttempt[]
+  paymentRefunds PaymentRefund[]
 
   @@map("organizations")
 }
@@ -1093,6 +1096,7 @@ model Customer {
   jobs          Job[]
   portalAccessTokens CustomerPortalAccessToken[]
   portalSessions CustomerPortalSession[]
+  portalPaymentAttempts PortalPaymentAttempt[]
 
   @@map("customers")
 }
@@ -2097,6 +2101,7 @@ model Invoice {
   deliveries InvoiceDelivery[]
   warrantyRecords WarrantyRecord[]
   changeOrderBillings ChangeOrderBilling[]
+  portalPaymentAttempts PortalPaymentAttempt[]
 
   @@unique([projectId, invoiceNumber])
   @@unique([projectId, createRequestKey], map: "invoices_project_create_request_key")
@@ -2106,23 +2111,105 @@ model Invoice {
 }
 
 model Payment {
-  id             String    @id @default(uuid())
-  orgId          String    @map("org_id")
-  invoiceId      String    @map("invoice_id")
-  amount         Decimal   @db.Decimal(14, 2)
-  paymentDate    DateTime  @map("payment_date")
-  method         String
-  status         String    @default("recorded")
-  reference      String?
-  notes          String?
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at")
+  id               String    @id @default(uuid())
+  orgId            String    @map("org_id")
+  invoiceId        String    @map("invoice_id")
+  amount           Decimal   @db.Decimal(14, 2)
+  paymentDate      DateTime  @map("payment_date")
+  method           String
+  status           String    @default("recorded")
+  reference        String?
+  notes            String?
+  // S103: provider linkage for portal self-pay rows (null for manual
+  // payments). Unique constraints make exactly-once recording structural.
+  attemptId        String?   @unique @map("attempt_id")
+  providerChargeId String?   @unique @map("provider_charge_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at")
 
-  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  invoice      Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  organization Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  invoice      Invoice               @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  attempt      PortalPaymentAttempt? @relation(fields: [attemptId], references: [id], onDelete: SetNull)
+  refunds      PaymentRefund[]
 
   @@index([orgId, invoiceId])
   @@map("payments")
+}
+
+// S103 portal online payments (sandbox; design approved 2026-12-21).
+// One Stripe Connect Express account per org; absent = org cannot accept
+// online payments. livemode stays false until the design §13 hard gate.
+model OrgPaymentAccount {
+  id                String   @id @default(uuid())
+  orgId             String   @unique @map("org_id")
+  provider          String   @default("stripe_connect")
+  providerAccountId String   @map("provider_account_id")
+  onboardingStatus  String   @default("not_started") @map("onboarding_status")
+  chargesEnabled    Boolean  @default(false) @map("charges_enabled")
+  payoutsEnabled    Boolean  @default(false) @map("payouts_enabled")
+  requirementsDue   Json?    @map("requirements_due")
+  livemode          Boolean  @default(false)
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("org_payment_accounts")
+}
+
+// One row per portal pay intent; the fence against duplicates/races.
+// billingMilestoneId is a plain uuid with no FK until S102 BillingPlan
+// lands on main (coordination note in migration); S103 does not duplicate
+// S102 schedule math.
+model PortalPaymentAttempt {
+  id                 String    @id @default(uuid())
+  orgId              String    @map("org_id")
+  invoiceId          String    @map("invoice_id")
+  billingMilestoneId String?   @map("billing_milestone_id")
+  customerId         String    @map("customer_id")
+  amountCents        BigInt    @map("amount_cents")
+  currency           String    @default("usd")
+  status             String    @default("created")
+  checkoutSessionId  String?   @unique @map("checkout_session_id")
+  paymentIntentId    String?   @unique @map("payment_intent_id")
+  chargeId           String?   @map("charge_id")
+  paymentId          String?   @unique @map("payment_id")
+  methodType         String?   @map("method_type")
+  failureCode        String?   @map("failure_code")
+  expiresAt          DateTime  @map("expires_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  invoice      Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  payment      Payment?     @relation
+  refunds      PaymentRefund[]
+
+  @@index([orgId, invoiceId, status])
+  @@map("portal_payment_attempts")
+}
+
+model PaymentRefund {
+  id               String   @id @default(uuid())
+  orgId            String   @map("org_id")
+  paymentId        String   @map("payment_id")
+  attemptId        String   @map("attempt_id")
+  amountCents      BigInt   @map("amount_cents")
+  reason           String
+  status           String   @default("pending")
+  providerRefundId String?  @unique @map("provider_refund_id")
+  initiatedBy      String   @map("initiated_by")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization         @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  payment      Payment              @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  attempt      PortalPaymentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, paymentId])
+  @@map("payment_refunds")
 }
 
 model ServiceAgreement {

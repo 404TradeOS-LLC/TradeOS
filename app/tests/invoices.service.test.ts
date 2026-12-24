@@ -1541,6 +1541,12 @@ describe("InvoicesService", () => {
           payments: {
             where: { status: "recorded" },
             orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
+            include: {
+              refunds: {
+                where: { status: "succeeded" },
+                select: { amountCents: true, status: true },
+              },
+            },
           },
         }),
       })

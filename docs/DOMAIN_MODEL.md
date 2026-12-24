@@ -81,6 +81,14 @@ A company-scoped account or homeowner record stored in `Customer`.
 - customers can have many projects, service addresses, equipment assets, service agreements, and jobs
 - tenant customer listing/search is service-owned: `CrmService.listCustomers` always excludes soft-deleted rows, supports database-side case-insensitive name/email/phone search, and enforces a bounded result count before rows are loaded
 - public customer access is represented by a `CustomerPortalAccessToken` and short-lived `CustomerPortalSession`; neither is a staff membership or canonical role
+- S103 portal payments (sandbox, livemode fence off) add `OrgPaymentAccount`
+  (one Connect Express account per org, `livemode` defaults false),
+  `PortalPaymentAttempt` (one active attempt per invoice, monotonic status,
+  server-derived cent-exact amount), and `PaymentRefund` (capped at net
+  collected); `payments.attempt_id` / `provider_charge_id` are unique
+  exactly-once fences. All three tables are org-scoped with forced RLS;
+  portal sessions cannot mark attempts paid or touch refunds, and no live
+  customer money moves while the fence is off
 - a portal session's database visibility is own-customer only: restrictive SELECT policies (migration `20261219060000_scope_portal_session_rls`) scope estimates, estimate lines, and payments through the owning project/invoice to the session customer, deny organization billing, the email delivery journal, Athena memories, and raw organization settings, and preserve only the `logoUrl` brand-asset upload row portal PDF rendering reads
 
 ## Service Address

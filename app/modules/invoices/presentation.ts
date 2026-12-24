@@ -8,6 +8,8 @@ export interface InvoicePaymentRecord {
   paymentDate: Date;
   method: string;
   createdAt: Date;
+  /** S103 succeeded refunds/reversals against this payment (audit rows). */
+  refunds?: readonly { amountCents: bigint | number; status: string }[];
 }
 
 export interface InvoiceFinancials {
@@ -19,8 +21,25 @@ export interface InvoiceFinancials {
  * Derives customer-facing invoice financials from the persisted invoice
  * amount and already-recorded payment rows.
  */
-export function calculateInvoiceFinancials(amount: unknown, status: string, payments: readonly Pick<InvoicePaymentRecord, "amount">[]): InvoiceFinancials {
-  const paidTotal = payments.reduce((sum, payment) => sum.add(new Prisma.Decimal(String(payment.amount))), new Prisma.Decimal(0));
+export function calculateInvoiceFinancials(
+  amount: unknown,
+  status: string,
+  payments: readonly Pick<InvoicePaymentRecord, "amount" | "refunds">[],
+): InvoiceFinancials {
+  const grossTotal = payments.reduce((sum, payment) => sum.add(new Prisma.Decimal(String(payment.amount))), new Prisma.Decimal(0));
+  // Succeeded refunds and lost-dispute reversals (both recorded as
+  // payment_refunds rows) reduce net paid; the original payment row
+  // stays for audit. Pending/failed refunds do not move the balance.
+  const refundedCents = payments.reduce(
+    (sum, payment) =>
+      sum +
+      (payment.refunds ?? [])
+        .filter((refund) => refund.status === "succeeded")
+        .reduce((inner, refund) => inner + Number(refund.amountCents), 0),
+    0,
+  );
+  const netTotal = grossTotal.sub(new Prisma.Decimal(refundedCents).div(100));
+  const paidTotal = netTotal.isNegative() ? new Prisma.Decimal(0) : netTotal;
   const paidAmount = Number(paidTotal.toFixed(2));
   const normalizedStatus = normalizeInvoiceStatus(status);
   const balanceDue = new Prisma.Decimal(String(amount)).sub(paidTotal);

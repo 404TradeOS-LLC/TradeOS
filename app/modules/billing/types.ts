@@ -33,5 +33,8 @@ export interface StripeEventEnvelope {
   id: string;
   type: string;
   created?: number;
+  /** S103 Connect events carry livemode + the connected account id. */
+  livemode?: boolean;
+  account?: string;
   data: { object: Record<string, unknown> };
 }

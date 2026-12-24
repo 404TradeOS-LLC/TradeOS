@@ -101,6 +101,26 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## S103 portal online payments — sandbox slices implemented on branch, livemode fence OFF (2026-12-24)
+
+Branch `feat/s103-portal-payments-sandbox` carries the S103 sandbox slices
+(design approved 2026-12-21, Stripe Connect Express direct charges):
+additive migration `20261224090000_add_portal_payments_s103` (manifest 113;
+`org_payment_accounts`, `portal_payment_attempts`, `payment_refunds`, forced
+RLS, one-active-attempt and exactly-once payment fences), owner/admin
+Express onboarding link, portal-session Checkout creation with
+server-derived amounts, exactly-once Connect webhook (separate secret,
+mode fence, ACH processing state), portal pay UI hidden unless eligibility
+reports enabled, owner/admin refunds, and the `s103` integration evidence
+scenario. **Livemode fence stays off**: every entry point fails closed
+unless `PORTAL_PAYMENTS_SANDBOX=true` with an `sk_test_` key and `whsec_`
+Connect secret in a non-production environment; live keys are refused,
+production returns 503 / hides the pay UI, and no live customer money
+moves. Not merged, not promoted, S103 not DONE: staging test-mode keys,
+retained evidence, and the design §13 live checklist (Billy's explicit
+live word) remain owed. See
+`docs/architecture/S103_PORTAL_PAYMENTS_SANDBOX.md`.
+
 ## S094 rendered-Today performance repair — implemented on branch, not merged (2026-12-24)
 
 S094 implementation merged (#1587/#1588), but the retained `s094` evidence run 51495082322 breached the rendered-Today budgets (rendered-today-1440 p50 4796ms vs 2500ms budget, p95 10266ms vs 5000ms; rendered-today-390 p50 4780ms vs 2500ms; 5 samples each, `goto /dashboard` waitUntil load) while journey single-reads were p50 270-356ms — S094 is not DONE and no budget or sample floor was loosened. Branch `fix/s094-rendered-today-perf` carries the bounded, behavior-preserving repair: the dashboard page starts the first-run gate and `loadTodayData()` concurrently (redirect still decided before Today data is awaited or rendered, fail-open preserved), the gate reads organization settings through the request-scoped cached read shared with the layout and Today instead of a second uncached fetch, the fail-soft weather stream's total deadline drops 10s to 2.5s (one shared abort signal across both NWS fetches), and the decoration caps that stack after the schedule read tighten (geocode 2000ms to 1250ms, hero-photo project read 1500ms to 1000ms; both remain fail-soft omission, no streaming/pop-in, no Today content or queue-read timeout change). Not merged, not promoted; after merge and staging promotion the retained `s094` evidence must re-run at the exact promoted SHA before S094 can close.

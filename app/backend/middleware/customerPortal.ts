@@ -35,6 +35,13 @@ export function requireCustomerPortalSession(req: CustomerPortalRequest, _res: R
     .catch(next);
 }
 
+/** Session hash for routes that open their own short portal
+ * transactions (S103 pay: provider call must not hold the request
+ * transaction, so the attempt reservation commits first). */
+export function getPortalSessionHash(req: CustomerPortalRequest): string {
+  return portalSessionHashes.get(req) ?? "";
+}
+
 export function customerPortalDatabaseSession(req: CustomerPortalRequest, res: Response, next: NextFunction): void {
   const portalSessionHash = portalSessionHashes.get(req);
   if (!req.customerPortal || !portalSessionHash) {
