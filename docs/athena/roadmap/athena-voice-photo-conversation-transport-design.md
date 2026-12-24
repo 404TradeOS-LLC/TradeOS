@@ -72,7 +72,7 @@ in the train.
 ### (c) Durable multi-turn lifecycle — `ATHENA_CONVERSATIONS_ENABLED`
 
 Tables `athena_conversations` / `athena_conversation_turns`
-(migration `20261224010000_add_athena_conversations`), Prisma models,
+(migration `20261224030000_add_athena_conversations`), Prisma models,
 service + Prisma store, and flag-gated routes behind the normal
 authenticated RLS middleware (controller 404s while dark):
 
