@@ -1066,7 +1066,7 @@ export class ProposalsService {
     const acceptTerms = await this.acceptanceTerms(row, id, orgId);
     const now = new Date();
     const updated = await prisma.proposal.updateMany({
-      where: { id, status: currentStatus, project: orgId ? { orgId } : undefined },
+      where: { id, status: currentStatus, updatedAt: row.updatedAt, project: orgId ? { orgId } : undefined },
       data: {
         status: "accepted",
         respondedAt: now,
@@ -1270,7 +1270,7 @@ export class ProposalsService {
       where: {
         id,
         status: currentStatus,
-        ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}),
+        updatedAt: expectedUpdatedAt ?? row.updatedAt,
         project: { orgId: input.orgId, customerId: input.customerId },
       },
       data: {

@@ -428,7 +428,7 @@ test("actual loader surfaces due deposit milestones in attention without billing
     id: "milestone-a", planId: "plan-a", sortOrder: 0, kind: "deposit", label: "Deposit",
     amountCents: 213152, displayAmountDollars: 2132, dueTrigger: "on_acceptance", dueDate: null,
     dueAt: FIXTURE_NOW, status: "due", invoiceId: null, paidCents: 0, balanceCents: 213152,
-    unappliedCents: 0, waiveReason: null, notes: null, projectId: "project-a",
+    unappliedCents: 0, waiveReason: null, notes: null, changeOrderId: null, projectId: "project-a",
     projectName: "Kitchen", customerName: "Customer", proposalId: "proposal-a",
   };
   const fixture = createLoader("owner", { listDueBillingMilestones: async () => [milestone] });

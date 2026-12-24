@@ -86,8 +86,13 @@ const mockPrisma: Record<string, unknown> = {
     }),
   },
   billingPlan: {
-    findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
-      const plan = [state.plan, ...state.extraPlans].find((candidate) => candidate?.id === where.id) ?? null;
+    findUnique: jest.fn(async ({ where }: { where: { id?: string; proposalId?: string } }) => {
+      const plan =
+        [state.plan, ...state.extraPlans].find(
+          (candidate) =>
+            (where.id !== undefined && candidate?.id === where.id) ||
+            (where.proposalId !== undefined && candidate?.proposalId === where.proposalId),
+        ) ?? null;
       return plan
         ? { ...plan, milestones: state.milestones.filter((row) => row.planId === plan.id) }
         : null;
@@ -412,6 +417,8 @@ describe("S102 payment terms service", () => {
     });
     expect(again?.id).toBe(plan?.id);
     expect(state.milestones).toHaveLength(3);
+    const billingPlanMock = mockPrisma.billingPlan as { create: jest.Mock };
+    expect(billingPlanMock.create).toHaveBeenCalledTimes(1);
   });
 
   it("bills a milestone idempotently at the exact cent amount", async () => {
@@ -962,6 +969,17 @@ describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
     const waived = await service.waiveMilestone("milestone-1", "org-1", "Scope removed");
     expect(waived.status).toBe("waived");
     await expect(service.markMilestoneDue("milestone-1", "org-1")).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("rejects impossible calendar due dates", async () => {
+    await expect(
+      service.putTerms("proposal-1", {
+        rows: [
+          { kind: "deposit", label: "Deposit", basis: "percent", percentBp: 3000, dueTrigger: "fixed_date", dueDate: "2027-02-31" },
+          { kind: "final", label: "Balance", basis: "remainder", dueTrigger: "on_completion" },
+        ],
+      }, "org-1"),
+    ).rejects.toMatchObject({ statusCode: 400 });
   });
 
   it("saves fixed defaults above the old nominal cap", async () => {

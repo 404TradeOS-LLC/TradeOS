@@ -12,7 +12,7 @@ import type { PaymentTerms, PaymentTermsDefaults } from "@/lib/api";
  * proposals where the contractor reviews/edits them — they are never
  * silently auto-applied to a customer-facing proposal.
  */
-export function PaymentTermsDefaultsForm({ defaults }: { defaults: PaymentTermsDefaults | null }) {
+export function PaymentTermsDefaultsForm({ defaults, unavailable = false }: { defaults: PaymentTermsDefaults | null; unavailable?: boolean }) {
   const [state, action, pending] = useActionState(savePaymentTermsDefaultsAction, undefined);
   const terms: PaymentTerms | null = defaults
     ? {
@@ -46,7 +46,14 @@ export function PaymentTermsDefaultsForm({ defaults }: { defaults: PaymentTermsD
         </CardDescription>
       </CardHeader>
       <CardContent>
+        {unavailable && (
+          <p className="mb-4 text-sm text-destructive" role="alert">
+            Saved payment defaults could not be loaded. Editing is disabled so the stored
+            schedule is not overwritten — reload to try again.
+          </p>
+        )}
         <form action={action} className="grid gap-4">
+          <fieldset disabled={unavailable} className="grid gap-4">
           <PaymentScheduleFields schedule={[]} terms={terms} />
           {state?.error && (
             <p className="text-sm text-destructive" role="alert">
@@ -63,6 +70,7 @@ export function PaymentTermsDefaultsForm({ defaults }: { defaults: PaymentTermsD
               {pending ? "Saving defaults…" : "Save payment defaults"}
             </Button>
           </div>
+          </fieldset>
         </form>
       </CardContent>
     </Card>

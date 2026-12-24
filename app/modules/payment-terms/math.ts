@@ -106,7 +106,12 @@ function normalizeRow(
   }
   let dueDate: string | null = null;
   if (dueTrigger === "fixed_date") {
-    if (!row.dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(row.dueDate) || Number.isNaN(Date.parse(row.dueDate))) {
+    if (
+      !row.dueDate ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(row.dueDate) ||
+      Number.isNaN(Date.parse(row.dueDate)) ||
+      new Date(`${row.dueDate}T00:00:00.000Z`).toISOString().slice(0, 10) !== row.dueDate
+    ) {
       throw invalid(`Payment schedule row ${index + 1} needs a due date for a fixed-date trigger`);
     }
     dueDate = row.dueDate;

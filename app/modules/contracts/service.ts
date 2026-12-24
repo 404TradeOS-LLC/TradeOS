@@ -56,7 +56,7 @@ export class ContractsService {
         : proposal.paymentScheduleJson,
       billingPlanId: billingPlan?.id ?? null,
       paymentMilestones: billingPlan
-        ? billingPlan.milestones.map((milestone) => ({
+        ? billingPlan.milestones.filter((milestone) => !milestone.changeOrderId).map((milestone) => ({
             label: milestone.label,
             kind: milestone.kind,
             amountCents: milestone.amountCents,

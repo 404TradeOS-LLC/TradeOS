@@ -26,7 +26,7 @@ test.describe('Proposal creation failure recovery', () => {
       ];
       for (const [label, value] of edits) await page.getByLabel(label, { exact: true }).fill(value);
       await page.getByLabel('Show line-item detail on the proposal').check();
-      await page.getByLabel('Milestone 1', { exact: true }).fill('Recovery test deposit');
+      await page.getByLabel('Deposit / first payment', { exact: true }).fill('Recovery test deposit');
       // Force server validation even if the saved draft supplied a default percent.
       await page.locator('#paymentPercent0').fill('');
       await page.locator('#paymentNotes0').fill('Recovery test payment note');
@@ -34,11 +34,11 @@ test.describe('Proposal creation failure recovery', () => {
 
       for (let attempt = 0; attempt < 2; attempt++) {
         await page.getByRole('button', { name: 'Create proposal', exact: true }).click();
-        const error = page.getByRole('alert').filter({ hasText: 'Each payment row needs a label and percent.' });
+        const error = page.getByRole('alert').filter({ hasText: 'Payment row 1 needs a percent between 0 and 100.' });
         await expect(error).toBeFocused();
         for (const [label, value] of edits) await expect(page.getByLabel(label, { exact: true })).toHaveValue(value);
         await expect(page.getByLabel('Show line-item detail on the proposal')).toBeChecked();
-        await expect(page.getByLabel('Milestone 1', { exact: true })).toHaveValue('Recovery test deposit');
+        await expect(page.getByLabel('Deposit / first payment', { exact: true })).toHaveValue('Recovery test deposit');
         await expect(page.locator('#paymentPercent0')).toHaveValue('');
         await expect(page.locator('#paymentNotes0')).toHaveValue('Recovery test payment note');
         await expect(page.getByLabel('Estimate', { exact: true })).toHaveValue(estimateId);

@@ -879,7 +879,7 @@ describe("ProposalsService", () => {
     await service.accept("proposal-1", "org-1", "owner-1", STAFF_ACCEPT_INPUT);
 
     expect(mockPrisma.proposal.updateMany).toHaveBeenCalledWith({
-      where: { id: "proposal-1", status: "viewed", project: { orgId: "org-1" } },
+      where: { id: "proposal-1", status: "viewed", updatedAt: proposalUpdatedAt, project: { orgId: "org-1" } },
       data: expect.objectContaining({
         status: "accepted",
         respondedAt: expect.any(Date),

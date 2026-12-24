@@ -381,7 +381,7 @@ export class JobsService {
         // froze the package the customer was shown, and a post-send staff
         // edit must not leak into the accepted baseline.
         paymentMilestones: billingPlan
-          ? billingPlan.milestones.map((row) => ({
+          ? billingPlan.milestones.filter((row) => !row.changeOrderId).map((row) => ({
               label: row.label,
               kind: row.kind,
               amountCents: row.amountCents,

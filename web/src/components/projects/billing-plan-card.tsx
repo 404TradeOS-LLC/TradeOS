@@ -75,7 +75,7 @@ function MilestoneActions({ projectId, milestone }: { projectId: string; milesto
  * cent-exact; deposit-due is badged so money owed is never buried. Due
  * state is visibility only — billing is always a contractor tap (D4).
  */
-export function BillingPlanCard({ plan }: { plan: ProjectBillingPlan }) {
+export function BillingPlanCard({ plan, canWriteBilling = false }: { plan: ProjectBillingPlan; canWriteBilling?: boolean }) {
   return (
     <Card id={`billing-plan-${plan.id}`} className="scroll-mt-6 border-border/70">
       <CardHeader>
@@ -132,7 +132,7 @@ export function BillingPlanCard({ plan }: { plan: ProjectBillingPlan }) {
                   View invoice
                 </Link>
               )}
-              <MilestoneActions projectId={plan.projectId} milestone={milestone} />
+              {canWriteBilling && <MilestoneActions projectId={plan.projectId} milestone={milestone} />}
             </li>
           ))}
         </ul>

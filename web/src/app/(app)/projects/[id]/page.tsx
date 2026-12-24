@@ -255,7 +255,7 @@ export default async function ProjectDetailPage({
       <ProjectWorkspaceTabs projectId={project.id} activeTab={activeTab} />
 
       {billingPlans.map((plan) => (
-        <BillingPlanCard key={plan.id} plan={plan} />
+        <BillingPlanCard key={plan.id} plan={plan} canWriteBilling={canEditProject} />
       ))}
 
       <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">

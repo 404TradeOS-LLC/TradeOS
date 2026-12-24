@@ -10,12 +10,15 @@ export default async function NewProposalPage({ params, searchParams }: { params
   const { id } = await params;
   const { estimateId, confirmedNoMatch } = await searchParams;
   const token = await getSessionToken();
-  const [project, draft, defaults] = await Promise.all([
+  const [project, draft, defaultsResult] = await Promise.all([
     getProject(token ?? "", id),
     getProjectProposalDraft(token ?? "", id),
     // S102 D5: org defaults prefill the schedule; never auto-applied unseen.
-    getPaymentTermsDefaults(token ?? ""),
+    getPaymentTermsDefaults(token ?? "")
+      .then((defaults) => ({ defaults, unavailable: false }))
+      .catch(() => ({ defaults: null, unavailable: true })),
   ]);
+  const defaults = defaultsResult.defaults;
   const defaultTerms: PaymentTerms | null = defaults
     ? {
         proposalId: "",
@@ -46,6 +49,11 @@ export default async function NewProposalPage({ params, searchParams }: { params
         backHref={`/projects/${id}`}
         backLabel="Back to project"
       />
+      {defaultsResult.unavailable && (
+        <p className="text-sm text-destructive" role="alert">
+          Saved payment defaults could not be loaded, so no schedule was prefilled.
+        </p>
+      )}
       <div className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
         <NewProposalForm
           initialIdempotencyKey={randomUUID()}

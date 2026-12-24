@@ -92,10 +92,12 @@ export function PaymentScheduleFields({
   schedule,
   terms,
   preserveEmpty = false,
+  totalCents,
 }: {
   schedule: ProposalPaymentScheduleEntry[];
   terms?: PaymentTerms | null;
   preserveEmpty?: boolean;
+  totalCents?: number | null;
 }) {
   const [rows, setRows] = useState<RowState[]>(() => initialRows(terms, schedule, preserveEmpty));
   const [note, setNote] = useState(terms?.paymentTermsNote ?? "");
@@ -121,9 +123,16 @@ export function PaymentScheduleFields({
   );
   const hasRemainder = rows.some((row) => row.basis === "remainder");
   const deposit = rows[0]?.kind === "deposit" ? rows[0] : null;
+  const pricedTotalCents = totalCents ?? (terms && terms.totalCents > 0 ? terms.totalCents : null);
   const depositWarning = Boolean(
-    deposit && deposit.basis === "percent" && (Number(deposit.percent) || 0) > 50,
+    deposit &&
+      ((deposit.basis === "percent" && (Number(deposit.percent) || 0) > 50) ||
+        (deposit.basis === "fixed" &&
+          pricedTotalCents !== null &&
+          pricedTotalCents > 0 &&
+          (Number(deposit.fixedDollars) || 0) * 100 * 2 > pricedTotalCents)),
   );
+  const hasFixed = rows.some((row) => row.basis === "fixed");
 
   return (
     <div className="grid gap-4">
@@ -267,9 +276,11 @@ export function PaymentScheduleFields({
           Percent rows total {percentTotal.toFixed(2)}%
           {hasRemainder
             ? " + balance"
-            : percentTotal === 100
-              ? " — totals 100%"
-              : " — must total 100% or end with a balance row"}
+            : hasFixed
+              ? " — derived amounts must equal the final price"
+              : percentTotal === 100
+                ? " — totals 100%"
+                : " — must total 100% or end with a balance row"}
         </p>
       </div>
       {depositWarning && (

@@ -564,6 +564,7 @@ export class PaymentTermsService {
     dueAt: Date | null;
     status: string;
     invoiceId: string | null;
+    changeOrderId?: string | null;
     waiveReason: string | null;
     notes: string | null;
   }): Promise<BillingMilestoneDTO> {
@@ -619,6 +620,7 @@ export class PaymentTermsService {
       dueAt: milestone.dueAt ? milestone.dueAt.toISOString() : null,
       status,
       invoiceId: milestone.invoiceId,
+      changeOrderId: milestone.changeOrderId ?? null,
       paidCents,
       balanceCents: Math.max(amountCents - paidCents, 0),
       // A negative credit adjustment with no payments is not excess cash.

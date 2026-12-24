@@ -1598,6 +1598,7 @@ export interface BillingMilestone {
   dueAt: string | null;
   status: "scheduled" | "due" | "invoiced" | "partially_paid" | "paid" | "waived" | "void";
   invoiceId: string | null;
+  changeOrderId: string | null;
   paidCents: number;
   balanceCents: number;
   unappliedCents: number;
@@ -1637,7 +1638,12 @@ export interface PaymentTermsDefaults {
 export function getPaymentTermsDefaults(token: string) {
   return apiFetch<PaymentTermsDefaults | null>("/api/v1/settings/payment-terms-defaults", {
     token,
-  }).catch(() => null);
+  }).catch((error: unknown) => {
+    // Null only when the API predates S102; operational failures propagate
+    // so callers never present the built-in template as saved defaults.
+    if (error instanceof ApiClientError && error.status === 404) return null;
+    throw error;
+  });
 }
 
 export interface DueBillingMilestone extends BillingMilestone {

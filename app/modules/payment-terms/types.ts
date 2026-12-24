@@ -93,6 +93,7 @@ export interface BillingMilestoneDTO {
   dueAt: string | null;
   status: MilestoneStatus;
   invoiceId: string | null;
+  changeOrderId: string | null;
   paidCents: number;
   balanceCents: number;
   /** Paid exceeds the milestone amount; flagged, never silently reallocated. */
