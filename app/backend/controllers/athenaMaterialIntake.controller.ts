@@ -4,6 +4,7 @@ import { z } from "zod";
 import { runWithSessionActor } from "../../db/requestSession";
 import { createAthenaGenerationRecord } from "../../modules/athena-generation/store";
 import { resolveAthenaConfiguration } from "../../modules/athena-kernel/configuration";
+import { getAthenaOrganizationPolicy } from "../../modules/athena-kernel/organizationPolicy";
 import {
   getDailySpendStatus,
   getMonthlySpendStatus,
@@ -108,6 +109,7 @@ export const athenaMaterialIntakeController = {
           { orgId, userId: auth.userId },
           body,
           {
+            checkOrganizationPolicy: () => getAthenaOrganizationPolicy(auth),
             checkSpendCap: async () => {
               const daily = await getDailySpendStatus({
                 orgId,

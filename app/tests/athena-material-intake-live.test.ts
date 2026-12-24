@@ -104,6 +104,7 @@ describe("live extraction flag + fallback resolution", () => {
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
       checkSpendCap: async () => ({ reached: true }),
+      checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
     });
     expect(capped.fallbackReason).toBe("spend-cap-reached");
 
@@ -113,6 +114,7 @@ describe("live extraction flag + fallback resolution", () => {
       checkSpendCap: async () => {
         throw new Error("db down");
       },
+      checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
     });
     expect(failed.fallbackReason).toBe("spend-check-failed");
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -160,6 +162,7 @@ describe("Gemini vision extractor", () => {
     const resolved = await resolveMaterialIntakeExtractor({
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
+      checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
     });
     expect(resolved.mode).toBe("fixture");
     expect(resolved.fallbackReason).toBe("spend-check-failed");
@@ -174,6 +177,7 @@ describe("Gemini vision extractor", () => {
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
       checkSpendCap: async () => ({ reached: false }),
+      checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
     });
     expect(resolved.mode).toBe("gemini");
     const extraction = await resolved.extractor.extract(PHOTO_INPUT);
@@ -185,6 +189,7 @@ describe("Gemini vision extractor", () => {
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
       checkSpendCap: async () => ({ reached: false }),
+      checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
       fallbackOnProviderError: false,
     });
     await expect(strict.extractor.extract(PHOTO_INPUT)).rejects.toBeInstanceOf(
@@ -198,6 +203,7 @@ describe("Gemini vision extractor", () => {
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
       checkSpendCap: async () => ({ reached: false }),
+      checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
     });
     await expect(
       resolved.extractor.extract({ source: "jobsite_photo" }),
@@ -211,6 +217,7 @@ describe("Gemini vision extractor", () => {
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
       checkSpendCap: async () => ({ reached: false }),
+      checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
     });
     const extraction = await resolved.extractor.extract(PHOTO_INPUT);
     expect(extraction.provenance).toBe("fixture");
@@ -219,6 +226,46 @@ describe("Gemini vision extractor", () => {
     expect(extraction.usage?.outputTokens).toBe(200);
     expect(extraction.usage?.estimatedUsd).toBeGreaterThan(0);
     expect(extraction.model).toBeTruthy();
+  });
+
+  test("organization pause / unreadable policy fails closed to fixture, no fetch", async () => {
+    const fetchImpl = jest.fn(async () => geminiResponse(VALID_MODEL_JSON));
+    const paused = await resolveMaterialIntakeExtractor({
+      env: LIVE_ENV,
+      fetchImpl: fetchImpl as never,
+      checkSpendCap: async () => ({ reached: false }),
+      checkOrganizationPolicy: async () => ({ allowModelDrafts: false }),
+    });
+    expect(paused.fallbackReason).toBe("organization-drafts-paused");
+    const unreadable = await resolveMaterialIntakeExtractor({
+      env: LIVE_ENV,
+      fetchImpl: fetchImpl as never,
+      checkSpendCap: async () => ({ reached: false }),
+      checkOrganizationPolicy: async () => { throw new Error("policy unreadable"); },
+    });
+    expect(unreadable.fallbackReason).toBe("organization-policy-unavailable");
+    const omitted = await resolveMaterialIntakeExtractor({
+      env: LIVE_ENV,
+      fetchImpl: fetchImpl as never,
+      checkSpendCap: async () => ({ reached: false }),
+    });
+    expect(omitted.fallbackReason).toBe("organization-policy-unavailable");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  test("aggregate-only usage derives output tokens for the ledger", async () => {
+    const fetchImpl = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: VALID_MODEL_JSON }] }, finishReason: "STOP" }],
+        usageMetadata: { promptTokenCount: 1000, totalTokenCount: 1200 },
+      }),
+    }) as Response);
+    const extractor = createGeminiExtractor({ env: LIVE_ENV, fetchImpl: fetchImpl as never });
+    const extraction = await extractor.extract(PHOTO_INPUT);
+    expect(extraction.usage?.outputTokens).toBe(200);
+    expect(extraction.usage?.estimatedUsd).toBeGreaterThan(0);
   });
 
   test("malformed model JSON throws a typed error without the key", async () => {
@@ -245,6 +292,21 @@ describe("parseExtractionJson", () => {
     expect(parsed.items[0].confidence).toBe(1);
     expect(parsed.items[0].wastePct).toBe(100);
     expect(parsed.warnings.join(" ")).toContain("clamped");
+  });
+
+  test("oversized description is dropped with a warning, never truncated", () => {
+    const parsed = parseExtractionJson(
+      JSON.stringify({
+        items: [
+          { description: `8" Corner CMU ${"x".repeat(190)} 3000 psi`, quantity: 2, unit: "EA", confidence: 0.9 },
+          { description: "CMU", quantity: 2, unit: "EA", confidence: 0.9 },
+        ],
+      }),
+      "jobsite_photo",
+    );
+    expect(parsed.items).toHaveLength(1);
+    expect(parsed.items[0].description).toBe("CMU");
+    expect(parsed.warnings.join(" ")).toContain("never truncated");
   });
 
   test("missing confidence becomes 0 so the review label fires", () => {

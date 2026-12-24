@@ -94,8 +94,11 @@ const FALLBACK_LABELS: Record<string, string> = {
   "flag-off": "Live extraction is off in this environment.",
   "provider-not-google": "The model provider is not configured for live extraction.",
   "credentials-missing": "The model provider credentials are missing.",
-  "spend-cap-reached": "Today's Athena spend cap is reached.",
+  "spend-cap-reached": "Athena's spend cap is reached.",
   "spend-check-failed": "The spend-cap check failed, so live extraction did not run.",
+  "organization-drafts-paused": "Your organization has paused Athena model drafts.",
+  "organization-policy-unavailable":
+    "Your organization's Athena policy could not be read, so live extraction did not run.",
   "provider-error": "Live extraction failed.",
 };
 

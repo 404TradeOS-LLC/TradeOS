@@ -54,6 +54,7 @@ export interface RunMaterialIntakeDeps {
   fetchImpl?: FetchLike;
   /** Required for any live call; omission fails closed to the fixture. */
   checkSpendCap?: SpendCapCheck;
+  checkOrganizationPolicy?: () => Promise<{ allowModelDrafts: boolean }>;
   /** Resolve {projectId, fileId} to extraction input (storedPhoto.ts). */
   resolvePhoto: (input: {
     projectId: string;
@@ -89,6 +90,7 @@ export async function runMaterialIntake(
     env: deps.env,
     fetchImpl: deps.fetchImpl,
     checkSpendCap: deps.checkSpendCap,
+    checkOrganizationPolicy: deps.checkOrganizationPolicy,
   });
 
   const startedAt = Date.now();

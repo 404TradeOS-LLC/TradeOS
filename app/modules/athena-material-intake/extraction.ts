@@ -175,14 +175,22 @@ export function parseExtractionJson(
   const items: ExtractedMaterialItem[] = [];
   let droppedPrices = 0;
   let droppedItems = 0;
+  let oversizedDescriptions = 0;
   for (const raw of rawItems) {
     if (!isRecord(raw)) {
       droppedItems += 1;
       continue;
     }
     if (PRICE_FIELD_NAMES.some((field) => field in raw)) droppedPrices += 1;
-    const description =
-      typeof raw.description === "string" ? raw.description.trim().slice(0, MAX_DESCRIPTION_CHARS) : "";
+    const fullDescription = typeof raw.description === "string" ? raw.description.trim() : "";
+    // Never silently truncate: a specification past the cap would be
+    // invisible to the Costbook matcher, which could then price a
+    // non-matching stocked item. Reject the line with a warning.
+    if (fullDescription.length > MAX_DESCRIPTION_CHARS) {
+      oversizedDescriptions += 1;
+      continue;
+    }
+    const description = fullDescription;
     const quantity = typeof raw.quantity === "number" ? raw.quantity : NaN;
     const unit = typeof raw.unit === "string" ? raw.unit.trim().slice(0, 16) : "";
     if (
@@ -225,6 +233,11 @@ export function parseExtractionJson(
   }
   if (droppedItems > 0) {
     warnings.push(`${droppedItems} extracted item(s) dropped as invalid`);
+  }
+  if (oversizedDescriptions > 0) {
+    warnings.push(
+      `${oversizedDescriptions} extracted item(s) dropped: description over ${MAX_DESCRIPTION_CHARS} characters (specifications are never truncated before pricing)`,
+    );
   }
 
   // Merge exact duplicates (same description + unit): sum quantities,
@@ -377,12 +390,26 @@ export function createGeminiExtractor(options: GeminiExtractorOptions = {}): Mat
       const usage = isRecord(root.usageMetadata) ? root.usageMetadata : {};
       const inputTokens =
         typeof usage.promptTokenCount === "number" ? usage.promptTokenCount : undefined;
-      const outputTokens =
+      let outputTokens =
         typeof usage.candidatesTokenCount === "number" ||
         typeof usage.thoughtsTokenCount === "number"
           ? (typeof usage.candidatesTokenCount === "number" ? usage.candidatesTokenCount : 0) +
             (typeof usage.thoughtsTokenCount === "number" ? usage.thoughtsTokenCount : 0)
           : undefined;
+      // Aggregate-only usage (blocked prompts): validated total - prompt,
+      // same fallback as athena-kernel/provider.ts.
+      const totalTokens = usage.totalTokenCount;
+      if (
+        outputTokens === undefined &&
+        inputTokens !== undefined &&
+        Number.isSafeInteger(inputTokens) &&
+        inputTokens >= 0 &&
+        typeof totalTokens === "number" &&
+        Number.isSafeInteger(totalTokens) &&
+        totalTokens >= inputTokens
+      ) {
+        outputTokens = totalTokens - inputTokens;
+      }
       const estimatedUsd =
         inputTokens !== undefined && outputTokens !== undefined
           ? (inputTokens * GEMINI_USD_PER_MILLION_INPUT_TOKENS) / 1_000_000 +
@@ -442,6 +469,8 @@ export interface ResolveExtractorOptions {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: FetchLike;
   checkSpendCap?: SpendCapCheck;
+  /** Org model-draft policy; omission or failure fails closed. */
+  checkOrganizationPolicy?: () => Promise<{ allowModelDrafts: boolean }>;
   /**
    * When a live call fails, return the labelled fixture instead of
    * throwing (default true). Set false where the caller would rather
@@ -486,6 +515,16 @@ export async function resolveMaterialIntakeExtractor(
     );
   }
   if (provider.mode !== "google") return fixture("provider-not-google");
+
+  // Organization policy first: an admin pause (allowModelDrafts=false)
+  // or an unreadable policy means no photo/note leaves for Gemini.
+  if (!options.checkOrganizationPolicy) return fixture("organization-policy-unavailable");
+  try {
+    const policy = await options.checkOrganizationPolicy();
+    if (!policy.allowModelDrafts) return fixture("organization-drafts-paused");
+  } catch {
+    return fixture("organization-policy-unavailable");
+  }
 
   // Fail closed: without a wired spend-cap check there is no live call.
   // An omitted seam must never silently become uncapped spend.

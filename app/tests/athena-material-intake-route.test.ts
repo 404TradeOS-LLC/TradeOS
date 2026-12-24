@@ -249,6 +249,7 @@ describe("runMaterialIntake orchestration", () => {
         env: { ...LIVE_ENV, [MATERIAL_INTAKE_LIVE_EXTRACTION_FLAG]: "false" },
         fetchImpl: fetchImpl as never,
         checkSpendCap: async () => ({ reached: false }),
+        checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
         recordUsage,
       },
     );
@@ -271,6 +272,7 @@ describe("runMaterialIntake orchestration", () => {
         env: LIVE_ENV,
         fetchImpl: fetchImpl as never,
         checkSpendCap: async () => ({ reached: false }),
+        checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
         recordUsage,
       },
     );
@@ -298,6 +300,7 @@ describe("runMaterialIntake orchestration", () => {
         env: LIVE_ENV,
         fetchImpl: fetchImpl as never,
         checkSpendCap: async () => ({ reached: true }),
+        checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
         recordUsage: async () => undefined,
       },
     );
@@ -317,6 +320,7 @@ describe("runMaterialIntake orchestration", () => {
         env: LIVE_ENV,
         fetchImpl: fetchImpl as never,
         checkSpendCap: async () => ({ reached: false }),
+        checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
         recordUsage,
       },
     );
@@ -341,6 +345,7 @@ describe("runMaterialIntake orchestration", () => {
         env: LIVE_ENV,
         fetchImpl: fetchImpl as never,
         checkSpendCap: async () => ({ reached: false }),
+        checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
         recordUsage: async () => {
           throw new Error("ledger down");
         },
@@ -375,6 +380,7 @@ describe("dark-flag + mount-order contract", () => {
     expect(controller).toContain("getDailySpendStatus");
     expect(controller).toContain("getMonthlySpendStatus");
     expect(controller).toContain("monthlySpend");
+    expect(controller).toContain("getAthenaOrganizationPolicy");
     expect(controller).toContain("createAthenaGenerationRecord");
     // No estimate/customer/invoice write surface in this slice.
     expect(controller).not.toMatch(/prisma\.(estimate|invoice|customer)/);

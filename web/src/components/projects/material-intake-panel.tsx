@@ -127,7 +127,9 @@ export function MaterialIntakePanel({
             type="button"
             variant={mode === "photo" ? "default" : "outline"}
             size="sm"
-            onClick={() => setMode("photo")}
+            aria-pressed={mode === "photo"}
+            disabled={busy}
+            onClick={() => { setMode("photo"); setDraft(null); setError(null); }}
           >
             Project photo
           </Button>
@@ -135,7 +137,9 @@ export function MaterialIntakePanel({
             type="button"
             variant={mode === "note" ? "default" : "outline"}
             size="sm"
-            onClick={() => setMode("note")}
+            aria-pressed={mode === "note"}
+            disabled={busy}
+            onClick={() => { setMode("note"); setDraft(null); setError(null); }}
           >
             Note text
           </Button>
@@ -154,7 +158,8 @@ export function MaterialIntakePanel({
                 id="material-intake-photo"
                 className="h-10 rounded-md border border-border bg-background px-3 text-sm"
                 value={selectedFileId}
-                onChange={(event) => setFileId(event.target.value)}
+                disabled={busy}
+                onChange={(event) => { setFileId(event.target.value); setDraft(null); setError(null); }}
               >
                 {photos.map((photo) => (
                   <option key={photo.id} value={photo.id}>
@@ -173,7 +178,8 @@ export function MaterialIntakePanel({
               maxLength={4000}
               rows={4}
               placeholder={"e.g.\n40 corner CMU\n6 ton #53 limestone"}
-              onChange={(event) => setNoteText(event.target.value)}
+              disabled={busy}
+              onChange={(event) => { setNoteText(event.target.value); setDraft(null); setError(null); }}
             />
           </div>
         )}

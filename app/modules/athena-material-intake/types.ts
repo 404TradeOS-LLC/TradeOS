@@ -31,6 +31,8 @@ export type ExtractionFallbackReason =
   | "credentials-missing"
   | "spend-cap-reached"
   | "spend-check-failed"
+  | "organization-drafts-paused"
+  | "organization-policy-unavailable"
   | "provider-error";
 
 /** One material line as extracted from a photo or note by the provider. */
