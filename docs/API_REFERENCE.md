@@ -1916,3 +1916,5 @@ reprices through `recalculate()` and snapshots the applied policy version
 and values on the estimate; a stale `policyId` or non-draft estimate is
 409. Manual `pricing-mode`/overhead edits clear the snapshot. Technician
 and portal identities have no policy surface.
+
+Athena transport (2026-12-23, dark by default): `GET /athena/capabilities` includes `transport: {voiceEnabled, photoIntakeEnabled, conversationsEnabled}`. Durable conversation routes — `POST/GET /athena/conversations`, `GET /athena/conversations/:id`, `POST /athena/conversations/:id/turns`, `POST /athena/conversations/:id/archive`, `DELETE /athena/conversations/:id` — return 404 unless `ATHENA_CONVERSATIONS_ENABLED=true`; when enabled they are authenticated, org+user-scoped (forced RLS), turn appends dedupe on `clientTurnId`, archived appends are 409, and delete is hard delete (204). Turn attachments are stored-photo references (bucket + path) only; dictation provenance carries no audio. See docs/athena/roadmap/athena-voice-photo-conversation-transport-design.md.

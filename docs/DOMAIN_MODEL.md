@@ -918,3 +918,12 @@ start at 0% markup (Dec 11 2026); nothing auto-applies.
 ## Document send email (Lane 1, 2026-12-23)
 
 Real email send (Lane 1, 2026-12-23): invoice send, proposal send, and proposal resend queue customer email through the S074 durable outbox (`invoice_sent` / `proposal_sent` kinds, migration `20261224010000_add_document_email_outbox_kinds`), atomic with the status transition in the request transaction. Send refuses 409 with no linked customer email and 503 when email delivery is not configured, before any mutation — no in-app-only fallback. Invoice totals render cent-exact; proposal totals whole dollars from the verified send-gate snapshot with D2 labels verbatim. No portal link or PDF attachment rides the email. Delivery events record `deliveryChannel: "email"` with the outbox id. See [modules/resend-delivery.md](modules/resend-delivery.md).
+## Athena durable conversations (2026-12-23, dark-flagged)
+
+Org+user-scoped multi-turn Athena conversations
+(`20261224030000_add_athena_conversations`, forced RLS) with
+S048 delete-on-request and a 90-day retention ceiling, behind
+`ATHENA_CONVERSATIONS_ENABLED` (routes 404 while dark; nothing
+enabled in any environment). Voice dictation transport carries
+provenance with no audio stored; stored-photo references route into
+material-intake extraction by storage reference only (#870 rule).
