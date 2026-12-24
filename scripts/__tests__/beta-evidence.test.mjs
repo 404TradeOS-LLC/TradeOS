@@ -547,6 +547,10 @@ test("S052 evidence is opt-in, fixture-gated, and cannot pass without explicit r
   assert.match(runner, /S052 admin and inactive-membership evidence/);
   assert.match(capture, /\["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "beta_pdf"\]\.includes\(scenario\)/);
   assert.match(capture, /S052 smoke identity is the owner role/);
+  // Markup Apply must be exact: an active S081 pricing policy adds an
+  // "Apply policy vN" button that a substring match also resolves to.
+  assert.match(capture, /getByRole\("button", \{ name: "Apply", exact: true \}\)/);
+  assert.doesNotMatch(capture, /getByRole\("button", \{ name: "Apply" \}\)/);
   assert.match(capture, /s052-customer-created/);
   assert.match(capture, /s052-customer-service-address/);
   assert.match(capture, /s052-project-reloaded/);
