@@ -51,7 +51,7 @@ export async function ProjectPhotoPanel({
                       Open photo
                     </a>
                     {editable && projectId && (
-                      <form action={deleteProjectFileAction}>
+                      <form action={async (formData) => { await deleteProjectFileAction(formData); }}>
                         <input type="hidden" name="projectId" value={projectId} />
                         <input type="hidden" name="fileId" value={file.id} />
                         <input type="hidden" name="storagePath" value={file.storagePath ?? ""} />
