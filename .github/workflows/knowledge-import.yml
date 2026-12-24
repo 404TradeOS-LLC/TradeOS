@@ -63,17 +63,57 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  import:
-    name: Publish manifest to ${{ inputs.environment }}
-    if: github.ref == 'refs/heads/main'
+  import-staging:
+    name: Publish manifest to staging
+    if: github.ref == 'refs/heads/main' && inputs.environment == 'staging'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: ${{ inputs.environment }}
+    environment: staging
     env:
       CONFIRMATION: ${{ inputs.confirmation }}
       EXPECTED_DIGEST: ${{ inputs.expected_digest }}
       KNOWLEDGE_IMPORTER_DATABASE_URL: ${{ secrets.KNOWLEDGE_IMPORTER_DATABASE_URL }}
       STAGING_DATABASE_ADMIN_URL: ${{ secrets.STAGING_DATABASE_ADMIN_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Install app dependencies (importer CLI)
+        working-directory: app
+        run: npm ci
+
+      - name: Publish manifest and run acceptance
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+          PROVE_DUPLICATE: ${{ inputs.prove_duplicate }}
+        run: |
+          set -euo pipefail
+          args=(--target staging --manifest "$MANIFEST")
+          if [ "$PROVE_DUPLICATE" = "true" ]; then
+            args+=(--prove-duplicate)
+          fi
+          node scripts/knowledge-import-run.mjs "${args[@]}"
+
+  import-production:
+    name: Publish manifest to production
+    if: github.ref == 'refs/heads/main' && inputs.environment == 'production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    env:
+      CONFIRMATION: ${{ inputs.confirmation }}
+      EXPECTED_DIGEST: ${{ inputs.expected_digest }}
+      KNOWLEDGE_IMPORTER_DATABASE_URL: ${{ secrets.KNOWLEDGE_IMPORTER_DATABASE_URL }}
       DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,12 +135,11 @@ jobs:
 
       - name: Publish manifest and run acceptance
         env:
-          TARGET: ${{ inputs.environment }}
           MANIFEST: ${{ inputs.manifest }}
           PROVE_DUPLICATE: ${{ inputs.prove_duplicate }}
         run: |
           set -euo pipefail
-          args=(--target "$TARGET" --manifest "$MANIFEST")
+          args=(--target production --manifest "$MANIFEST")
           if [ "$PROVE_DUPLICATE" = "true" ]; then
             args+=(--prove-duplicate)
           fi

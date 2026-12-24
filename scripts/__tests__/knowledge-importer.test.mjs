@@ -44,7 +44,8 @@ test("knowledge-import workflow is dispatch-only, main-only, environment-gated",
   assert.doesNotMatch(importWorkflow, /^\s+push:/m);
   assert.doesNotMatch(importWorkflow, /schedule:/);
   assert.match(importWorkflow, /github\.ref == 'refs\/heads\/main'/);
-  assert.match(importWorkflow, /environment: \$\{\{ inputs\.environment \}\}/);
+  assert.match(importWorkflow, /environment: staging/);
+  assert.match(importWorkflow, /environment: production/);
   assert.match(importWorkflow, /secrets\.KNOWLEDGE_IMPORTER_DATABASE_URL/);
   assert.match(importWorkflow, /scripts\/knowledge-import-run\.mjs/);
 });
