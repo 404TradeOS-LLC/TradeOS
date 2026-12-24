@@ -247,6 +247,28 @@ describe("F3 supplier price refresh fetcher", () => {
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
+  it("retries a throttled Jones & Sons fetch instead of failing the row", async () => {
+    let calls = 0;
+    const fetchFn = jest.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return { ok: false, status: 429, text: async () => "Too Many Requests" };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            title: '8" 3 Hole Block',
+            variants: [{ title: "Default Title", price: 256, available: true }],
+          }),
+      };
+    }) as unknown as typeof fetch;
+    const outcome = await refreshSupplierPrice(jonesRow, { now, fetchFn });
+    expect(outcome).toMatchObject({ status: "verified", price: 2.56 });
+    expect(calls).toBe(2);
+  });
+
   it("does not match a feet title against the inches version of the same numbers", async () => {
     // 10′ x 100′ sheeting vs a 10″ x 100″ product: stripping ′/″ as
     // punctuation would make these titles identical and verify the

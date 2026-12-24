@@ -448,6 +448,41 @@ async function refreshMenards(
  * every catalog handle is charset-validated before it can be
  * interpolated into a fetch URL, so this is not an SSRF primitive.
  */
+/**
+ * Jones & Sons is a small retailer storefront and a full-baseline run
+ * fetches it sequentially a few hundred times; a transient 429/5xx or
+ * network error must not fail a whole collection (catalog failures
+ * are cached per run) or a product row. Retry twice with backoff on
+ * throw, 429, or 5xx; any other status returns immediately so a real
+ * 404 still fails closed as fetch_failed.
+ */
+async function fetchJonesWithRetry(fetchFn: typeof fetch, url: string): Promise<Response> {
+  const backoffMs = [500, 2000];
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= backoffMs.length; attempt += 1) {
+    try {
+      const response = await fetchFn(url, {
+        headers: { accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (response.ok || (response.status !== 429 && response.status < 500)) {
+        return response;
+      }
+      if (attempt === backoffMs.length) {
+        return response;
+      }
+    } catch (error) {
+      lastError = error;
+      if (attempt === backoffMs.length) {
+        throw error;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, backoffMs[attempt]));
+  }
+  throw lastError instanceof Error ? lastError : new Error("Jones & Sons fetch failed.");
+}
+
 async function fetchJonesCollectionCatalog(
   collectionHandle: string,
   fetchFn: typeof fetch
@@ -462,11 +497,7 @@ async function fetchJonesCollectionCatalog(
       `?limit=${CATALOG_PAGE_SIZE}&page=${page}`;
     let payload: unknown;
     try {
-      const response = await fetchFn(catalogUrl, {
-        headers: { accept: "application/json" },
-        redirect: "error",
-        signal: AbortSignal.timeout(15_000),
-      });
+      const response = await fetchJonesWithRetry(fetchFn, catalogUrl);
       if (!response.ok) {
         return {
           ok: false,
@@ -628,11 +659,7 @@ async function refreshJonesAndSons(
   const productUrl = `https://jonesandsons.com/products/${handle}`;
   let payload: unknown;
   try {
-    const response = await fetchFn(`${productUrl}.js`, {
-      headers: { accept: "application/json" },
-      redirect: "error",
-      signal: AbortSignal.timeout(15_000),
-    });
+    const response = await fetchJonesWithRetry(fetchFn, `${productUrl}.js`);
     if (!response.ok) {
       return unverifiable("fetch_failed", `Jones & Sons product fetch returned HTTP ${response.status}.`);
     }

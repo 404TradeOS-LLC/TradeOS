@@ -55,6 +55,7 @@ async function main(): Promise<void> {
   // not one per collection-page row (275 rows, 17 collections).
   const jonesCollectionCache: JonesCollectionCatalogCache = new Map();
   const verifiedJonesOutcomes: SupplierPriceRefreshOutcome[] = [];
+  const unverifiableJonesOutcomes: SupplierPriceRefreshOutcome[] = [];
   for (const entry of calendar) {
     let rows = SUPPLIER_PRICES_47802.filter((row) => row.supplierCode === entry.supplierCode);
     if (entry.supplierCode === "JONES_AND_SONS" && jonesLimit !== undefined) {
@@ -70,15 +71,24 @@ async function main(): Promise<void> {
     outcomesBySupplier.set(entry.supplierCode, outcomes);
     if (entry.supplierCode === "JONES_AND_SONS") {
       verifiedJonesOutcomes.push(...outcomes.filter((outcome) => outcome.status === "verified"));
+      unverifiableJonesOutcomes.push(
+        ...outcomes.filter((outcome) => outcome.status === "unverifiable")
+      );
     }
   }
 
   const report = buildScheduledRefreshReport({ now, calendar, outcomesBySupplier });
   const markdown = renderScheduledRefreshMarkdown(report);
   // The JSON artifact carries the verified Jones & Sons rows (the
-  // evidence trail a reviewed PR applies from); blocked/unverifiable
-  // rows are summarized by structured code in the report itself.
-  const payload = { ...report, verifiedJonesAndSons: verifiedJonesOutcomes };
+  // evidence trail a reviewed PR applies from) and the unverifiable
+  // Jones & Sons rows with their structured codes/messages (the
+  // worklist the applying lane triages); blocked rows are summarized
+  // by structured code in the report itself.
+  const payload = {
+    ...report,
+    verifiedJonesAndSons: verifiedJonesOutcomes,
+    unverifiableJonesAndSons: unverifiableJonesOutcomes,
+  };
 
   if (outPath) {
     writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`);
