@@ -115,6 +115,16 @@ function check(name, condition, message) {
   checks[name] = true;
 }
 
+// Budget verdicts record-and-continue: a breach in one budget must not
+// abort sampling of the rest, or the retained report carries missing
+// verdicts instead of the full 12-budget picture (run 51493838965).
+// The final missing-checks gate still fails the run on any breach.
+const checkProblems = [];
+function recordCheck(name, condition, message) {
+  checks[name] = condition === true;
+  if (!condition) checkProblems.push(message);
+}
+
 const api = createApi(parsedBaseUrl);
 const budgetById = new Map(EXPECTED_PERFORMANCE_BUDGETS.map((budget) => [budget.budget, budget]));
 
@@ -222,7 +232,7 @@ try {
     }
     journeyVerdicts.push(recordVerdict(budget, samples, statuses));
   }
-  check(
+  recordCheck(
     "journeyBudgetsPassed",
     journeyVerdicts.every((verdict) => verdict.status === "pass" && verdict.statuses.every((s) => s === 200)),
     `journey budget failures: ${journeyVerdicts.filter((v) => v.status !== "pass" || v.statuses.some((s) => s !== 200)).map(verdictProblem).join("; ")}`,
@@ -239,7 +249,7 @@ try {
     coldStatuses.push(sample.status);
   }
   const coldVerdict = recordVerdict("costbook-search-cold", coldSamples, coldStatuses);
-  check(
+  recordCheck(
     "costbookColdBudgetPassed",
     coldVerdict.status === "pass" && coldStatuses.every((s) => s === 200),
     verdictProblem(coldVerdict),
@@ -254,7 +264,7 @@ try {
     warmStatuses.push(sample.status);
   }
   const warmVerdict = recordVerdict("costbook-search-warm", warmSamples, warmStatuses);
-  check(
+  recordCheck(
     "costbookWarmBudgetPassed",
     warmVerdict.status === "pass" && warmStatuses.every((s) => s === 200),
     verdictProblem(warmVerdict),
@@ -272,7 +282,7 @@ try {
     }
   }
   const concurrentVerdict = recordVerdict("costbook-search-concurrent", concurrentSamples, concurrentStatuses);
-  check(
+  recordCheck(
     "costbookConcurrentBudgetPassed",
     concurrentVerdict.status === "pass" && concurrentStatuses.every((s) => s === 200),
     verdictProblem(concurrentVerdict),
@@ -301,7 +311,7 @@ try {
     }
     renderedVerdicts.push(recordVerdict(budgetId, samples, statuses));
   }
-  check(
+  recordCheck(
     "renderedLoadingBudgetsPassed",
     renderedVerdicts.every((verdict) => verdict.status === "pass" && verdict.statuses.every((s) => s === 200)),
     `rendered loading failures: ${renderedVerdicts.filter((v) => v.status !== "pass" || v.statuses.some((s) => s !== 200)).map(verdictProblem).join("; ")}`,
@@ -310,17 +320,17 @@ try {
   // Threshold semantics fail closed: a forced breach is a breach, and a
   // below-floor sample set is no_data even when every sample is fast.
   report.thresholdFixtures = forcedThresholdFixtures();
-  check(
+  recordCheck(
     "forcedBreachFailsClosed",
     report.thresholdFixtures.forcedBreach.status === "breach",
     `forced-breach fixture status is ${report.thresholdFixtures.forcedBreach.status}, expected breach`,
   );
-  check(
+  recordCheck(
     "belowFloorIsNoData",
     report.thresholdFixtures.belowFloor.status === "no_data",
     `below-floor fixture status is ${report.thresholdFixtures.belowFloor.status}, expected no_data`,
   );
-  check(
+  recordCheck(
     "instanceColdGapRecorded",
     report.gaps.length === 1 && report.gaps[0].code === INSTANCE_COLD_GAP.code,
     "instance-cold gap record was not retained exact",
@@ -334,7 +344,7 @@ try {
   // Leakage-negative on the retained report itself: no search terms, no
   // query strings, no owner email beyond the masked identity.
   const serialized = JSON.stringify(report);
-  check(
+  recordCheck(
     "reportLeakageNegative",
     !serialized.includes(ownerEmail) &&
       !serialized.includes("cost-items/search") &&
@@ -344,7 +354,7 @@ try {
 
   const missing = Object.entries(checks).filter(([, passed]) => passed !== true).map(([name]) => name);
   if (missing.length > 0) {
-    throw new Error(`S094 checks did not all pass: ${missing.join(", ")}`);
+    throw new Error(`S094 checks did not all pass: ${missing.join(", ")} — ${checkProblems.join("; ")}`);
   }
   report.result = "PASS";
 } catch (error) {

@@ -2172,6 +2172,10 @@ test("S094 evidence is opt-in, staging-only, and cannot pass without exact budge
   assert.match(s094PerformanceLib, /costbook-instance-cold-not-seedable/);
   assert.match(validator, /instance-cold gap was not recorded exact/);
   assert.match(s094Performance, /s094-performance-report\.json/);
+  // Budget breaches record-and-continue so all 12 verdicts are sampled;
+  // only identity/registry checks abort early.
+  assert.match(s094Performance, /function recordCheck/);
+  assert.match(s094Performance, /recordCheck\(\s*"journeyBudgetsPassed"/);
   assert.match(validator, /s094-performance-report\.json/);
   assert.match(validator, /S094 performance report is stale or belongs to another run/);
   assert.match(validator, /S094 certification requires exact SHA correlation/);
