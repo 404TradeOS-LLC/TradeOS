@@ -10,3 +10,7 @@ export function isAthenaKernelEnabled(env: NodeJS.ProcessEnv = process.env): boo
 export function isAthenaObservabilityEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return getAthenaFlags(env).observabilityEnabled;
 }
+
+export function isAthenaWebResearchEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return getAthenaFlags(env).webResearchEnabled;
+}

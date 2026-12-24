@@ -19,6 +19,8 @@ The model-draft policy is read before provider delivery. Context assembly, autho
 
 ## Athena deployment configuration
 
+Material intake (2026-12-24, dark, PR #1599) does not assemble Athena context: `POST /api/v1/athena/material-intake/extract` is a bounded extraction call (stored photo or note text in, review-only draft out) gated by `ATHENA_PHOTO_INTAKE_ENABLED` + `ATHENA_MATERIAL_INTAKE_LIVE_EXTRACTION_ENABLED`, reported on capabilities as `transport.photoIntakeEnabled` / `transport.materialIntakeLiveExtractionEnabled`. It gathers no context sections, invokes no tools, and writes no domain records; its only persistence is the generation-run usage ledger entry for a live call.
+
 Deployment draft availability is resolved independently of context assembly. The configuration snapshot contains no context, actor identity, or credential value. The resolved deployment adapter controls delivery of the context already admitted by the kernel. The authenticated capability response exposes draft configuration without assembling context. Context providers continue to apply their existing scope and disclosure rules.
 
 ## Required Context Sections
@@ -508,3 +510,5 @@ Note (2026-12-17): dispatch context claims now also present through dispatch-nou
 Note (2026-12-19, bug-class audit Step 3): kernel claim/plan validation failures and audit/telemetry flush failures now server-log the sanitized cause with org/request context before the unchanged safe validation error or best-effort swallow. Context assembly, admission, and claim semantics are unchanged, and no prompt/response or customer content is logged. See docs/CURRENT_STATE.md.
 
 Note (2026-12-23, durable multi-turn, dark): conversation turns can now persist org+user-scoped (`athena_conversation_turns`, forced RLS) behind `ATHENA_CONVERSATIONS_ENABLED`, and `buildContextWindow()` in `app/modules/athena-transport/service.ts` bounds provider context to the newest 20 turns / 12,000 chars with truncation reported. The kernel does not consume the window yet — `/chat` still sees a single message until the chat-integration slice. See docs/athena/roadmap/athena-voice-photo-conversation-transport-design.md.
+
+Note (2026-12-24, web-research Slice S-A, dark): policy only — `app/modules/athena-kernel/webResearchPolicy.ts` encodes the approved Dec 23 design (automatic on corpus miss, hybrid grounding + server source-tier filter, 30-day expiry, 25% of $1/org/day + 20/day/org fail-closed, no shared cross-org cache, D2 label verbatim) behind `ATHENA_WEB_RESEARCH_ENABLED` (default OFF) and per-org `allowWebResearch` opt-in (default OFF). No grounding call, tool, or finding store exists yet (S-B); nothing is enabled in production. See docs/athena/roadmap/athena-web-research-design.md.

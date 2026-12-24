@@ -8,23 +8,31 @@ import { buildAthenaSecurityAuditEvent } from "../athena-audit/securityEvents";
 import { createPrismaAthenaAuditStore } from "../athena-audit/store";
 
 const key = "athenaOrganizationPolicy";
+// Web-research Slice S-A: allowWebResearch is the per-org opt-in (default
+// OFF). Stored policies written before S-A have no such field and must keep
+// parsing — hence .default(false) on read. The write field is optional so
+// existing clients (Settings drafts toggle) keep working and, critically,
+// cannot silently reset an owner's web-research opt-in: an omitted field
+// preserves the current value in updateAthenaOrganizationPolicy below.
 const policySchema = z.object({
   version: z.literal(1),
   revision: z.number().int().positive(),
   allowModelDrafts: z.boolean(),
+  allowWebResearch: z.boolean().default(false),
 }).strict();
 
 export const athenaOrganizationPolicyWriteSchema = z.object({
   version: z.literal(1),
   expectedRevision: z.number().int().nonnegative(),
   allowModelDrafts: z.boolean(),
+  allowWebResearch: z.boolean().optional(),
 }).strict();
 
 export type AthenaOrganizationPolicy = z.infer<typeof policySchema>;
 
 function readPolicy(settingsJson: Prisma.JsonValue | undefined): AthenaOrganizationPolicy {
   if (settingsJson === null || typeof settingsJson !== "object" || Array.isArray(settingsJson) || !(key in settingsJson)) {
-    return { version: 1, revision: 0, allowModelDrafts: true };
+    return { version: 1, revision: 0, allowModelDrafts: true, allowWebResearch: false };
   }
   const result = policySchema.safeParse(settingsJson[key]);
   if (!result.success) throw new ApiError(503, "Athena organization policy could not be read.");
@@ -66,6 +74,7 @@ export function updateAthenaOrganizationPolicy(
       version: 1,
       revision: current.revision + 1,
       allowModelDrafts: input.allowModelDrafts,
+      allowWebResearch: input.allowWebResearch ?? current.allowWebResearch,
     };
     const document = prior && typeof prior === "object" && !Array.isArray(prior) ? prior : {};
     const settingsJson = { ...document, [key]: policy } as Prisma.InputJsonValue;
@@ -81,7 +90,8 @@ export function updateAthenaOrganizationPolicy(
       outcome: "succeeded",
       metadata: {
         eventSource: "athena_organization_policy",
-        decision: policy.allowModelDrafts ? "allow_model_drafts" : "pause_model_drafts",
+        decision: (policy.allowModelDrafts ? "allow_model_drafts" : "pause_model_drafts") +
+          (policy.allowWebResearch ? "+allow_web_research" : ""),
         policyRevision: policy.revision,
       },
     }));

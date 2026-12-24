@@ -1,14 +1,31 @@
-import type { MaterialIntakeExtraction, MaterialIntakeExtractor } from "./types";
+import type {
+  ExtractionFallbackReason,
+  MaterialIntakeExtraction,
+  MaterialIntakeExtractor,
+} from "./types";
 
 /**
- * Sample inputs for prototype proof. These stand in for provider extraction
- * output (Gemini photo/note reading) so proof runs with zero model spend
- * and touches no real customer, estimate, or invoice record.
+ * Sample inputs for prototype proof and the labelled fallback when live
+ * extraction is off/unconfigured/over-cap/failing. These stand in for
+ * provider extraction output (Gemini photo/note reading) so proof runs
+ * with zero model spend and touches no real customer, estimate, or
+ * invoice record.
+ *
+ * Honesty contract: fixture output is SAMPLE data, not the user's photo
+ * or note. Every fixture extraction carries provenance "fixture", the
+ * fallback reason, and a warning saying so; any UI showing it must label
+ * it as sample data. It must never be presented as extracted from the
+ * user's input.
  */
+
+export const FIXTURE_WARNING =
+  "sample fixture data — live extraction did not run; this is not from your photo or note";
 
 /** Sample jobsite photo: driveway base + block wall, one unmatchable item. */
 export const SAMPLE_PHOTO_EXTRACTION: MaterialIntakeExtraction = {
   source: "jobsite_photo",
+  provenance: "fixture",
+  warnings: [FIXTURE_WARNING],
   items: [
     {
       description: "#53 Crushed Limestone Base (1-1/2\" to Dust)",
@@ -38,6 +55,8 @@ export const SAMPLE_PHOTO_EXTRACTION: MaterialIntakeExtraction = {
 /** Sample handwritten note transcription. */
 export const SAMPLE_NOTE_EXTRACTION: MaterialIntakeExtraction = {
   source: "handwritten_note",
+  provenance: "fixture",
+  warnings: [FIXTURE_WARNING],
   items: [
     {
       description: "8\" Corner CMU Combination Unit (8x8x16)",
@@ -56,8 +75,23 @@ export const SAMPLE_NOTE_EXTRACTION: MaterialIntakeExtraction = {
   unquantifiedNotes: ["Note says 'check gate swing before ordering hardware'."],
 };
 
+export function fixtureExtraction(
+  source: MaterialIntakeExtraction["source"],
+  fallbackReason: ExtractionFallbackReason = "flag-off",
+): MaterialIntakeExtraction {
+  const base = source === "jobsite_photo" ? SAMPLE_PHOTO_EXTRACTION : SAMPLE_NOTE_EXTRACTION;
+  // Deep-copy items so a caller mutating a draft cannot corrupt the fixture.
+  return {
+    ...base,
+    items: base.items.map((item) => ({ ...item })),
+    unquantifiedNotes: [...base.unquantifiedNotes],
+    warnings: [...base.warnings],
+    fallbackReason,
+  };
+}
+
 export const fixtureExtractor: MaterialIntakeExtractor = {
   async extract({ source }) {
-    return source === "jobsite_photo" ? SAMPLE_PHOTO_EXTRACTION : SAMPLE_NOTE_EXTRACTION;
+    return fixtureExtraction(source);
   },
 };

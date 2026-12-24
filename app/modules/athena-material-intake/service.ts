@@ -18,9 +18,45 @@ export const MIN_COSTBOOK_MATCH_SCORE = 75;
 export const STALE_LABEL = "stale price — confirm before quoting";
 export const UNVERIFIED_LABEL = "unverified — reference data, confirm before quoting";
 export const UNMATCHED_LABEL = "no Costbook match — unpriced, needs manual pricing";
+export const UNIT_MISMATCH_LABEL =
+  "Costbook match is in a different unit — unpriced, needs manual pricing";
 export const SPEC_CONFLICT_LABEL =
   "specification conflict — no compatible Costbook match, unpriced, needs manual pricing";
 export const LOW_CONFIDENCE_LABEL = "low extraction confidence — verify quantity";
+
+/**
+ * Unit synonyms that are exact renames, never conversions. SF vs SQ
+ * (100 SF = 1 SQ) and GAL vs a 5-gallon bucket price are conversions and
+ * deliberately absent: a unit mismatch stays an unpriced gap rather than
+ * a silently converted price (the Dec 14 GAL fetcher lesson).
+ */
+const UNIT_SYNONYMS: Record<string, string> = {
+  EACH: "EA",
+  TONS: "TON",
+  SQUARE: "SQ",
+  SQUARES: "SQ",
+  "LINEAR FEET": "LF",
+  "LINEAR FOOT": "LF",
+  "SQUARE FEET": "SF",
+  "SQUARE FOOT": "SF",
+  GALLON: "GAL",
+  GALLONS: "GAL",
+  BAGS: "BAG",
+  BOXES: "BOX",
+  SETS: "SET",
+  KITS: "KIT",
+  PACKS: "PACK",
+  CANS: "CAN",
+  PAIRS: "PAIR",
+  HOURS: "HR",
+  HOUR: "HR",
+};
+
+export function normalizeUnit(unit: string): string {
+  // Costbook price units arrive as both "EA" and "$/EA" in the baseline.
+  const cleaned = unit.trim().toUpperCase().replace(/^\$\//, "").replace(/\.$/, "");
+  return UNIT_SYNONYMS[cleaned] ?? cleaned;
+}
 
 function ageDays(observedAt: string, now: Date): number {
   const observed = new Date(`${observedAt}T00:00:00Z`).getTime();
@@ -138,18 +174,37 @@ function specsCompatible(requested: MaterialSpecs, candidate: MaterialSpecs): bo
   return true;
 }
 
+interface ScoredObservation {
+  observation: SupplierPriceObservation;
+  score: number;
+  age: number;
+  unitCompatible: boolean;
+}
+
+/**
+ * Costbook mapping. Fresh wins: among unit-compatible observations at or
+ * above the match bar, a current (≤90-day) price always beats a stale
+ * one — stale is a labelled fallback only, never preferred over fresh
+ * evidence. Within the same freshness class: higher match score, then
+ * newest observation. If only unit-mismatched matches clear the bar, the
+ * line is an unpriced gap (no silent unit conversion). Candidates whose
+ * stated specifications conflict with (or fail to confirm) the extracted
+ * specs are rejected first (#1513 spec-conflict guard), so a wrong
+ * variant never inherits a stocked variant's price.
+ */
 function bestCostbookMatch(
-  description: string,
+  item: ExtractedMaterialItem,
   observations: readonly SupplierPriceObservation[],
-): { match: SupplierPriceObservation | null; specConflict: boolean } {
-  const requestedSpecs = parseMaterialSpecs(description);
-  let best: SupplierPriceObservation | null = null;
-  let bestScore = 0;
+  now: Date,
+): { match: ScoredObservation | null; unitMismatchOnly: boolean; specConflict: boolean } {
+  const itemUnit = normalizeUnit(item.unit);
+  const requestedSpecs = parseMaterialSpecs(item.description);
+  const scored: ScoredObservation[] = [];
   let specConflict = false;
   for (const observation of observations) {
     const score = Math.max(
-      scoreNameMatch(description, observation.materialName),
-      scoreNameMatch(description, observation.productName),
+      scoreNameMatch(item.description, observation.materialName),
+      scoreNameMatch(item.description, observation.productName),
     );
     if (score < MIN_COSTBOOK_MATCH_SCORE) continue;
     const candidateSpecs = parseMaterialSpecs(
@@ -159,12 +214,29 @@ function bestCostbookMatch(
       specConflict = true;
       continue;
     }
-    if (score > bestScore) {
-      best = observation;
-      bestScore = score;
-    }
+    scored.push({
+      observation,
+      score,
+      age: ageDays(observation.observedAt, now),
+      unitCompatible: normalizeUnit(observation.unit) === itemUnit,
+    });
   }
-  return { match: best, specConflict: best === null && specConflict };
+  const compatible = scored.filter((entry) => entry.unitCompatible);
+  if (compatible.length === 0) {
+    return {
+      match: null,
+      unitMismatchOnly: scored.length > 0,
+      specConflict: scored.length === 0 && specConflict,
+    };
+  }
+  compatible.sort((a, b) => {
+    const aStale = a.age > MATERIAL_PRICE_CURRENT_DAYS ? 1 : 0;
+    const bStale = b.age > MATERIAL_PRICE_CURRENT_DAYS ? 1 : 0;
+    if (aStale !== bStale) return aStale - bStale;
+    if (a.score !== b.score) return b.score - a.score;
+    return a.age - b.age;
+  });
+  return { match: compatible[0], unitMismatchOnly: false, specConflict: false };
 }
 
 function draftLine(
@@ -173,22 +245,28 @@ function draftLine(
   now: Date,
 ): DraftMaterialLine {
   const wastePct = item.wastePct ?? DEFAULT_WASTE_PCT;
-  // Epsilon guard: 100 * 1.10 is 110.00000000000001 in binary floating
-  // point, and a bare Math.ceil would bill a phantom 111th purchase unit.
+  // Epsilon guard: 50 * 1.10 is 55.00000000000001 in float, and a bare
+  // ceil would order a whole extra purchase unit (eval MI-008).
   const quantityWithWaste = Math.ceil(item.quantity * (1 + wastePct / 100) - 1e-9);
   const labels: string[] = [];
   if (item.confidence < LOW_CONFIDENCE_THRESHOLD) labels.push(LOW_CONFIDENCE_LABEL);
 
-  const { match, specConflict } = bestCostbookMatch(item.description, observations);
+  const base = {
+    description: item.description,
+    quantity: item.quantity,
+    unit: normalizeUnit(item.unit),
+    wastePct,
+    quantityWithWaste,
+    confidence: item.confidence,
+    ...(item.evidence ? { evidence: item.evidence } : {}),
+  };
+
+  const { match, unitMismatchOnly, specConflict } = bestCostbookMatch(item, observations, now);
   if (!match) {
-    labels.push(UNMATCHED_LABEL);
+    labels.push(unitMismatchOnly ? UNIT_MISMATCH_LABEL : UNMATCHED_LABEL);
     if (specConflict) labels.push(SPEC_CONFLICT_LABEL);
     return {
-      description: item.description,
-      quantity: item.quantity,
-      unit: item.unit,
-      wastePct,
-      quantityWithWaste,
+      ...base,
       priceState: "unmatched",
       unitPrice: null,
       priceUnit: null,
@@ -198,26 +276,23 @@ function draftLine(
     };
   }
 
-  const age = ageDays(match.observedAt, now);
+  const { observation, score, age } = match;
   const stale = age > MATERIAL_PRICE_CURRENT_DAYS;
   if (stale) labels.push(STALE_LABEL, UNVERIFIED_LABEL);
 
   return {
-    description: item.description,
-    quantity: item.quantity,
-    unit: item.unit,
-    wastePct,
-    quantityWithWaste,
+    ...base,
     priceState: stale ? "stale" : "current",
-    unitPrice: match.price,
-    priceUnit: match.unit,
-    lineTotal: Math.round(quantityWithWaste * match.price * 100) / 100,
+    unitPrice: observation.price,
+    priceUnit: observation.unit,
+    lineTotal: Math.round(quantityWithWaste * observation.price * 100) / 100,
     costbookTrace: {
-      supplier: match.supplier,
-      productKey: match.productKey,
-      productName: match.productName,
-      observedAt: match.observedAt,
+      supplier: observation.supplier,
+      productKey: observation.productKey,
+      productName: observation.productName,
+      observedAt: observation.observedAt,
       ageDays: age,
+      matchScore: score,
     },
     labels,
   };
@@ -226,8 +301,9 @@ function draftLine(
 /**
  * Build a review-only draft material list from an extraction. Pure and
  * read-only: prices come only from Costbook supplier observations, stale
- * lines are labelled, unmatched lines stay unpriced, and nothing is
- * written to any estimate, customer, or invoice record.
+ * lines are labelled (D2), unmatched lines stay unpriced, and nothing is
+ * written to any estimate, customer, or invoice record. A draft list
+ * reaches a customer-facing estimate only after human review.
  */
 export function buildDraftMaterialList(
   extraction: MaterialIntakeExtraction,
@@ -240,6 +316,9 @@ export function buildDraftMaterialList(
     source: extraction.source,
     requiresReview: true,
     customerFacing: false,
+    provenance: extraction.provenance,
+    ...(extraction.fallbackReason ? { fallbackReason: extraction.fallbackReason } : {}),
+    warnings: [...extraction.warnings],
     lines,
     unquantifiedNotes: extraction.unquantifiedNotes,
     pricedSubtotal:

@@ -42,6 +42,7 @@ jest.mock("../modules/athena-kernel/configuration", () => ({
       routerPlannerEnabled: false,
       actionEngineEnabled: false,
       observabilityEnabled: false,
+      webResearchEnabled: false,
     },
     dailySpendCapUsd: 1,
     draftCapability: { state: "effective", provider: "fake" },
@@ -133,7 +134,7 @@ describe("Athena chat route split (Fluid PR-4)", () => {
     expect(response.body).toEqual({
       kernelEnabled: true,
       draftConfiguration: { version: 1, state: "effective", provider: "fake" },
-      transport: { conversationsEnabled: false, photoIntakeEnabled: false, voiceEnabled: false },
+      transport: { conversationsEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, voiceEnabled: false },
     });
     expect(handleRequest).not.toHaveBeenCalled();
     expect(databaseSessionSpy).not.toHaveBeenCalled();
