@@ -3,6 +3,8 @@ import { Prisma } from "@prisma/client";
 import { getAuthClient } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { verifyPassword } from "../../backend/auth/password";
+import { signAuthToken } from "../../backend/auth/jwt";
+import { normalizeRole } from "../../domain";
 import {
   getDatabaseTransactionMaxWait,
   getDatabaseTransactionTimeout,
@@ -54,6 +56,8 @@ const CHALLENGE_TTL_MS = 5 * 60_000;
 const MFA_SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
 const MAX_PENDING_ATTEMPTS = 5;
 const MAX_CHALLENGE_ATTEMPTS = 5;
+/** Matches AuthService's local refresh-token lifetime. */
+const LOCAL_REFRESH_TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 
 export type SecurityNotice =
   | "totp_enrolled"
@@ -182,10 +186,30 @@ export type VerifyCodeResult =
 export async function verifyCodeInTransaction(
   transaction: Tx,
   user: { id: string; email: string },
-  credential: CredentialRow,
+  staleCredential: CredentialRow,
   code: string,
   options: { allowRecoveryCode?: boolean; orgId?: string | null } = {},
 ): Promise<VerifyCodeResult> {
+  // Serialize verification per credential BEFORE reading replay/lockout
+  // state: without the row lock, overlapping requests (e.g. two distinct
+  // login challenges on different API instances) both read the same
+  // lastUsedStep/failedAttempts, both accept one code, and the later
+  // unconditional update wins — replay succeeds and failure increments
+  // are lost. The caller's snapshot is therefore only an identity hint;
+  // all verification state comes from the fresh read under the lock.
+  // The credential write policy is self-only FOR ALL, so FOR UPDATE is
+  // permitted for the bound app.user_id.
+  await transaction.$queryRaw(Prisma.sql`
+    select id from user_totp_credentials
+    where id = ${staleCredential.id}::uuid and user_id = ${user.id}::uuid
+    for update
+  `);
+  const credential = await transaction.userTotpCredential.findUnique({
+    where: { id: staleCredential.id },
+  });
+  if (!credential || credential.userId !== user.id) {
+    return { ok: false, reason: "not_enrolled" };
+  }
   const now = new Date();
   if (!credential.enabledAt) return { ok: false, reason: "not_enrolled" };
   if (credential.lockedUntil && credential.lockedUntil > now) {
@@ -366,7 +390,7 @@ function requireEnrollmentEnabled(): void {
 async function loadUser(transaction: Tx, userId: string) {
   const user = await transaction.appUser.findUnique({
     where: { id: userId },
-    select: { id: true, email: true, passwordHash: true, isActive: true },
+    select: { id: true, email: true, passwordHash: true, isActive: true, authSubject: true, fullName: true },
   });
   if (!user || !user.isActive) throw new ApiError(403, "Authenticated user is not provisioned");
   return user;
@@ -550,6 +574,40 @@ export class TotpService {
           }),
         };
       }
+      // Local plane (no Supabase session_id, local password account): the
+      // caller's JWT carries neither sessionId nor mfa:true, and
+      // revokeOtherSessions below kills its refresh token — without a
+      // replacement the user is stranded behind mfa_required with no
+      // recoverable session. Resolve everything needed to mint a verified
+      // local session BEFORE mutating, so a failure here leaves the
+      // pending enrollment retryable instead of stranding the account.
+      // Supabase-plane callers keep the sessionId proof path below.
+      const isLocalPlane = !sessionId && Boolean(user.passwordHash);
+      let localSessionContext: { membershipId: string; role: string; orgName: string; secret: string } | null = null;
+      if (isLocalPlane) {
+        const secret = process.env.AUTH_JWT_SECRET;
+        const membership = await transaction.organizationMembership.findFirst({
+          where: { userId, orgId, status: "active" },
+          select: { id: true, role: true },
+        });
+        const organization = await transaction.organization.findUnique({
+          where: { id: orgId },
+          select: { name: true },
+        });
+        if (!secret || !membership || !organization) {
+          return {
+            error: new ApiError(503, "Two-factor authentication is temporarily unavailable.", {
+              code: "mfa_unavailable",
+            }),
+          };
+        }
+        localSessionContext = {
+          membershipId: membership.id,
+          role: membership.role,
+          orgName: organization.name,
+          secret,
+        };
+      }
       const now = new Date();
       await transaction.userTotpCredential.update({
         where: { id: credential.id },
@@ -570,6 +628,40 @@ export class TotpService {
       const keepHash = sessionId ? hashOpaqueValue(sessionId) : null;
       await revokeOtherSessions(transaction, userId, keepHash);
       if (sessionId) await this.markSessionVerifiedInTransaction(transaction, userId, sessionId);
+      // Mint the replacement verified local session in the same
+      // transaction, after revocation, so the confirming user keeps a
+      // usable session (mfa:true JWT + mfa-verified refresh chain — the
+      // same shape AuthService.loginTotp issues). The raw refresh token
+      // is returned once to the caller; only its hash is stored.
+      let session: { token: string; refreshToken: string } | undefined;
+      if (localSessionContext) {
+        const refreshToken = crypto.randomBytes(32).toString("hex");
+        await transaction.authRefreshToken.create({
+          data: {
+            orgId,
+            userId,
+            membershipId: localSessionContext.membershipId,
+            tokenHash: hashOpaqueValue(refreshToken),
+            expiresAt: new Date(now.getTime() + LOCAL_REFRESH_TOKEN_TTL_MS),
+            mfaVerifiedAt: now,
+          },
+        });
+        session = {
+          token: signAuthToken(
+            {
+              sub: user.authSubject,
+              email: user.email,
+              orgId,
+              role: normalizeRole(localSessionContext.role),
+              mfa: true,
+              iss: process.env.AUTH_ISSUER,
+              aud: process.env.AUTH_AUDIENCE,
+            },
+            localSessionContext.secret,
+          ),
+          refreshToken,
+        };
+      }
       const noticeQueued = await queueSecurityNotice(transaction, user, wasReplace ? "totp_replaced" : "totp_enrolled");
       await auditSecurityEvent(transaction, {
         userId,
@@ -578,10 +670,16 @@ export class TotpService {
         outcome: "success",
         metadata: { noticeQueued },
       });
-      return { recoveryCodes };
+      return { recoveryCodes, session };
     });
     if ("error" in result && result.error) throw result.error;
-    return { enabled: true, recoveryCodes: result.recoveryCodes };
+    return {
+      enabled: true,
+      recoveryCodes: result.recoveryCodes,
+      // Present only for local-plane confirms: the web action installs
+      // these as httpOnly cookies and never exposes them to the client.
+      ...(result.session ? { session: result.session } : {}),
+    };
   }
 
   /** Replace authenticator: password + current code; old factor stays live until confirm. */
@@ -759,6 +857,16 @@ export class TotpService {
       if (!membership || membership.role !== "owner") {
         return { error: new ApiError(403, "Only the organization owner can change the two-factor policy.") };
       }
+      // Bind the VERIFIED owner role for the rest of this transaction:
+      // organizations_update_policy requires current_app_can_administer(),
+      // which reads app.role — bindUser sets only login_lookup/user_id/
+      // org_id, so without this the policy update matches no eligible row
+      // under the restricted production role and rolls back. The role
+      // comes from the membership row just verified above, never from a
+      // client claim.
+      await transaction.$queryRaw(
+        Prisma.sql`select set_config('app.role', ${membership.role}, true)`,
+      );
       const organization = await transaction.organization.findUnique({
         where: { id: orgId },
         select: { mfaPolicy: true, mfaPolicyGraceDays: true },

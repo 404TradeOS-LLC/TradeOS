@@ -81,7 +81,31 @@ export async function startEnrollmentAction(password: string): Promise<TotpActio
 }
 
 export async function confirmEnrollmentAction(code: string): Promise<TotpActionResult> {
-  return callTotp("/api/v1/account/2fa/enroll/confirm", "POST", { code });
+  const token = await requireToken();
+  try {
+    const result = await apiFetch<{
+      recoveryCodes?: string[];
+      // Local-plane confirms return a fresh verified session: confirming
+      // revokes the old refresh chain and the pre-enrollment JWT carries
+      // no MFA proof, so without installing this the user is stranded
+      // behind mfa_required. Installed as httpOnly cookies here and
+      // never returned to the client component.
+      session?: { token: string; refreshToken: string };
+    }>("/api/v1/account/2fa/enroll/confirm", {
+      method: "POST",
+      token,
+      body: JSON.stringify({ code }),
+      cache: "no-store",
+    });
+    if (result.session) {
+      await setLocalSession(result.session.token, result.session.refreshToken);
+    }
+    return { recoveryCodes: result.recoveryCodes ?? [] };
+  } catch (err) {
+    return {
+      error: actionErrorMessage(err, { action: "totp:confirmEnrollment" }, { fallbackMessage: "Something went wrong. Please try again." }),
+    };
+  }
 }
 
 export async function startReplaceAction(password: string, code: string): Promise<TotpActionResult> {

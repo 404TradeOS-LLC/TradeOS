@@ -2,6 +2,7 @@ import { Router } from "express";
 import { authController } from "../controllers/auth.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { authRateLimit } from "../middleware/authRateLimit";
+import { totpStatusRateLimit } from "../middleware/totpStatusRateLimit";
 
 export const accountRouter = Router();
 
@@ -18,7 +19,11 @@ accountRouter.post("/invites", asyncHandler(authController.invite));
  */
 export const totpRouter = Router();
 
-totpRouter.get("/2fa", authRateLimit, asyncHandler(authController.totpStatus));
+// Status is an ordinary authenticated read (called on every sign-in and
+// Security-page visit): it gets its own per-credential budget so it can
+// never exhaust the shared IP-scoped auth budget login/refresh rely on.
+// Mutating routes below keep the tight authRateLimit.
+totpRouter.get("/2fa", totpStatusRateLimit, asyncHandler(authController.totpStatus));
 totpRouter.post("/2fa/enroll/start", authRateLimit, asyncHandler(authController.totpEnrollStart));
 totpRouter.post("/2fa/enroll/confirm", authRateLimit, asyncHandler(authController.totpEnrollConfirm));
 totpRouter.post("/2fa/replace/start", authRateLimit, asyncHandler(authController.totpReplaceStart));
