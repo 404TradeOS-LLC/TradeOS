@@ -138,3 +138,26 @@ DROP TRIGGER IF EXISTS athena_job_actuals_guard_trigger
 CREATE TRIGGER athena_job_actuals_guard_trigger
   BEFORE INSERT OR UPDATE ON public.athena_job_actuals
   FOR EACH ROW EXECUTE FUNCTION public.athena_job_actuals_guard();
+
+-- Learned pricing aggregates in athena_memories carry the same
+-- margin-derived facts as athena_job_actuals: restrict SELECT of the
+-- pricing.* profile kinds to owner/admin at the RLS boundary (the
+-- athena-memory service enforces the same rule). Other org memory
+-- kinds keep the existing org-readable posture.
+DROP POLICY IF EXISTS athena_memories_select_policy ON public.athena_memories;
+CREATE POLICY athena_memories_select_policy ON public.athena_memories
+FOR SELECT USING (
+  org_id = (SELECT public.current_app_org_id())
+  AND (
+    (scope IN ('user', 'conversation') AND subject_id = (SELECT public.current_app_user_id())::text)
+    OR (
+      scope = 'organization'
+      AND subject_id = (SELECT public.current_app_org_id())::text
+      AND (
+        kind NOT IN ('pricing.markup_habit', 'pricing.supplier_habits')
+        AND kind NOT LIKE 'pricing.variance.%'
+        OR (SELECT public.current_app_role()) IN ('owner', 'admin')
+      )
+    )
+  )
+);

@@ -197,6 +197,21 @@ describe("athena actuals learning RLS (two-tenant isolation)", () => {
       prisma.athenaJobActual.findMany({ where: { orgId: orgA } }),
     );
     expect(asTech).toEqual([]);
+    // Profile aggregates carry the same margin facts: dispatcher/tech
+    // must not read pricing.* memories even though org memory is
+    // otherwise org-readable; owner can.
+    const profileAsDispatcher = await inSession(dispatcherA, orgA, "dispatcher", () =>
+      prisma.athenaMemory.findMany({ where: { orgId: orgA, kind: { startsWith: "pricing." } } }),
+    );
+    expect(profileAsDispatcher).toEqual([]);
+    const profileAsTech = await inSession(techA, orgA, "technician", () =>
+      prisma.athenaMemory.findMany({ where: { orgId: orgA, kind: { startsWith: "pricing." } } }),
+    );
+    expect(profileAsTech).toEqual([]);
+    const profileAsOwner = await inSession(ownerA, orgA, "owner", () =>
+      prisma.athenaMemory.findMany({ where: { orgId: orgA, kind: "pricing.markup_habit" } }),
+    );
+    expect(profileAsOwner.length).toBeGreaterThan(0);
     const asPortal = await runWithPortalDatabaseSession(
       appClient,
       { customerId: randomUUID(), orgId: orgA, sessionId: randomUUID(), accessTokenId: randomUUID() },

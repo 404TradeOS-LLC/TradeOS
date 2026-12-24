@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
-import { prisma } from "../../db/client";
+import { basePrisma, prisma } from "../../db/client";
+import { runInDatabaseTransaction } from "../../db/requestSession";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { normalizeRole } from "../../domain";
 import { createAthenaMemoryService, type AthenaMemoryService } from "../athena-memory/service";
@@ -109,14 +110,32 @@ export class AthenaActualsLearningService {
     return { settingsJson: row?.settingsJson ?? {}, state: parseActualsConsentState(row?.settingsJson) };
   }
 
-  private async saveConsent(orgId: string, settingsJson: unknown, patch: Partial<ActualsConsentState>): Promise<ActualsConsentState> {
-    const merged = mergeActualsConsentState(settingsJson, patch);
-    await prisma.organizationSettings.upsert({
-      where: { orgId },
-      update: { settingsJson: merged as Prisma.InputJsonValue },
-      create: { orgId, settingsJson: merged as Prisma.InputJsonValue },
+  private async saveConsent(
+    orgId: string,
+    patch: Partial<ActualsConsentState> | ((state: ActualsConsentState) => Partial<ActualsConsentState>),
+  ): Promise<ActualsConsentState> {
+    // Serialize on the organization row (same lock Settings/CRM/policy
+    // use) and merge against the settings JSON read AFTER the lock, so
+    // a concurrent opt-out or settings save is never overwritten by a
+    // stale snapshot.
+    return runInDatabaseTransaction(basePrisma, async (transaction) => {
+      const locked = await transaction.$queryRaw<{ id: string }[]>`
+        select id from organizations where id = ${orgId}::uuid for update
+      `;
+      if (locked.length === 0) throw new ApiError(404, "Organization was not found.");
+      const row = await transaction.organizationSettings.findUnique({
+        where: { orgId },
+        select: { settingsJson: true },
+      });
+      const resolved = typeof patch === "function" ? patch(parseActualsConsentState(row?.settingsJson)) : patch;
+      const merged = mergeActualsConsentState(row?.settingsJson ?? {}, resolved);
+      await transaction.organizationSettings.upsert({
+        where: { orgId },
+        update: { settingsJson: merged as Prisma.InputJsonValue },
+        create: { orgId, settingsJson: merged as Prisma.InputJsonValue },
+      });
+      return parseActualsConsentState(merged);
     });
-    return parseActualsConsentState(merged);
   }
 
   async getStatus(actor: ActualsActor): Promise<ActualsStatusDTO> {
@@ -143,8 +162,7 @@ export class AthenaActualsLearningService {
   /** Record notice acknowledgement (version + timestamp + actor + choice). */
   async acknowledgeNotice(actor: ActualsActor, choice: ActualsNoticeChoice): Promise<ActualsStatusDTO> {
     assertManager(actor);
-    const { settingsJson } = await this.loadConsent(actor.orgId);
-    await this.saveConsent(actor.orgId, settingsJson, {
+    await this.saveConsent(actor.orgId, {
       // Equal-weight choice: turn_off opts out immediately; keep_on
       // records the explicit on. Default remains ON for orgs that have
       // not acknowledged yet (existing beta orgs included).
@@ -162,8 +180,7 @@ export class AthenaActualsLearningService {
   /** Settings toggle. Turning off stops capture immediately. */
   async setEnabled(actor: ActualsActor, enabled: boolean): Promise<ActualsStatusDTO> {
     assertManager(actor);
-    const { settingsJson } = await this.loadConsent(actor.orgId);
-    await this.saveConsent(actor.orgId, settingsJson, { enabled });
+    await this.saveConsent(actor.orgId, { enabled });
     return this.getStatus(actor);
   }
 
@@ -179,18 +196,21 @@ export class AthenaActualsLearningService {
     decision: ActualsConfirmDecision,
   ): Promise<{ decision: ActualsConfirmDecision; factId: string | null; confirmedJobs: number }> {
     assertManager(actor);
-    const { settingsJson, state } = await this.loadConsent(actor.orgId);
+    const { state } = await this.loadConsent(actor.orgId);
     const excluded = new Set(state.excludedJobIds ?? []);
 
     if (decision === "exclude" || decision === "allow") {
-      if (decision === "exclude") excluded.add(jobId);
-      else excluded.delete(jobId);
-      await this.saveConsent(actor.orgId, settingsJson, { excludedJobIds: [...excluded] });
+      await this.saveConsent(actor.orgId, (current) => {
+        const next = new Set(current.excludedJobIds ?? []);
+        if (decision === "exclude") next.add(jobId);
+        else next.delete(jobId);
+        return { excludedJobIds: [...next] };
+      });
       if (decision === "exclude") {
         // Excluding a job that already taught removes its fact and
         // refreshes the profile without it.
         await prisma.athenaJobActual.deleteMany({ where: { orgId: actor.orgId, jobId } });
-        await this.recomputeProfile(actor);
+        await this.recomputeProfile(actor, { force: true });
       }
       return { decision, factId: null, confirmedJobs: await this.confirmedCount(actor.orgId) };
     }
@@ -257,7 +277,7 @@ export class AthenaActualsLearningService {
       include: {
         customer: { select: { name: true, email: true, phone: true } },
         project: { select: { id: true, name: true } },
-        sourceProposal: { select: { id: true, estimateId: true } },
+        sourceProposal: { select: { id: true, estimateId: true, finalPrice: true } },
       },
     });
     if (!job) throw new ApiError(404, "Job not found");
@@ -310,11 +330,24 @@ export class AthenaActualsLearningService {
       expenses,
       changeOrderCents,
     });
-    const markupPct = effectiveMarkupPct({
-      subtotalCost: decimalToNumber(estimate.subtotalCost),
-      totalPrice: decimalToNumber(estimate.totalPrice),
-      taxAmount: decimalToNumber(estimate.taxAmount),
-    });
+    // Charged markup derives from the accepted proposal price (frozen
+    // baseline first), not the estimate price it may have overridden.
+    // No definite accepted price (range proposal) -> no markup signal.
+    const baseline = job.acceptedBaselineJson;
+    const baselineFinalPrice =
+      baseline && typeof baseline === "object" && !Array.isArray(baseline)
+        ? (baseline as Record<string, unknown>).finalPrice
+        : null;
+    const acceptedPriceRaw = baselineFinalPrice ?? job.sourceProposal?.finalPrice ?? null;
+    const acceptedPrice = acceptedPriceRaw == null ? null : Number(acceptedPriceRaw as never);
+    const markupPct =
+      acceptedPrice != null && Number.isFinite(acceptedPrice) && acceptedPrice > 0
+        ? effectiveMarkupPct({
+            subtotalCost: decimalToNumber(estimate.subtotalCost),
+            totalPrice: acceptedPrice,
+            taxAmount: decimalToNumber(estimate.taxAmount),
+          })
+        : null;
     const isSynthetic = isSyntheticActualsSubject({
       customerName: job.customer?.name,
       customerEmail: job.customer?.email,
@@ -367,10 +400,25 @@ export class AthenaActualsLearningService {
    * cold-start floor are not written — and are forgotten if a prior
    * recomputation wrote them — so no reader can surface a weak guess.
    */
-  async recomputeProfile(actor: ActualsActor): Promise<void> {
-    if (!isActualsLearningEnabled(this.env)) return;
+  async recomputeProfile(actor: ActualsActor, options: { force?: boolean } = {}): Promise<void> {
     const { state } = await this.loadConsent(actor.orgId);
-    if (!resolveActualsOrgEnabled(state)) return;
+    if (!isActualsLearningEnabled(this.env) || !resolveActualsOrgEnabled(state)) {
+      // Capture stays gated, but exclusion/forget must still remove a
+      // job's contribution: drop every profile aggregate rather than
+      // leaving the excluded job in the learned profile.
+      if (options.force) {
+        for (const kind of this.profileKinds()) {
+          await this.memory.forgetByKey({
+            orgId: actor.orgId,
+            actor: { userId: actor.userId, orgId: actor.orgId, role: normalizeRole(actor.role) },
+            scope: "organization",
+            subjectId: actor.orgId,
+            kind,
+          });
+        }
+      }
+      return;
+    }
 
     const rows = await prisma.athenaJobActual.findMany({
       where: { orgId: actor.orgId, actualsComplete: true, isSynthetic: false },

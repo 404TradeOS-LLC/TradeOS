@@ -93,7 +93,12 @@ const mockPrisma: any = {
   },
 };
 
-jest.mock("../db/client", () => ({ prisma: mockPrisma }));
+mockPrisma.$queryRaw = jest.fn(async () => [{ id: "org" }]);
+jest.mock("../db/client", () => ({ prisma: mockPrisma, basePrisma: mockPrisma }));
+jest.mock("../db/requestSession", () => ({
+  runInDatabaseTransaction: async (_client: unknown, operation: (tx: unknown) => Promise<unknown>) =>
+    operation(mockPrisma),
+}));
 
 import { AthenaActualsLearningService } from "../modules/athena-actuals-learning/service";
 
@@ -130,7 +135,7 @@ function seedJob(orgId: string, suffix: string, over: Row = {}) {
     completedAt: new Date("2026-12-20T00:00:00.000Z"),
     customer: { name: "Real Customer", email: "real@customer.example.org", phone: "812-236-7128" },
     project: { id: projectId, name: `Bathroom ${suffix}` },
-    sourceProposal: { id: `prop-${orgId}-${suffix}`, estimateId },
+    sourceProposal: { id: `prop-${orgId}-${suffix}`, estimateId, finalPrice: 2242 },
     ...over,
   });
   state.estimates.push({
@@ -385,5 +390,28 @@ describe("forget my pricing history", () => {
       deletedFacts: 0,
       deletedProfileRecords: 0,
     });
+  });
+});
+
+describe("review fixes", () => {
+  it("markup derives from accepted proposal price, not estimate price", async () => {
+    const jobId = seedJob("org-a", "override", {
+      acceptedBaselineJson: { finalPrice: "2100" },
+    });
+    const { svc } = service();
+    await svc.confirmJobActuals(ownerA, jobId, "complete");
+    expect(state.facts).toHaveLength(1);
+    expect(Number(state.facts[0].effectiveMarkupPct)).toBeCloseTo(10.53, 2);
+  });
+
+  it("excluding a taught job while disabled forgets profile aggregates", async () => {
+    const { svc, memory } = service();
+    const ids = [seedJob("org-a", "1"), seedJob("org-a", "2"), seedJob("org-a", "3")];
+    for (const id of ids) await svc.confirmJobActuals(ownerA, id, "complete");
+    expect(memory.records.has("org-a:pricing.markup_habit")).toBe(true);
+    await svc.setEnabled(ownerA, false);
+    await svc.confirmJobActuals(ownerA, ids[0], "exclude");
+    expect(memory.records.has("org-a:pricing.markup_habit")).toBe(false);
+    expect(state.facts).toHaveLength(2);
   });
 });
