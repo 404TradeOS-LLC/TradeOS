@@ -550,6 +550,15 @@ export class PaymentTermsService {
         0,
       );
       paidCents = Math.max(grossCents - refundedCents, 0);
+      // Manual settlement ("mark paid without recording a payment") sets
+      // the invoice paid with no payment row; honor that settled state so
+      // the milestone does not report a phantom balance forever.
+      const invoice = await this.db.invoice
+        .findFirst({ where: { id: milestone.invoiceId }, select: { status: true } })
+        .catch(() => null);
+      if (invoice?.status === "paid" && amountCents > paidCents) {
+        paidCents = amountCents;
+      }
     }
     const status = deriveMilestoneStatus({
       storedStatus: milestone.status,
@@ -575,7 +584,8 @@ export class PaymentTermsService {
       invoiceId: milestone.invoiceId,
       paidCents,
       balanceCents: Math.max(amountCents - paidCents, 0),
-      unappliedCents: Math.max(paidCents - amountCents, 0),
+      // A negative credit adjustment with no payments is not excess cash.
+      unappliedCents: amountCents > 0 ? Math.max(paidCents - amountCents, 0) : 0,
       waiveReason: milestone.waiveReason,
       notes: milestone.notes,
     };
@@ -920,31 +930,37 @@ export class PaymentTermsService {
   }
 
   async putOrgDefaults(orgId: string, defaults: PaymentTermsDefaults): Promise<PaymentTermsDefaults> {
-    // Validate shape against a nominal total so a broken template is refused
-    // at save time, not discovered on the next proposal. Percent/remainder
-    // templates validate at any total; fixed rows are checked structurally
-    // by deriving against their own sum when no percent/remainder absorbs.
+    // Defaults have no proposal price yet: validate structure with the
+    // unpriced derivation (no nominal-price cap on fixed rows) so a broken
+    // template is refused at save time, not on the next proposal.
     const rows = defaults.rows ?? [];
-    const hasAbsorber = rows.some((row) => row.basis === "percent" || row.basis === "remainder");
-    const fixedSum = rows
-      .filter((row) => row.basis === "fixed")
-      .reduce((sum, row) => sum + (row.fixedCents ?? 0), 0);
-    deriveSchedule(hasAbsorber ? 10_000_000 : fixedSum, { rows });
+    deriveAuthoredSchedule(null, { rows });
     const note = normalizeNote(defaults.paymentTermsNote);
-    const existing = await this.db.organizationSettings.findUnique({
-      where: { orgId },
-      select: { settingsJson: true },
+    // Serialize with the workspace-settings / company-profile writers:
+    // same organization-row lock, read-merge-replace inside it, so a
+    // concurrent settings save is never silently overwritten.
+    return runInDatabaseTransaction(basePrisma, async () => {
+      if (typeof this.db.$queryRaw === "function") {
+        await this.db.$queryRaw(Prisma.sql`
+          SELECT id FROM public.organizations
+          WHERE id = CAST(${orgId} AS uuid) FOR UPDATE
+        `);
+      }
+      const existing = await this.db.organizationSettings.findUnique({
+        where: { orgId },
+        select: { settingsJson: true },
+      });
+      const settingsJson = {
+        ...((existing?.settingsJson as Record<string, unknown> | null) ?? {}),
+        paymentTermsDefaults: { rows, paymentTermsNote: note },
+      };
+      await this.db.organizationSettings.upsert({
+        where: { orgId },
+        create: { orgId, settingsJson: settingsJson as unknown as Prisma.InputJsonValue },
+        update: { settingsJson: settingsJson as unknown as Prisma.InputJsonValue },
+      });
+      return { rows, paymentTermsNote: note };
     });
-    const settingsJson = {
-      ...((existing?.settingsJson as Record<string, unknown> | null) ?? {}),
-      paymentTermsDefaults: { rows, paymentTermsNote: note },
-    };
-    await this.db.organizationSettings.upsert({
-      where: { orgId },
-      create: { orgId, settingsJson: settingsJson as unknown as Prisma.InputJsonValue },
-      update: { settingsJson: settingsJson as unknown as Prisma.InputJsonValue },
-    });
-    return { rows, paymentTermsNote: note };
   }
 
   private async recordMilestoneEvent(

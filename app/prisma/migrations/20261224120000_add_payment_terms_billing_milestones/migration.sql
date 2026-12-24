@@ -238,9 +238,16 @@ FOR UPDATE USING (
   AND status = 'scheduled'
   AND due_trigger IN ('on_job_start', 'on_completion')
   AND EXISTS (
-    SELECT 1 FROM public.billing_plans plan
+    SELECT 1
+    FROM public.billing_plans plan
+    JOIN public.jobs job ON job.id = plan.job_id
+    JOIN public.job_assignments assignment
+      ON assignment.job_id = job.id
+      AND assignment.user_id = (SELECT public.current_app_user_id())
+      AND assignment.removed_at IS NULL
     WHERE plan.id = billing_milestones.plan_id
       AND plan.org_id = billing_milestones.org_id
+      AND job.org_id = billing_milestones.org_id
   )
 ) WITH CHECK (
   org_id = (SELECT public.current_app_org_id())
@@ -248,6 +255,18 @@ FOR UPDATE USING (
   AND status = 'due'
   AND due_at IS NOT NULL
   AND due_trigger IN ('on_job_start', 'on_completion')
+  AND EXISTS (
+    SELECT 1
+    FROM public.billing_plans plan
+    JOIN public.jobs job ON job.id = plan.job_id
+    JOIN public.job_assignments assignment
+      ON assignment.job_id = job.id
+      AND assignment.user_id = (SELECT public.current_app_user_id())
+      AND assignment.removed_at IS NULL
+    WHERE plan.id = billing_milestones.plan_id
+      AND plan.org_id = billing_milestones.org_id
+      AND job.org_id = billing_milestones.org_id
+  )
 );
 
 CREATE POLICY billing_plans_job_link_update_policy ON public.billing_plans

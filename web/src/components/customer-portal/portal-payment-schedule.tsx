@@ -46,6 +46,9 @@ export function PortalPaymentSchedule({
                     {" "}· {milestone.status.replaceAll("_", " ")}
                     {milestone.dueDate ? ` · due ${milestone.dueDate}` : ""}
                   </span>
+                  {milestone.notes && (
+                    <span className="block text-muted-foreground">{milestone.notes}</span>
+                  )}
                 </span>
                 <span>{dollars(milestone.displayAmountDollars)}</span>
               </li>
@@ -72,6 +75,9 @@ export function PortalPaymentSchedule({
                   {" "}· {row.dueTrigger.replaceAll("_", " ")}
                   {row.dueDate ? ` · due ${row.dueDate}` : ""}
                 </span>
+                {row.notes && (
+                  <span className="block text-muted-foreground">{row.notes}</span>
+                )}
               </span>
               <span>{dollars(roundedDollars(row.amountCents))}</span>
             </li>

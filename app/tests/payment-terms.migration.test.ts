@@ -61,9 +61,11 @@ describe("S102 payment terms + billing milestones migration", () => {
     expect(migration).toContain("billing_plans_job_link_update_policy");
     expect(migration).toContain("guard_billing_milestone_technician_update");
     expect(migration).toContain("guard_billing_plan_technician_update");
+    expect(migration).toContain("assignment.user_id = (SELECT public.current_app_user_id())");
+    expect(migration).toContain("job.source_proposal_id = billing_plans.proposal_id");
     // FK checks bypass RLS, so the parent pin must appear in USING + WITH CHECK.
     expect(migration.split("project.org_id = proposal_payment_terms.org_id").length - 1).toBe(2);
-    expect(migration.split("plan.org_id = billing_milestones.org_id").length - 1).toBe(3);
+    expect(migration.split("plan.org_id = billing_milestones.org_id").length - 1).toBe(4);
   });
 
   it("restricts portal reads to the verified customer and portal writes to the acceptance freeze", () => {

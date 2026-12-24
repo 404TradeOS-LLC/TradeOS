@@ -798,4 +798,42 @@ describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
     const latest = await service.getBillingPlanForProject("project-1", "org-1");
     expect(latest?.id).toBe("plan-2");
   });
+
+  it("honors manual mark-paid settlement and excludes credits from unapplied", async () => {
+    await service.putTerms("proposal-1", TERMS, "org-1");
+    const prepared = await service.validateForTransition("proposal-1", "org-1");
+    await service.freezeOnAcceptance({
+      proposalId: "proposal-1", projectId: "project-1", orgId: "org-1",
+      acceptedAt: new Date(), prepared,
+    });
+    const billed = await service.billMilestone("milestone-0", "org-1", {});
+    // Mark paid without recording a payment: no payment rows exist.
+    state.invoices.find((row) => row.id === billed.invoiceId)!.status = "paid";
+    let plan = await service.getBillingPlanForProject("project-1", "org-1");
+    const deposit = plan!.milestones.find((row) => row.id === "milestone-0")!;
+    expect(deposit.status).toBe("paid");
+    expect(deposit.paidCents).toBe(deposit.amountCents);
+    expect(deposit.balanceCents).toBe(0);
+    // Approved credit CO: negative milestone is not unapplied cash.
+    const credit = await service.appendChangeOrderAdjustment({
+      projectId: "project-1", orgId: "org-1", changeOrderId: "co-credit", coNumber: 7, amount: -100,
+    });
+    expect(credit?.amountCents).toBe(-10000);
+    expect(credit?.unappliedCents).toBe(0);
+    plan = await service.getBillingPlanForProject("project-1", "org-1");
+    expect(plan!.milestones.find((row) => row.amountCents === -10000)?.unappliedCents).toBe(0);
+  });
+
+  it("saves fixed defaults above the old nominal cap", async () => {
+    const saved = await service.putOrgDefaults("org-1", {
+      rows: [
+        { kind: "deposit", label: "Deposit", basis: "fixed", fixedCents: 20_000_000, dueTrigger: "on_acceptance" },
+        { kind: "final", label: "Balance", basis: "remainder", dueTrigger: "on_completion" },
+      ],
+      paymentTermsNote: null,
+    });
+    expect(saved.rows[0].fixedCents).toBe(20_000_000);
+    const read = await service.getOrgDefaults("org-1");
+    expect(read?.rows[0].fixedCents).toBe(20_000_000);
+  });
 });

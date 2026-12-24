@@ -334,10 +334,13 @@ Change-order adjustment milestones reconcile with the Option A
 writes its ledger row in the invoice transaction, and an adjustment already
 billed (full or partial) through an estimate-derived invoice refuses
 milestone billing instead of double-charging; voiding releases the amount.
-Waiving requires voiding any linked invoice first (draft included), and a
+Manual mark-paid settlement of a linked invoice derives the milestone
+paid (no payment row required); negative credit adjustments never
+report unapplied overpayment. Waiving requires voiding any linked invoice first (draft included), and a
 waived/void milestone's invoice cannot be sent. Commercial writes are
 operations-writer RLS only; technicians get one column-guarded write —
-marking their job's on_job_start/on_completion milestones due, and the
+marking their actively assigned job's on_job_start/on_completion
+milestones due, and the
 plan job-link write validates the job's org/project/source proposal at
 the database boundary. A project can carry several accepted plans:
 `GET /api/v1/projects/:id/billing-plans` lists them all (newest first),

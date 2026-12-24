@@ -2266,6 +2266,27 @@ describe("live organization row-level security", () => {
           })
         )
       ).rejects.toThrow();
+      // Unlinked plan: no assigned job, so the technician due update
+      // matches nothing (assignment boundary, not just same org).
+      const unlinkedDue = await inSession(technicianUser, orgA, "technician", async () =>
+        currentTransaction().billingMilestone.updateMany({
+          where: { id: completionMilestoneS102, status: "scheduled", dueTrigger: "on_completion" },
+          data: { status: "due", dueAt: new Date() },
+        })
+      );
+      expect(unlinkedDue.count).toBe(0);
+      // Link the plan to the technician's assigned job (source proposal
+      // matches), then the due transition succeeds.
+      await adminClient.job.update({
+        where: { id: jobA },
+        data: { sourceProposalId: proposalS102 },
+      });
+      await inSession(technicianUser, orgA, "technician", async () =>
+        currentTransaction().billingPlan.update({
+          where: { id: planS102 },
+          data: { jobId: jobA },
+        })
+      );
       const dueTransition = await inSession(technicianUser, orgA, "technician", async () =>
         currentTransaction().billingMilestone.updateMany({
           where: { id: completionMilestoneS102, status: "scheduled", dueTrigger: "on_completion" },
@@ -2274,6 +2295,9 @@ describe("live organization row-level security", () => {
       );
       expect(dueTransition.count).toBe(1);
     } finally {
+      await adminClient.job
+        .update({ where: { id: jobA }, data: { sourceProposalId: null } })
+        .catch(() => undefined);
       await adminClient.proposal.delete({ where: { id: proposalS102 } }).catch(() => undefined);
     }
   });
