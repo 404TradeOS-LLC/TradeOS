@@ -58,7 +58,7 @@ const dispatchChecks = [
   ["portal proposal", `/portal/proposals/${run.proposalId}`, "Proposal review"],
   ["portal contract", `/portal/contracts/${run.contractId}`, "Contract review"],
   ["portal invoice", `/portal/invoices/${run.invoiceId}`, "Invoice #"],
-  ["dispatch job workspace", "/dispatch", ["Schedule", "Work queue"]],
+  ["dispatch job workspace", "/dispatch", ["Schedule", "Attention queue"]],
 ];
 
 async function proxyJson(page, pathName, init = {}) {
