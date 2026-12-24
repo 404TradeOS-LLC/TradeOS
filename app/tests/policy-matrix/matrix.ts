@@ -352,6 +352,19 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     pendingReason: "Athena Q4 actuals learning facts (dark behind ATHENA_ACTUALS_LEARNING_ENABLED, owner/admin only, no portal policy); behavioral isolation covered by athena-actuals-learning.rls.integration.ts, matrix cells pending staging proof.",
   },
   {
+    table: "athena_web_research_findings",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "athena_web_research_findings_delete_policy", cmd: "DELETE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "athena_web_research_findings_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "athena_web_research_findings_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "athena_web_research_findings_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "Athena web-research findings S-B (dark, org-scoped forced RLS, no shared cross-org cache); behavioral proof in athena-web-research-findings.rls.integration.ts, matrix cells pending S-D staging evidence.",
+  },
+  {
     table: "athena_alerts",
     rls: true,
     forceRls: true,
