@@ -1,7 +1,8 @@
 # Athena Web-Research Tool — Approved Design + Slice Status
 
 Date: 2026-12-23 (design approved by Billy, D-1–D-6 walked 19:12–19:15 EST)
-Status: Slice S-A (policy + flags) implemented dark; S-B–S-D not built.
+Status: Slices S-A (policy + flags) and S-B (research tool) implemented dark;
+S-C–S-D not built.
 Nothing in this design is enabled in production.
 
 ## Problem
@@ -70,7 +71,17 @@ saving/pricing/sending from web findings.
    Pure/inert: no network call, no tool registration, no finding store.
 2. **S-B Research tool** — grounding call, citation validation, tier filter
    application, finding store (org-scoped forced RLS), PII-safe query
-   construction, injection fencing.
+   construction, injection fencing. Implemented dark:
+   `webResearchGrounding.ts` (single-attempt Gemini grounding, no retry so a
+   call cannot double-spend), `webResearchService.ts` (trigger/class gates,
+   D4 pre-charge, metadata-only citations, injection/price rejection,
+   prompt fencing), `webResearchStore.ts` + migration
+   `20261224120000_add_athena_web_research_findings` (forced RLS, immutable
+   claim/citations, D4 usage function), and an unregistered tool factory in
+   `app/modules/athena-tools/research/`. Grounding chunk URIs are Google
+   redirect links, so tier is classified from the publisher domain in the
+   metadata, never the redirect host. Nothing is registered, routed, or
+   enabled; S-C wires the trigger/UX.
 3. **S-C UX** — miss state, result card, confirm/discard/review queue.
 4. **S-D Eval + staging evidence** — deterministic recorded fixtures
    (trigger discipline, tier discard, injection, invented citation, PII
