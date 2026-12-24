@@ -109,6 +109,18 @@ confirmation page. Only an explicit same-origin POST redeems the single-use
 value, so email security scanners and link previews cannot consume it before
 the customer acts.
 
+S103 portal online payments (sandbox slices, livemode fence off) add a
+Stripe Connect Express direct-charge path behind a fail-closed fence:
+`PORTAL_PAYMENTS_SANDBOX=true` plus an `sk_test_` key and `whsec_` Connect
+secret in a non-production environment, or every entry point returns 503 /
+hides the pay UI and live keys are refused. Portal sessions may create or
+expire only their own payment attempts and can never mark one paid; money
+is recorded only by the separate Connect webhook (own signing secret,
+event-id dedupe, mode fence rejecting live-mode events, amount/currency
+cross-check). Refunds are owner/admin-only. Live activation remains the
+founder's explicit word plus the design §13 checklist. See
+`docs/architecture/S103_PORTAL_PAYMENTS_SANDBOX.md`.
+
 The S018/S042 hardening keeps this three-layer boundary intact: locally issued access JWTs expire after a finite default lifetime and reject malformed registered claims; when `AUTH_ISSUER` and `AUTH_AUDIENCE` are configured, the local signer emits matching `iss`/`aud` claims and the verifier enforces them. Refresh rotation is single-use under concurrency, local refresh sessions are revoked at logout/password reset/inactive-account rejection, and inactive application users cannot receive a refreshed or bootstrapped session. Supabase bearer verification remains the established signature/issuer/audience/expiration path with finite `exp`/`iat` required; captured access JWTs remain valid until expiry by policy. S043 records server-derived authentication outcomes, authorization denials, security decisions, and sensitive-action terminal outcomes in the durable Athena audit trail when a verified organization context exists; malformed tokens without trustworthy tenant context remain fail-closed and are never enriched from client input.
 
 The request-scoped database session sets:
