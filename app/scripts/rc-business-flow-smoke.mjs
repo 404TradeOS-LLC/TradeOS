@@ -152,7 +152,7 @@ async function recordFullPayment(page) {
 async function createFieldJob(page) {
   const route = `/projects/${run.projectId}/jobs/new`;
   await page.goto(new URL(route, parsedBaseUrl).toString(), { waitUntil: "networkidle", timeout: 60_000 });
-  await page.getByText("Create field job", { exact: true }).waitFor({ timeout: 30_000 });
+  await page.getByRole("heading", { name: "Create field job", exact: true, level: 1 }).waitFor({ timeout: 30_000 });
   if (await page.getByRole("button", { name: "Retry address load" }).isVisible().catch(() => false)) {
     throw new Error("Service-address loading failed on the Create job UI.");
   }
