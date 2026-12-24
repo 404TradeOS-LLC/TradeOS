@@ -238,8 +238,8 @@ async function executeFieldLifecycle(page, job, fieldFixture) {
     throw new Error(`Dedicated technician could not load assigned job ${job.id} in /field. Body excerpt: ${initialBody.slice(0, 800)}`);
   }
 
-  for (const [buttonName, expectedStatus] of [["Start travel", "traveling"], ["Arrived on site", "on_site"], ["Complete job", "completed"]]) {
-    await page.getByRole("button", { name: buttonName }).click();
+  for (const [buttonName, expectedStatus] of [["Start travel", "traveling"], ["Arrived", "on_site"], ["Complete job", "completed"]]) {
+    await page.getByRole("button", { name: buttonName, exact: true }).click();
     const current = await waitForResource(page, `/jobs/${job.id}`, (resource) => resource?.status === expectedStatus, `job ${job.id} to reach ${expectedStatus}`);
     const passed = current?.status === expectedStatus;
     results.push({ name: `field transition ${buttonName}`, jobId: job.id, status: current?.status, expectedStatus, passed });
