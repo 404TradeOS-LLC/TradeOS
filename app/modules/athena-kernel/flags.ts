@@ -18,11 +18,17 @@ export function isAthenaWebResearchEnabled(env: NodeJS.ProcessEnv = process.env)
 /** Tool-registry feature flag gating the web-research tool (Slice S-C). */
 export const ATHENA_WEB_RESEARCH_TOOL_FLAG = "athena-web-research";
 
+export function isAthenaFormulaRegistryEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return getAthenaFlags(env).formulaRegistryEnabled;
+}
+
 /**
- * Feature flags passed to tool discovery/execution. The web-research tool
- * is registered dark: while ATHENA_WEB_RESEARCH_ENABLED is off its
- * required flag is absent, so discovery hides it and execution denies it.
+ * Feature flags passed to tool discovery/execution. Dark tools are
+ * registered but undiscoverable/dispatch-blocked while their env flag
+ * is off, because the required flag is absent.
  */
 export function athenaToolFeatureFlags(env: NodeJS.ProcessEnv = process.env): string[] {
-  return isAthenaWebResearchEnabled(env) ? [ATHENA_WEB_RESEARCH_TOOL_FLAG] : [];
+  const flags: string[] = [];
+  if (isAthenaWebResearchEnabled(env)) flags.push(ATHENA_WEB_RESEARCH_TOOL_FLAG);
+  if (isAthenaFormulaRegistryEnabled(env)) flags.push("athena-formula-registry");
 }

@@ -14,6 +14,7 @@ export interface AthenaFeatureFlags {
   actionEngineEnabled: boolean;
   observabilityEnabled: boolean;
   webResearchEnabled: boolean;
+  formulaRegistryEnabled: boolean;
 }
 
 function parseBooleanFlag(value: string | undefined, fallback: boolean): boolean {
@@ -64,6 +65,13 @@ export function getAthenaFlags(env: NodeJS.ProcessEnv = process.env): AthenaFeat
     // the D4 sub-budget must also pass (webResearchPolicy.ts). Do not set
     // this in production until staging evidence + eval floor 1.0 pass.
     webResearchEnabled: parseBooleanFlag(env.ATHENA_WEB_RESEARCH_ENABLED, false),
+    // Formula-registry wiring kill switch (31 definitions approved by
+    // Billy 2026-12-24; wiring prep Dec 24, dark). Default OFF. Even
+    // when ON, computation also requires ask-first confirmed inputs
+    // (formula-registry/evaluation.ts) and the Athena tool is not
+    // registered/routed until staging proof passes. Do not set in
+    // production before that proof.
+    formulaRegistryEnabled: parseBooleanFlag(env.ATHENA_FORMULA_REGISTRY_ENABLED, false),
   };
 }
 

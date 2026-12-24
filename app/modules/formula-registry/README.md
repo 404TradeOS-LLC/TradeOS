@@ -57,9 +57,22 @@ was a document-schema artifact, not a quality split. Held prep
 manifests from the document-search path stay held/reference-only and
 must not be imported.
 
-## Next slices (not in this PR)
+## Wiring prep (dark, local Dec 24 — not enabled anywhere)
 
-1. Approved evaluation path + Athena tool contract (ask-first, visible
-   inputs/result, banner + D2 on every result, review before quoting).
-2. Staging proof, then production enablement; per-formula version
-   withdrawal / registry flag-off as rollback.
+`evaluation.ts` is the approved evaluation path and
+`athena-tools/calculator/formula.tool.ts` the Athena tool contract,
+built dark following the web-research pattern: the tool is **not**
+registered or routed, `ATHENA_FORMULA_REGISTRY_ENABLED` defaults OFF
+(flag-off refuses all 31, no value), and computation additionally
+requires ask-first confirmed inputs (unconfirmed returns
+`needs_input` with required inputs/units, computes nothing). Every
+outcome carries banner + D2, `requiresReview`, `customerFacing:
+false`, and the do-not-size rule. `evaluateFormula` still refuses
+unconditionally. Pinned by `app/tests/formula-wiring.test.ts`.
+
+## Next slices
+
+1. Register/route the tool + result-card UX (visible inputs/result).
+2. Staging proof (signed-in, synthetic org), then production
+   enablement by flag; per-formula version withdrawal / registry
+   flag-off as rollback.
