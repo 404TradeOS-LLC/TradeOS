@@ -17,6 +17,21 @@ import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, buildUpd
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
 import { CreateProposalAllowanceInput, CreateProposalInput, CreateProposalSelectionInput, ProposalAllowanceDTO, ProposalDTO, ProposalDeliveryDTO, ProposalDraftPreviewDTO, ProposalQueueFilters, ProposalQueueItemDTO, ProposalSelectionDTO, ProposalSelectionStatus, UpdateProposalAllowanceInput, UpdateProposalSelectionInput } from "./types";
 import { isValidSignatureDataUrl } from "./signatureValidation";
+import {
+  assertDocumentEmailConfigured,
+  capDocumentEmailLines,
+  DocumentEmailNotConfiguredError,
+  enqueueDocumentEmail,
+} from "../email/documentDelivery";
+
+/** Proposal/portal totals are rounded whole dollars (Billy, Dec 21). */
+function formatWholeDollars(value: number): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  }).format(Math.round(value));
+}
 
 
 function canonicalize(value: unknown): unknown {
@@ -650,6 +665,64 @@ export class ProposalsService {
    * the recipient first — this is the server-side backstop for older
    * bundles and direct API callers.
    */
+  /**
+   * Queue the real send email through the S074 outbox, atomic with the
+   * caller's status transition (same request transaction). Amounts come
+   * from the verified send-gate snapshot — never live estimate lines — at
+   * whole dollars, with the D2 total/line labels carried verbatim.
+   */
+  private async enqueueProposalEmail(input: {
+    row: { id: string; companyName?: string | null; project: { name: string; orgId?: string | null; customer?: { email?: string | null } | null } };
+    orgId: string;
+    snapshot: SendSnapshot;
+    sentAt: Date;
+  }): Promise<{ id: string }> {
+    const recipientEmail = input.row.project.customer?.email?.trim();
+    if (!recipientEmail) {
+      throw new ApiError(409, `Link a customer with an email address to this project before sending proposal ${input.row.id}`);
+    }
+    const companyName =
+      input.row.companyName?.trim() || (await resolveOrganizationCompanyName(input.orgId));
+    const { snapshot } = input;
+    const amountLabel =
+      snapshot.finalPrice != null
+        ? formatWholeDollars(snapshot.finalPrice)
+        : snapshot.priceLow != null || snapshot.priceHigh != null
+          ? `${formatWholeDollars(snapshot.priceLow ?? snapshot.priceHigh ?? snapshot.total)}–${formatWholeDollars(snapshot.priceHigh ?? snapshot.priceLow ?? snapshot.total)}`
+          : formatWholeDollars(snapshot.total);
+    const capped = capDocumentEmailLines(
+      snapshot.lines.map((line) => ({
+        description: line.description,
+        amountLabel: formatWholeDollars(line.lineCost),
+        label: line.label,
+      })),
+    );
+    return enqueueDocumentEmail({
+      kind: "proposal_sent",
+      orgId: input.orgId,
+      to: recipientEmail,
+      dedupeSeed: `${input.orgId}|${input.row.id}|${input.sentAt.toISOString()}`,
+      document: {
+        companyName,
+        projectName: input.row.project.name,
+        documentLabel: "a proposal",
+        amountLabel,
+        totalLabel: snapshot.totalLabel,
+        lines: capped.lines,
+        omittedLineCount: capped.omittedLineCount,
+      },
+    });
+  }
+
+  private assertDocumentEmailReady(): void {
+    try {
+      assertDocumentEmailConfigured();
+    } catch (error) {
+      if (error instanceof DocumentEmailNotConfiguredError) throw new ApiError(503, error.message);
+      throw error;
+    }
+  }
+
   private assertSendRecipient(row: { project?: { customer?: { email?: string | null } | null } | null }, id: string): void {
     if (!row.project?.customer?.email?.trim()) {
       throw new ApiError(409, `Link a customer with an email address to this project before sending proposal ${id}`);
@@ -663,6 +736,10 @@ export class ProposalsService {
     // Recipient guard runs after the draft's own validation and before any
     // mutation, so a malformed draft still reports its own defect first.
     this.assertSendRecipient(row, id);
+    // Real email delivery (Lane 1): refuse before any mutation when no
+    // durable delivery path exists, so "sent" never claims an email that
+    // was not queued through the S074 outbox.
+    this.assertDocumentEmailReady();
     // Unified customer-estimate send gate (design §2–§8; replaces the
     // #1276 stated-total-only gate): catalog, stated-total, mixed, and
     // hand-entered estimates are all verified at this boundary, and the
@@ -673,11 +750,17 @@ export class ProposalsService {
     const snapshot = await this.assertSendGate(row, orgId);
     // Sending and staff-recorded offline approval compete for the same draft.
     // Require the exact revision we validated so neither can overwrite the other.
+    const sentAt = new Date();
     const updated = await prisma.proposal.updateMany({
       where: { id, status: "draft", updatedAt: row.updatedAt, project: orgId ? { orgId } : undefined },
-      data: { status: "sent", sentAt: new Date() },
+      data: { status: "sent", sentAt },
     });
     if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before it could be sent`);
+    const effectiveOrgId = orgId ?? row.project.orgId ?? undefined;
+    if (!effectiveOrgId) throw new ApiError(500, `Proposal ${id} is missing organization scope`);
+    // Atomic with the transition (same request transaction): an enqueue
+    // failure rolls the send back to draft.
+    const outbox = await this.enqueueProposalEmail({ row, orgId: effectiveOrgId, snapshot, sentAt });
     try {
       await getDefaultAthenaEventService().publish({
         orgId: orgId ?? row.project.orgId ?? "",
@@ -693,13 +776,14 @@ export class ProposalsService {
       console.error("[athena-events] failed to publish ProposalSent event", error);
     }
     await this.recordDeliveryEvent({
-      orgId: orgId ?? row.project.orgId ?? undefined,
+      orgId: effectiveOrgId,
       proposalId: row.id,
       projectId: row.projectId,
       actorUserId,
       eventType: "proposal.sent",
+      deliveryChannel: "email",
       recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: row.status, newStatus: "sent", verifiedSnapshot: snapshot },
+      metadata: { previousStatus: row.status, newStatus: "sent", verifiedSnapshot: snapshot, emailOutboxId: outbox.id },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
     return this.getById(id, orgId);
@@ -1221,30 +1305,34 @@ export class ProposalsService {
       throw new ApiError(409, `Proposal ${id} cannot be resent from status ${currentStatus}`);
     }
     this.assertSendRecipient(row, id);
+    this.assertDocumentEmailReady();
     // Resend re-runs the same gate (design §2): the estimate can change
     // between send and resend, and the PDF renders estimate lines live —
     // a resend must never re-deliver amounts that were never gated. A
     // refusal leaves the proposal in its previous sent/viewed state.
     const snapshot = await this.assertSendGate(row, orgId);
 
-    const updated = await prisma.proposal.update({
-      where: { id },
-      data: {
-        status: "sent",
-        sentAt: new Date(),
-      },
+    const sentAt = new Date();
+    const updated = await prisma.proposal.updateMany({
+      where: { id, status: row.status, updatedAt: row.updatedAt, project: orgId ? { orgId } : undefined },
+      data: { status: "sent", sentAt },
     });
+    if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before it could be resent`);
+    const effectiveOrgId = orgId ?? row.project.orgId ?? undefined;
+    if (!effectiveOrgId) throw new ApiError(500, `Proposal ${id} is missing organization scope`);
+    const outbox = await this.enqueueProposalEmail({ row, orgId: effectiveOrgId, snapshot, sentAt });
     await this.recordDeliveryEvent({
-      orgId: orgId ?? row.project.orgId ?? undefined,
+      orgId: effectiveOrgId,
       proposalId: row.id,
       projectId: row.projectId,
       actorUserId,
       eventType: "proposal.resent",
+      deliveryChannel: "email",
       recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: currentStatus, newStatus: "sent", verifiedSnapshot: snapshot },
+      metadata: { previousStatus: currentStatus, newStatus: "sent", verifiedSnapshot: snapshot, emailOutboxId: outbox.id },
     });
     await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
-    return this.getById(updated.id, orgId);
+    return this.getById(id, orgId);
   }
 
   async duplicate(id: string, orgId?: string): Promise<ProposalDTO> {

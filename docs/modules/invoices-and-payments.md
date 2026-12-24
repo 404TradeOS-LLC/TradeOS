@@ -296,3 +296,7 @@ foreign-tenant denial, document identity, or full-shell acceptance.
 2026-12-11 (D-870-2): invoice and contract PDF titles render through `readableAccentTitleColor` — a near-white brand accent falls back to ink instead of an invisible title. No endpoint, lifecycle, or data change.
 
 PDFKit is loaded lazily via `app/modules/documents/pdfkit-loader.ts` (cached dynamic import) at render time, not at module import, so a broken pdfkit/fontkit upgrade fails only PDF endpoints instead of API cold start (#1440 follow-up; pdfkit pinned 0.20.2, Dependabot ignores `>0.20.2`).
+
+## Real email send (Lane 1, 2026-12-23)
+
+Real email send (Lane 1, 2026-12-23): invoice send, proposal send, and proposal resend queue customer email through the S074 durable outbox (`invoice_sent` / `proposal_sent` kinds, migration `20261224010000_add_document_email_outbox_kinds`), atomic with the status transition in the request transaction. Send refuses 409 with no linked customer email and 503 when email delivery is not configured, before any mutation — no in-app-only fallback. Invoice totals render cent-exact; proposal totals whole dollars from the verified send-gate snapshot with D2 labels verbatim. No portal link or PDF attachment rides the email. Delivery events record `deliveryChannel: "email"` with the outbox id. See [resend-delivery.md](resend-delivery.md).

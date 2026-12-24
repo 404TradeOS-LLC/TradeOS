@@ -86,8 +86,24 @@ function marksSuppressionCandidate(eventType: string, bounceType: string | null)
   return false;
 }
 
-export const OUTBOUND_EMAIL_KINDS = ["password_reset", "team_invite", "customer_portal_access"] as const;
+export const OUTBOUND_EMAIL_KINDS = [
+  "password_reset",
+  "team_invite",
+  "customer_portal_access",
+  "invoice_sent",
+  "proposal_sent",
+] as const;
 export type OutboundEmailKind = (typeof OUTBOUND_EMAIL_KINDS)[number];
+
+/** Bearer-link kinds carry a sealed token + expiry; document kinds carry a sealed document summary. */
+export const BEARER_EMAIL_KINDS = ["password_reset", "team_invite", "customer_portal_access"] as const;
+export type BearerEmailKind = (typeof BEARER_EMAIL_KINDS)[number];
+export const DOCUMENT_EMAIL_KINDS = ["invoice_sent", "proposal_sent"] as const;
+export type DocumentEmailKind = (typeof DOCUMENT_EMAIL_KINDS)[number];
+
+export function isDocumentEmailKind(kind: OutboundEmailKind): kind is DocumentEmailKind {
+  return kind === "invoice_sent" || kind === "proposal_sent";
+}
 
 const OUTBOUND_KINDS = new Set<string>(OUTBOUND_EMAIL_KINDS);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

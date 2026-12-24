@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { renderTradeOsEmail } from "./brand";
 import { waitUntil } from "@vercel/functions";
 import { logWarn } from "../../backend/logging";
-import type { EmailProviderRequest } from "./outbox";
+import type { EmailDocumentPayload, EmailProviderRequest } from "./outbox";
+import type { DocumentEmailKind } from "./deliveryJournal";
 
 const RESEND_API_URL = "https://api.resend.com/emails";
 /** Provider send timeout; the outbox dispatcher budgets claim-lease time against it. */
@@ -128,6 +129,16 @@ export function providerIdempotencyKeyFor(
     customer_portal_access: "customer-portal-access-",
   }[kind];
   return prefix + digest(token);
+}
+
+/**
+ * Stable provider Idempotency-Key for one document-send transition. The
+ * seed names the exact transition (org + document + sentAt instant), so a
+ * dispatch retry replays the same key while a later resend — a new
+ * transition with a new sentAt — is a genuinely new email.
+ */
+export function documentProviderIdempotencyKeyFor(kind: DocumentEmailKind, seed: string): string {
+  return (kind === "invoice_sent" ? "invoice-sent-" : "proposal-sent-") + digest(seed);
 }
 
 /** Names-only configuration check; never exposes values. */
@@ -286,6 +297,79 @@ export function buildEmailProviderRequest(
       template: message.template as EmailProviderRequest["template"],
     };
   }
+  return {
+    from,
+    to: [message.to],
+    subject: message.subject,
+    html: renderTradeOsEmail(message.html),
+    text: message.text,
+  };
+}
+
+/**
+ * Invoice/proposal send email. Amounts arrive pre-formatted by the owning
+ * service (invoice cent-exact, proposal whole dollars) and any D2
+ * unverified/stale label from the send gate is carried verbatim — this
+ * layer renders, it never re-prices. No bearer link is included: portal
+ * access stays its own issued-token flow, so this email can be forwarded
+ * without handing out account access.
+ */
+function documentMessage(
+  kind: DocumentEmailKind,
+  input: { to: string; document: EmailDocumentPayload },
+): { to: string; subject: string; html: string; text: string } {
+  const doc = input.document;
+  const noun = kind === "invoice_sent" ? "invoice" : "proposal";
+  const subject = `${doc.companyName}: ${doc.documentLabel} for ${doc.projectName}`;
+  const lines = doc.lines ?? [];
+  const omitted = doc.omittedLineCount ?? 0;
+  const htmlLines = lines.map(
+    (line) =>
+      "<li>" + escapeHtml(line.description) + " — " + escapeHtml(line.amountLabel) +
+      (line.label ? " (" + escapeHtml(line.label) + ")" : "") + "</li>",
+  );
+  if (omitted > 0) htmlLines.push("<li>…and " + omitted + " more line" + (omitted === 1 ? "" : "s") + " in the full document.</li>");
+  const textLines = lines.map(
+    (line) => "- " + line.description + " — " + line.amountLabel + (line.label ? " (" + line.label + ")" : ""),
+  );
+  if (omitted > 0) textLines.push("- …and " + omitted + " more line" + (omitted === 1 ? "" : "s") + " in the full document.");
+  return {
+    to: input.to,
+    subject,
+    html: [
+      "<p>" + escapeHtml(doc.companyName) + " sent you " + escapeHtml(doc.documentLabel) +
+        " for <strong>" + escapeHtml(doc.projectName) + "</strong>.</p>",
+      "<p><strong>Total: " + escapeHtml(doc.amountLabel) + "</strong>" +
+        (doc.totalLabel ? " (" + escapeHtml(doc.totalLabel) + ")" : "") + "</p>",
+      ...(doc.dueDateLabel ? ["<p>Due: " + escapeHtml(doc.dueDateLabel) + "</p>"] : []),
+      ...(htmlLines.length > 0 ? ["<ul>" + htmlLines.join("") + "</ul>"] : []),
+      "<p>Reply to " + escapeHtml(doc.companyName) + " if you have questions about this " + noun + ".</p>",
+    ].join(""),
+    text: [
+      doc.companyName + " sent you " + doc.documentLabel + " for " + doc.projectName + ".",
+      "Total: " + doc.amountLabel + (doc.totalLabel ? " (" + doc.totalLabel + ")" : ""),
+      ...(doc.dueDateLabel ? ["Due: " + doc.dueDateLabel] : []),
+      ...(textLines.length > 0 ? [textLines.join("\n")] : []),
+      "Reply to " + doc.companyName + " if you have questions about this " + noun + ".",
+    ].join("\n\n"),
+  };
+}
+
+/**
+ * Freeze the exact provider request for a document-send outbox row.
+ * Document mail is always inline (no published dashboard template exists
+ * for it, and template mode must never silently drop amounts or labels).
+ * Returns null when sender configuration is incomplete; the dispatcher
+ * freezes before the first send instead.
+ */
+export function buildDocumentEmailProviderRequest(
+  kind: DocumentEmailKind,
+  input: { to: string; document: EmailDocumentPayload },
+  env: NodeJS.ProcessEnv = process.env,
+): EmailProviderRequest | null {
+  const from = env.EMAIL_FROM?.trim();
+  if (!from) return null;
+  const message = documentMessage(kind, input);
   return {
     from,
     to: [message.to],
