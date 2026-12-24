@@ -9,6 +9,7 @@ import {
   UNMATCHED_LABEL,
   UNVERIFIED_LABEL,
   buildDraftMaterialList,
+  normalizeUnit,
 } from "../modules/athena-material-intake/service";
 import type { MaterialIntakeExtraction } from "../modules/athena-material-intake/types";
 
@@ -18,11 +19,14 @@ const NOW = new Date("2026-12-28T00:00:00Z");
 
 describe("Athena material intake prototype", () => {
   test("sample photo drafts quantities with waste, priced only from Costbook", async () => {
-    const extraction = await fixtureExtractor.extract({ source: "jobsite_photo", payload: "sample" });
+    const extraction = await fixtureExtractor.extract({ source: "jobsite_photo" });
     const draft = buildDraftMaterialList(extraction, { now: NOW });
 
     expect(draft.requiresReview).toBe(true);
     expect(draft.customerFacing).toBe(false);
+    expect(draft.provenance).toBe("fixture");
+    expect(draft.fallbackReason).toBe("flag-off");
+    expect(draft.warnings.join(" ")).toContain("sample fixture data");
     expect(draft.lines).toHaveLength(3);
 
     const [limestone, shingles, weathervane] = draft.lines;
@@ -91,15 +95,19 @@ describe("Athena material intake prototype", () => {
           unit: "EA",
           confidence: 0.9,
         },
-        // Positive control: the stocked 8 ft variant still prices.
+        // Positive control: the stocked 8 ft variant still prices — in
+        // the Costbook unit (LF). The same board extracted as EA stays an
+        // unpriced unit-mismatch gap; $0.50/LF must never price a board.
         {
           description: "2 in. x 4 in. x 8 ft. #2 Premium Grade SPF Dimensional Lumber",
-          quantity: 20,
-          unit: "EA",
+          quantity: 160,
+          unit: "LF",
           confidence: 0.9,
         },
       ],
       unquantifiedNotes: [],
+      provenance: "fixture",
+      warnings: [],
     };
     const draft = buildDraftMaterialList(extraction, { now: NOW });
     const [limestone57, spf9, spf8] = draft.lines;
@@ -132,6 +140,8 @@ describe("Athena material intake prototype", () => {
         },
       ],
       unquantifiedNotes: [],
+      provenance: "fixture",
+      warnings: [],
     };
     const draft = buildDraftMaterialList(extraction, { now: NOW });
     const [line] = draft.lines;
@@ -154,5 +164,13 @@ describe("Athena material intake prototype", () => {
         );
       }
     }
+  });
+
+  test("unit normalization renames synonyms but never converts SF to SQ", () => {
+    expect(normalizeUnit("$/SQ")).toBe("SQ");
+    expect(normalizeUnit("each")).toBe("EA");
+    expect(normalizeUnit("Tons")).toBe("TON");
+    expect(normalizeUnit("SF")).toBe("SF");
+    expect(normalizeUnit("SF")).not.toBe(normalizeUnit("SQ"));
   });
 });
