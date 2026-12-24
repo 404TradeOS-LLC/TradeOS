@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import type { OutboundEmailKind } from "./deliveryJournal";
+import { isDocumentEmailKind, type OutboundEmailKind } from "./deliveryJournal";
 
 /**
  * S074 durable auth/portal email outbox — sealed-payload contract.
@@ -68,11 +68,38 @@ export interface EmailProviderRequest {
   };
 }
 
+/**
+ * Sealed document summary for invoice/proposal send email. Amounts arrive
+ * pre-formatted by the owning service (invoice cent-exact, proposal whole
+ * dollars) so the email layer never re-prices or re-rounds a document.
+ * `totalLabel` carries the D2 unverified/stale label from the proposal
+ * send gate when one applies; it must reach the customer verbatim.
+ * Lines are capped by the caller so the sealed payload stays well under
+ * the outbox column bound; the full document remains the PDF/portal.
+ */
+export interface EmailDocumentPayload {
+  companyName: string;
+  projectName: string;
+  /** e.g. "Invoice #3" or "Proposal". */
+  documentLabel: string;
+  /** Pre-formatted total, e.g. "$970.00" (invoice) or "$700" (proposal). */
+  amountLabel: string;
+  totalLabel?: string | null;
+  dueDateLabel?: string | null;
+  lines?: Array<{ description: string; amountLabel: string; label?: string | null }>;
+  /** Count of lines omitted from `lines` by the caller's cap. */
+  omittedLineCount?: number;
+}
+
 export interface EmailOutboxPayload {
   to: string;
-  token: string;
-  expiresAt: string;
+  /** Bearer kinds only. Document kinds never carry a token. */
+  token?: string;
+  /** Bearer kinds only (link expiry). Document email does not expire. */
+  expiresAt?: string;
   role?: "dispatcher" | "technician";
+  /** Document kinds only. */
+  document?: EmailDocumentPayload;
   /** Frozen provider request; absent only until first dispatch freezes it. */
   providerRequest?: EmailProviderRequest;
 }
@@ -186,10 +213,21 @@ export function unsealEmailOutboxPayload(
     decipher.setAuthTag(tag);
     const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
     const parsed = JSON.parse(plaintext) as Partial<EmailOutboxPayload>;
+    // Kind-discriminated shape: bearer kinds must carry token + expiry and
+    // no document; document kinds must carry a document summary and no
+    // bearer material. A cross-shaped payload is corrupt, never coerced.
+    const bearerShape =
+      !isDocumentEmailKind(kind) &&
+      typeof parsed.token === "string" && parsed.token.length > 0 &&
+      typeof parsed.expiresAt === "string" && Number.isFinite(Date.parse(parsed.expiresAt)) &&
+      parsed.document === undefined;
+    const documentShape =
+      isDocumentEmailKind(kind) &&
+      parsed.token === undefined && parsed.expiresAt === undefined && parsed.role === undefined &&
+      isEmailDocumentPayload(parsed.document);
     if (
       typeof parsed.to !== "string" || parsed.to.length === 0 ||
-      typeof parsed.token !== "string" || parsed.token.length === 0 ||
-      typeof parsed.expiresAt !== "string" || !Number.isFinite(Date.parse(parsed.expiresAt)) ||
+      (!bearerShape && !documentShape) ||
       (parsed.role !== undefined && parsed.role !== "dispatcher" && parsed.role !== "technician") ||
       (parsed.providerRequest !== undefined && !isEmailProviderRequest(parsed.providerRequest))
     ) {
@@ -197,8 +235,8 @@ export function unsealEmailOutboxPayload(
     }
     return {
       to: parsed.to,
-      token: parsed.token,
-      expiresAt: parsed.expiresAt,
+      ...(bearerShape ? { token: parsed.token, expiresAt: parsed.expiresAt } : {}),
+      ...(documentShape ? { document: parsed.document } : {}),
       ...(parsed.role ? { role: parsed.role } : {}),
       ...(parsed.providerRequest ? { providerRequest: parsed.providerRequest } : {}),
     };
@@ -206,6 +244,38 @@ export function unsealEmailOutboxPayload(
     if (error instanceof EmailOutboxSealingError) throw error;
     throw new EmailOutboxSealingError("sealed_payload_invalid");
   }
+}
+
+function isBoundedString(value: unknown, max: number): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= max;
+}
+
+function isEmailDocumentPayload(value: unknown): value is EmailDocumentPayload {
+  if (!value || typeof value !== "object") return false;
+  const doc = value as Partial<EmailDocumentPayload>;
+  if (
+    !isBoundedString(doc.companyName, 200) ||
+    !isBoundedString(doc.projectName, 300) ||
+    !isBoundedString(doc.documentLabel, 100) ||
+    !isBoundedString(doc.amountLabel, 64)
+  ) {
+    return false;
+  }
+  if (doc.totalLabel !== undefined && doc.totalLabel !== null && !isBoundedString(doc.totalLabel, 300)) return false;
+  if (doc.dueDateLabel !== undefined && doc.dueDateLabel !== null && !isBoundedString(doc.dueDateLabel, 100)) return false;
+  if (doc.omittedLineCount !== undefined &&
+    (!Number.isInteger(doc.omittedLineCount) || doc.omittedLineCount < 0 || doc.omittedLineCount > 100_000)) {
+    return false;
+  }
+  if (doc.lines !== undefined) {
+    if (!Array.isArray(doc.lines) || doc.lines.length > 25) return false;
+    for (const line of doc.lines) {
+      if (!line || typeof line !== "object") return false;
+      if (!isBoundedString(line.description, 200) || !isBoundedString(line.amountLabel, 64)) return false;
+      if (line.label !== undefined && line.label !== null && !isBoundedString(line.label, 300)) return false;
+    }
+  }
+  return true;
 }
 
 function isEmailProviderRequest(value: unknown): value is EmailProviderRequest {

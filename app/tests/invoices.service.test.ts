@@ -32,6 +32,7 @@ const mockPrisma = {
   invoiceLineItem: {
     deleteMany: jest.fn(),
     createMany: jest.fn(),
+    findMany: jest.fn(),
   },
   invoiceDelivery: {
     create: jest.fn(),
@@ -43,6 +44,18 @@ jest.mock("../modules/intelligence/service", () => ({
   ActivityTimelineService: jest.fn().mockImplementation(() => ({
     record: jest.fn().mockResolvedValue(undefined),
   })),
+}));
+const mockEnqueueDocumentEmail = jest.fn(async () => ({ id: "outbox-1", dedupeKey: "invoice-sent-test" }));
+const mockAssertDocumentEmailConfigured = jest.fn();
+jest.mock("../modules/email/documentDelivery", () => ({
+  assertDocumentEmailConfigured: (...args: unknown[]) => mockAssertDocumentEmailConfigured(...(args as [])),
+  capDocumentEmailLines: (lines: unknown[]) => ({ lines, omittedLineCount: 0 }),
+  DocumentEmailNotConfiguredError: class DocumentEmailNotConfiguredError extends Error {},
+  enqueueDocumentEmail: (...args: unknown[]) => mockEnqueueDocumentEmail(...(args as [])),
+}));
+jest.mock("../modules/documents/branding", () => ({
+  getDocumentBrand: jest.fn(async () => ({})),
+  resolveOrganizationCompanyName: jest.fn(async () => "Acme Builders"),
 }));
 
 const mockExecuteRaw = jest.fn().mockResolvedValue(undefined);
@@ -1184,6 +1197,100 @@ describe("InvoicesService", () => {
 
   // DES-7 (c): the mark-viewed writer — a portal view records viewedAt /
   // viewed status, idempotently, and only for invoices that have been sent.
+
+  describe("send (real email delivery, Lane 1)", () => {
+    const draftRow = {
+      id: "invoice-1",
+      projectId: "project-1",
+      status: "draft",
+      invoiceNumber: 3,
+      amount: 970,
+      dueDate: new Date("2027-01-15T00:00:00.000Z"),
+      project: { name: "Kitchen remodel", orgId: "org-1", customer: { email: "billing@example.com" } },
+      deliveries: [],
+    };
+    const sentRow = {
+      ...draftRow,
+      estimateId: null,
+      proposalId: null,
+      type: "full",
+      status: "sent",
+      percentComplete: null,
+      sentAt: new Date(),
+      viewedAt: null,
+      paidAt: null,
+      createdAt: new Date(),
+      payments: [],
+      lineItems: [],
+      deliveries: [],
+    };
+
+    it("queues the customer email atomically and records an email delivery event", async () => {
+      mockPrisma.invoice.findFirst.mockResolvedValueOnce(draftRow).mockResolvedValueOnce(sentRow);
+      mockPrisma.invoice.updateMany.mockResolvedValue({ count: 1 });
+      mockPrisma.invoiceLineItem.findMany.mockResolvedValue([{ description: "Labor", lineTotal: 700 }]);
+      mockPrisma.invoiceDelivery.create.mockResolvedValue({});
+
+      const invoice = await new InvoicesService().send("invoice-1", "org-1", "owner-1", "owner");
+
+      expect(invoice.status).toBe("sent");
+      expect(mockPrisma.invoice.updateMany).toHaveBeenCalledWith({
+        where: { id: "invoice-1", status: "draft", project: { orgId: "org-1" } },
+        data: { status: "sent", sentAt: expect.any(Date) },
+      });
+      expect(mockEnqueueDocumentEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "invoice_sent",
+          orgId: "org-1",
+          to: "billing@example.com",
+          document: expect.objectContaining({
+            companyName: "Acme Builders",
+            projectName: "Kitchen remodel",
+            documentLabel: "Invoice #3",
+            amountLabel: "$970.00",
+          }),
+        }),
+      );
+      expect(mockPrisma.invoiceDelivery.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            eventType: "invoice.sent",
+            deliveryChannel: "email",
+            recipientEmail: "billing@example.com",
+            metadataJson: expect.objectContaining({ emailOutboxId: "outbox-1" }),
+          }),
+        }),
+      );
+    });
+
+    it("refuses to send with no customer email and writes nothing", async () => {
+      mockPrisma.invoice.findFirst.mockResolvedValue({
+        ...draftRow,
+        project: { name: "Kitchen remodel", orgId: "org-1", customer: { email: null } },
+      });
+
+      await expect(new InvoicesService().send("invoice-1", "org-1", "owner-1", "owner")).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      expect(mockPrisma.invoice.updateMany).not.toHaveBeenCalled();
+      expect(mockEnqueueDocumentEmail).not.toHaveBeenCalled();
+    });
+
+    it("refuses to send when email delivery is not configured and writes nothing", async () => {
+      const { DocumentEmailNotConfiguredError } = jest.requireMock("../modules/email/documentDelivery");
+      mockAssertDocumentEmailConfigured.mockImplementationOnce(() => {
+        throw new DocumentEmailNotConfiguredError("not configured");
+      });
+      mockPrisma.invoice.findFirst.mockResolvedValue(draftRow);
+
+      await expect(new InvoicesService().send("invoice-1", "org-1", "owner-1", "owner")).rejects.toMatchObject({
+        statusCode: 503,
+      });
+      expect(mockPrisma.invoice.updateMany).not.toHaveBeenCalled();
+      expect(mockEnqueueDocumentEmail).not.toHaveBeenCalled();
+    });
+  });
+
   describe("markViewed", () => {
     const sentRow = {
       id: "invoice-1",

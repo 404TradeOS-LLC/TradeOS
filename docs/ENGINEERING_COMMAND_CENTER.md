@@ -774,3 +774,17 @@ The #870 check 7 logo backfill dry run now has a governed staging operator shell
 ## S055 implementation auto-started — 2026-12-21
 
 S055 (sole READY after S058/S064 DONE, governance PR #1540 `f455c516`) implementation auto-started the same evening from the deduped chain-prep lane: bounded `s055` Beta Evidence scenario (38 checks — creation refusals, cent-exact freeze, portal review at 1440/1024/768/390, portal-UI signature with attribution, terminal-refusal and concurrent sign/void matrix, audit history, signed/voided PDF truth staff + portal, technician 403, other-customer and cross-tenant denial with run-created foreign-contract positive control, no downstream invoice, ADR-007 no-overclaim copy) plus reproduced voided-state copy repairs in the staff and portal contract pages. No new secret names, status, schema/migration, role/permission, or auth/RLS change; decline/expiry remain unclaimed per the readiness contract. S055 is not DONE until the retained full `s055` staging run passes after merge + staging promotion (nine-file delta exact, deployment guard checked, `BETA_RC_DEPLOYMENT_SHA` updated). S066/S067 evidence wait repair merged as PR #1541 (`9066e877`); both stay IN_REVIEW until retained PASS. S077 implementation merged as #1568 (`e834100f`); the retained-evidence `s077` Beta Evidence scenario (staging-only, synthetic TEST Org, exact SHA correlation, redacted inspect, seeded invite/portal email legs, reset invisibility, technician/foreign denial, operations page at four widths; audit/flag-off/unseedable legs recorded as exact gaps per `docs/testing/S077_OPERATOR_EVIDENCE.md`) dispatches only after staging promotion, migration apply, and `OPERATOR_CONTROLS_MUTATIONS_ENABLED` enablement on staging. S077 is not DONE until that retained run passes. Beta posture unchanged: founder dogfooding only.
+
+## Vercel preview guard workflow (2026-12-23)
+
+`vercel-preview-guard.yml` cancels superseded and draft-PR preview
+builds that are still building/queued (never READY/finished, never
+main/staging/production), bounding deployment waste under the rolling
+guard. Live end-to-end proof is owed after merge.
+## S048 rc-smoke repair (2026-12-23)
+
+The S047 rc-smoke suite was repaired to the shipped flow and synthetic
+TEST Org fixtures and passed against staging (run 51486932772; details
+in `docs/operations/S048_BETA_ONBOARDING_EXECUTION_RECORD.md`). A
+confirming dispatch from `main` after the repair merges is still owed;
+S048 remains IN_REVIEW on its founder-owned PENDING rows.

@@ -110,6 +110,13 @@ jest.mock("../modules/intelligence/service", () => ({
 jest.mock("../modules/athena-events/service", () => ({
   getDefaultAthenaEventService: jest.fn(() => mockAthenaEventService),
 }));
+const mockEnqueueDocumentEmail = jest.fn(async () => ({ id: "outbox-1", dedupeKey: "proposal-sent-test" }));
+jest.mock("../modules/email/documentDelivery", () => ({
+  assertDocumentEmailConfigured: jest.fn(),
+  capDocumentEmailLines: (lines: unknown[]) => ({ lines, omittedLineCount: 0 }),
+  DocumentEmailNotConfiguredError: class DocumentEmailNotConfiguredError extends Error {},
+  enqueueDocumentEmail: (...args: unknown[]) => mockEnqueueDocumentEmail(...(args as [])),
+}));
 
 import { ProposalsService } from "../modules/proposals/service";
 import * as requestSession from "../db/requestSession";
@@ -543,7 +550,18 @@ describe("ProposalsService", () => {
       data: { status: "sent", sentAt: expect.any(Date) },
     });
     expect(mockPrisma.proposal.update).not.toHaveBeenCalled();
-    expect(mockPrisma.proposalDelivery.create).toHaveBeenCalled();
+    expect(mockEnqueueDocumentEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "proposal_sent", orgId: "org-1", to: "customer@example.com" }),
+    );
+    expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventType: "proposal.sent",
+          deliveryChannel: "email",
+          metadataJson: expect.objectContaining({ emailOutboxId: "outbox-1" }),
+        }),
+      }),
+    );
     expect(mockPrisma.project.update).toHaveBeenCalledWith({ where: { id: "project-1" }, data: { status: "estimating" } });
   });
 
@@ -969,23 +987,13 @@ describe("ProposalsService", () => {
         deliveries: [],
         project: { orgId: "org-1", customer: { email: "customer@example.com" } },
       });
-    mockPrisma.proposal.update.mockResolvedValue({
-      id: "proposal-1",
-      projectId: "project-1",
-      estimateId: "estimate-1",
-      status: "sent",
-      companyName: null,
-      showLineItemDetail: false,
-      termsAndConditions: null,
-      sentAt: new Date(),
-      viewedAt: new Date(),
-      respondedAt: null,
-      createdAt: new Date(),
-      deliveries: [],
-    });
+    mockPrisma.proposal.updateMany.mockResolvedValue({ count: 1 });
 
     const service = new ProposalsService();
     const proposal = await service.resend("proposal-1", "org-1", "owner-1");
+    expect(mockEnqueueDocumentEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "proposal_sent", orgId: "org-1", to: "customer@example.com" }),
+    );
 
     expect(proposal.status).toBe("sent");
     expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(

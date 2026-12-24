@@ -10,6 +10,15 @@ const outDir = process.env.RC_EVIDENCE_DIR || "../artifacts/rc-smoke";
 const fieldPassword = process.env.RC_FIELD_PASSWORD;
 
 const FIELD_FIXTURES_BY_ORG = {
+  // The BETA_RC_SMOKE owner identity was switched to the synthetic TEST Org
+  // owner on 2026-11-09, so the field leg runs as that org's dedicated
+  // staging technician (the S056 fixture identity). userId is the internal
+  // application user UUID assignment requires, not the auth subject.
+  "d86d0874-6ba3-4b06-94b6-bd0ae99fe532": {
+    orgName: "TEST Org \u2014 Delete Me",
+    email: "staytrue201+staging-technician@gmail.com",
+    userId: "6daf2a3b-d4be-4479-8540-dd64356dbdb5",
+  },
   "980756cd-1c45-4cdb-a516-26be5e2455ad": {
     orgName: "TradeOS RC Smoke",
     email: "tradeos-rc-owner-a90d5dad@mailinator.com",
@@ -49,7 +58,7 @@ const dispatchChecks = [
   ["portal proposal", `/portal/proposals/${run.proposalId}`, "Proposal review"],
   ["portal contract", `/portal/contracts/${run.contractId}`, "Contract review"],
   ["portal invoice", `/portal/invoices/${run.invoiceId}`, "Invoice #"],
-  ["dispatch job workspace", "/dispatch", ["Active Jobs", "Work queue"]],
+  ["dispatch job workspace", "/dispatch", ["Schedule", "Attention queue"]],
 ];
 
 async function proxyJson(page, pathName, init = {}) {
@@ -143,24 +152,45 @@ async function recordFullPayment(page) {
 async function createFieldJob(page) {
   const route = `/projects/${run.projectId}/jobs/new`;
   await page.goto(new URL(route, parsedBaseUrl).toString(), { waitUntil: "networkidle", timeout: 60_000 });
-  await page.getByText("Create field job", { exact: true }).waitFor({ timeout: 30_000 });
+  await page.getByRole("heading", { name: "Create field job", exact: true, level: 1 }).waitFor({ timeout: 30_000 });
   if (await page.getByRole("button", { name: "Retry address load" }).isVisible().catch(() => false)) {
     throw new Error("Service-address loading failed on the Create job UI.");
   }
 
-  await page.locator('[name="jobType"]').fill("RC lifecycle verification");
-  await page.locator('[name="description"]').fill("Sanitized RC lifecycle job used to verify scheduling, dispatch, technician travel, arrival, and completion.");
-  await page.locator('[name="estimatedDurationMinutes"]').fill("120");
-  const city = page.locator('[name="city"]');
+  await page.locator('input[name="jobType"]').fill("RC lifecycle verification");
+  await page.locator('textarea[name="description"]').fill("Sanitized RC lifecycle job used to verify scheduling, dispatch, technician travel, arrival, and completion.");
+  // min=1 step=15 makes 120 step-invalid in browser validation (run
+  // 51483829094 invalidFields=["estimatedDurationMinutes"]); 121 is the
+  // nearest valid value to the intended two hours.
+  await page.locator('input[name="estimatedDurationMinutes"]').fill("121");
+  // The service-address section renders only after its load settles; a
+  // visibility probe during loading skips the address fills and browser
+  // validation then blocks submit before any POST fires.
+  await page.waitForFunction(
+    () => !document.body.innerText.includes("Loading service addresses"),
+    undefined,
+    { timeout: 30_000 },
+  );
+  const city = page.locator('input[name="city"]');
   if (await city.isVisible().catch(() => false)) {
+    // The golden customer has no saved service address and the project
+    // address is unstructured, so the street line is empty and browser
+    // validation would block submit before any POST fires.
+    await page.locator('input[name="addressLine1"]').fill("100 Deliverability Way");
     await city.fill("Terre Haute");
-    await page.locator('[name="state"]').fill("IN");
-    await page.locator('[name="postalCode"]').fill("47802");
+    await page.locator('input[name="state"]').fill("IN");
+    await page.locator('input[name="postalCode"]').fill("47802");
   }
 
   const responsePromise = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/proxy/jobs", { timeout: 60_000 });
   await page.getByRole("button", { name: "Create job and open Dispatch" }).click();
-  const response = await responsePromise;
+  const response = await responsePromise.catch(async (error) => {
+    const alert = await page.locator('[role="alert"]').first().innerText().catch(() => "");
+    const invalid = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("input:invalid, select:invalid, textarea:invalid"))
+        .map((element) => element.getAttribute("name") || element.tagName));
+    throw new Error(`Create job POST never fired; alert=${JSON.stringify(alert)} invalidFields=${JSON.stringify(invalid)} (${error.message})`);
+  });
   const responseText = await response.text();
   if (!response.ok()) throw new Error(`Create job UI returned HTTP ${response.status()}: ${responseText}`);
   const job = JSON.parse(responseText);
@@ -181,7 +211,10 @@ async function assignScheduleAndDispatch(page, job, fieldFixture) {
   const scheduledEnd = new Date(scheduledStart.getTime() + 2 * 60 * 60_000);
   await proxyJson(page, `/jobs/${job.id}/schedule`, {
     method: "PUT",
-    body: JSON.stringify({ scheduledStart: scheduledStart.toISOString(), scheduledEnd: scheduledEnd.toISOString(), estimatedDurationMinutes: 120 }),
+    // The synthetic technician accumulates dispatched jobs from every
+    // evidence run, so the near-term window reliably conflicts (409 in run
+    // 51485331050); the owner conflict override is the shipped path.
+    body: JSON.stringify({ scheduledStart: scheduledStart.toISOString(), scheduledEnd: scheduledEnd.toISOString(), estimatedDurationMinutes: 120, overrideConflict: true, overrideReason: "RC full-lifecycle evidence in synthetic smoke tenant" }),
   });
   const dispatched = await proxyJson(page, `/jobs/${job.id}/dispatch`, { method: "POST", body: JSON.stringify({ reason: "RC full-lifecycle evidence" }) });
   const passed = dispatched?.status === "dispatched";
@@ -193,13 +226,20 @@ async function executeFieldLifecycle(page, job, fieldFixture) {
   await loginFieldTechnician(page, fieldFixture);
   const route = `/field?job=${encodeURIComponent(job.id)}`;
   await page.goto(new URL(route, parsedBaseUrl).toString(), { waitUntil: "networkidle", timeout: 60_000 });
+  // The Field day eyebrow is CSS-uppercased in innerText; settle on the
+  // assigned job title, then assert case-insensitively.
+  await page.waitForFunction(
+    (title) => document.body.innerText.includes(title),
+    job.title,
+    { timeout: 30_000 },
+  ).catch(() => {});
   const initialBody = await page.locator("body").innerText();
-  if (!initialBody.includes("Field day") || !initialBody.includes(job.title) || initialBody.includes("Technician workspace") || initialBody.includes("Couldn't load your field day")) {
-    throw new Error(`Dedicated technician could not load assigned job ${job.id} in /field.`);
+  if (!initialBody.toLowerCase().includes("field day") || !initialBody.includes(job.title) || initialBody.includes("Technician workspace") || initialBody.includes("Couldn't load your field day")) {
+    throw new Error(`Dedicated technician could not load assigned job ${job.id} in /field. Body excerpt: ${initialBody.slice(0, 800)}`);
   }
 
-  for (const [buttonName, expectedStatus] of [["Start travel", "traveling"], ["Arrived on site", "on_site"], ["Complete job", "completed"]]) {
-    await page.getByRole("button", { name: buttonName }).click();
+  for (const [buttonName, expectedStatus] of [["Start travel", "traveling"], ["Arrived", "on_site"], ["Complete job", "completed"]]) {
+    await page.getByRole("button", { name: buttonName, exact: true }).click();
     const current = await waitForResource(page, `/jobs/${job.id}`, (resource) => resource?.status === expectedStatus, `job ${job.id} to reach ${expectedStatus}`);
     const passed = current?.status === expectedStatus;
     results.push({ name: `field transition ${buttonName}`, jobId: job.id, status: current?.status, expectedStatus, passed });
@@ -223,10 +263,20 @@ try {
     const status = response?.status() ?? 0;
     const finalUrl = dispatchPage.url();
     const finalOrigin = new URL(finalUrl);
-    const bodyText = await dispatchPage.locator("body").innerText();
     const expectedTexts = Array.isArray(expectedText) ? expectedText : [expectedText];
-    const passed = status > 0 && status < 400 && bodyText.trim().length > 0 && expectedTexts.every((text) => bodyText.includes(text)) && !bodyText.includes("Couldn't load dispatch data") && finalOrigin.protocol === "https:" && finalOrigin.origin === parsedBaseUrl.origin && finalOrigin.pathname !== "/login";
-    results.push({ name, route, finalUrl, status, bodyTextLength: bodyText.trim().length, passed });
+    // innerText reflects CSS text-transform (the portal eyebrow renders
+    // "CUSTOMER PORTAL"), and a bare read right after navigation can race
+    // the refetch; settle on the expected text case-insensitively first.
+    await dispatchPage.waitForFunction(
+      (texts) => texts.every((text) =>
+        document.body.innerText.toLowerCase().includes(text.toLowerCase())),
+      expectedTexts,
+      { timeout: 30_000 },
+    ).catch(() => {});
+    const bodyText = await dispatchPage.locator("body").innerText();
+    const passed = status > 0 && status < 400 && bodyText.trim().length > 0 && expectedTexts.every((text) => bodyText.toLowerCase().includes(text.toLowerCase())) && !bodyText.includes("Couldn't load dispatch data") && finalOrigin.protocol === "https:" && finalOrigin.origin === parsedBaseUrl.origin && finalOrigin.pathname !== "/login";
+    const missingTexts = expectedTexts.filter((text) => !bodyText.toLowerCase().includes(text.toLowerCase()));
+    results.push({ name, route, finalUrl, status, bodyTextLength: bodyText.trim().length, missingTexts, bodyExcerpt: passed ? undefined : bodyText.slice(0, 800), passed });
     if (!passed) throw new Error(`${name} failed smoke check: status=${status}, finalUrl=${finalUrl}.`);
   }
 

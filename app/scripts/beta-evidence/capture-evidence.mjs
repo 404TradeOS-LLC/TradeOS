@@ -921,7 +921,11 @@ try {
   // ---- 06 markup + finalize ---------------------------------------------
   await page.getByRole("button", { name: "Markup %" }).click();
   await page.getByLabel("Percentage").fill("20");
-  await page.getByRole("button", { name: "Apply" }).click();
+  // exact: the S081 pricing-policy banner adds an "Apply policy vN"
+  // button on this stage once a policy is active in the tenant, and a
+  // substring name match resolves to both (strict-mode violation,
+  // s094 evidence run 51493375441).
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
   // Same hidden-match hazard as the settle-wait above: the Review
   // section's total renders before the aside in DOM order and is hidden
   // while Price is active, so a getByText(...).first() visible-wait can

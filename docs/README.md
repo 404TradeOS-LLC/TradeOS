@@ -644,3 +644,17 @@ See the import evidence and capacity settings for the default reserve, operator 
 
 The manual-only [ABC catalog RLS evidence workflow](../.github/workflows/abc-catalog-rls-evidence.yml) is the dispatch path for the #1331 thread-11 live RLS proof: it runs only `app/tests/abc-stored-catalog-rls.integration.ts` against the Layerbase staging catalog with synthetic rows. It is `workflow_dispatch`-only, the job runs only from `main`, and dispatch requires typing the exact confirmation `RUN_ABC_CATALOG_RLS_EVIDENCE`. Both role URLs (`ABC_CATALOG_READ_DATABASE_URL` and `ABC_CATALOG_WRITE_DATABASE_URL`) are injected from the `abc-sandbox` GitHub environment and are never echoed. The run fails closed: a missing secret fails the step, and the result check fails unless at least one test passed with zero failures and zero pending/skipped tests — a skipped suite is not a pass. Per design #1271 §2 the reader URL stays out of the import workflow; this dedicated evidence workflow is the one deliberate exception. The reader secret has not yet been placed in `abc-sandbox`, so the proof has not run and thread-11 remains open until a green dispatch is recorded.
 The manual-only [logo backfill staging evidence workflow](../.github/workflows/logo-backfill-staging-evidence.yml) is the governed operator shell for #870 check 7: dispatch-only from `main` with the exact confirmation `RUN_870_LOGO_BACKFILL_DRY_RUN`, inside the `staging` environment, proving the staging database identity (`qfbgdkbamfaasmtjfyru`) before running the PDF logo backfill dry run with `writes=false` asserted. Secrets are never echoed; `SUPABASE_SERVICE_ROLE_KEY` stays out of the staging environment, so a storage-URL-only logo reports `skippedUnverified`. TLS is `sslmode=require`; verify-full failed closed on dispatch 50735623451 pending Supabase CA pinning.
+
+## Vercel preview guard workflow (2026-12-23)
+
+`vercel-preview-guard.yml` cancels superseded and draft-PR preview
+builds that are still building/queued (never READY/finished, never
+main/staging/production), bounding deployment waste under the rolling
+guard. Live end-to-end proof is owed after merge.
+## S048 rc-smoke repair (2026-12-23)
+
+The S047 rc-smoke suite was repaired to the shipped flow and synthetic
+TEST Org fixtures and passed against staging (run 51486932772; details
+in `docs/operations/S048_BETA_ONBOARDING_EXECUTION_RECORD.md`). A
+confirming dispatch from `main` after the repair merges is still owed;
+S048 remains IN_REVIEW on its founder-owned PENDING rows.

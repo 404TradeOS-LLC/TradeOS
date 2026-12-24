@@ -6,7 +6,14 @@ import { ApiError } from "../../backend/middleware/errorHandler";
 import { ActivityTimelineService } from "../intelligence/service";
 import { hasPermission, legacyInvoiceStatusMap, normalizeEstimateStatus, normalizeInvoiceStatus, normalizeProposalStatus } from "../../domain/contracts";
 import { renderInvoicePdf } from "./pdf";
-import { getDocumentBrand } from "../documents/branding";
+import { getDocumentBrand, resolveOrganizationCompanyName } from "../documents/branding";
+import { formatDocumentCurrency, formatDocumentDate } from "../documents/format";
+import {
+  assertDocumentEmailConfigured,
+  capDocumentEmailLines,
+  DocumentEmailNotConfiguredError,
+  enqueueDocumentEmail,
+} from "../email/documentDelivery";
 import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
 import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, QueuePage } from "../shared/pagination";
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
@@ -466,17 +473,74 @@ export class InvoicesService {
     assertInvoiceWriteAccess(actorRole);
     const row = await this.findOrThrow(id, orgId);
     if (row.status !== "draft") throw new ApiError(409, `Invoice ${id} has already been sent`);
-    const updated = await prisma.invoice.update({ where: { id }, data: { status: "sent", sentAt: new Date() } });
+    // Real email delivery (Lane 1): never flip to "sent" with no recipient
+    // or no durable delivery path — the status must mean an email was
+    // queued to the customer through the S074 outbox. Both refusals run
+    // before any mutation, so the draft is untouched.
+    const recipientEmail = row.project.customer?.email?.trim();
+    if (!recipientEmail) {
+      throw new ApiError(409, `Link a customer with an email address to this project before sending invoice ${id}`);
+    }
+    const effectiveOrgId = orgId ?? row.project.orgId ?? undefined;
+    if (!effectiveOrgId) throw new ApiError(500, `Invoice ${id} is missing organization scope`);
+    try {
+      assertDocumentEmailConfigured();
+    } catch (error) {
+      if (error instanceof DocumentEmailNotConfiguredError) throw new ApiError(503, error.message);
+      throw error;
+    }
+    const sentAt = new Date();
+    const updated = await prisma.invoice.updateMany({
+      where: { id, status: "draft", project: orgId ? { orgId } : undefined },
+      data: { status: "sent", sentAt },
+    });
+    if (updated.count !== 1) throw new ApiError(409, `Invoice ${id} has already been sent`);
+    const companyName = await resolveOrganizationCompanyName(effectiveOrgId);
+    const lineItems = await prisma.invoiceLineItem.findMany({
+      where: { invoiceId: row.id },
+      orderBy: { sortOrder: "asc" },
+      select: { description: true, lineTotal: true },
+    });
+    const capped = capDocumentEmailLines(
+      lineItems.map((line) => ({
+        description: line.description,
+        amountLabel: formatDocumentCurrency(Number(line.lineTotal)),
+      })),
+    );
+    // Atomic with the status transition (same request transaction): if the
+    // enqueue fails, the whole send rolls back and the invoice stays draft.
+    const outbox = await enqueueDocumentEmail({
+      kind: "invoice_sent",
+      orgId: effectiveOrgId,
+      to: recipientEmail,
+      dedupeSeed: `${effectiveOrgId}|${row.id}|${sentAt.toISOString()}`,
+      document: {
+        companyName,
+        projectName: row.project.name,
+        documentLabel: `Invoice #${row.invoiceNumber}`,
+        // Invoice surfaces are cent-exact (Billy, Dec 21).
+        amountLabel: formatDocumentCurrency(Number(row.amount)),
+        dueDateLabel: row.dueDate ? formatDocumentDate(row.dueDate) : null,
+        lines: capped.lines,
+        omittedLineCount: capped.omittedLineCount,
+      },
+    });
     await this.recordDeliveryEvent({
-      orgId: orgId ?? row.project.orgId ?? undefined,
+      orgId: effectiveOrgId,
       invoiceId: row.id,
       projectId: row.projectId,
       actorUserId,
       eventType: "invoice.sent",
-      recipientEmail: row.project.customer?.email ?? null,
-      metadata: { previousStatus: row.status, newStatus: "sent", invoiceNumber: row.invoiceNumber },
+      deliveryChannel: "email",
+      recipientEmail,
+      metadata: {
+        previousStatus: row.status,
+        newStatus: "sent",
+        invoiceNumber: row.invoiceNumber,
+        emailOutboxId: outbox.id,
+      },
     });
-    return this.getById(updated.id, orgId);
+    return this.getById(row.id, orgId);
   }
 
   /**

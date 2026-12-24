@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-10-06
+last_verified: 2026-12-23
 source_of_truth: false
 related_code:
   - app/backend/start.ts
@@ -154,6 +154,29 @@ PRODUCTION
 | `staging` | Stable Preview branch-alias URL (the shared staging backend) | Ordinary Preview deployment (not special-cased) |
 | any other branch / PR | Ordinary Preview deployment (not the shared staging backend — has no working `DATABASE_URL`/`SUPABASE_URL` of its own) | Preview deployment, points at the `staging` branch's backend URL |
 
+### Preview guard: superseded and draft-PR builds (2026-12-23)
+
+`.github/workflows/vercel-preview-guard.yml` (logic in
+`scripts/vercel-preview-guard.mjs` + `scripts/vercel-preview-guard-lib.mjs`)
+bounds Preview waste under the Hobby deployment budget:
+
+- **Superseded:** a new push to a PR branch cancels still-in-progress
+  (`BUILDING`/`QUEUED`/`INITIALIZING`) Preview deployments for older SHAs
+  on the same branch.
+- **Draft PRs:** in-progress Previews on a draft PR's branch are canceled,
+  including the head SHA. Undrafting (`ready_for_review`) redeploys a
+  canceled head-SHA Preview for allowlisted projects
+  (`feat/costbook-*`, `feat/forge-*`) when nothing READY or in-progress
+  serves that SHA, so signed-in proof Previews work when undrafted.
+
+`main`, `staging`, production-target deployments, and finished
+(`READY`/`ERROR`/`CANCELED`) deployments are never touched. This lives in
+a GitHub workflow because the Vercel ignore-build step cannot see PR
+draft state and Vercel has no draft-PR deployment setting; the tradeoff
+is that cancellation is reactive — a draft build that finishes before
+the guard runs stays READY. The guard authenticates with the existing
+`VERCEL_TOKEN` repository secret (name only; value never printed).
+
 ### Supabase projects
 
 | Environment | Project | Ref |
@@ -276,6 +299,64 @@ The frontend is a standard Next.js app that talks to the backend over `BACKEND_A
 
 Server components and server actions call the backend directly on the server.
 Client components use the same-origin proxy route so bearer tokens stay out of browser JavaScript.
+
+## Merge trains and staging promotion
+
+Adopted 2026-12-23 (founder direction: implement all five Vercel
+optimizations, stay on Hobby). Ready PRs land as **one merge train per
+hourly PR-queue run**, followed by **exactly one staging promotion per
+train** — never merge → promote → merge → promote.
+
+1. **Evaluate all first.** Before merging any PR, evaluate every open PR
+   against the full merge bar (non-draft, genuinely green required checks
+   on the exact head, current branch, zero unresolved threads, no stale
+   `CHANGES_REQUESTED` review standing, no do-not-merge hold, ADR-009
+   record where required) and record the train manifest: which PRs pass,
+   which are held and why, and the merge order. Check the deployment
+   guard first: take the rolling-24h count (limit 100/project, paged for
+   completeness) and confirm sufficient reserve before merging or
+   pushing anything, since both start Vercel builds. Effective regime:
+   until Dec 26, 2026 21:15 EST the temporary 3x allowance applies
+   (limit 300, DAY hold 240 / 60-slot reserve, NIGHT 23:00-07:00 hold
+   210 / 90-slot reserve; below hold, build constantly); at/after expiry
+   it auto-reverts to limit 100, DAY hold 80 / 20, NIGHT hold 70 / 30.
+2. **Merge in dependency order in the same run:** base/stacked PRs before
+   their dependents, migration/schema PRs before code that depends on
+   them, then project-plan priority, then oldest-first. Re-verify the
+   full bar immediately before each merge; a PR made behind, conflicted,
+   or check-stale by an earlier train merge waits for the next train
+   unless it is updated and genuinely green on its new exact head within
+   the same run. A held PR does not block the rest of the train unless a
+   later PR depends on it. Do not enable auto-merge as a substitute for
+   the train — ready PRs land inside the run, not one-by-one outside it.
+3. **Promote staging exactly once, after the train closes.** From a fresh
+   worktree at `origin/staging`, merge `origin/main`, preserve the
+   nine-file staging delta exactly (137+/6−; verify the delta's actual
+   contents, not only its statistics — compare
+   `git diff origin/main...HEAD` against the authorized staging delta
+   file by file before pushing, since different changes can share the
+   same counts), re-check the deployment guard count/reserve, then push with an
+   explicit refspec (`HEAD:staging`), and verify the remote head with
+   `git ls-remote`. If the delta cannot be preserved exactly, stop and
+   record — never force it, and never attempt a second promotion in the
+   same run.
+4. **Alias repoint over rebuild.** Before any redeploy, retrigger, or
+   empty commit, check Vercel for an existing READY deployment of the
+   exact target staging SHA (both projects). If one exists, repoint the
+   staging alias(es) to it instead of rebuilding; rebuild only when no
+   READY deployment for the target SHA exists or it is in an error state.
+   An alias can stay pinned to an old build, so verify afterwards that
+   `/health` reports `commitSha` equal to the target SHA (`/ready`
+   carries no SHA) and `/ready` reports `status: "ready"`.
+   If the train included migrations, apply the staging migration
+   workflow for the promoted SHA and confirm it succeeds before
+   treating staging as serving the train — migration-dependent code
+   can fail while `/ready` still reports ready, since `/ready` does not
+   check every new table. Production migrations remain Billy's
+   approval click.
+5. **Update `BETA_RC_DEPLOYMENT_SHA` once**, to the promoted staging SHA,
+   after `/health` SHA + `/ready` status verification (and staging
+   migration apply, when the train carried migrations).
 
 ## Required environment variables
 

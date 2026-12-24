@@ -1154,3 +1154,17 @@ Operators must use a verified destination quota for ABC catalog imports. Lowerin
 ## Logo backfill staging evidence workflow boundary — #870 check 7 (2026-12-21)
 
 `.github/workflows/logo-backfill-staging-evidence.yml` is the governed operator shell for #870 check 7 (the PDF logo storage-reference backfill dry run in `docs/operations/870-logo-staging-acceptance.md`). It is dispatch-only, runs only from `main`, requires the exact confirmation `RUN_870_LOGO_BACKFILL_DRY_RUN`, workflow permissions are `contents: read`, and the job runs inside the `staging` GitHub environment. Before anything runs it proves the database identity is the staging project `qfbgdkbamfaasmtjfyru` (direct host or pooler with project-ref username) and refuses otherwise; it can never select production. The backfill is invoked without `--apply` and the run asserts `writes=false` in the summary, so the evidence run writes nothing. Secrets come only from the `staging` environment and are never echoed; the constructed app-role `DATABASE_URL` is masked. `SUPABASE_SERVICE_ROLE_KEY` is deliberately absent: a logo recorded only as a storage URL then reports `skippedUnverified` instead of being metadata-verified, which the read-only state probe makes visible before the dry run. TLS is `sslmode=require`, the repo-wide staging posture: `verify-full` with system roots was tried first and failed closed on dispatch 50735623451 because the Supabase pooler certificate chains to the Supabase root CA (dashboard-download only, `prod-ca-2021.crt`) and Prisma 6 does not support `sslmode=verify-full`; pinning that CA is a separate hardening change. Widening this scope (another trigger, branch, environment, an `--apply` path, or the service-role key) requires a new reviewed governance change.
+
+## Vercel preview guard workflow (2026-12-23)
+
+`vercel-preview-guard.yml` cancels superseded and draft-PR preview
+builds that are still building/queued (never READY/finished, never
+main/staging/production), bounding deployment waste under the rolling
+guard. Live end-to-end proof is owed after merge.
+## S048 rc-smoke repair (2026-12-23)
+
+The S047 rc-smoke suite was repaired to the shipped flow and synthetic
+TEST Org fixtures and passed against staging (run 51486932772; details
+in `docs/operations/S048_BETA_ONBOARDING_EXECUTION_RECORD.md`). A
+confirming dispatch from `main` after the repair merges is still owed;
+S048 remains IN_REVIEW on its founder-owned PENDING rows.

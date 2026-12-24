@@ -19,6 +19,9 @@ const mockPrisma = {
   proposalAllowance: {
     findMany: jest.fn().mockResolvedValue([]),
   },
+  brandProfile: { findUnique: jest.fn().mockResolvedValue(null) },
+  organizationSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+  organization: { findUnique: jest.fn().mockResolvedValue({ name: "Acme Builders" }) },
 };
 
 const mockProposalGenerator = {
@@ -41,6 +44,12 @@ jest.mock("../modules/intelligence/service", () => ({
 }));
 jest.mock("../modules/athena-events/service", () => ({
   getDefaultAthenaEventService: jest.fn(() => mockAthenaEventService),
+}));
+jest.mock("../modules/email/documentDelivery", () => ({
+  assertDocumentEmailConfigured: jest.fn(),
+  capDocumentEmailLines: (lines: unknown[]) => ({ lines, omittedLineCount: 0 }),
+  DocumentEmailNotConfiguredError: class DocumentEmailNotConfiguredError extends Error {},
+  enqueueDocumentEmail: jest.fn(async () => ({ id: "outbox-1", dedupeKey: "proposal-sent-test" })),
 }));
 
 import { ProposalsService } from "../modules/proposals/service";

@@ -35,6 +35,13 @@ interface EmailRow {
 
 function reissuanceFor(kind: string, status: string): OperatorEmailOutboxRow["reissuance"] {
   if (status !== "dead_letter" && status !== "sent") return null;
+  if (kind === "invoice_sent" || kind === "proposal_sent") {
+    return {
+      path: "/projects",
+      warning:
+        "Terminal email is never resent (the sealed payload was wiped). Send the document again from its page instead; that queues a new email for the new send transition.",
+    };
+  }
   return {
     path: kind === "team_invite" ? "/settings" : "/customers",
     warning:
