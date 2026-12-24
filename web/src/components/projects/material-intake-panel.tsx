@@ -10,6 +10,7 @@ import { clientFetch, ClientApiError } from "@/lib/clientApi";
 import {
   draftProvenanceBanner,
   formatMoney,
+  resolveIntakePhotoSelection,
   type MaterialIntakeDraft,
   type MaterialIntakePhotoOption,
 } from "@/lib/material-intake";
@@ -74,8 +75,9 @@ export function MaterialIntakePanel({
 
   if (enabled !== true) return null;
 
+  const selectedFileId = resolveIntakePhotoSelection(photos, fileId);
   const canSubmit =
-    !busy && (mode === "photo" ? Boolean(fileId) : noteText.trim().length > 0);
+    !busy && (mode === "photo" ? Boolean(selectedFileId) : noteText.trim().length > 0);
 
   async function submit() {
     setBusy(true);
@@ -83,7 +85,7 @@ export function MaterialIntakePanel({
     try {
       const body =
         mode === "photo"
-          ? { source: "jobsite_photo", projectId, fileId }
+          ? { source: "jobsite_photo", projectId, fileId: selectedFileId }
           : { source: "handwritten_note", noteText: noteText.trim() };
       const result = await clientFetch<{ draft: MaterialIntakeDraft }>(
         "/api/v1/athena/material-intake/extract",
@@ -151,7 +153,7 @@ export function MaterialIntakePanel({
               <select
                 id="material-intake-photo"
                 className="h-10 rounded-md border border-border bg-background px-3 text-sm"
-                value={fileId}
+                value={selectedFileId}
                 onChange={(event) => setFileId(event.target.value)}
               >
                 {photos.map((photo) => (

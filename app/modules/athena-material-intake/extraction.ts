@@ -63,10 +63,24 @@ const EXTRACTION_MAX_OUTPUT_TOKENS = 2048;
 
 export class MaterialIntakeExtractionError extends Error {
   readonly code: string;
-  constructor(code: string, message: string) {
+  /** Chargeable usage read before the failure (safety-blocked / empty /
+   * malformed responses still cost tokens). Carried so the caller can
+   * ledger a failed generation record instead of losing the spend. */
+  readonly usage?: { inputTokens?: number; outputTokens?: number; estimatedUsd?: number };
+  readonly model?: string;
+  constructor(
+    code: string,
+    message: string,
+    chargeable?: {
+      usage: { inputTokens?: number; outputTokens?: number; estimatedUsd?: number };
+      model: string;
+    },
+  ) {
     super(message);
     this.name = "MaterialIntakeExtractionError";
     this.code = code;
+    this.usage = chargeable?.usage;
+    this.model = chargeable?.model;
   }
 }
 
@@ -382,14 +396,26 @@ export function createGeminiExtractor(options: GeminiExtractorOptions = {}): Mat
       const text = parts
         .map((part) => (isRecord(part) && typeof part.text === "string" ? part.text : ""))
         .join("");
+      const chargeable = { usage: { inputTokens, outputTokens, estimatedUsd }, model };
       if (!text || (candidate.finishReason !== "STOP" && candidate.finishReason !== "MAX_TOKENS")) {
         throw new MaterialIntakeExtractionError(
           "extraction_empty_response",
           "Athena could not read a material list from that input.",
+          chargeable,
         );
       }
 
-      const parsed = parseExtractionJson(text, input.source);
+      let parsed: ReturnType<typeof parseExtractionJson>;
+      try {
+        parsed = parseExtractionJson(text, input.source);
+      } catch (error) {
+        // Truncated/invalid JSON was still a chargeable response: keep
+        // the usage on the error so fallback ledgers it as failed spend.
+        if (error instanceof MaterialIntakeExtractionError) {
+          throw new MaterialIntakeExtractionError(error.code, error.message, chargeable);
+        }
+        throw error;
+      }
       return {
         source: input.source,
         items: parsed.items,
@@ -493,6 +519,10 @@ export async function resolveMaterialIntakeExtractor(
           }
           if (!fallbackOnProviderError) throw error;
           const fallback = fixtureExtraction(input.source, "provider-error");
+          if (error instanceof MaterialIntakeExtractionError && error.usage) {
+            fallback.usage = error.usage;
+            fallback.model = error.model;
+          }
           fallback.warnings.push(
             "live extraction failed; showing sample fixture data instead",
           );

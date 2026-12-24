@@ -306,6 +306,31 @@ describe("runMaterialIntake orchestration", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  test("chargeable failed extraction ledgers a failed usage record", async () => {
+    const fetchImpl = jest.fn(async () => geminiResponse("not json at all"));
+    const recordUsage = jest.fn(async (_record: MaterialIntakeUsageRecord) => undefined);
+    const result = await runMaterialIntake(
+      ACTOR,
+      { source: "handwritten_note", noteText: "40 corner CMU" },
+      {
+        ...baseDeps,
+        env: LIVE_ENV,
+        fetchImpl: fetchImpl as never,
+        checkSpendCap: async () => ({ reached: false }),
+        recordUsage,
+      },
+    );
+    expect(result.draft.provenance).toBe("fixture");
+    expect(result.draft.fallbackReason).toBe("provider-error");
+    expect(recordUsage).toHaveBeenCalledTimes(1);
+    expect(recordUsage.mock.calls[0][0]).toMatchObject({
+      status: "failed",
+      inputTokens: 1000,
+      outputTokens: 200,
+    });
+    expect(recordUsage.mock.calls[0][0].estimatedUsd).toBeGreaterThan(0);
+  });
+
   test("ledger write failure warns on the draft instead of failing the request", async () => {
     const fetchImpl = jest.fn(async () => geminiResponse(MODEL_JSON));
     const result = await runMaterialIntake(
@@ -348,6 +373,8 @@ describe("dark-flag + mount-order contract", () => {
     expect(flagAt).toBeGreaterThan(-1);
     expect(authAt).toBeGreaterThan(flagAt);
     expect(controller).toContain("getDailySpendStatus");
+    expect(controller).toContain("getMonthlySpendStatus");
+    expect(controller).toContain("monthlySpend");
     expect(controller).toContain("createAthenaGenerationRecord");
     // No estimate/customer/invoice write surface in this slice.
     expect(controller).not.toMatch(/prisma\.(estimate|invoice|customer)/);

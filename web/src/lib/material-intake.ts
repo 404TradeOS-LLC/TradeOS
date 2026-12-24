@@ -78,6 +78,18 @@ export function eligibleIntakePhotos(
     .map((file) => ({ id: file.id, fileName: file.fileName, storagePath: file.storagePath }));
 }
 
+/**
+ * Selection reconciled against the current photo list: a stale/empty
+ * selection (e.g. first photo uploaded after mount) falls back to the
+ * first available photo instead of leaving submit disabled.
+ */
+export function resolveIntakePhotoSelection(
+  photos: readonly MaterialIntakePhotoOption[],
+  selectedId: string,
+): string {
+  return photos.some((photo) => photo.id === selectedId) ? selectedId : (photos[0]?.id ?? "");
+}
+
 const FALLBACK_LABELS: Record<string, string> = {
   "flag-off": "Live extraction is off in this environment.",
   "provider-not-google": "The model provider is not configured for live extraction.",

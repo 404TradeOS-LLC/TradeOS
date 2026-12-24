@@ -6,6 +6,7 @@ import {
   draftProvenanceBanner,
   eligibleIntakePhotos,
   formatMoney,
+  resolveIntakePhotoSelection,
   type MaterialIntakeDraft,
 } from "./material-intake.ts";
 
@@ -85,4 +86,15 @@ test("panel is dark-gated on capabilities and sends ids only", () => {
   assert.doesNotMatch(panel, /\.fileUrl|accessUrl|storagePath/);
   assert.match(panel, /Sample data|sample data/);
   assert.match(panel, /Review required/);
+});
+
+test("resolveIntakePhotoSelection reconciles stale/empty selection with current photos", () => {
+  const photos = [
+    { id: "a", fileName: "a.jpg", storagePath: "p/a.jpg" },
+    { id: "b", fileName: "b.jpg", storagePath: "p/b.jpg" },
+  ];
+  assert.equal(resolveIntakePhotoSelection([], ""), "");
+  assert.equal(resolveIntakePhotoSelection(photos, ""), "a");
+  assert.equal(resolveIntakePhotoSelection(photos, "gone"), "a");
+  assert.equal(resolveIntakePhotoSelection(photos, "b"), "b");
 });

@@ -3,7 +3,12 @@ import type { Request, Response } from "express";
 import { z } from "zod";
 import { runWithSessionActor } from "../../db/requestSession";
 import { createAthenaGenerationRecord } from "../../modules/athena-generation/store";
-import { getDailySpendStatus, parseDailySpendCapUsd } from "../../modules/athena-kernel/spendCap";
+import { resolveAthenaConfiguration } from "../../modules/athena-kernel/configuration";
+import {
+  getDailySpendStatus,
+  getMonthlySpendStatus,
+  parseDailySpendCapUsd,
+} from "../../modules/athena-kernel/spendCap";
 import { MaterialIntakeExtractionError } from "../../modules/athena-material-intake/extraction";
 import { runMaterialIntake } from "../../modules/athena-material-intake/intake";
 import {
@@ -103,8 +108,35 @@ export const athenaMaterialIntakeController = {
           { orgId, userId: auth.userId },
           body,
           {
-            checkSpendCap: () =>
-              getDailySpendStatus({ orgId, capUsd: parseDailySpendCapUsd(process.env) }),
+            checkSpendCap: async () => {
+              const daily = await getDailySpendStatus({
+                orgId,
+                capUsd: parseDailySpendCapUsd(process.env),
+              });
+              if (daily.reached) return daily;
+              // Same monthly deployment-budget guard as the kernel path:
+              // invalid or zero monthly cap blocks, exhausted blocks.
+              const monthly = resolveAthenaConfiguration(process.env).monthlySpend;
+              if (monthly.state === "invalid") return { reached: true };
+              if (monthly.state === "configured") {
+                if (monthly.capUsd <= 0) return { reached: true };
+                const now = new Date();
+                let status = await getMonthlySpendStatus({ orgId, capUsd: monthly.capUsd, now });
+                const after = new Date();
+                if (
+                  after.getUTCFullYear() !== now.getUTCFullYear() ||
+                  after.getUTCMonth() !== now.getUTCMonth()
+                ) {
+                  status = await getMonthlySpendStatus({
+                    orgId,
+                    capUsd: monthly.capUsd,
+                    now: after,
+                  });
+                }
+                if (status.reached) return { reached: true };
+              }
+              return daily;
+            },
             resolvePhoto: (input) =>
               resolveProjectPhotoForIntake({ orgId, userId: auth.userId }, input, {
                 readObject: createSupabaseStoredObjectReader(),
@@ -119,7 +151,7 @@ export const athenaMaterialIntakeController = {
                 traceId: randomUUID(),
                 provider: "google",
                 model: record.model ?? "unknown",
-                status: "succeeded",
+                status: record.status,
                 inputTokens: record.inputTokens,
                 outputTokens: record.outputTokens,
                 estimatedUsd: record.estimatedUsd,

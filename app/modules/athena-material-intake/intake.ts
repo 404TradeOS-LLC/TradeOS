@@ -45,6 +45,8 @@ export interface MaterialIntakeUsageRecord {
   outputTokens?: number;
   estimatedUsd?: number;
   latencyMs: number;
+  /** "failed" when a chargeable live call fell back to the fixture. */
+  status: "succeeded" | "failed";
 }
 
 export interface RunMaterialIntakeDeps {
@@ -95,7 +97,9 @@ export async function runMaterialIntake(
 
   const draft = buildDraftMaterialList(extraction, { now: deps.now?.() });
 
-  if (extraction.provenance === "gemini") {
+  // Ledger every chargeable call: a live success, and a chargeable
+  // failure that fell back to the fixture (usage carried through).
+  if (extraction.provenance === "gemini" || extraction.usage) {
     try {
       await deps.recordUsage({
         orgId: actor.orgId,
@@ -106,6 +110,7 @@ export async function runMaterialIntake(
         outputTokens: extraction.usage?.outputTokens,
         estimatedUsd: extraction.usage?.estimatedUsd,
         latencyMs,
+        status: extraction.provenance === "gemini" ? "succeeded" : "failed",
       });
     } catch {
       // The model call already happened and was charged; failing the

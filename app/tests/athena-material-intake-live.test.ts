@@ -205,6 +205,22 @@ describe("Gemini vision extractor", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  test("chargeable failure fallback carries usage for the spend ledger", async () => {
+    const fetchImpl = jest.fn(async () => geminiResponse("not json at all"));
+    const resolved = await resolveMaterialIntakeExtractor({
+      env: LIVE_ENV,
+      fetchImpl: fetchImpl as never,
+      checkSpendCap: async () => ({ reached: false }),
+    });
+    const extraction = await resolved.extractor.extract(PHOTO_INPUT);
+    expect(extraction.provenance).toBe("fixture");
+    expect(extraction.fallbackReason).toBe("provider-error");
+    expect(extraction.usage?.inputTokens).toBe(1000);
+    expect(extraction.usage?.outputTokens).toBe(200);
+    expect(extraction.usage?.estimatedUsd).toBeGreaterThan(0);
+    expect(extraction.model).toBeTruthy();
+  });
+
   test("malformed model JSON throws a typed error without the key", async () => {
     const fetchImpl = jest.fn(async () => geminiResponse("not json at all"));
     const extractor = createGeminiExtractor({ env: LIVE_ENV, fetchImpl: fetchImpl as never });
