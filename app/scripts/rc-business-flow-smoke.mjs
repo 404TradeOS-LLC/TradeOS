@@ -10,6 +10,15 @@ const outDir = process.env.RC_EVIDENCE_DIR || "../artifacts/rc-smoke";
 const fieldPassword = process.env.RC_FIELD_PASSWORD;
 
 const FIELD_FIXTURES_BY_ORG = {
+  // The BETA_RC_SMOKE owner identity was switched to the synthetic TEST Org
+  // owner on 2026-11-09, so the field leg runs as that org's dedicated
+  // staging technician (the S056 fixture identity). userId is the internal
+  // application user UUID assignment requires, not the auth subject.
+  "d86d0874-6ba3-4b06-94b6-bd0ae99fe532": {
+    orgName: "TEST Org \u2014 Delete Me",
+    email: "staytrue201+staging-technician@gmail.com",
+    userId: "6daf2a3b-d4be-4479-8540-dd64356dbdb5",
+  },
   "980756cd-1c45-4cdb-a516-26be5e2455ad": {
     orgName: "TradeOS RC Smoke",
     email: "tradeos-rc-owner-a90d5dad@mailinator.com",
