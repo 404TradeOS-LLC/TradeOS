@@ -32,6 +32,7 @@ const BLANK_MILESTONE: RowState = {
 function initialRows(
   terms: PaymentTerms | null | undefined,
   schedule: ProposalPaymentScheduleEntry[],
+  preserveEmpty = false,
 ): RowState[] {
   if (terms && terms.rows.length > 0) {
     return terms.rows.map((row) => ({
@@ -61,6 +62,9 @@ function initialRows(
       };
     });
   }
+  // Existing-proposal editor: no schedule stays no schedule until staff
+  // explicitly adds one — never silently template payment obligations.
+  if (preserveEmpty) return [];
   return [
     { kind: "deposit", label: "Deposit", basis: "percent", percent: "30", fixedDollars: "", dueTrigger: "on_acceptance", dueDate: "", notes: "" },
     { kind: "final", label: "Balance on completion", basis: "remainder", percent: "", fixedDollars: "", dueTrigger: "on_completion", dueDate: "", notes: "" },
@@ -87,11 +91,13 @@ const selectClass = "h-10 rounded-md border border-input bg-background px-3 text
 export function PaymentScheduleFields({
   schedule,
   terms,
+  preserveEmpty = false,
 }: {
   schedule: ProposalPaymentScheduleEntry[];
   terms?: PaymentTerms | null;
+  preserveEmpty?: boolean;
 }) {
-  const [rows, setRows] = useState<RowState[]>(() => initialRows(terms, schedule));
+  const [rows, setRows] = useState<RowState[]>(() => initialRows(terms, schedule, preserveEmpty));
   const [note, setNote] = useState(terms?.paymentTermsNote ?? "");
 
   const update = (index: number, patch: Partial<RowState>) =>
@@ -129,6 +135,11 @@ export function PaymentScheduleFields({
         </p>
       </div>
       <input type="hidden" name="paymentRowCount" value={rows.length} />
+      {rows.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          No payment schedule on this proposal. Add a milestone to create one.
+        </p>
+      )}
       {rows.map((row, index) => (
         <div key={`payment-row-${index}`} className="grid gap-4 rounded-xl border border-border/60 bg-muted/20 p-4">
           <div className="grid gap-4 md:grid-cols-[1fr_150px_150px]">

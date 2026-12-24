@@ -8,6 +8,10 @@ import { getDocumentBrand } from "../documents/branding";
 import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
 import { ContractDTO, ContractDocument, ContractEventDTO, CreateContractInput, PortalSignContractInput, SignContractInput } from "./types";
 import { PaymentTermsService } from "../payment-terms/service";
+import {
+  frozenPaymentScheduleRows,
+  latestFrozenPaymentTerms,
+} from "../payment-terms/snapshot";
 
 const DEFAULT_TERMS =
   "This contract incorporates the accepted proposal in full. Work will proceed as scoped, with any changes " +
@@ -20,7 +24,7 @@ export class ContractsService {
     assertContractWriteAccess(input.actorRole);
     const proposal = await prisma.proposal.findFirst({
       where: { id: input.proposalId, project: input.orgId ? { orgId: input.orgId } : undefined },
-      include: { contracts: { select: { id: true }, take: 1 } },
+      include: { contracts: { select: { id: true }, take: 1 }, deliveries: { orderBy: { occurredAt: "desc" } } },
     });
     if (!proposal) throw new ApiError(404, `Proposal ${input.proposalId} not found`);
     if (proposal.contracts?.length) {
@@ -35,6 +39,9 @@ export class ContractsService {
     const billingPlan = input.orgId
       ? await new PaymentTermsService().getBillingPlanForProposal(proposal.id, input.orgId)
       : null;
+    // Both snapshot representations derive from the accepted frozen
+    // package (including frozen absence); live mirror only for legacy.
+    const frozenTerms = latestFrozenPaymentTerms(proposal.deliveries ?? [], proposal.id);
     const snapshot = {
       proposalId: proposal.id,
       projectId: proposal.projectId,
@@ -44,7 +51,9 @@ export class ContractsService {
       assumptions: proposal.assumptions,
       exclusions: proposal.exclusions,
       timeline: proposal.timeline,
-      paymentSchedule: proposal.paymentScheduleJson,
+      paymentSchedule: frozenTerms.found
+        ? frozenPaymentScheduleRows(frozenTerms.terms)
+        : proposal.paymentScheduleJson,
       billingPlanId: billingPlan?.id ?? null,
       paymentMilestones: billingPlan
         ? billingPlan.milestones.map((milestone) => ({
