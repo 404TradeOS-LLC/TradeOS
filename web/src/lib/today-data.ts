@@ -304,7 +304,7 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
           priority: "high",
           assignee: null,
           dueAt: milestone.dueAt ?? milestone.dueDate,
-          href: `/projects/${milestone.projectId}#billing-plan`,
+          href: `/projects/${milestone.projectId}#billing-plan-${milestone.planId}`,
           action: "Create invoice",
         });
       }

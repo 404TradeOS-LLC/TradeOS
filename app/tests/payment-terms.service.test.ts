@@ -86,7 +86,27 @@ const mockPrisma: Record<string, unknown> = {
     }),
   },
   billingPlan: {
-    findUnique: jest.fn(async () => state.plan),
+    findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
+      const plan = [state.plan, ...state.extraPlans].find((candidate) => candidate?.id === where.id) ?? null;
+      return plan
+        ? { ...plan, milestones: state.milestones.filter((row) => row.planId === plan.id) }
+        : null;
+    }),
+    findMany: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+      [state.plan, ...state.extraPlans]
+        .filter(Boolean)
+        .filter((plan) =>
+          Object.entries(where).every(
+            ([key, value]) => (plan as Record<string, unknown>)[key] === value,
+          ),
+        )
+        .sort(
+          (a, b) =>
+            new Date((b as Record<string, unknown>).acceptedAt as Date).getTime() -
+            new Date((a as Record<string, unknown>).acceptedAt as Date).getTime(),
+        )
+        .map((plan) => ({ id: (plan as Record<string, unknown>).id })),
+    ),
     findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) => {
       const plans = [state.plan, ...state.extraPlans].filter(Boolean) as Array<Record<string, unknown>>;
       const matches = (plan: Record<string, unknown>, clause: Record<string, unknown>) =>
@@ -752,5 +772,30 @@ describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
     state.invoices.find((row) => row.id === billed.invoiceId)!.status = "void";
     const waived = await service.waiveMilestone("milestone-0", "org-1", "Customer supplied materials");
     expect(waived.status).toBe("waived");
+  });
+
+  it("lists every accepted billing plan on a project, newest first", async () => {
+    await service.putTerms("proposal-1", TERMS, "org-1");
+    const prepared = await service.validateForTransition("proposal-1", "org-1");
+    await service.freezeOnAcceptance({
+      proposalId: "proposal-1", projectId: "project-1", orgId: "org-1",
+      acceptedAt: new Date("2026-12-20T00:00:00Z"), prepared,
+    });
+    state.extraPlans.push({
+      id: "plan-2", orgId: "org-1", projectId: "project-1", proposalId: "proposal-2",
+      jobId: null, totalCents: 100000n, paymentTermsNote: null,
+      acceptedAt: new Date("2026-12-23T00:00:00Z"),
+    });
+    state.milestones.push({
+      id: "milestone-plan2-deposit", orgId: "org-1", planId: "plan-2", sortOrder: 0,
+      kind: "deposit", label: "Deposit", amountCents: 30000n, dueTrigger: "on_acceptance",
+      dueDate: null, dueAt: new Date(), status: "due", invoiceId: null,
+      changeOrderId: null, waiveReason: null, notes: null,
+    });
+    const plans = await service.listBillingPlansForProject("project-1", "org-1");
+    expect(plans.map((plan) => plan.id)).toEqual(["plan-2", "plan-1"]);
+    expect(plans[1].milestones.length).toBeGreaterThan(0);
+    const latest = await service.getBillingPlanForProject("project-1", "org-1");
+    expect(latest?.id).toBe("plan-2");
   });
 });

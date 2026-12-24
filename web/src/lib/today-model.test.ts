@@ -436,7 +436,7 @@ test("actual loader surfaces due deposit milestones in attention without billing
   const item = data.attention.find((entry) => entry.id === "billing-milestone-milestone-a");
   assert.equal(item?.title, "Deposit due · Kitchen");
   assert.equal(item?.balanceDue, 2131.52);
-  assert.equal(item?.href, "/projects/project-a#billing-plan");
+  assert.equal(item?.href, "/projects/project-a#billing-plan-plan-a");
   assert.equal(item?.action, "Create invoice");
 });
 

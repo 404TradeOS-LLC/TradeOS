@@ -660,6 +660,7 @@ export class ProposalsService {
         orgId,
         verifiedSnapshot: snapshot ?? undefined,
         paymentScheduleJson: frozenTerms.found ? frozenPaymentScheduleRows(frozenTerms.terms) : undefined,
+        paymentTermsNote: frozenTerms.found ? (frozenTerms.terms?.paymentTermsNote ?? null) : undefined,
       });
     }
     return this.proposalGenerator.generateProposal({
@@ -684,6 +685,9 @@ export class ProposalsService {
             dueDate: termRow.dueDate,
             notes: termRow.notes ?? undefined,
           })) ?? row.paymentScheduleJson,
+      paymentTermsNote: frozenTerms.found
+        ? (frozenTerms.terms?.paymentTermsNote ?? null)
+        : ((await this.paymentTerms.getTermsSafe(id, orgId))?.paymentTermsNote ?? null),
       verifiedSnapshot: snapshot ?? undefined,
       // The recorded portal signature (if any) renders in the PDF Acceptance
       // block; the project-draft path reads the same fields from the row.

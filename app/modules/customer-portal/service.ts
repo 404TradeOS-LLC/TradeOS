@@ -296,14 +296,14 @@ export class CustomerPortalService {
 
   async getProject(context: CustomerPortalContext, projectId: string) {
     const project = await this.assertProject(context, projectId);
-    const [proposals, invoices, contracts, closeout, billingPlan] = await Promise.all([
+    const [proposals, invoices, contracts, closeout, billingPlans] = await Promise.all([
       this.proposals.listByProject(project.id, context.orgId),
       this.invoices.listByProject(project.id, context.orgId),
       this.contracts.listByProject(project.id, context.orgId),
       this.getCloseoutHandoff(context, project.id),
       // S102: milestone ledger with rounded whole-dollar display amounts
       // (cent-exact fields ride along for API assertion; no pay button, S103).
-      this.paymentTerms.getBillingPlanForProject(project.id, context.orgId),
+      this.paymentTerms.listBillingPlansForProject(project.id, context.orgId),
     ]);
     return {
       ...project,
@@ -323,7 +323,8 @@ export class CustomerPortalService {
       invoices: invoices.filter((invoice) => invoice.status !== "draft"),
       contracts,
       closeout,
-      billingPlan,
+      billingPlans,
+      billingPlan: billingPlans[0] ?? null,
       estimates: [],
       siteVisits: [],
       projectFiles: [],

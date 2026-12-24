@@ -2256,6 +2256,16 @@ describe("live organization row-level security", () => {
           })
         )
       ).rejects.toThrow(/row-level security/i);
+      // Technician cannot link the plan to a foreign org's job (FK checks
+      // bypass RLS; the policy validates org/project/source proposal).
+      await expect(
+        inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().billingPlan.update({
+            where: { id: planS102 },
+            data: { jobId: jobB },
+          })
+        )
+      ).rejects.toThrow();
       const dueTransition = await inSession(technicianUser, orgA, "technician", async () =>
         currentTransaction().billingMilestone.updateMany({
           where: { id: completionMilestoneS102, status: "scheduled", dueTrigger: "on_completion" },

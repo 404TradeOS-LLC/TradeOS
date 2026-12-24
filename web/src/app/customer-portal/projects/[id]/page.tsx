@@ -230,7 +230,9 @@ export default async function CustomerPortalProjectPage({ params }: { params: Pr
           </section>
 
           <aside className="grid content-start gap-4">
-            {project.billingPlan ? <PortalPaymentSchedule plan={project.billingPlan} /> : null}
+            {(project.billingPlans ?? (project.billingPlan ? [project.billingPlan] : [])).map((plan) => (
+              <PortalPaymentSchedule key={plan.id} plan={plan} />
+            ))}
             <section className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
               <div className="flex items-center gap-2">
                 <CircleDollarSign className="size-4 text-muted-foreground" aria-hidden="true" />

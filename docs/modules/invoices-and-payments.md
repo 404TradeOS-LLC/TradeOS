@@ -337,7 +337,12 @@ milestone billing instead of double-charging; voiding releases the amount.
 Waiving requires voiding any linked invoice first (draft included), and a
 waived/void milestone's invoice cannot be sent. Commercial writes are
 operations-writer RLS only; technicians get one column-guarded write —
-marking their job's on_job_start/on_completion milestones due.
+marking their job's on_job_start/on_completion milestones due, and the
+plan job-link write validates the job's org/project/source proposal at
+the database boundary. A project can carry several accepted plans:
+`GET /api/v1/projects/:id/billing-plans` lists them all (newest first),
+the project and portal pages render every plan, and Today links anchor
+to the milestone's own plan card.
 Approved change orders append adjustment milestones (negative for credits);
 paid/invoiced milestones are never re-priced. Overpayment beyond the
 milestone amount is flagged as unapplied, never silently reallocated.

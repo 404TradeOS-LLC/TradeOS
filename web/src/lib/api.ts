@@ -1663,6 +1663,13 @@ export function listDueBillingMilestones(token: string, limit = 50) {
   });
 }
 
+export function getProjectBillingPlans(token: string, projectId: string) {
+  return apiFetch<ProjectBillingPlan[]>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/billing-plans`,
+    { token },
+  ).catch(() => [] as ProjectBillingPlan[]);
+}
+
 export function getProjectBillingPlan(token: string, projectId: string) {
   return apiFetch<ProjectBillingPlan | null>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/billing-plan`,
@@ -1930,6 +1937,7 @@ export function getPortalProject(id: string) {
     contracts: Contract[];
     closeout?: PortalCloseoutHandoff | null;
     billingPlan?: ProjectBillingPlan | null;
+    billingPlans?: ProjectBillingPlan[];
   }>(`/api/v1/customer-portal/projects/${id}`).then((project) => ({
     ...project,
     status: normalizeStatus(project.status, legacyProjectStatusMap, projectStatuses, "lead"),

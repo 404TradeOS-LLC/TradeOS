@@ -402,14 +402,25 @@ export class PaymentTermsService {
     return this.getBillingPlanById(plan.id, input.orgId);
   }
 
-  async getBillingPlanForProject(projectId: string, orgId: string): Promise<BillingPlanDTO | null> {
-    if (!delegatesAvailable(this.db)) return null;
-    const plan = await this.db.billingPlan.findFirst({
+  /**
+   * Every accepted billing plan on the project, newest first. A project
+   * can carry several accepted proposals; older plans with due unbilled
+   * milestones must stay reachable, not shadowed by the newest plan.
+   */
+  async listBillingPlansForProject(projectId: string, orgId: string): Promise<BillingPlanDTO[]> {
+    if (!delegatesAvailable(this.db)) return [];
+    const plans = await this.db.billingPlan.findMany({
       where: { projectId, orgId },
       orderBy: { acceptedAt: "desc" },
       select: { id: true },
     });
-    return plan ? this.getBillingPlanById(plan.id, orgId) : null;
+    const dtos = await Promise.all(plans.map((plan: any) => this.getBillingPlanById(plan.id, orgId)));
+    return dtos.filter((dto): dto is BillingPlanDTO => dto !== null);
+  }
+
+  async getBillingPlanForProject(projectId: string, orgId: string): Promise<BillingPlanDTO | null> {
+    const plans = await this.listBillingPlansForProject(projectId, orgId);
+    return plans[0] ?? null;
   }
 
   /**

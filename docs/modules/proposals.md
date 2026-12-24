@@ -420,7 +420,7 @@ the invariant is refused. Legacy percent JSON converts on read (last row
 becomes the remainder so 100% schedules convert exactly on odd-cent totals)
 and persists as rows on the next terms save; `paymentScheduleJson` remains a
 display mirror during the dual-read window. Portal and customer PDF display
-rounded whole dollars; contractor UI and API are cent-exact. Terms freeze
+rounded whole dollars, including the frozen payment-terms note; contractor UI and API are cent-exact. Terms freeze
 into the gated-transition delivery metadata at send/resend/acceptance:
 portal and customer PDF render that frozen package (including frozen
 absence of terms), so a post-send staff edit stays customer-invisible until

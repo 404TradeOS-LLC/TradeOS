@@ -21,6 +21,7 @@ paymentTermsRouter.get("/proposals/:id/payment-terms", asyncHandler(ctrl.getTerm
 paymentTermsRouter.put("/proposals/:id/payment-terms", asyncHandler(ctrl.putTerms));
 paymentTermsRouter.delete("/proposals/:id/payment-terms", asyncHandler(ctrl.deleteTerms));
 paymentTermsRouter.get("/projects/:id/billing-plan", asyncHandler(ctrl.getProjectBillingPlan));
+paymentTermsRouter.get("/projects/:id/billing-plans", asyncHandler(ctrl.getProjectBillingPlans));
 paymentTermsRouter.get("/billing-milestones/due", asyncHandler(ctrl.listDueMilestones));
 paymentTermsRouter.post("/billing-milestones/:milestoneId/bill", asyncHandler(ctrl.billMilestone));
 paymentTermsRouter.post("/billing-milestones/:milestoneId/mark-due", asyncHandler(ctrl.markMilestoneDue));

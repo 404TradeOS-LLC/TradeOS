@@ -5,7 +5,7 @@ import { ProjectSidebar } from "@/components/projects/project-sidebar";
 import { ProjectWorkspace } from "@/components/projects/project-workspace";
 import { ProjectWorkspaceTabs, resolveProjectWorkspaceTab } from "@/components/projects/project-workspace-tabs";
 import { ProjectTakeoffPanel } from "@/components/projects/project-takeoff-panel";
-import { getProjectTaskAssignees, getOrganizationSettings, getProject, getProjectBillingPlan, getProjectCloseout, getJobCostSummary, listJobExpenses, listPunchItems, listWarranties, ApiClientError } from "@/lib/api";
+import { getProjectTaskAssignees, getOrganizationSettings, getProject, getProjectBillingPlans, getProjectCloseout, getJobCostSummary, listJobExpenses, listPunchItems, listWarranties, ApiClientError } from "@/lib/api";
 import { buildStatusCheckUrl, isValidIdempotencyKey, PROPOSAL_STATUS_CHECK_LIST_ERROR } from "@/lib/proposal-status-check";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -167,7 +167,7 @@ export default async function ProjectDetailPage({
       : "";
   // S102: frozen payment schedule + deposit-due visibility. Degrades to
   // absent on any failure (older API, no plan) instead of breaking the page.
-  const billingPlan = await getProjectBillingPlan(token ?? "", id);
+  const billingPlans = await getProjectBillingPlans(token ?? "", id);
   const expenseUpdatedNotice =
     activeTab === "expenses" && resolvedSearchParams.updated === "1" ? (
       <p role="status" className="rounded-lg border border-success/20 bg-success/10 px-4 py-3 text-sm text-success">
@@ -254,7 +254,9 @@ export default async function ProjectDetailPage({
 
       <ProjectWorkspaceTabs projectId={project.id} activeTab={activeTab} />
 
-      {billingPlan && <BillingPlanCard plan={billingPlan} />}
+      {billingPlans.map((plan) => (
+        <BillingPlanCard key={plan.id} plan={plan} />
+      ))}
 
       <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
         <ProjectWorkspace

@@ -1188,6 +1188,7 @@ describe("ProposalsService", () => {
       priceHigh: 15000,
       finalPrice: 12000,
       paymentScheduleJson: undefined,
+      paymentTermsNote: null,
       acceptance: {
         signerName: null,
         signerEmail: null,
@@ -1218,7 +1219,45 @@ describe("ProposalsService", () => {
     expect(mockProposalGenerator.generateProjectProposal).toHaveBeenCalledWith({
       proposalId: "proposal-project-1",
       orgId: "org-1",
+      verifiedSnapshot: undefined,
+      paymentScheduleJson: undefined,
+      paymentTermsNote: undefined,
     });
+  });
+
+  it("passes the frozen payment-terms note to the proposal PDF (S102)", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      id: "proposal-1",
+      estimateId: "estimate-1",
+      status: "sent",
+      companyName: "Acme Co",
+      showLineItemDetail: false,
+      termsAndConditions: null,
+      priceLow: null,
+      priceHigh: null,
+      finalPrice: 7105.07,
+      paymentScheduleJson: undefined,
+      deliveries: [
+        {
+          metadataJson: {
+            paymentTerms: {
+              totalCents: 710507,
+              paymentTermsNote: "Deposit due on signing.",
+              rows: [
+                { sortOrder: 0, kind: "deposit", label: "Deposit", basis: "percent", percentBp: 3000, fixedCents: null, amountCents: 213152, dueTrigger: "on_acceptance", dueDate: null, notes: null },
+                { sortOrder: 1, kind: "final", label: "Balance", basis: "remainder", percentBp: null, fixedCents: null, amountCents: 497355, dueTrigger: "on_completion", dueDate: null, notes: null },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    mockProposalGenerator.generateProposal.mockResolvedValue({ buffer: Buffer.from("pdf"), filename: "p.pdf", contentType: "application/pdf" });
+    const service = new ProposalsService();
+    await service.getPdf("proposal-1", "org-1");
+    expect(mockProposalGenerator.generateProposal).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentTermsNote: "Deposit due on signing." }),
+    );
   });
 
   it("creates a project-first proposal draft from site visit context", async () => {

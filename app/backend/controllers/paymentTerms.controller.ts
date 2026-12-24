@@ -52,6 +52,10 @@ export const paymentTermsController = {
     requirePermissions(req, ["billing.read"]);
     res.json(await service.getBillingPlanForProject(req.params.id, requireOrgId(req)));
   },
+  async getProjectBillingPlans(req: Request, res: Response) {
+    requirePermissions(req, ["billing.read"]);
+    res.json(await service.listBillingPlansForProject(req.params.id, requireOrgId(req)));
+  },
   async listDueMilestones(req: Request, res: Response) {
     requirePermissions(req, ["billing.read"]);
     const limit = Number(req.query.limit ?? 50);

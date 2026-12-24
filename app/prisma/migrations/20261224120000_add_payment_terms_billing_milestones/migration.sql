@@ -259,6 +259,15 @@ FOR UPDATE USING (
   org_id = (SELECT public.current_app_org_id())
   AND (SELECT public.current_app_role()) = 'technician'
   AND job_id IS NOT NULL
+  -- FK checks bypass RLS: the linked job must be the plan's own job
+  -- (same org, project, and source proposal), never a foreign job.
+  AND EXISTS (
+    SELECT 1 FROM public.jobs AS job
+    WHERE job.id = billing_plans.job_id
+      AND job.org_id = billing_plans.org_id
+      AND job.project_id = billing_plans.project_id
+      AND job.source_proposal_id = billing_plans.proposal_id
+  )
 );
 
 CREATE OR REPLACE FUNCTION public.guard_billing_milestone_technician_update()
