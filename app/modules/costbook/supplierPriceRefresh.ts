@@ -204,6 +204,27 @@ function isPurchaseUnit(unit: string): boolean {
   return PURCHASE_UNITS.has(unit.trim().toUpperCase().replace(/^\$\//, ""));
 }
 
+/**
+ * TON is a purchase unit only for a genuine per-ton offer. Decorative
+ * aggregates sold by the scoop (slate chips ~1,850 lbs, trap rock
+ * ~1,960 lbs) carry a scoop price in a TON row; labelling it per-TON
+ * understates the ton price, and no proven scoop-to-ton conversion is
+ * recorded (2026-12-24 holdback, PR #1582). A scoop stated at exactly
+ * 2,000 lbs (L-Gravel) IS one ton, so its price verifies as-is. Any
+ * other scoop weight — or a scoop with no stated weight — refuses
+ * before any network call.
+ */
+function isUnprovenScoopTonRow(row: SupplierPriceObservation): boolean {
+  if (row.unit.trim().toUpperCase().replace(/^\$\//, "") !== "TON") {
+    return false;
+  }
+  if (!/\bscoop\b/i.test(row.productName)) {
+    return false;
+  }
+  const pounds = /([\d,]+)\s*lbs?\b/i.exec(row.productName)?.[1];
+  return !pounds || Number(pounds.replace(/,/g, "")) !== 2000;
+}
+
 interface JonesVariant {
   title: string;
   /** Shopify variant price, in cents. */
@@ -456,7 +477,25 @@ async function refreshMenards(
  * throw, 429, or 5xx; any other status returns immediately so a real
  * 404 still fails closed as fetch_failed.
  */
-async function fetchJonesWithRetry(fetchFn: typeof fetch, url: string): Promise<Response> {
+type JonesTextResult =
+  | { ok: true; body: string }
+  | { ok: false; status: number }
+  | { ok: false; oversize: true };
+
+/**
+ * Fetch + body read as one retryable operation: an HTTP 200 whose
+ * body stream fails mid-read is the same transient network failure
+ * as a thrown fetch, and a catalog failure is cached per run, so it
+ * must retry here rather than poison every row in the collection.
+ * Permanent HTTP statuses return immediately (a real 404 fails
+ * closed), an oversize body is a schema failure, and JSON parsing
+ * stays with the caller — none of those retry.
+ */
+async function fetchJonesTextWithRetry(
+  fetchFn: typeof fetch,
+  url: string,
+  maxBytes: number
+): Promise<JonesTextResult> {
   const backoffMs = [500, 2000];
   let lastError: unknown;
   for (let attempt = 0; attempt <= backoffMs.length; attempt += 1) {
@@ -466,11 +505,18 @@ async function fetchJonesWithRetry(fetchFn: typeof fetch, url: string): Promise<
         redirect: "error",
         signal: AbortSignal.timeout(15_000),
       });
-      if (response.ok || (response.status !== 429 && response.status < 500)) {
-        return response;
-      }
-      if (attempt === backoffMs.length) {
-        return response;
+      if (!response.ok) {
+        if ((response.status === 429 || response.status >= 500) && attempt < backoffMs.length) {
+          // fall through to backoff and retry
+        } else {
+          return { ok: false, status: response.status };
+        }
+      } else {
+        const body = await response.text();
+        if (body.length > maxBytes) {
+          return { ok: false, oversize: true };
+        }
+        return { ok: true, body };
       }
     } catch (error) {
       lastError = error;
@@ -497,23 +543,22 @@ async function fetchJonesCollectionCatalog(
       `?limit=${CATALOG_PAGE_SIZE}&page=${page}`;
     let payload: unknown;
     try {
-      const response = await fetchJonesWithRetry(fetchFn, catalogUrl);
-      if (!response.ok) {
+      const result = await fetchJonesTextWithRetry(fetchFn, catalogUrl, MAX_CATALOG_PAGE_BYTES);
+      if (!result.ok && "status" in result) {
         return {
           ok: false,
           code: "fetch_failed",
-          message: `Jones & Sons collection catalog fetch returned HTTP ${response.status} (${collectionHandle} page ${page}).`,
+          message: `Jones & Sons collection catalog fetch returned HTTP ${result.status} (${collectionHandle} page ${page}).`,
         };
       }
-      const body = await response.text();
-      if (body.length > MAX_CATALOG_PAGE_BYTES) {
+      if (!result.ok) {
         return {
           ok: false,
           code: "invalid_response",
           message: "Jones & Sons collection catalog response exceeds the size limit.",
         };
       }
-      payload = JSON.parse(body);
+      payload = JSON.parse(result.body);
     } catch (error) {
       return {
         ok: false,
@@ -638,6 +683,15 @@ async function refreshJonesAndSons(
     );
   }
 
+  // Scoop guard before any network call: a scoop-priced aggregate in
+  // a TON row can never verify as per-TON (see isUnprovenScoopTonRow).
+  if (isUnprovenScoopTonRow(row)) {
+    return unverifiable(
+      "unit_conversion_unproven",
+      `Baseline price is per ${row.unit}, but "${row.productName}" is sold by the scoop and no proven scoop-to-ton conversion is recorded for this row; refusing to label a scoop price as per-${row.unit}. Record the proven conversion before refresh.`
+    );
+  }
+
   // Unit guard before any network call: a normalized-unit row can
   // never verify, so do not spend a catalog/product fetch on it.
   if (!isPurchaseUnit(row.unit)) {
@@ -659,15 +713,14 @@ async function refreshJonesAndSons(
   const productUrl = `https://jonesandsons.com/products/${handle}`;
   let payload: unknown;
   try {
-    const response = await fetchJonesWithRetry(fetchFn, `${productUrl}.js`);
-    if (!response.ok) {
-      return unverifiable("fetch_failed", `Jones & Sons product fetch returned HTTP ${response.status}.`);
+    const result = await fetchJonesTextWithRetry(fetchFn, `${productUrl}.js`, MAX_RESPONSE_BYTES);
+    if (!result.ok && "status" in result) {
+      return unverifiable("fetch_failed", `Jones & Sons product fetch returned HTTP ${result.status}.`);
     }
-    const body = await response.text();
-    if (body.length > MAX_RESPONSE_BYTES) {
+    if (!result.ok) {
       return unverifiable("invalid_response", "Jones & Sons product response exceeds the size limit.");
     }
-    payload = JSON.parse(body);
+    payload = JSON.parse(result.body);
   } catch (error) {
     return unverifiable(
       "fetch_failed",

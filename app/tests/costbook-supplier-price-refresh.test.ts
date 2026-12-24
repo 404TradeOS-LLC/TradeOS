@@ -269,6 +269,103 @@ describe("F3 supplier price refresh fetcher", () => {
     expect(calls).toBe(2);
   });
 
+  it("retries a catalog body-stream failure instead of caching fetch_failed", async () => {
+    // HTTP 200, then the body read throws (connection dropped
+    // mid-stream): the retry boundary must cover body consumption,
+    // or the run cache preserves the failure for every row in the
+    // collection. JSON/schema failures stay non-retryable.
+    let catalogCalls = 0;
+    const fetchFn = jest.fn(async (url: string) => {
+      if (url.includes("/products.json")) {
+        catalogCalls += 1;
+        if (catalogCalls === 1) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => {
+              throw new Error("body stream aborted");
+            },
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({ products: [{ title: '8" 3 Hole Block', handle: "8-3-hole-block" }] }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            title: '8" 3 Hole Block',
+            variants: [{ title: "Default Title", price: 256, available: true }],
+          }),
+      };
+    }) as unknown as typeof fetch;
+    const outcome = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" },
+      { now, fetchFn }
+    );
+    expect(outcome).toMatchObject({ status: "verified", price: 2.56 });
+    expect(catalogCalls).toBe(2);
+
+    // A malformed JSON body is not a network failure: no retry.
+    let badJsonCalls = 0;
+    const badJsonFetch = jest.fn(async () => {
+      badJsonCalls += 1;
+      return { ok: true, status: 200, text: async () => "not json" };
+    }) as unknown as typeof fetch;
+    const badJson = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" },
+      { now, fetchFn: badJsonFetch }
+    );
+    expect(badJson).toMatchObject({ status: "unverifiable", code: "fetch_failed" });
+    expect(badJsonCalls).toBe(1);
+  });
+
+  it("refuses scoop-priced TON rows but verifies a 2,000-lb scoop and per-ton rows", async () => {
+    // Slate chips (~1,850 lbs) and trap rock (~1,960 lbs) are sold by
+    // the full scoop; their scoop price must not verify as per-TON
+    // (2026-12-24 holdback). Refusal happens before any fetch.
+    const fetchFn = jest.fn() as unknown as typeof fetch;
+    for (const productName of [
+      "Slate Chips - Full Scoop (Approx 1,850 lbs)",
+      "Trap Rock - Full Scoop (Approx 1,960 lbs)",
+    ]) {
+      const outcome = await refreshSupplierPrice(
+        {
+          ...jonesRow,
+          productName,
+          unit: "TON",
+          sourceUrl: "https://jonesandsons.com/collections/aggregates",
+        },
+        { now, fetchFn }
+      );
+      expect(outcome).toMatchObject({ status: "unverifiable", code: "unit_conversion_unproven" });
+    }
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    // A scoop stated at exactly 2,000 lbs is one ton: price verifies.
+    const lGravel = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        productName: "L-Gravel - Full Scoop (Approx 2,000 lbs)",
+        unit: "TON",
+        sourceUrl: "https://jonesandsons.com/products/l-gravel-full-scoop-approx-2-000-lbs",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: "L-Gravel - Full Scoop (Approx 2,000 lbs)",
+          variants: [{ title: "Default Title", price: 2900, available: true }],
+        }),
+      }
+    );
+    expect(lGravel).toMatchObject({ status: "verified", price: 29, unit: "TON" });
+  });
+
   it("does not match a feet title against the inches version of the same numbers", async () => {
     // 10′ x 100′ sheeting vs a 10″ x 100″ product: stripping ′/″ as
     // punctuation would make these titles identical and verify the
