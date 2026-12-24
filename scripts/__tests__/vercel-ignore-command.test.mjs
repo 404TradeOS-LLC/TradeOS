@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 
 const repositoryRoot = new URL("../../", import.meta.url);
@@ -63,7 +63,26 @@ function fixture() {
   git(cwd, "add", ".");
   git(cwd, "commit", "--quiet", "-m", "docs only");
 
+  // Model a Vercel checkout of a feature branch: no local or remote main ref
+  // exists unless a test adds one, so the first-push merge-base fallback
+  // cannot fire by accident from the fixture's default branch name.
+  git(cwd, "branch", "-m", "feature/example");
+
   return { cwd, previousSha, commitSha: git(cwd, "rev-parse", "HEAD") };
+}
+
+// Commit the given {relativePath: contents} files on top of the fixture and
+// advance previousSha/commitSha to bracket exactly that commit.
+function commitFiles(state, files, message) {
+  for (const [relativePath, contents] of Object.entries(files)) {
+    const absolutePath = join(state.cwd, relativePath);
+    mkdirSync(dirname(absolutePath), { recursive: true });
+    writeFileSync(absolutePath, contents);
+  }
+  git(state.cwd, "add", ".");
+  git(state.cwd, "commit", "--quiet", "-m", message);
+  state.previousSha = state.commitSha;
+  state.commitSha = git(state.cwd, "rev-parse", "HEAD");
 }
 
 function runIgnoredBuildStep(fixtureState, overrides = {}, scriptDir = "app") {
@@ -118,10 +137,14 @@ test("backend previews continue when backend inputs changed", () => {
   assert.equal(runIgnoredBuildStep(state), 1);
 });
 
-test("missing previous deployment commit fails open to a build", () => {
+test("missing previous deployment commit fails open to a build without a main ref", () => {
   const state = fixture();
   assert.equal(
     runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }),
+    1,
+  );
+  assert.equal(
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }, "web"),
     1,
   );
 });
@@ -317,4 +340,213 @@ test("forge-agent previews build when the system prompt changes", () => {
   git(state.cwd, "commit", "--quiet", "-m", "system prompt only");
   state.commitSha = git(state.cwd, "rev-parse", "HEAD");
   assert.equal(runIgnoredBuildStep(state, {}, "forge-agent"), 1);
+});
+
+test("backend previews skip on expanded non-runtime paths", () => {
+  const state = fixture();
+  commitFiles(
+    state,
+    {
+      "app/.claude/skills/run-api/driver.mjs": "// agent skill driver\n",
+      "app/jest.config.js": "// jest\n",
+      "app/jest.integration.config.js": "// jest integration\n",
+      "app/.env.example": "EXAMPLE=\n",
+      "app/.gitignore": "dist/\n",
+      "app/prisma/migrations/20261224000000_example/migration.sql": "-- sql\n",
+      "app/prisma/migrations/migration_lock.toml": "# lock\n",
+      "app/prisma/migration-manifest.json": "{}\n",
+      "app/db/seed/seed.ts": "// seed entry\n",
+      "app/modules/athena-eval/fixtures.ts": "// eval fixtures\n",
+      "app/modules/athena-perf/budgets.ts": "// perf budgets\n",
+      // Knowledge-engine trees the vendor script never copies and the
+      // runtime loader never reads.
+      "packages/knowledge-engine/agent-skills/skills/example/SKILL.md": "# skill\n",
+      "packages/knowledge-engine/agent-skills/skills/example/run.py": "# py\n",
+      "packages/knowledge-engine/pipelines/generation/example.py": "# py\n",
+      "packages/knowledge-engine/docs/example.md": "# docs\n",
+      "packages/knowledge-engine/legacy-archive/example.json": "{}\n",
+    },
+    "non-runtime only",
+  );
+  assert.equal(runIgnoredBuildStep(state), 0);
+  // Staging still always builds for SHA coherence.
+  assert.equal(runIgnoredBuildStep(state, { VERCEL_GIT_COMMIT_REF: "staging" }), 1);
+});
+
+test("backend previews build on vendored knowledge-engine inputs, schema, and db runtime", () => {
+  const state = fixture();
+  const runtimeCommits = [
+    // taxonomy.md is markdown but is read at runtime by the loader.
+    { "packages/knowledge-engine/knowledge/knowledge/trade-taxonomy/taxonomy.md": "# taxonomy\n" },
+    { "packages/knowledge-engine/exports/json/costbook.json": "{}\n" },
+    { "packages/knowledge-engine/schemas/example.json": "{}\n" },
+    { "app/prisma/schema.prisma": "// schema\n" },
+    // The seed exclusion must not hide db runtime modules.
+    { "app/db/client.ts": "// client\n" },
+    { "app/modules/athena-kernel/service.ts": "// runtime\n" },
+  ];
+  for (const files of runtimeCommits) {
+    commitFiles(state, files, `runtime: ${Object.keys(files)[0]}`);
+    assert.equal(runIgnoredBuildStep(state), 1, Object.keys(files)[0]);
+  }
+});
+
+test("frontend previews skip on expanded non-runtime paths", () => {
+  const state = fixture();
+  commitFiles(
+    state,
+    {
+      "web/eslint.config.mjs": "// eslint\n",
+      "web/eslint-rules/no-silent-action-error.mjs": "// rule\n",
+      "web/components.json": "{}\n",
+      "web/.env.example": "EXAMPLE=\n",
+      "web/.gitignore": ".next/\n",
+    },
+    "web non-runtime only",
+  );
+  assert.equal(runIgnoredBuildStep(state, {}, "web"), 0);
+  assert.equal(
+    runIgnoredBuildStep(state, { VERCEL_GIT_COMMIT_REF: "staging" }, "web"),
+    1,
+  );
+});
+
+test("frontend previews build on web runtime, public assets, build config, and shared domain", () => {
+  const state = fixture();
+  const runtimeCommits = [
+    { "web/src/app/page.tsx": "// page\n" },
+    { "web/public/logo.svg": "<svg/>\n" },
+    { "web/next.config.ts": "// next config\n" },
+    { "web/postcss.config.mjs": "// postcss\n" },
+    { "app/domain/contracts.ts": "// shared contracts\n" },
+  ];
+  for (const files of runtimeCommits) {
+    commitFiles(state, files, `runtime: ${Object.keys(files)[0]}`);
+    assert.equal(runIgnoredBuildStep(state, {}, "web"), 1, Object.keys(files)[0]);
+  }
+});
+
+test("frontend production deploys from main are never skipped as unchanged", () => {
+  const state = fixture();
+  // Docs-only diff vs the previous deployment: the previous deployment may
+  // be an equivalent Preview, so Production must still build (backend parity).
+  assert.equal(
+    runIgnoredBuildStep(
+      state,
+      { VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "main" },
+      "web",
+    ),
+    1,
+  );
+});
+
+test("first-push previews skip when the diff vs main is docs/tests-only", () => {
+  const state = fixture();
+  // origin/main at the fixture's initial commit; HEAD adds only README.md.
+  git(state.cwd, "update-ref", "refs/remotes/origin/main", state.previousSha);
+  assert.equal(
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }),
+    0,
+  );
+  assert.equal(
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }, "web"),
+    0,
+  );
+});
+
+test("first-push previews build when the diff vs main touches runtime inputs", () => {
+  const state = fixture();
+  git(state.cwd, "update-ref", "refs/remotes/origin/main", state.previousSha);
+  commitFiles(state, { "app/index.ts": "export const changed = true;\n" }, "runtime");
+  assert.equal(
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }),
+    1,
+  );
+
+  const webState = fixture();
+  git(webState.cwd, "update-ref", "refs/remotes/origin/main", webState.previousSha);
+  commitFiles(webState, { "web/src/app/page.tsx": "// page\n" }, "web runtime");
+  assert.equal(
+    runIgnoredBuildStep(webState, { VERCEL_GIT_PREVIOUS_SHA: "missing" }, "web"),
+    1,
+  );
+});
+
+test("first-push fallback still builds when only the vendor script changed vs main", () => {
+  const state = fixture();
+  git(state.cwd, "update-ref", "refs/remotes/origin/main", state.previousSha);
+  commitFiles(
+    state,
+    { "app/scripts/vendor-knowledge-engine.js": "// vendor v2\n" },
+    "vendor script",
+  );
+  assert.equal(
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }),
+    1,
+  );
+});
+
+test("first-push fallback never skips staging, production, or main", () => {
+  const state = fixture();
+  git(state.cwd, "update-ref", "refs/remotes/origin/main", state.previousSha);
+  for (const dir of ["app", "web"]) {
+    assert.equal(
+      runIgnoredBuildStep(
+        state,
+        { VERCEL_GIT_PREVIOUS_SHA: "missing", VERCEL_GIT_COMMIT_REF: "staging" },
+        dir,
+      ),
+      1,
+      `${dir} staging`,
+    );
+    assert.equal(
+      runIgnoredBuildStep(
+        state,
+        {
+          VERCEL_GIT_PREVIOUS_SHA: "missing",
+          VERCEL_ENV: "production",
+          VERCEL_GIT_COMMIT_REF: "main",
+        },
+        dir,
+      ),
+      1,
+      `${dir} production main`,
+    );
+    // Production environment off main is not a Preview: no fallback skip.
+    assert.equal(
+      runIgnoredBuildStep(
+        state,
+        { VERCEL_GIT_PREVIOUS_SHA: "missing", VERCEL_ENV: "production" },
+        dir,
+      ),
+      1,
+      `${dir} production non-main`,
+    );
+    // A Preview of main itself never uses the fallback.
+    assert.equal(
+      runIgnoredBuildStep(
+        state,
+        { VERCEL_GIT_PREVIOUS_SHA: "missing", VERCEL_GIT_COMMIT_REF: "main" },
+        dir,
+      ),
+      1,
+      `${dir} preview main`,
+    );
+  }
+});
+
+test("first-push preview at the main tip skips, unresolvable commit builds", () => {
+  const state = fixture();
+  git(state.cwd, "update-ref", "refs/remotes/origin/main", state.commitSha);
+  assert.equal(
+    runIgnoredBuildStep(state, { VERCEL_GIT_PREVIOUS_SHA: "missing" }),
+    0,
+  );
+  assert.equal(
+    runIgnoredBuildStep(state, {
+      VERCEL_GIT_PREVIOUS_SHA: "missing",
+      VERCEL_GIT_COMMIT_SHA: "missing",
+    }),
+    1,
+  );
 });

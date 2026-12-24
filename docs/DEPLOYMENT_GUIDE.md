@@ -100,7 +100,10 @@ PRODUCTION
   dedicated `staging` branch, which intentionally carries no application
   changes of its own (see `app/vercel.json`'s short `ignoreCommand` and its
   bounded `app/vercel-ignore-build.sh` implementation, which is path-scoped to
-  `app/**` and `packages/knowledge-engine/**` for Preview deployments). The
+  `app/**` plus only the vendored knowledge-engine subdirectories
+  (`packages/knowledge-engine/{exports,knowledge,schemas}/**` — the trees
+  `app/scripts/vendor-knowledge-engine.js` copies and the runtime loader
+  reads) for Preview deployments). The
   command stays within Vercel's configuration-schema length limit. Production
   deployments from `main` always build: Vercel's
   `VERCEL_GIT_PREVIOUS_SHA` identifies the last successful project deployment,
@@ -120,12 +123,23 @@ PRODUCTION
   deployments). Their `vercel-ignore-build.sh` path-filters Previews to
   their own runtime tree (tests/markdown excluded) and always builds
   Production from `main`. Neither project has a staging deployment.
-- Ignore-build exclusions (2026-12-20): backend/frontend Preview path
-  filters exclude non-runtime paths (`app/scripts/**` evidence/operator
-  scripts, tests, markdown). The `staging` branch and backend Production
-  from `main` still always build, so staging SHA coherence and
-  `BETA_RC_DEPLOYMENT_SHA` / `/health` correlation for evidence runs are
-  unaffected; a skipped Preview never updates any alias.
+- Ignore-build exclusions (2026-12-20, expanded 2026-12-23): backend/frontend
+  Preview path filters exclude non-runtime paths with no runtime importers —
+  evidence/operator scripts, tests, markdown, plus (backend) `app/.claude/**`,
+  jest configs, `.env.example`/`.gitignore`, Prisma migrations and
+  `migration-manifest.json` (applied by CI, not the Vercel build;
+  `schema.prisma` stays a build input), `app/db/seed/**`, the athena
+  eval/perf harnesses, and every knowledge-engine tree outside the three
+  vendored subdirectories; plus (frontend) eslint config/rules,
+  `components.json`, and `.env.example`/`.gitignore`. The `staging` branch
+  and Production from `main` (both projects) still always build, so staging
+  SHA coherence and `BETA_RC_DEPLOYMENT_SHA` / `/health` correlation for
+  evidence runs are unaffected; a skipped Preview never updates any alias.
+  First push of a branch: when `VERCEL_GIT_PREVIOUS_SHA` does not resolve, a
+  Preview (never staging or Production) diffs against the merge-base with
+  `main` if that ref exists in the clone and skips only when the branch's
+  whole diff vs `main` touches no build inputs; otherwise it fails open to
+  a build, as before.
 
 ### Which branches deploy where
 
