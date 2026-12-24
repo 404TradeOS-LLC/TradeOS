@@ -93,25 +93,26 @@ SELECT json_build_object(
 }
 
 // Runtime-role visibility under RLS, for two distinct tenant org
-// contexts. SET ROLE to the runtime role (non-owner, so policies
-// apply); app.org_id is the session setting current_app_org_id()
-// reads. Withdrawn/unapproved must be 0 for both tenants and the
-// visible approved count must be identical (shared content).
-export function visibilitySql() {
-  const probe = (orgId) => `
-SET ROLE tradeos_app;
+// contexts, probed by CONNECTING as tradeos_app (the admin role is
+// not a member of tradeos_app, so SET ROLE is denied — proven live
+// 2026-12-23). app.org_id is the session setting
+// current_app_org_id() reads. Withdrawn/unapproved must be 0 for
+// both tenants and the visible approved count must be identical
+// (shared content). Each probe is its own psql session.
+export function visibilitySql(orgId) {
+  return `
 SELECT set_config('app.org_id', '${orgId}', false);
 SELECT json_build_object(
   'visible_approved', (SELECT count(*) FROM public.knowledge_document_passage WHERE review_state = 'approved' AND publication_state IN ('current', 'superseded')),
   'visible_withdrawn', (SELECT count(*) FROM public.knowledge_document_passage WHERE publication_state = 'withdrawn'),
   'visible_unapproved', (SELECT count(*) FROM public.knowledge_document_passage WHERE review_state <> 'approved')
-)::text;
-RESET ROLE;`;
-  return [
-    probe("00000000-0000-4000-8000-000000000001"),
-    probe("00000000-0000-4000-8000-000000000002"),
-  ].join("\n");
+)::text;`;
 }
+
+export const VISIBILITY_ORG_IDS = Object.freeze([
+  "00000000-0000-4000-8000-000000000001",
+  "00000000-0000-4000-8000-000000000002",
+]);
 
 export function tenantCountsSql() {
   const parts = TENANT_TABLES.map(
@@ -135,6 +136,8 @@ function psqlReadOnly(connection, sql) {
   for (const name of [
     "STAGING_DATABASE_ADMIN_URL",
     "DATABASE_ADMIN_URL",
+    "STAGING_APP_DB_ROLE_PASSWORD",
+    "APP_DB_ROLE_PASSWORD",
     "KNOWLEDGE_IMPORTER_DATABASE_URL",
     "GH_SECRETS_PAT",
     "GITHUBPAT_TOKEN",
@@ -189,6 +192,20 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   }
   const identity = parseDatabaseIdentity(adminUrl, config.ref);
   if (!identity.ok) return fail(identity.reason);
+  const appPassword = env[config.appPasswordEnv];
+  if (!appPassword) {
+    return fail(`${config.appPasswordEnv} is not set in the ${target} environment; runtime visibility probe needs it`);
+  }
+  if (!identity.connection.host.endsWith(".pooler.supabase.com")) {
+    return fail(`${config.adminUrlEnv} is not in Supabase pooler form; runtime probe host cannot be derived`);
+  }
+  const runtimeConnection = {
+    host: identity.connection.host,
+    port: "5432",
+    user: `tradeos_app.${config.ref}`,
+    password: appPassword,
+    database: "postgres",
+  };
   // The importer URL must belong to THIS target before anything is
   // published: a staging dispatch holding a production importer URL
   // would otherwise commit production content without entering the
@@ -203,7 +220,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       `KNOWLEDGE_IMPORTER_DATABASE_URL user is not tradeos_importer.${config.ref}; refusing to publish as another role`,
     );
   }
-  const scrub = (text) => scrubSecrets(String(text ?? ""), [adminUrl, importerUrl]);
+  const scrub = (text) => scrubSecrets(String(text ?? ""), [adminUrl, importerUrl, appPassword]);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-import-"));
   const manifestPath = path.join(tmpDir, "manifest.json");
@@ -308,7 +325,16 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     [after] = adminJson(acceptanceSql(digest), "post-import acceptance");
     [tenantAfter] = adminJson(tenantCountsSql(), "tenant snapshot");
     [audit] = adminJson(PRIVILEGE_AUDIT_SQL, "privilege audit");
-    visibility = adminJson(visibilitySql(), "runtime visibility");
+    visibility = VISIBILITY_ORG_IDS.map((orgId) => {
+      const run = psqlReadOnly(runtimeConnection, visibilitySql(orgId));
+      if (run.status !== 0) {
+        throw new Error(
+          `runtime visibility query failed (psql exit ${run.status}): ${scrub(run.stderr).trim().split("\n")[0]}`,
+        );
+      }
+      const lines = (run.stdout ?? "").trim().split("\n").filter((line) => line.startsWith("{"));
+      return JSON.parse(lines[lines.length - 1]);
+    });
   } catch (error) {
     return fail(error.message);
   }
