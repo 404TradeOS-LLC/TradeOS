@@ -97,11 +97,15 @@ export function PaymentScheduleFields({
   const update = (index: number, patch: Partial<RowState>) =>
     setRows((current) => current.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   const addRow = () =>
-    setRows((current) =>
-      current.length >= MAX_ROWS
-        ? current
-        : [...current.slice(0, -1), { ...BLANK_MILESTONE }, current[current.length - 1]],
-    );
+    setRows((current) => {
+      if (current.length >= MAX_ROWS) return current;
+      const last = current[current.length - 1];
+      // Only a final/remainder row must stay last; a lone deposit stays
+      // first and the new milestone appends after it.
+      return last && (last.kind === "final" || last.basis === "remainder")
+        ? [...current.slice(0, -1), { ...BLANK_MILESTONE }, last]
+        : [...current, { ...BLANK_MILESTONE }];
+    });
   const removeRow = (index: number) =>
     setRows((current) => (current.length <= 1 ? current : current.filter((_, i) => i !== index)));
 

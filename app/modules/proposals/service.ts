@@ -598,6 +598,11 @@ export class ProposalsService {
   }
 
   async update(id: string, input: Omit<CreateProposalInput, "estimateId" | "projectId">, orgId?: string): Promise<ProposalDTO> {
+    // Lock before reading/revalidating terms: a concurrent terms PUT must
+    // not commit between revalidation and applyRevalidatedTerms, or the
+    // stale prepared package would silently restore the old schedule.
+    return this.inProposalMutationTransaction(async () => {
+    await this.lockProposalForMutation(id);
     const existing = await this.findOrThrow(id, orgId);
     // S102 §4.9: a finalPrice edit revalidates stored terms in the same
     // request; a broken invariant refuses the price edit with the delta.
@@ -639,6 +644,7 @@ export class ProposalsService {
       await this.paymentTerms.applyRevalidatedTerms(id, revalidatedTerms, orgId);
     }
     return this.getById(id, orgId);
+    });
   }
 
   async getPdf(id: string, orgId?: string): Promise<ProposalDocument> {
