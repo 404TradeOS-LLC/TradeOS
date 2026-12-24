@@ -137,9 +137,22 @@ async function runWorkflow(page, runNumber) {
   await savedItems.getByText("Flooring material allowance", { exact: true }).waitFor({ timeout: 60_000 });
 
   // Edit a persisted line after it has been rendered, then reload and assert it remains.
-  const editableLine = savedItems.locator("li").filter({ hasText: "Remove glued-down linoleum" });
-  await editableLine.getByRole("button", { name: "Edit" }).click();
-  await editableLine.getByLabel("Description").fill("Remove glued-down linoleum (revised)");
+  // The saved-items list nests each line inside a section <li>, so a
+  // hasText filter matches both; the line itself carries its description
+  // as aria-label. The Edit click can also be lost to a stage remount, so
+  // verify the editor opened and retry, as openEstimateCustomEntry does.
+  const editableLine = savedItems.locator('li[aria-label="Remove glued-down linoleum"]');
+  const descriptionEditor = editableLine.getByLabel("Description", { exact: true });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await editableLine.getByRole("button", { name: "Edit", exact: true }).click();
+    try {
+      await descriptionEditor.waitFor({ state: "visible", timeout: 5_000 });
+      break;
+    } catch {
+      if (attempt === 2) throw new Error("Line-item editor did not open after Edit.");
+    }
+  }
+  await descriptionEditor.fill("Remove glued-down linoleum (revised)");
   await editableLine.getByRole("button", { name: "Save" }).click();
   await page.reload({ waitUntil: "networkidle", timeout: 60_000 });
   await navigateEstimateStage(page, "Items");
