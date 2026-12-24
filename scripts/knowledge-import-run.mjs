@@ -189,6 +189,20 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   }
   const identity = parseDatabaseIdentity(adminUrl, config.ref);
   if (!identity.ok) return fail(identity.reason);
+  // The importer URL must belong to THIS target before anything is
+  // published: a staging dispatch holding a production importer URL
+  // would otherwise commit production content without entering the
+  // production environment approval gate, and acceptance queries
+  // against staging could not undo it.
+  const importerIdentity = parseDatabaseIdentity(importerUrl, config.ref);
+  if (!importerIdentity.ok) {
+    return fail(`KNOWLEDGE_IMPORTER_DATABASE_URL does not identify the ${target} project: ${importerIdentity.reason}`);
+  }
+  if (importerIdentity.connection.user !== `tradeos_importer.${config.ref}`) {
+    return fail(
+      `KNOWLEDGE_IMPORTER_DATABASE_URL user is not tradeos_importer.${config.ref}; refusing to publish as another role`,
+    );
+  }
   const scrub = (text) => scrubSecrets(String(text ?? ""), [adminUrl, importerUrl]);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-import-"));
@@ -327,9 +341,18 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       );
     }
   }
+  // Tenant counts are a tripwire, not the proof: the privilege audit
+  // above (importer passage-only, no other-table grants) is what
+  // establishes the importer cannot touch tenant data. A decrease is
+  // a failure; an increase on a live environment is concurrent
+  // application activity, reported as a warning — publishing has
+  // already committed and must not be reported FAILED for it.
+  const tenantWarnings = [];
   for (const table of TENANT_TABLES) {
-    if (tenantBefore[table] !== tenantAfter[table]) {
-      failures.push(`tenant table ${table} changed ${tenantBefore[table]} -> ${tenantAfter[table]}`);
+    if (tenantAfter[table] < tenantBefore[table]) {
+      failures.push(`tenant table ${table} decreased ${tenantBefore[table]} -> ${tenantAfter[table]}`);
+    } else if (tenantAfter[table] > tenantBefore[table]) {
+      tenantWarnings.push(`${table} ${tenantBefore[table]} -> ${tenantAfter[table]}`);
     }
   }
   if (failures.length > 0) {
@@ -351,7 +374,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     `- Total passages: ${before.total_passages} -> ${after.total_passages}; withdrawn rows (invisible to runtime): ${after.withdrawn_rows}`,
     `- Runtime boundary: passage DML denied for tradeos_app; importer passage-only, DELETE denied (privilege audit clean)`,
     `- Two-tenant visibility: both org contexts see ${visibility[0].visible_approved} approved passages, 0 withdrawn, 0 unapproved`,
-    `- Tenant tables untouched: ${TENANT_TABLES.map((t) => `${t}=${tenantAfter[t]}`).join(", ")}`,
+    `- Tenant tables: ${TENANT_TABLES.map((t) => `${t}=${tenantAfter[t]}`).join(", ")}${tenantWarnings.length ? ` (concurrent-activity increases, not importer writes — privilege audit proves no grant: ${tenantWarnings.join("; ")})` : " (unchanged)"}`,
     `- Citation sample: "${sample.title}" (${sample.publisher}) ${sample.canonical_url} — ${sample.source_locator}`,
     `- Timestamp (UTC): ${timestamp}`,
   ];
