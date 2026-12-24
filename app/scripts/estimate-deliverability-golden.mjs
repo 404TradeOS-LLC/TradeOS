@@ -261,7 +261,11 @@ async function runWorkflow(page, runNumber) {
   await page.waitForURL(new RegExp(`/projects/${projectId}/invoices/[^/]+$`), { timeout: 60_000 });
   const invoiceId = page.url().match(/\/invoices\/([^/?]+)/)?.[1];
   if (!invoiceId) throw new Error(`Could not resolve invoice URL: ${page.url()}`);
-  await page.getByRole("link", { name: /preview pdf|download pdf/i }).first().waitFor({ timeout: 60_000 });
+  // The invoice workspace renders "Open PDF" twice (mobile top actions,
+  // hidden at xl, plus the desktop action); wait for the visible copy and
+  // pin its document-route href.
+  const pdfLink = page.locator(`a[href="/api/documents/invoices/${invoiceId}/pdf"]:visible`).first();
+  await pdfLink.waitFor({ state: "visible", timeout: 60_000 });
 
   return { runNumber, customerId, projectId, estimateId, proposalId, contractId, invoiceId, consoleErrors, failedRequests, passed: consoleErrors.length === 0 && failedRequests.length === 0 };
 }
