@@ -89,15 +89,15 @@ describe("resolveAuthContext (production schema compatibility)", () => {
     await resolveAuthContext(buildClaims({ orgId: "org-1" }));
 
     // The primary membership lookup is the hot path: resolveAuthContext
-    // reads only orgId and role from it, so the select is trimmed to
-    // exactly those two fields.
+    // reads orgId, role, and createdAt (MFA grace) from it, so the
+    // select is trimmed to exactly those fields.
     expect(mockPrisma.organizationMembership.findFirst).toHaveBeenCalledWith({
       where: { userId: "user-1", status: "active", orgId: "org-1" },
       orderBy: { createdAt: "asc" },
-      select: { orgId: true, role: true },
+      select: { createdAt: true, orgId: true, role: true },
     });
     const call = mockPrisma.organizationMembership.findFirst.mock.calls[0][0];
-    expect(Object.keys(call.select)).toEqual(["orgId", "role"]);
+    expect(Object.keys(call.select)).toEqual(["createdAt", "orgId", "role"]);
   });
 
   it("succeeds when the resolved user object has no password_hash field at all (migration-3 schema)", async () => {
