@@ -24,6 +24,7 @@ import { writeFileSync } from "node:fs";
 import { SUPPLIER_PRICES_47802 } from "../modules/costbook/supplierPrices47802";
 import {
   refreshSupplierPrice,
+  type JonesCollectionCatalogCache,
   type SupplierPriceRefreshOutcome,
 } from "../modules/costbook/supplierPriceRefresh";
 import {
@@ -50,6 +51,9 @@ async function main(): Promise<void> {
   const calendar = computeSupplierLapseCalendar(SUPPLIER_PRICES_47802, now);
 
   const outcomesBySupplier = new Map<string, SupplierPriceRefreshOutcome[]>();
+  // One catalog fetch per Jones & Sons collection for the whole run,
+  // not one per collection-page row (275 rows, 17 collections).
+  const jonesCollectionCache: JonesCollectionCatalogCache = new Map();
   const verifiedJonesOutcomes: SupplierPriceRefreshOutcome[] = [];
   for (const entry of calendar) {
     let rows = SUPPLIER_PRICES_47802.filter((row) => row.supplierCode === entry.supplierCode);
@@ -61,7 +65,7 @@ async function main(): Promise<void> {
       // Sequential on purpose: Jones & Sons is a small retailer site
       // and Menards identity checks are one page per resolved row;
       // blocked/unresolved rows make no network call at all.
-      outcomes.push(await refreshSupplierPrice(row, { now }));
+      outcomes.push(await refreshSupplierPrice(row, { now, jonesCollectionCache }));
     }
     outcomesBySupplier.set(entry.supplierCode, outcomes);
     if (entry.supplierCode === "JONES_AND_SONS") {

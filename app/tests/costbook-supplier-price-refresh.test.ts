@@ -105,10 +105,25 @@ describe("F3 supplier price refresh fetcher", () => {
     expect(outcome).toMatchObject({ status: "unverifiable", code: "branch_variant_required" });
   });
 
-  it("refuses collection-page identifiers and title mismatches", async () => {
+  it("refuses unresolvable identifiers and title mismatches", async () => {
+    // A non-product, non-collection URL never resolves and never fetches.
+    const fetchFn = jest.fn() as unknown as typeof fetch;
+    const contact = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/pages/contact" },
+      { now, fetchFn }
+    );
+    expect(contact).toMatchObject({ status: "unverifiable", code: "identifier_not_product_page" });
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    // A collection catalog with no exact-title product does not resolve.
     const collection = await refreshSupplierPrice(
       { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/aggregates" },
-      { now, fetchFn: fetchReturning({}) }
+      {
+        now,
+        fetchFn: fetchReturning({
+          products: [{ title: "#53 Crushed Limestone", handle: "53-crushed-limestone" }],
+        }),
+      }
     );
     expect(collection).toMatchObject({ status: "unverifiable", code: "identifier_not_product_page" });
 
@@ -120,6 +135,116 @@ describe("F3 supplier price refresh fetcher", () => {
       }),
     });
     expect(mismatch).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
+  });
+
+  it("resolves a collection-page row by unique exact title, then verifies the product", async () => {
+    const urls: string[] = [];
+    const fetchFn = jest.fn(async (url: string) => {
+      urls.push(url);
+      const payload = url.includes("/products.json")
+        ? {
+            products: [
+              { title: '8" Half Corner Block', handle: "8-half-corner-block" },
+              { title: '8" 3 Hole Block', handle: "8-3-hole-block" },
+            ],
+          }
+        : {
+            title: '8" 3 Hole Block',
+            variants: [
+              { title: "Washington", price: 230, available: true },
+              { title: "Terre Haute", price: 256, available: true },
+            ],
+          };
+      return { ok: true, status: 200, text: async () => JSON.stringify(payload) };
+    }) as unknown as typeof fetch;
+    const outcome = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" },
+      { now, fetchFn }
+    );
+    expect(outcome).toMatchObject({
+      status: "verified",
+      price: 2.56,
+      provenance: "terre_haute_variant",
+      sourceUrl: "https://jonesandsons.com/products/8-3-hole-block",
+    });
+    expect(urls).toEqual([
+      "https://jonesandsons.com/collections/concrete-block/products.json?limit=250&page=1",
+      "https://jonesandsons.com/products/8-3-hole-block.js",
+    ]);
+  });
+
+  it("refuses an ambiguous collection title instead of picking a product", async () => {
+    const outcome = await refreshSupplierPrice(
+      { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" },
+      {
+        now,
+        fetchFn: fetchReturning({
+          products: [
+            { title: '8" 3 Hole Block', handle: "8-3-hole-block" },
+            { title: '8" 3 Hole Block', handle: "8-3-hole-block-lw" },
+          ],
+        }),
+      }
+    );
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "title_mismatch" });
+  });
+
+  it("accepts the collection-scoped product URL form as a direct handle", async () => {
+    const outcome = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        sourceUrl: "https://jonesandsons.com/collections/concrete-block/products/8-3-hole-block",
+      },
+      {
+        now,
+        fetchFn: fetchReturning({
+          title: '8" 3 Hole Block',
+          variants: [{ title: "Default Title", price: 256, available: true }],
+        }),
+      }
+    );
+    expect(outcome).toMatchObject({
+      status: "verified",
+      price: 2.56,
+      sourceUrl: "https://jonesandsons.com/products/8-3-hole-block",
+    });
+  });
+
+  it("shares one collection catalog fetch across rows via the run cache", async () => {
+    let catalogFetches = 0;
+    const fetchFn = jest.fn(async (url: string) => {
+      const isCatalog = url.includes("/products.json");
+      if (isCatalog) catalogFetches += 1;
+      const payload = isCatalog
+        ? { products: [{ title: '8" 3 Hole Block', handle: "8-3-hole-block" }] }
+        : {
+            title: '8" 3 Hole Block',
+            variants: [{ title: "Default Title", price: 256, available: true }],
+          };
+      return { ok: true, status: 200, text: async () => JSON.stringify(payload) };
+    }) as unknown as typeof fetch;
+    const jonesCollectionCache = new Map();
+    const row = { ...jonesRow, sourceUrl: "https://jonesandsons.com/collections/concrete-block" };
+    await refreshSupplierPrice(row, { now, fetchFn, jonesCollectionCache });
+    await refreshSupplierPrice(
+      { ...row, productKey: "JONES-BLOCK-8-3HOLE-2" },
+      { now, fetchFn, jonesCollectionCache }
+    );
+    expect(catalogFetches).toBe(1);
+  });
+
+  it("does not fetch a catalog for a normalized-unit collection row", async () => {
+    const fetchFn = jest.fn() as unknown as typeof fetch;
+    const outcome = await refreshSupplierPrice(
+      {
+        ...jonesRow,
+        unit: "LF",
+        sourceUrl: "https://jonesandsons.com/collections/concrete-accessories",
+      },
+      { now, fetchFn }
+    );
+    expect(outcome).toMatchObject({ status: "unverifiable", code: "unit_conversion_unproven" });
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it("does not match a feet title against the inches version of the same numbers", async () => {
