@@ -22,3 +22,27 @@ passages) is the acceptance batch and publishes first. Canonical URLs
 on basc.pnnl.gov; attribution: Courtesy of the U.S. Department of
 Energy. Guides recheck by 2027-06-01 (180-day window from
 sourceCheckedAt 2026-12-03); stale citations are labelled, not hidden.
+
+## indiana/ — Indiana codes + OSHA eCFR
+
+Approved 2026-12-21 (Billy, reviewer of record). 799 dated documents,
+885 passages, 9 manifests (5 Indiana IAC + 4 OSHA eCFR). Held batches
+(undated/local) are excluded and stay held. Electrical transition
+labelling applies; recheck by 2027-06-01.
+
+## archive/ — approved archive records (230)
+
+Approved 2026-12-23 (Billy, reviewer of record, all recommendations):
+trades-language 129 (2 manifests; 25 scenarios held), business-roles
+66 (1 manifest; editorial held), field-methods 35 (14 manifests;
+safety pair held). Collection-date snapshot labelling; recheck by
+2027-06-01. Calculations batch held — no approved manifest.
+
+## manufacturer/ — link-only registry (27 verified)
+
+Approved 2026-12-23 (Billy, reviewer of record). Metadata/link
+passages only for the 27 link-only-verified records across LP
+SmartSide, James Hardie, Owens Corning, ROCKWOOL (8 manifests split by
+publisher origin); 8 held-undated + 1 held-gap stay held. No guide
+text reproduced — written manufacturer permission required for text
+ingestion. Recheck by 2027-03-23.

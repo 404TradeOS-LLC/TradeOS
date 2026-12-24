@@ -1,0 +1,56 @@
+[
+ {
+  "file": "indiana-iac-01.json",
+  "digest": "1ddd7c4f63c209ad212c6898a2f0ca345c31a6d361656c6ca8cd79e1eea2d676",
+  "documents": 100,
+  "passages": 104
+ },
+ {
+  "file": "indiana-iac-02.json",
+  "digest": "3b2f598fa777c60cdef92bfd2b28eb3c23b413c27d67aef7cb9f6b495aeba05c",
+  "documents": 100,
+  "passages": 101
+ },
+ {
+  "file": "indiana-iac-03.json",
+  "digest": "a56cac74ccdec5b60cd8ee086d039b21049459979e3bb305f2cd2144e3981167",
+  "documents": 100,
+  "passages": 104
+ },
+ {
+  "file": "indiana-iac-04.json",
+  "digest": "71742bf9556673f222c791a2da7d06969f956286fc1eb9b207211bede564ef7b",
+  "documents": 100,
+  "passages": 101
+ },
+ {
+  "file": "indiana-iac-05.json",
+  "digest": "9f3c3d25540b063078a3fc3b3d17e29786e7bbc88f661018b9a4b4fa8f32986a",
+  "documents": 38,
+  "passages": 42
+ },
+ {
+  "file": "osha-ecfr-01.json",
+  "digest": "be87e542e674f89a3b2407501d575ffd97dbede6ee4b07f4c8e04de8e7435611",
+  "documents": 100,
+  "passages": 112
+ },
+ {
+  "file": "osha-ecfr-02.json",
+  "digest": "5a73fb252df4338bc243f4696d9e72505ac194728e34e57fbb9658f3b1cbb367",
+  "documents": 100,
+  "passages": 129
+ },
+ {
+  "file": "osha-ecfr-03.json",
+  "digest": "8a7aaa60cce80afd3804a0a0c24ffb31d7df01210a63ee8a753b86534ad9f565",
+  "documents": 100,
+  "passages": 110
+ },
+ {
+  "file": "osha-ecfr-04.json",
+  "digest": "ad6632f1aa8ff078c97928f5051bd7a8bf7a287c788b9c524dda5f59e8a7811d",
+  "documents": 61,
+  "passages": 82
+ }
+]

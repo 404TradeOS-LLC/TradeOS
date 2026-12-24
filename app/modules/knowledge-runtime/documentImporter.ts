@@ -949,17 +949,19 @@ async function assertSupersedingReplacementsUnexpired(
 
 /**
  * Interactive-transaction deadline for a manifest publish. Prisma's
- * default is 5 s and a maximum-size manifest (100 documents x 500
- * passages = 50,000 awaited inserts in one transaction) cannot fit
- * in it — the whole batch would roll back and the same manifest
- * would fail the same way on retry. Budget 5 ms per passage insert
- * plus a 15 s base for locks, planning, and supersession updates,
- * capped at Prisma's 300 s transaction ceiling. Batching the inserts
- * would not help: the supersession updates and the inserts must
- * commit as one unit, so the deadline — not the batching — is the fix.
+ * default is 5 s. The first live staging publish (DOE acceptance
+ * batch, 459 passages, 2026-12-23) proved the original budget —
+ * 15 s + 5 ms/passage with one awaited INSERT per passage — far too
+ * small over the Supabase session pooler: each sequential round trip
+ * costs tens of milliseconds, the transaction expired at ~30 s, and
+ * the whole batch rolled back. Inserts are now batched multi-row
+ * (100 passages per statement) and the lock/existing reads are single
+ * statements, so statement count scales with documents, not
+ * passages; the deadline budgets 60 s base plus 100 ms per passage
+ * as headroom for pooler latency and large bodies, capped at 900 s.
  */
 export function documentPublishTimeoutMs(totalPassages: number): number {
-  return Math.min(300_000, 15_000 + Math.max(0, totalPassages) * 5);
+  return Math.min(900_000, 60_000 + Math.max(0, totalPassages) * 100);
 }
 
 /**
@@ -989,16 +991,28 @@ export async function publishDocumentManifest(
   return client.$transaction(async (tx) => {
     await setIngestionFlag(tx);
     const documentIds = [...manifest.documents.map((d) => d.documentId)].sort();
-    for (const documentId of documentIds) {
-      await takeDocumentLock(tx, documentId);
-    }
+    // One lock statement for every document (sorted, so concurrent
+    // publishes take locks in the same order and cannot deadlock);
+    // per-document round trips over the pooler blew the transaction
+    // deadline on the first live publish.
+    await tx.$executeRaw(
+      Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended('document-ingest:' || v.document_id::text, 0))
+                 FROM (VALUES ${Prisma.join(
+                   documentIds.map((id) => Prisma.sql`(${id}::uuid)`),
+                   ", ",
+                 )}) AS v(document_id)
+                 ORDER BY v.document_id`,
+    );
     const existing: ExistingDocumentRevision[] = [];
-    for (const doc of manifest.documents) {
+    {
       const rows = (await tx.$queryRaw(
         Prisma.sql`
           select document_id, revision_id, manifest_sha256, publication_state, published_on, effective_from, effective_to, jurisdiction_key, applicability_tags
           from knowledge_document_passage
-          where document_id = ${doc.documentId}::uuid
+          where document_id in (${Prisma.join(
+            documentIds.map((id) => Prisma.sql`${id}::uuid`),
+            ", ",
+          )})
         `,
       )) as ExistingRevisionRow[];
       for (const row of rows) {
@@ -1053,7 +1067,11 @@ export async function publishDocumentManifest(
       const action = plan.actions.find((a) => a.documentId === doc.documentId);
       if (!action || action.action === "duplicate") continue;
       const ordered = [...doc.passages].sort((a, b) => a.passageOrdinal - b.passageOrdinal);
-      for (const passage of ordered) {
+      // Multi-row INSERT, 100 passages per statement: one awaited
+      // round trip per passage over the session pooler expired the
+      // transaction on the first live publish (459 passages).
+      for (let start = 0; start < ordered.length; start += 100) {
+        const chunk = ordered.slice(start, start + 100);
         await tx.$queryRaw(
           Prisma.sql`
             insert into knowledge_document_passage (
@@ -1065,7 +1083,9 @@ export async function publishDocumentManifest(
               document_sha256, passage_sha256, source_locator, body_text,
               manifest_sha256, import_batch_id,
               review_state, publication_state, source_checked_at, approved_at, approval_ref
-            ) values (
+            ) values ${Prisma.join(
+              chunk.map(
+                (passage) => Prisma.sql`(
               ${passage.passageId}::uuid, ${doc.documentId}::uuid, ${doc.revisionId}::uuid, ${passage.passageOrdinal},
               ${manifest.collectionKey}, ${manifest.publisherSourceKey}, ${manifest.publisher}, ${doc.canonicalUrl}, ${doc.title},
               ${doc.authorityKind}, ${doc.language}, ${textArrayParam(doc.tradeTags)}, ${textArrayParam(doc.productKeys)},
@@ -1074,10 +1094,13 @@ export async function publishDocumentManifest(
               ${doc.documentSha256}, ${passage.passageSha256}, ${passage.sourceLocator}, ${passage.bodyText},
               ${digest}, ${batchId},
               'approved', 'current', ${timestamptzParam(doc.sourceCheckedAt)}, ${timestamptzParam(manifest.approvedAt)}, ${manifest.approvalRef}
-            )
+            )`,
+              ),
+              ", ",
+            )}
           `,
         );
-        insertedPassages += 1;
+        insertedPassages += chunk.length;
       }
     }
 
