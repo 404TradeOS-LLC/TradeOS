@@ -1,0 +1,107 @@
+name: Knowledge import (approved manifests)
+
+# Publish one reviewer-approved knowledge manifest into staging or
+# production (AIE-011 document importer; Billy approved the DOE
+# Building America batch 2026-12-21 and directed "run the importer"
+# 2026-12-23). Manifests are committed gzipped under
+# knowledge-manifests/ so the exact reviewed bytes are what publish;
+# scripts/knowledge-import-run.mjs dry-runs the manifest offline,
+# publishes as the dedicated tradeos_importer role, optionally proves
+# a duplicate re-publish is a no-op, and runs the acceptance checks
+# (counts/digest, runtime DML denied, withdrawn invisible, two-tenant
+# visibility, tenant tables untouched) fail-closed.
+#
+# Guardrails:
+# - workflow_dispatch only, and only from main.
+# - The job declares the target GitHub environment: staging has no
+#   reviewer gate; production waits on Billy's approval click for
+#   every publish. KNOWLEDGE_IMPORTER_DATABASE_URL and the admin URL
+#   come from that environment's secrets (importer URL placed by
+#   secret-rotation.yml knowledge-importer targets).
+# - manifest must match knowledge-manifests/<path>.json.gz in the
+#   checkout (validated in the run script); expected_digest pins the
+#   reviewed digest when supplied.
+# - confirmation must be IMPORT_STAGING / IMPORT_PRODUCTION.
+# - There is no KNOWLEDGE_DOCUMENT_SEARCH_ENABLED flag in the code:
+#   document search is a live code path over an org-less table, so
+#   publishing to an environment is what enables it there. Staging
+#   first, production only after staging acceptance PASS.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      manifest:
+        description: "Committed manifest path (knowledge-manifests/...json.gz)"
+        required: true
+        type: string
+      expected_digest:
+        description: "Pinned manifest digest (64 hex, optional but recommended)"
+        required: false
+        type: string
+      prove_duplicate:
+        description: "Re-publish and require a duplicate no-op"
+        required: true
+        type: boolean
+        default: false
+      confirmation:
+        description: "Type IMPORT_STAGING or IMPORT_PRODUCTION to confirm"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: knowledge-import-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  import:
+    name: Publish manifest to ${{ inputs.environment }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    env:
+      CONFIRMATION: ${{ inputs.confirmation }}
+      EXPECTED_DIGEST: ${{ inputs.expected_digest }}
+      KNOWLEDGE_IMPORTER_DATABASE_URL: ${{ secrets.KNOWLEDGE_IMPORTER_DATABASE_URL }}
+      STAGING_DATABASE_ADMIN_URL: ${{ secrets.STAGING_DATABASE_ADMIN_URL }}
+      DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Install app dependencies (importer CLI)
+        working-directory: app
+        run: npm ci
+
+      - name: Publish manifest and run acceptance
+        env:
+          TARGET: ${{ inputs.environment }}
+          MANIFEST: ${{ inputs.manifest }}
+          PROVE_DUPLICATE: ${{ inputs.prove_duplicate }}
+        run: |
+          set -euo pipefail
+          args=(--target "$TARGET" --manifest "$MANIFEST")
+          if [ "$PROVE_DUPLICATE" = "true" ]; then
+            args+=(--prove-duplicate)
+          fi
+          node scripts/knowledge-import-run.mjs "${args[@]}"
