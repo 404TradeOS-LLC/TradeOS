@@ -12,6 +12,13 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S094 performance repair round 3 — 2026-12-24
+
+- Retained `s094` run 51603340965 (staging `cea1bb77`, #1601 round 2 merged in) failed only rendered Today: 1440 p50 2637.3/2500ms, 390 p50 2510.7/2500ms (p95s within 5000ms, 5 samples); other ten budgets PASS incl. costbook-search-concurrent p50 1020.4/1500ms. S094 remains sole READY, not DONE; budgets/sample floors unchanged (Billy: optimize, never loosen).
+- Root cause: queue width. Round 2 pipelined auth vs handler but left auth resolution 1-wide — Today's ~14 authenticated requests each serialize a resolution transaction (BEGIN, two set_config, user + membership selects, COMMIT) on the single auth connection before their handler transaction starts; handler transactions queue ~6-deep on each of two connections; hero project read and first-run/field GETs still queue on the shared pool alone. Decoration is not the tail: geocode/weather are revalidate-cached and fail-soft capped.
+- Repair on `perf/s094-today-rendered-round3` from main `dafb7aaf` (overlap `NEW_WORK_REQUIRED`; open drafts #1599/#1600 Athena, disjoint): `nextAuthPoolClient()` round-robins resolution across auth + lazy auth fan-out pools (auth-service transactions stay on `getAuthClient()`); `getSecondFanoutClient()` makes read fan-out three-wide (shared + two fan-out); allowlist adds verified read-only `GET /projects`, `GET /projects/assigned-job-tasks`, `GET /onboarding/state`, and single-segment `GET /projects/<id>` (hero) — nested sub-resources/writes stay shared. Identical RLS variables/fail-closed outcomes; shared `connection_limit=1` unchanged; ADR-009 record in PR body.
+- Next: PR review/merge at the bar (next hourly train; lane did not merge/promote/dispatch), one staging promotion, retained `s094` evidence re-run at exact promoted SHA. Beta posture unchanged: founder dogfooding only.
+
 ## S094 performance repair round 2 — 2026-12-24
 
 - Retained `s094` run 51589963371 (staging `944cf334`, #1593/#1594 merged in) breached costbook-search-concurrent p50 2292.8/1500ms and rendered-today p50 ~5455/2500ms at both viewports; nine budgets passed, single reads ~360-480ms. S094 remains not DONE; budgets/sample floors unchanged (Billy: optimize, do not loosen).

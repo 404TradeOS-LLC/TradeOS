@@ -135,6 +135,21 @@ describe("databaseSession S094 read fan-out pool selection", () => {
     expect(isFanoutGet("GET", "/api/v1/customers")).toBe(false);
   });
 
+  it("allowlist covers the remaining Today GETs and nothing nested or writable", () => {
+    // S094 round 3: first-run gate counts, field assigned tasks, and
+    // the hero-photo project read chained off the schedule.
+    expect(isFanoutGet("GET", "/api/v1/projects?limit=1")).toBe(true);
+    expect(isFanoutGet("GET", "/api/v1/projects/assigned-job-tasks?limit=50")).toBe(true);
+    expect(isFanoutGet("GET", "/api/v1/onboarding/state")).toBe(true);
+    expect(isFanoutGet("GET", "/api/v1/projects/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d")).toBe(true);
+    // Writes and nested project sub-resources stay on the shared pool.
+    expect(isFanoutGet("POST", "/api/v1/projects")).toBe(false);
+    expect(isFanoutGet("PATCH", "/api/v1/projects/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d")).toBe(false);
+    expect(isFanoutGet("PATCH", "/api/v1/onboarding/state")).toBe(false);
+    expect(isFanoutGet("GET", "/api/v1/projects/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d/files")).toBe(false);
+    expect(isFanoutGet("GET", "/api/v1/projects/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d/tasks")).toBe(false);
+  });
+
   it("runs an allowlisted fan-out GET on the round-robin pool client", async () => {
     const app = express();
     app.get(

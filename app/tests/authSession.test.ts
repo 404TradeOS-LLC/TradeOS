@@ -15,11 +15,11 @@ const mockPrisma = {
   $transaction: jest.fn(),
 };
 
-const mockGetAuthClient = jest.fn(() => mockPrisma);
+const mockNextAuthPoolClient = jest.fn(() => mockPrisma);
 jest.mock("../db/client", () => ({
   basePrisma: mockPrisma,
   prisma: mockPrisma,
-  getAuthClient: mockGetAuthClient,
+  nextAuthPoolClient: mockNextAuthPoolClient,
 }));
 
 import { resolveAuthContext } from "../backend/auth/session";
@@ -194,7 +194,7 @@ describe("resolveAuthContext (production schema compatibility)", () => {
     expect(auth.userId).toBe("user-1");
   });
 
-  it("resolves on the dedicated auth pool, not the shared request pool (S094)", async () => {
+  it("resolves on the dedicated auth pools, not the shared request pool (S094)", async () => {
     mockPrisma.appUser.findUnique.mockResolvedValue(migrationThreeUser);
     mockPrisma.organizationMembership.findFirst.mockResolvedValue(activeMembership);
 
@@ -202,8 +202,10 @@ describe("resolveAuthContext (production schema compatibility)", () => {
 
     // Pipelining: resolution of the next request must not queue behind
     // the previous request's databaseSession transaction on the shared
-    // pool's sole connection.
-    expect(mockGetAuthClient).toHaveBeenCalled();
+    // pool's sole connection, and round 3 round-robins resolution
+    // across two auth pools so a burst's resolutions do not serialize
+    // on the single auth connection either.
+    expect(mockNextAuthPoolClient).toHaveBeenCalledTimes(1);
     expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
   });
 

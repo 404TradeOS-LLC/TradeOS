@@ -14,9 +14,10 @@ const mockPrisma = {
 jest.mock("../db/client", () => ({
   prisma: mockPrisma,
   basePrisma: mockPrisma,
-  // S094: auth resolution runs on the dedicated auth pool; the fan-out
-  // selector is only consulted for allowlisted GETs (not /secure here).
-  getAuthClient: jest.fn(() => mockPrisma),
+  // S094: auth resolution round-robins across the dedicated auth
+  // pools; the fan-out selector is only consulted for allowlisted
+  // GETs (not /secure here).
+  nextAuthPoolClient: jest.fn(() => mockPrisma),
   nextFanoutPoolClient: jest.fn(() => mockPrisma),
 }));
 

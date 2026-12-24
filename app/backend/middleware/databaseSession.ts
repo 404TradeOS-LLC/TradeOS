@@ -8,32 +8,49 @@ import { ApiError } from "./errorHandler";
  * S094 read fan-out allowlist: the authenticated GETs one Today load
  * fires in parallel (plus the same queue lists other surfaces reuse).
  * These round-robin between the shared pool and the dedicated fan-out
- * pool (see getFanoutClient) so the burst's request-scoped RLS
- * transactions run two-wide instead of queueing on the shared pool's
- * sole connection. GET-only and exact-path: every write, and every
- * other read, stays on the shared pool exactly as before. The
- * transaction itself is identical on either pool — same session
+ * pools (see getFanoutClient / getSecondFanoutClient) so the burst's
+ * request-scoped RLS transactions run three-wide instead of queueing
+ * on the shared pool's sole connection. GET-only: every write, and
+ * every other read, stays on the shared pool exactly as before. The
+ * transaction itself is identical on any pool — same session
  * variables, same forced RLS, same rollback-on-error-response rule.
  * (GET /settings can lazily adopt a brand profile; that write is
  * conditional per field — it only fills still-null fields — so running
- * beside a settings PATCH on the other pool cannot overwrite a save.)
+ * beside a settings PATCH on another pool cannot overwrite a save.)
+ *
+ * Round 3 (retained run 51603340965) adds the remaining Today GETs
+ * that were still queueing on the shared pool alone, each verified
+ * read-only in its handler: the first-run gate's project count
+ * (GET /projects, a findMany) and onboarding state (GET
+ * /onboarding/state, a findUnique), the field presentation's assigned
+ * tasks (GET /projects/assigned-job-tasks, a service list read), and
+ * the hero-photo project read chained off the schedule
+ * (GET /projects/<id>, a findFirst with includes — the single-segment
+ * pattern below also covers the read-only /projects/tasks,
+ * /projects/assigned-job-tasks, and /projects/site-visits lists, and
+ * deliberately does not match any nested project sub-resource).
  */
 const FANOUT_GET_PATHS = new Set([
   "/api/v1/settings",
   "/api/v1/jobs",
   "/api/v1/jobs/dispatch-summary",
   "/api/v1/schedule/conflicts",
+  "/api/v1/projects",
   "/api/v1/projects/tasks",
+  "/api/v1/projects/assigned-job-tasks",
+  "/api/v1/onboarding/state",
   "/api/v1/proposals",
   "/api/v1/estimates",
   "/api/v1/invoices",
   "/api/v1/athena/approvals",
 ]);
 
+const FANOUT_PROJECT_DETAIL_PATH = /^\/api\/v1\/projects\/[^/]+$/;
+
 export function isFanoutGet(method: string, originalUrl: string): boolean {
   if (method !== "GET") return false;
   const path = originalUrl.split("?")[0];
-  return FANOUT_GET_PATHS.has(path);
+  return FANOUT_GET_PATHS.has(path) || FANOUT_PROJECT_DETAIL_PATH.test(path);
 }
 
 export function databaseSession(req: AuthedRequest, res: Response, next: NextFunction): void {
