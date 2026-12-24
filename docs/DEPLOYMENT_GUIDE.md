@@ -154,6 +154,29 @@ PRODUCTION
 | `staging` | Stable Preview branch-alias URL (the shared staging backend) | Ordinary Preview deployment (not special-cased) |
 | any other branch / PR | Ordinary Preview deployment (not the shared staging backend — has no working `DATABASE_URL`/`SUPABASE_URL` of its own) | Preview deployment, points at the `staging` branch's backend URL |
 
+### Preview guard: superseded and draft-PR builds (2026-12-23)
+
+`.github/workflows/vercel-preview-guard.yml` (logic in
+`scripts/vercel-preview-guard.mjs` + `scripts/vercel-preview-guard-lib.mjs`)
+bounds Preview waste under the Hobby deployment budget:
+
+- **Superseded:** a new push to a PR branch cancels still-in-progress
+  (`BUILDING`/`QUEUED`/`INITIALIZING`) Preview deployments for older SHAs
+  on the same branch.
+- **Draft PRs:** in-progress Previews on a draft PR's branch are canceled,
+  including the head SHA. Undrafting (`ready_for_review`) redeploys a
+  canceled head-SHA Preview for allowlisted projects
+  (`feat/costbook-*`, `feat/forge-*`) when nothing READY or in-progress
+  serves that SHA, so signed-in proof Previews work when undrafted.
+
+`main`, `staging`, production-target deployments, and finished
+(`READY`/`ERROR`/`CANCELED`) deployments are never touched. This lives in
+a GitHub workflow because the Vercel ignore-build step cannot see PR
+draft state and Vercel has no draft-PR deployment setting; the tradeoff
+is that cancellation is reactive — a draft build that finishes before
+the guard runs stays READY. The guard authenticates with the existing
+`VERCEL_TOKEN` repository secret (name only; value never printed).
+
 ### Supabase projects
 
 | Environment | Project | Ref |

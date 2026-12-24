@@ -1,0 +1,65 @@
+name: Vercel preview guard
+
+# Wave-2 deployment-budget guard (2026-12-23):
+# 1. A new push cancels still-in-progress Preview builds for older SHAs on
+#    the same branch (superseded).
+# 2. Draft PRs get no Preview: in-progress Previews on a draft PR's branch
+#    are canceled; undrafting (ready_for_review) redeploys a canceled
+#    head-SHA Preview so signed-in proof Previews work when undrafted.
+# main/staging/production and finished (READY/ERROR/CANCELED) deployments
+# are never touched — see scripts/vercel-preview-guard-lib.mjs.
+#
+# Why a workflow and not ignore-build or Vercel settings: the ignore-build
+# step runs inside Vercel with no GitHub PR state, and Vercel has no
+# draft-PR deployment setting. This workflow is the only surface that sees
+# draft state. Tradeoff: cancellation is reactive — a draft build that
+# finishes before this job runs stays READY (finished deployments are
+# never canceled), so this bounds waste, it does not make draft Previews
+# impossible.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
+  push:
+    branches:
+      - "feat/costbook-*"
+      - "feat/forge-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vercel-preview-guard-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Cancel superseded / draft previews
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Run preview guard
+        shell: bash
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          IS_DRAFT: ${{ github.event.pull_request.draft || false }}
+          ACTION: ${{ github.event.action }}
+        run: |
+          set -euo pipefail
+          if [ "$ACTION" = "ready_for_review" ]; then
+            node scripts/vercel-preview-guard.mjs \
+              --mode undraft --branch "$BRANCH" --sha "$HEAD_SHA"
+          else
+            node scripts/vercel-preview-guard.mjs \
+              --mode guard --branch "$BRANCH" --sha "$HEAD_SHA" \
+              --draft "$IS_DRAFT"
+          fi
