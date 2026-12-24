@@ -211,7 +211,10 @@ async function assignScheduleAndDispatch(page, job, fieldFixture) {
   const scheduledEnd = new Date(scheduledStart.getTime() + 2 * 60 * 60_000);
   await proxyJson(page, `/jobs/${job.id}/schedule`, {
     method: "PUT",
-    body: JSON.stringify({ scheduledStart: scheduledStart.toISOString(), scheduledEnd: scheduledEnd.toISOString(), estimatedDurationMinutes: 120 }),
+    // The synthetic technician accumulates dispatched jobs from every
+    // evidence run, so the near-term window reliably conflicts (409 in run
+    // 51485331050); the owner conflict override is the shipped path.
+    body: JSON.stringify({ scheduledStart: scheduledStart.toISOString(), scheduledEnd: scheduledEnd.toISOString(), estimatedDurationMinutes: 120, overrideConflict: true, overrideReason: "RC full-lifecycle evidence in synthetic smoke tenant" }),
   });
   const dispatched = await proxyJson(page, `/jobs/${job.id}/dispatch`, { method: "POST", body: JSON.stringify({ reason: "RC full-lifecycle evidence" }) });
   const passed = dispatched?.status === "dispatched";
