@@ -314,6 +314,31 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     },
   },
   {
+    table: "athena_conversation_turns",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "athena_conversation_turns_delete_policy", cmd: "DELETE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "athena_conversation_turns_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "athena_conversation_turns_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "Athena durable conversations (dark-flagged, org+user scoped); policy inventory declared, behavioral cells pending staging proof.",
+  },
+  {
+    table: "athena_conversations",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "athena_conversations_delete_policy", cmd: "DELETE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "athena_conversations_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "athena_conversations_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "athena_conversations_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "Athena durable conversations (dark-flagged, org+user scoped); policy inventory declared, behavioral cells pending staging proof.",
+  },
+  {
     table: "athena_alerts",
     rls: true,
     forceRls: true,
