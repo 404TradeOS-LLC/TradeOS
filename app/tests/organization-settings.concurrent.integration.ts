@@ -101,19 +101,19 @@ describe("organization settings concurrent writes", () => {
     }));
 
     const previous = await admin.organizationSettings.findUniqueOrThrow({ where: { orgId } });
-    expect(await read()).toEqual({ version: 1, revision: 0, allowModelDrafts: true });
+    expect(await read()).toEqual({ version: 1, revision: 0, allowModelDrafts: true, allowWebResearch: false });
     const results = await Promise.allSettled([write(), write()]);
     expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
     expect(results.filter(({ status }) => status === "rejected")).toEqual([
       { status: "rejected", reason: expect.objectContaining({ statusCode: 409 }) },
     ]);
-    expect(await read()).toEqual({ version: 1, revision: 1, allowModelDrafts: false });
+    expect(await read()).toEqual({ version: 1, revision: 1, allowModelDrafts: false, allowWebResearch: false });
     expect(await admin.organizationSettings.findUniqueOrThrow({ where: { orgId } })).toMatchObject({
       settingsJson: expect.objectContaining(previous.settingsJson as object),
     });
     const otherAuth = { ...auth, orgId: otherOrgId };
     const otherPolicy = await runWithDatabaseSession(app, otherAuth, () => getAthenaOrganizationPolicy(otherAuth));
-    expect(otherPolicy).toEqual({ version: 1, revision: 0, allowModelDrafts: true });
+    expect(otherPolicy).toEqual({ version: 1, revision: 0, allowModelDrafts: true, allowWebResearch: false });
     await expect(runWithDatabaseSession(app, auth, () => updateAthenaOrganizationPolicy(otherAuth, {
       version: 1,
       expectedRevision: 0,

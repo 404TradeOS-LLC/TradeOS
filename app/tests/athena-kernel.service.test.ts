@@ -233,7 +233,7 @@ describe("AthenaKernelService", () => {
   it("honors an organization draft pause before calling a provider", async () => {
     const generateDraft = jest.fn(async () => ({ text: "Fixture draft", provider: "fake", model: "test" }));
     const readOrganizationPolicy = jest.fn(async () => ({
-      version: 1 as const, revision: 1, allowModelDrafts: false,
+      version: 1 as const, revision: 1, allowModelDrafts: false, allowWebResearch: false,
     }));
 
     const result = await new AthenaKernelService().handleRequest({
