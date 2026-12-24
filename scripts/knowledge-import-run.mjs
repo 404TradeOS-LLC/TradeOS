@@ -189,7 +189,7 @@ export function probeVisibility(runtimeConnection, scrub, runPsql = psqlReadOnly
 }
 
 function fail(message) {
-  const safeMessage = scrubSecrets(typeof message === "string" ? message : String(message));
+  const safeMessage = scrubSecrets(typeof message === "string" ? message : String(message), []);
   console.error(`::error title=Knowledge import BLOCKED::${safeMessage}`);
   return 1;
 }
@@ -219,7 +219,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   if (!fs.existsSync(manifestGzPath)) return fail(`manifest ${manifestRel} not found in checkout`);
 
   const adminUrl = env[config.adminUrlEnv];
-  if (!adminUrl) return fail(`${config.adminUrlEnv} is not set in the ${target} environment`);
+  if (!adminUrl) return fail(`admin database URL env var is not set in the ${target} environment`);
   const importerUrl = env.KNOWLEDGE_IMPORTER_DATABASE_URL;
   if (!importerUrl) {
     return fail(
@@ -231,10 +231,10 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   if (!identity.ok) return fail(identity.reason);
   const appPassword = env[config.appPasswordEnv];
   if (!appPassword) {
-    return fail(`${config.appPasswordEnv} is not set in the ${target} environment; runtime visibility probe needs it`);
+    return fail(`app password env var is not set in the ${target} environment; runtime visibility probe needs it`);
   }
   if (!identity.connection.host.endsWith(".pooler.supabase.com")) {
-    return fail(`${config.adminUrlEnv} is not in Supabase pooler form; runtime probe host cannot be derived`);
+    return fail(`admin database URL is not in Supabase pooler form; runtime probe host cannot be derived`);
   }
   const runtimeConnection = {
     host: identity.connection.host,
