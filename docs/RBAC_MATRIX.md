@@ -72,6 +72,8 @@ Change-order reads require `billing.read`; change-order creation, edits, line-it
 
 S008 changes estimate lifecycle normalization only. It does not change estimate permissions, roles, organization scoping, or the existing `crm.read`/`crm.write` boundaries.
 
+S094 round 2 changes no permissions: auth resolution moving to the dedicated auth pool, the read fan-out pool round-robin for allowlisted GETs, and capabilities mounting before `databaseSession` (still behind `requireAuth`) alter only which pooled connection a transaction runs on — role gates, membership checks, and forced RLS are identical.
+
 The Dispatch week calendar (#1396) changes no permissions: job reads keep the existing jobs RLS narrowing, and dated tasks render through the existing `crm.read` org task feed (now with an optional due-date window). Scheduled site visits on the same board (#1401) likewise render through a `crm.read` org-scoped feed (`GET /api/v1/projects/site-visits`) inside the existing auth/RLS session stack; no new permission or role.
 
 Project status changes (`PATCH /api/v1/projects/:id/status`) require `crm.write` and tenant scope, unchanged by the `awarded -> completed` transition allowance; the web dropdown filtering and error notice are presentation only and grant no permission.

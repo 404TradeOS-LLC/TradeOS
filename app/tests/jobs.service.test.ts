@@ -993,10 +993,14 @@ describe("JobsService", () => {
     it("builds an assignments.none where clause for the unassigned filter", async () => {
       const service = new JobsService(mockDb as never);
 
+      // Full first page (pageSize 1, one row) so the count query runs;
+      // a partial first page proves the total without it (S094).
+      mockDb.job.findMany.mockResolvedValue([scheduledJob]);
       await service.list({
         orgId: "org-1",
         auth: { userId: "dispatcher-1", orgId: "org-1", role: "dispatcher" },
         unassigned: true,
+        pageSize: 1,
       });
 
       const findManyWhere = mockDb.job.findMany.mock.calls[0][0].where;
@@ -1014,10 +1018,12 @@ describe("JobsService", () => {
       // that currently have an active assignment.
       const service = new JobsService(mockDb as never);
 
+      mockDb.job.findMany.mockResolvedValue([scheduledJob]);
       await service.list({
         orgId: "org-1",
         auth: { userId: "dispatcher-1", orgId: "org-1", role: "dispatcher" },
         unassigned: false,
+        pageSize: 1,
       });
 
       const findManyWhere = mockDb.job.findMany.mock.calls[0][0].where;
@@ -1087,11 +1093,13 @@ describe("JobsService", () => {
       const scheduledFrom = new Date("2026-12-21T05:00:00.000Z");
       const scheduledTo = new Date("2026-12-28T04:59:59.999Z");
 
+      mockDb.job.findMany.mockResolvedValue([scheduledJob]);
       await service.list({
         orgId: "org-1",
         auth: { userId: "dispatcher-1", orgId: "org-1", role: "dispatcher" },
         scheduledFrom,
         scheduledTo,
+        pageSize: 1,
       });
 
       const findManyWhere = mockDb.job.findMany.mock.calls[0][0].where;
@@ -1105,6 +1113,45 @@ describe("JobsService", () => {
       expect(andConditions(countWhere)).toContainEqual({
         OR: [{ scheduledStart: { gte: scheduledFrom } }, { scheduledEnd: { gt: scheduledFrom } }],
       });
+    });
+
+    it("skips the count query on a partial first page and derives the total (S094)", async () => {
+      const service = new JobsService(mockDb as never);
+      mockDb.job.findMany.mockResolvedValue([scheduledJob]);
+
+      const result = await service.list({
+        orgId: "org-1",
+        auth: { userId: "dispatcher-1", orgId: "org-1", role: "dispatcher" },
+        page: 1,
+        pageSize: 100,
+      });
+
+      expect(result.total).toBe(1);
+      expect(mockDb.job.count).not.toHaveBeenCalled();
+    });
+
+    it("still counts on a full first page and on later pages (S094)", async () => {
+      const service = new JobsService(mockDb as never);
+      mockDb.job.findMany.mockResolvedValue([scheduledJob]);
+      mockDb.job.count.mockResolvedValue(41);
+
+      const full = await service.list({
+        orgId: "org-1",
+        auth: { userId: "dispatcher-1", orgId: "org-1", role: "dispatcher" },
+        page: 1,
+        pageSize: 1,
+      });
+      expect(full.total).toBe(41);
+      expect(mockDb.job.count).toHaveBeenCalledTimes(1);
+
+      const later = await service.list({
+        orgId: "org-1",
+        auth: { userId: "dispatcher-1", orgId: "org-1", role: "dispatcher" },
+        page: 2,
+        pageSize: 100,
+      });
+      expect(later.total).toBe(41);
+      expect(mockDb.job.count).toHaveBeenCalledTimes(2);
     });
 
     it("does not add a needsAttention filter when omitted or explicitly false", async () => {

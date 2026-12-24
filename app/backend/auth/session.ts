@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { basePrisma } from "../../db/client";
+import { getAuthClient } from "../../db/client";
 import { AuthContext } from "./context";
 import { AuthClaims } from "./jwt";
 import { ApiError } from "../middleware/errorHandler";
@@ -65,7 +65,18 @@ export async function resolveAuthContext(
   claims: AuthClaims,
   options: ResolveAuthContextOptions = {},
 ): Promise<AuthContext> {
-  const auth = await basePrisma.$transaction(async (transaction) => {
+  // S094: auth resolution runs on the dedicated auth pool (the #1358
+  // getAuthClient precedent), not the shared request pool. Every
+  // authenticated request previously queued TWO transactions on the
+  // shared pool's sole connection — this resolution, then the
+  // databaseSession handler transaction — so a fan-out burst (Today's
+  // ~10 parallel GETs, 10-in-flight Costbook search) serialized both
+  // phases per request. On the auth pool, resolution of request N+1
+  // pipelines with the handler transaction of request N. The
+  // transaction itself is unchanged: same session variables, same
+  // queries, same fail-closed outcomes, same audit/revocation writes
+  // on the failure paths.
+  const auth = await getAuthClient().$transaction(async (transaction) => {
     await transaction.$queryRaw(Prisma.sql`select set_config('app.auth_subject', ${claims.sub}, true)`);
 
     // Explicit select, not a bare findUnique: Prisma's default is to select
@@ -129,8 +140,6 @@ export async function resolveAuthContext(
       throw new ApiError(403, "Authenticated user does not belong to the requested organization");
     }
 
-    await transaction.$queryRaw(Prisma.sql`select set_config('app.org_id', ${membership.orgId}, true)`);
-
     // MFA gate (design §2.1), dark behind TOTP_ENFORCEMENT_ENABLED. The
     // flag stays off until the TOTP migration is applied, so these queries
     // never run against a pre-migration schema. Fail closed: an enrolled
@@ -142,6 +151,11 @@ export async function resolveAuthContext(
     let mfaVerified = claims.mfa === true;
     let mfaEnrolled = false;
     if (isTotpEnforcementEnabled() && !options.mfaGateExempt) {
+      // app.org_id is only consumed by the MFA queries below (the
+      // organization policy read); the happy path with enforcement off
+      // skips this round trip. databaseSession sets org_id again for
+      // the handler transaction regardless.
+      await transaction.$queryRaw(Prisma.sql`select set_config('app.org_id', ${membership.orgId}, true)`);
       const credential = await transaction.userTotpCredential.findUnique({
         where: { userId: user.id },
         select: { enabledAt: true },

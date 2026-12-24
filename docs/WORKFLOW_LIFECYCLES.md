@@ -77,6 +77,7 @@ Compatibility persistence:
 Current transition posture:
 
 - project status is partly direct and partly side-effect-driven from proposal and job workflows
+- S094 round 2 (2026-12-24) changes no workflow lifecycle: job-list totals, Today queue contents, and first-run onboarding redirect semantics are preserved; only transaction pool routing (auth pool, read fan-out pool), a configuration-only capabilities mount, a first-run count-read short-circuit when active jobs prove projects exist, and a job-list count-query skip on partial first pages change how the same states are read
 - proposal send/resend currently pushes persisted project status toward canonical `estimating`
 - proposal accept currently pushes persisted project status toward canonical `awarded`
 - staff proposal accept (sent/viewed) requires the customer's printed name plus a drawn signature (beta fix-list item #7, first slice): the proposal records `signerName`/`signerEmail`/`signatureDataUrl`/`signedAt`, the delivery event carries `signerName` with `source: "staff_recorded"`, and the Acceptance card on the staff proposal page and the portal post-acceptance view show the record; offline acceptance of drafts still records channel + note with no signature

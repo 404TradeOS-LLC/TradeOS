@@ -5,9 +5,12 @@ import request from "supertest";
 //
 // POST /chat must run OUTSIDE the request-scoped RLS transaction (mounted
 // before databaseSession) so the Gemini wait holds no pool connection, while
-// every other Athena route stays behind databaseSession. These tests prove
-// the mount order by running the real routers with a spying databaseSession:
-// chat never enters it, capabilities does.
+// every other Athena route stays behind databaseSession. S094: GET
+// /capabilities is configuration-only (no database read), so it also mounts
+// before databaseSession instead of paying an empty RLS transaction on
+// every app-shell load. These tests prove the mount order by running the
+// real routers with a spying databaseSession: chat and capabilities never
+// enter it, approvals still does.
 
 const handleRequest = jest.fn();
 const isAthenaKernelEnabled = jest.fn(() => true);
@@ -53,7 +56,16 @@ jest.mock("../modules/athena-audit/store", () => ({
   })),
 }));
 
-import { athenaChatRouter, athenaRouter } from "../backend/routes/athena.routes";
+jest.mock("../backend/controllers/athenaApprovals.controller", () => ({
+  athenaApprovalsController: {
+    list: jest.fn((_req: unknown, res: { json: (body: unknown) => void }) => res.json([])),
+    get: jest.fn(),
+    submit: jest.fn(),
+    review: jest.fn(),
+  },
+}));
+
+import { athenaCapabilitiesRouter, athenaChatRouter, athenaRouter } from "../backend/routes/athena.routes";
 
 const databaseSessionSpy = jest.fn((_req: unknown, _res: unknown, next: () => void) => next());
 
@@ -70,6 +82,7 @@ function buildApp() {
   // Same order as app/backend/server.ts: chat before databaseSession, the
   // remaining Athena routes after it.
   app.use("/api/v1/athena", athenaChatRouter);
+  app.use("/api/v1/athena", athenaCapabilitiesRouter);
   app.use("/api/v1", databaseSessionSpy);
   app.use("/api/v1/athena", athenaRouter);
   return app;
@@ -111,7 +124,7 @@ describe("Athena chat route split (Fluid PR-4)", () => {
     expect(databaseSessionSpy).not.toHaveBeenCalled();
   });
 
-  it("still runs the other Athena routes behind databaseSession", async () => {
+  it("runs GET /capabilities without entering databaseSession (S094)", async () => {
     const app = buildApp();
 
     const response = await request(app).get("/api/v1/athena/capabilities");
@@ -123,6 +136,15 @@ describe("Athena chat route split (Fluid PR-4)", () => {
       transport: { conversationsEnabled: false, photoIntakeEnabled: false, voiceEnabled: false },
     });
     expect(handleRequest).not.toHaveBeenCalled();
+    expect(databaseSessionSpy).not.toHaveBeenCalled();
+  });
+
+  it("still runs the database-backed Athena routes behind databaseSession", async () => {
+    const app = buildApp();
+
+    const response = await request(app).get("/api/v1/athena/approvals");
+
+    expect(response.status).toBe(200);
     expect(databaseSessionSpy).toHaveBeenCalledTimes(1);
   });
 });

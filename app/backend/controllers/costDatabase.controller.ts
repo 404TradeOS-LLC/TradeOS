@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { CostDatabaseService } from "../../modules/cost-database/service";
-import { basePrisma } from "../../db/client";
+import { nextFanoutPoolClient } from "../../db/client";
 import { runInDatabaseTransaction, runWithSessionActor } from "../../db/requestSession";
 import { parsePositiveNumber, requireOrgId, requirePermissions } from "../requestContext";
 import { catalogBooleanQuery, catalogQuerySchema, parseCatalogQuery } from "../../modules/shared/catalog-query";
@@ -112,7 +112,12 @@ export const costDatabaseController = {
     const auth = requirePermissions(req, ["costbook.read"]);
     const query = z.string().trim().max(200).catch("").parse(req.query.q);
     const orgItems = await runWithSessionActor(auth, () =>
-      runInDatabaseTransaction(basePrisma, () => service.searchOrgCostItems(query, auth.orgId))
+      // S094 round 2: the short transaction round-robins between the
+      // shared pool and the dedicated fan-out pool (getFanoutClient),
+      // so 10-in-flight searches run two-wide instead of queueing on
+      // the shared pool's sole connection. Same session variables and
+      // forced RLS on either pool; read-only GET.
+      runInDatabaseTransaction(nextFanoutPoolClient(), () => service.searchOrgCostItems(query, auth.orgId))
     );
     res.json(service.withReferenceResults(orgItems, query));
   },

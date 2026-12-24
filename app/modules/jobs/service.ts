@@ -124,20 +124,24 @@ export class JobsService {
     const now = new Date();
     const where = buildJobWhere(filters, now);
 
-    const [total, rows] = await Promise.all([
-      this.db.job.count({ where }),
-      this.db.job.findMany({
-        where,
-        include: jobListInclude,
-        orderBy: [
-          { archivedAt: "asc" },
-          { scheduledStart: "asc" },
-          { createdAt: "desc" },
-        ],
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
-    ]);
+    const rows = await this.db.job.findMany({
+      where,
+      include: jobListInclude,
+      orderBy: [
+        { archivedAt: "asc" },
+        { scheduledStart: "asc" },
+        { createdAt: "desc" },
+      ],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    });
+    // S094: a partial first page already proves the total, so the
+    // count query (one more serialized round trip inside the
+    // request-scoped transaction, three times per Today load) only
+    // runs when the page is full or a later page was requested.
+    // Total semantics are unchanged in every case.
+    const total =
+      page === 1 && rows.length < pageSize ? rows.length : await this.db.job.count({ where });
 
     return {
       items: rows.map((row) => toDispatchAwareJobSummaryDTO(row, now)),

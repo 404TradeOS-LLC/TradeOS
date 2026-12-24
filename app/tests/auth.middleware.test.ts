@@ -11,7 +11,14 @@ const mockPrisma = {
   },
 };
 
-jest.mock("../db/client", () => ({ prisma: mockPrisma, basePrisma: mockPrisma }));
+jest.mock("../db/client", () => ({
+  prisma: mockPrisma,
+  basePrisma: mockPrisma,
+  // S094: auth resolution runs on the dedicated auth pool; the fan-out
+  // selector is only consulted for allowlisted GETs (not /secure here).
+  getAuthClient: jest.fn(() => mockPrisma),
+  nextFanoutPoolClient: jest.fn(() => mockPrisma),
+}));
 
 import { STAGING_AUTH } from "../domain";
 import { signAuthToken } from "../backend/auth/jwt";

@@ -3,7 +3,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { hasPermission } from "../../../app/domain/contracts";
 import { getOnboardingState, listEstimateQueue, listProjects } from "@/lib/api";
-import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
+import { getCachedDispatchSummary, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { getSessionToken } from "@/lib/session";
 import { ONBOARDING_SKIPPED_COOKIE, shouldRedirectToOnboarding } from "./onboarding";
 
@@ -32,6 +32,16 @@ export async function isFirstRunRedirectNeeded(): Promise<boolean> {
   if (!token) return false;
 
   try {
+    // S094: an org with active jobs provably has projects, so the
+    // first-run redirect cannot apply and the three count/state reads
+    // below are skipped. The summary is the same request-cached read
+    // loadTodayData already makes this navigation, so the check costs
+    // no extra backend call; a failed or zero summary falls through to
+    // the full count check exactly as before (fail-open preserved, and
+    // an assigned-only technician summary of zero never suppresses it).
+    const summary = await getCachedDispatchSummary(token).catch(() => null);
+    if (summary && summary.activeJobs > 0) return false;
+
     const [settings, projects, estimates, onboarding] = await Promise.all([
       // Cached read: shares the one settings fetch the (app) layout and
       // loadTodayData already make this request (React cache() dedupe)
