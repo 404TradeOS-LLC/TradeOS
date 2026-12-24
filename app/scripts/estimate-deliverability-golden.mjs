@@ -75,7 +75,19 @@ async function runWorkflow(page, runNumber) {
   const consoleErrors = [];
   const failedRequests = [];
   page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
-  page.on("requestfailed", (request) => failedRequests.push(`${request.method()} ${request.url()}`));
+  page.on("requestfailed", (request) => {
+    const failure = request.failure();
+    // Next.js and the browser cancel stale same-origin navigations or
+    // mutation fetches while a newer route transition wins; those are
+    // expected cancellations, not failed product requests (the canonical
+    // Beta Evidence capture filters exactly this class). Real transport
+    // failures stay fail-closed, with their error text recorded.
+    if (failure?.errorText === "net::ERR_ABORTED" &&
+        new URL(request.url()).origin === parsedBaseUrl.origin) {
+      return;
+    }
+    failedRequests.push(`${request.method()} ${request.url()} (${failure?.errorText ?? "unknown"})`);
+  });
 
   await page.goto(new URL("/customers/new", baseUrl).toString(), { waitUntil: "networkidle", timeout: 60_000 });
   await page.locator('[name="name"]').fill(customerName);
