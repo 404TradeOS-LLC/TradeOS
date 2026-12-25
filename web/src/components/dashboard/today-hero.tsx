@@ -44,7 +44,7 @@ export function TodayHero({ style, eyebrow, dateLine, greetingLine, action, phot
           <img src={usablePhoto.url} alt="" className="today-hero-photo-img" onError={() => setFailedPhotoUrl(usablePhoto.url)} />
           <span className="today-hero-photo-overlay" aria-hidden="true">
             <span className="today-eyebrow today-hero-on-photo">{eyebrow}</span>
-            <span className="today-hero-photo-title">Today<span className="text-primary">.</span></span>
+            <span className="today-hero-photo-title">Today<span className="text-accent-foreground">.</span></span>
             <span className="today-hero-photo-meta">{dateLine}{usablePhoto.projectName ? ` · ${usablePhoto.projectName}` : ""}</span>
           </span>
         </Link>
@@ -63,7 +63,7 @@ export function TodayHero({ style, eyebrow, dateLine, greetingLine, action, phot
           <img src={usablePhoto.url} alt="" className="today-hero-strip-img" onError={() => setFailedPhotoUrl(usablePhoto.url)} />
           <span className="today-hero-strip-overlay" aria-hidden="true">
             <span className="today-eyebrow today-hero-on-photo">{eyebrow}</span>
-            <span className="today-hero-strip-title">Today<span className="text-primary">.</span></span>
+            <span className="today-hero-strip-title">Today<span className="text-accent-foreground">.</span></span>
           </span>
         </Link>
         <p className="mt-2 text-xs text-muted-foreground">{dateLine}{usablePhoto.projectName ? ` · ${usablePhoto.projectName}` : ""}</p>
@@ -103,7 +103,7 @@ export function TodayHero({ style, eyebrow, dateLine, greetingLine, action, phot
   return (
     <section className="today-hero">
       <p className="today-eyebrow">{eyebrow}</p>
-      <h1 className="mt-2 font-heading text-3xl font-semibold tracking-tight sm:text-4xl">Today<span className="text-primary">.</span></h1>
+      <h1 className="mt-2 font-heading text-3xl font-semibold tracking-tight sm:text-4xl">Today<span className="text-accent-foreground">.</span></h1>
       <p className="mt-2 text-xs text-muted-foreground">{dateLine}</p>
       <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">{greetingLine}</p>
       {action}

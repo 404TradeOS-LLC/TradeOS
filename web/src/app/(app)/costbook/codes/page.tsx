@@ -70,14 +70,14 @@ export default async function CodesAndPermitsPage({
             <label className="grid gap-1 text-sm font-medium">
               County (Indiana)
               <input name="county" defaultValue={county} maxLength={80}
-                className="h-11 min-w-0 rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="h-11 min-w-0 rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring"
                 aria-describedby="code-coverage-note"
               />
             </label>
             <label className="grid gap-1 text-sm font-medium">
               Work type
               <select name="topic" defaultValue={topic ?? ""}
-                className="h-11 min-w-0 rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+                className="h-11 min-w-0 rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring">
                 <option value="">All topics</option>
                 {topics.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}
               </select>
@@ -87,7 +87,7 @@ export default async function CodesAndPermitsPage({
               <span className="relative">
                 <Search className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground" aria-hidden="true" />
                 <input name="q" defaultValue={q} maxLength={120} placeholder="e.g. sign, electrical, right-of-way"
-                  className="h-11 w-full min-w-0 rounded-lg border border-input bg-background pl-10 pr-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50" />
+                  className="h-11 w-full min-w-0 rounded-lg border border-input bg-background pl-10 pr-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring" />
               </span>
             </label>
             <button type="submit" className={buttonVariants({ variant: "default" }) + " h-11"}>Find sources</button>

@@ -23,14 +23,22 @@ function isTypingTarget(target: EventTarget | null): boolean {
 export function KeyboardShortcutsOverlay() {
   const [isOpen, setIsOpen] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey && !isTypingTarget(event.target)) {
         event.preventDefault();
+        previouslyFocusedRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         setIsOpen(true);
       } else if (event.key === "Escape" && isOpen) {
         setIsOpen(false);
+      } else if (event.key === "Tab" && isOpen) {
+        // Modal: the only focusable control is Close (the backdrop is
+        // pointer-only), so Tab stays on it instead of escaping behind
+        // the aria-modal dialog.
+        event.preventDefault();
+        closeButtonRef.current?.focus();
       }
     };
     document.addEventListener("keydown", onKeyDown);
@@ -38,7 +46,12 @@ export function KeyboardShortcutsOverlay() {
   }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen) closeButtonRef.current?.focus();
+    if (isOpen) {
+      closeButtonRef.current?.focus();
+    } else if (previouslyFocusedRef.current) {
+      previouslyFocusedRef.current.focus();
+      previouslyFocusedRef.current = null;
+    }
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -48,6 +61,7 @@ export function KeyboardShortcutsOverlay() {
       <button
         type="button"
         aria-label="Close"
+        tabIndex={-1}
         onClick={() => setIsOpen(false)}
         className="absolute inset-0 bg-background/70 backdrop-blur-sm animate-in fade-in-0 duration-(--dur-2)"
       />
@@ -65,7 +79,7 @@ export function KeyboardShortcutsOverlay() {
             ref={closeButtonRef}
             type="button"
             onClick={() => setIsOpen(false)}
-            className="rounded-md px-2 py-1 text-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="min-h-11 rounded-md px-3 py-1 text-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring"
           >
             Close
           </button>

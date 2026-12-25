@@ -56,7 +56,7 @@ export function PortalProposalApprovalForm({ proposalId, projectId, expectedUpda
           />
         </div>
         <div className="flex flex-col gap-2">
-          <Label>Drawn signature</Label>
+          <p className="text-sm leading-none font-medium">Drawn signature</p>
           <SignaturePad inputName="signatureDataUrl" onSignatureChange={setHasSignature} />
           <p className="text-xs text-muted-foreground">
             Your signature is recorded with this proposal, together with the name above and the portal link it was signed from.

@@ -20,7 +20,7 @@ export function ListRowLink({ href, title, subtitle, trailing, className }: List
     <Link
       href={href}
       className={cn(
-        "flex items-center justify-between gap-3 rounded-lg border border-border/60 p-3 text-sm outline-none transition-colors hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+        "flex items-center justify-between gap-3 rounded-lg border border-border/60 p-3 text-sm outline-none transition-colors hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring",
         className
       )}
     >

@@ -58,7 +58,7 @@ export default async function ProjectIntakePage({
             <Link href={`/projects/${project.id}`} className="text-sm text-muted-foreground underline-offset-4 hover:underline">
               ← Back to lead
             </Link>
-            <p className="mt-4 text-xs font-semibold uppercase tracking-[0.2em] text-primary">Site Visit</p>
+            <p className="mt-4 text-xs font-semibold uppercase tracking-[0.2em] text-accent-foreground">Site Visit</p>
             <h1 className="mt-1 font-heading text-2xl font-semibold tracking-tight sm:text-3xl">{project.name}</h1>
             <p className="mt-1 text-sm text-muted-foreground">
               {project.customer?.name ?? "No customer linked"} · {project.siteAddress ?? "No site address saved"}
@@ -78,7 +78,7 @@ export default async function ProjectIntakePage({
       {linkedJob ? (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/5 px-4 py-3" aria-label="Linked scheduled job">
           <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Scheduled Job</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-foreground">Scheduled Job</p>
             <p className="mt-1 truncate text-sm font-medium text-foreground">
               {linkedJob.title} <span className="font-mono text-xs text-muted-foreground">#{linkedJob.jobNumber}</span>
             </p>
@@ -97,7 +97,7 @@ export default async function ProjectIntakePage({
           </Link>
         </section>
       ) : requestedJobId ? (
-        <section className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning-foreground" role="status">
+        <section className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning" role="status">
           Scheduled Job context is unavailable for this Project. This Site Visit will remain Project-only.
         </section>
       ) : null}
@@ -134,7 +134,7 @@ export default async function ProjectIntakePage({
           <Card className="border-primary/20 bg-primary/5">
             <CardHeader>
               <div className="flex items-center gap-2">
-                <Sparkles className="size-4 text-primary" aria-hidden="true" />
+                <Sparkles className="size-4 text-accent-foreground" aria-hidden="true" />
                 <CardTitle className="text-base">What still needs captured?</CardTitle>
               </div>
             </CardHeader>

@@ -28,7 +28,7 @@ export function ScheduleSiteVisitCard({
     <Card className="border-primary/25 bg-primary/5">
       <CardHeader className="border-b border-border/60">
         <div className="flex items-start gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-accent-foreground">
             <CalendarClock className="size-5" aria-hidden="true" />
           </div>
           <div>
@@ -86,7 +86,7 @@ export function RescheduleSiteVisitForm({
       <input type="hidden" name="returnTo" value={returnTo} />
       {jobId ? <input type="hidden" name="jobId" value={jobId} /> : null}
       <div>
-        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Scheduled site visit</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-foreground">Scheduled site visit</p>
         <p className="mt-1 text-sm font-medium text-foreground">
           {formatScheduleInZone(visit.scheduledAt, timeZone)} ({timeZone})
         </p>
@@ -131,7 +131,7 @@ export function SiteVisitForm({
     <Card className="border-border/70 bg-card/95">
       <CardHeader className="border-b border-border/60">
         <div className="flex items-start gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-accent-foreground">
             <ClipboardPenLine className="size-5" aria-hidden="true" />
           </div>
           <div>

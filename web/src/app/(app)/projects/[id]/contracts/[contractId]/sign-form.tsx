@@ -24,7 +24,7 @@ export function SignContractForm({ contractId, projectId, portal = false }: { co
         <Input id="signerEmail" name="signerEmail" type="email" />
       </div>
       <div className="flex flex-col gap-2">
-        <Label>Drawn signature</Label>
+        <p className="text-sm leading-none font-medium">Drawn signature</p>
         <SignaturePad inputName="signatureDataUrl" />
       </div>
       {state?.error && <p className="text-sm text-destructive">{state.error}</p>}

@@ -40,7 +40,7 @@ export function RecordPaymentForm({ projectId, invoiceId, balanceDue }: { projec
             id="paymentMethod"
             name="method"
             defaultValue="check"
-            className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring"
             required
           >
             <option value="check">Check</option>

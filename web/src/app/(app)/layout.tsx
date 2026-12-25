@@ -147,7 +147,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div key={workspaceKey} className="flex flex-1 flex-col">
       <a
         href="#main-content"
-        className="sr-only rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="sr-only rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus-visible:ring-3 focus-visible:ring-ring"
       >
         Skip to content
       </a>

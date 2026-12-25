@@ -47,7 +47,7 @@ export function EstimateDecisionRail({
   return (
     <section aria-label="Estimate decisions" className="hidden space-y-4 border-t border-border pt-5 lg:block">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Athena / Embedded in your estimate</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-foreground">Athena / Embedded in your estimate</p>
         <p className="mt-1 text-sm text-muted-foreground">{state.subcopy}</p>
       </div>
       <ul className="space-y-4">

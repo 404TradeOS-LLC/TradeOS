@@ -159,7 +159,7 @@ export default async function FieldPage({
   return (
     <div className="mx-auto grid w-full max-w-4xl gap-4 pb-28 sm:gap-5 min-[1900px]:pb-6">
       <header className="grid gap-1">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-copper">Field day</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent-foreground">Field day</p>
         <div className="flex items-end justify-between gap-3">
           <div className="min-w-0">
             <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">
@@ -171,7 +171,7 @@ export default async function FieldPage({
                 : `${jobs.length} assigned job${jobs.length === 1 ? "" : "s"} today · current job first`}
             </p>
           </div>
-          <a href="/dispatch" className="hidden shrink-0 text-sm font-medium text-copper hover:underline sm:block">Open Dispatch</a>
+          <a href="/dispatch" className="hidden shrink-0 text-sm font-medium text-accent-foreground hover:underline sm:block">Open Dispatch</a>
         </div>
       </header>
 
@@ -182,13 +182,13 @@ export default async function FieldPage({
       ) : null}
 
       {loadError && selectedJob ? (
-        <p className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning-foreground" role="status">
+        <p className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning" role="status">
           Today’s assigned job list couldn’t load. You’re viewing the assigned job you opened directly.
         </p>
       ) : null}
 
       {selectedOutsideToday ? (
-        <p className="rounded-xl border border-info/30 bg-info/10 px-4 py-3 text-sm text-info-foreground" role="status">
+        <p className="rounded-xl border border-info/30 bg-info/10 px-4 py-3 text-sm text-info" role="status">
           This assigned job is outside today’s list. You’re viewing it because it was opened directly.
         </p>
       ) : null}
@@ -206,7 +206,7 @@ export default async function FieldPage({
                 href={`/field?job=${encodeURIComponent(job.id)}`}
                 aria-current={job.id === selectedId ? "page" : undefined}
                 className={`min-w-[10rem] shrink-0 rounded-xl border px-3 py-2.5 transition-colors ${
-                  job.id === selectedId ? "border-copper bg-copper/10" : "border-border/70 bg-card hover:bg-muted/50"
+                  job.id === selectedId ? "border-primary bg-primary/10" : "border-border/70 bg-card hover:bg-muted/50"
                 }`}
               >
                 <span className="block truncate text-xs text-muted-foreground">#{job.jobNumber}</span>
@@ -233,7 +233,7 @@ export default async function FieldPage({
                 <div className="flex shrink-0 flex-col items-end gap-2">
                   <StatusBadge status={selectedJob.status} />
                   {selectedJob.project?.id && athenaEnabled ? (
-                    <a href={`/projects/${selectedJob.project.id}/jobs/${selectedJob.id}/athena`} className="text-sm font-medium text-copper hover:underline">
+                    <a href={`/projects/${selectedJob.project.id}/jobs/${selectedJob.id}/athena`} className="text-sm font-medium text-accent-foreground hover:underline">
                       Ask Athena
                     </a>
                   ) : null}
@@ -273,7 +273,7 @@ export default async function FieldPage({
                     <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Location</p>
                     <p className="mt-1 text-sm font-medium">{formatAddress(selectedJob.serviceAddress)}</p>
                     {addressLink ? (
-                      <a href={addressLink} target="_blank" rel="noreferrer" className="mt-2 inline-flex min-h-10 items-center text-xs font-semibold text-copper hover:underline">
+                      <a href={addressLink} target="_blank" rel="noreferrer" className="mt-2 inline-flex min-h-10 items-center text-xs font-semibold text-accent-foreground hover:underline">
                         Open directions
                       </a>
                     ) : null}

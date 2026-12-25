@@ -59,23 +59,23 @@ export default async function SettingsPage({
       <div className="mx-auto mb-4 flex w-full max-w-7xl justify-end gap-2">
         <Link
           href="/settings/security"
-          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground shadow-(--elev-1) transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground shadow-(--elev-1) transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
         >
-          <ShieldCheck className="size-4 text-primary" aria-hidden="true" />
+          <ShieldCheck className="size-4 text-accent-foreground" aria-hidden="true" />
           Security
         </Link>
         <Link
           href="/settings/billing"
-          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground shadow-(--elev-1) transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground shadow-(--elev-1) transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
         >
-          <CreditCard className="size-4 text-primary" aria-hidden="true" />
+          <CreditCard className="size-4 text-accent-foreground" aria-hidden="true" />
           Billing & Plan
         </Link>
         <Link
           href="/settings/payments"
-          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground shadow-(--elev-1) transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground shadow-(--elev-1) transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
         >
-          <CreditCard className="size-4 text-primary" aria-hidden="true" />
+          <CreditCard className="size-4 text-accent-foreground" aria-hidden="true" />
           Payments
         </Link>
       </div>

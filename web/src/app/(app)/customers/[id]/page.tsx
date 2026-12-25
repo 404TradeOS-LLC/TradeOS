@@ -402,7 +402,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
       </nav>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <main className="grid content-start gap-5">
+        <div className="grid content-start gap-5">
           <Card id="work" className="border-border/70">
             <CardHeader className="flex-row items-end justify-between gap-3 border-b border-border/60">
               <div>
@@ -434,7 +434,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
                       <Link
                         key={project.id}
                         href={`/projects/${project.id}`}
-                        className="group grid gap-3 px-4 py-4 outline-none hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-5"
+                        className="group grid gap-3 px-4 py-4 outline-none hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-5"
                       >
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
@@ -500,7 +500,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
                     <Link
                       key={job.id}
                       href={job.project ? `/projects/${job.project.id}` : "/dispatch"}
-                      className="flex min-h-16 items-center gap-3 px-4 py-3 outline-none hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50 sm:px-5"
+                      className="flex min-h-16 items-center gap-3 px-4 py-3 outline-none hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring sm:px-5"
                     >
                       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/30 text-muted-foreground">
                         <CalendarClock className="size-4" aria-hidden="true" />
@@ -562,7 +562,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
               )}
             </CardContent>
           </Card>
-        </main>
+        </div>
 
         <aside className="grid content-start gap-4">
           <Card id="details" className="border-border/70">

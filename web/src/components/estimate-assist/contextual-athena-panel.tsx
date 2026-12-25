@@ -146,7 +146,7 @@ export function ContextualAthenaPanel({
     <section className="border border-primary/30 bg-primary/5 p-4" aria-labelledby={headingId}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2">
-          <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+          <Sparkles className="mt-0.5 size-4 shrink-0 text-accent-foreground" aria-hidden="true" />
           <div>
             <h2 id={headingId} className="font-semibold text-foreground">Athena context</h2>
             <p className="mt-1 text-sm text-muted-foreground">Suggest assemblies and Costbook matches from this scope. Nothing is added until you review it.</p>
@@ -219,7 +219,7 @@ export function ContextualAthenaPanel({
           {fullReviewPending ? "Saving scope…" : "Open full review workspace →"}
         </Button>
       ) : (
-        <Link href={`/projects/${projectId}/estimates/${estimateId}/assist`} className="mt-3 inline-flex min-h-11 items-center text-sm font-medium text-primary underline-offset-4 hover:underline">
+        <Link href={`/projects/${projectId}/estimates/${estimateId}/assist`} className="mt-3 inline-flex min-h-11 items-center text-sm font-medium text-accent-foreground underline-offset-4 hover:underline">
           Open full review workspace →
         </Link>
       )}

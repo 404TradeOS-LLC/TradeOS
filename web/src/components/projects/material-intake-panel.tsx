@@ -110,7 +110,7 @@ export function MaterialIntakePanel({
     <Card className="border-border/70">
       <CardHeader>
         <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-primary" aria-hidden="true" />
+          <Sparkles className="size-4 text-accent-foreground" aria-hidden="true" />
           <CardTitle className="text-base">Athena material intake</CardTitle>
         </div>
         <p className="text-sm text-muted-foreground">

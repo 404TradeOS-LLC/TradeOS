@@ -16,7 +16,7 @@ export function JobExpenseRowActions({ expense, returnProjectId }: { expense: Jo
   if (expense.voidedAt) return null;
   return (
     <details className="mt-3 border-t border-border/60 pt-3">
-      <summary className="cursor-pointer text-sm font-medium text-copper">Edit or void this expense</summary>
+      <summary className="cursor-pointer text-sm font-medium text-accent-foreground">Edit or void this expense</summary>
       <form action={editAction} className="mt-3 grid gap-3">
         <input type="hidden" name="jobId" value={expense.jobId} />
         <input type="hidden" name="expenseId" value={expense.id} />

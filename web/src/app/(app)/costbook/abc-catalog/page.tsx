@@ -61,7 +61,7 @@ export default async function AbcCatalogPage({ searchParams }: { searchParams: P
       />
 
       <section className="flex items-start gap-3 rounded-xl border border-border/70 bg-card p-4">
-        <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
+        <ShieldCheck className="mt-0.5 size-5 shrink-0 text-accent-foreground" aria-hidden="true" />
         <div className="space-y-1">
           <p className="text-sm font-semibold text-foreground">Supplier catalog ≠ approved Costbook price</p>
           <p className="text-sm leading-6 text-muted-foreground">
@@ -72,7 +72,7 @@ export default async function AbcCatalogPage({ searchParams }: { searchParams: P
         </div>
       </section>
 
-      <p className="text-sm text-muted-foreground">Browse <Link className="font-semibold text-primary underline underline-offset-4" href="/costbook/abc-catalog/hierarchy">ABC’s official product hierarchy</Link> to explore actual supplier groups, categories, and brands.</p>
+      <p className="text-sm text-muted-foreground">Browse <Link className="font-semibold text-accent-foreground underline underline-offset-4" href="/costbook/abc-catalog/hierarchy">ABC’s official product hierarchy</Link> to explore actual supplier groups, categories, and brands.</p>
 
       <form method="get" action="/costbook/abc-catalog" className="grid gap-3 rounded-xl border border-border/70 bg-card p-4 sm:grid-cols-[minmax(0,1fr)_170px_auto]">
         <label className="space-y-1">

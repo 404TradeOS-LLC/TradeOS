@@ -39,7 +39,7 @@ function ProgressStep({ label, complete, active }: { label: string; complete?: b
         className={cn(
           "flex size-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold",
           complete && "border-success/30 bg-success/10 text-success",
-          active && !complete && "border-primary/40 bg-primary/10 text-primary",
+          active && !complete && "border-primary/40 bg-primary/10 text-accent-foreground",
           !complete && !active && "border-border bg-background text-muted-foreground"
         )}
       >
@@ -71,7 +71,7 @@ export function LeadOverview({ project, customer, estimates, siteVisits, project
               <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">
                 {customer?.name ?? project.name}
               </h1>
-              <Badge variant="outline" className={readyToEstimate ? "border-success/30 bg-success/10 text-success" : "border-primary/30 bg-primary/10 text-primary"}>
+              <Badge variant="outline" className={readyToEstimate ? "border-success/30 bg-success/10 text-success" : "border-primary/30 bg-primary/10 text-accent-foreground"}>
                 {readyToEstimate ? "Ready to Estimate" : "New Lead"}
               </Badge>
             </div>
@@ -122,7 +122,7 @@ export function LeadOverview({ project, customer, estimates, siteVisits, project
         </div>
 
         <nav className="mt-5 flex gap-2 overflow-x-auto" aria-label="Lead workspace">
-          <span className="rounded-full border border-primary/40 bg-primary/10 px-4 py-2 text-sm font-semibold text-primary">Overview</span>
+          <span className="rounded-full border border-primary/40 bg-primary/10 px-4 py-2 text-sm font-semibold text-accent-foreground">Overview</span>
           <Link href={`/projects/${project.id}?tab=activity`} className="rounded-full border border-border/70 px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
             Activity
           </Link>
@@ -248,7 +248,7 @@ export function LeadOverview({ project, customer, estimates, siteVisits, project
           <Card className="border-border/70">
             <CardHeader>
               <div className="flex items-center gap-2">
-                <Sparkles className="size-4 text-primary" aria-hidden="true" />
+                <Sparkles className="size-4 text-accent-foreground" aria-hidden="true" />
                 <CardTitle className="text-base">Estimate readiness</CardTitle>
               </div>
             </CardHeader>

@@ -57,7 +57,7 @@ export function OwnerKpiCard({ kpi }: OwnerKpiCardProps) {
       {kpi.href ? (
         <Link
           href={kpi.href}
-          className="absolute inset-0 rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="absolute inset-0 rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring"
           aria-label={`${kpi.label}: ${kpi.value}. ${kpi.helper}`}
         />
       ) : null}

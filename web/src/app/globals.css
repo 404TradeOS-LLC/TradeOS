@@ -147,12 +147,14 @@
   --info-foreground: #ffffff;
   --border: #dbd6cd;
   --input: #dbd6cd;
-  /* Not var(--copper): the focus ring/border is a non-text UI component,
-     needing WCAG 1.4.11's 3:1 against the surfaces it appears on - copper
-     itself only reaches 1.7-1.93:1 against background/card/input here
-     (computed directly, not eyeballed), making focus nearly invisible in
-     light mode. This darker copper-family shade clears 3:1 against all
-     three with a safety margin (3.18-3.60:1) while staying on-brand. */
+  /* Not var(--copper): copper itself is 3.48:1 on --background and
+     3.73:1 on --card (recomputed 2026-12-25; an earlier comment here
+     understated it as 1.7-1.93:1), which clears WCAG 1.4.11's 3:1 for
+     non-text UI but with little margin once a ring is drawn over tinted
+     surfaces. This darker copper-family shade is 9.5:1 on --background.
+     It only works at full opacity: ring-ring/50 blends to ~1.8:1, so
+     focus rings must use the solid token (guarded by
+     accessibility-contract.test.ts). */
   --ring: #5c3814;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
@@ -268,6 +270,15 @@
   h2,
   h3 {
     @apply font-heading;
+  }
+}
+
+/* Windows High Contrast / forced-colors: box-shadow rings are stripped,
+   so guarantee a system-color outline for keyboard focus. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
   }
 }
 

@@ -97,7 +97,7 @@ export default async function ProjectsPage({
                 trailing={
                   <>
                     <StatusBadge status={project.status} />
-                    {intentCopy ? <span className="hidden text-xs font-medium text-primary sm:inline">{intentCopy.rowAction}</span> : null}
+                    {intentCopy ? <span className="hidden text-xs font-medium text-accent-foreground sm:inline">{intentCopy.rowAction}</span> : null}
                   </>
                 }
               />

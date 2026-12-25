@@ -137,7 +137,7 @@ export function PaymentScheduleFields({
   return (
     <div className="grid gap-4">
       <div>
-        <Label>Payment schedule</Label>
+        <p className="text-sm leading-none font-medium">Payment schedule</p>
         <p className="mt-1 text-sm text-muted-foreground">
           Deposit first, then milestones. Rows must total the final price exactly — use a
           &ldquo;balance&rdquo; row to absorb the remainder. Amounts are derived to the cent on save.
@@ -220,7 +220,7 @@ export function PaymentScheduleFields({
               </div>
             ) : (
               <div className="flex flex-col gap-2">
-                <Label>Amount</Label>
+                <p className="text-sm leading-none font-medium">Amount</p>
                 <p className="flex h-10 items-center text-sm text-muted-foreground">Balance of total</p>
               </div>
             )}

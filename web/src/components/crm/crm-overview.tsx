@@ -54,7 +54,7 @@ function PipelineCard({
   return (
     <Link
       href={`/projects/${project.id}`}
-      className="block rounded-xl border border-border/70 bg-background/80 p-3 outline-none transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="block rounded-xl border border-border/70 bg-background/80 p-3 outline-none transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -64,7 +64,7 @@ function PipelineCard({
         <StatusBadge status={proposal && (proposal.status === "sent" || proposal.status === "viewed") ? proposal.status : project.status} />
       </div>
       {project.status === "awarded" ? (
-        <p className="mt-2 text-xs font-medium text-primary">Open awarded Project</p>
+        <p className="mt-2 text-xs font-medium text-accent-foreground">Open awarded Project</p>
       ) : proposal ? (
         <p className="mt-2 text-xs text-muted-foreground">
           Proposal {proposal.status}{proposal.amount != null ? ` · ${new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(proposal.amount)}` : ""}
@@ -107,7 +107,7 @@ export function CrmOverview({
       ) : null}
 
       <nav aria-label="CRM sections" className="flex gap-2 overflow-x-auto pb-1">
-        <Link href="/crm" aria-current="page" className="min-h-10 shrink-0 rounded-full border border-primary/40 bg-primary/10 px-4 py-2 text-sm font-semibold text-primary">
+        <Link href="/crm" aria-current="page" className="min-h-10 shrink-0 rounded-full border border-primary/40 bg-primary/10 px-4 py-2 text-sm font-semibold text-accent-foreground">
           Overview
         </Link>
         <Link href="#pipeline" className="min-h-10 shrink-0 rounded-full border border-border/70 bg-background px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -140,7 +140,7 @@ export function CrmOverview({
                 <Link
                   key={task.id}
                   href={`/projects/${task.projectId}?tab=tasks`}
-                  className="grid gap-1 rounded-xl border border-border/70 bg-background/70 px-3 py-3 outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+                  className="grid gap-1 rounded-xl border border-border/70 bg-background/70 px-3 py-3 outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
                 >
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{task.title}</p>
@@ -164,7 +164,7 @@ export function CrmOverview({
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Customers</p>
               <h2 className="mt-1 font-heading text-xl font-semibold">Relationship records</h2>
             </div>
-            <Link href="/customers" className="text-sm font-medium text-primary hover:underline">View all</Link>
+            <Link href="/customers" className="text-sm font-medium text-accent-foreground hover:underline">View all</Link>
           </div>
 
           <div className="mt-4 grid gap-2">
@@ -172,7 +172,7 @@ export function CrmOverview({
               <EmptyState icon={Users} title="No customers yet" description="Customer records stay canonical in CRM; projects and documents link back to them." />
             ) : (
               recentCustomers.map((customer) => (
-                <Link key={customer.id} href={`/customers/${customer.id}`} className="flex min-h-14 items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/70 px-3 py-2 outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50">
+                <Link key={customer.id} href={`/customers/${customer.id}`} className="flex min-h-14 items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/70 px-3 py-2 outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{customer.name}</p>
                     <p className="mt-0.5 truncate text-xs text-muted-foreground">{customer.email ?? customer.phone ?? "No contact detail"}</p>
@@ -223,7 +223,7 @@ export function CrmOverview({
                   {stageProjects.length === 0 ? <p className="rounded-lg border border-dashed border-border/70 px-2 py-4 text-center text-xs text-muted-foreground">Nothing here</p> : null}
                   {stageProjects.length > 5 ? (
                     <details className="rounded-lg border border-border/70 bg-background/70 p-2">
-                      <summary className="cursor-pointer text-xs font-medium text-primary">Show {stageProjects.length - 5} more</summary>
+                      <summary className="cursor-pointer text-xs font-medium text-accent-foreground">Show {stageProjects.length - 5} more</summary>
                       <div className="mt-2 grid gap-2">
                         {stageProjects.slice(5).map((project) => (
                           <PipelineCard

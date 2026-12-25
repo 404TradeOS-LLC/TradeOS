@@ -55,7 +55,7 @@ export function ProjectWorkspaceTabs({ projectId, activeTab }: { projectId: stri
             href={`/projects/${projectId}?tab=${tab}`}
             aria-current={activeTab === tab ? "page" : undefined}
             className={cn(
-              "rounded-xl px-4 py-2 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
+              "rounded-xl px-4 py-2 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring",
               activeTab === tab ? "bg-foreground text-background" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
             )}
           >

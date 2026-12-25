@@ -767,7 +767,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
   return (
     <div className="space-y-5">
       <header className="border-b border-border/70 pb-5">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Settings</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-foreground">Settings</p>
         <div className="mt-1 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <h1 className="font-heading text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">Control Center</h1>
@@ -835,7 +835,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
                           setSearchQuery("");
                         }}
                         className={cn(
-                          "flex w-full items-start justify-between rounded-xl px-3 py-2 text-left outline-none transition hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                          "flex w-full items-start justify-between rounded-xl px-3 py-2 text-left outline-none transition hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring",
                           index === highlightedResult && "bg-muted"
                         )}
                       >
@@ -919,11 +919,11 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
                     type="button"
                     onClick={() => startTransition(() => setSelectedSectionId(section.id))}
                     className={cn(
-                      "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm outline-none transition focus-visible:ring-3 focus-visible:ring-ring/50",
+                      "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm outline-none transition focus-visible:ring-3 focus-visible:ring-ring",
                       isActive ? "bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"
                     )}
                   >
-                    <Icon className={cn("size-4", isActive && "text-primary")} />
+                    <Icon className={cn("size-4", isActive && "text-accent-foreground")} />
                     <span className="flex-1 font-medium">{section.title}</span>
                     <ChevronRight className="size-4 opacity-60" />
                   </button>
@@ -941,7 +941,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
                       type="button"
                       onClick={() => startTransition(() => setSelectedSectionId(section.id))}
                       className={cn(
-                        "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm outline-none transition focus-visible:ring-3 focus-visible:ring-ring/50",
+                        "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm outline-none transition focus-visible:ring-3 focus-visible:ring-ring",
                         isActive ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                       )}
                     >
@@ -997,7 +997,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
                 <p className="font-medium text-foreground">Costbook provenance still governs actual price trust</p>
                 <p className="mt-0.5 text-muted-foreground">These defaults never turn stale, placeholder, or unverified supplier pricing into trusted precision.</p>
               </div>
-              <a href="/costbook" className="shrink-0 font-medium text-primary underline-offset-4 hover:underline">Open Costbook</a>
+              <a href="/costbook" className="shrink-0 font-medium text-accent-foreground underline-offset-4 hover:underline">Open Costbook</a>
             </div>
           ) : null}
 
@@ -1237,7 +1237,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
                   href="https://github.com/404TradeOS-LLC/TradeOS/actions/workflows/seed-costbook-supplier-prices-47802.yml"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline"
+                  className="inline-flex items-center gap-1 text-sm font-medium text-accent-foreground underline-offset-4 hover:underline"
                 >
                   Open supplier import workflow <ArrowUpRight className="size-4" aria-hidden="true" />
                 </a>
