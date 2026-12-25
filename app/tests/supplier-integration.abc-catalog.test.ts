@@ -134,6 +134,39 @@ describe("ABC Supply provider-backed catalog (#735)", () => {
     expect(String(plain.mock.calls[1][0])).toContain("familyItems=false");
   });
 
+  it("listRaw sends sinceLastModifiedDateTime on the delta read (#735 acceptance item 5)", async () => {
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce(json({ access_token: "server-token", expires_in: 1800 }))
+      .mockResolvedValueOnce(json(page([{ itemNumber: "DELTA-01", status: "Inactive" }], 1, 1, 1, 1000)));
+    const result = await clientWith(fetchFn).listRaw({
+      pageNumber: 1,
+      itemsPerPage: 1000,
+      sinceLastModifiedDateTime: "2026-12-23T11:00:00.000Z",
+    });
+    // Tombstones stay in the raw delta page for the importer to store
+    // as not displayable.
+    expect(result.items[0]).toMatchObject({ itemNumber: "DELTA-01", status: "Inactive" });
+    const url = new URL(String(fetchFn.mock.calls[1][0]));
+    expect(url.pathname).toBe("/api/product/v1/items");
+    expect(url.searchParams.get("sinceLastModifiedDateTime")).toBe("2026-12-23T11:00:00.000Z");
+    expect(url.searchParams.get("pageNumber")).toBe("1");
+    expect(url.searchParams.get("itemsPerPage")).toBe("1000");
+  });
+
+  it("refuses a malformed or search-combined delta filter instead of dropping it", async () => {
+    const fetchFn = jest.fn();
+    await expect(clientWith(fetchFn).listRaw({
+      pageNumber: 1, itemsPerPage: 1000, sinceLastModifiedDateTime: "yesterday",
+    })).rejects.toThrow("Invalid ABC catalog delta filter");
+    await expect(clientWith(fetchFn).listRaw({
+      pageNumber: 1, itemsPerPage: 1000, q: "shingle",
+      sinceLastModifiedDateTime: "2026-12-23T11:00:00.000Z",
+    })).rejects.toThrow("Invalid ABC catalog delta filter");
+    // Neither attempt reached the provider: a dropped filter would page
+    // the full catalog and be recorded as a delta.
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
   it("filters inactive provider items and does not invent missing attributes", async () => {
     const fetchFn = jest.fn()
       .mockResolvedValueOnce(json({ access_token: "server-token", expires_in: 1800 }))

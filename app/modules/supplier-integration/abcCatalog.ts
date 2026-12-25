@@ -221,6 +221,18 @@ export interface AbcCatalogQuery {
    * Phase 0 probe sets it so its census measures the field, not the default.
    */
   familyItems?: boolean;
+  /**
+   * Delta read (issue #735 acceptance item 5): only items modified at or
+   * after this instant, including `Inactive` tombstones. Sent as the
+   * provider's `sinceLastModifiedDateTime` query parameter on the plain
+   * GET list read; the provider requires it to be within the last 7 days.
+   * ISO-8601 UTC (e.g. `2026-12-24T00:00:00.000Z`) — the exact accepted
+   * format is not yet sandbox-probed, so the delta importer stays
+   * unscheduled until a bounded live probe confirms it. Never combined
+   * with a search read: the search endpoint has no documented delta
+   * filter, so that combination is refused instead of silently dropped.
+   */
+  sinceLastModifiedDateTime?: string;
 }
 
 export function isCatalogEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -536,6 +548,17 @@ export class AbcCatalogClient {
       throw new Error("Invalid ABC catalog pagination");
     }
     const search = Boolean(query.q || query.familyId);
+    if (query.sinceLastModifiedDateTime !== undefined) {
+      // Fail closed on a malformed or search-combined delta filter: a
+      // silently dropped `since` would page the full catalog and the
+      // caller would record it as a delta.
+      const since = query.sinceLastModifiedDateTime;
+      if (search || typeof since !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(since) ||
+          Number.isNaN(Date.parse(since))) {
+        throw new Error("Invalid ABC catalog delta filter");
+      }
+    }
     let url = ITEMS_URL;
     let init: RequestInit = { method: "GET" };
 
@@ -559,6 +582,9 @@ export class AbcCatalogClient {
         pageNumber: String(query.pageNumber), itemsPerPage: String(query.itemsPerPage),
         familyItems: query.familyItems === true ? "true" : "false",
       });
+      if (query.sinceLastModifiedDateTime !== undefined) {
+        params.set("sinceLastModifiedDateTime", query.sinceLastModifiedDateTime);
+      }
       url += "?" + params.toString();
     }
 
