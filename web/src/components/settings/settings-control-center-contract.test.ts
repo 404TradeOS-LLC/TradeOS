@@ -310,3 +310,26 @@ test("Settings shows no sample-data sections or invented records", async () => {
   assert.match(schema, /id: "security-policies"/);
   assert.match(source, /selectedSection\.id === "costbook"/);
 });
+
+test("Push stays disabled and honest until a delivery path exists", async () => {
+  const schema = await readSource("./settings-schema.tsx");
+  const source = await readSource("./settings-console.tsx");
+  const push = schema.split('key: "pushNotifications",')[1].split("}),")[0];
+
+  // No service worker / web-push / VAPID path exists in web or app, so
+  // the toggle must not accept a preference nothing can deliver.
+  assert.match(push, /label: "Push \(not available yet\)"/);
+  assert.match(push, /No push delivery is connected yet, so this stays off/);
+  assert.match(push, /disabled: true/);
+  assert.doesNotMatch(schema, /Browser or future mobile push notifications/);
+  assert.match(source, /disabled=\{field\.disabled\}/);
+});
+
+test("Pricing policy empty state explains the legacy suggestion mapping", async () => {
+  const panel = await readSource("./pricing-policy-panel.tsx");
+
+  assert.match(panel, /new estimates still start\s+at 0% until you apply it/);
+  assert.match(panel, /legacy suggestion carries 0%\s+overhead/);
+  assert.match(panel, /its percentage becomes the\s+estimate&apos;s profit percentage/);
+  assert.match(panel, /confirm the\s+mapping before copying the pricing defaults/);
+});

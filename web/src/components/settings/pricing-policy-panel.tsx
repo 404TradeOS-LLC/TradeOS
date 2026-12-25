@@ -230,7 +230,12 @@ export function PricingPolicyPanel() {
               {state.versions.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   No pricing policy yet. Until one governs, estimates offer the legacy
-                  markup default above.
+                  markup default above as a suggestion only — new estimates still start
+                  at 0% until you apply it, and the legacy suggestion carries 0%
+                  overhead. A policy is the only suggestion that can also carry
+                  overhead, and in markup mode its percentage becomes the
+                  estimate&apos;s profit percentage when applied — so confirm the
+                  mapping before copying the pricing defaults above into a policy.
                 </p>
               ) : (
                 <ul className="divide-y divide-border/60">
