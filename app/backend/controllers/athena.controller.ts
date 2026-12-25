@@ -15,7 +15,7 @@ import {
   getAthenaOrganizationPolicy,
   updateAthenaOrganizationPolicy,
 } from "../../modules/athena-kernel/organizationPolicy";
-import { isAthenaKernelEnabled } from "../../modules/athena-kernel/flags";
+import { isAthenaKernelEnabled, isAthenaWebResearchEnabled } from "../../modules/athena-kernel/flags";
 import { isAthenaVoiceEnabled } from "../../modules/athena-mobile/policy";
 import {
   isAthenaConversationsEnabled,
@@ -111,6 +111,10 @@ export const athenaController = {
         // panel can warn that results are labelled sample data while it
         // is off instead of implying the photo was read.
         materialIntakeLiveExtractionEnabled: isLiveExtractionEnabled(),
+        // Q3 web research (Slice S-C): web hides the research panel and
+        // the per-org opt-in toggle while this is false; the routes 404
+        // and the service refuses independently of the UI.
+        webResearchEnabled: isAthenaWebResearchEnabled(),
       },
     });
   },

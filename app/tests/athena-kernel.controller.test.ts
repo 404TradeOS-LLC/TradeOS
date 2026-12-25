@@ -10,6 +10,7 @@ jest.mock("../modules/athena-kernel/service", () => ({
 
 jest.mock("../modules/athena-kernel/flags", () => ({
   isAthenaKernelEnabled,
+  isAthenaWebResearchEnabled: () => false,
 }));
 
 jest.mock("../modules/athena-audit/store", () => ({
@@ -80,7 +81,7 @@ describe("athenaController.capabilities", () => {
     expect(res.json).toHaveBeenCalledWith({
       kernelEnabled: false,
       draftConfiguration: { version: 1, state: "restricted", reason: "kernel-disabled" },
-      transport: { conversationsEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, voiceEnabled: false },
+      transport: { conversationsEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, voiceEnabled: false, webResearchEnabled: false },
     });
     expect(handleRequest).not.toHaveBeenCalled();
   });
@@ -94,7 +95,7 @@ describe("athenaController.capabilities", () => {
     expect(res.json).toHaveBeenCalledWith({
       kernelEnabled: true,
       draftConfiguration: { version: 1, state: "unconfigured", reason: "provider-credentials-missing" },
-      transport: { conversationsEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, voiceEnabled: false },
+      transport: { conversationsEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, voiceEnabled: false, webResearchEnabled: false },
     });
     expect(handleRequest).not.toHaveBeenCalled();
   });
@@ -109,7 +110,7 @@ describe("athenaController.capabilities", () => {
     expect(res.json).toHaveBeenCalledWith({
       kernelEnabled: true,
       draftConfiguration: { version: 1, state: "effective", provider: "google" },
-      transport: { conversationsEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, voiceEnabled: false },
+      transport: { conversationsEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, voiceEnabled: false, webResearchEnabled: false },
     });
     expect(handleRequest).not.toHaveBeenCalled();
   });

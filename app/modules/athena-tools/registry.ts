@@ -56,6 +56,8 @@ import { createCostbookLookupTool } from "./costbook/lookup.tool";
 import { createCostbookCodeReferencesTool } from "./costbook/codeReferences.tool";
 import { createCostbookAnalyzeMarginTool } from "./costbook/analyzeMargin.tool";
 import { createCostbookRecommendPriceTool } from "./costbook/recommendPrice.tool";
+import { createWebResearchTool } from "./research/webResearch.tool";
+import { createWebResearchDependenciesForScope } from "../athena-kernel/webResearchStore";
 
 export function createProductionAthenaToolRegistry(): AthenaToolRegistry {
   const registry = createAthenaToolRegistry();
@@ -98,6 +100,14 @@ export function createProductionAthenaToolRegistry(): AthenaToolRegistry {
     createCostbookCodeReferencesTool(),
     createCostbookAnalyzeMarginTool({ costDatabase }),
     createCostbookRecommendPriceTool({ costDatabase }),
+
+    // Q3 web research (Slice S-C): registered dark. Its required feature
+    // flag is only passed to discovery/execution while
+    // ATHENA_WEB_RESEARCH_ENABLED is on (athenaToolFeatureFlags), and the
+    // service additionally refuses without per-org opt-in, a corpus miss,
+    // and an atomic D4 budget reservation. Registration alone spends
+    // nothing and surfaces nothing.
+    createWebResearchTool({ resolveDependencies: createWebResearchDependenciesForScope }),
   ];
 
   for (const tool of tools) {

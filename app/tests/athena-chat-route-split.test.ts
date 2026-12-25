@@ -24,6 +24,7 @@ jest.mock("../modules/athena-kernel/service", () => ({
 
 jest.mock("../modules/athena-kernel/flags", () => ({
   isAthenaKernelEnabled,
+  isAthenaWebResearchEnabled: () => false,
 }));
 
 // ASC-004: capabilities now answers from resolveAthenaConfiguration, not
@@ -134,7 +135,7 @@ describe("Athena chat route split (Fluid PR-4)", () => {
     expect(response.body).toEqual({
       kernelEnabled: true,
       draftConfiguration: { version: 1, state: "effective", provider: "fake" },
-      transport: { conversationsEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, voiceEnabled: false },
+      transport: { conversationsEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, voiceEnabled: false, webResearchEnabled: false },
     });
     expect(handleRequest).not.toHaveBeenCalled();
     expect(databaseSessionSpy).not.toHaveBeenCalled();

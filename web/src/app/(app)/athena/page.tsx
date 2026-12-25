@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AthenaWorkspace } from "@/components/athena/athena-workspace";
+import { AthenaWebResearchPanel } from "@/components/athena/athena-web-research-panel";
 import { getAthenaEstimateHandoffAuth } from "@/lib/athena-estimate-handoff-auth";
 import type { AthenaSelectedScope } from "@/lib/athena-client";
 
@@ -47,11 +48,18 @@ function buildSelectedScope(query: AthenaWorkspaceSearchParams): AthenaSelectedS
 export default async function AthenaPage({ searchParams }: { searchParams: Promise<AthenaWorkspaceSearchParams> }) {
   const [query, handoff] = await Promise.all([searchParams, getAthenaEstimateHandoffAuth()]);
   return (
-    <AthenaWorkspace
+    <>
+      <AthenaWorkspace
       key={handoff.identity ?? "no-estimate-handoff"}
       selectedScope={buildSelectedScope(query)}
       estimateHandoffIdentity={handoff.identity}
-      canCreateEstimate={handoff.canCreateEstimate}
-    />
+        canCreateEstimate={handoff.canCreateEstimate}
+      />
+      {/* Q3 web research (Slice S-C): renders nothing while the
+          ATHENA_WEB_RESEARCH_ENABLED capability is off. */}
+      <div className="mx-auto w-full max-w-5xl px-4 pb-8">
+        <AthenaWebResearchPanel />
+      </div>
+    </>
   );
 }

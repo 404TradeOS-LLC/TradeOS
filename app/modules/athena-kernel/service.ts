@@ -36,7 +36,7 @@ import { createLiveAthenaContextRegistry } from "./contextRegistry";
 import * as executionStore from "./executionStore";
 import type { PersistTelemetryInput } from "./executionStore";
 import { AthenaKernelError, athenaValidationError, normalizeAthenaError } from "./errors";
-import { getAthenaFlags } from "./flags";
+import { athenaToolFeatureFlags, getAthenaFlags } from "./flags";
 import { assertTransition, getMaxRoundTrips, isTerminalState, nextRoundTripCount } from "./lifecycle";
 import type { AthenaOrganizationPolicy } from "./organizationPolicy";
 import { classifyAthenaCapability, evaluateAthenaPolicy } from "./policy";
@@ -209,7 +209,7 @@ function selectDiscoveredCandidateTools(
         : [];
   if (toolIds.length === 0) return [];
   return toolRegistry
-    .discover({ role: actor.role, featureFlags: [] })
+    .discover({ role: actor.role, featureFlags: athenaToolFeatureFlags() })
     .filter((tool) => toolIds.includes(tool.id))
     .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery ?? mutateRequest?.input ?? {} }));
 }
@@ -489,7 +489,7 @@ export class AthenaKernelService {
             permissions: [...actor.permissions],
             selectedScope: context.selectedScope,
             interaction: safeInteraction(input.request),
-            featureFlags: [],
+            featureFlags: athenaToolFeatureFlags(),
             requestedIntents,
             enrichmentIntents,
             explicitSections,
@@ -835,7 +835,7 @@ export class AthenaKernelService {
                 permissionDecision: stepDecision,
                 approvalId: input.approvalId,
                 idempotencyKey: input.idempotencyKey,
-                featureFlags: [],
+                featureFlags: athenaToolFeatureFlags(),
                 clientSignal: controller.signal,
               }
             );

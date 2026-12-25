@@ -1,8 +1,8 @@
 # Athena Web-Research Tool — Approved Design + Slice Status
 
 Date: 2026-12-23 (design approved by Billy, D-1–D-6 walked 19:12–19:15 EST)
-Status: Slices S-A (policy + flags) and S-B (research tool) implemented dark;
-S-C–S-D not built.
+Status: Slices S-A (policy + flags), S-B (research tool), and S-C (UX +
+blocker fixes) implemented dark; S-D eval/staging evidence not built.
 Nothing in this design is enabled in production.
 
 ## Problem
@@ -95,7 +95,30 @@ saving/pricing/sending from web findings.
    and finalize that same row, which also retains accounting if the
    final ledger write fails. The tool stays unregistered/dark until
    both close and S-D evidence passes at floor 1.0.
-3. **S-C UX** — miss state, result card, confirm/discard/review queue.
+3. **S-C UX + blocker fixes** — implemented dark (2026-12-25, local
+   unpushed while serving is paused). Blocker (a) closed:
+   `webResearchQuery.ts` builds the outbound query only from admitted
+   technical subject data (allowlisted trade/spec/code vocabulary,
+   manufacturer phrases, spec tokens, code citations, admitted product
+   tokens, state/county jurisdiction); the raw sentence, names in prose,
+   quoted spans, and addresses admit nothing, and an insufficient
+   technical subject refuses. Blocker (b) closed: migration
+   `20261225120000_add_athena_web_research_budget_reservation` adds
+   advisory-locked atomic D4 reservation (counted ledger row inserted
+   before dispatch at the $0.052 bounded worst case) + idempotent
+   finalize-in-place; a never-dispatched preflight releases as denied
+   $0, and a lost finalize leaves the reservation counted. UX: dark
+   research panel + result card (D2 label verbatim, tiered citations,
+   expiry) + confirm/discard/review queue on the Athena page, per-org
+   opt-in toggle in Settings (owner/admin), both hidden unless the
+   capabilities transport flag is on; routes 404 while
+   `ATHENA_WEB_RESEARCH_ENABLED` is off (now in `app/.env.example`).
+   The tool is registered dark — its required feature flag reaches
+   discovery/execution only while the env flag is on. Automatic
+   in-chat invocation on corpus miss is not yet wired/proven; the
+   panel and tool both assert the corpus outcome and every gate
+   (opt-in, query admission, atomic budget) still applies. S-D must
+   prove trigger discipline at floor 1.0 before any flag flip.
 4. **S-D Eval + staging evidence** — deterministic recorded fixtures
    (trigger discipline, tier discard, injection, invented citation, PII
    redaction, cap/flag/opt-in refusals, estimate-render block) at floor 1.0,

@@ -5,6 +5,7 @@ import { athenaController } from "../controllers/athena.controller";
 import { athenaConversationsController } from "../controllers/athenaConversations.controller";
 import { athenaMaterialIntakeController } from "../controllers/athenaMaterialIntake.controller";
 import { athenaMemoryController } from "../controllers/athenaMemory.controller";
+import { athenaWebResearchController } from "../controllers/athenaWebResearch.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
 
 // Fluid PR-4: POST /chat runs outside the request-scoped RLS transaction so
@@ -36,6 +37,16 @@ athenaMaterialIntakeRouter.post(
   asyncHandler(athenaMaterialIntakeController.extract),
 );
 
+// Athena Q3 web research (Slice S-C): the grounding wait must not hold the
+// request-scoped RLS transaction, so the research POST mounts before
+// databaseSession like /chat. Dark behind ATHENA_WEB_RESEARCH_ENABLED
+// (controller 404s while off); per-org opt-in defaults OFF inside.
+export const athenaWebResearchRouter = Router();
+athenaWebResearchRouter.post(
+  "/web-research/research",
+  asyncHandler(athenaWebResearchController.research),
+);
+
 // Same UUID path-param gate as jobs/expenses/crew-groups/invoices/proposals
 // routes (#1427): a malformed ID (e.g. /undefined) is a client error —
 // reject with the central Zod 400 before it reaches Prisma's UUID column
@@ -52,9 +63,16 @@ const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value:
 export const athenaRouter = Router();
 athenaRouter.param("approvalId", uuidPathParam);
 athenaRouter.param("conversationId", uuidPathParam);
+athenaRouter.param("findingId", uuidPathParam);
 athenaRouter.get("/organization-policy", asyncHandler(athenaController.getOrganizationPolicy));
 athenaRouter.patch("/organization-policy", asyncHandler(athenaController.updateOrganizationPolicy));
 athenaRouter.get("/memory/personal", asyncHandler(athenaMemoryController.listPersonal));
+// Q3 finding review queue (Slice S-C), dark behind the same flag.
+athenaRouter.get("/web-research/findings", asyncHandler(athenaWebResearchController.listFindings));
+athenaRouter.post(
+  "/web-research/findings/:findingId/transition",
+  asyncHandler(athenaWebResearchController.transitionFinding),
+);
 athenaRouter.get("/approvals", asyncHandler(athenaApprovalsController.list));
 athenaRouter.get("/approvals/:approvalId", asyncHandler(athenaApprovalsController.get));
 athenaRouter.post("/approvals", asyncHandler(athenaApprovalsController.submit));

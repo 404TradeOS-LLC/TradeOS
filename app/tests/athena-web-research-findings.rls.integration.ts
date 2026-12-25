@@ -221,4 +221,66 @@ describe("Athena web-research findings — org-scoped forced RLS (live Postgres)
       }),
     ).rejects.toThrow();
   });
+
+  it("atomic reservation: concurrent calls cannot overshoot D4 (S-C)", async () => {
+    const { getRequestDatabaseClient } = await import("../db/requestSession");
+    const reserve = (index: number) =>
+      inSession(ownerB, orgB, "owner", () =>
+        getRequestDatabaseClient()!.$queryRaw<
+          Array<{ reservation_id: string | null; refusal_reason: string | null }>
+        >(
+          Prisma.sql`select reservation_id, refusal_reason from public.athena_reserve_web_research_budget(
+            ${orgB}::uuid, ${ownerB}::uuid, ${`req-reserve-${index}`}, ${`trace-reserve-${index}`},
+            ${new Prisma.Decimal(0.052)}, ${new Prisma.Decimal(1)})`,
+        ),
+      );
+    // Reserved bound $0.052 against the $0.25 sub-budget: exactly four
+    // concurrent reservations fit; the rest refuse without inserting.
+    const results = await Promise.all(Array.from({ length: 10 }, (_, index) => reserve(index)));
+    const allowed = results.map((rows) => rows[0]).filter((row) => row.reservation_id);
+    const refused = results.map((rows) => rows[0]).filter((row) => !row.reservation_id);
+    expect(allowed).toHaveLength(4);
+    expect(refused).toHaveLength(6);
+    for (const row of refused) expect(row.refusal_reason).toBe("sub-budget-exhausted");
+
+    // Finalize one in place with actuals; a second finalize is a no-op,
+    // and a foreign org session cannot finalize org B's reservation.
+    const reservationId = allowed[0].reservation_id!;
+    const finalize = (userId: string, orgId: string, role: SupportedRole, status: string, usd: number) =>
+      inSession(userId, orgId, role, () =>
+        getRequestDatabaseClient()!.$queryRaw<Array<{ finalized: boolean }>>(
+          Prisma.sql`select public.athena_finalize_web_research_budget(
+            ${reservationId}::uuid, ${orgId}::uuid, ${userId}::uuid, ${status},
+            ${null}, ${"gemini-3.5-flash-lite"}, ${null}, ${400}, ${60},
+            ${new Prisma.Decimal(usd)}, ${1}, ${120}) as finalized`,
+        ),
+      );
+    expect((await finalize(ownerB, orgB, "owner", "succeeded", 0.0143))[0].finalized).toBe(true);
+    expect((await finalize(ownerB, orgB, "owner", "failed", 0.5))[0].finalized).toBe(false);
+    expect((await finalize(ownerA, orgA, "owner", "failed", 0.5))[0].finalized).toBe(false);
+    const row = await adminClient.athenaGenerationRun.findUnique({ where: { id: reservationId } });
+    expect(row?.status).toBe("succeeded");
+    expect(row?.estimatedUsd?.toNumber()).toBeCloseTo(0.0143, 6);
+
+    // Cap 0 refuses without inserting; foreign-org reservation raises.
+    const capZero = await inSession(ownerB, orgB, "owner", () =>
+      getRequestDatabaseClient()!.$queryRaw<
+        Array<{ reservation_id: string | null; refusal_reason: string | null }>
+      >(
+        Prisma.sql`select reservation_id, refusal_reason from public.athena_reserve_web_research_budget(
+          ${orgB}::uuid, ${ownerB}::uuid, ${"req-cap-zero"}, ${"trace-cap-zero"},
+          ${new Prisma.Decimal(0.052)}, ${new Prisma.Decimal(0)})`,
+      ),
+    );
+    expect(capZero[0]).toEqual({ reservation_id: null, refusal_reason: "daily-cap-disabled" });
+    await expect(
+      inSession(ownerA, orgA, "owner", () =>
+        getRequestDatabaseClient()!.$queryRaw(
+          Prisma.sql`select reservation_id from public.athena_reserve_web_research_budget(
+            ${orgB}::uuid, ${ownerB}::uuid, ${"req-foreign"}, ${"trace-foreign"},
+            ${new Prisma.Decimal(0.052)}, ${new Prisma.Decimal(1)})`,
+        ),
+      ),
+    ).rejects.toThrow();
+  });
 });

@@ -54,7 +54,7 @@ import { companyRouter, customerImportRouter, customersRouter as crmCustomersRou
 import { jobsRouter, scheduleRouter } from "./routes/jobs.routes";
 import { expensesRouter } from "./routes/expenses.routes";
 import { paymentsRouter } from "./routes/payments.routes";
-import { athenaCapabilitiesRouter, athenaChatRouter, athenaMaterialIntakeRouter, athenaRouter } from "./routes/athena.routes";
+import { athenaCapabilitiesRouter, athenaChatRouter, athenaMaterialIntakeRouter, athenaRouter, athenaWebResearchRouter } from "./routes/athena.routes";
 import { athenaObservabilityRouter } from "./routes/athenaObservability.routes";
 import { operationsRouter } from "./routes/operations.routes";
 import { customerPortalRouter } from "./routes/customerPortal.routes";
@@ -144,6 +144,7 @@ export function createServer() {
   // before databaseSession like chat; see athena.routes.ts. Dark behind
   // ATHENA_PHOTO_INTAKE_ENABLED (404 while off).
   app.use("/api/v1/athena", athenaMaterialIntakeRouter);
+  app.use("/api/v1/athena", athenaWebResearchRouter);
   // Stored-catalog reads (issue #735): the Layerbase wait must not hold
   // the request-scoped RLS transaction (and its pool connection) across a
   // cold wake. Mounted after requireAuth but before databaseSession, like
