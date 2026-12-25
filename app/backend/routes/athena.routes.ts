@@ -4,6 +4,7 @@ import { athenaApprovalsController } from "../controllers/athenaApprovals.contro
 import { athenaController } from "../controllers/athena.controller";
 import { athenaConversationsController } from "../controllers/athenaConversations.controller";
 import { athenaMaterialIntakeController } from "../controllers/athenaMaterialIntake.controller";
+import { athenaTransportController } from "../controllers/athenaTransport.controller";
 import { athenaMemoryController } from "../controllers/athenaMemory.controller";
 import { athenaWebResearchController } from "../controllers/athenaWebResearch.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
@@ -35,6 +36,14 @@ export const athenaMaterialIntakeRouter = Router();
 athenaMaterialIntakeRouter.post(
   "/material-intake/extract",
   asyncHandler(athenaMaterialIntakeController.extract),
+);
+// Stored-photo transport resolve (dark behind ATHENA_PHOTO_INTAKE_ENABLED):
+// metadata-only verification that a stored reference resolves server-side;
+// bytes/base64/path never return to the client. Same pre-databaseSession
+// mount — the storage download holds no RLS transaction.
+athenaMaterialIntakeRouter.post(
+  "/transport/stored-photo/resolve",
+  asyncHandler(athenaTransportController.resolveStoredPhoto),
 );
 
 // Athena Q3 web research (Slice S-C): the grounding wait must not hold the

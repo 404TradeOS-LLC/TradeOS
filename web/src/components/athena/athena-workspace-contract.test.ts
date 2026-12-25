@@ -61,7 +61,12 @@ test("Athena workspace renders truthful kernel states without inventing context 
   assert.match(workspace, /jobWriteTarget/);
   assert.match(workspace, /onSaveJobNote/);
   assert.match(workspace, /Nothing is written until you confirm it/);
-  assert.doesNotMatch(workspace, /conversationId:/);
+  // Dark transport slice: conversationId/dictation ride only behind the
+  // capabilities flags (default off = legacy independent submissions).
+  assert.match(workspace, /conversationId: activeConversationId/);
+  assert.match(workspace, /transport\.conversationsEnabled/);
+  assert.match(workspace, /channel: dictation \? "voice" : "text"/);
+  assert.match(workspace, /\/api\/v1\/athena\/capabilities/);
   assert.match(workspace, /Business changes remain behind registered Athena tools and existing service permissions/);
   assert.doesNotMatch(workspace, /result\.error\?\.retryable/);
   assert.match(workspace, /server outcome is genuinely ambiguous/);
@@ -69,7 +74,7 @@ test("Athena workspace renders truthful kernel states without inventing context 
   // must reuse the scope the failed request was submitted with — not the
   // picker's current state, which may have changed after the failure.
   assert.match(workspace, /selectedScope\?: AthenaSelectedScope;/);
-  assert.match(workspace, /setRetrySubmission\(\{ message: trimmed, idempotencyKey, selectedScope: submittedScope, photo: options\.photo \}\)/);
+  assert.match(workspace, /setRetrySubmission\(\{ message: trimmed, idempotencyKey, selectedScope: submittedScope, photo: options\.photo, dictation, conversationId: activeConversationId \}\)/);
   assert.match(workspace, /selectedScope: retrySubmission\.selectedScope/);
   assert.match(workspace, /const submittedScope = options\.selectedScope \?\? effectiveScope/);
   assert.match(workspace, /selectedScope: submittedScope,/);

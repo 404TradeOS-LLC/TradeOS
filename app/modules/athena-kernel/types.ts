@@ -36,10 +36,23 @@ export interface AthenaInteractionContext {
   voiceConfirmation?: AthenaVoiceConfirmationProof;
 }
 
+export interface AthenaConversationHistoryTurn {
+  role: "user" | "athena";
+  text: string;
+}
+
 export interface AthenaKernelRequest {
   message: string;
   photo?: string;
   conversationId?: string;
+  /**
+   * Bounded prior turns from a durable conversation (dark transport slice).
+   * Server-loaded only — never accepted from the client body. The router
+   * and tool parsers still see `message` alone; history reaches only the
+   * provider draft prompt as labelled prior conversation.
+   */
+  conversationHistory?: AthenaConversationHistoryTurn[];
+  conversationHistoryTruncated?: boolean;
   selectedScope?: AthenaSelectedScope;
   requestSource: AthenaRequestSource;
   interaction?: AthenaInteractionContext;
@@ -232,7 +245,11 @@ export interface AthenaOrganizationContextSection { orgId: string; }
 export interface AthenaUserContextSection { userId: string; role: CanonicalRole; }
 export interface AthenaPermissionSnapshot { role: CanonicalRole; permissions: string[]; }
 export interface AthenaContextBudget { maxBytes: number; maxEstimatedTokens: number; maxProviderCount: number; }
-export interface AthenaConversationContextSection { conversationId: string; }
+export interface AthenaConversationContextSection {
+  conversationId: string;
+  history?: AthenaConversationHistoryTurn[];
+  historyTruncated?: boolean;
+}
 export interface AthenaTelemetryContextSection { traceId: string; executionId: string; }
 
 export interface AthenaFreshnessEvidence {

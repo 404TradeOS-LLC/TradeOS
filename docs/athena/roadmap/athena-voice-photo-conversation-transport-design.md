@@ -126,3 +126,43 @@ Sequence once this PR merges and staging promotes:
 
 Production enablement of any flag is a separate founder decision after
 staging proof. Gemini spend cap ($1/day default) is untouched by this PR.
+
+## Remaining slices built locally 2026-12-25 (dark, unpushed)
+
+- **Storage reader/endpoint:** `createSupabaseStoredPhotoReader`
+  (`app/modules/athena-transport/storageReader.ts`) implements the
+  #1581 `StoredPhotoReader` seam over the #1599 material-intake Supabase
+  reader (pinned origin, headers-only key, no redirects, 4 MB streamed
+  cap, JPEG only). `POST /athena/transport/stored-photo/resolve`
+  (404 while `ATHENA_PHOTO_INTAKE_ENABLED` off, `billing.read`, mounted
+  before `databaseSession`) validates a stored reference and returns
+  metadata only — bytes/base64/path never return to the client. Note
+  #1599 already landed the project-file material-intake reader/endpoint;
+  this completes the org-prefixed transport contract, it does not
+  duplicate extraction.
+- **Web voice wiring:** dictation emits final transcript + provenance
+  (source/locale/confidence, no audio). The workspace fetches
+  capabilities and sends `channel: "voice"` + `dictation` only when
+  `voiceEnabled` and the draft is exactly the unedited dictated text;
+  any manual edit falls back to a text send. Server re-validates that
+  provenance transcript matches the sent message.
+- **Chat integration:** `POST /athena/chat` accepts `dictation` and
+  `storedPhoto: {projectId, fileId}` (ids only, #870; resolved
+  server-side via the org-scoped ProjectFile row, mutually exclusive
+  with inline `photo`). While `ATHENA_CONVERSATIONS_ENABLED` is on and
+  a `conversationId` is supplied, prior turns load in a short RLS
+  transaction, `buildContextWindow` history reaches only the provider
+  draft prompt (labelled continuity, not verified records; router/tool
+  parsers still see the raw message), and the live exchange persists
+  after the answer with idempotency-key dedupe. Persistence failure
+  surfaces as a warning, never a failed answer. While the flag is off,
+  `conversationId` keeps legacy echo-only behavior. Web creates a
+  conversation on first send and keeps the visible exchange only in
+  conversations mode; legacy independent-submission behavior is
+  unchanged while dark.
+- **Known gaps:** chat stored-photo turns record channel `photo` but no
+  attachment reference (project-prefixed paths vs the org-prefixed
+  `StoredPhotoRef` contract — reconcile before enablement); keyboard-mic
+  dictation has no provenance signal (typed-text indistinguishable);
+  conversation list/resume/archive UI not built; staging proof above
+  still owed for every flag.
