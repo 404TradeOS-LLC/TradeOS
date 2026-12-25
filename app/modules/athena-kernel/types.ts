@@ -202,6 +202,19 @@ export interface AthenaKernelResult {
    */
   claims?: AthenaClaim[];
   draftEvidence?: AthenaDraftEvidence;
+  /**
+   * Q3 automatic web-research finding attached to this turn (dark unless
+   * ATHENA_WEB_RESEARCH_ENABLED + org opt-in + corpus miss). The label is
+   * the D2 label verbatim; confirmation is always required and the
+   * finding can never price a line or face a customer unconfirmed.
+   */
+  webResearch?: {
+    status: "finding";
+    findingId: string | null;
+    label: string;
+    expiresAt: string;
+    confirmationRequired: true;
+  };
   telemetry: AthenaTelemetryReference;
   voiceConfirmation?: AthenaVoiceConfirmationChallenge;
   error?: AthenaToolError;

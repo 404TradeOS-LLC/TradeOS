@@ -115,11 +115,29 @@ saving/pricing/sending from web findings.
    capabilities transport flag is on; routes 404 while
    `ATHENA_WEB_RESEARCH_ENABLED` is off (now in `app/.env.example`).
    The tool is registered dark — its required feature flag reaches
-   discovery/execution only while the env flag is on. Automatic
-   in-chat invocation on corpus miss is not yet wired/proven; the
-   panel and tool both assert the corpus outcome and every gate
-   (opt-in, query admission, atomic budget) still applies. S-D must
-   prove trigger discipline at floor 1.0 before any flag flip.
+   discovery/execution only while the env flag is on. The panel and
+   tool both assert the corpus outcome and every gate (opt-in, query
+   admission, atomic budget) still applies.
+   **Automatic in-chat trigger wired dark 2026-12-25 (local unpushed,
+   zero-deploy):** `webResearchTrigger.ts` deterministically classifies
+   researchable technical questions (install spec / code-permit /
+   product compatibility / method; pricing, customer, scheduling, and
+   mutation turns never trigger) and requires enough admitted
+   technical subject for a PII-safe query. While the flag is on, the
+   kernel forces a corpus search (`knowledge_lookup`) on both the
+   router/planner and policy-only paths; a corpus hit (≥1 admitted
+   document passage) produces zero research calls, an unsearched corpus
+   refuses, and only a proven miss invokes `runWebResearch`
+   automatically (D-1, no tap) with `costbook.read`, a deadline that
+   reserves fallback-draft time, and every service gate unchanged
+   (org opt-in default OFF, atomic D4 reservation fail-closed). A
+   finding returns deterministically in chat — D2 label verbatim,
+   tiered citations, expiry, pending-confirmation — with no model
+   paraphrase and no draft spend; refusal/rejection/unavailability
+   falls through to the normal draft with a not-web-verified warning
+   (orgs that never opted in keep today's Athena). Kernel tests prove
+   miss→one call, hit→zero, flag-off→zero, refusal→draft+warning.
+   Staging proof (below) still gates any flag flip; nothing is enabled.
 4. **S-D Eval + staging evidence** — deterministic recorded fixtures
    (trigger discipline, tier discard, injection, invented citation, PII
    redaction, cap/flag/opt-in refusals, estimate-render block) at floor 1.0,
