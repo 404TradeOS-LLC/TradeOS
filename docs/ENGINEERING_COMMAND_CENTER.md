@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-23
+last_verified: 2026-12-25
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -51,6 +51,10 @@ related_code:
 ---
 
 # TradeOS Engineering Command Center
+
+## Dec 25 operating state — serving paused, local-only (2026-12-25)
+
+`main` is `2e0b3f224`. Production/staging serving is paused since 2026-12-24 (Vercel fair-use Fluid Active CPU, 402 `DEPLOYMENT_DISABLED`, ends 2027-01-23 unless the plan changes; upgrade choice is Billy's, pending). Billy directed continuing locally as fast as possible: lanes build/test locally and stage evidence unpushed, with no deploy promises until serving returns and the serving SHA is re-verified. Status and owed list: CURRENT_STATE.md "Dec 25 state" and SESSION_HANDOFF.md. Beta posture: founder dogfooding only.
 
 ## Joist steal-list queued S101–S103 — 2026-12-21
 

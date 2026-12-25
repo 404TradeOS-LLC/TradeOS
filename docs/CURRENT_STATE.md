@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-11-17
+last_verified: 2026-12-25
 source_of_truth: true
 related_code:
   - app/modules/auth
@@ -100,6 +100,74 @@ related_code:
   - web/src/lib/cached-org-reads.ts
   - .github/workflows/verify-repository.yml
 ---
+
+## Dec 25 state — serving paused, work is local-only; Dec 24 merge train landed (2026-12-25)
+
+This section supersedes the branch-status claims in the dated sections
+below it. Several slices described below as "on branch", "in draft PR",
+or "not merged" merged to `main` on 2026-12-24; `main` is `2e0b3f224`
+(#1604). The dated sections remain as the record of how each slice was
+built, not as current merge status.
+
+**Serving is paused.** On 2026-12-24 production and staging began
+returning 402 `DEPLOYMENT_DISABLED`: a team-wide Vercel fair-use Fluid
+Active CPU pause (4h10m against the 4h Hobby cap, rolling 24h), not the
+daily deployment-creation cap — waiting for a window does not restore
+serving. The pause ends 2027-01-23 unless the plan changes. As of
+2026-12-25 the upgrade-versus-wait choice is Billy's and undecided
+(Holiday Bundle $10 first month, Pro $20/month, or wait until Jan 23
+building locally; nothing submitted). Billy's 2026-12-25 direction:
+continue working locally as fast as possible while serving is paused.
+Lanes stay deployment-free (local builds, packets, unpushed evidence)
+until serving returns. Last recorded serving state before the pause
+(2026-12-25 06:00 check): production API `37cc90c7` (#1606, 2 behind
+main), production web `eae5f79c` (#1599, 4 behind), both 402; staging
+alias/BETA_RC `cea1bb77`, staging head `f78fc3d8` containing main
+`2e0b3f22`; zero open PRs at 2026-12-25 04:45. These are dated
+snapshots — re-verify live state before acting on them.
+
+**Merged 2026-12-23–24 (dark where flagged; merge is not enablement):**
+Athena live photo/note extraction #1599 (`eae5f79c`), web-research
+S-A #1600 (`161b0f06`) and S-B #1606 (`37cc90c7`), actuals-learning
+capture #1605 (`e3f9e5fa`), S102 deposit/payment-schedule terms #1604
+(`2e0b3f22`), formula registry foundation #1603 (`eb0ad211`; all 31
+definitions approved by Billy 2026-12-24, status
+`approved_pending_wiring`, evaluation still refuses every formula),
+S094 rounds 2–3 #1601 (`dafb7aaf`) and #1602 (`cd9f4080`), S103 portal
+payments sandbox #1596 (`923d1be4`, livemode fence OFF, live money
+still hard-gated), TOTP #1584 (`66d326be3`, dark), Athena voice/photo
++ durable conversations #1581 (`eadf97f5`, dark), real document email
+send #1583 (`029ada493`; real-customer sends remain Billy per-item),
+documents delete #1580 (`576547b4d`), Today hero style options #1574
+(`d092e8a1`; Billy picked his style 2026-12-24, closing pixel
+acceptance — the choice is per-device `localStorage`, other devices
+still default Plain text), Settings sample-data cleanup #1607/#1608
+(`c66d9b8a`/`396852a0`; production deployment never verified because
+serving paused), Jones Costbook prices #1582 (`952f3044`; 264 fresh,
+2,924 stale-labelled, 6 holdbacks excluded), #919 receipt #1595
+(`40fd3aba`; #919 DONE 2026-12-24, fresh reset+invite confirmed by
+Billy), and the canonical-host guard #1598 (`eced3bf2`; correcting
+Preview `APP_BASE_URL` and verifying production's masked value remain
+owed). Both stacked production migrations completed 2026-12-24–25
+after Billy's approval; schema is at main and no migration clicks are
+left. Athena knowledge was published to production 2026-12-24 under
+one batched approval (run 51535484879, 38/38 manifests, 9,222
+passages) before serving paused later that day; signed-in
+References/Athena same-citation browser proof is still owed.
+
+**Not DONE / still gated:** S094 is merged but not DONE — retained
+evidence at `944cf334` failed rendered Today (~5.46s vs 2.5s budget),
+round 2 narrowed it (Today 2637/2511ms), and the round-3 rerun is
+held on the serving pause; budgets were not loosened (Billy chose
+optimize over re-anchoring). S048 is still not DONE (founder-owned
+PENDING rows; S050 unpromotable). Beta posture unchanged: founder
+dogfooding only until Billy reopens outside beta. ABC production
+#719 is parked by Billy's 2026-12-23 decision ("Skip ABC production
+for now"); #711 closed 2026-12-23. Zero-deploy prep is staged locally
+unpushed and lands as the first train when serving returns (#1479
+label-clip fix, #1486 PILOT.md, #518 prep, #735 delta importer, #927
+P1 journal-RLS, #910 audit, write-gap narrowing) — see
+SESSION_HANDOFF.md for the owed list.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 

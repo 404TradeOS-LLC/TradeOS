@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-23
+last_verified: 2026-12-25
 source_of_truth: true
 related_docs:
   - docs/TRADEOS_BIBLE.md
@@ -11,6 +11,61 @@ related_docs:
   - docs/REPOSITORY_GOVERNANCE.md
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
+
+## Dec 25 handoff — serving paused, local-only work (2026-12-25)
+
+- `main` is `2e0b3f224` (#1604). The Dec 24 train merged: #1599,
+  #1600, #1601, #1602, #1603, #1604, #1605, #1606, #1607, #1608,
+  #1609 (plus #1574 and #1580–#1598 across Dec 23–24). Dark slices stay dark; merging enabled nothing. Full list
+  with SHAs in CURRENT_STATE.md "Dec 25 state".
+- Production + staging serving is 402 `DEPLOYMENT_DISABLED` since
+  2026-12-24: team-wide Vercel fair-use Fluid Active CPU pause
+  (4h10m vs 4h Hobby cap), ending 2027-01-23 unless the plan
+  changes. It is not the daily deployment cap; waiting does not
+  restore it. Support unblock was refused (one-time unblock already
+  used; Hobby teams cannot open paused-project cases). Upgrade
+  choice is Billy's, pending 2026-12-25: Holiday Bundle $10 first
+  month (ends 2027-01-03), Pro $20/month, or wait until Jan 23.
+  Card on file, nothing submitted — do not decide or submit for him.
+- Billy 2026-12-25: "Continue working locally as fast as possible."
+  Keep lanes deployment-free: local builds/tests, packets, evidence
+  prep unpushed. Do not promise a deploy; re-verify serving SHA
+  after any promotion once serving returns.
+- Snapshots (re-verify before use): staging alias/BETA_RC
+  `cea1bb77`, staging head `f78fc3d8` containing main; production
+  API `37cc90c7`, web `eae5f79c`, both 402 (2026-12-25 06:00);
+  zero open PRs 2026-12-25 04:45. Production schema is at main
+  (both stacked migrations applied 2026-12-24–25 after Billy's
+  approval); no migration clicks left.
+- S094: merged (#1587/#1588, rounds #1593/#1594, #1601, #1602) but
+  NOT DONE. Retained evidence narrow-failed rendered Today
+  (2637/2511ms vs 2500ms); rerun at the exact promoted SHA is held
+  on the serving pause. Budgets/sample floors unchanged.
+- Owed once serving returns, in order: push the staged zero-deploy
+  prep train (#1479, #1486, #518, #735, #927 P1, #910, write-gap
+  narrowing); S094 evidence rerun; Preview `APP_BASE_URL`
+  correction; formula wiring + staging proof (31 approved,
+  evaluation still refuses); Athena Q2 signed-in staging proof,
+  Q3 S-C/S-D, Q4 notice UI + isolation proof; S102 live RLS/staging
+  evidence and remaining gaps; Suite B / S061–S063 evidence after
+  S094 clears; pricing-policy setup; signed-in knowledge
+  References proof + Settings re-audit; staging DB password
+  rotation after evidence PASS (never between promotion and
+  evidence).
+- Decisions standing: founder dogfooding only (Dec 18, Billy
+  against GO; Mike Lockler note unsent, do not re-raise); ABC
+  production #719 skipped Dec 23, no nudge; #711 closed Dec 23;
+  hero style picked Dec 24 (per-device, Dynamic status set on the
+  production hello@ browser); free trials OK in Billy's name, no
+  paid plans without separate approval; S048 founder PENDING rows
+  remain Billy's, S050 unpromotable. Hard gates unchanged:
+  passwords, money, invoices/payments, production deletion beyond
+  synthetic, push to main, Crowell Condo Two stop, production
+  environment approval is Billy's click.
+- Known dated risk: Google Workspace payment failures (Dec 1/5/20)
+  put services at suspension 2027-01-04 unless the payment method
+  is fixed in Admin Billing; verify balance before paying, nothing
+  paid. Re-verify before raising.
 
 ## S094 performance repair round 3 — 2026-12-24
 
