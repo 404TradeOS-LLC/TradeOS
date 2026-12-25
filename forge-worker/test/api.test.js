@@ -60,6 +60,9 @@ test('queue handler exposes evidence without mutating repository',async()=>{
   try{
     const response=await queue();
     assert.equal(response.status,200);
+    // Fluid CPU audit: public evidence is CDN-cacheable so repeat hits
+    // do not re-run the GitHub fan-out in a function invocation.
+    assert.equal(response.headers.get('cache-control'),'public, s-maxage=60, stale-while-revalidate=300');
     const data=await response.json();
     assert.equal(data.readOnly,true);
     assert.equal(data.items[0].gate,'INSPECT_REVIEW');

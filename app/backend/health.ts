@@ -193,6 +193,25 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Fluid CPU audit (2026-12-25): single-flight the readiness probe.
+// Evidence scripts, deployment checks, and uptime probes can hit /ready
+// concurrently; each uncoalesced call opened its own Prisma transaction
+// (SET LOCAL + SELECT 1 + information_schema scan, up to 3 attempts) on
+// the single-connection pool, serializing against real traffic. Callers
+// that arrive while a probe is in flight share that probe's result;
+// nothing is cached after it settles, so a later call always re-probes
+// and readiness can never go stale.
+let readinessProbeInFlight: Promise<SchemaColumn[]> | null = null;
+
+function runReadinessProbesCoalesced(): Promise<SchemaColumn[]> {
+  if (!readinessProbeInFlight) {
+    readinessProbeInFlight = runReadinessProbesWithRetry().finally(() => {
+      readinessProbeInFlight = null;
+    });
+  }
+  return readinessProbeInFlight;
+}
+
 async function runReadinessProbesWithRetry(): Promise<SchemaColumn[]> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= HEALTH_PROBE_MAX_ATTEMPTS; attempt++) {
@@ -322,7 +341,7 @@ export async function checkReadiness(now: Date = new Date()): Promise<ReadinessP
   const projectRef = resolveDatabaseProjectRef();
 
   try {
-    const columns = await runReadinessProbesWithRetry();
+    const columns = await runReadinessProbesCoalesced();
     const present = new Set((columns ?? []).map(({ table_name, column_name }) => `${table_name}.${column_name}`));
     const missingColumns = FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS
       .map(([table, column]) => `${table}.${column}`)
