@@ -2,8 +2,9 @@
 
 Date: 2026-12-23 (design approved by Billy, D-1–D-6 walked 19:12–19:15 EST)
 Status: Slices S-A (policy + flags), S-B (research tool), and S-C (UX +
-blocker fixes) implemented dark; S-D eval/staging evidence not built.
-Nothing in this design is enabled in production.
+blocker fixes) implemented dark; S-D eval fixtures built locally at
+floor 1.0 (2026-12-25, unpushed while serving is paused), staging
+evidence still owed. Nothing in this design is enabled in production.
 
 ## Problem
 
@@ -123,5 +124,19 @@ saving/pricing/sending from web findings.
    (trigger discipline, tier discard, injection, invented citation, PII
    redaction, cap/flag/opt-in refusals, estimate-render block) at floor 1.0,
    plus synthetic TEST Org staging scenario with denial legs.
+   Eval half built locally 2026-12-25 (unpushed, zero-deploy):
+   `app/modules/athena-eval/webResearchEval.ts` — 55 recorded fixtures
+   across the seven categories, each category and the overall rate
+   gated at floor 1.0, run by `npm run athena:eval` alongside the
+   AIE-031 baseline; measured 55/55 (95% CI [0.9347, 1.0000]). The
+   runner drives the real service/query/validation/transition seams
+   with fake grounding + fake atomic reservation; no live web, model
+   spend, or database. **Still owed before any flag flip:** the
+   synthetic TEST Org staging scenario with denial legs (flag off,
+   opt-in off, corpus hit, cap exhausted, injection/tier rejection
+   stored-nothing), the S-B/S-C migrations applied on staging, RLS
+   integration for findings, and signed-in panel/tool proof — all
+   gated on serving being restored. Eval PASS alone does not enable
+   anything.
 5. **S-E Promotion path** (optional, post-beta) — finding → reviewer-approved
    corpus candidate via the existing importer.
