@@ -97,6 +97,7 @@ const AUDIT_METADATA_KEYS = new Set([
   "retryAfterSeconds",
   "noticeQueued",
   "plane",
+  "reason",
 ]);
 
 export async function auditSecurityEvent(
@@ -230,7 +231,21 @@ export async function verifyCodeInTransaction(
     try {
       secret = unsealTotpSecret(credential.secretEncrypted, credential.secretKeyId);
     } catch (error) {
-      if (error instanceof TotpKeyError) return { ok: false, reason: "unavailable" };
+      if (error instanceof TotpKeyError) {
+        // Server-side key fault, not a wrong code: never counts toward the
+        // per-account lockout budget, but must be visible in the audit
+        // trail — a silent unavailable path would hide a broken/missing
+        // TOTP_SECRET_ENCRYPTION_KEY behind generic 503s. Recovery codes
+        // remain usable (they never unseal the secret).
+        await auditSecurityEvent(transaction, {
+          userId: user.id,
+          orgId: options.orgId,
+          eventType: "totp_challenge_failed",
+          outcome: "denied",
+          metadata: { reason: "key_unavailable" },
+        });
+        return { ok: false, reason: "unavailable" };
+      }
       throw error;
     }
     matchedStep = verifyTotpCode(secret, trimmed, now.getTime());

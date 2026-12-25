@@ -201,14 +201,20 @@ export class AuthService {
         orgId: challenge.orgId,
       });
       if (!verified.ok) {
-        const attempts = challenge.attempts + 1;
-        await transaction.authMfaChallenge.update({
-          where: { id: challenge.id },
-          data: {
-            attempts,
-            ...(attempts >= MAX_CHALLENGE_ATTEMPTS ? { consumedAt: new Date() } : {}),
-          },
-        });
+        // A server-side key fault ("unavailable") is not a guessing
+        // attempt: don't burn the challenge's 5-attempt budget on it, so
+        // the same challenge (or a recovery code) still works once the
+        // key is restored within the challenge TTL.
+        if (verified.reason !== "unavailable") {
+          const attempts = challenge.attempts + 1;
+          await transaction.authMfaChallenge.update({
+            where: { id: challenge.id },
+            data: {
+              attempts,
+              ...(attempts >= MAX_CHALLENGE_ATTEMPTS ? { consumedAt: new Date() } : {}),
+            },
+          });
+        }
         return { error: verifyFailureError(verified) };
       }
       const claimed = await transaction.authMfaChallenge.updateMany({
