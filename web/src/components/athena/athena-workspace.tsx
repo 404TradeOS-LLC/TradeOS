@@ -23,6 +23,13 @@ import { AthenaConfirmationCard, type SaveJobNoteResult } from "./athena-confirm
 import { AthenaDictation, type AthenaDictationProvenance } from "./athena-dictation";
 import { prepareAthenaPhoto } from "@/lib/athena-photo";
 import { AthenaContextUsed } from "./athena-context-used";
+import {
+  attachmentLabel,
+  conversationTitle,
+  parseConversationList,
+  parseConversationTurns,
+  type AthenaConversationSummary,
+} from "@/lib/athena-conversations";
 
 interface JobWriteTarget {
   jobId: string;
@@ -70,6 +77,8 @@ interface ConversationTurn {
   id: number;
   role: "user" | "athena" | "error";
   text: string;
+  /** Resumed-turn attachment label ("Project photo attached"); never a path. */
+  attachmentLabel?: string;
   result?: AthenaKernelResult;
   /** False for a verbatim starter prompt: starters are real chat requests,
    *  not contractor-authored scope, so they can never be added to the
@@ -343,6 +352,101 @@ export function AthenaWorkspace({
       .catch(() => undefined);
     return () => { cancelled = true; };
   }, []);
+  // Conversation list/resume/archive (dark): only fetched/rendered while
+  // conversationsEnabled is on. Archived conversations are view-only —
+  // the API refuses appends (409) and there is no unarchive — so viewing
+  // one blocks sending until a new/active conversation is chosen.
+  const [conversations, setConversations] = useState<AthenaConversationSummary[]>([]);
+  const [conversationsBusy, setConversationsBusy] = useState(false);
+  const [viewingArchivedId, setViewingArchivedId] = useState<string | null>(null);
+  const refreshConversations = useCallback(async () => {
+    try {
+      const body = await clientFetch<unknown>("/api/v1/athena/conversations");
+      setConversations(parseConversationList(body));
+    } catch {
+      setTransportNotice("Conversation history could not be loaded.");
+    }
+  }, []);
+  useEffect(() => {
+    if (transport.conversationsEnabled && !compact) void refreshConversations();
+  }, [transport.conversationsEnabled, compact, refreshConversations]);
+
+  const startNewConversation = () => {
+    setConversationId(null);
+    setViewingArchivedId(null);
+    setTurns([]);
+    setRetrySubmission(null);
+    setTransportNotice("");
+  };
+
+  const resumeConversation = async (conversation: AthenaConversationSummary) => {
+    if (isSending || conversationsBusy) return;
+    setConversationsBusy(true);
+    try {
+      const body = await clientFetch<unknown>(
+        `/api/v1/athena/conversations/${encodeURIComponent(conversation.id)}`,
+      );
+      const records = parseConversationTurns(body);
+      setTurns(
+        records.map((record) => ({
+          id: nextTurnIdRef.current++,
+          role: record.role,
+          text: record.text,
+          attachmentLabel: attachmentLabel(record) ?? undefined,
+          canAddToEstimate: false,
+        })),
+      );
+      if (conversation.status === "archived") {
+        setConversationId(null);
+        setViewingArchivedId(conversation.id);
+        setTransportNotice("This conversation is archived and read-only. Start a new conversation to continue.");
+      } else {
+        setConversationId(conversation.id);
+        setViewingArchivedId(null);
+        setTransportNotice("");
+      }
+      setRetrySubmission(null);
+    } catch {
+      setTransportNotice("That conversation could not be loaded.");
+    } finally {
+      setConversationsBusy(false);
+    }
+  };
+
+  const archiveConversation = async (conversation: AthenaConversationSummary) => {
+    if (conversationsBusy) return;
+    setConversationsBusy(true);
+    try {
+      await clientFetch<unknown>(`/api/v1/athena/conversations/${encodeURIComponent(conversation.id)}/archive`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      if (conversationId === conversation.id) startNewConversation();
+      await refreshConversations();
+    } catch {
+      setTransportNotice("That conversation could not be archived.");
+    } finally {
+      setConversationsBusy(false);
+    }
+  };
+
+  const deleteConversation = async (conversation: AthenaConversationSummary) => {
+    if (conversationsBusy) return;
+    setConversationsBusy(true);
+    try {
+      await clientFetch<unknown>(`/api/v1/athena/conversations/${encodeURIComponent(conversation.id)}`, {
+        method: "DELETE",
+      });
+      if (conversationId === conversation.id || viewingArchivedId === conversation.id) {
+        startNewConversation();
+      }
+      await refreshConversations();
+    } catch {
+      setTransportNotice("That conversation could not be deleted.");
+    } finally {
+      setConversationsBusy(false);
+    }
+  };
   const fileInputRef = useRef<HTMLInputElement>(null);
   const effectiveScope = scopeOverride?.scope ?? selectedScope;
   // The scope picker is a Today control: only Today supplies scopeOptions
@@ -426,6 +530,10 @@ export function AthenaWorkspace({
   ) => {
     const trimmed = message.trim();
     if (!trimmed || isSending || isSavingNote || dictating || photoBusy) return;
+    if (viewingArchivedId) {
+      setTransportNotice("This conversation is archived and read-only. Start a new conversation to continue.");
+      return;
+    }
 
     const idempotencyKey = options.idempotencyKey ?? createAthenaIdempotencyKey();
     // A retry replays the scope the original request was submitted with
@@ -502,6 +610,7 @@ export function AthenaWorkspace({
       });
       const resultId = nextTurnIdRef.current++;
       setTurns((current) => [...current, { id: resultId, role: "athena", text: result.summary, result }]);
+      if (transport.conversationsEnabled && !compact) void refreshConversations();
       // A typed terminal envelope means the backend outcome is known. Do not
       // replay that recorded result with the same idempotency key. Same-key
       // retry is reserved for thrown transport/runtime failures where the
@@ -611,6 +720,51 @@ export function AthenaWorkspace({
 
       <div className={cn(sheetMode ? "flex flex-1 flex-col" : "grid gap-4", !compact && "xl:grid-cols-[220px_minmax(0,1fr)]")}>
         {!compact ? <aside className="grid content-start gap-4">
+          {transport.conversationsEnabled ? (
+          <section aria-label="Conversations" className="rounded-2xl border border-border/70 bg-card p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Conversations</p>
+              <Button type="button" size="sm" variant="outline" onClick={startNewConversation} disabled={isSending || conversationsBusy}>
+                New
+              </Button>
+            </div>
+            <div className="mt-3 grid gap-2">
+              {conversations.length === 0 ? (
+                <p className="text-xs leading-5 text-muted-foreground">No saved conversations yet. Your next exchange starts one.</p>
+              ) : conversations.map((conversation) => {
+                const isCurrent = conversationId === conversation.id || viewingArchivedId === conversation.id;
+                return (
+                  <div key={conversation.id} className={cn("rounded-xl border px-3 py-2.5", isCurrent ? "border-primary/50 bg-primary/5" : "border-border/60 bg-background/70")}>
+                    <button
+                      type="button"
+                      className="block w-full text-left"
+                      onClick={() => void resumeConversation(conversation)}
+                      disabled={isSending || conversationsBusy}
+                      aria-current={isCurrent ? "true" : undefined}
+                    >
+                      <span className="block truncate text-sm font-medium text-foreground">{conversationTitle(conversation)}</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {conversation.status === "archived" ? "Archived · " : ""}{conversation.turnCount} turns
+                        {conversation.lastActivityAt ? ` · ${new Date(conversation.lastActivityAt).toLocaleDateString()}` : ""}
+                      </span>
+                    </button>
+                    <div className="mt-2 flex gap-2">
+                      {conversation.status === "active" ? (
+                        <Button type="button" size="sm" variant="outline" onClick={() => void archiveConversation(conversation)} disabled={conversationsBusy}>
+                          Archive
+                        </Button>
+                      ) : null}
+                      <Button type="button" size="sm" variant="outline" onClick={() => void deleteConversation(conversation)} disabled={conversationsBusy}>
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-3 text-xs leading-5 text-muted-foreground">Saved for your account only. Delete removes a conversation and its turns.</p>
+          </section>
+          ) : null}
           <section className="rounded-2xl border border-border/70 bg-card p-4">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Selected context</p>
@@ -707,6 +861,7 @@ export function AthenaWorkspace({
                     <div className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-foreground px-4 py-3 text-sm leading-6 text-background">
                       <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-background/65">You</p>
                       {turn.text}
+                      {turn.attachmentLabel ? <p className="mt-1 text-xs text-background/70">{turn.attachmentLabel}</p> : null}
                     </div>
                     {canCreateEstimate && estimateHandoffIdentity && turn.canAddToEstimate ? (
                       <div className="flex justify-end">

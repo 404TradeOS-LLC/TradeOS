@@ -67,6 +67,12 @@ test("Athena workspace renders truthful kernel states without inventing context 
   assert.match(workspace, /transport\.conversationsEnabled/);
   assert.match(workspace, /channel: dictation \? "voice" : "text"/);
   assert.match(workspace, /\/api\/v1\/athena\/capabilities/);
+  // Conversation list/resume/archive/delete: capabilities-gated, full
+  // workspace only, archived view-only.
+  assert.match(workspace, /aria-label="Conversations"/);
+  assert.match(workspace, /transport\.conversationsEnabled && !compact/);
+  assert.match(workspace, /viewingArchivedId/);
+  assert.match(workspace, /parseConversationList/);
   assert.match(workspace, /Business changes remain behind registered Athena tools and existing service permissions/);
   assert.doesNotMatch(workspace, /result\.error\?\.retryable/);
   assert.match(workspace, /server outcome is genuinely ambiguous/);

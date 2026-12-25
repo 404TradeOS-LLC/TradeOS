@@ -160,9 +160,25 @@ staging proof. Gemini spend cap ($1/day default) is untouched by this PR.
   conversation on first send and keeps the visible exchange only in
   conversations mode; legacy independent-submission behavior is
   unchanged while dark.
-- **Known gaps:** chat stored-photo turns record channel `photo` but no
-  attachment reference (project-prefixed paths vs the org-prefixed
-  `StoredPhotoRef` contract — reconcile before enablement); keyboard-mic
-  dictation has no provenance signal (typed-text indistinguishable);
-  conversation list/resume/archive UI not built; staging proof above
-  still owed for every flag.
+- **Attachment reconcile + conversation list UI built locally
+  2026-12-25 (dark, unpushed):** `ProjectPhotoAttachmentRef`
+  (`kind: "project_photo"`, bucket + projectId/fileId + generated
+  project-prefixed path + JPEG + actual size) joins `StoredPhotoRef`
+  as the turn attachment union — no migration (attachment is JSON).
+  It is minted only server-side by `resolveProjectPhotoForIntake`
+  after the org-scoped ProjectFile lookup and byte validation, is
+  shape-validated at turn write, and readers must re-resolve by ids
+  through that lookup, never trust the path (#870). Direct append-turn
+  API callers still cannot mint this kind (controller schema unchanged,
+  org-prefixed refs only). Chat stored-photo turns now persist the
+  reference; inline-photo turns still persist none (no stored object,
+  bytes never stored). Web: conversation list/resume/archive/delete
+  in the Athena workspace aside, rendered and fetched only while
+  `conversationsEnabled` is on and only in the full (non-compact)
+  workspace; archived conversations are view-only (sending blocked
+  until New/active is chosen, no unarchive exists), attachment labels
+  never render a path/URL, and delete is the S048 delete-on-request
+  surface. Compact/Today resume remains unbuilt.
+- **Known gaps:** keyboard-mic dictation has no provenance signal
+  (typed-text indistinguishable); compact-workspace conversation
+  resume not built; staging proof above still owed for every flag.

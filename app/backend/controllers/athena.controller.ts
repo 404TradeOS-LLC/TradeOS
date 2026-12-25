@@ -30,7 +30,7 @@ import {
   type PreparedChatConversation,
 } from "../../modules/athena-transport/chatIntegration";
 import { createPrismaAthenaConversationStore } from "../../modules/athena-transport/store";
-import type { DictationTransport } from "../../modules/athena-transport/types";
+import type { DictationTransport, ProjectPhotoAttachmentRef } from "../../modules/athena-transport/types";
 import { MaterialIntakeExtractionError } from "../../modules/athena-material-intake/extraction";
 import {
   createSupabaseStoredObjectReader,
@@ -224,6 +224,7 @@ export const athenaController = {
         // download / short RLS transaction) — never across the provider
         // wait (Fluid PR-4 posture).
         let photo = body.photo;
+        let storedPhotoAttachment: ProjectPhotoAttachmentRef | null = null;
         if (body.storedPhoto) {
           try {
             const resolved = await resolveProjectPhotoForIntake(
@@ -232,6 +233,7 @@ export const athenaController = {
               { readObject: createSupabaseStoredObjectReader() },
             );
             photo = resolved.photoBase64;
+            storedPhotoAttachment = resolved.attachment;
           } catch (error) {
             if (error instanceof MaterialIntakeExtractionError) {
               throw new ApiError(error.code.endsWith("_not_found") ? 404 : 400, error.message);
@@ -280,6 +282,7 @@ export const athenaController = {
                 userText: body.message,
                 athenaText: result.summary,
                 channel: body.dictation ? "voice" : photo ? "photo" : "text",
+                attachment: storedPhotoAttachment,
                 dictation: dictationProvenance,
                 clientTurnId: body.idempotencyKey ?? requestId,
               }),

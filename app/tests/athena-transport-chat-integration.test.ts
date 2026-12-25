@@ -142,3 +142,50 @@ describe("supabase stored-photo reader adapter", () => {
     expect(fetches).toBe(0);
   });
 });
+
+describe("project-photo attachment reconcile (Dec 25 gap closure)", () => {
+  const PROJECT = "22222222-2222-4222-8222-222222222222";
+  const FILE = "33333333-3333-4333-8333-333333333333";
+  const attachment = {
+    kind: "project_photo" as const,
+    bucket: "project-files" as const,
+    projectId: PROJECT,
+    fileId: FILE,
+    path: `${PROJECT}/44444444-4444-4444-8444-444444444444-deck.jpg`,
+    contentType: "image/jpeg" as const,
+    sizeBytes: 123_456,
+  };
+
+  test("stored-photo chat turn persists the reconciled attachment reference", async () => {
+    const store = createInMemoryConversationStore();
+    const conversation = await createConversation(store, actor, {});
+    await persistChatTurns(store, actor, conversation.id, {
+      userText: "what siding is this?",
+      athenaText: "looks like lap siding",
+      channel: "photo",
+      attachment,
+      clientTurnId: "photo-1",
+    });
+    const turns = await store.listTurns(actor, conversation.id, 10);
+    expect(turns[0]?.channel).toBe("photo");
+    expect(turns[0]?.attachment).toEqual(attachment);
+    expect(turns[1]?.attachment).toBeNull();
+  });
+
+  test("forged project-photo references are rejected at turn write", async () => {
+    const store = createInMemoryConversationStore();
+    const conversation = await createConversation(store, actor, {});
+    for (const forged of [
+      { ...attachment, path: "https://example.com/deck.jpg" },
+      { ...attachment, path: `${ORG}/44444444-4444-4444-8444-444444444444-deck.jpg` },
+      { ...attachment, path: `${PROJECT}/../secret.jpg` },
+      { ...attachment, sizeBytes: 5 * 1024 * 1024 },
+    ]) {
+      await expect(
+        appendTurn(store, actor, conversation.id, {
+          role: "user", channel: "photo", text: "look", attachment: forged,
+        }),
+      ).rejects.toMatchObject({ code: expect.stringMatching(/^photo_/) });
+    }
+  });
+});

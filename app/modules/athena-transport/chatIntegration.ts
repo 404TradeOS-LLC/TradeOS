@@ -9,6 +9,7 @@ import {
 import type {
   AthenaConversationStore,
   AthenaTransportActor,
+  AthenaTurnAttachment,
   AthenaTurnChannel,
   DictationEnvelope,
   DictationTransport,
@@ -94,6 +95,12 @@ export interface PersistChatTurnsInput {
   channel: AthenaTurnChannel;
   dictation?: DictationTransport["provenance"] | null;
   /**
+   * Server-constructed attachment reference for a stored-photo chat
+   * turn (project_photo kind, minted after the org-scoped ProjectFile
+   * lookup). Reference only — never a URL, never bytes.
+   */
+  attachment?: AthenaTurnAttachment | null;
+  /**
    * Idempotency anchor for the exchange (chat idempotency key or request
    * id). Turn dedupe keys derive from it, so a retried chat request that
    * replays the same key cannot double-persist the exchange.
@@ -102,12 +109,11 @@ export interface PersistChatTurnsInput {
 }
 
 /**
- * Persist one live chat exchange (user turn + Athena turn). Attachment
- * references are intentionally not stored here: chat stored photos are
- * project-file ids whose storage paths are project-prefixed, while the
- * conversation attachment contract is org-prefixed StoredPhotoRef — the
- * turn records channel "photo" and the ids stay in the request/audit
- * trail until that contract is reconciled (see design doc gaps).
+ * Persist one live chat exchange (user turn + Athena turn). A
+ * stored-photo turn carries its reconciled project_photo attachment
+ * reference (ids + generated path, validated at write); inline-photo
+ * turns carry no attachment, since there is no stored object to
+ * reference and bytes are never persisted (S048 minimization).
  */
 export async function persistChatTurns(
   store: AthenaConversationStore,
@@ -119,6 +125,7 @@ export async function persistChatTurns(
     role: "user",
     channel: input.channel,
     text: input.userText.slice(0, ATHENA_TURN_MAX_TEXT_LENGTH),
+    attachment: input.attachment ?? null,
     dictation: input.dictation ?? null,
     clientTurnId: `${input.clientTurnId}:user`,
   });
