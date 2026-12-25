@@ -337,9 +337,11 @@ Rows below are the 15 non-empty labels the API serves.
 CSI division totals across all 107: 02: 9, 03: 6, 04: 2, 06: 21, 07: 21,
 08: 5, 09: 16, 11: 1, 12: 3, 22: 5, 23: 4, 26: 5, 31: 4, 32: 4.
 Fourteen CSI divisions are represented. NAHB phase 6000 (Completion and
-Inspection) has **zero** recipes — the only structurally empty phase; whether
-it is in scope is an open question for the founder (see the S11 coverage-gap
-assessment, issue #518).
+Inspection) has **zero** recipes — the only structurally empty phase.
+**Founder decision (Billy, 2026-12-24): phase 6000 is out of scope for
+v1.** It is intentionally empty, not a coverage gap to fill in v1, and
+the Athena assembly advisory (below) excludes phase-6000 recipes even
+if any are added before that decision changes.
 
 This is a working residential catalog, not a claim of comprehensive residential
 scope. Catalog expansion remains qualified-estimator work with versioned recipe
@@ -359,3 +361,25 @@ official pricing source.
 
 
 Because Vercel's current web project emits `tradeos-costbook-<deployment>-<scope>.vercel.app` for both preview and production, the workflow only sets `TRADEOS_AGENT_DEPLOYMENT_ATTESTED=true` after the independent S027 inspection has verified Preview target, exact SHA, branch-scoped non-production Supabase identity, and runner authorization. Bare production/main aliases remain refused.
+
+## Takeoff connection + Athena advisory (issue #518, dark)
+
+S065 connected a persisted takeoff line to an *installed* assembly and,
+after review, explicitly into an estimate. The remaining connection —
+an unmapped takeoff line to the catalog itself — is
+`app/modules/athena-assembly-advisory/advisory.ts`, exposed read-only at
+`POST /api/v1/athena/assembly-advisory/takeoff-line` and dark behind
+`ATHENA_ASSEMBLY_ADVISORY_ENABLED` (default off, 404 while off). It
+loads the stored line tenant-scoped and suggests only installable
+recipes whose output family matches the line under the measurement
+contract (exact SF/SQ/SY conversion is the only cross-unit case),
+excluding phase 6000 (out of scope v1, above) and install-blocked
+recipes. Suggestions are ask-first with the D2 label verbatim
+("unverified — reference data, confirm before quoting"),
+`customerFacing: false`, and `autoInstall`/`autoMap`/`autoApply`
+literally false: acceptance runs the existing reviewed Costbook
+install, takeoff mapping, takeoff review, and explicit application —
+the advisory itself installs, maps, prices, and writes nothing, and a
+suggestion must never become a customer-facing claim without that
+review. Enablement still owes staging proof and a UI surface; the
+endpoint alone does not enable anything in production.
