@@ -189,6 +189,8 @@ describe("stored project-photo resolution (#870)", () => {
     big[big.length - 2] = 0xff; big[big.length - 1] = 0xd9;
     await expect(resolve(photoFile(), async () => big)).rejects.toMatchObject({
       code: "extraction_photo_too_large",
+      // Actionable: states the ~0.5 MB budget and both workarounds.
+      message: expect.stringMatching(/0\.5 MB.*smaller JPEG copy.*Note text/),
     });
     await expect(resolve(photoFile(), async () => null)).rejects.toMatchObject({
       code: "extraction_photo_not_found",

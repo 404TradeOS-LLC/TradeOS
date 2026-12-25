@@ -157,7 +157,7 @@ export async function resolveProjectPhotoForIntake(
   if (photoBase64.length > ATHENA_PHOTO_MAX_BASE64_CHARS) {
     throw new MaterialIntakeExtractionError(
       "extraction_photo_too_large",
-      "This photo is too large for material intake. Attach a smaller JPEG.",
+      "This photo is too large for material intake (over about 0.5 MB). Attach a smaller JPEG copy, or use Note text instead.",
     );
   }
   return { source: input.source, photoBase64 };
