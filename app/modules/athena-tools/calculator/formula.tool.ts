@@ -8,7 +8,7 @@
 // execute() refuses. Computation additionally requires the contractor
 // to have confirmed the exact inputs (ask-first). Registration alone
 // can never compute; staging proof + Billy's word precede enablement.
-// Working defaults pending Billy confirmation: global flag only (no
+// Defaults approved by Billy 2026-12-25: global flag only (no
 // per-org opt-in), ask-first hard gate kept, chat-summary result only
 // (no calculator card / estimate-draft handoff), money formulas get
 // the same banner/review treatment as all 31.

@@ -74,11 +74,11 @@ nothing). Every outcome carries banner + D2, `requiresReview`,
 `evaluateFormula` still refuses unconditionally. Pinned by
 `app/tests/formula-wiring.test.ts`.
 
-Working defaults (Forge recommendations, **pending Billy
-confirmation**, nothing enabled): one global flag only (no per-org
-opt-in); ask-first hard gate kept; chat-summary result only (no
-calculator card, no estimate-draft handoff without review); money
-formulas get the same banner/review treatment as all 31.
+Defaults **approved by Billy 2026-12-25** (nothing enabled): one
+global flag only (no per-org opt-in); ask-first hard gate kept;
+chat-summary result only (no calculator card, no estimate-draft
+handoff without review); money formulas get the same banner/review
+treatment as all 31.
 
 ## Next slices
 
