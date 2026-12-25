@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   billMilestoneAction,
   markMilestoneDueAction,
+  splitMilestoneAction,
   waiveMilestoneAction,
 } from "@/app/actions/payment-terms";
 import { Button } from "@/components/ui/button";
@@ -27,12 +28,15 @@ function MilestoneActions({ projectId, milestone }: { projectId: string; milesto
   const [billState, billAction, billPending] = useActionState(billMilestoneAction, undefined);
   const [dueState, dueAction, duePending] = useActionState(markMilestoneDueAction, undefined);
   const [waiveState, waiveAction, waivePending] = useActionState(waiveMilestoneAction, undefined);
-  const error = billState?.error ?? dueState?.error ?? waiveState?.error;
+  const [splitState, splitAction, splitPending] = useActionState(splitMilestoneAction, undefined);
+  const error = billState?.error ?? dueState?.error ?? waiveState?.error ?? splitState?.error;
   const billable = !milestone.invoiceId && milestone.status !== "waived" && milestone.amountCents > 0;
   const markable = milestone.status === "scheduled";
   const waivable = ["scheduled", "due"].includes(milestone.status);
+  const splittable =
+    waivable && !milestone.invoiceId && milestone.amountCents > 1 && !milestone.changeOrderId;
 
-  if (!billable && !markable && !waivable) return null;
+  if (!billable && !markable && !waivable && !splittable) return null;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
@@ -55,6 +59,24 @@ function MilestoneActions({ projectId, milestone }: { projectId: string; milesto
           </form>
         )}
       </div>
+      {splittable && (
+        <form action={splitAction} className="flex gap-2">
+          <input type="hidden" name="projectId" value={projectId} />
+          <input type="hidden" name="milestoneId" value={milestone.id} />
+          <Input
+            name="firstAmount"
+            type="number"
+            min="0.01"
+            step="0.01"
+            placeholder="First part $"
+            aria-label={`First part amount to split from ${milestone.label}`}
+            className="h-9"
+          />
+          <Button type="submit" size="sm" variant="ghost" disabled={splitPending}>
+            {splitPending ? "Splitting…" : "Split"}
+          </Button>
+        </form>
+      )}
       {waivable && (
         <form action={waiveAction} className="flex gap-2">
           <input type="hidden" name="projectId" value={projectId} />

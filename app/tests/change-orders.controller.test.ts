@@ -136,18 +136,19 @@ describe("change-order create controller", () => {
     expect(serviceInstance.create.mock.calls[0][0]).not.toHaveProperty("amount");
   });
 
-  it("rejects a negative amount before the service layer", async () => {
-    await expect(
-      changeOrdersController.create(
-        createRequestFor("owner", {
-          projectId: "11111111-1111-4111-8111-111111111111",
-          description: "Scope bump",
-          amount: -5,
-        }),
-        response() as never
-      )
-    ).rejects.toThrow();
-    expect(serviceInstance.create).not.toHaveBeenCalled();
+  it("passes a negative amount through as a credit change order (S102 D6)", async () => {
+    serviceInstance.create.mockResolvedValue({ id: "co-credit", status: "draft", amount: -500 });
+    const res = response();
+    await changeOrdersController.create(
+      createRequestFor("owner", {
+        projectId: "11111111-1111-4111-8111-111111111111",
+        description: "Remove scope",
+        amount: -500,
+      }),
+      res as never
+    );
+    expect(serviceInstance.create).toHaveBeenCalledWith(expect.objectContaining({ amount: -500 }));
+    expect(res.status).toHaveBeenCalledWith(201);
   });
 
   it("denies technician create before the service layer", async () => {

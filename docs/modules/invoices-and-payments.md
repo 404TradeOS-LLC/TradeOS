@@ -355,3 +355,16 @@ org-wide (deposit first) for invoices-queue/Today visibility, and invoice
 queue items carry milestone kind/label so a billed deposit stays called
 out. Listing/billing never auto-sends or collects. No collection/self-pay
 in S102 (S103, hard-gated).
+
+Lane B gaps (2026-12-25, local/unpushed, no migration): milestone split
+(`POST /billing-milestones/:id/split`, cent-exact, total preserved,
+CO/credit/invoiced rows refused), clear org defaults
+(`DELETE /settings/payment-terms-defaults`, idempotent), dark fixed-date
+cron sweep (`GET /api/cron/payment-terms-fixed-date`, flag
+`PAYMENT_TERMS_FIXED_DATE_CRON_ENABLED` default off, no vercel.json entry
+until staging proof), and credit change orders end to end (negative
+create amount / negative line-item unitCost; approval appends the
+negative adjustment milestone, plan total nets it, estimate-derived
+invoicing still excludes non-positive CO charges so a credit is never
+billed as a charge; a project with no billing plan records the credit CO
+with no milestone to net against).

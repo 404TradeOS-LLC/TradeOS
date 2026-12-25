@@ -51,6 +51,32 @@ export async function markMilestoneDueAction(
   return milestoneAction(formData, "mark-due");
 }
 
+export async function splitMilestoneAction(
+  _prev: FormActionState,
+  formData: FormData,
+): Promise<FormActionState> {
+  const token = await getSessionToken();
+  const projectId = String(formData.get("projectId") ?? "");
+  const milestoneId = String(formData.get("milestoneId") ?? "");
+  const firstAmount = Number(String(formData.get("firstAmount") ?? "").trim());
+  if (!projectId || !milestoneId) return { error: "Milestone is missing." };
+  if (!Number.isFinite(firstAmount) || firstAmount <= 0) {
+    return { error: "Enter the first part amount to split off." };
+  }
+  try {
+    await apiFetch(`/api/v1/billing-milestones/${milestoneId}/split`, {
+      method: "POST",
+      token,
+      body: JSON.stringify({ firstAmountCents: Math.round(firstAmount * 100) }),
+    });
+  } catch (err) {
+    logActionError(err, { action: "milestone-split", projectId, milestoneId });
+    return { error: actionErrorMessage(err, { action: "milestone-split", projectId, milestoneId }) };
+  }
+  revalidatePath(`/projects/${projectId}`);
+  return undefined;
+}
+
 export async function waiveMilestoneAction(
   _prev: FormActionState,
   formData: FormData,
@@ -85,4 +111,26 @@ export async function savePaymentTermsDefaultsAction(
   }
   revalidatePath("/settings");
   return { success: "Payment schedule defaults saved. They will prefill new proposals for your review." };
+}
+
+/**
+ * S102 D5: clear org payment-terms defaults. Future proposals stop
+ * pre-filling; existing proposals keep their authored terms.
+ */
+export async function clearPaymentTermsDefaultsAction(
+  _prev: PaymentTermsDefaultsActionState,
+  _formData: FormData,
+): Promise<PaymentTermsDefaultsActionState> {
+  const token = await getSessionToken();
+  try {
+    await apiFetch("/api/v1/settings/payment-terms-defaults", {
+      method: "DELETE",
+      token,
+    });
+  } catch (err) {
+    logActionError(err, { action: "clearPaymentTermsDefaultsAction" });
+    return { error: actionErrorMessage(err, { action: "clearPaymentTermsDefaultsAction" }) };
+  }
+  revalidatePath("/settings");
+  return { success: "Payment schedule defaults cleared. New proposals will start without a prefilled schedule." };
 }

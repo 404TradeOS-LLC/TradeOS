@@ -12,7 +12,8 @@ test("change-order create form has an Amount field so an order can be priced at 
   const source = await readForms();
 
   assert.match(source, /<Label htmlFor="amount">Amount<\/Label>/);
-  assert.match(source, /<Input id="amount" name="amount" type="number" min="0" step="0\.01" placeholder="65\.00" \/>/);
+  assert.match(source, /<Input id="amount" name="amount" type="number" step="0\.01" placeholder="65\.00" \/>/);
+  assert.match(source, /negative amount for a credit change order/);
   assert.match(source, /Creates one line item priced at this amount/);
 });
 
@@ -24,5 +25,5 @@ test("change-order line-item editing is unchanged", async () => {
   assert.match(source, /export function ChangeOrderLineItemForm/);
   assert.match(source, /<Input name="description" placeholder="Line item description" \/>/);
   assert.match(source, /<Input name="quantity" type="number" min="0" step="0\.01" placeholder="Qty" \/>/);
-  assert.match(source, /<Input name="unitCost" type="number" min="0" step="0\.01" placeholder="Unit cost" \/>/);
+  assert.match(source, /<Input name="unitCost" type="number" step="0\.01" placeholder="Unit cost \(negative = credit\)" \/>/);
 });

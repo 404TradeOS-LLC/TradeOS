@@ -17,8 +17,18 @@ import {
   type CopperlineFonts,
 } from "../documents/pdf-copperline";
 
+export interface ContractPdfMilestone {
+  label: string;
+  amountCents: number | null;
+  amountPercent: number | null;
+  dueTrigger: string | null;
+  dueDate: string | null;
+}
+
 interface ContractForPdf {
   status: string;
+  paymentMilestones?: ContractPdfMilestone[];
+  paymentTermsNote?: string | null;
   termsText: string;
   contractAmount?: number | null;
   scopeOfWork?: string | null;
@@ -60,6 +70,7 @@ export async function renderContractPdf(contract: ContractForPdf, opts: { brand:
     }
     drawDatumNavigation(doc, fonts, contract);
     drawScopeAndFinancial(doc, fonts, contract);
+    drawPaymentSchedule(doc, fonts, contract);
     drawTermsAndAction(doc, fonts, contract);
     drawSignatureBlocks(doc, brand, fonts, contract);
     drawTrustFooter(doc, brand, fonts);
@@ -167,6 +178,40 @@ function drawScopeAndFinancial(doc: any, fonts: CopperlineFonts, contract: Contr
   // short scope stays on the first page: continue below the taller of
   // the scope text and the financial panel.
   doc.y = (doc.page === startPage ? Math.max(scopeEndY, top + financialHeight) : scopeEndY) + 12;
+}
+
+/**
+ * Payment schedule (S102): the milestone snapshot frozen at contract
+ * creation, rendered whole-dollar like the proposal/portal customer
+ * surfaces (2026-12-21 decision; cent-exact ledger stays API-side).
+ * Absent snapshot (legacy contract) renders nothing — no invented rows.
+ */
+function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, contract: ContractForPdf): void {
+  const milestones = contract.paymentMilestones ?? [];
+  const note = contract.paymentTermsNote?.trim() ? contract.paymentTermsNote.trim() : null;
+  if (milestones.length === 0 && !note) return;
+  drawSectionHeading(doc, fonts, "Payment schedule", 60);
+  const { left, right } = bounds(doc);
+  for (const milestone of milestones) {
+    const amount =
+      milestone.amountCents !== null
+        ? `$${(Math.sign(milestone.amountCents) * Math.floor((Math.abs(milestone.amountCents) + 50) / 100)).toLocaleString("en-US")}`
+        : `${milestone.amountPercent ?? 0}%`;
+    const due = milestone.dueTrigger
+      ? ` (${milestone.dueTrigger.replaceAll("_", " ")}${milestone.dueDate ? ` ${milestone.dueDate}` : ""})`
+      : "";
+    ensureSpace(doc, 22);
+    const y = doc.y;
+    doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text(`${milestone.label}${due}`, left, y, { width: right - left - 110 });
+    doc.font(fonts.bodyBold).fontSize(10).fillColor(COPPERLINE_INK).text(amount, left, y, { align: "right", width: right - left });
+    doc.y = Math.max(doc.y, y + 16);
+    doc.moveDown(0.3);
+  }
+  if (note) {
+    doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_MUTED).text(note, left, doc.y, { lineGap: 3 });
+    doc.fillColor(COPPERLINE_INK);
+  }
+  doc.moveDown(1);
 }
 
 /**

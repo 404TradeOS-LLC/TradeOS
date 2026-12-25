@@ -56,6 +56,8 @@ related_code:
 
 Billy approved (2026-12-21, after reviewing the Joist app) queueing three competitive-parity sprints in Phase 16 of `docs/SPRINT_BACKLOG.md`, all PLANNED: S101 guided first-run tour (estimate→proposal send→invoice→job, skippable; deps S048, S058), S102 deposit + payment-schedule terms on estimate/proposal (deps S054, S058; portal rounded-dollar display, cent-exact ledger), S103 portal online payments (deps S058, S102; provider decision is Billy's, design/sandbox only — no live payment activation or customer money without his explicit word). Costbook/Athena differentiators preserved; no feature-tier paywall gating. Sprint-count invariants updated 100→103. S058 remains sole READY.
 
+Lane B Dec 25 (local/unpushed): S102 gaps built dark/additive (split, clear-defaults, fixed-date cron flag-off, credit COs, contract-PDF milestone snapshot) and the S050 readiness contract written; S050 remains PLANNED behind S048 DONE (founder PENDING rows) and the sole-READY slot (S094).
+
 ## Required app build memory
 
 The required Verify repository app build, app typecheck, and integration-test step use a 4 GiB Node heap limit after repeat heap exhaustion on the default runner. Changes to the workflow exercise the app jobs. Dependency audit, unit tests and integration remain required.
