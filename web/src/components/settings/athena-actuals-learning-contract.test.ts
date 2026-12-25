@@ -8,11 +8,13 @@ function source(path: string) {
 
 test("notice actions are equal weight and record acknowledgement choice", async () => {
   const notice = await source("../shared/athena-actuals-notice.tsx");
-  const buttons = notice.match(/variant="outline"\s+className="min-h-11 flex-1 sm:flex-none"/g);
+  const buttons = notice.match(/variant="outline"\s+className="min-h-11 w-full sm:w-auto"/g);
   assert.equal(buttons?.length, 2, "keep-on and turn-off share variant and size");
   assert.match(notice, /acknowledge\("keep_on"\)/);
   assert.match(notice, /acknowledge\("turn_off"\)/);
   assert.match(notice, /actualsNoticeVisible\(status\)/);
+  // 390px: side-by-side nowrap buttons clip the keep-on label; stack them.
+  assert.match(notice, /flex flex-col gap-3 sm:flex-row/);
 });
 
 test("notice mounts in the app shell; panel mounts in Settings AI section", async () => {

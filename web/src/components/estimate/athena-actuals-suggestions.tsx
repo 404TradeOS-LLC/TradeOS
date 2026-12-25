@@ -89,7 +89,7 @@ export function AthenaActualsVarianceHeadsUps({
   if (dismissed || headsUps.length === 0) return null;
   return (
     <div
-      className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-muted/20 p-3 text-sm"
+      className="flex flex-wrap items-center gap-3 rounded-lg border border-border/70 bg-muted/20 p-3 text-sm"
       role="status"
       aria-label="Athena history heads-up"
     >

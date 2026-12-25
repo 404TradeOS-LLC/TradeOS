@@ -75,11 +75,11 @@ export function AthenaActualsNotice() {
       {errorMessage ? (
         <p className="mt-3 text-sm text-destructive" role="alert">{errorMessage}</p>
       ) : null}
-      <div className="mt-4 flex flex-wrap gap-3">
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         <Button
           type="button"
           variant="outline"
-          className="min-h-11 flex-1 sm:flex-none"
+          className="min-h-11 w-full sm:w-auto"
           disabled={busy}
           onClick={() => void acknowledge("keep_on")}
         >
@@ -88,7 +88,7 @@ export function AthenaActualsNotice() {
         <Button
           type="button"
           variant="outline"
-          className="min-h-11 flex-1 sm:flex-none"
+          className="min-h-11 w-full sm:w-auto"
           disabled={busy}
           onClick={() => void acknowledge("turn_off")}
         >

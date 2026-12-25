@@ -97,7 +97,7 @@ export function AthenaActualsCloseoutPrompt({
       <CardContent className="grid gap-4">
         {pending.map((job) => (
           <div key={job.id} className="grid gap-3">
-            <p className="text-sm font-medium text-foreground">
+            <p className="text-sm font-medium break-words text-foreground">
               {job.title} #{job.jobNumber}
             </p>
             {messages[job.id] ? (
