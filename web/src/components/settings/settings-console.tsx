@@ -39,6 +39,7 @@ import {
   type SettingsStatusItem,
 } from "./settings-schema";
 import { AthenaOrganizationPolicy } from "./athena-organization-policy";
+import { AthenaActualsLearningPanel } from "./athena-actuals-learning-panel";
 import { PricingPolicyPanel } from "./pricing-policy-panel";
 import { AddMemberForm } from "./add-member-form";
 import { SendInviteForm } from "./send-invite-form";
@@ -973,6 +974,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
 
           {selectedSection.id === "ai" ? <StatusGrid items={[athenaDraftStatus]} /> : null}
           {selectedSection.id === "ai" && initialWorkspaceData.canManageWorkspace ? <AthenaOrganizationPolicy /> : null}
+          {selectedSection.id === "ai" && initialWorkspaceData.canManageWorkspace ? <AthenaActualsLearningPanel /> : null}
 
           {selectedSection.id === "ai" ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">

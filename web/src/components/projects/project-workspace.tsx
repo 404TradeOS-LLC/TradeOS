@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { createEstimateAction, deleteProjectTaskAction, duplicateEstimateAction, rejectChangeOrderAction, updateProjectStatusAction, updateProjectTaskStatusAction, approveChangeOrderAction } from "@/app/actions/projects";
 import { ChangeOrderLineItemForm, ChangeOrderCreateForm } from "@/components/projects/change-order-forms";
+import { AthenaActualsCloseoutPrompt } from "@/components/projects/athena-actuals-closeout-prompt";
 import { CloseoutStartForm, DeleteWarrantyForm, MarkCloseoutReadyForm, PunchItemCreateForm, PunchItemTransitionForm, RecordCloseoutHandoffForm, WarrantyCreateForm } from "@/components/projects/closeout-forms";
 import type { ProjectCloseoutData, ProjectJobExpensesData } from "@/components/projects/workspace-types";
 import { JobExpenseSection } from "@/components/field/job-expense-section";
@@ -849,6 +850,7 @@ function CloseoutTab({
   return (
     <div className="grid gap-6">
       <h2 className="font-heading text-lg font-semibold text-foreground">Closeout and warranty</h2>
+      <AthenaActualsCloseoutPrompt jobs={jobs} />
       {closeout ? (
         checklist ? (
         <Card className="border-border/70">

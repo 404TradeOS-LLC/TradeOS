@@ -39,6 +39,7 @@ import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation"
 import { createEstimatePricingFreshness, markupPromptState, reconcileEstimatePricingResponse, serverPricingState, syncPercentEditorState, syncPricingEditorState, type EstimatePricingFreshness, type PricingMode } from "@/lib/estimate-markup-prompt";
 import { describePricingValues, fetchPricingPolicyResolution, policySuggestionFrom } from "@/lib/pricing-policy";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
+import { AthenaActualsMarkupOption, AthenaActualsVarianceHeadsUps } from "@/components/estimate/athena-actuals-suggestions";
 import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
 
 interface LineItem {
@@ -559,6 +560,11 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
                 Set markup
               </Button>
             )}
+            <AthenaActualsMarkupOption
+              currentMarkupPct={estimate.profitPct ?? 0}
+              applying={applySuggestedMarkup.isPending}
+              onApply={(markupPct) => applySuggestedMarkup.mutate({ kind: "legacy", markupPct })}
+            />
             {prompt.policyUnavailable ? (
               <Button
                 type="button"
@@ -581,6 +587,10 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
           </div>
         );
       })()}
+
+      {estimate.status === "draft" ? (
+        <AthenaActualsVarianceHeadsUps currentMarkupPct={estimate.profitPct ?? 0} />
+      ) : null}
 
       {removeLineItem.isError ? (
         <FeedbackState
