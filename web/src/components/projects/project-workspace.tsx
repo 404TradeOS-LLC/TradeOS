@@ -37,6 +37,10 @@ import {
 import { projectStatuses, getStatusLabel, canTransitionProjectStatus } from "@/domain";
 import { getProjectFieldJobHref } from "@/lib/field-workspace";
 import { buildProjectFileAccessUrl } from "@/lib/project-file-access";
+import {
+  closeoutArtifactStateLabel,
+  closeoutStatusLabel,
+} from "@/lib/closeout-status-labels";
 import { buildSiteVisitCaptureHref, canCaptureSiteVisit } from "@/lib/site-visit-continuity";
 import { isCapturedSiteVisit, latestCapturedSiteVisit, nextScheduledSiteVisit } from "@/lib/site-visit-scheduling";
 import { RescheduleSiteVisitForm, ScheduleSiteVisitCard } from "@/components/projects/site-visit-form";
@@ -793,17 +797,6 @@ export async function ProjectWorkspace({
   }
 }
 
-const CLOSEOUT_STATUS_LABELS: Record<string, string> = {
-  draft: "Draft",
-  ready: "Ready",
-  handed_off: "Handed off",
-};
-
-const ARTIFACT_STATE_LABELS: Record<string, string> = {
-  present: "Present",
-  missing: "Missing",
-  not_applicable: "Not applicable",
-};
 
 function CloseoutTab({
   project,
@@ -864,7 +857,7 @@ function CloseoutTab({
                     : "Draft — work through the checklist and punch list below."}
               </p>
             </div>
-            <StatusBadge status={CLOSEOUT_STATUS_LABELS[closeout.status] ?? closeout.status} />
+            <StatusBadge status={closeoutStatusLabel(closeout.status)} />
           </CardHeader>
           <CardContent className="grid gap-4">
             <InfoPairs
@@ -883,7 +876,7 @@ function CloseoutTab({
                   checklistArtifacts.map((artifact) => (
                     <div key={artifact.key} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 p-4">
                       <span className="text-sm font-medium text-foreground">{artifact.label}</span>
-                      <StatusBadge status={ARTIFACT_STATE_LABELS[artifact.state] ?? artifact.state} />
+                      <StatusBadge status={closeoutArtifactStateLabel(artifact.state)} />
                     </div>
                   ))
                 )}
