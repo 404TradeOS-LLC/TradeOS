@@ -242,7 +242,7 @@ or production config changed, and no migration or schema change was made.
 | # | Candidate | Status |
 | --- | --- | --- |
 | C0 | Keyword classifier — the incumbent (`app/modules/athena-router/classifier.ts`, strategy `keyword_classifier`); deterministic word-boundary matching, no model call | Measured (baseline below) |
-| C1 | Model-routed intent classification through the current provider (Gemini, `gemini-3.5-flash-lite`) as a second `AthenaRoutingStrategy` in the same `routeAthenaRequest` seam | Designed, not implemented, not scored |
+| C1 | Model-routed intent classification through the current provider (Gemini, `gemini-3.5-flash-lite`), scored eval-only through the async candidate harness (`app/modules/athena-eval/routingCandidate.ts`) — not a production `AthenaRoutingStrategy`, whose synchronous seam cannot host a model call | Harness built Dec 25, 2026; not yet scored live (no key in lane environments) |
 | C2 | A second provider's model as a routing candidate | No candidate named — no second provider adapter exists in the repo (only Fake, Disabled, and Gemini in `app/modules/athena-kernel/provider.ts`). Naming one is a future decision, not this lane's. |
 
 ### Task sets
@@ -369,7 +369,7 @@ execution. RO-044 covers gap 7 and classifies direct permit filing as a
 high-risk change. The benchmark measures 44/44 on intent, risk, and context selection.
 The floor stays 1.0.
 
-### Live-scoring design (next step, not run)
+### Live-scoring design (harness built Dec 25, 2026; live run not yet run)
 
 When C1 is scored live, the run stays inside the existing Gemini $1/day
 spend cap with no cap change, uses the same RO case set plus the grown
@@ -377,8 +377,36 @@ routing set, and reports intent / risk-hint / context-intents accuracy
 with n + 95% intervals beside the deterministic numbers — live numbers
 are supplemental, never the gate, and a live run that exceeds the cap or
 falls below the deterministic floor stops and is recorded as blocked, not
-retried with a bigger budget. Implementing C1 as a routing strategy and running
-that comparison is the next step after this lane.
+retried with a bigger budget.
+
+C1 is deliberately NOT implemented as a production routing strategy:
+`AthenaRoutingStrategy.route` is synchronous, so a model candidate cannot
+plug into `routeAthenaRequest` without an async refactor of the router and
+every caller. Instead the comparison runs through an eval-only harness
+(`app/modules/athena-eval/routingCandidate.ts`, Dec 25, 2026): an async
+candidate interface inside athena-eval that scores any candidate on the
+same 44 `EVAL_ROUTING_CASES` with the same metrics, applies the decision
+rule above (strictly higher intent accuracy AND non-overlapping 95%
+intervals — while C0 is 44/44 a candidate can at best tie), and stops
+before starting a new case once cumulative estimated spend reaches the
+budget. Scoring C0 through the harness reproduces the deterministic gate
+exactly (44/44 intent at the 1.0 floor, case-by-case parity asserted in
+`app/tests/athena-eval-routing-candidate.test.ts`, which runs inside
+`npm run athena:eval`). Malformed model answers and provider errors score
+the case wrong and stay in n; there is no per-case retry, so spend is
+never burned invisibly. Nothing outside athena-eval, its tests, and the
+manual script imports the harness; production routing is unchanged.
+
+The live run itself is manual and fail-closed
+(`app/scripts/athena-routing-live-eval.ts`,
+`ATHENA_ROUTING_LIVE_EVAL=1 npm run athena:eval:routing-live` from
+`app/`): it refuses without the explicit opt-in and a `GEMINI_API_KEY` in
+the environment (lane/CI environments have no key — it lives only on
+Vercel env vars), the budget may only be set at or below the parsed daily
+cap, and a budget-truncated run exits as blocked. The next step is
+running that comparison once in an environment that has the key and
+recording the supplemental numbers here; no routing change follows
+without the recorded decision.
 
 ## AIQ-02 contractor benchmark baseline
 
