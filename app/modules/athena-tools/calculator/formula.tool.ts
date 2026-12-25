@@ -1,12 +1,17 @@
 // Athena formula-registry tool (wiring slice, prep Dec 24, 2026 — DARK).
 //
 // Billy approved all 31 registry definitions as written on 2026-12-24.
-// This tool is deliberately NOT registered in
-// createProductionAthenaToolRegistry and not routed: registration is a
-// later slice gated on staging proof. Even if registered early, the
-// service refuses unless ATHENA_FORMULA_REGISTRY_ENABLED is on
-// (default OFF) AND the contractor has confirmed the exact inputs
-// (ask-first). Registration alone can never compute.
+// Registered in createProductionAthenaToolRegistry (Dec 25 prep) but
+// DARK and not routed/planner-exposed: the global
+// ATHENA_FORMULA_REGISTRY_ENABLED flag defaults OFF, and while off the
+// tool is undiscoverable (requiredFeatureFlags), dispatch-blocked, and
+// execute() refuses. Computation additionally requires the contractor
+// to have confirmed the exact inputs (ask-first). Registration alone
+// can never compute; staging proof + Billy's word precede enablement.
+// Working defaults pending Billy confirmation: global flag only (no
+// per-org opt-in), ask-first hard gate kept, chat-summary result only
+// (no calculator card / estimate-draft handoff), money formulas get
+// the same banner/review treatment as all 31.
 //
 // Read-only by construction: no record is saved, nothing is priced
 // into an estimate, nothing faces a customer, nothing is sent. Every
@@ -24,7 +29,10 @@ import {
   evaluateFormulaApproved,
   type FormulaEvaluationResult,
 } from "../../formula-registry/evaluation";
-import { isAthenaFormulaRegistryEnabled } from "../../athena-kernel/flags";
+import {
+  ATHENA_FORMULA_REGISTRY_FEATURE_FLAG,
+  isAthenaFormulaRegistryEnabled,
+} from "../../athena-kernel/flags";
 
 export const FORMULA_TOOL_ID = "tradeos.athena.tools.calculator.evaluate-formula";
 
@@ -85,7 +93,7 @@ export function createFormulaTool(
     timeoutMs: 5_000,
     idempotency: "not_supported",
     compensationPolicy: "none",
-    requiredFeatureFlags: ["athena-formula-registry"],
+    requiredFeatureFlags: [ATHENA_FORMULA_REGISTRY_FEATURE_FLAG],
     inputSchema: formulaToolInputSchema,
     async execute(input, _aiContext, execution) {
       const result = evaluateFormulaApproved(input.formulaId, input.inputs, {

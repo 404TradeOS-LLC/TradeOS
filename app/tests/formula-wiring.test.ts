@@ -2,8 +2,10 @@
 // Pins: flag-off refuses all 31 with no value; ask-first needs_input
 // computes nothing; flag-on + confirmed inputs computes all 31 worked
 // examples with banner + D2 + review-only + do-not-size; guards still
-// reject; sizing/unknown ids refuse; the Athena tool is NOT in the
-// production registry; foundation evaluateFormula still refuses.
+// reject; sizing/unknown ids refuse; the Athena tool is registered
+// DARK (undiscoverable while the global flag is off, discoverable
+// only with its required feature flag); foundation evaluateFormula
+// still refuses.
 import { FORMULA_DEFINITIONS } from "../modules/formula-registry/definitions";
 import { evaluateFormulaApproved } from "../modules/formula-registry/evaluation";
 import { evaluateFormula } from "../modules/formula-registry/service";
@@ -19,6 +21,11 @@ import {
 } from "../modules/athena-tools/calculator/formula.tool";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { createAthenaToolRegistry } from "../modules/athena-tool-registry/registry";
+import {
+  ATHENA_FORMULA_REGISTRY_FEATURE_FLAG,
+  athenaToolFeatureFlags,
+} from "../modules/athena-kernel/flags";
 
 const EXECUTION = {
   executionId: "exec-1",
@@ -129,18 +136,38 @@ describe("approved evaluation path (dark)", () => {
   });
 });
 
-describe("Athena formula tool contract (unregistered, dark)", () => {
-  test("is NOT registered in the production registry (dark pin)", () => {
-    // Source pin instead of importing the registry graph: registration
-    // is a later, staging-proof-gated slice, so neither the tool id nor
-    // its module may appear in the production registry module.
+describe("Athena formula tool contract (registered, dark)", () => {
+  test("registered but undiscoverable while the global flag is off", () => {
+    // Source pin for production registration (importing the full
+    // production registry graph OOMs ts-jest in this lane; the
+    // assign-crew contract suite covers that graph in CI), plus a
+    // live discover() proof on an isolated registry holding the tool.
     const registrySource = readFileSync(
       join(__dirname, "../modules/athena-tools/registry.ts"),
       "utf8",
     );
-    expect(registrySource).not.toContain(FORMULA_TOOL_ID);
-    expect(registrySource).not.toContain("calculator/formula.tool");
-    expect(registrySource).not.toContain("createFormulaTool");
+    expect(registrySource).toContain("calculator/formula.tool");
+    expect(registrySource).toContain("createFormulaTool()");
+    const registry = createAthenaToolRegistry();
+    registry.register(createFormulaTool());
+    // Resolvable (registered) yet invisible to discovery without the
+    // required feature flag — the kernel grants that flag only while
+    // ATHENA_FORMULA_REGISTRY_ENABLED is on (default OFF).
+    expect(registry.resolve(FORMULA_TOOL_ID, "1.0.0").outcome).toBe("found");
+    const dark = registry.discover({ role: "owner", featureFlags: athenaToolFeatureFlags({} as NodeJS.ProcessEnv) });
+    expect(dark.map((tool) => tool.id)).not.toContain(FORMULA_TOOL_ID);
+    expect(athenaToolFeatureFlags({} as NodeJS.ProcessEnv)).toEqual([]);
+    expect(
+      athenaToolFeatureFlags({ ATHENA_FORMULA_REGISTRY_ENABLED: "yes" } as NodeJS.ProcessEnv),
+    ).toEqual([]);
+    const lit = registry.discover({
+      role: "owner",
+      featureFlags: athenaToolFeatureFlags({
+        ATHENA_FORMULA_REGISTRY_ENABLED: "true",
+      } as NodeJS.ProcessEnv),
+    });
+    expect(lit.map((tool) => tool.id)).toContain(FORMULA_TOOL_ID);
+    expect(ATHENA_FORMULA_REGISTRY_FEATURE_FLAG).toBe("athena-formula-registry");
   });
 
   test("schema admits only the 31 approved ids and no extra fields", () => {

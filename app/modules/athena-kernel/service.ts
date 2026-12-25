@@ -871,7 +871,12 @@ export class AthenaKernelService {
                 permissionDecision: stepDecision,
                 approvalId: input.approvalId,
                 idempotencyKey: input.idempotencyKey,
-                featureFlags: athenaToolFeatureFlags(),
+                // Global-flag working default: the formula tool's
+                // required feature flag is granted only while
+                // ATHENA_FORMULA_REGISTRY_ENABLED is on (default OFF =
+                // dispatch-blocked). No other tool declares required
+                // flags, so this is a no-op for the rest of the registry.
+                featureFlags: athenaToolFeatureFlags(env),
                 clientSignal: controller.signal,
               }
             );

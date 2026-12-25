@@ -61,18 +61,29 @@ must not be imported.
 
 `evaluation.ts` is the approved evaluation path and
 `athena-tools/calculator/formula.tool.ts` the Athena tool contract,
-built dark following the web-research pattern: the tool is **not**
-registered or routed, `ATHENA_FORMULA_REGISTRY_ENABLED` defaults OFF
-(flag-off refuses all 31, no value), and computation additionally
-requires ask-first confirmed inputs (unconfirmed returns
-`needs_input` with required inputs/units, computes nothing). Every
-outcome carries banner + D2, `requiresReview`, `customerFacing:
-false`, and the do-not-size rule. `evaluateFormula` still refuses
-unconditionally. Pinned by `app/tests/formula-wiring.test.ts`.
+built dark following the web-research pattern. As of Dec 25 prep the
+tool **is registered** in the production registry but remains dark
+and unrouted (no planner intent selects it):
+`ATHENA_FORMULA_REGISTRY_ENABLED` defaults OFF, and while off the
+tool is undiscoverable (`requiredFeatureFlags`), dispatch-blocked,
+and `execute()` refuses all 31 with no value. Computation
+additionally requires ask-first confirmed inputs (unconfirmed
+returns `needs_input` with required inputs/units, computes
+nothing). Every outcome carries banner + D2, `requiresReview`,
+`customerFacing: false`, and the do-not-size rule.
+`evaluateFormula` still refuses unconditionally. Pinned by
+`app/tests/formula-wiring.test.ts`.
+
+Working defaults (Forge recommendations, **pending Billy
+confirmation**, nothing enabled): one global flag only (no per-org
+opt-in); ask-first hard gate kept; chat-summary result only (no
+calculator card, no estimate-draft handoff without review); money
+formulas get the same banner/review treatment as all 31.
 
 ## Next slices
 
-1. Register/route the tool + result-card UX (visible inputs/result).
-2. Staging proof (signed-in, synthetic org), then production
-   enablement by flag; per-formula version withdrawal / registry
-   flag-off as rollback.
+1. Planner routing/intent + confirm-inputs affordance feeding
+   `inputsConfirmed` (chat summary carries visible inputs/result).
+2. Staging proof (signed-in, synthetic org, flag on staging only),
+   then production enablement by flag on Billy's word; per-formula
+   version withdrawal / flag-off as rollback.
