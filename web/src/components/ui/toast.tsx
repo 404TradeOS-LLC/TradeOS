@@ -18,7 +18,9 @@ import { cn } from "@/lib/utils";
  * then call useToastManager().add({ title, description, type }) anywhere
  * below it. Types map to existing semantic tokens only; copper is the
  * default accent, never a new color. Toasts sit above the Control Dock
- * clearance token so they never hide under mobile navigation.
+ * clearance token so they never hide under it: the dock is the primary
+ * navigation below 1900px (390 and 1440 alike, app-nav.tsx), so the
+ * clearance only drops at min-[1900px], matching the settings toast stack.
  */
 function ToastList() {
   const { toasts } = ToastPrimitive.useToastManager();
@@ -53,7 +55,7 @@ function ToastProvider({ children, ...props }: ComponentProps<typeof ToastPrimit
       <ToastPrimitive.Portal>
         <ToastPrimitive.Viewport
           data-slot="toast-viewport"
-          className="pointer-events-none fixed right-4 bottom-[var(--control-dock-clearance)] z-[60] flex w-[calc(100%-2rem)] max-w-sm flex-col gap-2 outline-none sm:bottom-4"
+          className="pointer-events-none fixed right-4 bottom-[var(--control-dock-clearance)] z-[60] flex w-[calc(100%-2rem)] max-w-sm flex-col gap-2 outline-none min-[1900px]:bottom-4"
         >
           <ToastList />
         </ToastPrimitive.Viewport>

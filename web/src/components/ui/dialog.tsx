@@ -54,7 +54,7 @@ function DialogContent({ className, children, showCloseButton = true, ...props }
   );
 }
 function DialogTitle({ className, ...props }: ComponentProps<typeof DialogPrimitive.Title>) {
-  return <DialogPrimitive.Title data-slot="dialog-title" className={cn("font-heading text-base font-semibold text-foreground", className)} {...props} />;
+  return <DialogPrimitive.Title data-slot="dialog-title" className={cn("pr-10 font-heading text-base font-semibold text-foreground", className)} {...props} />;
 }
 function DialogDescription({ className, ...props }: ComponentProps<typeof DialogPrimitive.Description>) {
   return <DialogPrimitive.Description data-slot="dialog-description" className={cn("text-sm text-muted-foreground", className)} {...props} />;

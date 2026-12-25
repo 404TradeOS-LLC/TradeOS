@@ -35,7 +35,7 @@ function SheetContent({ className, children, side = "right", showCloseButton = t
       <DialogPrimitive.Popup
         data-slot="sheet-content"
         data-side={side}
-        className={cn("fixed z-50 flex flex-col gap-4 overflow-y-auto border-border/70 bg-card p-5 text-card-foreground shadow-(--elev-4) outline-none transition-transform duration-(--dur-3) ease-(--ease-emphasized)", sideClasses[side], className)}
+        className={cn("fixed z-50 flex flex-col gap-4 overflow-y-auto border-border/70 bg-card px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] text-card-foreground shadow-(--elev-4) outline-none transition-transform duration-(--dur-3) ease-(--ease-emphasized)", sideClasses[side], className)}
         {...props}
       >
         {children}
@@ -49,7 +49,7 @@ function SheetContent({ className, children, side = "right", showCloseButton = t
   );
 }
 function SheetTitle({ className, ...props }: ComponentProps<typeof DialogPrimitive.Title>) {
-  return <DialogPrimitive.Title data-slot="sheet-title" className={cn("font-heading text-base font-semibold text-foreground", className)} {...props} />;
+  return <DialogPrimitive.Title data-slot="sheet-title" className={cn("pr-10 font-heading text-base font-semibold text-foreground", className)} {...props} />;
 }
 function SheetDescription({ className, ...props }: ComponentProps<typeof DialogPrimitive.Description>) {
   return <DialogPrimitive.Description data-slot="sheet-description" className={cn("text-sm text-muted-foreground", className)} {...props} />;
