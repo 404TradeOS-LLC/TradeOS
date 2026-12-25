@@ -35,7 +35,7 @@ function row(overrides: Record<string, unknown> = {}) {
 }
 
 describe("tour definition (S101)", () => {
-  it("maps eight steps with stable ids; deposit step inactive until S102", () => {
+  it("maps eight steps with stable ids, all active since S102 shipped", () => {
     expect(FIRST_RUN_TOUR_STEPS.map((s) => s.id)).toEqual([
       "welcome",
       "project",
@@ -46,8 +46,9 @@ describe("tour definition (S101)", () => {
       "invoice-payments",
       "job",
     ]);
-    expect(activeTourSteps()).toHaveLength(7);
-    expect(isActiveTourStepId("deposit-schedule")).toBe(false);
+    expect(activeTourSteps()).toHaveLength(8);
+    expect(isActiveTourStepId("deposit-schedule")).toBe(true);
+    expect(FIRST_RUN_TOUR_STEPS.find((s) => s.id === "deposit-schedule")?.route).toBe("/settings");
     expect(isActiveTourStepId("estimate-costbook")).toBe(true);
     expect(isActiveTourStepId(3)).toBe(false);
   });
@@ -136,10 +137,7 @@ describe("tour service (S101)", () => {
     expect(db.userTourState.upsert.mock.calls[1][0].update.startedAt).toEqual(NOW);
   });
 
-  it("refuses an unknown or inactive step id", async () => {
-    await expect(
-      new TourService(db as never).saveProgress(ORG, USER, { currentStep: "deposit-schedule" }),
-    ).rejects.toMatchObject({ statusCode: 400 });
+  it("refuses an unknown step id", async () => {
     await expect(
       new TourService(db as never).saveProgress(ORG, USER, { currentStep: "nope" }),
     ).rejects.toMatchObject({ statusCode: 400 });

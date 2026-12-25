@@ -10,8 +10,9 @@
  *
  * Step ids/routes/anchors mirror `app/modules/tours/types.ts` (the server
  * validates step ids against its copy); a contract test keeps them equal.
- * The deposit-schedule step stays inactive until S102 ships, so v1 runs
- * seven steps. Copy is contractor-plain, names the next real action, and
+ * The deposit-schedule step activated with S102 (#1604) and anchors to
+ * the Settings payment-schedule defaults; all eight steps run. Copy is
+ * contractor-plain, names the next real action, and
  * the estimate step showcases Costbook provenance/staleness labels and
  * Athena scope-to-estimate — never typed totals.
  */
@@ -89,11 +90,11 @@ export const TOUR_STEPS: readonly TourStep[] = [
   },
   {
     id: "deposit-schedule",
-    route: "/projects",
+    route: "/settings",
     anchor: "tour-deposit-schedule",
-    active: false,
+    active: true,
     title: "Deposit and payment schedule",
-    body: "Set a deposit and payment schedule on the proposal; on acceptance they carry into the invoice plan.",
+    body: "Set your usual deposit and milestone schedule here once; new proposals start prefilled with it for you to review — nothing is applied to a customer proposal unseen. On acceptance the schedule carries into the project's billing plan.",
   },
   {
     id: "invoice-payments",

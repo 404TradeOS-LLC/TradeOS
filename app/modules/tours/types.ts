@@ -19,7 +19,8 @@
  *   re-offered the tour, including after a tourVersion bump.
  * - D5 re-launch home: Settings -> Help.
  * - D6 eight steps as mapped, Athena its own step; the deposit/schedule
- *   step activates only once S102 ships, so v1 runs seven active steps.
+ *   step activated once S102 shipped (merged #1604, 2026-12-24), so all
+ *   eight steps run.
  */
 
 export const FIRST_RUN_TOUR_KEY = "first-run";
@@ -30,7 +31,7 @@ export const FIRST_RUN_TOUR_KEY = "first-run";
  * re-offers the tour to a terminal-state user (D4); it only records which
  * definition a state row was last written against.
  */
-export const FIRST_RUN_TOUR_VERSION = 1;
+export const FIRST_RUN_TOUR_VERSION = 2;
 
 export type TourStatus =
   | "not_started"
@@ -70,8 +71,10 @@ export interface TourStepDefinition {
 
 /**
  * The eight mapped steps (spec section 4). Step 6 (deposit & schedule)
- * points at the S102 payment-terms section and stays inactive until S102
- * ships; v1 therefore runs seven steps. Routes are real surfaces that
+ * points at the S102 payment-schedule defaults in Settings — the
+ * tenant-universal S102 surface (per-proposal terms are record-scoped,
+ * and the tour never seeds a record to anchor to). Routes are real
+ * surfaces that
  * exist for every tenant, including an empty one: record-scoped surfaces
  * (a specific proposal/invoice/job) are taught from their real doorway
  * (the projects list / dispatch board) because the tour must never seed
@@ -83,8 +86,7 @@ export const FIRST_RUN_TOUR_STEPS: readonly TourStepDefinition[] = [
   { id: "estimate-costbook", route: "/estimates", anchor: "tour-estimate-costbook", active: true },
   { id: "athena-scope", route: "/athena", anchor: "tour-athena-scope", active: true },
   { id: "proposal-send", route: "/projects", anchor: "tour-proposal-send", active: true },
-  // Activates with S102 (deposit + payment-schedule terms on the proposal).
-  { id: "deposit-schedule", route: "/projects", anchor: "tour-deposit-schedule", active: false },
+  { id: "deposit-schedule", route: "/settings", anchor: "tour-deposit-schedule", active: true },
   { id: "invoice-payments", route: "/projects", anchor: "tour-invoice-payments", active: true },
   { id: "job", route: "/dispatch", anchor: "tour-job", active: true },
 ] as const;

@@ -8,7 +8,7 @@ import {
   tourStepIndex,
 } from "./tour.ts";
 
-test("tour maps eight steps; seven active until S102 activates deposit", () => {
+test("tour maps eight steps, all active since S102 shipped", () => {
   assert.deepEqual(
     TOUR_STEPS.map((s) => s.id),
     [
@@ -22,10 +22,12 @@ test("tour maps eight steps; seven active until S102 activates deposit", () => {
       "job",
     ],
   );
-  assert.equal(activeTourSteps().length, 7);
-  assert.equal(activeTourSteps().some((s) => s.id === "deposit-schedule"), false);
-  assert.equal(tourProgressLabel(0), "1 of 7");
-  assert.equal(tourProgressLabel(6), "7 of 7");
+  assert.equal(activeTourSteps().length, 8);
+  const deposit = activeTourSteps().find((s) => s.id === "deposit-schedule");
+  assert.equal(deposit?.route, "/settings");
+  assert.match(deposit?.body ?? "", /nothing is applied to a customer proposal unseen/);
+  assert.equal(tourProgressLabel(0), "1 of 8");
+  assert.equal(tourProgressLabel(7), "8 of 8");
 });
 
 test("every step anchors to a real route that exists in the app", async () => {
@@ -35,10 +37,19 @@ test("every step anchors to a real route that exists in the app", async () => {
     "/estimates": "../app/(app)/estimates/page.tsx",
     "/athena": "../app/(app)/athena/page.tsx",
     "/dispatch": "../app/(app)/dispatch/page.tsx",
+    "/settings": "../app/(app)/settings/page.tsx",
+  };
+  // The deposit anchor lives on the S102 defaults card the Settings page
+  // renders, not in the page file itself.
+  const anchorFiles: Record<string, string> = {
+    "tour-deposit-schedule": "../components/settings/payment-terms-defaults-form.tsx",
   };
   for (const step of TOUR_STEPS) {
     assert.ok(routeFiles[step.route], `step ${step.id} route ${step.route} is not a real surface`);
-    const source = await readFile(new URL(routeFiles[step.route], import.meta.url), "utf8");
+    const source = await readFile(
+      new URL(anchorFiles[step.anchor] ?? routeFiles[step.route], import.meta.url),
+      "utf8",
+    );
     assert.ok(
       (source.includes(`data-tour`) || source.includes(`dataTour`)) && source.includes(step.anchor),
       `step ${step.id} anchor ${step.anchor} missing on ${step.route}`,
@@ -67,8 +78,8 @@ test("copy never invents amounts, customers, or seeded records", () => {
 
 test("resume index resolves by stable id and falls back to step 1", () => {
   assert.equal(tourStepIndex("athena-scope"), 3);
-  assert.equal(tourStepIndex("job"), 6);
-  assert.equal(tourStepIndex("deposit-schedule"), 0);
+  assert.equal(tourStepIndex("job"), 7);
+  assert.equal(tourStepIndex("deposit-schedule"), 5);
   assert.equal(tourStepIndex("gone-in-a-future-version"), 0);
   assert.equal(tourStepIndex(null), 0);
 });
