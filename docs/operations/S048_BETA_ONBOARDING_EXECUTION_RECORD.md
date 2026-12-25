@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-23
+last_verified: 2026-12-25
 source_of_truth: true
 related_docs:
   - docs/architecture/S048_BETA_TENANT_ONBOARDING_PLAN.md
@@ -39,16 +39,16 @@ document.
 | --- | --- |
 | Beta target | Production — `https://api.404tradeos.com` / `https://app.404tradeos.com` |
 | Production SHA at authoring | `355f0ff3` (= `main` `355f0ff3896c5aa6ae85a647e6f8ef0a6350bf7e`), verified live 2026-11-28 ~03:02 EST via `/health` (environment `production`); `/ready` green, database project `kssaceuetdjwfqnbzhly`, schema ok |
-| Production SHA at onboarding | **PENDING — release operator records the exact SHA in service on Dec 1.** If production has moved since authoring, the Dec 1 value governs. |
+| Production SHA at onboarding | Not recorded on Dec 1 and not recoverable — reconciled 2026-12-25 (see Reconciliation 2026-12-25). The authoring SHA above is not asserted as the Dec 1 release. |
 | Staging SHA at authoring | `e99b0c89`, environment `preview` (verified 2026-11-28 ~03:02 EST). Staging is the rehearsal target only, not the beta target. |
-| Rollback target approval | Founder approval recorded 2026-12-21 ~00:40 EST: founder-only dogfooding production state; no tester data loss, invitations paused. **Release-operator confirmation PENDING** — founder approval of the dogfooding state does not identify the rollback deployment; operator confirms the production deployment in service at onboarding and records its exact SHA (row above) before this is confirmed. |
+| Rollback target approval | Founder approval recorded 2026-12-21 ~00:40 EST: founder-only dogfooding production state; no tester data loss, invitations paused. Rollback deployment never identified by SHA and never needed (no rollback executed) — reconciled 2026-12-25 (see Reconciliation 2026-12-25). |
 
 ## Release decision (GO / CONDITIONAL GO / HOLD)
 
 | Field | Value |
 | --- | --- |
-| Decision | **PENDING — founder records GO or CONDITIONAL GO for the exact release SHA at onboarding** (checklist step 10). The runbook's release record is HOLD until then. A HOLD stops onboarding before any production tenant is provisioned. |
-| Release SHA | The production SHA verified in the checklist step 5, recorded here at onboarding. |
+| Decision | No exact-release GO/CONDITIONAL GO was recorded on Dec 1 and none is backdated — reconciled 2026-12-25. Operative decision: 2026-12-18 GO for founder-as-tester dogfooding, HOLD for outside contractors (see Reconciliation 2026-12-25). |
+| Release SHA | Not recorded (see Reconciliation 2026-12-25). |
 
 ## Evidence runs (before Dec 1)
 
@@ -71,19 +71,19 @@ document.
 
 | Step | Evidence | Status |
 | --- | --- | --- |
-| Supabase Auth identity created/verified; `authSubject` + email recorded privately | Identity-creation confirmation | **PENDING — before Dec 1** (checklist step 8) |
-| Release GO / CONDITIONAL GO recorded for the exact release SHA | GO record (release SHA + date) | **PENDING — Dec 1** (checklist step 10) |
-| Organization + owner account provisioned on production via the existing secret-gated provisioning route | Organization ID + owner user ID recorded privately | **PENDING — Dec 1** (checklist step 11) |
-| Contractor password established by the contractor (password-reset flow) and first sign-in confirmed; same-org-only access confirmed | Sign-in + access-check confirmation | **PENDING — Dec 1** (checklist step 12) |
-| Guided Customer → Project → Estimate → Proposal/PDF exercise completed | Completion note with date | **PENDING — Dec 1** (checklist step 13) |
-| Feedback channel + support path confirmed with contractor | Contractor acknowledgement | **PENDING — Dec 1** (checklist step 14) |
+| Supabase Auth identity created/verified; `authSubject` + email recorded privately | Identity-creation confirmation | Reconciled 2026-12-25 — no Dec 1 receipt recorded; founder attestation (checklist step 8, see Reconciliation 2026-12-25) |
+| Release GO / CONDITIONAL GO recorded for the exact release SHA | GO record (release SHA + date) | Reconciled 2026-12-25 — no Dec 1 receipt recorded; founder attestation (checklist step 10, see Reconciliation 2026-12-25) |
+| Organization + owner account provisioned on production via the existing secret-gated provisioning route | Organization ID + owner user ID recorded privately | Reconciled 2026-12-25 — no Dec 1 receipt recorded; founder attestation (checklist step 11, see Reconciliation 2026-12-25) |
+| Contractor password established by the contractor (password-reset flow) and first sign-in confirmed; same-org-only access confirmed | Sign-in + access-check confirmation | Reconciled 2026-12-25 — no Dec 1 receipt recorded; founder attestation (checklist step 12, see Reconciliation 2026-12-25) |
+| Guided Customer → Project → Estimate → Proposal/PDF exercise completed | Completion note with date | Reconciled 2026-12-25 — no Dec 1 receipt recorded; founder attestation (checklist step 13, see Reconciliation 2026-12-25) |
+| Feedback channel + support path confirmed with contractor | Contractor acknowledgement | Reconciled 2026-12-25 — no Dec 1 receipt recorded; founder attestation (checklist step 14, see Reconciliation 2026-12-25) |
 
 ## Post-onboarding
 
 | Item | Status |
 | --- | --- |
-| Daily feedback triage running | Not started — begins Dec 1 |
-| Seven-day no-critical-incident window | Not started — begins Dec 1 |
+| Daily feedback triage running | Not formally tracked from Dec 1 — reconciled 2026-12-25 (see Reconciliation 2026-12-25) |
+| Seven-day no-critical-incident window | Not formally tracked from Dec 1; no critical incident recorded; expansion beyond the founder tester never taken — reconciled 2026-12-25 (see Reconciliation 2026-12-25) |
 | Rollback executed | No — record here if ever executed, with trigger, export receipt, suspension confirmation, and policy applied |
 
 ## What remains open after this record is completed
@@ -143,14 +143,16 @@ plus a confirming rc-smoke dispatch from `main` once the repair
 merges. S048 stays IN_REVIEW and S050 stays unpromotable until those
 close; no GO, launch approval, or second tenant is recorded here.
 
-## Reconciliation 2026-12-25 (DRAFT — NOT APPROVED)
+## Reconciliation 2026-12-25 (founder attestation; unrecorded Dec 1 rows)
 
-> **DRAFT — do not merge as record until Billy approves.** Prepared
-> 2026-12-25 for founder approval. Until he approves, every PENDING
-> row above remains PENDING, S048 remains IN_REVIEW, and nothing in
-> this section is an attestation. On approval: remove this banner,
-> date the approval, replace each PENDING cell with a pointer to this
-> section, and flip S048 to DONE in the backlog in the same PR.
+> **Approved by Billy Showalter on 2026-12-25** — reconciliation as
+> drafted, exactly as scoped below: no fabricated SHA, GO, or
+> receipts, and the operative decision remains the 2026-12-18
+> founder-only dogfooding posture. This record is prepared locally
+> and unpushed while TradeOS serving is paused (Vercel Fluid CPU,
+> ends 2027-01-23 unless upgraded); S048 stays IN_REVIEW until the
+> governance PR carrying this reconciliation and the backlog DONE
+> flip merges. Approval alone does not mark S048 DONE.
 
 Approved by Billy Showalter on 2026-12-25. The Dec 1, 2026
 founder-as-tester onboarding was executed in fact (isolated
