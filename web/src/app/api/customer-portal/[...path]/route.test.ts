@@ -5,6 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import * as portalProxy from "../../../../lib/customer-portal-proxy.ts";
 import { shouldRejectProxyMutation } from "../../../../lib/proxy-origin.ts";
+import { buildProxyPath } from "../../../../lib/proxy-path.ts";
 
 // Behavioral coverage for the S055 repair: POST through the portal
 // catch-all forwards only the four backend portal-session mutations (incl. S103 invoice pay)
@@ -55,6 +56,7 @@ async function loadRoute(options: { sessionToken?: string | null; upstreamStatus
       }
       if (specifier === "@/lib/customer-portal-proxy") return portalProxy;
       if (specifier === "@/lib/proxy-origin") return { shouldRejectProxyMutation };
+      if (specifier === "@/lib/proxy-path") return { buildProxyPath };
       if (specifier === "next/server") return {};
       throw new Error("Unexpected customer-portal route dependency: " + specifier);
     },

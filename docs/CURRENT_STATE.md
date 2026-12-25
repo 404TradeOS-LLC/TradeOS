@@ -145,6 +145,18 @@ spend-reservation design remains a follow-up after the #1631 enable
 stack. Per-instance memory store, same accepted limitation as the
 other limiters. Not enabled in any environment; enablement is a
 separate founder word.
+## CSP nonce policy — implemented on branch, dark, not enabled (2026-12-25)
+
+Branch `csp/nonce-report-only-dec25` (stacked on the sec-audit lane's
+baseline security headers) carries the deferred full Content-Security-Policy:
+per-request nonce + `strict-dynamic` script-src minted in `web/src/proxy.ts`,
+policy built in `web/src/lib/csp.ts`, theme-init script nonced in the root
+layout, violations posted to `/api/csp-report` (sanitized log line, no
+storage). Gated by server-only `TRADEOS_CSP_MODE` — unset/`off` is dark and
+the default everywhere; `report-only` and `enforce` are staging-proof steps,
+not enabled in any environment. Enabling a mode forces dynamic rendering and
+requires a redeploy (see `docs/architecture/CSP_NONCE_ROLLOUT.md`). Merging
+the dark slice enables nothing.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 

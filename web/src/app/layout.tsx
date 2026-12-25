@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import "./globals.css";
 import { Providers } from "./providers";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
+import { cspMode } from "@/lib/csp";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 
 export const metadata: Metadata = {
@@ -21,17 +23,30 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image", title: "TradeOS", description: "Built for what you build.", images: ["/brand/social-share.png"] },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // CSP nonce for the theme script below, minted per request by the proxy
+  // (src/lib/csp.ts). headers() is only touched when CSP is enabled:
+  // reading it opts every page into dynamic rendering, and while the
+  // policy ships dark (mode off) pages must keep static rendering.
+  // Enabling a mode therefore requires a redeploy so the build itself
+  // renders dynamically — see docs/architecture/CSP_NONCE_ROLLOUT.md.
+  const nonce =
+    cspMode() === "off"
+      ? undefined
+      : ((await headers()).get("x-nonce") ?? undefined);
   return (
     <html lang="en" className="h-full antialiased">
       <head>
         {/* Sets .dark before first paint from the stored preference, so
             switching themes never flashes the wrong one on load. */}
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script
+          nonce={nonce}
+          dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }}
+        />
       </head>
       <body className="min-h-full flex flex-col">
         <Providers>{children}</Providers>

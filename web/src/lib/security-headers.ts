@@ -4,10 +4,11 @@
 // the customer portal — previously sent none, leaving it frameable and
 // without MIME-sniffing / referrer protections.
 //
-// Deliberately NOT a full Content-Security-Policy: Next.js inline
-// bootstrap/theme scripts would need nonces or 'unsafe-inline', which
-// is a separate, staging-verified change. `frame-ancestors 'none'`
-// alone is safe (it only restricts who may embed us) and pairs with
+// Deliberately NOT a full Content-Security-Policy: that lives in
+// src/lib/csp.ts, nonce-based and dark behind TRADEOS_CSP_MODE until
+// report-only is clean on staging. This static `frame-ancestors 'none'`
+// stays enforcing in every mode (browsers intersect it with the nonce
+// policy when that enforces; both say 'none') and pairs with
 // X-Frame-Options for older browsers. Permissions-Policy keeps
 // camera/microphone/geolocation available to our own origin (Athena
 // voice/photo, team-time shift location) while denying embeds.
