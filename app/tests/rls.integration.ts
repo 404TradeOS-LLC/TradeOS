@@ -1705,7 +1705,7 @@ describe("live organization row-level security", () => {
     }
   });
 
-  it("keeps the Resend delivery journal tenant-isolated with server-only webhook writes", async () => {
+  it("keeps the Resend delivery journal tenant-isolated with SECURITY DEFINER writes (#927 P1)", async () => {
     const messageA = "re_rls_msg_a";
     const messageB = "re_rls_msg_b";
     const messageReset = "re_rls_msg_reset";
@@ -1713,8 +1713,8 @@ describe("live organization row-level security", () => {
     const digest = "a".repeat(64);
     try {
       // A tenant session cannot write either table directly: the only write
-      // path is the transaction-local app.resend_webhook flag set by the
-      // server-only webhook store.
+      // path is the tradeos_private SECURITY DEFINER functions used by the
+      // server-only journal store.
       await expect(
         inSession(adminUser, orgA, "admin", async () =>
           currentTransaction().$executeRaw(Prisma.sql`
@@ -1732,37 +1732,74 @@ describe("live organization row-level security", () => {
         ),
       ).rejects.toThrow();
 
-      // The server-only webhook transaction can write, resolves org from the
-      // journal row, and a duplicate svix-id is a no-op.
-      await inResendWebhookSession(async (transaction) => {
-        await transaction.$executeRaw(Prisma.sql`
-          insert into email_delivery_messages (provider_message_id, org_id, kind, recipient_digest, status)
-          values (${messageA}, ${orgA}::uuid, 'customer_portal_access', ${digest}, 'sent'),
-                 (${messageB}, ${orgB}::uuid, 'customer_portal_access', ${digest}, 'sent'),
-                 (${messageReset}, NULL, 'password_reset', ${digest}, 'sent')
+      // The server-only SECURITY DEFINER functions can write, resolve org
+      // from the journal row, and a duplicate svix-id is a no-op.
+      for (const [messageId, messageOrg, kind] of [
+        [messageA, orgA, "customer_portal_access"],
+        [messageB, orgB, "customer_portal_access"],
+        [messageReset, null, "password_reset"],
+      ] as const) {
+        const recorded = await appClient.$queryRaw<Array<{ created: boolean }>>(Prisma.sql`
+          select tradeos_private.record_email_delivery_outbound(
+            ${messageId},
+            ${messageOrg ? Prisma.sql`${messageOrg}::uuid` : Prisma.sql`NULL`},
+            ${kind},
+            ${digest}
+          ) as created
         `);
-        const inserted = await transaction.$queryRaw<Array<{ org_id: string | null }>>(Prisma.sql`
-          insert into email_delivery_events (svix_id, event_type, provider_message_id, org_id, payload_digest, metadata)
-          values (${svixA}, 'email.delivered', ${messageA},
-            (select org_id from email_delivery_messages where provider_message_id = ${messageA}),
-            ${digest}, '{"eventType":"email.delivered"}'::jsonb)
-          on conflict (svix_id) do nothing
-          returning org_id::text as org_id
+        expect(recorded).toEqual([{ created: true }]);
+      }
+      const processed = await appClient.$queryRaw<
+        Array<{ is_duplicate: boolean; is_matched: boolean; result_org_id: string | null }>
+      >(Prisma.sql`
+        select is_duplicate, is_matched, result_org_id::text as result_org_id
+        from tradeos_private.process_resend_delivery_event(
+          ${svixA}, 'email.delivered', ${messageA}, ${digest},
+          '{"eventType":"email.delivered","createdAt":"2026-11-06T12:02:00.000Z"}'::jsonb,
+          'delivered', false
+        )
+      `);
+      expect(processed).toEqual([{ is_duplicate: false, is_matched: true, result_org_id: orgA }]);
+      const duplicate = await appClient.$queryRaw<
+        Array<{ is_duplicate: boolean; is_matched: boolean; result_org_id: string | null }>
+      >(Prisma.sql`
+        select is_duplicate, is_matched, result_org_id::text as result_org_id
+        from tradeos_private.process_resend_delivery_event(
+          ${svixA}, 'email.delivered', ${messageA}, ${digest},
+          '{"eventType":"email.delivered","createdAt":"2026-11-06T12:02:00.000Z"}'::jsonb,
+          'delivered', false
+        )
+      `);
+      expect(duplicate).toEqual([{ is_duplicate: true, is_matched: true, result_org_id: orgA }]);
+
+      // #927 P1: setting the legacy app.resend_webhook GUC gains a tenant
+      // session nothing — reads stay org-scoped (org B and NULL-org rows
+      // stay hidden) and direct writes stay denied — because the GUC
+      // policies and current_app_resend_webhook() are dropped.
+      const gucVisible = await inSession(adminUser, orgA, "admin", async () => {
+        const transaction = currentTransaction();
+        await transaction.$queryRaw(Prisma.sql`select set_config('app.resend_webhook', 'true', true)`);
+        const visible = await transaction.$queryRaw<Array<{ provider_message_id: string }>>(Prisma.sql`
+          select provider_message_id from email_delivery_messages order by provider_message_id
         `);
-        expect(inserted).toHaveLength(1);
-        expect(inserted[0]?.org_id).toBe(orgA);
-        await transaction.$executeRaw(Prisma.sql`
-          update email_delivery_messages set status = 'delivered', updated_at = now()
-          where provider_message_id = ${messageA}
+        const updated = await transaction.$executeRaw(Prisma.sql`
+          update email_delivery_messages set status = 'bounced', updated_at = now()
+          where provider_message_id = ${messageB}
         `);
-        const duplicate = await transaction.$queryRaw<Array<{ svix_id: string }>>(Prisma.sql`
-          insert into email_delivery_events (svix_id, event_type, provider_message_id, org_id, payload_digest, metadata)
-          values (${svixA}, 'email.delivered', ${messageA}, ${orgA}::uuid, ${digest}, '{}'::jsonb)
-          on conflict (svix_id) do nothing
-          returning svix_id
-        `);
-        expect(duplicate).toHaveLength(0);
+        return { visible, updated };
       });
+      expect(gucVisible.visible).toEqual([{ provider_message_id: messageA }]);
+      expect(gucVisible.updated).toBe(0);
+      await expect(
+        inSession(adminUser, orgA, "admin", async () => {
+          const transaction = currentTransaction();
+          await transaction.$queryRaw(Prisma.sql`select set_config('app.resend_webhook', 'true', true)`);
+          return transaction.$executeRaw(Prisma.sql`
+            insert into email_delivery_events (svix_id, event_type, provider_message_id, org_id, payload_digest, metadata)
+            values (${"msg_rls_svix_guc"}, 'email.bounced', ${messageB}, ${orgB}::uuid, ${digest}, '{}'::jsonb)
+          `);
+        }),
+      ).rejects.toThrow();
 
       // Tenant reads are org-scoped. The user-wide (NULL org) password-reset
       // row is visible to no tenant session, and org B cannot see org A's
@@ -5740,12 +5777,6 @@ function inLoginLookupSession<T>(operation: (transaction: Prisma.TransactionClie
   });
 }
 
-function inResendWebhookSession<T>(operation: (transaction: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-  return appClient.$transaction(async (transaction) => {
-    await transaction.$queryRaw(Prisma.sql`select set_config('app.resend_webhook', 'true', true)`);
-    return operation(transaction);
-  });
-}
 
 function currentTransaction() {
   const transaction = getRequestDatabaseClient();

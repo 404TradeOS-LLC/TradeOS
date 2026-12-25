@@ -15,9 +15,11 @@ import {
 // organization_settings (settings_json carries taxId / insurancePolicy /
 // laborRate / markupPercent), and may see only the logoUrl
 // settings_asset_uploads row the portal PDF logo loader legitimately
-// reads (app/modules/documents/pdf-logo-storage.ts). Staff and the
-// Resend webhook plane (app.resend_webhook=true, no app.role) must be
-// unaffected. Reproduce-first: against pre-fix policies the portal
+// reads (app/modules/documents/pdf-logo-storage.ts). Staff must be
+// unaffected. Since #927 P1 the legacy Resend webhook GUC plane
+// (app.resend_webhook=true, no app.role) gains nothing from the flag:
+// journal writes run only through tradeos_private SECURITY DEFINER
+// functions. Reproduce-first: against pre-fix policies the portal
 // assertions below fail because every org row is visible.
 
 const app = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_URL") } } });
@@ -242,7 +244,7 @@ describe("portal session scoping RLS (KNOWN-GAP Lane 2)", () => {
     });
   });
 
-  it("leaves the Resend webhook plane (flag only, no app.role) able to read the journal", async () => {
+  it("gives the legacy Resend webhook GUC plane (flag only, no app.role) no journal access (#927 P1)", async () => {
     const counts = await app.$transaction(async (transaction) => {
       await transaction.$queryRaw(Prisma.sql`select set_config('app.resend_webhook', 'true', true)`);
       const messages = await transaction.$queryRaw<Array<{ n: number }>>(
@@ -253,7 +255,7 @@ describe("portal session scoping RLS (KNOWN-GAP Lane 2)", () => {
       );
       return { messages: Number(messages[0].n), events: Number(events[0].n) };
     });
-    expect(counts).toEqual({ messages: 1, events: 1 });
+    expect(counts).toEqual({ messages: 0, events: 0 });
   });
 });
 
