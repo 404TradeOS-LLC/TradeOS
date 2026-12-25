@@ -142,3 +142,67 @@ same-org-only access, guided exercise, and support-path receipts),
 plus a confirming rc-smoke dispatch from `main` once the repair
 merges. S048 stays IN_REVIEW and S050 stays unpromotable until those
 close; no GO, launch approval, or second tenant is recorded here.
+
+## Reconciliation 2026-12-25 (DRAFT — NOT APPROVED)
+
+> **DRAFT — do not merge as record until Billy approves.** Prepared
+> 2026-12-25 for founder approval. Until he approves, every PENDING
+> row above remains PENDING, S048 remains IN_REVIEW, and nothing in
+> this section is an attestation. On approval: remove this banner,
+> date the approval, replace each PENDING cell with a pointer to this
+> section, and flip S048 to DONE in the backlog in the same PR.
+
+Approved by Billy Showalter on 2026-12-25. The Dec 1, 2026
+founder-as-tester onboarding was executed in fact (isolated
+contractor account in use since Dec 1; see Reconciliation
+2026-12-21) but the contemporaneous release-evidence rows below
+were not recorded at the time and cannot now be reconstructed. No
+production SHA, exact-release GO, or execution receipt is claimed
+retroactively; each row is closed as *not recorded*, on the
+founder's attestation as the tester:
+
+- **Production SHA at onboarding / rollback deployment:** not
+  recorded on Dec 1 and not recoverable. The last verified
+  pre-onboarding value is `355f0ff3` (2026-11-28); it is not
+  asserted as the Dec 1 release. The rollback policy (founder-only
+  dogfooding state, invitations paused, no tester data loss) was
+  approved 2026-12-21; no rollback was ever executed, so no
+  rollback deployment was ever needed or identified.
+- **Exact-release GO:** no GO/CONDITIONAL GO for an exact release
+  SHA was recorded on Dec 1, and none is backdated here. The
+  operative release decision is the one already on record:
+  2026-12-18, GO for founder-as-tester dogfooding, HOLD for
+  outside contractors (Mike Lockler remains Gate B, note unsent).
+  This reconciliation ratifies that posture for S048 scope; it is
+  not a launch approval — S050 owns the launch decision.
+- **Identity / provisioning / sign-in / same-org access:** the
+  founder attests the isolated tester account is his, was
+  provisioned and signed into by him, and reaches only its own
+  organization's records, as exercised continuously since Dec 1.
+  Organization/user IDs remain recorded privately by the founder,
+  never in this document. No separate Dec 1 confirmation receipt
+  exists.
+- **Guided exercise / support acknowledgement:** no dated
+  completion note or acknowledgement was recorded. The founder
+  attests he performed the Customer → Project → Estimate →
+  Proposal/PDF workflow in the tester account during Dec 1+
+  dogfooding (including real contractor work), and that the
+  support path (hello@404tradeos.com, founder as support owner)
+  is known to him as both founder and tester.
+- **Post-onboarding rows:** daily triage and the seven-day
+  critical-incident window were not formally tracked from Dec 1.
+  No critical incident is recorded, and expansion beyond the one
+  founder tester was never taken (Dec 18 decision), so the
+  expansion gate was never relied on.
+- **Step-6 evidence:** rc-smoke PASS run 51486932772 (2026-12-23,
+  staging `2099044a`, dispatched from the repair branch) plus the
+  retained S053/S057 Beta Evidence full passes are accepted as
+  satisfying checklist step 6 for S048. A confirming rc-smoke
+  dispatch from `main` remains owed as S050 launch evidence once
+  serving returns; it does not block S048 closure.
+
+With this reconciliation, every PENDING row in this record is
+populated or formally reconciled, and S048's remaining acceptance
+is complete. S048 may be marked DONE by governance PR. Gate B
+(Mike Lockler outside-contractor proof) stays open and is not
+closed by this record.
