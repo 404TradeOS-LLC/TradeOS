@@ -8,6 +8,7 @@ import { AssembliesDatabaseService } from "../assemblies-database/service";
 import { getDefaultAthenaEventService } from "../athena-events/service";
 import { applyOverhead, estimateTaxAmount, sellPrice, round2 } from "./formulas";
 import { attachLinePriceReadiness } from "./priceReadiness";
+import { buildRecipeSnapshot, parseRecipeSnapshot, type EstimateLineRecipeSnapshot } from "./recipeSnapshot";
 import {
   buildStatedTotal,
   buildStatedTotalSourceKey,
@@ -399,6 +400,9 @@ export class EstimateEngineService {
             section: lineItem.section ?? "General",
             costType: lineItem.costType ?? "other",
             taxable: lineItem.taxable ?? false,
+            // #518: the recipe snapshot is historical provenance for the
+            // copied unitCost — it copies verbatim, never re-derived.
+            recipeSnapshotJson: (lineItem.recipeSnapshotJson ?? undefined) as Prisma.InputJsonValue | undefined,
           })),
         },
       },
@@ -426,6 +430,7 @@ export class EstimateEngineService {
     let unitCost: number = input.unitCost ?? 0;
     let description = input.description ?? "";
     let costType: EstimateCostType = input.costType ?? "other";
+    let recipeSnapshot: EstimateLineRecipeSnapshot | null = null;
 
     if (input.costItemId) {
       const item = await prisma.costItem.findFirst({ where: { id: input.costItemId, orgId: input.orgId } });
@@ -443,6 +448,24 @@ export class EstimateEngineService {
         unitOfMeasure = assembly.unitOfMeasure;
         unitCost = result.unitCost;
         description = description || assembly.name;
+        // #518: pin the recipe/version/mapping that produced this
+        // unitCost. Org-scoped read of the direct components only;
+        // child assemblies are named with their own recipe version.
+        const snapshotItems = await prisma.assemblyItem.findMany({
+          where: { assemblyId: assembly.id, assembly: { orgId: input.orgId } },
+          orderBy: { sortOrder: "asc" },
+          select: {
+            recipeComponentKey: true,
+            costItemId: true,
+            childAssemblyId: true,
+            quantityPerUnit: true,
+            costItem: { select: { code: true, name: true, unitOfMeasure: true } },
+            childAssembly: {
+              select: { installedRecipeId: true, installedRecipeVersion: true, unitOfMeasure: true },
+            },
+          },
+        });
+        recipeSnapshot = buildRecipeSnapshot(assembly, snapshotItems);
       } else if (!description.trim() || !input.unitOfMeasure?.trim()) {
         throw new ApiError(400, "Custom estimate lines require description, unit of measure, and unit cost");
       } else if (input.unitCost == null) {
@@ -491,6 +514,7 @@ export class EstimateEngineService {
       costType,
       taxable: input.taxable ?? false,
       sourceKey: input.sourceKey,
+      recipeSnapshotJson: (recipeSnapshot ?? undefined) as Prisma.InputJsonValue | undefined,
     };
 
     if (input.sourceKey) {
@@ -899,6 +923,7 @@ function toLineItemDTO(row: {
   section?: string | null;
   costType?: string | null;
   taxable?: boolean | null;
+  recipeSnapshotJson?: unknown;
 }): EstimateLineItemDTO {
   return {
     id: row.id,
@@ -915,6 +940,7 @@ function toLineItemDTO(row: {
     section: row.section ?? "General",
     costType: (row.costType ?? "other") as EstimateCostType,
     taxable: row.taxable ?? false,
+    recipeSnapshot: parseRecipeSnapshot(row.recipeSnapshotJson),
   };
 }
 

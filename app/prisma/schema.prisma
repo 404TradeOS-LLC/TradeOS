@@ -1284,6 +1284,10 @@ model EstimateLineItem {
   section       String   @default("General")
   costType      String   @default("other") @map("cost_type")
   taxable       Boolean  @default(false)
+  // #518: historical recipe/version/mapping snapshot captured when an
+  // assembly-backed line was created (see estimate-engine/recipeSnapshot).
+  // Nullable: cost-item/custom lines and pre-snapshot rows carry none.
+  recipeSnapshotJson Json? @map("recipe_snapshot_json")
   createdAt     DateTime @default(now()) @map("created_at")
 
   estimate Estimate  @relation(fields: [estimateId], references: [id], onDelete: Cascade)

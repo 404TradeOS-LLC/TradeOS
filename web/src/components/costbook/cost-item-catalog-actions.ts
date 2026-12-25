@@ -22,6 +22,19 @@ export type CostItemCatalogRecord = {
   provenanceStatus?: "documented" | "unverified-legacy" | "placeholder";
   /** Knowledge Engine total unit cost for a reference row; null when the corpus carries no usable price. */
   referenceUnitCost?: number | null;
+  /**
+   * D1/D2 price-freshness signal (#518) from cost-item search: supplier
+   * price current 90 days, labor rate 12 months; stale/unverified carry
+   * the confirm-before-quoting label. Null when no dated price backs
+   * the item; absent when the path did not evaluate it (e.g. reuse
+   * suggestions) — absence is not "current".
+   */
+  priceFreshness?: {
+    state: "current" | "stale" | "unverified";
+    label: string;
+    supplierPriceAgeDays: number | null;
+    laborRateAgeDays: number | null;
+  } | null;
 };
 
 export type CostItemCreatePayload = {

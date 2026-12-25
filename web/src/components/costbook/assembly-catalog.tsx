@@ -20,6 +20,7 @@ import {
   filterStarterCatalogTemplates,
   isStarterCatalogInstalled,
   mergeReuseMappingSuggestions,
+  summarizeMappedPriceFreshness,
   REUSE_SOURCE_PAGE_LIMIT,
   type MappingReuseResult,
   type StarterCatalogFilters,
@@ -510,6 +511,7 @@ function StarterAssemblyCatalog({ costItems, canWrite, installedCodes, saving, o
     : null;
   const previewOutputQuantity = Math.max(0, Number(previewQuantity) || 0);
   const previewJobCost = previewUnitCost === null ? null : previewUnitCost * previewOutputQuantity;
+  const freshnessSummary = summarizeMappedPriceFreshness(Object.values(mappingItems));
 
   async function applyReuseMapping() {
     if (!selected || !reuseSourceId) return;
@@ -682,6 +684,7 @@ function StarterAssemblyCatalog({ costItems, canWrite, installedCodes, saving, o
           <div className="grid gap-3 sm:col-span-3 sm:grid-cols-2">
             <label className="grid gap-1 text-sm font-medium"><span>Waste override (%) — optional</span><Input type="number" min="0" max="100" step="0.5" value={wasteOverridePct} onChange={(event) => setWasteOverridePct(event.target.value)} disabled={!mappingComplete || saving} placeholder="Recipe default" /></label>
             <label className="grid gap-1 text-sm font-medium"><span>Production factor — optional</span><Input type="number" min="0.1" max="10" step="0.1" value={productionRateFactor} onChange={(event) => setProductionRateFactor(event.target.value)} disabled={!mappingComplete || saving} placeholder="1.0 = recipe default" /></label>
+            {freshnessSummary.warningLabel ? <p role="alert" className="rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-foreground sm:col-span-2">{freshnessSummary.warningLabel} ({freshnessSummary.stale + freshnessSummary.unverified} mapped item{freshnessSummary.stale + freshnessSummary.unverified === 1 ? "" : "s"}; supplier prices current 90 days, labor rates 12 months). The preview still uses the recorded prices — no price is substituted.</p> : null}
             <p className="text-xs text-muted-foreground sm:col-span-2">Preview above uses the waste and production rate of each mapped item. The waste override replaces the waste % of each mapped material for this install; the production factor multiplies the production rate of each mapped item (0.8 = a crew producing at 80% of the assumed rate). Both apply when the assembly is installed, and stay recorded on it — blank means the recipe defaults.</p>
           </div>
         </div>
@@ -739,7 +742,8 @@ export function CostItemSearchPicker({ initialOptions, valueId, valueItem, compo
         const assessment = component ? assessCostItemMapping(component, item) : null;
         const unavailable = unavailableIds.has(item.id);
         const selectable = !unavailable && (assessment?.compatible ?? true);
-        const detail = unavailable ? "Already mapped to another slot" : assessment && !assessment.compatible ? assessment.reasons.join(" · ") : `${item.unitOfMeasure}${assessment ? ` · ${assessment.kind}` : ""}`;
+        const freshnessNote = item.priceFreshness && item.priceFreshness.state !== "current" ? ` · ${item.priceFreshness.label}` : "";
+        const detail = unavailable ? "Already mapped to another slot" : assessment && !assessment.compatible ? assessment.reasons.join(" · ") : `${item.unitOfMeasure}${assessment ? ` · ${assessment.kind}` : ""}${freshnessNote}`;
         return <button key={item.id} role="option" aria-selected={item.id === valueId} type="button" disabled={!selectable} className="grid w-full gap-0.5 rounded-sm px-3 py-2 text-left text-sm hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50" onMouseDown={(event) => event.preventDefault()} onClick={() => { onSelect(item); setQuery(""); setEditing(false); setOpen(false); }}><span className="font-medium text-foreground">{item.code} · {item.name}</span><span className="text-xs text-muted-foreground">{detail}</span></button>;
       })}
     </div> : null}

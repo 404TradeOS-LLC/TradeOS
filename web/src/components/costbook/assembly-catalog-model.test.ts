@@ -135,3 +135,28 @@ test("filters source recipes by NAHB phase while preserving legacy unphased star
   assert.equal(normalizeUnit("sheets"), "SHT");
   assert.equal(normalizeUnit("lbs"), "LB");
 });
+
+test("summarizes mapped price freshness with the D2 stale label (#518)", async () => {
+  const { summarizeMappedPriceFreshness } = await import("./assembly-catalog-model.ts");
+  const stale = summarizeMappedPriceFreshness([
+    item({ priceFreshness: { state: "stale", label: "x", supplierPriceAgeDays: 120, laborRateAgeDays: null } }),
+    item({ priceFreshness: { state: "current", label: "Price current", supplierPriceAgeDays: 5, laborRateAgeDays: null } }),
+    item({}),
+    item({ priceFreshness: null }),
+  ]);
+  assert.deepEqual(
+    { stale: stale.stale, current: stale.current, unevaluated: stale.unevaluated },
+    { stale: 1, current: 1, unevaluated: 2 },
+  );
+  assert.match(stale.warningLabel ?? "", /confirm before quoting/);
+
+  const unverifiedOnly = summarizeMappedPriceFreshness([
+    item({ priceFreshness: { state: "unverified", label: "x", supplierPriceAgeDays: null, laborRateAgeDays: null } }),
+  ]);
+  assert.match(unverifiedOnly.warningLabel ?? "", /Unverified price/);
+
+  const clean = summarizeMappedPriceFreshness([
+    item({ priceFreshness: { state: "current", label: "Price current", supplierPriceAgeDays: 1, laborRateAgeDays: null } }),
+  ]);
+  assert.equal(clean.warningLabel, null);
+});

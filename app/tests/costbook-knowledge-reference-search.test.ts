@@ -187,6 +187,9 @@ describe("Costbook Knowledge Engine reference fallback (beta item #5)", () => {
 
     // S094: the org query selects only the fields the DTO exposes, so
     // notes/timestamps never leave the database for a search response.
+    // #518 adds the two dated-price relations the DTO's D1/D2
+    // priceFreshness signal is derived from — still no raw timestamps
+    // in the response, only the derived state/label/ages.
     it("selects only DTO fields in the org search query", async () => {
       const service = new CostDatabaseService();
       await service.searchOrgCostItems("window", ORG_ID);
@@ -209,6 +212,8 @@ describe("Costbook Knowledge Engine reference fallback (beta item #5)", () => {
             equipmentId: true,
             subcontractorId: true,
             isActive: true,
+            material: { select: { lastPriceUpdate: true } },
+            laborRate: { select: { updatedAt: true } },
           },
         })
       );
