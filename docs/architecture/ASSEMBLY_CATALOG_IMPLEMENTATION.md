@@ -174,6 +174,16 @@ SRC-0049 stays unregistered and uncited rather than asserting an unconfirmed
 source. No recipe is source-blocked; the fail-closed install guard (422 on
 `blockingReasons`) remains for future registry drift.
 
+External pricing-evidence inputs (ODOT, OES/OEWS, INDOT CY2025, BuilderMuse)
+are governed by
+[ASSEMBLY_CATALOG_SOURCE_PROVENANCE_POLICY.md](ASSEMBLY_CATALOG_SOURCE_PROVENANCE_POLICY.md):
+provenance before use, the D2 label (`unverified — reference data, confirm
+before quoting`) on unverified/stale data, benchmarks never written as direct
+cost legs, and named-estimator approval before a source update affects
+installed mappings or estimates. The approval gate's pure assessment lives
+dark (unwired) in `app/modules/costbook/sourceUpdateGate.ts`. NAHB phase 6000
+is out of scope for v1 (founder decision, 2026-12-24).
+
 ## API
 
 - `GET /api/v1/costbook/assemblies/starter-catalog` requires `costbook.read`.
