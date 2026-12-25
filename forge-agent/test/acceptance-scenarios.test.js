@@ -89,14 +89,37 @@ test("#910 replay identity is deterministic per issue and exact base SHA", () =>
 // Known gaps, recorded as todo so the acceptance board cannot read green
 // by omission. Each needs a runtime change (one path-filtered forge-agent
 // build when merged), not a test-only change.
-test("#910 draft content is scanned for secret-shaped strings before publish",
-  { todo: "validateDraft does not scan file content; add secret-shape refusal in lib/policy.js" },
-  () => {
+test("#910 draft content is scanned for secret-shaped strings before publish", () => {
+  const secretBearing = [
+    "token = ghp_" + "x".repeat(36),
+    "github_pat_" + "A".repeat(30),
+    "key: sk-ant-" + "b".repeat(30),
+    "AKIA" + "C".repeat(16),
+    "-----BEGIN PRIVATE KEY-----",
+    "Authorization: Bearer " + "d".repeat(32),
+    "postgres://app:" + "e".repeat(16) + "@db.example.com/app",
+    "password = " + "f".repeat(20),
+    "eyJ" + "g".repeat(12) + "." + "h".repeat(12) + "." + "i".repeat(8),
+  ];
+  for (const content of secretBearing) {
     assert.throws(
-      () => validateDraft(draft("docs/forge/PILOT.md", "token = ghp_" + "x".repeat(36))),
+      () => validateDraft(draft("docs/forge/PILOT.md", content)),
       /secret/i,
+      content.slice(0, 24),
     );
-  });
+  }
+  // Mentions and placeholders are documentation, not secrets.
+  const allowed = [
+    "Set FORGE_WRITE_ENABLED only for the pilot window.",
+    "token = <value from the vault>",
+    "password = REDACTED",
+    "api_key = your-key-here",
+    "The publisher never prints tokens or secrets.",
+  ];
+  for (const content of allowed) {
+    assert.equal(validateDraft(draft("docs/forge/PILOT.md", content)).files.length, 1, content);
+  }
+});
 
 test("#910 CI self-correction is capped at two revisions on Forge-owned drafts only",
   { todo: "no revision loop exists yet; needs durable run state + ownership check" },

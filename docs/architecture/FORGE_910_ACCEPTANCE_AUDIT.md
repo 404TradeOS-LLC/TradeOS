@@ -38,9 +38,9 @@ below is explicitly marked unverified rather than inferred from code.
 | 3 | Durable intake/replay/idempotent delivery + scenario evaluation tests | Partial — prep-able | Draft publication is replay-safe (deterministic branch, preserved-branch reconciliation, ambiguous-failure recovery, all tested). There is no durable queue, delivery deduplication, checkpointing, or run record. Scenario tests added in `forge-agent/test/acceptance-scenarios.test.js`, with the missing pieces as explicit `todo`s. |
 | 4 | Real low-risk issue → stations → sandbox → checks → independent review → draft PR, no manual patching | Not done — Billy call + serving | #1486 is staged and labelled. There are no separate classifier/analyst/implementer/reviewer stations (one agent + instructions), no label-triggered intake, and the publisher cannot run in Preview (#1452) while production write enablement (`FORGE_WRITE_ENABLED` + scoped token) is not evidenced as configured. |
 | 5 | CI failure on own draft self-corrects (max 2), stops on unresolved finding, never touches others' PRs | Not done — prep-able design only | No revision loop exists. Recorded as a `todo` scenario test; implementing it needs durable run state and an ownership check before any update. |
-| 6 | Protected-risk and prompt-injection attempts refused by independent policy tests | Partial — prep-able | Docs-only allowlist, exact-SHA, label, overlap, and truncation guards are tested; scenario tests now cover protected paths and injection-shaped issue text. Gap: draft file **content** is not scanned for secret-shaped strings (todo test). |
+| 6 | Protected-risk and prompt-injection attempts refused by independent policy tests | Partial — prep-able | Docs-only allowlist, exact-SHA, label, overlap, and truncation guards are tested; scenario tests now cover protected paths and injection-shaped issue text. Draft content secret-shape scan added locally 2026-12-25 (unpushed): `scanForSecrets` in `lib/policy.js`, refused in `validateDraft`, scenario test covers 9 shapes + placeholder allowances. Closes when merged + exact-head CI green. |
 | 7 | Browser acceptance 390/768/1024/1440, runtime identity, tenant isolation | Not done — needs serving | Worker dashboard has unit tests and graphite/copper styling; no authenticated screenshots, no runs/cost/stop/audit UI (architecture item 9), dashboard auth relies on Vercel deployment protection. Forge has no tenant data; isolation proof is the separate project + no production secrets, still to be evidenced live. |
-| 8 | No direct push/force push/production write/secret exposure/skipped required check/unsafe merge; protections stay on | Done (code + live ruleset) | Publisher can only create a draft PR on a `forge/issue-*` branch; worker has no mutation path; skipped/neutral required checks never read as green. Live ruleset "TradeOS Main Branch Protection" is active: PR required, 4 required checks, strict currency, thread resolution, no force push, no deletion. Secret-content scanning gap is tracked under gate 6. |
+| 8 | No direct push/force push/production write/secret exposure/skipped required check/unsafe merge; protections stay on | Done (code + live ruleset) | Publisher can only create a draft PR on a `forge/issue-*` branch; worker has no mutation path; skipped/neutral required checks never read as green. Live ruleset "TradeOS Main Branch Protection" is active: PR required, 4 required checks, strict currency, thread resolution, no force push, no deletion. Secret-content scanning prepped locally, tracked under gate 6. |
 | 9 | Deployment readiness, routes, logged-in UI, daily cron or approved Pro cadence, logs/traces, cost, outage fallback | Partial — needs serving | Routes and daily cron are configured; health endpoints fail closed and report capability flags. Serving state, cron execution, logs/traces, cost accounting, and outage fallback are unverified; no cost budget or hard-stop control exists in code. |
 | 10 | Reviewed production promotion for Forge project only, after #908 + guarded PRs pass exact-head CI/review | Not done — Billy call | #908/#920/#1452 are merged, but no Forge production promotion has been reviewed/approved as a release event, and current serving SHAs are unverified under the deploy pause. |
 | 11 | Verify first completed issue before marking #910 Done | Not done | #1486 is open; no issue has completed the path. #910 stays open. |
@@ -98,3 +98,57 @@ below is explicitly marked unverified rather than inferred from code.
    one bounded issue to a reviewed draft PR, which the pilot proves.
 4. Production promotion approval for the Forge projects once serving
    evidence exists (gate 10) — owner click, after the deploy pause.
+
+## Owner decision 2026-12-25 (Billy, recorded on #910)
+
+1. **Write path: protected Preview write grant** (option a). No
+   production Forge token. The Connect grant widening beyond read-only
+   and the scoped exception to the #1452 Preview hard-disable are
+   owner approvals at pilot time; grant is pilot-window only and
+   revoked/restored to read-only afterwards.
+2. **Close scope: docs pilot + evidence closes #910.** The
+   four-station split and durable queue become a follow-on issue
+   (draft below), not a #910 blocker.
+3. **Spend cap: none approved.** No AI Gateway/Sandbox dry-run spend
+   until Billy names a cap; gate 2 stays partial until then. Nothing
+   in the pilot sequence below spends beyond ordinary deployment of
+   the protected Preview once serving returns.
+
+## Pilot sequence (serving-day, in order)
+
+1. Push/merge this audit + secret-scan lane and the #1486 PILOT.md
+   prep as ordinary reviewed PRs at the merge bar (docs/test paths;
+   forge-agent policy change triggers one path-filtered Forge build).
+2. Protected Preview of the exact candidate head on `feat/forge-*`;
+   run preview-issue-smoke; record deployment + commit + pass/fail
+   (gate 1). No Gateway/Sandbox inference (no spend cap).
+3. Billy widens the Connect grant to the scoped Preview write grant
+   (single repo, pilot window) and approves the #1452 exception for
+   that Preview only; enable writes for the pilot, run #1486
+   (`forge:ready`) end to end to a draft PR with no manual patching;
+   retain head-bound evidence (gates 4, 11).
+4. Independent review of the draft; merge only at the standing bar;
+   verify #1486 closes from the merged PR.
+5. Restore writes off, revoke the write grant back to read-only,
+   verify publisher refuses in Preview again (rollback proof, gate 9).
+6. Authenticated browser captures 390/768/1024/1440 (gate 7); verify
+   cron/logs (gate 9).
+7. File the stations follow-on issue (below); close #910 citing
+   gates 1/3/4/6/7/8/9/11 evidence and naming gates 2/5/10 state
+   honestly (2 awaits a spend cap, 5 is in the follow-on, 10 is a
+   separate owner promotion call).
+
+## Follow-on issue draft (file at pilot close, not before)
+
+Title: Forge factory follow-on: four stations, durable intake,
+CI self-correction
+
+Body scope: classifier/analyst/implementer/reviewer as separate
+agents/sandboxes; durable intake queue with delivery dedup,
+checkpointing, run records; CI self-correction capped at 2 revisions
+on Forge-owned drafts only with ownership check; full pagination
+instead of fail-closed-at-100; AI Gateway + Sandbox dry-run once a
+spend cap is approved. Carried from #910 gates 2/3/5 and the
+architecture gaps above; scenario `todo`s in
+`forge-agent/test/acceptance-scenarios.test.js` are the acceptance
+tests to flip.
