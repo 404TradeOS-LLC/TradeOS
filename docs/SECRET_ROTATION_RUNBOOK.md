@@ -71,7 +71,8 @@ Actions → "Secret rotation (CI-generated)" → Run workflow, from
 `main` (branch dispatches are refused). Inputs:
 
 - `secret_name` — allowlist only: `EMAIL_OUTBOX_SEALING_KEY`,
-  `TOTP_SECRET_ENCRYPTION_KEY`, `CRON_SECRET`,
+  `TOTP_SECRET_ENCRYPTION_KEY`, `TOTP_SECRET_ENCRYPTION_KEY_NEXT`,
+  `CRON_SECRET`,
   `ABC_CATALOG_READ_DATABASE_URL`,
   `PRODUCTION_STORAGE_VERIFY_DATABASE_URL`,
   `KNOWLEDGE_IMPORTER_DATABASE_URL`. Extend the allowlist
@@ -139,13 +140,23 @@ distinct; GitHub sync targets are refused.
    synthetic evidence. Then the same for `vercel-production` before
    production enrollment is ever enabled.
 2. **Never bare-rotate once anyone is enrolled.** Overwriting the
-   current key without preserving it strands every enrolled secret
-   (break-glass for all). Rotation requires first preserving the
-   current value as `TOTP_SECRET_ENCRYPTION_KEY_PREVIOUS` inside CI
-   (value masked, never seen) — that workflow extension must land by
-   PR before any post-enrollment rotation. Losing the key entirely =
-   documented break-glass per enrolled user; there is no recovery
-   endpoint.
+   current key strands every enrolled secret (break-glass for all),
+   and preserving it as `_PREVIOUS` inside CI is impossible: the
+   placed value is Vercel "sensitive" type, which no API can read
+   back. Rotation is therefore **overlap-first** (allowlist extension
+   landed in this workflow + `app/modules/auth/totp.ts`):
+   dispatch `TOTP_SECRET_ENCRYPTION_KEY_NEXT` → same scope target,
+   format `base64-32-bytes`, confirmation
+   `ROTATE_TOTP_SECRET_ENCRYPTION_KEY_NEXT`; redeploy that scope.
+   New seals and opportunistic re-seals on each successful verify
+   move rows onto `_NEXT` while `_CURRENT`/`_PREVIOUS` keep
+   unsealing older rows. Retire `_CURRENT` only after a key-id
+   census (`select secret_key_id, count(*) from
+   user_totp_credentials group by 1`, names/counts only) shows zero
+   rows on the old id — users who never verify keep the old key
+   load-bearing, so there is no calendar deadline. Losing every key
+   that can unseal a row = documented break-glass per enrolled user;
+   there is no recovery endpoint.
 
 ## CRON_SECRET procedure
 

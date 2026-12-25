@@ -13,6 +13,7 @@ import {
   policyGraceEndsAt,
   sealTotpSecret,
   totpCodeAt,
+  totpSealingKeyId,
   TotpKeyError,
   unsealTotpSecret,
   verifyTotpCode,
@@ -86,6 +87,24 @@ describe("TOTP secret box", () => {
     expect(isTotpEncryptionConfigured({} as NodeJS.ProcessEnv)).toBe(false);
     expect(isTotpEncryptionConfigured({ TOTP_SECRET_ENCRYPTION_KEY: "junk" } as NodeJS.ProcessEnv)).toBe(false);
     expect(isTotpEncryptionConfigured({ TOTP_SECRET_ENCRYPTION_KEY: keyA } as NodeJS.ProcessEnv)).toBe(true);
+  });
+
+  it("_NEXT overlap rotation: seals move to _NEXT, old rows still unseal", () => {
+    const oldSealed = sealTotpSecret(RFC_SECRET, { TOTP_SECRET_ENCRYPTION_KEY: keyA } as NodeJS.ProcessEnv);
+    const overlap = {
+      TOTP_SECRET_ENCRYPTION_KEY: keyA,
+      TOTP_SECRET_ENCRYPTION_KEY_NEXT: keyB,
+    } as NodeJS.ProcessEnv;
+    const newSealed = sealTotpSecret(RFC_SECRET, overlap);
+    expect(newSealed.secretKeyId).not.toBe(oldSealed.secretKeyId);
+    expect(totpSealingKeyId(overlap)).toBe(newSealed.secretKeyId);
+    // Both generations unseal during overlap; after _CURRENT retires,
+    // re-sealed rows (on _NEXT) still unseal, un-migrated rows fail closed.
+    expect(unsealTotpSecret(oldSealed.secretEncrypted, oldSealed.secretKeyId, overlap)).toEqual(RFC_SECRET);
+    const retired = { TOTP_SECRET_ENCRYPTION_KEY_NEXT: keyB } as NodeJS.ProcessEnv;
+    expect(unsealTotpSecret(newSealed.secretEncrypted, newSealed.secretKeyId, retired)).toEqual(RFC_SECRET);
+    expect(() => unsealTotpSecret(oldSealed.secretEncrypted, oldSealed.secretKeyId, retired)).toThrow(TotpKeyError);
+    expect(isTotpEncryptionConfigured(retired)).toBe(true);
   });
 
   it("rejects tampered ciphertext", () => {
