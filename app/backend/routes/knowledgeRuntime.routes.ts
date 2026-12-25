@@ -29,6 +29,9 @@ knowledgeRuntimeRouter.post("/match", asyncHandler(ctrl.match));
 // AIE-011 document intelligence (§6): shared document index. Guarded
 // by costbook.read in the controller, independent of legacy search.
 knowledgeRuntimeRouter.get("/documents/search", asyncHandler(ctrl.searchDocuments));
+// Registered before /documents/:passageId so "stats" is never parsed
+// as a passage UUID by the param gate above.
+knowledgeRuntimeRouter.get("/documents/stats", asyncHandler(ctrl.documentStats));
 knowledgeRuntimeRouter.get("/documents/:passageId", asyncHandler(ctrl.getDocumentCitation));
 
 // Compatibility aliases for the first runtime wiring pass.

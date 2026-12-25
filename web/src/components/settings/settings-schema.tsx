@@ -550,19 +550,18 @@ export const settingsSections: SettingsSectionDefinition[] = [
   {
     id: "knowledge-engine",
     title: "Knowledge Engine",
-    description: "See which Knowledge Engine controls are available in workspace settings.",
-    summary: "Knowledge Engine configuration availability.",
+    description: "Live read-only counts from the shared document index Athena cites.",
+    summary: "Published reference passages, counted live.",
     icon: SearchCheck,
-    keywords: ["index", "embeddings", "cache", "runtime", "knowledge"],
+    keywords: ["index", "embeddings", "cache", "runtime", "knowledge", "passages", "references"],
     stats: [],
     cards: [
       {
         kind: "status",
         id: "knowledge-diagnostics",
-        title: "Knowledge Engine availability",
-        description: "Previously saved values are retained.",
+        title: "Knowledge Engine controls",
+        description: "Previously saved values are retained. Counts above are read live; nothing here changes the index.",
         items: [
-          { label: "Knowledge diagnostics", value: "Unavailable" },
           { label: "Embeddings and cache controls", value: "Unavailable" },
         ],
       },
