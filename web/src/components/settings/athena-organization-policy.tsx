@@ -103,6 +103,7 @@ export function AthenaOrganizationPolicy() {
             <Button
               type="button"
               variant="outline"
+              className="min-h-11"
               disabled={saving}
               onClick={() => void savePolicy({ allowModelDrafts: !policy.allowModelDrafts })}
             >
@@ -118,6 +119,7 @@ export function AthenaOrganizationPolicy() {
                 <Button
                   type="button"
                   variant="outline"
+                  className="min-h-11"
                   disabled={saving}
                   onClick={() => void savePolicy({ allowWebResearch: !(policy.allowWebResearch ?? false) })}
                 >
@@ -131,7 +133,7 @@ export function AthenaOrganizationPolicy() {
             ) : null}
           </div>
         ) : loading ? null : (
-          <Button type="button" variant="outline" onClick={() => {
+          <Button type="button" variant="outline" className="min-h-11" onClick={() => {
             setErrorMessage("");
             setLoading(true);
             setLoadAttempt((attempt) => attempt + 1);

@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SelectField } from "@/components/ui/select-field";
 import { Textarea } from "@/components/ui/textarea";
 import { clientFetch } from "@/lib/clientApi";
 import {
@@ -49,23 +50,23 @@ function FindingCard({
 }) {
   const actionable = finding.status === "pending_confirmation" || finding.status === "in_review";
   return (
-    <div className="space-y-3 rounded-md border p-3">
+    <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="outline">Web — {finding.label}</Badge>
+        <Badge variant="outline" className="h-auto max-w-full py-1 text-left whitespace-normal">Web — {finding.label}</Badge>
         <Badge variant="secondary">{finding.status.replace(/_/g, " ")}</Badge>
         {finding.expired ? <Badge variant="destructive">expired — research again</Badge> : null}
       </div>
-      <p className="text-sm">{finding.claim}</p>
+      <p className="text-sm break-words">{finding.claim}</p>
       <ul className="space-y-2">
         {finding.citations.map((citation) => (
-          <li key={citation.sourceUrl} className="text-sm text-muted-foreground">
+          <li key={citation.sourceUrl} className="text-sm break-words text-muted-foreground">
             <span className="font-medium text-foreground">
               [Tier {citation.tier}] {citation.publisher}
             </span>{" "}
             · retrieved {formatDate(citation.retrievedAt)}
             <span className="block">“{citation.excerpt}”</span>
             <a
-              className="underline underline-offset-2"
+              className="-ml-1 inline-flex min-h-11 items-center rounded-md px-1 underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
               href={citation.sourceUrl}
               target="_blank"
               rel="noreferrer"
@@ -83,7 +84,7 @@ function FindingCard({
         <div className="flex flex-wrap gap-2">
           <Button
             type="button"
-            size="sm"
+            className="min-h-11"
             disabled={busy || finding.expired}
             onClick={() => onTransition(finding, "confirm")}
           >
@@ -92,7 +93,7 @@ function FindingCard({
           {finding.status === "pending_confirmation" ? (
             <Button
               type="button"
-              size="sm"
+              className="min-h-11"
               variant="outline"
               disabled={busy || finding.expired}
               onClick={() => onTransition(finding, "review")}
@@ -102,7 +103,7 @@ function FindingCard({
           ) : null}
           <Button
             type="button"
-            size="sm"
+            className="min-h-11"
             variant="ghost"
             disabled={busy}
             onClick={() => onTransition(finding, "discard")}
@@ -231,24 +232,23 @@ export function AthenaWebResearchPanel() {
           />
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
-          <div className="space-y-2">
-            <Label htmlFor="web-research-class">Question type</Label>
-            <select
-              id="web-research-class"
-              className="h-9 w-full rounded-md border bg-background px-2 text-sm"
-              value={questionClass}
-              onChange={(event) => setQuestionClass(event.target.value as WebResearchQuestionClass)}
-            >
-              {QUESTION_CLASSES.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <SelectField
+            id="web-research-class"
+            label="Question type"
+            className="min-h-11"
+            value={questionClass}
+            onChange={(event) => setQuestionClass(event.target.value as WebResearchQuestionClass)}
+          >
+            {QUESTION_CLASSES.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </SelectField>
           <div className="space-y-2">
             <Label htmlFor="web-research-product">Product (optional)</Label>
             <Input
+              className="min-h-11"
               id="web-research-product"
               value={product}
               onChange={(event) => setProduct(event.target.value)}
@@ -258,6 +258,7 @@ export function AthenaWebResearchPanel() {
           <div className="space-y-2">
             <Label htmlFor="web-research-jurisdiction">Jurisdiction (optional)</Label>
             <Input
+              className="min-h-11"
               id="web-research-jurisdiction"
               value={jurisdiction}
               onChange={(event) => setJurisdiction(event.target.value)}
@@ -266,7 +267,7 @@ export function AthenaWebResearchPanel() {
             />
           </div>
         </div>
-        <Button type="button" disabled={researching || question.trim().length < 8} onClick={() => void research()}>
+        <Button type="button" className="min-h-11" disabled={researching || question.trim().length < 8} onClick={() => void research()}>
           {researching ? "Researching…" : "Research the web"}
         </Button>
         {message ? (
