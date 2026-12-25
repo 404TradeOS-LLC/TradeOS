@@ -50,9 +50,9 @@ Two-tenant isolation proof is a gate before beta enablement.
   forgotten-category heads-ups. Every suggestion carries the label
   "Your history — confirm before quoting", shows its basis, and
   applies only on the author's tap — never silently. Copy is served
-  from `policy.ts` (version `2026-12-23.1`, awaiting Billy's final
-  approval — recommend approve as written; any edit bumps the
-  version).
+  from `policy.ts` (version `2026-12-23.1`, **approved by Billy
+  2026-12-25 as written**; any edit bumps the version and needs
+  re-approval).
 
 Capture rule: only an explicit closeout confirmation ("costs fully
 recorded") on a completed job with an accepted estimate baseline
@@ -64,10 +64,10 @@ only — never implied productivity or waste %.
 
 ## Not yet built (enablement blockers)
 
-- Billy's final approval of notice copy `2026-12-23.1` (recommend
-  approve as written). The notice must ship in the same release that
-  enables the flag; never flip `ATHENA_ACTUALS_LEARNING_ENABLED`
-  ahead of this UI.
+- ~~Billy's final approval of notice copy `2026-12-23.1`~~ —
+  **approved by Billy 2026-12-25 as written.** The notice must still
+  ship in the same release that enables the flag; never flip
+  `ATHENA_ACTUALS_LEARNING_ENABLED` ahead of this UI.
 - Late expense edits after closeout do not yet recompute facts
   (known gap at enablement; capture is confirmation-gated so stale
   facts are bounded — fast-follow fix).
