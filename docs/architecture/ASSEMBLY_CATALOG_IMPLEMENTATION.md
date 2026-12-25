@@ -1,7 +1,7 @@
 ---
 status: current
 owner: costbook
-last_verified: 2026-11-23
+last_verified: 2026-12-24
 source_of_truth: true
 related_code:
   - app/modules/assemblies-database/catalog.ts
@@ -29,7 +29,8 @@ codes. Installing a catalog recipe creates a real, tenant-scoped `Assembly` and
 its `AssemblyItem` rows. It does not create a parallel assembly table or pricing
 engine.
 
-The catalog contains **107 templates** (verified 2026-11-23 at main `255bbc41`):
+The catalog contains **107 templates** (verified 2026-12-24 at main `2e0b3f224`;
+coverage matrix: `docs/architecture/ASSEMBLY_CATALOG_COVERAGE_MATRIX.md`):
 
 - **14 reviewed starter recipes** — TradeOS-authored, `review.status =
   "reviewed"`, `reviewedOn: 2026-09-17`, covering site work, concrete, framing,
@@ -47,13 +48,15 @@ The catalog contains **107 templates** (verified 2026-11-23 at main `255bbc41`):
   source-backed (SRC-0071–SRC-0073).
 
 The API serves all 107 as one expanded catalog with version string
-`2026.09.1+research88+kitchen2+openings3`. **105 of the 107 are installable.**
-Two research recipes are install-blocked on unregistered evidence sources and
-the install API rejects them with 422 (see "Source-blocked recipes" below).
+`2026.09.1+research88+kitchen2+openings3`. **All 107 are installable** (the
+last two source blocks were resolved 2026-12-18 in #1464; see "Source-blocked
+recipes" below). The install API still rejects any recipe carrying
+`blockingReasons` with 422, so future registry drift fails closed. NAHB phase
+6000 (Completion and Inspection) has zero recipes and is **out of scope for
+v1** by recorded founder decision (issue #518).
 
-In flight at this writing: PR #1037 (DEV-17 S9, bulk mapping reuse) is open
-and unmerged; it changes mapping suggestions only and does not change template
-counts.
+PR #1037 (DEV-17 S9, bulk mapping reuse) merged 2026-11-23 (`6be8966e`); it
+changes mapping suggestions only and does not change template counts.
 
 ## Safety and pricing contract
 
@@ -255,12 +258,14 @@ source. No recipe is source-blocked; the fail-closed install guard (422 on
   installed-assembly workflow still needs production evidence first.
 - [ ] Surface `reviewedOn` / `regionalBasis` in the catalog UI. The API serves
   both fields, but the browse/detail UI does not render them (verified
-  2026-11-23); it shows evidence-ref count, measurement basis, waste guidance,
-  and blocking reasons only.
+  2026-11-23; re-verified on main `2e0b3f224`, 2026-12-24); it shows
+  evidence-ref count, measurement basis, waste guidance, and blocking reasons
+  only. A fix exists in local #518 prep work, not yet on main.
 - [ ] Fix the CSI division 04 gap in `CSI_DIVISIONS`: two research recipes use
   division 04 (Masonry) but the constant omits it, so division-04 recipes are
   invisible to any facet/validation built on that list. (Found 2026-11-22,
-  S11 review; still open at main `255bbc41`.)
+  S11 review; still open at main `2e0b3f224`, 2026-12-24; a fix exists in the
+  same local prep work, not yet on main.)
 - [ ] Normalize trade-family strings: "Finish carpentry" vs "Finish Carpentry"
   and "Sitework" vs "Site Work" are near-duplicate facet values. (Found
   2026-11-22, S11 review.)
@@ -309,7 +314,14 @@ Two additional CI secrets must be provisioned for the reader identity:
 `BETA_RC_READONLY_SMOKE_EMAIL` and `BETA_RC_READONLY_SMOKE_PASSWORD`. The
 existing owner smoke identity and Vercel/RC Supabase secrets are reused.
 
-## Current catalog coverage (verified 2026-11-23 at main `255bbc41`)
+## Current catalog coverage (verified 2026-12-24 at main `2e0b3f224`)
+
+The full NAHB phase × CSI division matrix — including the phase-6000 v1 scope
+decision and the CSI-08 recount correction (6, not the 5 listed here on
+2026-11-23, whose totals summed to 106) — lives in
+`docs/architecture/ASSEMBLY_CATALOG_COVERAGE_MATRIX.md`. Summary below is
+unchanged in shape from the 2026-11-23 verification; recipe counts per label
+did not change between `255bbc41` and `2e0b3f224`.
 
 The API derives this matrix from the recipes rather than maintaining a second
 hand-counted registry. Two NAHB vocabularies are overlaid: the 14 starters use
@@ -335,19 +347,20 @@ Rows below are the 15 non-empty labels the API serves.
 | 5000 Finishing Trades | 41 | 06, 07, 08, 09, 11, 12, 22, 23, 26 | EA, LF, SF |
 
 CSI division totals across all 107: 02: 9, 03: 6, 04: 2, 06: 21, 07: 21,
-08: 5, 09: 16, 11: 1, 12: 3, 22: 5, 23: 4, 26: 5, 31: 4, 32: 4.
+08: 6, 09: 16, 11: 1, 12: 3, 22: 5, 23: 4, 26: 5, 31: 4, 32: 4.
 Fourteen CSI divisions are represented. NAHB phase 6000 (Completion and
-Inspection) has **zero** recipes — the only structurally empty phase; whether
-it is in scope is an open question for the founder (see the S11 coverage-gap
-assessment, issue #518).
+Inspection) has **zero** recipes and is **out of scope for v1** by recorded
+founder decision (issue #518) — the empty phase is intentional, not a gap.
 
 This is a working residential catalog, not a claim of comprehensive residential
 scope. Catalog expansion remains qualified-estimator work with versioned recipe
 review. A reviewed gap statement distinguishing intentionally-empty from
 genuinely-missing NAHB × CSI cells is recorded in the S11 assessment
 (`hidden_files/dev-17-s11-coverage-gap-assessment.md` in the PR-queue goal
-workspace, 2026-11-22); its headline is that intent is undetermined for every
-empty cell except phase 6000, which is provisionally genuinely missing.
+workspace, 2026-11-22); its headline was that intent is undetermined for every
+empty cell except phase 6000. The founder's v1 decision above supersedes the
+assessment's provisional "genuinely missing" call for phase 6000; intent for
+the other empty cells remains undetermined.
 
 ## Classification note
 
