@@ -1,6 +1,10 @@
 # Demo data plan — production hello@ org (2026-12-25, local lane)
 
-Status: PLAN ONLY. Nothing deleted, nothing pushed. Production serving is
+Status: APPROVED by Billy, December 25, 2026 — export-then-delete as part
+of the serving-restore checklist (Forge recommendation below). Nothing
+deleted, nothing pushed, and no deletion is authorized before serving
+returns and the checklist below passes; Crowell records are untouched
+(Condo #3 real, Condo Two STOPPED — never touch). Production serving is
 paused (Vercel Fluid Active CPU fair-use pause, ends Jan 23, 2027), so no
 production access was used or attempted; inventory below is from the
 2026-12-24 fake-data audit (`~/workspace/production-fake-data-audit-dec24/AUDIT.md`)
@@ -68,10 +72,16 @@ than the populated-pipeline convenience; staging/synthetic fixtures cover
 flow testing. If Billy wants a demo org for showing TradeOS, recreate
 demo records in a separate org, never back into hello@.
 
-This is a recommendation, not an execution: deletion itself is already
-delegated for clearly synthetic records with a logged list (governance
-delegation (g), Dec 17/20), but the keep/delete timing is Billy's product
-call, and no deletion happens until the checklist below passes.
+Billy approved this recommendation on December 25, 2026: keep the demo
+records while serving is paused, then export-then-delete as part of the
+serving-restore checklist — not deferred to outside beta. The approval
+covers that timing and sequence only; it is not an execution. Nothing was
+deleted when the approval was recorded, Crowell records stay untouched,
+and no deletion happens until serving returns and every checklist step
+below passes (signed-in re-audit, archived export, planner `ok` at the
+exact 5/7 counts, logged deletion list per governance delegation (g),
+Dec 17/20). Serving remains paused until Jan 23, 2027 unless upgraded;
+Billy chose stay local / max parallel (bundle not re-pitched).
 
 ## Prepared tooling (this lane, dry-run only)
 
@@ -88,7 +98,7 @@ call, and no deletion happens until the checklist below passes.
   incl. Crowell-shaped real records staying kept, marker edge cases,
   plan refusal, and CLI `--apply` refusal.
 
-## Execution checklist (only after serving returns + Billy's timing call)
+## Execution checklist (serving-restore; timing approved by Billy 2026-12-25)
 
 1. Signed-in re-audit of hello@ (also owed: Settings #1607/#1608 deploy
    verification): confirm exactly 5 demo customers / 7 demo projects,
