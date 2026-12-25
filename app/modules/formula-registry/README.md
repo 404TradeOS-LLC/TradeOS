@@ -86,4 +86,13 @@ treatment as all 31.
    `inputsConfirmed` (chat summary carries visible inputs/result).
 2. Staging proof (signed-in, synthetic org, flag on staging only),
    then production enablement by flag on Billy's word; per-formula
-   version withdrawal / flag-off as rollback.
+   version withdrawal / flag-off as rollback. The proof harness is
+   prepped and dispatch-ready (Dec 25, not dispatched):
+   `app/scripts/beta-evidence/formula-evidence.mjs --dry-run` validates
+   31 synthetic fixtures (drift-pinned to these definitions by
+   `lib/formula-evidence-fixtures.test.mjs`) and prints 18 legs — one
+   computed leg per trade family plus ask-first, guard, wire/beam
+   sizing-refusal, and money-same-treatment. Live mode refuses a
+   production-looking origin and requires the staging flag, a
+   synthetic token, and Billy watching; it asserts banner/D2 on every
+   leg and the exact expected value/unit on computed legs.
