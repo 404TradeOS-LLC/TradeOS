@@ -17,6 +17,7 @@ import {
 } from "./lib/evidence-artifacts.mjs";
 import { isAcceptedS052AdminRole } from "./lib/s052-admin-role.mjs";
 import { assessGapRecords } from "./lib/s081-pricing-policy.mjs";
+import { assessGapRecords as assessS102GapRecords } from "./lib/s102-payment-terms.mjs";
 import { INSTANCE_COLD_GAP, assessVerdicts } from "./lib/s094-performance.mjs";
 
 const outDir = process.env.BETA_EVIDENCE_DIR || "../artifacts/beta-evidence";
@@ -89,6 +90,7 @@ const s076SloEvidence = await readJsonIfPresent(path.join(outDir, "s076-slo-repo
 const s077OperatorEvidence = await readJsonIfPresent(path.join(outDir, "s077-operator-report.json"));
 const s081PricingPolicyEvidence = await readJsonIfPresent(path.join(outDir, "s081-pricing-policy-report.json"));
 const s094PerformanceEvidence = await readJsonIfPresent(path.join(outDir, "s094-performance-report.json"));
+const s102PaymentTermsEvidence = await readJsonIfPresent(path.join(outDir, "s102-payment-terms-report.json"));
 
 const viewportReports = {};
 for (const viewport of viewports) {
@@ -124,7 +126,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "s102", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -1185,6 +1187,51 @@ const boundedScenarioGates = {
     ],
     screenshots: [],
   },
+  s102: {
+    label: "S102",
+    shaMessage: "deployment identity: S102 certification requires exact SHA correlation",
+    evidence: s102PaymentTermsEvidence,
+    reportFile: "s102-payment-terms-report.json",
+    staleMessage: "payment terms evidence: S102 payment terms report is stale or belongs to another run",
+    passMessage: "payment terms evidence: S102 deposit and payment-schedule report did not pass",
+    checkPrefix: "payment terms evidence: S102 check",
+    // Cross-tenant/wrong-role/portal denial is proven inside the
+    // scenario (foreign owner + technician + other-customer portal
+    // fixtures); canonical capture + tenant isolation still run and
+    // must pass overall.
+    probes: [],
+    checks: [
+      "stagingTargetVerified",
+      "ownerIdentityVerified",
+      "technicianIdentityVerified",
+      "foreignOwnerIdentityVerified",
+      "estimateFinalizedCentExact",
+      "negativeSchedulesRefusedNoPartialWrite",
+      "termsAuthoredCentExact",
+      "proposalSentFrozenTerms",
+      "editAfterSendPortalStillFrozen",
+      "acceptanceFreezesBillingPlan",
+      "depositDueVisibility",
+      "fixedDateDueReadTime",
+      "portalScheduleRoundedWholeDollars",
+      "milestoneBillPartialPayTransitions",
+      "acceptedTermsImmutable409",
+      "contractSnapshotScheduleExact",
+      "contractPdfScheduleOrGapRecorded",
+      "technicianWriteDenied403",
+      "foreignTenantDenied",
+      "unauthenticatedDenied401",
+      "portalOwnOrgOnly",
+      "browserSurfaces1440",
+      "browserSurfaces390",
+      "observabilityGapsRecorded",
+    ],
+    screenshots: [
+      ...["1440", "390"].map((name) => [name, "09s", "s102-proposal-schedule"]),
+      ...["1440", "390"].map((name) => [name, "09t", "s102-billing-plan"]),
+      ...["1440", "390"].map((name) => [name, "09u", "s102-portal-schedule"]),
+    ],
+  },
 };
 
 if (boundedScenarioGates[scenario]) {
@@ -1328,6 +1375,18 @@ if (boundedScenarioGates[scenario]) {
       scenarioFailures.push(`pricing policy evidence: S081 ${problem}`);
     }
   }
+  if (scenario === "s102") {
+    // Exact gap records for legs main cannot support; no gap for an
+    // exercised leg (the contract-PDF leg is probed live). Reuse the
+    // scenario's own assessment — a substring check would wave through
+    // softened/unknown records.
+    for (const problem of assessS102GapRecords(
+      s102PaymentTermsEvidence?.gaps ?? [],
+      s102PaymentTermsEvidence?.legs ?? {},
+    )) {
+      scenarioFailures.push(`payment terms evidence: S102 ${problem}`);
+    }
+  }
   if (scenario === "s094") {
     // Every budget verdict must reproduce from its retained raw samples
     // at/above its sample floor (no_data never passes), and the
@@ -1426,6 +1485,7 @@ const metadata = {
     s077OperatorEvidence: scenario === "s077" ? (s077OperatorEvidence?.result ?? "FAIL") : null,
     s081PricingPolicyEvidence: scenario === "s081" ? (s081PricingPolicyEvidence?.result ?? "FAIL") : null,
     s094PerformanceEvidence: scenario === "s094" ? (s094PerformanceEvidence?.result ?? "FAIL") : null,
+    s102PaymentTermsEvidence: scenario === "s102" ? (s102PaymentTermsEvidence?.result ?? "FAIL") : null,
     viewports: Object.fromEntries(viewports.map((viewport) => [viewport.width, viewportResult(viewport.name)])),
   },
   screenshotCount: captured.length,

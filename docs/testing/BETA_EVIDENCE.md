@@ -1003,6 +1003,34 @@ and counted before clicking, and record ids come from URLs/API responses.
 None of these sprints is DONE until a retained full non-production run of its
 scenario passes every check at the exact staging SHA.
 
+## S102 certification scenario
+
+The `s102` scenario certifies deposit + payment-schedule terms on the
+synthetic TEST Org (staging only, exact SHA correlation): negative
+schedules (over-total, sum mismatch, percent >100/zero, fixed zero/negative)
+refused with no partial write; percent deposit + fixed progress + remainder
+balance authoring summing cent-exact to the proposal total; send freezing
+the customer package so a post-send live edit never reaches the portal;
+acceptance freezing the sent schedule into a billing plan; deposit-due and
+past fixed-date due visibility in the plan, the org due queue, and the
+portal (rounded whole dollars); milestone bill → partial payment → paid
+transitions; accepted terms immutable (409); the contract snapshot carrying
+the schedule exact; proposal/project/portal browser surfaces at 1440/390;
+and technician write denial (403), foreign-tenant denial, portal
+other-customer denial, and unauthenticated denial (401). It reuses the
+S056 technician and foreign-owner fixtures plus the pinned TEST Org
+(`smoke_org_id`); no new secrets. Legs main cannot support — splitting one
+payment across milestones, a fixed-date cron sweep (due is read-time
+derivation by design), the contract-PDF schedule section (probed live; the
+gap retires itself if it lands), and a direct DB RLS probe (forced RLS is
+proven at the same SHA by `app/tests/rls.integration.ts`) — are recorded
+verbatim as gap records in `s102-payment-terms-report.json`, never asserted
+around; the validator fails closed on a missing/stale report, any named
+check not passing, inexact gap records, missing screenshots, or missing SHA
+correlation. S102 is not DONE until a retained full staging run passes at
+the exact staging SHA (promotion order behind S094/S097 is a governance
+call recorded separately).
+
 ## Viewports
 
 | Name | Size |
