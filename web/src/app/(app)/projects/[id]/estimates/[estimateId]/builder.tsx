@@ -1128,6 +1128,13 @@ function EstimateStageFlow({
                   onRetry={() => void clarification.refetch()}
                   onReviewInScope={() => void goToStage("scope")}
                 />
+                <PriceReadinessSignals
+                  lineItems={estimate.lineItems}
+                  marginPct={runningTotals.marginPct}
+                  pricingBasis={estimate.pricingBasis}
+                  onReviewPrices={() => void goToStage("items")}
+                />
+                <PricingProvenanceDisclosure lineItems={estimate.lineItems} onReviewPrices={() => void goToStage("items")} />
                 <EstimateReviewChecklist
                   estimateId={estimateId}
                   exclusionsReviewedAt={estimate.exclusionsReviewedAt}
@@ -2500,6 +2507,12 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
             </select>
           </div>
           <label className="flex min-h-11 items-center gap-2 text-sm lg:mt-[26px]"><input type="checkbox" checked={custom.taxable} onChange={(e) => setCustom({ ...custom, taxable: e.target.checked })} /> Taxable</label>
+          <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-5" role="status">
+            {Number(custom.quantity) > 0 && custom.unitCost.trim() && Number.isFinite(Number(custom.unitCost)) && Number(custom.unitCost) >= 0
+              ? `Line total preview: ${formatCurrency(Number(custom.quantity) * Number(custom.unitCost))} (${custom.quantity} × ${formatCurrency(Number(custom.unitCost))}). `
+              : "Enter quantity and unit cost to preview the line total. A missing price is not zero. "}
+            Adding saves this price on the estimate line; later Costbook changes won&apos;t silently change it.
+          </p>
         </div>
       </div>
 
@@ -2651,6 +2664,7 @@ function StarterAssemblySetup({
         incompatibleReasons={incompatibleComponent && mappings[incompatibleComponent.key] ? assessCostItemMapping(incompatibleComponent, mappings[incompatibleComponent.key]).reasons : []}
         allMappedItemsActive={Object.values(mappings).every((item) => item.isActive)}
         duplicateMapping={duplicateMapping}
+        pricingReady={previewReady}
       />
 
       <div className="grid gap-3 rounded-lg border border-border/70 bg-background/75 p-3">
