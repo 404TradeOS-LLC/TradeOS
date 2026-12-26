@@ -46,3 +46,16 @@ test("assembly warning stays visible when the checklist has no explicit material
   assert.match(source.slice(warningStart - 90, warningStart), /data && data\.projectId === projectId/);
   assert.match(source, /No explicit material lines are available to create the checklist\./);
 });
+
+test("materials panel stacks on phones instead of squeezing text beside the PDF buttons", async () => {
+  const source = await readFile(new URL("../components/estimate/estimate-materials-panel.tsx", import.meta.url), "utf8");
+  // 390px defect: flex-wrap + min-w-0 flex-1 shrank the title/description
+  // column to ~110px. The header must stack below sm and only go
+  // side-by-side (with a readable text floor) from sm up.
+  assert.match(source, /flex flex-col gap-4 sm:flex-row sm:flex-wrap/);
+  assert.match(source, /min-w-0 sm:min-w-64 sm:flex-1/);
+  assert.doesNotMatch(source, /"flex flex-wrap items-start justify-between gap-4"/);
+  // PDF actions sit full-width below the text on phones, 44px targets.
+  assert.match(source, /flex w-full gap-2 sm:w-auto/);
+  assert.equal((source.match(/min-h-11 flex-1 sm:flex-none/g) ?? []).length, 2);
+});
