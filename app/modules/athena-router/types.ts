@@ -7,7 +7,7 @@
 // short/ambiguous messages before the router ever runs (see
 // athena-kernel/service.ts's `message.length < 3` check, which happens
 // before the "routing" transition).
-export const ATHENA_ROUTER_INTENTS = ["draft_response", "dispatch_overview", "knowledge_lookup", "code_references", "mutate_business_record"] as const;
+export const ATHENA_ROUTER_INTENTS = ["draft_response", "dispatch_overview", "knowledge_lookup", "code_references", "mutate_business_record", "formula_calculation"] as const;
 export type AthenaRouterIntent = (typeof ATHENA_ROUTER_INTENTS)[number];
 
 export interface AthenaRouterResult {

@@ -23,6 +23,8 @@ import type { AthenaPlanCandidateTool } from "../athena-planner/types";
 import { evaluateAthenaPermission } from "../athena-permissions/policy";
 import { parseAssignCrewRequest, parseAssignTechnicianRequest } from "../athena-router/assignRequest";
 import { parseStatedTotalEstimateRequest } from "../athena-router/statedTotalRequest";
+import { parseFormulaRequest } from "../athena-router/formulaRequest";
+import { FORMULA_D2_LABEL, FORMULA_SAFETY_BANNER } from "../formula-registry/types";
 import { isInterrogativeDispatchQuestion, parseDispatchQuestionProjectId } from "../athena-router/dispatchQuestion";
 import { parseCodeReferenceQuery } from "../athena-router/codeReferences";
 import { jurisdictionKeysForLocation } from "../knowledge-runtime/documentSearch";
@@ -191,6 +193,7 @@ const CODE_REFERENCES_TOOL_ID = "tradeos.athena.tools.costbook.code.references";
 const ASSIGN_CREW_TOOL_ID = "tradeos.athena.tools.scheduling.assign-crew";
 const ASSIGN_TECHNICIAN_TOOL_ID = "tradeos.athena.tools.dispatcher.assign-technician";
 const CREATE_STATED_TOTAL_ESTIMATE_TOOL_ID = "tradeos.athena.tools.estimator.create-stated-total-estimate";
+const FORMULA_TOOL_ID = "tradeos.athena.tools.calculator.evaluate-formula";
 const DISPATCH_OVERVIEW_TOOL_IDS: readonly string[] = [
   "tradeos.athena.tools.dispatcher.optimize-day",
   "tradeos.athena.tools.dispatcher.active-jobs",
@@ -202,6 +205,7 @@ function selectDiscoveredCandidateTools(
   actor: AthenaActorContext,
   codeQuery: ReturnType<typeof parseCodeReferenceQuery>,
   mutateRequest?: { toolId: string; input: Record<string, unknown> } | null,
+  formulaRequest?: { formulaId: string; inputs: Record<string, number>; inputsConfirmed: boolean } | null,
 ): AthenaPlanCandidateTool[] {
   const toolIds = codeQuery
     ? [CODE_REFERENCES_TOOL_ID]
@@ -209,12 +213,14 @@ function selectDiscoveredCandidateTools(
       ? DISPATCH_OVERVIEW_TOOL_IDS
       : intent === "mutate_business_record" && mutateRequest
         ? [mutateRequest.toolId]
-        : [];
+        : intent === "formula_calculation" && formulaRequest
+          ? [FORMULA_TOOL_ID]
+          : [];
   if (toolIds.length === 0) return [];
   return toolRegistry
     .discover({ role: actor.role, featureFlags: athenaToolFeatureFlags() })
     .filter((tool) => toolIds.includes(tool.id))
-    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery ?? mutateRequest?.input ?? {} }));
+    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery ?? mutateRequest?.input ?? (formulaRequest ? { formulaId: formulaRequest.formulaId, inputs: formulaRequest.inputs, inputsConfirmed: formulaRequest.inputsConfirmed } : {}) }));
 }
 
 export interface AthenaKernelHandleInput {
@@ -634,6 +640,25 @@ export class AthenaKernelService {
             : statedTotal
               ? { toolId: CREATE_STATED_TOTAL_ESTIMATE_TOOL_ID, input: { ...statedTotal } }
               : null;
+        // Formula planner routing (Lane 6, dark): exactly-parsed asks
+        // only. While ATHENA_FORMULA_REGISTRY_ENABLED is off the tool
+        // stays undiscoverable (requiredFeatureFlags), so no candidate
+        // is offered and the turn keeps today's draft behavior. A
+        // sizing ask with the flag on gets the deterministic banner
+        // refusal below — never a model-sized wire/beam/footing/pier.
+        const parsedFormula = routerResult.intent === "formula_calculation" ? parseFormulaRequest(message) : null;
+        if (parsedFormula?.kind === "sizing_refusal" && flags.formulaRegistryEnabled) {
+          const refusal = this.buildClarificationResult(
+            executionId,
+            traceId,
+            null,
+            `I can't size a ${parsedFormula.subject} from the formula registry. ${FORMULA_SAFETY_BANNER} (${FORMULA_D2_LABEL})`,
+          );
+          await enterRoundTripState("needs_clarification", "formula_sizing_refused");
+          await executionStore.finalizeExecutionRecord({ executionId, safeSummary: refusal.summary });
+          return refusal;
+        }
+        const formulaRequest = parsedFormula?.kind === "formula" ? parsedFormula : null;
         const toolRegistry = input.toolRegistry ?? createAthenaToolRegistry();
         // Row 12b: a dispatch start-time question is answered by the
         // draft from the assembled dispatch context (which carries each
@@ -647,7 +672,7 @@ export class AthenaKernelService {
         // request (e.g. a stated-total line that mentions dispatch
         // scheduling) is a mutation, not a dispatch question, and its
         // discovered candidate must not be zeroed by the phrase match.
-        const candidateTools = input.candidateTools ?? (dispatchQuestion && !mutateRequest ? [] : selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor, codeQuery, mutateRequest));
+        const candidateTools = input.candidateTools ?? (dispatchQuestion && !mutateRequest ? [] : selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor, codeQuery, mutateRequest, formulaRequest));
 
         if (codeLookup && (!codeQuery || !flags.actionEngineEnabled || candidateTools.length === 0)) {
           const reason = !codeQuery ? "code_reference_location_required" : "code_reference_lookup_unavailable";
@@ -668,6 +693,7 @@ export class AthenaKernelService {
           !input.request.photo &&
           !dispatchQuestion &&
           !mutateRequest &&
+          !formulaRequest &&
           (routerResult.intent === "draft_response" || routerResult.intent === "knowledge_lookup")
         ) {
           webResearchTrigger = classifyWebResearchTrigger(message);

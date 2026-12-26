@@ -3,8 +3,10 @@
 //
 // Preconditions before a live run (all must hold; the script cannot
 // prove them and records them as operator-attested):
-//   1. Planner routing slice landed (tool is registered dark + unrouted
-//      today; without routing, chat legs fail honestly, never pass).
+//   1. Planner routing slice landed Dec 26 (athena-router/
+//      formulaRequest.ts; exact id/title asks only, sizing refused
+//      deterministically). Chat legs still fail honestly if the
+//      staging SHA predates routing — never pass on a draft answer.
 //   2. ATHENA_FORMULA_REGISTRY_ENABLED=true on STAGING only.
 //   3. Synthetic TEST-org user only; Billy watching (signed-in proof).
 //   4. Defaults approved by Billy 2026-12-25: global flag, ask-first
@@ -79,7 +81,7 @@ if (dryRun) {
   console.log(`[formula-evidence] DRY RUN — no network, nothing dispatched.`);
   console.log(`[formula-evidence] ${FORMULA_FIXTURES.length} fixtures, ${familyFixtures().length} trade families, ${legs.length} legs:`);
   for (const leg of legs) console.log(`  - ${leg.id} (${leg.kind}): ${leg.expect}`);
-  console.log(`[formula-evidence] live dispatch needs: routing slice + staging flag on + synthetic token + FORMULA_EVIDENCE_CONFIRM=STAGING_SYNTHETIC_BILLY_WATCHING`);
+  console.log(`[formula-evidence] live dispatch needs: routing SHA on staging + staging flag on + synthetic token + FORMULA_EVIDENCE_CONFIRM=STAGING_SYNTHETIC_BILLY_WATCHING`);
   process.exit(0);
 }
 

@@ -32,7 +32,7 @@ GuidedTour + AthenaActualsNotice, Athena page keeps tour scope + Q3 panel.
 | Q2 extraction | ATHENA_PHOTO_INTAKE_ENABLED + ATHENA_MATERIAL_INTAKE_LIVE_EXTRACTION_ENABLED | ON (fixture fallback without provider key) | signed-in staging proof, Billy watching; flip both together |
 | Q3 web research | ATHENA_WEB_RESEARCH_ENABLED + per-org allowWebResearch (default OFF) | ON (org opt-in still required) | S-D eval floor 1.0 + staging evidence; migration 20261225120000 |
 | Q4 actuals | ATHENA_ACTUALS_LEARNING_ENABLED (org default ON once flipped) | ON | notice UI in same release (in stack), two-tenant isolation proof, Billy copy already approved Dec 25 |
-| Formula | ATHENA_FORMULA_REGISTRY_ENABLED | ON | staging proof harness (in stack); ask-first/banner/D2 always |
+| Formula | ATHENA_FORMULA_REGISTRY_ENABLED | ON | planner routing landed Dec 26 (exact id/title asks, sizing refused); staging proof harness; ask-first/banner/D2 always |
 | Transport | ATHENA_VOICE_ENABLED, ATHENA_PHOTO_INTAKE_ENABLED, ATHENA_CONVERSATIONS_ENABLED | ON | staging signed-in proof per channel |
 | TOTP | TOTP_ENROLLMENT_ENABLED / TOTP_ENFORCEMENT_ENABLED | enrollment ON, enforcement OFF locally | Billy enrolls first, custody keys placed, THEN enforcement — never enforcement-first (lockout) |
 | S101 tour | none (per-user state, fail-open) | ON by construction | migration 20261221120000; staging render check |
@@ -46,7 +46,11 @@ GuidedTour + AthenaActualsNotice, Athena page keeps tour scope + Q3 panel.
    messages, portal request changes (Q3/Q4/S103/TOTP/conversations
    migrations already on main — verify applied state, do not assume).
 3. Staging: promote, verify /health SHA, flip staging flags, run
-   proofs (Q2/Q3/Q4 checklists in prep packet; messaging/portal
+   proofs — Athena queue is one dispatch:
+   `node app/scripts/beta-evidence/athena-enablement-evidence.mjs`
+   (Q1 citation → Q2 extraction → formula → Q4 actuals → Q3 research;
+   legs, preconditions, pass bars, Billy's part per item; dry-run
+   manifest, operator legs attested never auto-passed). Messaging/portal
    synthetic-only; TOTP enrollment with Billy).
 4. Production flips in order Q2 -> formula -> transport -> portal
    Request changes -> Q4 (notice live) -> Q3 (env, then per-org

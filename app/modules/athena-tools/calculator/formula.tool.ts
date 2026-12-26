@@ -1,8 +1,9 @@
 // Athena formula-registry tool (wiring slice, prep Dec 24, 2026 — DARK).
 //
 // Billy approved all 31 registry definitions as written on 2026-12-24.
-// Registered in createProductionAthenaToolRegistry (Dec 25 prep) but
-// DARK and not routed/planner-exposed: the global
+// Registered in createProductionAthenaToolRegistry (Dec 25 prep) and
+// planner-routed Dec 26 (athena-router/formulaRequest.ts, exact
+// id/title asks only) but DARK: the global
 // ATHENA_FORMULA_REGISTRY_ENABLED flag defaults OFF, and while off the
 // tool is undiscoverable (requiredFeatureFlags), dispatch-blocked, and
 // execute() refuses. Computation additionally requires the contractor

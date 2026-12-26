@@ -68,8 +68,9 @@ export function getAthenaFlags(env: NodeJS.ProcessEnv = process.env): AthenaFeat
     // Formula-registry wiring kill switch (31 definitions approved by
     // Billy 2026-12-24; wiring prep Dec 24, dark). Default OFF. Even
     // when ON, computation also requires ask-first confirmed inputs
-    // (formula-registry/evaluation.ts) and the Athena tool is not
-    // registered/routed until staging proof passes. Do not set in
+    // (formula-registry/evaluation.ts); the tool is registered and
+    // planner-routed (Dec 26) but undiscoverable while this is off.
+    // Do not set in
     // production before that proof.
     formulaRegistryEnabled: parseBooleanFlag(env.ATHENA_FORMULA_REGISTRY_ENABLED, false),
   };
