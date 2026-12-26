@@ -75,3 +75,12 @@ test("invalid time inputs are rejected", () => {
   assert.equal(makeAthenaEstimateDraft(["Deck"], NaN, OWNER), null);
   assert.equal(readAthenaEstimateDraft(JSON.stringify({ version: 1, createdAt: "now", scope: "Deck", identity: OWNER }), NOW, OWNER), null);
 });
+
+import { makeAthenaReviewNotes, readAthenaReviewNotes } from "./athena-estimate-handoff.ts";
+test("standalone review notes transfer is identity-bound and expires", () => {
+  const raw = makeAthenaReviewNotes([" Build deck ", ""], NOW, OWNER);
+  assert.deepEqual(readAthenaReviewNotes(raw, NOW, OWNER), ["Build deck"]);
+  assert.equal(readAthenaReviewNotes(raw, NOW, "other"), null);
+  assert.equal(readAthenaReviewNotes(raw, NOW + 6 * 60_000, OWNER), null);
+  assert.equal(makeAthenaReviewNotes([" "], NOW, OWNER), null);
+});
