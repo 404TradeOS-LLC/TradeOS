@@ -258,6 +258,13 @@ The canonical Figma component library currently includes:
 - `EmptyState`
 - `ControlDock`
 - `StickyTaskAction`
+- `Dialog`
+- `Sheet`
+- `Tabs`
+- `Toast`
+- `BottomSheet`
+- `FeedbackState`
+- `FilteredEmptyState`
 
 ### Implementation alignment
 
@@ -271,6 +278,18 @@ Current production has related primitives that must converge instead of multiply
 - `StickyTaskAction` formalizes the repeated one-primary-action mobile pattern.
 
 Do not create a second component because the current production abstraction is slightly narrower. Converge it deliberately.
+
+### Component states (built 2026-12-26, `03 — Components`)
+
+All paints bind semantic `Color` variables; zero literal paints in the sets below.
+
+- `Button` (`10:57`, 66 variants): `Variant` × `Size` (XS/SM/MD/LG + IconXS 24 / IconSM 28 / Icon 32 / IconLG 36, glyph 12/14/16/16) × `State` (Default/Hover/Focus/Disabled). States are built at Size=MD only — the matrix is deliberately incomplete; other sizes follow the same code rules in `web/src/components/ui/button.tsx` (hover: primary/80, outline+ghost bg-muted, secondary 5% mix, destructive /20, link underline; focus: ring-3 ring/50, destructive ring/20; disabled: opacity-50).
+- `Dialog` (`1463:43037`): `Type=Default | Destructive`. Destructive matches the production confirm-delete pattern (outline Keep + destructive-variant Delete, destructive/30 border). No Dialog primitive exists in code yet.
+- `Tabs` (`1463:43049`): `State=Default | Disabled`. Disabled trigger is muted text at 50% opacity and out of the tab order.
+- `RecordRow` (`1463:43086`): `State=Default | Hover | Selected | Focused | Disabled` (hover bg-muted; selected brand-subtle + copper border; focused ring-3 ring/50; disabled opacity-50).
+- `EmptyState` (`1463:43103`): `Variant=IconAction | Plain | WithAction`, matching the optional icon/action props in `web/src/components/ui/empty-state.tsx`; Plain is the most common production call shape. `FilteredEmptyState` remains the separate filters-active component.
+
+Library republish after these changes is a founder click; until then consumers see the previously published versions.
 
 ## 11. Control Dock and mobile shell
 
