@@ -42,6 +42,7 @@ projectsRouter.get("/", asyncHandler(projectsController.list));
 projectsRouter.post("/", asyncHandler(projectsController.create));
 projectsRouter.get("/:id", asyncHandler(projectsController.getById));
 projectsRouter.patch("/:id", asyncHandler(projectsController.update));
+projectsRouter.post("/:id/qualify", asyncHandler(projectsController.qualify));
 projectsRouter.patch("/:id/status", asyncHandler(projectsController.updateStatus));
 projectsRouter.get("/:id/site-visits", asyncHandler(siteVisitsController.listByProject));
 projectsRouter.post("/:id/site-visits", asyncHandler(siteVisitsController.create));

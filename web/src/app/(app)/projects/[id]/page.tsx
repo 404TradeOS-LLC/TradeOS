@@ -53,7 +53,7 @@ export default async function ProjectDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string; estimateStart?: string; statusCheck?: string; estimateId?: string; key?: string; statusError?: string; updated?: string; cleanupFailed?: string }>;
+  searchParams: Promise<{ tab?: string; estimateStart?: string; statusCheck?: string; estimateId?: string; key?: string; statusError?: string; updated?: string; cleanupFailed?: string; lead?: string; leadError?: string }>;
 }) {
   const [{ id }, resolvedSearchParams] = await Promise.all([params, searchParams]);
   const token = await getSessionToken();
@@ -203,6 +203,25 @@ export default async function ProjectDetailPage({
         delete can’t finish cleanup; the remaining file is queued for cleanup.
       </p>
     ) : null;
+  // Fixed copy per code from the lead opportunity/qualify actions.
+  const leadNotice =
+    resolvedSearchParams.lead === "qualified" ? (
+      <p role="status" className="rounded-lg border border-success/20 bg-success/10 px-4 py-3 text-sm text-success">
+        Lead qualified. Budget, timeline, and source are recorded on the Project.
+      </p>
+    ) : resolvedSearchParams.lead === "opportunity-saved" ? (
+      <p role="status" className="rounded-lg border border-success/20 bg-success/10 px-4 py-3 text-sm text-success">
+        Opportunity details saved.
+      </p>
+    ) : resolvedSearchParams.leadError === "budget" ? (
+      <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground">
+        Budget must be a non-negative amount, so nothing was changed.
+      </p>
+    ) : resolvedSearchParams.leadError === "failed" ? (
+      <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground">
+        The lead update could not be saved, so nothing was changed. Try again in a moment.
+      </p>
+    ) : null;
   const showCanonicalLeadOverview =
     activeTab === "overview" &&
     project.estimates.length === 0 &&
@@ -216,6 +235,7 @@ export default async function ProjectDetailPage({
       <div className="flex flex-col gap-4">
         {estimateStartNotice}
         {statusErrorNotice}
+        {leadNotice}
         <LeadOverview
           project={project}
           customer={project.customer}

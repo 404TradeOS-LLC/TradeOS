@@ -77,6 +77,7 @@ S094 rounds 2–3 change no permissions: auth resolution moving to the dedicated
 The Dispatch week calendar (#1396) changes no permissions: job reads keep the existing jobs RLS narrowing, and dated tasks render through the existing `crm.read` org task feed (now with an optional due-date window). Scheduled site visits on the same board (#1401) likewise render through a `crm.read` org-scoped feed (`GET /api/v1/projects/site-visits`) inside the existing auth/RLS session stack; no new permission or role.
 
 Project status changes (`PATCH /api/v1/projects/:id/status`) require `crm.write` and tenant scope, unchanged by the `awarded -> completed` transition allowance; the web dropdown filtering and error notice are presentation only and grant no permission.
+Lead qualification (`POST /api/v1/projects/:id/qualify`) and opportunity-fact edits require the same `crm.write` + tenant scope (local unpushed slice 2026-12-26); no new permission key, and customer-portal project reads exclude budget/timeline/source/qualifiedAt.
 
 ## Tenant-boundary behavior
 

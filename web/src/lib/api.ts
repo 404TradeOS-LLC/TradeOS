@@ -614,6 +614,12 @@ export interface Project {
   simpleScope: string | null;
   regionId: string | null;
   status: ProjectStatus;
+  // Lead-qualification opportunity facts. Optional because customer-portal
+  // project payloads deliberately exclude them (internal only).
+  budgetAmount?: number | null;
+  timeline?: string | null;
+  source?: string | null;
+  qualifiedAt?: string | null;
   createdAt: string;
 }
 

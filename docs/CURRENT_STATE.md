@@ -1898,14 +1898,14 @@ TradeOS now presents two canonical pre-estimate Lead states directly from existi
 - A Project with no Estimate, Proposal, Contract, or Job and status `lead` renders the **New Lead** overview on its default Project route.
 - A Project with a captured Site Visit, no Estimate, no Proposal/Contract/Job, and status `lead` or `estimating` renders **Ready to Estimate**.
 - Once an Estimate exists, the Project falls back to the normal Project workspace; this slice does not invent later Lead-stage screens beyond the approved canonical states.
-- Lead progress is derived from Project existence, Site Visit presence, Estimate presence, and `awarded` status. Qualification is not stored as a separate Lead-stage field.
-- The Lead overview uses existing Customer contact data, Project scope/address/job type, Site Visit measurements/notes, Project photo files, missing-information output, AI follow-up questions, and intake confidence. Budget, timeline, and source are shown as not recorded because they are not dedicated Project fields today.
+- Lead progress is derived from Project existence, Site Visit presence, Estimate presence, and `awarded` status. Qualification is not stored as a separate Lead-stage field. **Superseded locally 2026-12-26 (unpushed branch `feat/leads-qualification-local`, zero deploys):** additive Project `budget_amount`/`timeline`/`source`/`qualified_at` (migration `20261226010000_add_project_lead_qualification`), Qualify Lead action + Qualified progress step, editable Opportunity card, Message/Respond actions, deterministic Athena rail (suggestions + recorded facts, no model call), Estimate handoff checklist, and estimate-creation `leadContext` carry-over rendered in the estimate workspace. Portal project reads exclude the lead fields; `/ready` probes all four columns. Migration apply + staging proof remain owed before any merge/deploy claim.
+- The Lead overview uses existing Customer contact data, Project scope/address/job type, Site Visit measurements/notes, Project photo files, missing-information output, AI follow-up questions, and intake confidence. Budget, timeline, and source are shown as not recorded because they are not dedicated Project fields today (see the local slice above).
 - The Site Visit route is now capture-first on mobile: photos, measurements, and field notes are primary; arrival/departure/GPS/transcript/customer/material/safety/verification details remain available under progressive disclosure.
 - **Finish Visit** continues to call the existing `createSiteVisitAction`; no Site Visit API or storage semantics changed.
 - The next commercial handoff is **Create Estimate**, using the existing Project-linked Estimate action. The UI explicitly does not claim Site Visit findings are automatically converted into priced Estimate line items.
 - The prior direct Site Visit → Proposal-draft shortcut is removed from the intake page.
 
-No new Lead, opportunity, qualification, Site Visit session, CRM-stage, Estimate-generation, or backend persistence model is introduced.
+No new Lead, opportunity, qualification, Site Visit session, CRM-stage, Estimate-generation, or backend persistence model is introduced by the merged slice above; the 2026-12-26 local slice adds only the four additive Project columns and actions described there, still with no separate Lead table or visit-session model.
 
 ## Implemented product areas
 

@@ -116,6 +116,7 @@ The operational workspace hub stored in `Project`.
 - may be linked to one customer
 - owns estimates, proposals, contracts, invoices, site visits, files, tasks, jobs, and service agreements
 - canonical status follows the shared transition contract; `awarded -> completed` is allowed directly so a small job won, done, and paid without an `active` phase can still be closed out
+- lead qualification lives on the Project (local unpushed slice 2026-12-26): nullable `budgetAmount`/`timeline`/`source` opportunity facts plus server-stamped `qualifiedAt`; no separate Lead entity, status unchanged by qualifying, and portal payloads exclude all four fields
 
 ## Job
 

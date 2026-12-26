@@ -159,6 +159,14 @@ export const FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS = [
   ["billing_plans", "total_cents"],
   ["billing_milestones", "amount_cents"],
   ["invoices", "billing_milestone_id"],
+  // Lead qualification: bare Prisma Project reads (list/detail/portal
+  // allowlist aside) name every Project column, and the Lead overview
+  // renders these four; a database behind the migration reports
+  // not_ready instead of 500ing project reads.
+  ["projects", "budget_amount"],
+  ["projects", "timeline"],
+  ["projects", "source"],
+  ["projects", "qualified_at"],
 ] as const;
 
 type SchemaColumn = { table_name: string; column_name: string };

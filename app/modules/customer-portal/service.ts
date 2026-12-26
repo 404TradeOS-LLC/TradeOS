@@ -524,9 +524,24 @@ export class CustomerPortalService {
   }
 
   private async assertProject(context: CustomerPortalContext, projectId: string) {
+    // Explicit allowlist (same fields as listProjects): a bare Project read
+    // would leak internal lead-qualification facts (budgetAmount, timeline,
+    // source, qualifiedAt) to the customer portal.
     const project = await prisma.project.findFirst({
       where: { id: projectId, orgId: context.orgId, customerId: context.customerId },
-      include: { customer: { select: { id: true, name: true, email: true } } },
+      select: {
+        id: true,
+        orgId: true,
+        customerId: true,
+        name: true,
+        jobType: true,
+        siteAddress: true,
+        simpleScope: true,
+        regionId: true,
+        status: true,
+        createdAt: true,
+        customer: { select: { id: true, name: true, email: true } },
+      },
     });
     if (!project) throw new ApiError(404, `Project ${projectId} not found`);
     return project;

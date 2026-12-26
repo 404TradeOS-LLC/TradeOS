@@ -1170,6 +1170,15 @@ model Project {
   simpleScope String?  @map("simple_scope")
   regionId    String?  @map("region_id")
   status      String   @default("lead")
+  // Lead qualification (Project-backed lead, no separate Lead table):
+  // contractor-recorded opportunity facts plus the server-stamped moment
+  // the lead was qualified. All nullable/additive; legacy rows stay NULL.
+  // Internal only — the customer-portal project reads select an allowlist
+  // that excludes these fields.
+  budgetAmount Decimal?  @map("budget_amount") @db.Decimal(14, 2)
+  timeline     String?
+  source       String?
+  qualifiedAt  DateTime? @map("qualified_at")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
 

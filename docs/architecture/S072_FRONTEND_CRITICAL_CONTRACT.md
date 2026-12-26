@@ -110,6 +110,10 @@ code path that names the column.
 | `billing_plans.total_cents` | ROUTE billing-plan read, proposal acceptance freeze | `payment-terms/service.ts` creates/reads the frozen plan `totalCents` at acceptance (S102) | `20261224120000_add_payment_terms_billing_milestones` |
 | `billing_milestones.amount_cents` | ROUTE billing-plan read, milestone bill/due queue | `payment-terms/service.ts` writes/reads milestone `amountCents`; billing creates the exact-amount draft invoice (S102) | `20261224120000_add_payment_terms_billing_milestones` |
 | `invoices.billing_milestone_id` | ROUTE invoice queue, milestone billing | `invoices/service.ts` queue DTO names `billingMilestoneId`; milestone billing links the draft invoice 1:1 (S102) | `20261224120000_add_payment_terms_billing_milestones` |
+| `projects.budget_amount` | ROUTE `GET /api/v1/projects/:id`, Lead overview | bare Prisma Project reads name every column; `projects.controller.ts` DTO normalizes `budgetAmount` for the Lead opportunity card | `20261226010000_add_project_lead_qualification` |
+| `projects.timeline` | ROUTE `GET /api/v1/projects/:id`, Lead overview | same bare Project read; Lead opportunity card renders `timeline` | `20261226010000_add_project_lead_qualification` |
+| `projects.source` | ROUTE `GET /api/v1/projects/:id`, Lead overview | same bare Project read; Lead opportunity card renders `source` | `20261226010000_add_project_lead_qualification` |
+| `projects.qualified_at` | ROUTE `GET /api/v1/projects/:id`, `POST /api/v1/projects/:id/qualify` | qualify action stamps `qualifiedAt`; Lead progress Qualified step reads it | `20261226010000_add_project_lead_qualification` |
 
 ## Caveat: expense pairs are route-justified, not matrix-justified
 
