@@ -1,10 +1,16 @@
 # Storage backup + RPO/RTO recommendation packet — Dec 25, 2026
 
-Status: **proposal only. Nothing in this packet is approved or in force.**
-Built dark/local while serving is paused: no production or staging access, no
-deploys, no pushes, no spend. Billy approves the targets and any spend later;
-this packet exists so that decision is one tap, not a research project.
-It does not close S039 or S078.
+Status: **targets APPROVED by Billy, Dec 26, 2026** — "Backup 24h/4h now,
+PITR before outside contractors" (Saturday decision queue, item 4 of 5,
+Forge recommendation tapped). Approved targets: production DB + storage
+objects **RPO ≤ 24 h / RTO ≤ 4 h now** (Option A); **PITR (RPO ≤ 15 min /
+RTO ≤ 2 h, Option B) is a hard gate before any outside contractor** touches
+production. This approval is for the targets and the local implementation
+prep only: **no spend was approved or executed, no production/staging
+change was made**, and serving remains paused. If the Phase 0 plan check
+finds production on Supabase Free, the Pro upgrade is a separate spend
+decision for Billy — this tap does not authorize it. It does not close
+S039 or S078; only the Phase 5 disposable-project restore drill can.
 
 ## The gap, plainly
 
@@ -183,14 +189,45 @@ Known remaining gaps this packet does not solve: Auth recovery
 inventory (S079) is still blocked; single-provider copy until the
 off-project destination exists.
 
-## Decisions for Billy (later, in order)
+## Decisions for Billy
 
-1. **Plan check first:** confirm production/staging Supabase plan tier and
-   backup status (Phase 0). Everything else prices off this fact.
-2. **Pick the RPO/RTO option** (Forge rec: A now, B gated on outside beta).
-   Approving A on a Free plan means approving the Pro upgrade spend.
+1. ~~Pick the RPO/RTO option~~ **DONE Dec 26, 2026:** Option A now
+   (24 h / 4 h), Option B PITR gated on outside contractors.
+2. **Plan check first (still owed):** confirm production/staging Supabase
+   plan tier and backup status (Phase 0, read-only dashboard). Everything
+   else prices off this fact. If Free, Pro upgrade = separate spend tap.
 3. **Pick the export destination** (Forge rec: versioned S3-compatible
-   bucket outside the Supabase account) and its retention.
+   bucket outside the Supabase account) and its retention — spend, Billy.
 4. **Approve the first production dry-run** (list-only; measures count/bytes
    for destination sizing) and then the first production export.
 5. **Name the alert owner/channel** for backup-freshness failures.
+
+## Implementation prep (local, Dec 26, 2026 — nothing deployed)
+
+Ready to execute in order once serving returns; each step names its gate:
+
+1. **Phase 0 plan check** (Billy dashboard clicks, read-only): plan tier,
+   latest backup + retention, PITR on/off, bucket list, prod + staging.
+   Record in the drill receipt. Free ⇒ stop, spend decision first.
+2. **Staging storage drill** (no Billy gate beyond serving): seed synthetic
+   object + `project_files` row in staging, dry-run exporter, export,
+   `--verify`, delete both in staging, restore to disposable bucket,
+   SHA-256 + anonymous-denial + zero-missing-object checks. Exporter tests
+   re-verified Dec 26: 19/19 pass, fake fetch/temp dirs only.
+3. **Destination provisioning** (Billy spend tap): versioned S3-compatible
+   bucket outside the Supabase account, encryption at rest, write-new-
+   prefix-only credentials in the scheduler secret store (names into the
+   S079 inventory, values never in repo/logs/manifests). Retention:
+   35 daily exports, then weekly × 12.
+4. **Nightly schedule** (build after destination exists): full export to a
+   dated prefix + `--verify` in the same run; a run without a verified
+   manifest counts as failed. Freshness alert if no successful
+   export+verify within 26 h (owner/channel = decision 5 above). No
+   backup-freshness UI until backed by this verified data.
+5. **First production run** (Billy per-item word): dry-run list-only first
+   (count/bytes for sizing), then export with `--founder-approved` +
+   exact `--confirm-source-ref`. Never deletes/overwrites, either side.
+6. **Quarterly drill + pre-beta drill** per the sequence above; Phase 5
+   production-backup restore into a disposable project is the S039/S078
+   closer. **PITR enablement (Option B) must land before outside-beta
+   invites go out** — treat as a release gate alongside S048 DONE.
