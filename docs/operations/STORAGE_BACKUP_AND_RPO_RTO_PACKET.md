@@ -231,3 +231,206 @@ Ready to execute in order once serving returns; each step names its gate:
    production-backup restore into a disposable project is the S039/S078
    closer. **PITR enablement (Option B) must land before outside-beta
    invites go out** — treat as a release gate alongside S048 DONE.
+
+---
+
+## Lane 4 advance — Dec 26, 2026 evening (local, unpushed, zero deploys)
+
+Everything below was built/prepped without Billy, spend, secrets, or any
+production/staging touch. It does not close S039/S078 and does not change
+the approved targets or gates above.
+
+### Exporter hardening + restore-verify + freshness (built, tested)
+
+- **Exporter** (`scripts/storage-backup-export.mjs`): bounded retry
+  (3 attempts, backoff, `Retry-After` capped) on transient 429/5xx/network
+  failures only — auth/404/size-lies never retry; pagination non-progress,
+  duplicate-folder, depth/prefix-count, and separator-in-name guards;
+  content-length must equal listed size; local source re-stat at read time
+  (swap/resize after inventory aborts); control-char / trailing-dot-space /
+  non-NFC / oversize path refusal; owner-only 0700/0600 output regardless
+  of umask; fsync per file; manifest published atomically (temp + rename,
+  stray temp fails verify); malformed `--previous-manifest` is BLOCKED,
+  not a crash. `validateManifest` is now the single structural check
+  (schema, kind, complete, exportedAt, source ref/bucket, duplicate and
+  case-colliding paths, SHA-256 format, totals) shared by verify, restore,
+  and freshness. `--verify` additionally refuses stray export-root entries
+  and symlinks at any depth (a symlinked parent directory previously let
+  verify hash files outside the export), and hashes chunked, not whole-file.
+- **Restore-verify** (`scripts/storage-backup-restore.mjs`, new): dry-run
+  by default; the export must verify before anything is planned;
+  `--row-paths rows.json` (array of strings or `{storage_path}` rows)
+  checks both orphan directions — rows referencing missing objects FAIL,
+  unreferenced objects are reported (FAIL only under `--strict-orphans`);
+  `--execute` materializes objects into a fresh target create-exclusive,
+  re-hashes every copy and the whole tree against the manifest, and can
+  write a counts-only receipt (no object paths) outside the target. It
+  holds no credentials and uploads nothing: bucket upload, posture check,
+  and anonymous-denial proof remain gated drill steps.
+- **Freshness checker** (`scripts/storage-backup-freshness.mjs`, new):
+  read-only; an export counts only if it verifies *now* and (with
+  `--expected-ref`) came from the expected project; newest verified export
+  older than 26 h, future-dated beyond 5 min skew, or no verifiable export
+  at all are FAIL (exit 1); usage errors BLOCKED (exit 2); `--json` emits
+  one alert-ready line (ages/counts/manifest-hash prefix, never paths).
+- Tests: 35/35 (`npm run storage:backup:test`; fake fetch + temp dirs
+  only, no network/credentials) — 19 exporter + 16 restore/freshness/
+  hardening. Synthetic end-to-end drill run locally Dec 26: export →
+  verify PASS → restore with row-paths → RESTORED + RE-VERIFIED →
+  freshness PASS (exit 0). New scripts wired in `package.json`
+  (`storage:backup:restore`, `storage:backup:freshness`) and `pr:test`.
+
+### Phase 0 dashboard click script for Billy (read-only, ~10–15 min)
+
+Goal: record plan tier, backup state, PITR state, bucket list, and sizes
+for production + staging. **Read-only: do not click Restore, Enable,
+Upgrade, Delete, Reset, or reveal/copy any API key.** If a page shows a
+key, don't screenshot it. Prices below were docs-checked Dec 26, 2026
+(Supabase backups docs) — the dashboard figure at click time wins.
+
+1. Go to `supabase.com/dashboard` and sign in as the owner account
+   (**hello@404tradeos.com** — check the avatar/account email first; the
+   wrong account shows an empty lookalike workspace). If Google sign-in
+   prompts, stop and hand back — no Google sign-in from the cloud browser.
+2. **Organization plan:** on the dashboard home, note the organization
+   name and plan badge (Free / Pro / Team). If no badge is visible, open
+   the organization switcher → **Settings → Billing** and read
+   **Current plan** and the next invoice date/amount. Screenshot; change
+   nothing (especially not the payment method).
+3. **Identify production:** open the project you believe is production →
+   gear icon **Project Settings → General**. Read **Name**,
+   **Reference ID**, and **Region**. Production must read
+   `kssaceuetdjwfqnbzhly`; staging is `qfbgdkbamfaasmtjfyru`. If the ref
+   doesn't match the name you expected, trust the ref and note it.
+4. **Database backups:** left sidebar **Database → Backups**. On the
+   scheduled/daily backups list, record the **newest** backup date/time,
+   the **oldest** date shown, and how many backups are listed. Open the
+   **Point in time** tab/section if present and record the earliest and
+   latest recovery points — or that it says PITR is not enabled / offers
+   an upgrade. **Do not click Restore on any row.** Screenshot.
+5. **PITR + compute add-ons:** **Project Settings → Add-ons**. In the
+   **Point in Time Recovery** row, record enabled/disabled, the retention
+   if enabled (7/14/28 days), and the price shown if disabled
+   (docs list ~$100/mo for 7 days, ~$200/14, ~$400/28, billed hourly,
+   not covered by the Spend Cap — verify against what's on screen).
+   Record the compute size shown. Select/confirm nothing. Screenshot.
+6. **Storage buckets:** left sidebar **Storage**. Record every bucket
+   name and its **Public/Private** badge (expect the single private
+   `project-files`). Screenshot the bucket list only — don't open folders
+   of customer files, don't download or delete anything. If bucket
+   settings show a file-size limit or allowed MIME types, note them
+   without changing them.
+7. **Sizes:** **Project Settings → Usage** (or organization Billing →
+   Usage if that's where it lives): record database size, storage size,
+   and egress for the current period. These size the destination cost.
+8. **Repeat steps 3–7 for staging** (`qfbgdkbamfaasmtjfyru`).
+9. **Report back** (one message): org plan; per project — name, ref,
+   region, newest/oldest backup + count, PITR on/off + retention + price
+   shown, compute size, bucket list with public/private, DB/storage sizes.
+
+Decision tree off the answers: **Free** → stop; no automatic DB backups
+exist and PITR is unavailable — Pro (~$25/mo per org + compute, verify in
+dashboard) is Billy's separate spend tap before any drill means anything.
+**Pro, no PITR, newest backup <24 h old** → Option A database leg is met
+(7-day daily retention); storage export + destination is the remaining
+build; PITR stays the pre-outside-contractor gate. **PITR already on** →
+record retention; daily backups are replaced by PITR, storage gap is
+unchanged. Any public bucket or unexpected bucket → flag immediately,
+change nothing until reviewed.
+
+### Destination comparison (35 daily + 12 weekly, outside Supabase)
+
+Retention math first: nightly **full** exports kept 35 daily + 12 weekly
+means ~47 full copies retained in steady state, so retained volume ≈
+47 × dataset size until/unless dedup is added. Dataset size is unmeasured
+until the first production dry-run (Billy per-item); examples below are
+illustrative. List prices checked Dec 26, 2026 against vendor pages/docs
+— **unverified for Billy's account/region/taxes; confirm at signup.**
+Request fees are negligible at this scale on all three.
+
+| | Backblaze B2 (Forge rec) | Cloudflare R2 | AWS S3 Standard |
+|---|---|---|---|
+| Storage list price | $6.95/TB-mo (~$0.00695/GB) | $0.015/GB-mo now, **$0.0185 from Jan 1, 2027** for new subscriptions | $0.023/GB-mo (first 50 TB) |
+| Egress (restore) | Free up to 3× average stored, then $0.01/GB | Free | $0.09/GB after 100 GB/mo free |
+| Versioning | Buckets versioned by default | **No S3 versioning** (dated prefixes compensate) | Yes, opt-in |
+| Immutability | S3 Object Lock, governance + compliance, 1–3,000 days | Native bucket-lock rules (not S3 Object Lock API) | S3 Object Lock, governance + compliance |
+| Lifecycle | Hide/delete old versions, ≤100 rules/bucket | Expire/transition, ≤1,000 rules | Full lifecycle + storage classes |
+| Scoped credentials | Bucket-scoped application keys; can omit delete capability | Bucket-scoped API tokens; delete cannot be excluded | IAM policies; can deny delete explicitly |
+| Example: 1 GB dataset (~47 GB retained) | ~$0.33/mo | ~$0.87/mo at 2027 rate | ~$1.08/mo |
+| Example: 10 GB dataset (~470 GB) | ~$3.27/mo | ~$8.70/mo | ~$10.81/mo |
+| Example: 50 GB dataset (~2.35 TB) | ~$16.33/mo | ~$43.48/mo | ~$54.05/mo |
+
+Recommendation: **Backblaze B2** — cheapest retained copy, real
+versioning + Object Lock, restore egress free at any plausible size
+(one copy ≪ 3× retained), and the nightly key can be issued **without
+delete capability** so a compromised scheduler cannot erase history;
+lifecycle rules (server-side) do the expiry. R2's free egress doesn't
+offset 2.7× storage cost plus missing versioning/delete-scoping. S3 is
+the fallback if AWS IAM/audit familiarity ever outweighs 3.3× cost.
+A second Supabase project stays rejected as primary (same account blast
+radius; project deletion deletes its backups). Wasabi was not priced in
+this pass (minimums/retention-fee structure need a live check) — treat
+as unverified, not shortlisted.
+
+Provisioning shape when Billy approves spend (next lane builds the
+uploader; nothing here is authorized yet): private bucket, Object Lock
+enabled **at creation** (it cannot be added later on B2/S3), governance
+mode first (compliance mode is irreversible — separate Billy call after
+a proven drill), per-prefix retention ≤ lifecycle age (daily prefix
+locked ~35 days, weekly ~84 days; lock must never block lifecycle
+expiry), lifecycle hide+delete of old versions so versioning doesn't
+silently grow the bill, provider SSE on, region chosen at signup
+(B2 region cannot change later — US East is the default pick to confirm),
+nightly key bucket-scoped write+list+read with **no delete**, admin key
+held by Billy/offline, key names into the S079 inventory, values only in
+the scheduler secret store. Upload order is part of the contract:
+objects first (create-only, fail if the dated prefix exists), then
+`MANIFEST.sha256`, then `manifest.json` **last** as the commit marker —
+a prefix without a manifest is not a backup. Revisit dedup
+(content-addressed/incremental) if the dataset passes ~20 GB or the B2
+bill passes ~$10/mo; full exports keep restore to one manifest + verify
+until then.
+
+### Freshness-alert design (checker built; wiring after destination)
+
+- **Nightly run** (scheduler TBD with destination): export to a dated
+  prefix → `--verify` locally → upload (manifest last) → readback check
+  (manifest + hash sample; full readback weekly) → run
+  `storage-backup-freshness --json --expected-ref <prod ref>` against the
+  local export root → ping the external dead-man's switch **only on full
+  success**. A run without a verified manifest is a failed run.
+- **Independent check:** the freshness checker also runs every 6 h
+  outside the nightly job, so a hung/dead nightly is caught by age, not
+  by its own silence. Thresholds: **alert at >26 h** since the newest
+  verified export (RPO ≤24 h + 2 h grace); **immediate alert** on any
+  nightly failure exit (export/verify/upload/readback), without waiting
+  for the age threshold; **warn at 20 h** if no new export has started
+  (catches scheduler drift before the breach).
+- **Dead-man's switch:** because a dead scheduler cannot alert about
+  itself, success pings an external monitor (healthchecks-style) with a
+  26 h period + 2 h grace; a missed ping alerts through a channel that
+  does not depend on the scheduler host. Provider choice is Billy's
+  (decision 5: owner/channel) — free tiers exist; no spend assumed.
+- **Alert content:** age of newest verified export, its object/byte
+  counts, manifest SHA-256 prefix, source ref, failing stage + exit code,
+  and the runbook link. Never object paths, customer names, or secret
+  values. Repeat every 4 h until acknowledged; acknowledgement and
+  resolution are recorded in the drill/ops log, not just dismissed.
+- **Anti-noise / proof:** one test alert monthly (forced stale check in
+  a sandbox exports dir), alert path exercised in every quarterly drill,
+  and the first week of nightly runs watched manually before the alert
+  is trusted. No backup-freshness UI surface until it renders this
+  verified data (the fictional one removed in #1607 stays removed).
+
+### Updated sequence (gates unchanged)
+
+Phase 0 click script above (Billy, read-only) → staging storage drill
+using exporter + restore-verify (seed synthetic object + row, export,
+verify, delete both in staging, restore-verify locally, then gated
+upload to a disposable bucket + posture/anonymous-denial/app checks) →
+destination provisioning (Billy spend tap; B2 shape above) → uploader +
+nightly schedule + freshness wiring (alert owner/channel = Billy
+decision 5) → first production dry-run then export (Billy per-item) →
+quarterly + pre-beta drills; Phase 5 disposable-project restore remains
+the only S039/S078 closer, and PITR enablement remains a hard gate
+before outside contractors.

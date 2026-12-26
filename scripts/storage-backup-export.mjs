@@ -72,12 +72,32 @@ export function validateObjectPath(objectPath) {
     return { ok: false, reason: "object path is empty" };
   }
   if (objectPath.includes("\0")) return { ok: false, reason: "object path contains NUL" };
+  // Control characters (incl. CR/LF) corrupt logs, manifests, and shell
+  // handling downstream; a backup that cannot be listed safely is refused.
+  if (/[\u0000-\u001f\u007f]/.test(objectPath)) {
+    return { ok: false, reason: "object path contains a control character" };
+  }
   if (objectPath.includes("\\")) return { ok: false, reason: "object path contains a backslash" };
   if (objectPath.startsWith("/")) return { ok: false, reason: "object path is absolute" };
+  // Non-NFC names alias their NFC twin on common filesystems (macOS APFS
+  // normalization, some sync tools); refuse rather than silently merge.
+  if (objectPath !== objectPath.normalize("NFC")) {
+    return { ok: false, reason: `object path is not NFC-normalized: "${objectPath}"` };
+  }
+  if (Buffer.byteLength(objectPath, "utf8") > 1024) {
+    return { ok: false, reason: "object path exceeds 1024 bytes" };
+  }
   const segments = objectPath.split("/");
   for (const segment of segments) {
     if (segment === "" || segment === "." || segment === "..") {
       return { ok: false, reason: `object path has an unsafe segment in "${objectPath}"` };
+    }
+    // Trailing dot/space segments alias on Windows and some object stores.
+    if (segment.endsWith(".") || segment.endsWith(" ")) {
+      return { ok: false, reason: `object path segment ends with a dot or space in "${objectPath}"` };
+    }
+    if (Buffer.byteLength(segment, "utf8") > 255) {
+      return { ok: false, reason: `object path segment exceeds 255 bytes in "${objectPath}"` };
     }
   }
   return { ok: true };
@@ -115,16 +135,26 @@ export function parseSupabaseOrigin(urlString, expectedRef) {
 
 export function planExport({ inventory, limits = DEFAULT_LIMITS, allowEmpty = false }) {
   const errors = [];
+  if (!Array.isArray(inventory)) {
+    return { ok: false, errors: ["inventory is not an array"], totals: { objects: 0, bytes: 0 } };
+  }
   const seen = new Set();
   const seenFolded = new Set();
   let totalBytes = 0;
   for (const entry of inventory) {
+    if (!entry || typeof entry !== "object") {
+      errors.push("inventory entry is not an object");
+      continue;
+    }
     const check = validateObjectPath(entry.path);
-    if (!check.ok) errors.push(check.reason);
+    if (!check.ok) {
+      errors.push(check.reason);
+      continue;
+    }
     const isDuplicate = seen.has(entry.path);
     if (isDuplicate) errors.push(`duplicate object path "${entry.path}"`);
     seen.add(entry.path);
-    const folded = entry.path.toLowerCase();
+    const folded = entry.path.normalize("NFC").toLowerCase();
     if (seenFolded.has(folded) && !isDuplicate) {
       errors.push(`object path "${entry.path}" collides case-insensitively with another object`);
     }
@@ -187,6 +217,118 @@ export function diffManifests(previous, next) {
   };
 }
 
+// Structural validation of a manifest object (parsed JSON). A manifest is
+// the root of trust for verify/restore/freshness, so every field those
+// tools rely on is checked here: shape, hashes, duplicates, totals, time.
+export function validateManifest(manifest) {
+  const problems = [];
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    return { ok: false, problems: ["manifest is not a JSON object"] };
+  }
+  if (manifest.schemaVersion !== 1) problems.push(`manifest schemaVersion must be 1, got ${JSON.stringify(manifest.schemaVersion)}`);
+  if (manifest.kind !== "tradeos-storage-backup-export") problems.push("manifest kind is not tradeos-storage-backup-export");
+  if (manifest.complete !== true) problems.push("manifest does not declare complete: true");
+  const exportedAt = Date.parse(manifest.exportedAt ?? "");
+  if (!Number.isFinite(exportedAt)) problems.push("manifest exportedAt is missing or unparseable");
+  if (!manifest.source || typeof manifest.source !== "object") {
+    problems.push("manifest source is missing");
+  } else if (manifest.source.type === "supabase") {
+    if (manifest.source.bucket !== BUCKET) problems.push(`manifest source bucket must be "${BUCKET}"`);
+    if (!/^[a-z0-9]{20}$/.test(manifest.source.ref ?? "")) problems.push("manifest source ref is not a 20-character project ref");
+  } else if (manifest.source.type !== "local") {
+    problems.push(`manifest source type ${JSON.stringify(manifest.source.type)} is not recognized`);
+  }
+  if (!Array.isArray(manifest.objects)) {
+    problems.push("manifest objects is not an array");
+    return { ok: false, problems };
+  }
+  const seen = new Set();
+  const seenFolded = new Set();
+  let totalBytes = 0;
+  for (const entry of manifest.objects) {
+    if (!entry || typeof entry !== "object") {
+      problems.push("manifest object entry is not an object");
+      continue;
+    }
+    const check = validateObjectPath(entry.path);
+    if (!check.ok) {
+      problems.push(check.reason);
+      continue;
+    }
+    if (seen.has(entry.path)) problems.push(`duplicate object path in manifest: "${entry.path}"`);
+    seen.add(entry.path);
+    const folded = entry.path.normalize("NFC").toLowerCase();
+    if (seenFolded.has(folded) && !problems.some((p) => p.includes(`"${entry.path}"`))) {
+      problems.push(`object path "${entry.path}" collides case-insensitively in the manifest`);
+    }
+    seenFolded.add(folded);
+    if (!Number.isSafeInteger(entry.sizeBytes) || entry.sizeBytes < 0) {
+      problems.push(`manifest object "${entry.path}" has an invalid sizeBytes`);
+    } else {
+      totalBytes += entry.sizeBytes;
+    }
+    if (!/^[0-9a-f]{64}$/.test(entry.sha256 ?? "")) {
+      problems.push(`manifest object "${entry.path}" has an invalid sha256`);
+    }
+    if (entry.contentType !== null && entry.contentType !== undefined && typeof entry.contentType !== "string") {
+      problems.push(`manifest object "${entry.path}" has a non-string contentType`);
+    }
+  }
+  if (!manifest.totals || typeof manifest.totals !== "object") {
+    problems.push("manifest totals are missing");
+  } else {
+    if (manifest.totals.objects !== manifest.objects.length) {
+      problems.push(`manifest totals.objects ${manifest.totals.objects} != object list length ${manifest.objects.length}`);
+    }
+    if (manifest.totals.bytes !== totalBytes) {
+      problems.push(`manifest totals.bytes ${manifest.totals.bytes} != sum of object sizes ${totalBytes}`);
+    }
+  }
+  return { ok: problems.length === 0, problems, exportedAtMs: Number.isFinite(exportedAt) ? exportedAt : null };
+}
+
+// Chunked file hash: verify/restore must not load a 1 GB object into memory.
+export function sha256FileSync(filePath) {
+  const hash = crypto.createHash("sha256");
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(1024 * 1024);
+    for (;;) {
+      const read = fs.readSync(fd, buffer, 0, buffer.length, null);
+      if (read === 0) break;
+      hash.update(buffer.subarray(0, read));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest("hex");
+}
+
+export function fsyncDirSync(dir) {
+  // Best-effort durability: some filesystems/platforms refuse directory
+  // fsync; the manifest-last + verify contract still fails closed there.
+  try {
+    const fd = fs.openSync(dir, "r");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    /* durability hint only */
+  }
+}
+
+export function writeFileExclusiveSync(filePath, bytes) {
+  const fd = fs.openSync(filePath, "wx", 0o600);
+  try {
+    fs.writeFileSync(fd, bytes);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function walkLocalDir(rootDir) {
   const entries = [];
   const root = fs.realpathSync(rootDir);
@@ -215,34 +357,102 @@ function walkLocalDir(rootDir) {
   return entries;
 }
 
-async function listPrefix({ origin, secret, bucket, prefix, fetchImpl, pageSize }) {
-  const items = [];
-  let offset = 0;
-  for (;;) {
-    const resource = new URL(`/storage/v1/object/list/${bucket}`, origin);
-    const response = await fetchImpl(resource, {
-      method: "POST",
-      headers: {
-        apikey: secret,
-        Authorization: `Bearer ${secret}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        prefix,
-        limit: pageSize,
-        offset,
-        sortBy: { column: "name", order: "asc" },
-      }),
-      redirect: "error",
-      cache: "no-store",
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) {
-      throw new Error(`storage list failed for prefix "${prefix}" (HTTP ${response.status})`);
+// Bounded retry for transient failures only (429 / 5xx / network throw).
+// Auth and other 4xx failures are deterministic: retrying them nightly
+// would only delay the alert. Attempts are capped and the delay is
+// injectable so tests never sleep. Retry-After is honored up to a cap.
+export const DEFAULT_RETRY = Object.freeze({ attempts: 3, baseDelayMs: 1000, maxDelayMs: 15_000 });
+
+function retryableStatus(status) {
+  return status === 429 || (status >= 500 && status <= 599);
+}
+
+async function withRetry(operation, { retry = DEFAULT_RETRY, sleepImpl } = {}) {
+  const attempts = Math.max(1, Math.min(5, retry?.attempts ?? DEFAULT_RETRY.attempts));
+  const sleep = sleepImpl ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await operation(attempt);
+    } catch (error) {
+      lastError = error;
+      if (error?.retryable !== true || attempt === attempts) throw error;
+      const hinted = Number.isFinite(error.retryAfterMs) ? error.retryAfterMs : null;
+      const backoff = Math.min(
+        retry?.maxDelayMs ?? DEFAULT_RETRY.maxDelayMs,
+        hinted ?? (retry?.baseDelayMs ?? DEFAULT_RETRY.baseDelayMs) * 2 ** (attempt - 1),
+      );
+      await sleep(backoff);
     }
-    const page = await response.json();
-    if (!Array.isArray(page)) {
-      throw new Error(`storage list returned a non-array for prefix "${prefix}"`);
+  }
+  throw lastError;
+}
+
+function httpError(message, response) {
+  const error = new Error(message);
+  error.retryable = retryableStatus(response.status);
+  const retryAfter = response.headers?.get?.("retry-after");
+  if (retryAfter && /^\d+$/.test(retryAfter.trim())) {
+    error.retryAfterMs = Number(retryAfter.trim()) * 1000;
+  }
+  return error;
+}
+
+async function listPrefix({ origin, secret, bucket, prefix, fetchImpl, pageSize, retry, sleepImpl }) {
+  const items = [];
+  const seenNames = new Set();
+  let offset = 0;
+  // Hard page cap: a list API that always returns a full page (or repeats
+  // names) must fail the run, not loop the nightly job forever.
+  const maxPages = 10_000;
+  for (let pageNumber = 0; ; pageNumber += 1) {
+    if (pageNumber >= maxPages) {
+      throw new Error(`storage list for prefix "${prefix}" exceeded ${maxPages} pages; refusing to continue`);
+    }
+    const page = await withRetry(
+      async () => {
+        const resource = new URL(`/storage/v1/object/list/${bucket}`, origin);
+        let response;
+        try {
+          response = await fetchImpl(resource, {
+            method: "POST",
+            headers: {
+              apikey: secret,
+              Authorization: `Bearer ${secret}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              prefix,
+              limit: pageSize,
+              offset,
+              sortBy: { column: "name", order: "asc" },
+            }),
+            redirect: "error",
+            cache: "no-store",
+            signal: AbortSignal.timeout(30_000),
+          });
+        } catch (networkError) {
+          networkError.retryable = true;
+          throw networkError;
+        }
+        if (!response.ok) {
+          throw httpError(`storage list failed for prefix "${prefix}" (HTTP ${response.status})`, response);
+        }
+        const parsed = await response.json();
+        if (!Array.isArray(parsed)) {
+          throw new Error(`storage list returned a non-array for prefix "${prefix}"`);
+        }
+        return parsed;
+      },
+      { retry, sleepImpl },
+    );
+    for (const item of page) {
+      if (item && typeof item.name === "string") {
+        if (seenNames.has(item.name)) {
+          throw new Error(`storage list repeated "${item.name}" under prefix "${prefix}"; pagination is not advancing`);
+        }
+        seenNames.add(item.name);
+      }
     }
     items.push(...page);
     if (page.length < pageSize) return items;
@@ -252,19 +462,48 @@ async function listPrefix({ origin, secret, bucket, prefix, fetchImpl, pageSize 
 
 // Recursive inventory via the Storage list API. Folders come back with
 // id === null; files carry metadata.size / metadata.mimetype.
-export async function listSupabaseObjects({ origin, secret, bucket = BUCKET, fetchImpl = fetch, pageSize = 1000 }) {
+export async function listSupabaseObjects({
+  origin,
+  secret,
+  bucket = BUCKET,
+  fetchImpl = fetch,
+  pageSize = 1000,
+  retry = DEFAULT_RETRY,
+  sleepImpl,
+  maxPrefixes = 100_000,
+  maxDepth = 32,
+}) {
   const inventory = [];
   const queue = [""];
+  const queuedPrefixes = new Set(queue);
+  let prefixesVisited = 0;
   while (queue.length > 0) {
     const prefix = queue.shift();
-    const items = await listPrefix({ origin, secret, bucket, prefix, fetchImpl, pageSize });
+    prefixesVisited += 1;
+    if (prefixesVisited > maxPrefixes) {
+      throw new Error(`storage listing exceeded ${maxPrefixes} prefixes; refusing to continue`);
+    }
+    if (prefix.split("/").filter(Boolean).length > maxDepth) {
+      throw new Error(`storage listing exceeded depth ${maxDepth} at prefix "${prefix}"`);
+    }
+    const items = await listPrefix({ origin, secret, bucket, prefix, fetchImpl, pageSize, retry, sleepImpl });
     for (const item of items) {
       if (!item || typeof item.name !== "string" || item.name === "") {
         throw new Error(`storage list returned an entry without a name under prefix "${prefix}"`);
       }
+      // A list entry is one path segment. A name carrying a separator
+      // would let the API invent nesting the plan never validated.
+      if (item.name.includes("/") || item.name.includes("\\")) {
+        throw new Error(`storage list returned a name containing a path separator under prefix "${prefix}"`);
+      }
       const objectPath = prefix ? `${prefix}${item.name}` : item.name;
       if (item.id === null || item.id === undefined) {
-        queue.push(`${objectPath}/`);
+        const childPrefix = `${objectPath}/`;
+        if (queuedPrefixes.has(childPrefix)) {
+          throw new Error(`storage list returned folder "${objectPath}" more than once; refusing to recurse twice`);
+        }
+        queuedPrefixes.add(childPrefix);
+        queue.push(childPrefix);
         continue;
       }
       const metadata = item.metadata && typeof item.metadata === "object" ? item.metadata : {};
@@ -284,40 +523,63 @@ export async function listSupabaseObjects({ origin, secret, bucket = BUCKET, fet
   return inventory;
 }
 
-async function downloadObject({ origin, secret, bucket, objectPath, maxBytes, fetchImpl }) {
-  const encodedPath = objectPath.split("/").map(encodeURIComponent).join("/");
-  const resource = new URL(`/storage/v1/object/authenticated/${bucket}/${encodedPath}`, origin);
-  const response = await fetchImpl(resource, {
-    headers: { Authorization: `Bearer ${secret}`, apikey: secret },
-    redirect: "error",
-    cache: "no-store",
-    signal: AbortSignal.timeout(120_000),
-  });
-  if (!response.ok || !response.body) {
-    throw new Error(`download failed for "${objectPath}" (HTTP ${response.status})`);
-  }
-  const parts = [];
-  let count = 0;
-  const reader = response.body.getReader();
-  try {
-    for (;;) {
-      const result = await reader.read();
-      if (result.done) break;
-      count += result.value.byteLength;
-      if (count > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error(`download of "${objectPath}" exceeded its listed size; aborting export`);
+async function downloadObject({ origin, secret, bucket, objectPath, maxBytes, fetchImpl, retry, sleepImpl }) {
+  // Whole-download retry: a mid-stream drop restarts the object from byte
+  // zero (nothing is written until size + type checks pass in runExport).
+  // Deterministic failures — size lies, content-length lies — never retry.
+  return withRetry(
+    async () => {
+      const encodedPath = objectPath.split("/").map(encodeURIComponent).join("/");
+      const resource = new URL(`/storage/v1/object/authenticated/${bucket}/${encodedPath}`, origin);
+      let response;
+      try {
+        response = await fetchImpl(resource, {
+          headers: { Authorization: `Bearer ${secret}`, apikey: secret },
+          redirect: "error",
+          cache: "no-store",
+          signal: AbortSignal.timeout(120_000),
+        });
+      } catch (networkError) {
+        networkError.retryable = true;
+        throw networkError;
       }
-      parts.push(Buffer.from(result.value));
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const contentType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? null;
-  return { bytes: Buffer.concat(parts), contentType };
+      if (!response.ok || !response.body) {
+        throw httpError(`download failed for "${objectPath}" (HTTP ${response.status})`, response);
+      }
+      const declaredLength = response.headers.get("content-length");
+      if (declaredLength !== null && (!/^\d+$/.test(declaredLength.trim()) || Number(declaredLength) !== maxBytes)) {
+        throw new Error(
+          `download of "${objectPath}" declared content-length ${declaredLength}, listed size is ${maxBytes}; aborting export`,
+        );
+      }
+      const parts = [];
+      let count = 0;
+      const reader = response.body.getReader();
+      try {
+        for (;;) {
+          const result = await reader.read();
+          if (result.done) break;
+          count += result.value.byteLength;
+          if (count > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            throw new Error(`download of "${objectPath}" exceeded its listed size; aborting export`);
+          }
+          parts.push(Buffer.from(result.value));
+        }
+      } catch (streamError) {
+        if (!/exceeded its listed size/.test(streamError.message)) streamError.retryable = true;
+        throw streamError;
+      } finally {
+        reader.releaseLock();
+      }
+      const contentType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? null;
+      return { bytes: Buffer.concat(parts), contentType };
+    },
+    { retry, sleepImpl },
+  );
 }
 
-function assertFreshDest(destDir) {
+export function assertFreshDest(destDir) {
   if (fs.existsSync(destDir)) {
     const stat = fs.lstatSync(destDir);
     if (stat.isSymbolicLink() || !stat.isDirectory()) {
@@ -329,7 +591,7 @@ function assertFreshDest(destDir) {
   }
 }
 
-function isWithin(child, parent) {
+export function isWithin(child, parent) {
   const rel = path.relative(parent, child);
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
@@ -350,9 +612,17 @@ export async function runExport(options) {
     env = process.env,
     fetchImpl = fetch,
     now = () => new Date(),
+    retry = DEFAULT_RETRY,
+    sleepImpl,
   } = options;
 
   const blocked = (reason) => ({ status: "blocked", reason });
+  if (previousManifest !== null && previousManifest !== undefined) {
+    const previousCheck = validateManifest(previousManifest);
+    if (!previousCheck.ok) {
+      return blocked(`--previous-manifest is not a valid export manifest: ${previousCheck.problems.join("; ")}`);
+    }
+  }
   if (bucket !== BUCKET) {
     return blocked(`bucket must be the declared "${BUCKET}"; other buckets are out of scope for this tool`);
   }
@@ -380,7 +650,19 @@ export async function runExport(options) {
       return { status: "fail", reason: error.message };
     }
     sourceInfo = { type: "local", bucket: null, ref: null };
-    readObjectBytes = async (entry) => ({ bytes: fs.readFileSync(entry.fullPath), contentType: null });
+    readObjectBytes = async (entry) => {
+      // Re-stat at read time: a file swapped or resized after inventory
+      // must abort the export, not silently enter the manifest under the
+      // inventoried size/timestamp.
+      const stat = fs.lstatSync(entry.fullPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        throw new Error(`source file changed type after inventory: "${entry.path}"; aborting export`);
+      }
+      if (stat.size !== entry.sizeBytes || stat.mtime.toISOString() !== entry.updatedAt) {
+        throw new Error(`source file changed after inventory: "${entry.path}"; aborting export`);
+      }
+      return { bytes: fs.readFileSync(entry.fullPath), contentType: null };
+    };
   } else if (source === "supabase") {
     if (!expectedRef) return blocked("--source supabase requires --expected-ref <ref>");
     // Production gate applies before any network access, dry-run included.
@@ -399,7 +681,7 @@ export async function runExport(options) {
     const identity = parseSupabaseOrigin(urlString, expectedRef);
     if (!identity.ok) return blocked(identity.reason);
     try {
-      inventory = await listSupabaseObjects({ origin: identity.origin, secret, bucket, fetchImpl });
+      inventory = await listSupabaseObjects({ origin: identity.origin, secret, bucket, fetchImpl, retry, sleepImpl });
     } catch (error) {
       return { status: "fail", reason: scrubSecrets(error.message, [secret]) };
     }
@@ -412,6 +694,8 @@ export async function runExport(options) {
         objectPath: entry.path,
         maxBytes: entry.sizeBytes,
         fetchImpl,
+        retry,
+        sleepImpl,
       });
   } else {
     return blocked('--source must be "local" or "supabase"');
@@ -436,7 +720,14 @@ export async function runExport(options) {
   const objectsRoot = path.join(destDir, OBJECTS_DIR);
   const manifestObjects = [];
   try {
-    fs.mkdirSync(objectsRoot, { recursive: true });
+    // Exports hold customer photos/receipts: owner-only dirs/files
+    // regardless of the scheduler's umask.
+    fs.mkdirSync(objectsRoot, { recursive: true, mode: 0o700 });
+    try {
+      fs.chmodSync(destDir, 0o700);
+    } catch {
+      /* pre-existing empty dest may be owned by the scheduler user */
+    }
     for (const entry of inventory) {
       const { bytes, contentType } = await readObjectBytes(entry);
       if (bytes.length !== entry.sizeBytes) {
@@ -453,8 +744,8 @@ export async function runExport(options) {
       if (!isWithin(path.resolve(target), path.resolve(objectsRoot))) {
         throw new Error(`object path escapes the export directory: "${entry.path}"`);
       }
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, bytes, { flag: "wx" });
+      fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+      writeFileExclusiveSync(target, bytes);
       manifestObjects.push({
         path: entry.path,
         sizeBytes: entry.sizeBytes,
@@ -477,17 +768,37 @@ export async function runExport(options) {
     objects: manifestObjects,
   };
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-  fs.writeFileSync(path.join(destDir, MANIFEST_NAME), manifestBytes, { flag: "wx" });
-  fs.writeFileSync(path.join(destDir, MANIFEST_HASH_NAME), `${sha256Hex(manifestBytes)}  ${MANIFEST_NAME}\n`, { flag: "wx" });
+  // Atomic manifest publish: write+fsync a temp name, then rename. A crash
+  // leaves either no manifest or a stray temp file — both fail --verify —
+  // never a torn manifest.json that parses as something it is not.
+  const manifestTmp = path.join(destDir, `.${MANIFEST_NAME}.tmp-${process.pid}`);
+  try {
+    writeFileExclusiveSync(manifestTmp, manifestBytes);
+    if (fs.existsSync(path.join(destDir, MANIFEST_NAME))) {
+      throw new Error("manifest.json appeared during export; refusing to overwrite it");
+    }
+    fs.renameSync(manifestTmp, path.join(destDir, MANIFEST_NAME));
+    writeFileExclusiveSync(
+      path.join(destDir, MANIFEST_HASH_NAME),
+      Buffer.from(`${sha256Hex(manifestBytes)}  ${MANIFEST_NAME}\n`, "utf8"),
+    );
+  } catch (error) {
+    return { status: "fail", reason: scrubSecrets(error.message, [env.SUPABASE_SERVICE_ROLE_KEY]), totals: plan.totals, diff };
+  }
+  fsyncDirSync(destDir);
   return { status: "exported", source: sourceInfo, totals: plan.totals, diff, manifest };
 }
 
 // Recompute every hash in an export directory against its manifest.
-// Extra files, missing files, and mismatches are all failures.
+// Extra files (top level or under objects/), missing files, symlinks
+// anywhere in the tree, malformed manifests, and mismatches all fail.
 export function verifyExport(destDir) {
   const problems = [];
+  if (!destDir || !fs.existsSync(destDir) || fs.lstatSync(destDir).isSymbolicLink() || !fs.lstatSync(destDir).isDirectory()) {
+    return { status: "fail", problems: ["export directory does not exist or is not a plain directory"] };
+  }
   const manifestPath = path.join(destDir, MANIFEST_NAME);
-  if (!fs.existsSync(manifestPath)) {
+  if (!fs.existsSync(manifestPath) || fs.lstatSync(manifestPath).isSymbolicLink()) {
     return { status: "fail", problems: ["manifest.json is missing — export is incomplete or not an export directory"] };
   }
   let manifest;
@@ -497,66 +808,82 @@ export function verifyExport(destDir) {
   } catch {
     return { status: "fail", problems: ["manifest.json is not valid JSON"] };
   }
-  if (manifest.kind !== "tradeos-storage-backup-export" || manifest.complete !== true) {
-    problems.push("manifest does not declare a complete tradeos-storage-backup-export");
-  }
+  problems.push(...validateManifest(manifest).problems);
   const hashPath = path.join(destDir, MANIFEST_HASH_NAME);
-  if (!fs.existsSync(hashPath)) {
+  if (!fs.existsSync(hashPath) || fs.lstatSync(hashPath).isSymbolicLink()) {
     problems.push("MANIFEST.sha256 is missing");
   } else {
     const declared = fs.readFileSync(hashPath, "utf8").trim().split(/\s+/)[0];
     if (declared !== sha256Hex(manifestBytes)) problems.push("manifest.json does not match MANIFEST.sha256");
   }
-
-  const objectsRoot = path.join(destDir, OBJECTS_DIR);
-  const expected = new Map();
-  for (const entry of manifest.objects ?? []) {
-    const check = validateObjectPath(entry.path);
-    if (!check.ok) {
-      problems.push(check.reason);
-      continue;
-    }
-    expected.set(entry.path, entry);
-    const target = path.join(objectsRoot, ...entry.path.split("/"));
-    if (!fs.existsSync(target) || fs.lstatSync(target).isSymbolicLink() || !fs.lstatSync(target).isFile()) {
-      problems.push(`missing object file: ${entry.path}`);
-      continue;
-    }
-    const bytes = fs.readFileSync(target);
-    if (bytes.length !== entry.sizeBytes) {
-      problems.push(`size mismatch: ${entry.path} manifest ${entry.sizeBytes}, actual ${bytes.length}`);
-    } else if (sha256Hex(bytes) !== entry.sha256) {
-      problems.push(`sha256 mismatch: ${entry.path}`);
+  // Nothing else may live at the export root: a stray temp manifest, a
+  // receipt, or a planted file means this tree is not exactly one export.
+  for (const name of fs.readdirSync(destDir)) {
+    if (name !== MANIFEST_NAME && name !== MANIFEST_HASH_NAME && name !== OBJECTS_DIR) {
+      problems.push(`unexpected extra entry at export root: ${name}`);
     }
   }
 
-  if (fs.existsSync(objectsRoot)) {
-    const present = [];
+  const objectsRoot = path.join(destDir, OBJECTS_DIR);
+  const expected = new Map();
+  const entries = Array.isArray(manifest.objects) ? manifest.objects : [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object" || !validateObjectPath(entry.path).ok) continue;
+    if (!expected.has(entry.path)) expected.set(entry.path, entry);
+  }
+  const objectsRootOk =
+    fs.existsSync(objectsRoot) && !fs.lstatSync(objectsRoot).isSymbolicLink() && fs.lstatSync(objectsRoot).isDirectory();
+  if (!objectsRootOk) {
+    if (expected.size > 0 || fs.existsSync(objectsRoot)) problems.push("objects/ directory is missing or is not a plain directory");
+  } else {
+    // Walk once, refusing symlinks at every level: a symlinked parent
+    // directory would otherwise let verify hash files outside the export.
+    const present = new Map();
     const visit = (dir, prefix) => {
-      for (const name of fs.readdirSync(dir)) {
+      for (const name of fs.readdirSync(dir).sort()) {
         const full = path.join(dir, name);
         const rel = prefix ? `${prefix}/${name}` : name;
         const stat = fs.lstatSync(full);
-        if (stat.isDirectory() && !stat.isSymbolicLink()) visit(full, rel);
-        else present.push(rel);
+        if (stat.isSymbolicLink()) {
+          problems.push(`symlink inside export is refused: ${rel}`);
+        } else if (stat.isDirectory()) {
+          visit(full, rel);
+        } else if (stat.isFile()) {
+          present.set(rel, { full, size: stat.size });
+        } else {
+          problems.push(`non-regular file inside export: ${rel}`);
+        }
       }
     };
     visit(objectsRoot, "");
-    for (const rel of present) {
+    for (const [objectPath, entry] of expected) {
+      const found = present.get(objectPath);
+      if (!found) {
+        problems.push(`missing object file: ${objectPath}`);
+        continue;
+      }
+      if (found.size !== entry.sizeBytes) {
+        problems.push(`size mismatch: ${objectPath} manifest ${entry.sizeBytes}, actual ${found.size}`);
+      } else if (/^[0-9a-f]{64}$/.test(entry.sha256 ?? "") && sha256FileSync(found.full) !== entry.sha256) {
+        problems.push(`sha256 mismatch: ${objectPath}`);
+      }
+    }
+    for (const rel of present.keys()) {
       if (!expected.has(rel)) problems.push(`unexpected extra file not in manifest: ${rel}`);
     }
-  } else if (expected.size > 0) {
-    problems.push("objects/ directory is missing");
   }
 
   const totals = {
     objects: expected.size,
-    bytes: [...expected.values()].reduce((sum, entry) => sum + (entry.sizeBytes ?? 0), 0),
+    bytes: [...expected.values()].reduce((sum, entry) => sum + (Number.isSafeInteger(entry.sizeBytes) ? entry.sizeBytes : 0), 0),
   };
-  if (manifest.totals && (manifest.totals.objects !== totals.objects || manifest.totals.bytes !== totals.bytes)) {
-    problems.push("manifest totals do not match its object list");
-  }
-  return { status: problems.length === 0 ? "pass" : "fail", problems, totals, manifest };
+  return {
+    status: problems.length === 0 ? "pass" : "fail",
+    problems,
+    totals,
+    manifest,
+    manifestSha256: sha256Hex(manifestBytes),
+  };
 }
 
 export function scrubSecrets(text, secrets) {
@@ -609,7 +936,7 @@ function renderDiff(diff, showPaths) {
   return lines;
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env, io = console, fetchImpl = fetch) {
+export async function main(argv = process.argv.slice(2), env = process.env, io = console, fetchImpl = fetch, sleepImpl) {
   const { args, error } = parseArgs(argv);
   if (error) {
     io.error(`BLOCKED: ${error}`);
@@ -671,6 +998,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, io =
     previousManifest,
     env,
     fetchImpl,
+    sleepImpl,
   });
 
   if (result.status === "blocked") {
