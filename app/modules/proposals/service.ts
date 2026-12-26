@@ -37,6 +37,19 @@ function formatWholeDollars(value: number): string {
 }
 
 
+/**
+ * Portal Request changes dark flag (prep 2026-12-26). Default OFF: the
+ * endpoint 503s and the web form is hidden until BOTH the API and web
+ * environments set PORTAL_PROPOSAL_REQUEST_CHANGES_ENABLED=true (after
+ * the migration is applied and staging pixel acceptance passes).
+ * True-only parsing, matching the other dark flags.
+ */
+export function isPortalProposalRequestChangesEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.PORTAL_PROPOSAL_REQUEST_CHANGES_ENABLED === "true";
+}
+
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (value && typeof value === "object") {
@@ -1005,7 +1018,7 @@ export class ProposalsService {
     const row = await this.findOrThrow(id, orgId);
     const currentStatus = normalizeProposalStatus(row.status);
     if (currentStatus === "draft") throw new ApiError(409, `Proposal ${id} has not been sent yet`);
-    if (currentStatus === "viewed" || currentStatus === "accepted" || currentStatus === "declined") return toDTO(row);
+    if (currentStatus === "viewed" || currentStatus === "accepted" || currentStatus === "declined" || currentStatus === "changes_requested") return toDTO(row);
     const updated = await prisma.proposal.updateMany({
       where: { id, status: "sent", project: orgId ? { orgId } : undefined },
       data: { status: "viewed", viewedAt: new Date() },
@@ -1013,7 +1026,7 @@ export class ProposalsService {
     if (updated.count !== 1) {
       const latest = await this.findOrThrow(id, orgId);
       const latestStatus = normalizeProposalStatus(latest.status);
-      if (latestStatus === "viewed" || latestStatus === "accepted" || latestStatus === "declined") return toDTO(latest);
+      if (latestStatus === "viewed" || latestStatus === "accepted" || latestStatus === "declined" || latestStatus === "changes_requested") return toDTO(latest);
       throw new ApiError(409, `Proposal ${id} changed before it could be marked viewed`);
     }
     await this.recordDeliveryEvent({
@@ -1383,10 +1396,83 @@ export class ProposalsService {
     return this.getById(row.id, input.orgId);
   }
 
+  /**
+   * Portal Request changes (dark prep 2026-12-26): the third governed
+   * portal response beside accept/decline. The customer neither accepts
+   * nor declines — they ask staff to revise, with a required note
+   * (1-1000 chars). Same governance as decline: org/customer token scope
+   * asserted by CustomerPortalService, revision-bound via
+   * expectedUpdatedAt, conditional update on sent/viewed, narrow portal
+   * RLS policy + trigger (migration 20261226010000) pinning every other
+   * column. No signature, no project status change, no email, no money:
+   * this records the request; staff revise and explicitly resend, which
+   * clears respondedAt/changeRequestNote/changesRequestedAt for a fresh
+   * accept/decline/request-changes cycle (history stays in the
+   * proposal.changes_requested delivery event).
+   *
+   * Dark: 503 before any read/write unless
+   * PORTAL_PROPOSAL_REQUEST_CHANGES_ENABLED=true.
+   */
+  async requestChangesAsPortalCustomer(
+    id: string,
+    input: { orgId: string; customerId: string; portalSessionId: string; note: string; expectedUpdatedAt?: string },
+  ): Promise<ProposalDTO> {
+    if (!isPortalProposalRequestChangesEnabled()) {
+      throw new ApiError(503, "Requesting changes is not available yet");
+    }
+    const note = input.note?.trim() ?? "";
+    if (note.length < 1 || note.length > 1000) {
+      throw new ApiError(400, "Tell your contractor what to change (1-1000 characters)");
+    }
+    const expectedUpdatedAt = parseExpectedUpdatedAt(input.expectedUpdatedAt);
+
+    const row = await this.findOrThrow(id, input.orgId);
+    const currentStatus = normalizeProposalStatus(row.status);
+    if (!["sent", "viewed"].includes(currentStatus)) {
+      throw new ApiError(409, `Proposal ${id} cannot request changes from status ${currentStatus}`);
+    }
+    if (row.project.customer?.id !== input.customerId) {
+      throw new ApiError(404, `Proposal ${id} not found`);
+    }
+    assertReviewedRevision(row, expectedUpdatedAt);
+
+    if (typeof prisma.$queryRaw === "function") {
+      await prisma.$queryRaw(Prisma.sql`select set_config('app.portal_proposal_id', ${id}, true)`);
+    }
+    const now = new Date();
+    const updated = await prisma.proposal.updateMany({
+      where: {
+        id,
+        status: currentStatus,
+        ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}),
+        project: { orgId: input.orgId, customerId: input.customerId },
+      },
+      data: { status: "changes_requested", respondedAt: now, changeRequestNote: note, changesRequestedAt: now },
+    });
+    if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before changes could be requested`);
+    await this.recordDeliveryEvent({
+      orgId: input.orgId,
+      proposalId: row.id,
+      projectId: row.projectId,
+      eventType: "proposal.changes_requested",
+      deliveryChannel: "portal",
+      recipientEmail: row.project.customer?.email ?? null,
+      metadata: {
+        previousStatus: currentStatus,
+        newStatus: "changes_requested",
+        actorType: "customer_portal",
+        customerId: input.customerId,
+        portalSessionId: input.portalSessionId,
+        changeRequestNote: note,
+      },
+    });
+    return this.getById(row.id, input.orgId);
+  }
+
   async resend(id: string, orgId?: string, actorUserId?: string): Promise<ProposalDTO> {
     const row = await this.findOrThrow(id, orgId);
     const currentStatus = normalizeProposalStatus(row.status);
-    if (!["sent", "viewed"].includes(currentStatus)) {
+    if (!["sent", "viewed", "changes_requested"].includes(currentStatus)) {
       throw new ApiError(409, `Proposal ${id} cannot be resent from status ${currentStatus}`);
     }
     this.assertSendRecipient(row, id);
@@ -1401,7 +1487,17 @@ export class ProposalsService {
     const sentAt = new Date();
     const updated = await prisma.proposal.updateMany({
       where: { id, status: row.status, updatedAt: row.updatedAt, project: orgId ? { orgId } : undefined },
-      data: { status: "sent", sentAt },
+      // A resend after portal Request changes opens a fresh response
+      // cycle: clear the prior response fields (the note survives in the
+      // proposal.changes_requested delivery event) so the portal trigger's
+      // responded_at-is-null guard admits the next accept/decline.
+      data: {
+        status: "sent",
+        sentAt,
+        ...(currentStatus === "changes_requested"
+          ? { respondedAt: null, changeRequestNote: null, changesRequestedAt: null }
+          : {}),
+      },
     });
     if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before it could be resent`);
     const effectiveOrgId = orgId ?? row.project.orgId ?? undefined;
@@ -1851,6 +1947,8 @@ function toDTO(row: {
   signatureDataUrl: string | null;
   signedAt: Date | null;
   declinedReason: string | null;
+  changeRequestNote?: string | null;
+  changesRequestedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
   deliveries?: Array<{
@@ -1913,6 +2011,8 @@ function toDTO(row: {
     signatureDataUrl: row.signatureDataUrl ?? null,
     signedAt: row.signedAt ?? null,
     declinedReason: row.declinedReason ?? null,
+    changeRequestNote: row.changeRequestNote ?? null,
+    changesRequestedAt: row.changesRequestedAt ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     deliveries: (row.deliveries ?? []).map(toDeliveryDTO),

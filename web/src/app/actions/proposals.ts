@@ -595,6 +595,36 @@ export async function declinePortalProposalAction(_prev: FormActionState, formDa
   redirect(`/customer-portal/proposals/${id}`);
 }
 
+/**
+ * Portal Request changes (dark prep 2026-12-26). Token-scoped portal
+ * endpoint only; a note is required. The API 503s while
+ * PORTAL_PROPOSAL_REQUEST_CHANGES_ENABLED is off, and the form section
+ * is hidden unless the web env sets the same flag — so this records
+ * nothing, sends nothing, and touches no money until enabled.
+ */
+export async function requestChangesPortalProposalAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+  const id = String(formData.get("proposalId") ?? "");
+  const projectId = String(formData.get("projectId") ?? "");
+  const note = String(formData.get("note") ?? "").trim();
+  const expectedUpdatedAt = String(formData.get("expectedUpdatedAt") ?? "").trim() || undefined;
+  if (note.length < 1 || note.length > 1000) {
+    return { error: "Tell your contractor what to change (1-1000 characters)." };
+  }
+
+  try {
+    await customerPortalApiFetch(`/api/v1/customer-portal/proposals/${id}/request-changes`, {
+      method: "POST",
+      body: JSON.stringify({ note, expectedUpdatedAt }),
+    });
+  } catch (err) {
+    return { error: actionErrorMessage(err, { action: "requestChangesPortalProposalAction", proposalId: id, projectId }, { passthroughErrorMessage: true }) };
+  }
+
+  revalidatePath(`/customer-portal/proposals/${id}`);
+  revalidatePath(`/customer-portal/projects/${projectId}`);
+  redirect(`/customer-portal/proposals/${id}`);
+}
+
 export async function rejectProposalAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
   const token = await getSessionToken();
   const id = String(formData.get("proposalId") ?? "");

@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { acceptPortalProposalAction, declinePortalProposalAction } from "@/app/actions/proposals";
+import { acceptPortalProposalAction, declinePortalProposalAction, requestChangesPortalProposalAction } from "@/app/actions/proposals";
 import { SignaturePad } from "@/components/contracts/signature-pad";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,13 +18,15 @@ import { Textarea } from "@/components/ui/textarea";
  * every requirement. Declining is the same governed path minus the
  * signature, with an optional reason recorded in the audit event.
  */
-export function PortalProposalApprovalForm({ proposalId, projectId, expectedUpdatedAt }: { proposalId: string; projectId: string; expectedUpdatedAt?: string }) {
+export function PortalProposalApprovalForm({ proposalId, projectId, expectedUpdatedAt, requestChangesEnabled = false }: { proposalId: string; projectId: string; expectedUpdatedAt?: string; requestChangesEnabled?: boolean }) {
   const [acceptState, acceptAction, acceptPending] = useActionState(acceptPortalProposalAction, undefined);
   const [declineState, declineAction, declinePending] = useActionState(declinePortalProposalAction, undefined);
+  const [requestChangesState, requestChangesAction, requestChangesPending] = useActionState(requestChangesPortalProposalAction, undefined);
+  const [changeNote, setChangeNote] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const [signerName, setSignerName] = useState("");
   const [hasSignature, setHasSignature] = useState(false);
-  const isPending = acceptPending || declinePending;
+  const isPending = acceptPending || declinePending || requestChangesPending;
   const canAccept = reviewed && signerName.trim().length > 0 && hasSignature && !isPending;
 
   return (
@@ -81,6 +83,34 @@ export function PortalProposalApprovalForm({ proposalId, projectId, expectedUpda
           {declinePending ? "Recording decline…" : "Decline proposal"}
         </Button>
       </form>
+
+      {requestChangesEnabled ? (
+        <form action={requestChangesAction} className="flex flex-col gap-4 border-t border-border/60 pt-6">
+          <input type="hidden" name="proposalId" value={proposalId} />
+          <input type="hidden" name="projectId" value={projectId} />
+          {expectedUpdatedAt ? <input type="hidden" name="expectedUpdatedAt" value={expectedUpdatedAt} /> : null}
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="portal-change-note">Request changes</Label>
+            <p className="text-xs text-muted-foreground">
+              Not ready to accept or decline? Tell your contractor what to revise. This does not accept the proposal and no payment is due.
+            </p>
+            <Textarea
+              id="portal-change-note"
+              name="note"
+              maxLength={1000}
+              rows={4}
+              required
+              value={changeNote}
+              onChange={(event) => setChangeNote(event.target.value)}
+              placeholder="What should change — scope, materials, timing, or price?"
+            />
+          </div>
+          {requestChangesState?.error && <p className="text-sm text-destructive">{requestChangesState.error}</p>}
+          <Button type="submit" variant="secondary" disabled={isPending || changeNote.trim().length === 0}>
+            {requestChangesPending ? "Recording request…" : "Request changes"}
+          </Button>
+        </form>
+      ) : null}
     </div>
   );
 }

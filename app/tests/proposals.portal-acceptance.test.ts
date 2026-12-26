@@ -66,6 +66,8 @@ function proposalRow(status: string, overrides: Record<string, unknown> = {}) {
     signatureUserAgentReported: null,
     signedAt: null,
     declinedReason: null,
+    changeRequestNote: null,
+    changesRequestedAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     deliveries: [],
@@ -484,6 +486,89 @@ describe("ProposalsService portal acceptance (DES-10-F7)", () => {
       const service = new ProposalsService();
 
       await expect(service.declineAsPortalCustomer("proposal-1", declineInput)).rejects.toMatchObject({ statusCode: 404 });
+      expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("requestChangesAsPortalCustomer (dark prep 2026-12-26)", () => {
+    const requestInput = {
+      orgId: "org-1",
+      customerId: "customer-1",
+      portalSessionId: "session-1",
+      note: "Swap the railing to cedar and re-price",
+    };
+    const FLAG = "PORTAL_PROPOSAL_REQUEST_CHANGES_ENABLED";
+    let savedFlag: string | undefined;
+    beforeEach(() => { savedFlag = process.env[FLAG]; });
+    afterEach(() => {
+      if (savedFlag === undefined) delete process.env[FLAG];
+      else process.env[FLAG] = savedFlag;
+    });
+
+    it("is dark by default: 503 before any read or write", async () => {
+      delete process.env[FLAG];
+      const service = new ProposalsService();
+      await expect(service.requestChangesAsPortalCustomer("proposal-1", requestInput)).rejects.toMatchObject({ statusCode: 503 });
+      expect(mockPrisma.proposal.findFirst).not.toHaveBeenCalled();
+      expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+      expect(mockPrisma.proposalDelivery.create).not.toHaveBeenCalled();
+    });
+
+    it("records the required note, leaves the project untouched, sends nothing", async () => {
+      process.env[FLAG] = "true";
+      mockPrisma.proposal.findFirst
+        .mockResolvedValueOnce(proposalRow("viewed"))
+        .mockResolvedValueOnce(proposalRow("changes_requested", {
+          respondedAt: new Date(),
+          changeRequestNote: requestInput.note,
+          changesRequestedAt: new Date(),
+        }));
+      const service = new ProposalsService();
+
+      const result = await service.requestChangesAsPortalCustomer("proposal-1", requestInput);
+
+      expect(result.status).toBe("changes_requested");
+      expect(result.changeRequestNote).toBe(requestInput.note);
+      expect(mockPrisma.proposal.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: "proposal-1", status: "viewed", project: { orgId: "org-1", customerId: "customer-1" } }),
+          data: expect.objectContaining({ status: "changes_requested", changeRequestNote: requestInput.note }),
+        })
+      );
+      expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            eventType: "proposal.changes_requested",
+            deliveryChannel: "portal",
+            metadataJson: expect.objectContaining({ actorType: "customer_portal", changeRequestNote: requestInput.note }),
+          }),
+        })
+      );
+      expect(mockPrisma.project.updateMany).not.toHaveBeenCalled();
+      expect(mockPrisma.project.update).not.toHaveBeenCalled();
+    });
+
+    it("requires a 1-1000 character note", async () => {
+      process.env[FLAG] = "true";
+      const service = new ProposalsService();
+      await expect(service.requestChangesAsPortalCustomer("proposal-1", { ...requestInput, note: "  " })).rejects.toMatchObject({ statusCode: 400 });
+      await expect(service.requestChangesAsPortalCustomer("proposal-1", { ...requestInput, note: "x".repeat(1001) })).rejects.toMatchObject({ statusCode: 400 });
+      expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("rejects draft/accepted proposals, stale revisions, and other customers", async () => {
+      process.env[FLAG] = "true";
+      const service = new ProposalsService();
+      mockPrisma.proposal.findFirst.mockResolvedValue(proposalRow("accepted"));
+      await expect(service.requestChangesAsPortalCustomer("proposal-1", requestInput)).rejects.toMatchObject({ statusCode: 409 });
+      mockPrisma.proposal.findFirst.mockResolvedValue(proposalRow("sent", { updatedAt: new Date("2026-12-26T12:00:00.000Z") }));
+      await expect(
+        service.requestChangesAsPortalCustomer("proposal-1", { ...requestInput, expectedUpdatedAt: "2026-12-26T11:00:00.000Z" })
+      ).rejects.toMatchObject({ statusCode: 409 });
+      mockPrisma.proposal.findFirst.mockResolvedValue(
+        proposalRow("sent", { project: { orgId: "org-1", customer: { id: "customer-2", email: "other@example.com" } } })
+      );
+      await expect(service.requestChangesAsPortalCustomer("proposal-1", requestInput)).rejects.toMatchObject({ statusCode: 404 });
       expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
     });
   });

@@ -36,6 +36,13 @@ const declineProposalSchema = z.object({
   reason: z.string().trim().max(500).optional(),
   expectedUpdatedAt: z.string().datetime().optional(),
 });
+// Portal Request changes (dark): a note is required — "change something"
+// with no detail gives staff nothing to revise. No signature, no money,
+// no send; the service 503s while the dark flag is off.
+const requestChangesProposalSchema = z.object({
+  note: z.string().trim().min(1).max(1000),
+  expectedUpdatedAt: z.string().datetime().optional(),
+});
 
 export const customerPortalController = {
   async redeem(req: Request, res: Response) {
@@ -117,6 +124,12 @@ export const customerPortalController = {
     const body = declineProposalSchema.parse(req.body);
     const portal = requirePortal(req);
     res.json(await service.declineProposal(portal, req.params.id, body));
+  },
+
+  async requestChangesProposal(req: CustomerPortalRequest, res: Response) {
+    const body = requestChangesProposalSchema.parse(req.body);
+    const portal = requirePortal(req);
+    res.json(await service.requestChangesProposal(portal, req.params.id, body));
   },
 };
 

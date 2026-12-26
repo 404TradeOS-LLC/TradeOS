@@ -523,6 +523,24 @@ export class CustomerPortalService {
     });
   }
 
+  /**
+   * Portal Request changes (dark prep 2026-12-26). Same org/customer
+   * token scoping as accept/decline; the dark flag is enforced in
+   * ProposalsService.requestChangesAsPortalCustomer (503 while off), so
+   * this path records nothing and sends nothing until enabled.
+   */
+  async requestChangesProposal(context: CustomerPortalContext, proposalId: string, input: { note: string; expectedUpdatedAt?: string }) {
+    const proposal = await this.assertProposal(context, proposalId);
+    if (proposal.status === "draft") throw new ApiError(404, `Proposal ${proposalId} not found`);
+    return this.proposals.requestChangesAsPortalCustomer(proposal.id, {
+      orgId: context.orgId,
+      customerId: context.customerId,
+      portalSessionId: context.sessionId,
+      note: input.note,
+      expectedUpdatedAt: input.expectedUpdatedAt,
+    });
+  }
+
   private async assertProject(context: CustomerPortalContext, projectId: string) {
     // Explicit allowlist (same fields as listProjects): a bare Project read
     // would leak internal lead-qualification facts (budgetAmount, timeline,

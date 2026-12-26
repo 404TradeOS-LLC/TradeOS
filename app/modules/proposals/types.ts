@@ -153,6 +153,8 @@ export interface ProposalDTO {
   signatureDataUrl: string | null;
   signedAt: Date | null;
   declinedReason: string | null;
+  changeRequestNote: string | null;
+  changesRequestedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
   deliveries: ProposalDeliveryDTO[];

@@ -92,6 +92,7 @@ const EVENT_TYPE_TITLES: Record<string, string> = {
   "proposal.accepted": "Proposal accepted",
   "proposal.rejected": "Proposal declined",
   "proposal.declined": "Proposal declined",
+  "proposal.changes_requested": "Changes requested",
   "invoice.sent": "Invoice sent",
   "invoice.viewed": "Invoice viewed",
   "invoice.paid": "Invoice paid",
@@ -169,11 +170,13 @@ export function buildProposalTimeline(proposal: Proposal & { deliveries?: Propos
     },
     {
       id: `${proposal.id}-responded`,
-      title: getProposalDisplayStatus(proposal) === "declined" ? "Proposal declined" : "Proposal accepted",
+      title: getProposalDisplayStatus(proposal) === "declined" ? "Proposal declined" : getProposalDisplayStatus(proposal) === "changes_requested" ? "Changes requested" : "Proposal accepted",
       description:
         getProposalDisplayStatus(proposal) === "declined"
           ? "The customer declined the current scope or pricing."
-          : "The customer approved the proposal and the job can move to contract.",
+          : getProposalDisplayStatus(proposal) === "changes_requested"
+            ? "The customer asked for a revision before deciding."
+            : "The customer approved the proposal and the job can move to contract.",
       at: proposal.respondedAt,
       active: Boolean(proposal.respondedAt),
       category: "proposal",

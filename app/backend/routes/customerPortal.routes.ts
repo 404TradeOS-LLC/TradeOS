@@ -58,6 +58,8 @@ customerPortalRouter.get("/proposals/:id", asyncHandler(ctrl.getProposal));
 customerPortalRouter.get("/proposals/:id/pdf", asyncHandler(ctrl.getProposalPdf));
 customerPortalRouter.post("/proposals/:id/accept", asyncHandler(ctrl.acceptProposal));
 customerPortalRouter.post("/proposals/:id/decline", asyncHandler(ctrl.declineProposal));
+// Dark prep: service returns 503 unless PORTAL_PROPOSAL_REQUEST_CHANGES_ENABLED=true.
+customerPortalRouter.post("/proposals/:id/request-changes", asyncHandler(ctrl.requestChangesProposal));
 customerPortalRouter.get("/invoices/:id", asyncHandler(ctrl.getInvoice));
 customerPortalRouter.get("/invoices/:id/pdf", asyncHandler(ctrl.getInvoicePdf));
 // S103 portal self-pay (sandbox fence inside the service; 503 when off).

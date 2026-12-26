@@ -1434,6 +1434,11 @@ model Proposal {
   signatureUserAgentReported String? @map("signature_user_agent_reported")
   signedAt         DateTime? @map("signed_at")
   declinedReason   String?   @map("declined_reason")
+  // Portal Request changes (dark prep 2026-12-26): required customer note
+  // + timestamp while status = changes_requested; cleared on staff resend
+  // (history stays in the proposal.changes_requested delivery event).
+  changeRequestNote String?  @map("change_request_note")
+  changesRequestedAt DateTime? @map("changes_requested_at")
   idempotencyKey     String?   @map("idempotency_key")
   idempotencyHash    String?   @map("idempotency_hash")
   createdAt          DateTime  @default(now()) @map("created_at")

@@ -1522,6 +1522,8 @@ export interface Proposal {
   signatureDataUrl?: string | null;
   signedAt?: string | null;
   declinedReason?: string | null;
+  changeRequestNote?: string | null;
+  changesRequestedAt?: string | null;
   createdAt: string;
   // DES-10-F7: the revision the customer reviewed. Optional because web
   // and API deploy independently — an older API omits it and the form
