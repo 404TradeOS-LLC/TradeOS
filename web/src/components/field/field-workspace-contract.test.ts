@@ -75,7 +75,11 @@ test("canonical field workspace does not advertise unconnected field capabilitie
   assert.doesNotMatch(page, /Take photo/i);
   assert.doesNotMatch(page, /Create issue/i);
   assert.doesNotMatch(page, /Record change/i);
-  assert.doesNotMatch(page, /offline/i);
+  // Dark offline slice (2026-12-26): the page may reference the gated
+  // outbox, but only behind the server-resolved gate that stays off in
+  // production — never as an unconditional advertised capability.
+  assert.match(page, /isFieldOfflineQueueEnabled\(\) && Boolean\(settings\.currentUserId\)/);
+  assert.match(page, /offlineQueueEnabled \? \(\s*<FieldConnectivityNotice/);
   assert.doesNotMatch(page, /inventory/i);
   assert.doesNotMatch(page, /create or send an invoice.*button/i);
 });
@@ -97,7 +101,8 @@ test("field mutations fail closed on missing auth, invalid transitions, and miss
 test("field job actions do not optimistically claim completion or billing handoff", async () => {
   const controls = await readSource("./field-job-actions.tsx");
   const note = await readSource("./field-note-form.tsx");
-  assert.match(controls, /disabled=\{pending\}/);
+  assert.match(controls, /disabled=\{pending \|\| offlineBlocked\}/);
+  assert.match(controls, /offlineBlocked = offlineQueueEnabled && !online/);
   assert.match(controls, /state\?\.error/);
   assert.match(controls, /job\.status === "on_site"/);
   assert.match(controls, /\["completed", "cancelled"\]\.includes\(job\.status\)/);
@@ -135,4 +140,26 @@ test("field transition error stays visible beside the fixed primary action below
   const fixedError = controls.indexOf('renderError("mb-2 min-[1900px]:hidden")');
   assert.ok(fixedShell >= 0, "fixed primary action shell present");
   assert.ok(fixedError > fixedShell, "error renders inside the fixed shell, above the button");
+});
+
+test("dark offline slice queues notes only and states its limits honestly", async () => {
+  const notice = await readSource("./field-connectivity-notice.tsx");
+  const note = await readSource("./field-note-form.tsx");
+  const config = await readSource("../../lib/field-offline-config.ts");
+  const actions = await readSource("../../app/actions/field.ts");
+
+  // Gate: explicit opt-in, never production.
+  assert.match(config, /FIELD_OFFLINE_QUEUE_ENABLED !== "true"/);
+  assert.match(config, /VERCEL_ENV === "production"/);
+  // Notes queue only when the device already knows it is offline, so a
+  // queued note can never duplicate one the server already accepted.
+  assert.match(note, /if \(!offlineQueueEnabled \|\| navigator\.onLine\) return;/);
+  assert.match(note, /Saved on this device\. It will send when you reconnect\./);
+  // Banner copy must not claim transitions/expenses/photos queue.
+  assert.match(notice, /Job actions, task updates, expenses, and photos still need a connection\./);
+  assert.doesNotMatch(notice, /everything (?:is|will be) (?:saved|queued)/i);
+  // Flush uses the same gated server action path, without a redirect
+  // that would hijack the page mid-flush.
+  assert.match(actions, /export async function flushFieldJobNoteAction/);
+  assert.match(notice, /flushFieldJobNoteAction\(entry\.jobId, entry\.body\)/);
 });
