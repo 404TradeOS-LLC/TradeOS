@@ -128,6 +128,9 @@ describe("production health surfaces", () => {
       { table_name: "projects", column_name: "timeline" },
       { table_name: "projects", column_name: "source" },
       { table_name: "projects", column_name: "qualified_at" },
+      { table_name: "project_messages", column_name: "body" },
+      { table_name: "project_messages", column_name: "staff_read_at" },
+      { table_name: "project_messages", column_name: "customer_read_at" },
     ]);
     const payload = await checkReadiness(new Date("2026-08-12T22:00:00.000Z"));
     expect(queryRawUnsafe).toHaveBeenCalledWith("SET LOCAL statement_timeout = '5s'");
@@ -141,8 +144,8 @@ describe("production health surfaces", () => {
     expect(payload.checks.database.status).toBe("ok");
     expect(payload.checks.database.projectRef).toBe("qfbgdkbamfaasmtjfyru");
     expect(payload.checks.schema.status).toBe("ok");
-    // Additive S072 field: the probe checked all 52 frontend-critical pairs.
-    expect(payload.checks.schema.checkedColumns).toBe(52);
+    // Additive S072 field: the probe checked all 55 frontend-critical pairs.
+    expect(payload.checks.schema.checkedColumns).toBe(55);
     expect(payload.checks.database.latencyMs).toEqual(expect.any(Number));
     expect(mockedLogError).not.toHaveBeenCalled();
   });
@@ -200,7 +203,7 @@ describe("production health surfaces", () => {
     expect(payload.checks.database.status).toBe("ok");
     expect(payload.checks.database.projectRef).toBe("qfbgdkbamfaasmtjfyru");
     expect(payload.checks.schema.status).toBe("ok");
-    expect(payload.checks.schema.checkedColumns).toBe(52);
+    expect(payload.checks.schema.checkedColumns).toBe(55);
     expect(mockedLogWarn).toHaveBeenCalledTimes(1);
     expect(mockedLogWarn).toHaveBeenCalledWith(
       "health.readiness_attempt_failed",
@@ -245,7 +248,7 @@ describe("production health surfaces", () => {
     expect(payload.status).toBe("not_ready");
     expect(payload.checks.schema).toEqual(expect.objectContaining({
       status: "error",
-      checkedColumns: 52,
+      checkedColumns: 55,
       missingColumns: ["site_visits.scheduled_at"],
     }));
     expect(transaction).toHaveBeenCalledTimes(1);
@@ -397,6 +400,9 @@ describe("production health surfaces", () => {
       { table_name: "projects", column_name: "timeline" },
       { table_name: "projects", column_name: "source" },
       { table_name: "projects", column_name: "qualified_at" },
+      { table_name: "project_messages", column_name: "body" },
+      { table_name: "project_messages", column_name: "staff_read_at" },
+      { table_name: "project_messages", column_name: "customer_read_at" },
     ];
     queryRawUnsafe.mockResolvedValueOnce([]);
     queryRawUnsafe.mockResolvedValueOnce([{ "?column?": 1 }]);
@@ -408,7 +414,7 @@ describe("production health surfaces", () => {
     expect(payload.checks.database.status).toBe("ok");
     expect(payload.checks.schema).toEqual({
       status: "error",
-      checkedColumns: 52,
+      checkedColumns: 55,
       missingColumns: [
         "proposals.final_price",
         "proposals.idempotency_key",
@@ -474,6 +480,9 @@ describe("production health surfaces", () => {
       { table_name: "projects", column_name: "timeline" },
       { table_name: "projects", column_name: "source" },
       { table_name: "projects", column_name: "qualified_at" },
+      { table_name: "project_messages", column_name: "body" },
+      { table_name: "project_messages", column_name: "staff_read_at" },
+      { table_name: "project_messages", column_name: "customer_read_at" },
     ];
     queryRawUnsafe.mockResolvedValueOnce([]);
     queryRawUnsafe.mockResolvedValueOnce([{ "?column?": 1 }]);
@@ -484,7 +493,7 @@ describe("production health surfaces", () => {
     expect(payload.status).toBe("not_ready");
     expect(payload.checks.schema).toEqual({
       status: "error",
-      checkedColumns: 52,
+      checkedColumns: 55,
       missingColumns: ["contracts.signature_ip_reported"],
     });
   });

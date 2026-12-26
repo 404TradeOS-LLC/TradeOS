@@ -8,13 +8,15 @@ import {
 
 const ID = "123e4567-e89b-12d3-a456-426614174000";
 
-test("allows exactly the four backend portal-session mutations", () => {
+test("allows exactly the five backend portal-session mutations", () => {
   assert.equal(isAllowedCustomerPortalMutation(["proposals", ID, "accept"]), true);
   assert.equal(isAllowedCustomerPortalMutation(["proposals", ID, "decline"]), true);
   assert.equal(isAllowedCustomerPortalMutation(["contracts", ID, "sign"]), true);
   // S103 invoice self-pay (sandbox-fenced server-side).
   assert.equal(isAllowedCustomerPortalMutation(["invoices", ID, "pay"]), true);
   assert.equal(isAllowedCustomerPortalMutation(["invoices", ID, "refund"]), false);
+  // In-app project messaging (dark server-side; 404 while off).
+  assert.equal(isAllowedCustomerPortalMutation(["projects", ID, "messages"]), true);
 });
 
 test("rejects every other portal POST shape (S068/S069 negatives stay 405)", () => {

@@ -432,6 +432,7 @@ organization or customer id:
 - `GET /api/v1/customer-portal/projects`
 - `GET /api/v1/customer-portal/projects/:id`
 - `GET /api/v1/customer-portal/projects/:id/closeout/document` — the rendered closeout packet as `text/html` (S069; read-only, no portal mutation exists)
+- `GET|POST /api/v1/customer-portal/projects/:id/messages` — in-app project message thread for the session customer's own Project (dark behind `PROJECT_MESSAGING_ENABLED`; 404 while off; no email/SMS dispatch)
 - `GET /api/v1/customer-portal/proposals/:id`
 - `GET /api/v1/customer-portal/proposals/:id/pdf`
 - `GET /api/v1/customer-portal/invoices/:id`
@@ -1313,6 +1314,11 @@ mapped canonical profile fields without changing the existing permission,
 organization-context, or forced-RLS boundary. This behavior is on the S015
 implementation branch until its implementation and completion-evidence PRs
 merge.
+
+In-app project messaging routes (dark behind `PROJECT_MESSAGING_ENABLED`; every endpoint 404s while off, local unpushed prep 2026-12-26):
+
+- `GET /api/v1/projects/:id/messages` — staff thread read (`crm.read`); stamps customer messages read; returns `{ messages, unreadCount, truncated }`, newest 100 oldest-first
+- `POST /api/v1/projects/:id/messages` — staff send (`crm.write`, `{ body }` 1–2000 chars); 409 when no customer is linked; no email/SMS dispatch
 
 Project task routes under `/api/v1/projects`:
 

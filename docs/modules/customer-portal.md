@@ -48,6 +48,7 @@ Provide staff-accessible previews and a customer-scoped public document portal f
 - `/customer-portal/proposals/[proposalId]`
 - `/customer-portal/contracts/[contractId]`
 - `/customer-portal/invoices/[invoiceId]`
+- In-app project messages on `/customer-portal/projects/[id]` — built local/dark behind `PROJECT_MESSAGING_ENABLED` (2026-12-26 prep); while off the portal capability copy still states messaging is not a current public capability, and the backend message endpoints 404. See [projects.md](projects.md).
 
 ## Permissions
 

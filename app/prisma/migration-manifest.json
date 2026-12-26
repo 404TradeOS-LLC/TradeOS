@@ -120,6 +120,7 @@
     "20261224120000_add_athena_job_actuals",
     "20261224120000_add_athena_web_research_findings",
     "20261224120000_add_payment_terms_billing_milestones",
-    "20261226010000_add_project_lead_qualification"
+    "20261226010000_add_project_lead_qualification",
+    "20261226020000_add_project_messages"
   ]
 }

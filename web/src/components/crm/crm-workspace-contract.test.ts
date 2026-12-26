@@ -36,6 +36,9 @@ test("CRM pipeline derives milestones from canonical Project Site Visit and Prop
   assert.match(model, /projectStatus === "awarded"/);
   assert.match(model, /projectStatus !== "lead" && projectStatus !== "estimating"/);
   assert.match(model, /proposalStatus === "sent" \|\| proposalStatus === "viewed"/);
+  assert.match(model, /label: "Qualified"/);
+  assert.match(model, /qualifiedAt/);
+  assert.match(overview, /grid-cols-6/);
   assert.match(model, /label: "Ready to Estimate"/);
   assert.match(model, /label: "Proposal Sent"/);
   // Capped derivation reads must disclose partial coverage, not silently

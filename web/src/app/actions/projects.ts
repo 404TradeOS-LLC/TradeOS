@@ -921,3 +921,29 @@ export async function assignProjectTaskAction(_previous: { error?: string; saved
   for (const path of [`/projects/${projectId}`, "/dashboard", "/dashboard/work", "/dashboard/needs-you", "/field"]) revalidatePath(path);
   return { saved: true };
 }
+
+/**
+ * In-app project message send (staff side, dark behind
+ * PROJECT_MESSAGING_ENABLED — the API 404s while off). Redirects back
+ * to the Project with a fixed notice code; the raw API message is
+ * never echoed.
+ */
+export async function sendProjectMessageAction(formData: FormData): Promise<void> {
+  const token = await getSessionToken();
+  const id = String(formData.get("projectId") ?? "");
+  const body = String(formData.get("body") ?? "").trim();
+  if (!id || !body) redirect(`/projects/${id}?messageError=empty`);
+  let failed = false;
+  try {
+    await apiFetch(`/api/v1/projects/${id}/messages`, {
+      method: "POST",
+      token: token ?? undefined,
+      body: JSON.stringify({ body }),
+    });
+  } catch (err) {
+    logActionError(err, { action: "sendProjectMessageAction", projectId: id });
+    failed = true;
+  }
+  revalidatePath(`/projects/${id}`);
+  redirect(failed ? `/projects/${id}?messageError=failed` : `/projects/${id}?message=sent`);
+}

@@ -1935,6 +1935,35 @@ export function getContract(token: string, id: string) {
   }));
 }
 
+export interface ProjectMessage {
+  id: string;
+  projectId: string;
+  authorKind: "staff" | "customer";
+  authorName: string;
+  body: string;
+  staffReadAt: string | null;
+  customerReadAt: string | null;
+  createdAt: string;
+}
+
+export interface ProjectMessageThread {
+  messages: ProjectMessage[];
+  unreadCount: number;
+  truncated: boolean;
+}
+
+/** Staff thread read (dark behind PROJECT_MESSAGING_ENABLED; 404 while off). */
+export function listProjectMessages(token: string, projectId: string) {
+  return apiFetch<ProjectMessageThread>(`/api/v1/projects/${projectId}/messages`, { token });
+}
+
+/** Portal thread read for the session customer's own Project. */
+export function listPortalProjectMessages(projectId: string) {
+  return customerPortalApiFetch<ProjectMessageThread>(
+    `/api/v1/customer-portal/projects/${projectId}/messages`
+  );
+}
+
 export function getPortalProjects() {
   return customerPortalApiFetch<Project[]>("/api/v1/customer-portal/projects").then((projects) =>
     projects.map((project) => ({ ...project, status: normalizeStatus(project.status, legacyProjectStatusMap, projectStatuses, "lead") }))

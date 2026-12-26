@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { Camera, CheckCircle2, ClipboardList, Mail, MapPin, MessageSquare, Phone, Ruler, Sparkles } from "lucide-react";
-import { createEstimateAction, qualifyLeadAction, updateLeadOpportunityAction } from "@/app/actions/projects";
+import { createEstimateAction, qualifyLeadAction, sendProjectMessageAction, updateLeadOpportunityAction } from "@/app/actions/projects";
+import { ProjectMessageThreadPanel } from "@/components/projects/project-message-thread";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { Customer, Estimate, Project, ProjectFile, SiteVisit } from "@/lib/api";
+import type { Customer, Estimate, Project, ProjectFile, ProjectMessageThread, SiteVisit } from "@/lib/api";
 import { formatDateTime, formatScheduleInZone } from "@/lib/document-workflow";
 import { buildLeadQualificationModel, formatLeadBudget } from "@/lib/lead-qualification";
 import { latestCapturedSiteVisit, nextScheduledSiteVisit } from "@/lib/site-visit-scheduling";
@@ -20,6 +21,8 @@ interface LeadOverviewProps {
   projectFiles: ProjectFile[];
   canEditProject: boolean;
   timeZone: string;
+  /** In-app message thread; null while messaging is dark/unavailable. */
+  messageThread?: ProjectMessageThread | null;
 }
 
 function truthyEntries(value: Record<string, unknown> | null) {
@@ -53,7 +56,7 @@ function ProgressStep({ label, complete, active }: { label: string; complete?: b
   );
 }
 
-export function LeadOverview({ project, customer, estimates, siteVisits, projectFiles, canEditProject, timeZone }: LeadOverviewProps) {
+export function LeadOverview({ project, customer, estimates, siteVisits, projectFiles, canEditProject, timeZone, messageThread }: LeadOverviewProps) {
   const latestVisit = latestCapturedSiteVisit(siteVisits);
   const scheduledVisit = nextScheduledSiteVisit(siteVisits);
   const model = buildLeadQualificationModel({
@@ -281,6 +284,21 @@ export function LeadOverview({ project, customer, estimates, siteVisits, project
               ) : null}
             </CardContent>
           </Card>
+
+          {messageThread ? (
+            <ProjectMessageThreadPanel
+              projectId={project.id}
+              thread={messageThread}
+              viewerKind="staff"
+              canSend={canEditProject && Boolean(customer)}
+              sendAction={sendProjectMessageAction}
+              sendDisabledReason={
+                !customer
+                  ? "Link a customer to this lead before messaging them in-app."
+                  : "Your role can read this thread but not send messages."
+              }
+            />
+          ) : null}
         </div>
 
         <aside className="grid content-start gap-4" aria-label="Lead opportunity and Athena rail">

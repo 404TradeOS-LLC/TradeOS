@@ -49,6 +49,16 @@ function stubRequire(specifier: string) {
   if (specifier === "@/components/proposals/portal-proposal-approval-form") {
     return { PortalProposalApprovalForm: () => createElement("form") };
   }
+  if (specifier === "@/components/projects/project-message-thread") {
+    return { ProjectMessageThreadPanel: nullComponent };
+  }
+  if (specifier === "@/app/actions/customer-portal") {
+    return { sendPortalProjectMessageAction: async () => {} };
+  }
+  if (specifier === "@/lib/project-messaging") {
+    // Messaging dark: the access-required render must not depend on it.
+    return { projectMessagingEnabled: () => false };
+  }
   if (specifier === "@/components/customer-portal/portal-payment-schedule") {
     return { PortalPaymentSchedule: nullComponent };
   }
@@ -66,6 +76,8 @@ function stubRequire(specifier: string) {
       getPortalProposal: expiredSession,
       getPortalInvoice: expiredSession,
       getPortalContract: expiredSession,
+      listPortalProjectMessages: expiredSession,
+      buildCloseoutChecklistArtifacts: () => [],
     };
   }
   if (specifier === "@/lib/document-workflow") {
@@ -108,7 +120,7 @@ test("portal home renders the access-required state when the session is expired"
 });
 
 test("portal project detail renders the access-required state when the session is expired", async () => {
-  const markup = await renderPage("./projects/[id]/page.tsx", { params: Promise.resolve({ id: "project-1" }) });
+  const markup = await renderPage("./projects/[id]/page.tsx", { params: Promise.resolve({ id: "project-1" }), searchParams: Promise.resolve({}) });
   assertAccessRequired(markup, "Shared documents");
 });
 

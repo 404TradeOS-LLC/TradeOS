@@ -50,6 +50,7 @@ model Organization {
   serviceAddresses ServiceAddress[]
   customerEquipment CustomerEquipment[]
   projects       Project[]
+  projectMessages ProjectMessage[]
   jobs           Job[]
   jobAssignments JobAssignment[]
   crewGroups     CrewGroup[]
@@ -351,6 +352,7 @@ model AppUser {
   createdPricingPolicies OrganizationPricingPolicy[] @relation("PricingPolicyCreatedBy")
   pricingPolicyAudits OrganizationPricingPolicyAudit[] @relation("PricingPolicyAuditActor")
   resolvedAthenaEventDeadLetters AthenaEventDeadLetter[] @relation("AthenaDeadLetterResolvedBy")
+  projectMessages ProjectMessage[] @relation("ProjectMessageAuthor")
 
   @@map("users")
 }
@@ -1104,6 +1106,7 @@ model Customer {
   portalAccessTokens CustomerPortalAccessToken[]
   portalSessions CustomerPortalSession[]
   portalPaymentAttempts PortalPaymentAttempt[]
+  projectMessages ProjectMessage[]
 
   @@map("customers")
 }
@@ -1203,10 +1206,39 @@ model Project {
   jobs         Job[]
   serviceAgreements ServiceAgreement[]
   billingPlans BillingPlan[]
+  messages     ProjectMessage[]
 
   @@index([orgId])
   @@index([customerId])
   @@map("projects")
+}
+
+// In-app project messaging (dark behind PROJECT_MESSAGING_ENABLED): one
+// append-only thread per Project between staff (crm.read/crm.write) and
+// the linked customer through the customer portal. No email/SMS dispatch
+// rides this table yet; authorName is a display snapshot so a renamed or
+// removed author never rewrites history. Only the read stamps may change
+// after insert (trigger-enforced in the migration).
+model ProjectMessage {
+  id             String    @id @default(uuid())
+  orgId          String    @map("org_id")
+  projectId      String    @map("project_id")
+  customerId     String?   @map("customer_id")
+  authorKind     String    @map("author_kind")
+  authorUserId   String?   @map("author_user_id")
+  authorName     String    @map("author_name")
+  body           String
+  staffReadAt    DateTime? @map("staff_read_at")
+  customerReadAt DateTime? @map("customer_read_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  project      Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  customer     Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  authorUser   AppUser?     @relation("ProjectMessageAuthor", fields: [authorUserId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, projectId, createdAt])
+  @@map("project_messages")
 }
 
 model Estimate {

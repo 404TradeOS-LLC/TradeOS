@@ -167,6 +167,12 @@ export const FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS = [
   ["projects", "timeline"],
   ["projects", "source"],
   ["projects", "qualified_at"],
+  // In-app project messaging (dark): the thread reads/writes name this
+  // table; a database behind the migration reports not_ready instead of
+  // 500ing the first enabled request.
+  ["project_messages", "body"],
+  ["project_messages", "staff_read_at"],
+  ["project_messages", "customer_read_at"],
 ] as const;
 
 type SchemaColumn = { table_name: string; column_name: string };
