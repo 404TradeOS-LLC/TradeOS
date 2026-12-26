@@ -40,6 +40,7 @@ import { createEstimatePricingFreshness, markupPromptState, reconcileEstimatePri
 import { describePricingValues, fetchPricingPolicyResolution, policySuggestionFrom } from "@/lib/pricing-policy";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
 import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
+import { EstimateMaterialsPanel } from "@/components/estimate/estimate-materials-panel";
 
 interface LineItem {
   id: string;
@@ -997,6 +998,8 @@ function EstimateStageFlow({
               <h2 ref={(node) => { stageHeadingRefs.current.items = node; }} tabIndex={-1} className="font-heading text-xl font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Estimate items</h2>
               <p className="mt-1 text-sm text-muted-foreground">{estimate.lineItems.length} saved lines · review sources, quantities and costs before pricing.</p>
             </div>
+            {/* Billy 2026-12-25: materials checklist lives in Items/Review, not above the builder. */}
+            {activeStage === "items" ? <EstimateMaterialsPanel estimateId={estimateId} projectId={projectId} /> : null}
             {isDraft ? <LineItemPicker estimateId={estimateId} onAdded={onUpdated} currentTotalMinor={toMinorUnits(runningTotals.totalPrice)} active={activeStage === "items"} /> : null}
             {estimate.lineItems.length === 0 ? (
               <p className="border-b border-border/70 py-4 text-sm text-muted-foreground">No line items yet.</p>
@@ -1077,6 +1080,7 @@ function EstimateStageFlow({
               </div>
               <p className="mt-3 text-sm text-muted-foreground">{simpleScope?.trim() || "Estimate scope"}</p>
             </div>
+            {activeStage === "review" ? <EstimateMaterialsPanel estimateId={estimateId} projectId={projectId} /> : null}
             <div className="space-y-3">
               <p className="text-xs text-muted-foreground">Internal line costs below are not a customer proposal. The customer-facing amount is the saved sell total.</p>
               {estimate.lineItems.map((lineItem) => (
