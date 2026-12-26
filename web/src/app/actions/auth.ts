@@ -88,8 +88,11 @@ export async function signupAction(_prev: AuthActionState, formData: FormData): 
   } = await supabase.auth.getSession();
 
   if (!session?.access_token) {
+    // Email confirmation is on: the account exists, there is just no
+    // session yet. This is a success state, not an error — returning it
+    // in the error slot rendered it role="alert" in destructive color.
     return {
-      error: "Account created. Check your email to confirm your address, then sign in to finish setting up your organization.",
+      success: "Account created. Check your email to confirm your address, then sign in to finish setting up your organization.",
     };
   }
 

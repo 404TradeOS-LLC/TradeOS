@@ -462,3 +462,65 @@ test("switchWorkspaceAction returns an error without touching the session when s
   // No token means no selection attempt at all.
   assert.ok(fnSource.includes('if (!token) return { error: "You are not signed in." };'));
 });
+test("signupAction returns the check-email state in the success slot, not the error slot", () => {
+  const source = readAuthActionsSource();
+  const fnIndex = source.indexOf("export async function signupAction");
+  const nextFnIndex = source.indexOf("export async function requestPasswordResetAction");
+  assert.notEqual(fnIndex, -1);
+  assert.notEqual(nextFnIndex, -1);
+  const fnSource = source.slice(fnIndex, nextFnIndex);
+
+  // Email confirmation on = account created, no session yet. That is a
+  // success state; in the error slot it rendered role="alert" in
+  // destructive color (Lane E audit, 2026-12-26).
+  assert.match(fnSource, /success:\s*"Account created\. Check your email/);
+  assert.doesNotMatch(fnSource, /error:\s*"Account created\./);
+
+  const signupPage = readSource("signup/page.tsx");
+  assert.match(signupPage, /state\?\.success && <p role="status" className="text-sm text-success">/);
+});
+
+test("bare-Card auth screens give every Input and Button a 44px (h-11) touch target", () => {
+  // Shared Input/Button default to h-8 (32px) for dense app surfaces;
+  // auth screens override per control. Login entry is exempt: its
+  // entry.module.css already sizes controls at 44-54px.
+  const authForms = [
+    "signup/page.tsx",
+    "invite/accept/invite-accept-form.tsx",
+    "finish-setup/finish-setup-form.tsx",
+    "forgot-password/page.tsx",
+    "reset-password/reset-password-form.tsx",
+    "login/verify/verify-form.tsx",
+  ];
+  for (const relativePath of authForms) {
+    const source = readSource(relativePath);
+    const controls = source.match(/<(?:Input|Button)\b/g) ?? [];
+    const sized = source.match(/className="h-11"/g) ?? [];
+    assert.ok(controls.length >= 2, `${relativePath}: expected Input and Button controls`);
+    assert.equal(
+      sized.length,
+      controls.length,
+      `${relativePath}: every Input/Button must carry className="h-11" (44px)`,
+    );
+  }
+});
+
+test("login verify renders inside the shared auth Card with shared form controls", () => {
+  const page = readSource("login/verify/page.tsx");
+  assert.match(page, /<Card className="w-full max-w-sm">/);
+  assert.match(page, /<CardHeader>/);
+  assert.match(page, /<CardTitle>/);
+  assert.match(page, /<CardContent>/);
+  assert.doesNotMatch(page, /className="[^"]*max-w-md/);
+
+  const form = readSource("login/verify/verify-form.tsx");
+  assert.match(form, /from "@\/components\/ui\/button"/);
+  assert.match(form, /from "@\/components\/ui\/input"/);
+  assert.match(form, /from "@\/components\/ui\/label"/);
+  // No hand-rolled controls bypassing the shared components.
+  assert.doesNotMatch(form, /<input\b/);
+  assert.doesNotMatch(form, /<button\b/);
+  assert.doesNotMatch(form, /<label\b/);
+  // Verify stays disabled until a plausible code is entered.
+  assert.match(form, /disabled=\{busy \|\| code\.trim\(\)\.length < 6\}/);
+});
