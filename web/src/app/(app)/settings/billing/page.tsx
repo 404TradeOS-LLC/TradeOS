@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
-import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import Link from "next/link";
 import { ArrowLeft, Check, CreditCard, ExternalLink, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatStatusLabel } from "@/components/shared/status-badge";
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { getBillingCatalog, getBillingSummary } from "@/lib/billing-api";
 import { getSessionToken } from "@/lib/session";
 import { manageSubscriptionAction, startSubscriptionAction } from "./actions";
@@ -25,11 +26,6 @@ function formatPrice(amountCents: number, currency: string): string {
     currency: currency.toUpperCase(),
     maximumFractionDigits: 0,
   }).format(amountCents / 100);
-}
-
-function statusLabel(status: string): string {
-  if (status === "none") return "No subscription";
-  return status.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 export default async function BillingPage({
@@ -97,7 +93,7 @@ export default async function BillingPage({
               <CardDescription>Webhook-synchronized billing state for this TradeOS organization.</CardDescription>
             </div>
             <Badge variant={billing?.status === "active" || billing?.status === "trialing" ? "default" : "outline"}>
-              {statusLabel(billing?.status ?? "none")}
+              {billing?.status && billing.status !== "none" ? formatStatusLabel(billing.status) : "No subscription"}
             </Badge>
           </div>
         </CardHeader>

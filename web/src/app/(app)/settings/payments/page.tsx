@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { apiFetch } from "@/lib/api";
+import { formatStatusLabel } from "@/components/shared/status-badge";
 import { getSessionToken } from "@/lib/session";
 import { startPaymentsOnboardingAction } from "./actions";
 
@@ -18,10 +19,6 @@ interface PaymentAccount {
   chargesEnabled: boolean;
   payoutsEnabled: boolean;
   sandboxEnabled: boolean;
-}
-
-function statusLabel(status: string): string {
-  return status.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 /**
@@ -92,7 +89,7 @@ export default async function PaymentsSettingsPage({
               </CardDescription>
             </div>
             <Badge variant={complete ? "default" : "outline"}>
-              {account ? statusLabel(account.onboardingStatus) : "Unavailable"}
+              {account ? formatStatusLabel(account.onboardingStatus) : "Unavailable"}
             </Badge>
           </div>
         </CardHeader>
