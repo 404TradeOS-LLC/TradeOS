@@ -4,7 +4,8 @@ import { CalendarClock, CircleDollarSign, ListTodo, Sparkles } from "lucide-reac
 import { buildDashboardTaskSnapshot } from "@/components/dashboard/dashboard-task-model";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { getDispatchSummary, listOrganizationProjectTasks } from "@/lib/api";
+import { listOrganizationProjectTasks } from "@/lib/api";
+import { getCachedDispatchSummary } from "@/lib/cached-org-reads";
 import { formatCurrency } from "@/lib/document-workflow";
 import { getCurrentWeekPaymentLedger } from "@/lib/payment-ledger";
 import { getSessionToken } from "@/lib/session";
@@ -30,7 +31,7 @@ export async function OwnerBriefingPanel({ className }: OwnerBriefingPanelProps)
 
   const [dispatchSummary, tasks, paymentLedger] = token
     ? await Promise.all([
-        getDispatchSummary(token).catch(() => null),
+        getCachedDispatchSummary(token).catch(() => null),
         listOrganizationProjectTasks(token, { limit: TASK_FEED_LIMIT, includeCompleted: true }).catch(() => null),
         getCurrentWeekPaymentLedger(token).catch(() => null),
       ])

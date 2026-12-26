@@ -7,10 +7,10 @@ import { SummaryMetricCard } from "@/components/shared/summary-metric-card";
 import {
   getBrandStudioProfile,
   getEstimate,
-  getOrganizationSettings,
   getProject,
   getProposal,
 } from "@/lib/api";
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import {
   deriveEstimateScope,
   resolvePreviewCompanyName,
@@ -40,7 +40,7 @@ export default async function ProposalPreviewPage({
         ? getEstimate(token ?? "", proposal.estimateId)
         : Promise.resolve(null),
       getBrandStudioProfile(token ?? ""),
-      getOrganizationSettings(token ?? ""),
+      getCachedOrganizationSettings(token ?? ""),
     ]);
   const estimate =
     estimateResult.status === "fulfilled" ? estimateResult.value : null;

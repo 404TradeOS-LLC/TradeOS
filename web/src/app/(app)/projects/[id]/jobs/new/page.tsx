@@ -2,7 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { JobCreateForm } from "./job-create-form";
 import { buttonVariants } from "@/components/ui/button";
-import { ApiClientError, getOrganizationSettings, getProject, getProposal } from "@/lib/api";
+import { ApiClientError, getProject, getProposal } from "@/lib/api";
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { getSessionToken } from "@/lib/session";
 
 const JOB_MANAGER_ROLES = new Set(["owner", "admin", "dispatcher"]);
@@ -13,7 +14,7 @@ export default async function NewProjectJobPage({ params, searchParams }: { para
   const { proposalId } = await searchParams;
   const [project, settings] = await Promise.all([
     getProject(token ?? "", id),
-    getOrganizationSettings(token ?? ""),
+    getCachedOrganizationSettings(token ?? ""),
   ]);
 
   if (!JOB_MANAGER_ROLES.has(settings.currentRole)) {

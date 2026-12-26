@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import Link from "next/link";
 import { ArrowLeft, Check, CreditCard, ExternalLink, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { getOrganizationSettings } from "@/lib/api";
 import { getBillingCatalog, getBillingSummary } from "@/lib/billing-api";
 import { getSessionToken } from "@/lib/session";
 import { manageSubscriptionAction, startSubscriptionAction } from "./actions";
@@ -39,7 +39,7 @@ export default async function BillingPage({
 }) {
   const [token, query] = await Promise.all([getSessionToken(), searchParams]);
   const [billing, settings, plans] = token
-    ? await Promise.all([getBillingSummary(token), getOrganizationSettings(token), getBillingCatalog(token)])
+    ? await Promise.all([getBillingSummary(token), getCachedOrganizationSettings(token), getBillingCatalog(token)])
     : [null, null, []];
 
   const canManage = settings?.canManageWorkspace ?? false;

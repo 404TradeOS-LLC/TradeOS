@@ -13,7 +13,8 @@ import { INVOICE_LIFECYCLE_STAGES, invoiceLifecycle } from "@/lib/motion/adapter
 import { LineItemRow } from "@/components/shared/line-item-row";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getEstimate, getInvoice, getOrganizationSettings, getProject } from "@/lib/api";
+import { getEstimate, getInvoice, getProject } from "@/lib/api";
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import {
   buildInvoiceTimeline,
   formatDate,
@@ -67,7 +68,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   const [project, invoice, settings] = await Promise.all([
     getProject(token ?? "", projectId),
     getInvoice(token ?? "", invoiceId),
-    getOrganizationSettings(token ?? ""),
+    getCachedOrganizationSettings(token ?? ""),
   ]);
 
   // Keep this list in exact lockstep with the backend billing.write role grant.

@@ -19,13 +19,12 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { FeedbackState } from "@/components/ui/feedback-state";
 import {
   getCustomer,
-  getDispatchSummary,
-  getOrganizationSettings,
   getProject,
   listJobsForDispatch,
   toInclusiveEndBoundary,
   type DispatchJob,
 } from "@/lib/api";
+import { getCachedDispatchSummary, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { isCapturedSiteVisit } from "@/lib/site-visit-scheduling";
 import {
   formatCurrency,
@@ -200,7 +199,7 @@ async function loadCustomerProjects(token: string, customer: Awaited<ReturnType<
 
 async function loadCustomerSchedule(token: string, customerId: string) {
   try {
-    const summary = await getDispatchSummary(token);
+    const summary = await getCachedDispatchSummary(token);
     const response = await listJobsForDispatch(token, {
       customerId,
       scheduledFrom: new Date().toISOString(),
@@ -232,7 +231,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
   const token = await getSessionToken();
   const [customer, settings] = await Promise.all([
     getCustomer(token ?? "", id),
-    getOrganizationSettings(token ?? ""),
+    getCachedOrganizationSettings(token ?? ""),
   ]);
 
   const [projectLoad, schedule] = await Promise.all([

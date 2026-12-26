@@ -12,7 +12,7 @@ function readSource(relativePath: string): string {
 test("owner briefing remains backed by live read-only TradeOS signals", () => {
   const source = readSource("../../../components/dashboard/owner-briefing-panel.tsx");
 
-  assert.match(source, /getDispatchSummary\(token\)/);
+  assert.match(source, /getCachedDispatchSummary\(token\)/);
   assert.match(source, /listOrganizationProjectTasks\(token/);
   assert.match(source, /getCurrentWeekPaymentLedger\(token\)/);
   assert.match(source, /buildDashboardTaskSnapshot/);
