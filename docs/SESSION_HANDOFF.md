@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-23
+last_verified: 2026-12-26
 source_of_truth: true
 related_docs:
   - docs/TRADEOS_BIBLE.md
@@ -11,6 +11,13 @@ related_docs:
   - docs/REPOSITORY_GOVERNANCE.md
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
+
+## Sprint runner reconciliation — 2026-12-26 03:00 EST
+
+- Live state verified: main `2e0b3f224` (#1604 S102), staging `f78fc3d87` contains main (nine-file delta), zero open PRs, production serving still 402 `DEPLOYMENT_DISABLED` (Vercel fair-use CPU pause; upgrade-vs-wait choice remains Billy's, pause ends Jan 23, 2027). No push/merge/deploy this run — local work only, per Billy's Dec 25 continue-locally direction.
+- S094 remains sole `READY`, not `DONE`: implementation + repair rounds merged through round 3 #1602 (`cd9f4080a`); last retained `s094` run 51603340965 (pre-round-3 staging `cea1bb77`) narrowly failed rendered Today p50 at both viewports, other ten budgets PASS. Retained re-run at exact promoted SHA is gated on serving return; budgets/sample floors unchanged. Local fallback prep only if re-run breaches: Today bootstrap `0f6cddb96` (unpushed, client not rewired). Focused budget tests 9/9 on main.
+- Stale statuses corrected in `docs/SPRINT_BACKLOG.md` (this local governance commit, unpushed, lands first docs train on serving return): S102 `PLANNED`→`IN_REVIEW` (#1604 merged, retained evidence owed, scenario prep `5f5258832` local), S103 `PLANNED`→`IN_REVIEW` (#1596 sandbox merged, livemode fence OFF, live money still hard-gated), S101 stays `PLANNED` (local prep only `d9bc46872`; S048 not DONE). No sprint promoted — sole-READY invariant holds; S097 promotes next after S094 DONE.
+- Next: serving return → Train A evidence order S094 re-run → Suite B → S061–S063 → S097 → S102; staging DB password rotation only after evidence PASS. Beta posture unchanged: founder dogfooding only.
 
 ## S094 performance repair round 3 — 2026-12-24
 
