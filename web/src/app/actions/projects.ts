@@ -371,24 +371,21 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
   if (!token) return { error: "Authentication is required." };
   const projectId = String(formData.get("projectId") ?? "");
   const jobId = String(formData.get("jobId") ?? "").trim();
-  const scheduledVisitId = String(formData.get("scheduledVisitId") ?? "").trim();
+  // One id covers every reuse path: completing the scheduled visit, editing
+  // the latest captured visit, and retrying after a photo failure (the form
+  // feeds back savedSiteVisitId). scheduledVisitId is the legacy field name.
+  const visitId =
+    String(formData.get("visitId") ?? "").trim() ||
+    String(formData.get("scheduledVisitId") ?? "").trim();
+  const captureRequestKey = String(formData.get("captureRequestKey") ?? "").trim();
+  // Simplified capture (Billy, Dec 27 2026): exactly two note boxes. Scope
+  // notes are the visit `notes` the intake analysis reads; punch/materials
+  // lines land in detailsJson.punchList. Everything the old form collected
+  // beyond that (arrival/departure, GPS, transcript, customer/safety notes,
+  // measurements) stays stored/readable on existing records — the backend
+  // merges detailsJson/measurementsJson, so omitting them erases nothing.
   const notes = String(formData.get("notes") ?? "").trim();
-  const transcript = String(formData.get("transcript") ?? "").trim();
-  const squareFeet = String(formData.get("squareFeet") ?? "").trim();
-  const linearFeet = String(formData.get("linearFeet") ?? "").trim();
-  const fixtureCount = String(formData.get("fixtureCount") ?? "").trim();
-  const arrivalAt = String(formData.get("arrivalAt") ?? "").trim();
-  const departureAt = String(formData.get("departureAt") ?? "").trim();
-  const gps = String(formData.get("gps") ?? "").trim();
-  const customerNotes = String(formData.get("customerNotes") ?? "").trim();
-  const materialsNeeded = splitTextareaLines(String(formData.get("materialsNeeded") ?? ""));
-  const safetyNotes = splitTextareaLines(String(formData.get("safetyNotes") ?? ""));
-  const punchList = splitTextareaLines(String(formData.get("punchList") ?? ""));
-
-  const measurementsJson: Record<string, unknown> = {};
-  if (squareFeet) measurementsJson.squareFeet = Number(squareFeet);
-  if (linearFeet) measurementsJson.linearFeet = Number(linearFeet);
-  if (fixtureCount) measurementsJson.fixtureCount = Number(fixtureCount);
+  const punchList = splitTextareaLines(String(formData.get("punchMaterials") ?? ""));
 
   const photoFiles = formData
     .getAll("photos")
@@ -408,25 +405,6 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
     }
   }
 
-  let arrivalAtIso: string | undefined;
-  let departureAtIso: string | undefined;
-  try {
-    const timeZone = await organizationTimeZone(token);
-    if (arrivalAt) {
-      arrivalAtIso = parseZonedDateTimeLocal(arrivalAt, timeZone) ?? undefined;
-      if (!arrivalAtIso) return { error: `Enter a valid arrival date and time in ${timeZone}.` };
-    }
-    if (departureAt) {
-      departureAtIso = parseZonedDateTimeLocal(departureAt, timeZone) ?? undefined;
-      if (!departureAtIso) return { error: `Enter a valid departure date and time in ${timeZone}.` };
-    }
-  } catch (err) {
-    return { error: actionErrorMessage(err, { action: "createSiteVisitAction.organizationTimeZone", projectId }, { fallbackMessage: "Could not load organization timezone." }) };
-  }
-  if (arrivalAtIso && departureAtIso && Date.parse(departureAtIso) < Date.parse(arrivalAtIso)) {
-    return { error: "Departure must be at or after arrival." };
-  }
-
   const bucket = PROJECT_FILES_BUCKET;
   const uploadedEntries: Array<{ path: string; fileName: string }> = [];
   const persistedPhotoFiles: Array<{ id: string; path: string }> = [];
@@ -436,36 +414,40 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
   // pointing at missing bytes. Same rule as
   // cleanupUploadedProjectFileAfterMetadataFailure.
   const uncertainMetadataPaths = new Set<string>();
+  // Set once the visit itself is saved. From then on a failure (photos,
+  // photo linking) must hand the id back so the retry reuses this visit —
+  // the captureRequestKey gives the same guarantee if the response is lost.
+  let savedSiteVisitId: string | undefined;
 
   try {
-    await apiFetch(
-      scheduledVisitId
-        ? `/api/v1/projects/${projectId}/site-visits/${scheduledVisitId}`
+    const savedVisit = await apiFetch<{ id: string }>(
+      visitId
+        ? `/api/v1/projects/${projectId}/site-visits/${visitId}`
         : `/api/v1/projects/${projectId}/site-visits`,
       {
-        method: scheduledVisitId ? "PATCH" : "POST",
+        method: visitId ? "PATCH" : "POST",
         token: token ?? undefined,
         body: JSON.stringify({
           jobId: jobId || undefined,
           // Finish Visit is an explicit completion, even notes/photos only;
           // the backend must not require optional arrival/transcript fields.
           complete: true,
-          notes: notes || undefined,
-          transcript: transcript || undefined,
+          // Always send notes (even empty): omitting it would leave schedule
+          // prep notes standing in as scope notes. The backend preserves
+          // those prep notes in detailsJson.prepNotes on completion.
+          notes,
           detailsJson: {
-            ...(arrivalAtIso ? { arrivalAt: arrivalAtIso } : {}),
-            ...(departureAtIso ? { departureAt: departureAtIso } : {}),
-            ...(gps ? { gps } : {}),
-            ...(customerNotes ? { customerNotes } : {}),
-            ...(materialsNeeded.length ? { materialsNeeded } : {}),
-            ...(safetyNotes.length ? { safetyNotes } : {}),
-            ...(punchList.length ? { punchList } : {}),
-            voiceNoteStatus: "captured_later",
+            punchList,
+            // The combined box is prefilled with punch + legacy materials
+            // lines; clearing materialsNeeded on save keeps one list
+            // instead of duplicating the materials lines in both places.
+            materialsNeeded: [],
+            ...(captureRequestKey ? { captureRequestKey } : {}),
           },
-          measurementsJson: Object.keys(measurementsJson).length ? measurementsJson : undefined,
         }),
       }
     );
+    savedSiteVisitId = savedVisit.id;
 
     if (photoFiles.length > 0) {
       const supabase = createSupabaseAdminClient();
@@ -503,6 +485,21 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
       uncertainMetadataPaths.delete(entry.path);
       persistedPhotoFiles.push({ id: persistedFile.id, path: entry.path });
     }
+
+    if (persistedPhotoFiles.length > 0) {
+      // Link the photos to this visit (detailsJson.photoFileIds, union-merged
+      // server-side) so "photos from this visit" is answerable. Inside the
+      // try on purpose: if linking fails, the rollback below removes the
+      // just-uploaded photos and the retry re-uploads them against the same
+      // saved visit instead of leaving unlinked duplicates behind.
+      await apiFetch(`/api/v1/projects/${projectId}/site-visits/${savedSiteVisitId}`, {
+        method: "PATCH",
+        token: token ?? undefined,
+        body: JSON.stringify({
+          detailsJson: { photoFileIds: persistedPhotoFiles.map((file) => file.id) },
+        }),
+      });
+    }
   } catch (err) {
     const storagePathsToRemove = new Set(
       uploadedEntries.map((entry) => entry.path).filter((path) => !uncertainMetadataPaths.has(path))
@@ -537,7 +534,13 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
       }
     }
 
-    return { error: actionErrorMessage(err, { action: "createSiteVisitAction", projectId }) };
+    const message = actionErrorMessage(err, { action: "createSiteVisitAction", projectId });
+    return savedSiteVisitId
+      ? {
+          error: `Visit saved, but the photos didn’t finish: ${message} Retry to add the photos to the same visit — it won’t create a duplicate.`,
+          savedSiteVisitId,
+        }
+      : { error: message };
   }
 
   revalidatePath(`/projects/${projectId}`);
