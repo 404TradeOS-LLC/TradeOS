@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getInvoiceDisplayStatus, getInvoiceRunningBalance, getLatestPaymentFailure } from "./invoice-presentation.ts";
+import { getInvoiceDisplayStatus, getInvoiceRunningBalance, getLatestPaymentFailure, isInvoicePayableStatus } from "./invoice-presentation.ts";
 
 const now = Date.parse("2026-08-24T12:00:00.000Z");
 
@@ -9,6 +9,18 @@ test("uses server-derived paid amount and balance for a partial invoice", () => 
 
   assert.equal(getInvoiceRunningBalance(invoice), 600);
   assert.equal(getInvoiceDisplayStatus(invoice, now), "partially_paid");
+});
+
+test("partially_paid stays payable so the remainder can be recorded or marked paid", () => {
+  for (const status of ["sent", "viewed", "overdue", "partially_paid"]) {
+    assert.equal(isInvoicePayableStatus(status), true, status);
+  }
+  for (const status of ["draft", "paid", "voided", "void"]) {
+    assert.equal(isInvoicePayableStatus(status), false, status);
+  }
+  const invoice = { status: "partially_paid", paidAmount: 200, balanceDue: 300, dueDate: "2026-09-01T00:00:00.000Z" };
+  assert.equal(getInvoiceDisplayStatus(invoice, now), "partially_paid");
+  assert.equal(getInvoiceRunningBalance(invoice), 300);
 });
 
 test("overdue is derived only when a positive server balance remains", () => {

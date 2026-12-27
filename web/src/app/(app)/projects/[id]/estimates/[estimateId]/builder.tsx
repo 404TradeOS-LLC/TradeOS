@@ -2896,6 +2896,7 @@ function EditableLineItem({ estimateId, lineItem, isDraft, onUpdated, currentTot
   const editorId = useId();
   const costHelpId = `${editorId}-cost-help`;
   const [editing, setEditing] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [form, setForm] = useState({ description: lineItem.description, quantity: String(lineItem.quantity), unitCost: String(lineItem.unitCost), unitOfMeasure: lineItem.unitOfMeasure, section: lineItem.section, costType: lineItem.costType, taxable: lineItem.taxable });
   const [error, setError] = useState<string | null>(null);
   const update = useMutation({
@@ -2934,7 +2935,15 @@ function EditableLineItem({ estimateId, lineItem, isDraft, onUpdated, currentTot
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-2 text-sm text-muted-foreground"><Badge variant="outline">{lineItem.costType}</Badge><Badge variant="outline">{lineItem.assemblyId ? "Assembly source" : lineItem.costItemId ? "Costbook source" : "Custom item"}</Badge>{lineItem.taxable && <Badge variant="secondary">taxable</Badge>}</div>
-        {isDraft && <div className="ml-auto flex gap-1"><Button className="min-h-11 lg:min-h-7" variant="ghost" size="sm" onClick={() => setEditing(true)}>Edit</Button><Button className="min-h-11 lg:min-h-7" variant="ghost" size="sm" onClick={onRemove} disabled={removing}>Remove</Button></div>}
+        {isDraft && (confirmingRemove ? (
+          <div className="ml-auto flex flex-wrap items-center gap-1" role="group" aria-label={`Confirm removing ${lineItem.description}`}>
+            <span className="text-sm text-foreground">Remove this line?</span>
+            <Button className="min-h-11 lg:min-h-7" variant="destructive" size="sm" onClick={onRemove} disabled={removing}>{removing ? "Removing…" : "Confirm remove"}</Button>
+            <Button className="min-h-11 lg:min-h-7" variant="ghost" size="sm" onClick={() => setConfirmingRemove(false)} disabled={removing}>Cancel</Button>
+          </div>
+        ) : (
+          <div className="ml-auto flex gap-1"><Button className="min-h-11 lg:min-h-7" variant="ghost" size="sm" onClick={() => setEditing(true)}>Edit</Button><Button className="min-h-11 lg:min-h-7" variant="ghost" size="sm" onClick={() => setConfirmingRemove(true)} disabled={removing}>Remove</Button></div>
+        ))}
       </div>
     </div>}
   </li>;
@@ -2988,6 +2997,19 @@ function PricingPanel({
   }
   const [tax, setTax] = useState(String(estimate.taxPct ?? 0));
   const [error, setError] = useState<string | null>(null);
+  // Stated-total drafts price at the contractor-stated total: a new
+  // nonzero markup/margin/overhead/tax layer would price the customer
+  // above it while the finalize variance gate still passes. The
+  // backend refuses those edits (409); mirror it here so the controls
+  // explain instead of failing on submit. Zeroing an existing layer
+  // (repair) and resending current values stay allowed.
+  const isStatedTotal = estimate.pricingBasis === "stated-total";
+  const statedTotalPricingBlocked =
+    isStatedTotal && Number(value) !== 0 && Number(value) !== (mode === "markup" ? estimate.profitPct ?? 0 : estimate.targetMarginPct ?? 0);
+  const statedTotalSettingsBlocked =
+    isStatedTotal &&
+    ((Number(overhead) !== 0 && Number(overhead) !== (estimate.overheadPct ?? 0)) ||
+      (Number(tax) !== 0 && Number(tax) !== (estimate.taxPct ?? 0)));
   const grossProfit = (estimate.preTaxTotalPrice ?? estimate.totalPrice - (estimate.taxAmount ?? 0)) - (estimate.costAfterOverhead ?? estimate.subtotalCost * (1 + estimate.overheadPct / 100));
   const costAfterOverhead = estimate.costAfterOverhead ?? estimate.subtotalCost * (1 + estimate.overheadPct / 100);
   const preTaxTotalPrice = estimate.preTaxTotalPrice ?? estimate.totalPrice - (estimate.taxAmount ?? 0);
@@ -3093,6 +3115,11 @@ function PricingPanel({
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {isStatedTotal ? (
+          <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-foreground" role="note">
+            Contractor-stated total{estimate.statedTotal != null ? ` ${formatCurrency(estimate.statedTotal)}` : ""}: markup, overhead, and tax cannot be layered on top of the stated total. Adjust the lines to the stated total, or duplicate this estimate as a catalog estimate to price with markup. Setting a layer back to 0 is always allowed.
+          </p>
+        ) : null}
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant={mode === "markup" ? "default" : "outline"} onClick={() => setMode("markup")}>
             Markup %
@@ -3122,7 +3149,7 @@ function PricingPanel({
             <Input id="pricing-value" type="number" min="0" step="any" value={value} onChange={(e) => setValue(e.target.value)} />
           </div>
           <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" onClick={() => setPricingMode.mutate()} disabled={!isDraft || setPricingMode.isPending}>
+            <Button type="button" variant="outline" onClick={() => setPricingMode.mutate()} disabled={!isDraft || setPricingMode.isPending || statedTotalPricingBlocked}>
               {setPricingMode.isPending ? "Applying…" : "Apply"}
             </Button>
             {setPricingMode.isSuccess && !setPricingMode.isPending ? (
@@ -3135,7 +3162,7 @@ function PricingPanel({
           <div className="space-y-2"><Label htmlFor="tax-value">Tax %</Label><Input id="tax-value" type="number" min="0" max="100" step="any" value={tax} onChange={(e) => setTax(e.target.value)} disabled={!isDraft} /></div>
         </div>
         <div className="flex items-center gap-2">
-          <Button type="button" variant="outline" onClick={() => updateSettings.mutate()} disabled={!isDraft || updateSettings.isPending}>
+          <Button type="button" variant="outline" onClick={() => updateSettings.mutate()} disabled={!isDraft || updateSettings.isPending || statedTotalSettingsBlocked}>
             {updateSettings.isPending ? "Saving settings…" : "Save overhead / tax"}
           </Button>
           {updateSettings.isSuccess && !updateSettings.isPending ? <span className="text-xs text-success">Saved</span> : null}

@@ -121,26 +121,32 @@ export async function updateInvoiceAction(_prev: FormActionState, formData: Form
   redirect(`/projects/${projectId}/invoices/${invoiceId}`);
 }
 
-export async function sendInvoiceAction(formData: FormData): Promise<void> {
+// Terminal actions return their refusal instead of throwing to an
+// error page (audit Dec 27 §5.3): a 403 role, a 409 state conflict,
+// or a missing customer email renders inline in the confirm step.
+async function invoiceTerminalAction(
+  action: string,
+  path: string,
+  formData: FormData,
+): Promise<FormActionState> {
   const token = await getSessionToken();
   const id = String(formData.get("invoiceId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-
-  await apiFetch(`/api/v1/invoices/${id}/send`, { method: "POST", token: token ?? undefined });
-
+  try {
+    await apiFetch(`/api/v1/invoices/${id}/${path}`, { method: "POST", token: token ?? undefined });
+  } catch (err) {
+    return { error: actionErrorMessage(err, { action, invoiceId: id, projectId }) };
+  }
   revalidatePath(`/projects/${projectId}/invoices/${id}`);
   redirect(`/projects/${projectId}/invoices/${id}`);
 }
 
-export async function markInvoicePaidAction(formData: FormData): Promise<void> {
-  const token = await getSessionToken();
-  const id = String(formData.get("invoiceId") ?? "");
-  const projectId = String(formData.get("projectId") ?? "");
+export async function sendInvoiceAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+  return invoiceTerminalAction("sendInvoiceAction", "send", formData);
+}
 
-  await apiFetch(`/api/v1/invoices/${id}/mark-paid`, { method: "POST", token: token ?? undefined });
-
-  revalidatePath(`/projects/${projectId}/invoices/${id}`);
-  redirect(`/projects/${projectId}/invoices/${id}`);
+export async function markInvoicePaidAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+  return invoiceTerminalAction("markInvoicePaidAction", "mark-paid", formData);
 }
 
 export async function recordInvoicePaymentAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
@@ -233,13 +239,6 @@ export async function recordInvoicePaymentAction(_prev: FormActionState, formDat
   redirect(`/projects/${projectId}/invoices/${id}`);
 }
 
-export async function voidInvoiceAction(formData: FormData): Promise<void> {
-  const token = await getSessionToken();
-  const id = String(formData.get("invoiceId") ?? "");
-  const projectId = String(formData.get("projectId") ?? "");
-
-  await apiFetch(`/api/v1/invoices/${id}/void`, { method: "POST", token: token ?? undefined });
-
-  revalidatePath(`/projects/${projectId}/invoices/${id}`);
-  redirect(`/projects/${projectId}/invoices/${id}`);
+export async function voidInvoiceAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+  return invoiceTerminalAction("voidInvoiceAction", "void", formData);
 }

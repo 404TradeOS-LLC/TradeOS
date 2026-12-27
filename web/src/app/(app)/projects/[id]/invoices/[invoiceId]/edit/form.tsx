@@ -46,6 +46,10 @@ export function EditInvoiceForm({
       : [{ ...EMPTY_LINE }]
   );
 
+  // Removing a saved line takes effect on Save and deletes it from the
+  // draft, so it takes a second tap (audit Dec 27, ungated deletes).
+  const [confirmingRemoveIndex, setConfirmingRemoveIndex] = useState<number | null>(null);
+
   function updateLine(index: number, patch: Partial<ManualLine>) {
     setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)));
   }
@@ -102,16 +106,38 @@ export function EditInvoiceForm({
                       />
                     </div>
                   </div>
-                  <div className="flex justify-end">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={lines.length === 1}
-                      onClick={() => setLines((current) => current.filter((_, i) => i !== index))}
-                    >
-                      Remove line
-                    </Button>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {confirmingRemoveIndex === index ? (
+                      <>
+                        <span className="text-sm text-foreground">Remove this line on save?</span>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          className="min-h-11"
+                          onClick={() => {
+                            setLines((current) => current.filter((_, i) => i !== index));
+                            setConfirmingRemoveIndex(null);
+                          }}
+                        >
+                          Confirm remove
+                        </Button>
+                        <Button type="button" variant="ghost" size="sm" className="min-h-11" onClick={() => setConfirmingRemoveIndex(null)}>
+                          Cancel
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="min-h-11"
+                        disabled={lines.length === 1}
+                        onClick={() => setConfirmingRemoveIndex(index)}
+                      >
+                        Remove line
+                      </Button>
+                    )}
                   </div>
                 </div>
               ))}

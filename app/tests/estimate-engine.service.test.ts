@@ -1211,6 +1211,74 @@ describe("EstimateEngineService.createStatedTotal", () => {
     expect(estimate.statedTotal).toBe(700);
   });
 
+  it("refuses manual markup/overhead/tax layered onto a stated-total draft, but allows zeroing", async () => {
+    const statedRow = {
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 0,
+      targetMarginPct: null,
+      subtotalCost: 700,
+      totalPrice: 700,
+      taxPct: 0,
+      taxAmount: 0,
+      pricingBasis: "stated-total",
+      statedTotal: 700,
+      lineItems: [{ lineCost: 700 }],
+    };
+    mockPrisma.estimate.findFirst.mockResolvedValue(statedRow);
+    mockPrisma.estimate.update.mockResolvedValue(statedRow);
+    const service = new EstimateEngineService();
+
+    await expect(service.setPricingMode({ estimateId: "estimate-1", orgId: "org-1", mode: "markup", markupPct: 20 }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.setPricingMode({ estimateId: "estimate-1", orgId: "org-1", mode: "targetMargin", targetMarginPct: 30 }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.updateEstimate({ estimateId: "estimate-1", orgId: "org-1", overheadPct: 10, taxPct: 0 }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.updateEstimate({ estimateId: "estimate-1", orgId: "org-1", overheadPct: 0, taxPct: 7 }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(mockPrisma.estimate.update).not.toHaveBeenCalled();
+
+    // Repair path: zeroing / resending current values stays allowed.
+    await service.setPricingMode({ estimateId: "estimate-1", orgId: "org-1", mode: "markup", markupPct: 0 });
+    await service.updateEstimate({ estimateId: "estimate-1", orgId: "org-1", overheadPct: 0, taxPct: 0 });
+    expect(mockPrisma.estimate.update).toHaveBeenCalled();
+  });
+
+  it("refuses finalize when a stated-total draft carries a pricing layer, even with zero variance", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1",
+      orgId: "org-1",
+      projectId: "project-1",
+      version: 1,
+      status: "draft",
+      overheadPct: 0,
+      profitPct: 20,
+      targetMarginPct: null,
+      subtotalCost: 700,
+      totalPrice: 840,
+      taxPct: 0,
+      taxAmount: 0,
+      exclusionsReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      priceSourcesReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      pricingBasis: "stated-total",
+      statedTotal: 700,
+      lineItems: [{ lineCost: 700 }],
+    });
+    mockPrisma.estimate.update.mockResolvedValue({
+      id: "estimate-1", orgId: "org-1", projectId: "project-1", version: 1, status: "draft",
+      overheadPct: 0, profitPct: 20, targetMarginPct: null, subtotalCost: 700, totalPrice: 840,
+      pricingBasis: "stated-total", statedTotal: 700,
+    });
+
+    await expect(new EstimateEngineService().finalize("estimate-1", "org-1"))
+      .rejects.toMatchObject({ statusCode: 409 });
+  });
+
   it("returns both a labor and a material custom line on the detail read (beta-evidence lineItems contract)", async () => {
     // Staging beta evidence Dec 4 2026 (runs 47327889084, 47329739100)
     // failed here in spirit: the script's GET returned one line short

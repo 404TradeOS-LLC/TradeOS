@@ -194,7 +194,21 @@ Invoice DTOs and queue items derive `overdue` from a non-terminal sent/viewed/pa
 
 The authenticated Invoice workspace presents server-derived `amount`, `paidAmount`, `balanceDue`, and recorded-payment count first, then billing/customer/job context, work performed, activity, and document access. It does not maintain a second client-side balance calculation.
 
-For an eligible sent/overdue Invoice with a positive balance, `RecordPaymentForm` is the primary billing action when the current role has the same `billing.write` grant pinned by the existing frontend/backend role regression test. The form is explicitly framed as recording money already received; it does not imply TradeOS processed a customer payment. The supported manual mark-paid path and Invoice void action remain available under progressive disclosure.
+For an eligible sent/viewed/overdue/`partially_paid` Invoice with a
+positive balance, `RecordPaymentForm` is the primary billing action
+when the current role has the same `billing.write` grant pinned by the
+existing frontend/backend role regression test. `partially_paid` is
+the raw status a portal part-payment persists (S103, dark); including
+it in the payment-entry and mark-paid gates keeps the remainder
+recordable and closable instead of stranded (Dec 27 audit). The form
+is explicitly framed as recording money already received; it does not
+imply TradeOS processed a customer payment. The staff detail lists
+each recorded payment (amount/method/date, cent-exact), not only the
+count. Send, mark-paid-without-payment, and void are rendered only
+for `billing.write` roles, each behind an explicit confirm step
+naming the amount/recipient/consequence, and backend refusals render
+inline instead of throwing; void is withheld with an explanation
+once a payment is recorded (the backend refuses it).
 
 The Invoice PDF and staff portal preview are direct existing destinations. Customer-view telemetry exists as the portal mark-viewed contract above: the detail page shows the viewed time once the customer has opened the invoice, and that it has not been viewed yet before then.
 

@@ -627,6 +627,10 @@ export class EstimateEngineService {
     assertFiniteInRange("taxPct", input.taxPct, 0, 100);
     await this.lockEstimateForMutation(input.estimateId, input.orgId);
     await this.assertDraft(input.estimateId, input.orgId);
+    await this.assertStatedTotalPricingEdit(input.estimateId, input.orgId, [
+      { label: "overhead", next: input.overheadPct, currentField: "overheadPct" },
+      { label: "tax", next: input.taxPct, currentField: "taxPct" },
+    ]);
     const data: Prisma.EstimateUncheckedUpdateInput = {
       overheadPct: input.overheadPct,
       taxPct: input.taxPct,
@@ -681,6 +685,18 @@ export class EstimateEngineService {
     assertFiniteInRange("targetMarginPct", input.targetMarginPct, 0, 99.99);
     await this.lockEstimateForMutation(input.estimateId, input.orgId);
     await this.assertDraft(input.estimateId, input.orgId);
+    await this.assertStatedTotalPricingEdit(input.estimateId, input.orgId, [
+      {
+        label: "markup",
+        next: input.mode === "markup" ? input.markupPct ?? 0 : 0,
+        currentField: "profitPct",
+      },
+      {
+        label: "target margin",
+        next: input.mode === "targetMargin" ? input.targetMarginPct ?? 0 : 0,
+        currentField: "targetMarginPct",
+      },
+    ]);
     await prisma.estimate.update({
       where: { id: input.estimateId },
       data: {
@@ -768,6 +784,28 @@ export class EstimateEngineService {
         );
       }
     }
+    // A stated-total draft whose lines reconcile can still carry a
+    // markup/overhead/tax layer added before the pricing-edit guard
+    // existed (or by a path that bypassed it): totalPrice then exceeds
+    // the contractor-stated total while every label says owner-stated,
+    // and proposal create prices from totalPrice. Refuse finalize
+    // until those layers are zeroed (zeroing is always allowed by
+    // assertStatedTotalPricingEdit, so the repair path stays open).
+    // This only strengthens the variance refusal above; it never
+    // replaces or weakens it.
+    if (estimate.pricingBasis === "stated-total") {
+      const layers: string[] = [];
+      if (Number(estimate.profitPct ?? 0) !== 0) layers.push(`markup ${Number(estimate.profitPct)}%`);
+      if (estimate.targetMarginPct != null && Number(estimate.targetMarginPct) !== 0) layers.push(`target margin ${Number(estimate.targetMarginPct)}%`);
+      if (Number(estimate.overheadPct ?? 0) !== 0) layers.push(`overhead ${Number(estimate.overheadPct)}%`);
+      if (Number(estimate.taxPct ?? 0) !== 0) layers.push(`tax ${Number(estimate.taxPct)}%`);
+      if (layers.length > 0) {
+        throw new ApiError(
+          409,
+          `Estimate ${estimateId} is a contractor-stated-total estimate but carries ${layers.join(", ")} on top of the stated total. Set markup, overhead, and tax to 0 in the Price step (or duplicate it as a catalog estimate) before finalizing.`
+        );
+      }
+    }
     const row = await prisma.estimate.update({ where: { id: estimateId }, data: { status: "ready" } });
     await prisma.proposal.updateMany({
       where: { estimateId: row.id, finalPrice: null, priceLow: null, priceHigh: null },
@@ -810,6 +848,40 @@ export class EstimateEngineService {
       WHERE id = CAST(${estimateId} AS uuid) AND org_id = CAST(${orgId} AS uuid)
       FOR UPDATE
     `);
+  }
+
+  /**
+   * Stated-total manual Price edits (audit Dec 27, estimates §5.1,
+   * beyond #1627's prompt suppression): markup / target margin /
+   * overhead / tax layered onto a contractor-stated-total draft makes
+   * totalPrice exceed the stated total while the finalize variance
+   * gate (lines vs stated) still passes, so the customer would be
+   * priced above the contractor's stated number. Refuse any edit that
+   * introduces a NEW nonzero layer. Zeroing a layer, resending the
+   * current value unchanged (the builder always sends overhead+tax
+   * together), and checklist-only updates stay allowed so a draft
+   * polluted before this guard can always be repaired.
+   */
+  private async assertStatedTotalPricingEdit(
+    estimateId: string,
+    orgId: string | undefined,
+    edits: Array<{ label: string; next: number | undefined; currentField: "overheadPct" | "taxPct" | "profitPct" | "targetMarginPct" }>,
+  ): Promise<void> {
+    if (edits.every((edit) => edit.next === undefined || edit.next === 0)) return;
+    const current = await prisma.estimate.findFirst({
+      where: { id: estimateId, orgId },
+      select: { pricingBasis: true, overheadPct: true, taxPct: true, profitPct: true, targetMarginPct: true },
+    });
+    if (!current || current.pricingBasis !== "stated-total") return;
+    for (const edit of edits) {
+      if (edit.next === undefined || edit.next === 0) continue;
+      const currentValue = current[edit.currentField] == null ? 0 : Number(current[edit.currentField]);
+      if (round2(edit.next) === round2(currentValue)) continue;
+      throw new ApiError(
+        409,
+        `Estimate ${estimateId} is a contractor-stated-total estimate: ${edit.label} cannot be layered on top of the stated total. Adjust the lines to the stated total, or duplicate it as a catalog estimate to price with ${edit.label}.`
+      );
+    }
   }
 
   private async assertDraft(estimateId: string, orgId?: string): Promise<void> {

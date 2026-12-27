@@ -5,14 +5,13 @@ import {
   Info,
   ReceiptText,
 } from "lucide-react";
-import { markInvoicePaidAction, sendInvoiceAction, voidInvoiceAction } from "@/app/actions/invoices";
 import { ActivityTimeline } from "@/components/shared/activity-timeline";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { LifecycleLine } from "@/components/motion/lifecycle-line";
 import { INVOICE_LIFECYCLE_STAGES, invoiceLifecycle } from "@/lib/motion/adapters";
 import { LineItemRow } from "@/components/shared/line-item-row";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getEstimate, getInvoice, getOrganizationSettings, getProject } from "@/lib/api";
 import {
@@ -22,10 +21,11 @@ import {
   formatInvoiceCurrency,
   getInvoiceDisplayStatus,
 } from "@/lib/document-workflow";
-import { getLatestPaymentFailure } from "@/lib/invoice-presentation";
+import { getLatestPaymentFailure, isInvoicePayableStatus } from "@/lib/invoice-presentation";
 import { getSessionToken } from "@/lib/session";
 import { RecordPaymentForm } from "./record-payment-form";
 import { InvoiceTopActions } from "./top-actions";
+import { ConfirmableInvoiceAction } from "./terminal-actions";
 
 function invoiceTypeLabel(type: "full" | "progress") {
   return type === "progress" ? "Progress invoice" : "Final invoice";
@@ -96,17 +96,23 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   const invoiceLifecycleState = invoiceLifecycle({ ...invoice, status: displayStatus });
   const paymentCount = invoice.payments.length;
   const hasOpenBalance = invoice.balanceDue > 0;
-  const canShowPaymentEntry =
-    canRecordPayment &&
-    hasOpenBalance &&
-    (invoice.status === "sent" || invoice.status === "viewed" || invoice.status === "overdue");
+  // partially_paid (portal part-payment, S103) must keep the remainder
+  // recordable/markable — see INVOICE_PAYABLE_STATUSES.
+  const canShowPaymentEntry = canRecordPayment && hasOpenBalance && isInvoicePayableStatus(invoice.status);
   const isDraft = invoice.status === "draft";
   const isPaid = invoice.status === "paid";
   const isVoided = invoice.status === "voided";
-  const canMarkPaidWithoutPayment = invoice.status === "sent" || invoice.status === "viewed" || invoice.status === "overdue";
-  const canVoidInvoice = !isPaid && !isVoided;
+  // Send / Mark-paid / Void share the billing.write grant; roles the
+  // backend would 403 get no terminal controls at all (audit §5.3).
+  const canManageBilling = canRecordPayment;
+  const canMarkPaidWithoutPayment = canManageBilling && isInvoicePayableStatus(invoice.status);
+  // Backend void refuses once any payment is recorded (a voided +
+  // re-billed partial would double-charge); mirror that here instead
+  // of offering a button that only throws.
+  const hasRecordedPayments = paymentCount > 0;
+  const canVoidInvoice = canManageBilling && !isPaid && !isVoided && !hasRecordedPayments;
   const showNextActionPanel = isDraft || (hasOpenBalance && !isPaid && !isVoided);
-  const showMoreBillingActions = canMarkPaidWithoutPayment || canVoidInvoice;
+  const showMoreBillingActions = canMarkPaidWithoutPayment || canVoidInvoice || (canManageBilling && hasRecordedPayments && !isPaid && !isVoided);
   const sentLabel = invoice.sentAt ? `Sent ${formatDate(invoice.sentAt)}` : "Not sent yet";
   const dueLabel = invoice.dueDate ? `Due ${formatDate(invoice.dueDate)}` : "No due date";
   // Canonical Money frame 40:2 Money Summary has a 4th "Billing"
@@ -145,7 +151,15 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
         action={<StatusBadge status={displayStatus} />}
       />
 
-      <InvoiceTopActions isDraft={isDraft} projectId={projectId} invoiceId={invoice.id} />
+      <InvoiceTopActions
+        isDraft={isDraft}
+        canSend={canManageBilling}
+        projectId={projectId}
+        invoiceId={invoice.id}
+        invoiceNumber={invoice.invoiceNumber}
+        customerEmail={project.customer?.email ?? null}
+        balanceLabel={formatInvoiceCurrency(invoice.balanceDue)}
+      />
 
       {latestPaymentFailure ? (
         <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-4">
@@ -337,6 +351,32 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
             </CardContent>
           </Card>
 
+          <Card className="border-border/70">
+            <CardHeader>
+              <CardTitle className="text-base">Payment history</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {invoice.payments.length ? (
+                invoice.payments.map((payment) => (
+                  <div key={payment.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border/60 py-3 text-sm last:border-0">
+                    <div>
+                      <span className="font-mono font-medium tabular-nums">{formatInvoiceCurrency(payment.amount)}</span>
+                      <span className="text-muted-foreground"> · {payment.method} · {formatDate(payment.paymentDate)}</span>
+                    </div>
+                    <span className="text-xs text-muted-foreground">Recorded</span>
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-muted-foreground">No recorded payments yet.</p>
+              )}
+              {hasOpenBalance && invoice.paidAmount > 0 && !isVoided ? (
+                <p className="mt-3 text-sm text-foreground">
+                  Partially paid — {formatInvoiceCurrency(invoice.balanceDue)} remains due. Record the remainder below or mark the invoice paid.
+                </p>
+              ) : null}
+            </CardContent>
+          </Card>
+
           <ActivityTimeline title="Invoice activity" items={timeline} />
         </div>
 
@@ -370,14 +410,21 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                   </div>
                 )}
 
-                {isDraft ? (
+                {isDraft && canManageBilling ? (
                   <div className="max-xl:hidden">
-                    <form action={sendInvoiceAction}>
-                      <input type="hidden" name="invoiceId" value={invoice.id} />
-                      <input type="hidden" name="projectId" value={projectId} />
-                      <Button type="submit" className="w-full">Send invoice</Button>
-                    </form>
+                    <ConfirmableInvoiceAction
+                      kind="send"
+                      projectId={projectId}
+                      invoiceId={invoice.id}
+                      label="Send invoice"
+                      confirmLabel="Confirm send"
+                      pendingLabel="Sending…"
+                      confirmBody={`Send invoice #${invoice.invoiceNumber} (${formatInvoiceCurrency(invoice.balanceDue)}) to ${project.customer?.email ?? "the customer"}? The customer will be able to view and pay it from the portal.`}
+                    />
                   </div>
+                ) : null}
+                {isDraft && !canManageBilling ? (
+                  <p className="text-sm text-muted-foreground">Your current role can review billing but cannot send invoices.</p>
                 ) : null}
 
                 {isDraft && canEditInvoice ? (
@@ -390,7 +437,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                   <RecordPaymentForm projectId={projectId} invoiceId={invoice.id} balanceDue={invoice.balanceDue} />
                 ) : null}
 
-                {!canRecordPayment && (invoice.status === "sent" || invoice.status === "viewed" || invoice.status === "overdue") ? (
+                {!canRecordPayment && isInvoicePayableStatus(invoice.status) ? (
                   <p className="text-sm text-muted-foreground">Your current role can review billing but cannot record payments.</p>
                 ) : null}
               </CardContent>
@@ -456,22 +503,35 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
               <summary className="cursor-pointer text-sm font-medium text-foreground">More billing actions</summary>
               <div className="mt-4 grid gap-2">
                 {canMarkPaidWithoutPayment ? (
-                  <form action={markInvoicePaidAction}>
-                    <input type="hidden" name="invoiceId" value={invoice.id} />
-                    <input type="hidden" name="projectId" value={projectId} />
-                    <Button type="submit" variant="outline" className="w-full">
-                      Mark paid without recording a payment
-                    </Button>
-                  </form>
+                  <ConfirmableInvoiceAction
+                    kind="markPaid"
+                    projectId={projectId}
+                    invoiceId={invoice.id}
+                    label="Mark paid without recording a payment"
+                    confirmLabel="Confirm mark paid"
+                    pendingLabel="Marking paid…"
+                    variant="outline"
+                    confirmBody={`Mark invoice #${invoice.invoiceNumber} paid with ${formatInvoiceCurrency(invoice.balanceDue)} still showing as balance due? No payment will be recorded, so recorded money and status will differ. Record the payment instead if money was received.`}
+                  />
                 ) : null}
 
-                <form action={voidInvoiceAction}>
-                  <input type="hidden" name="invoiceId" value={invoice.id} />
-                  <input type="hidden" name="projectId" value={projectId} />
-                  <Button type="submit" variant="destructive" className="w-full">
-                    Void invoice
-                  </Button>
-                </form>
+                {canVoidInvoice ? (
+                  <ConfirmableInvoiceAction
+                    kind="void"
+                    projectId={projectId}
+                    invoiceId={invoice.id}
+                    label="Void invoice"
+                    confirmLabel="Confirm void"
+                    pendingLabel="Voiding…"
+                    variant="destructive"
+                    confirmBody={`Void invoice #${invoice.invoiceNumber} (${formatInvoiceCurrency(invoice.amount)})? This is terminal — the invoice stops being collectible and can only be replaced by creating a new one.`}
+                  />
+                ) : null}
+                {canManageBilling && hasRecordedPayments && !isPaid && !isVoided ? (
+                  <p className="text-sm text-muted-foreground">
+                    This invoice cannot be voided because a payment is recorded against it. Record the remaining balance or mark it paid instead.
+                  </p>
+                ) : null}
               </div>
             </details>
           ) : null}
