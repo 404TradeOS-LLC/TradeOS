@@ -56,6 +56,13 @@ export const BUCKET = EXPECTED_STORAGE_STATE.bucket;
 
 const DENIED_STATUSES = new Set([400, 401, 403, 404]);
 
+/** Node keeps brackets on IPv6 hostnames ("[::1]"); normalize first. */
+export function isLoopbackHostname(hostname) {
+  return ["127.0.0.1", "localhost", "::1"].includes(
+    String(hostname ?? "").replace(/^\[|\]$/g, ""),
+  );
+}
+
 export function resolveConfig({ target, env = {}, createBucket = false }) {
   if (target === "staging") {
     if (createBucket) {
@@ -104,7 +111,7 @@ export function resolveConfig({ target, env = {}, createBucket = false }) {
     } catch {
       return { ok: false, blockedReason: "POLICY_MATRIX_SUPABASE_URL is not a valid URL" };
     }
-    if (!["127.0.0.1", "localhost", "::1"].includes(url.hostname)) {
+    if (!isLoopbackHostname(url.hostname)) {
       return {
         ok: false,
         blockedReason: `local target refuses non-loopback host ${url.hostname} (staging has its own pinned target; production is never probed)`,
@@ -392,7 +399,7 @@ export async function runProbe({ config, fetchImpl = fetch, runId, inventory = u
       const names = Array.isArray(listed)
         ? listed.map((entry) => entry?.name).filter(Boolean)
         : objectCreated
-          ? ["probe.txt"]
+          ? ["probe.txt", "anon-upload.txt", "authenticated-upload.txt"]
           : [];
       if (names.length > 0) {
         await call("service", "DELETE", `/storage/v1/object/${BUCKET}`, {
@@ -481,10 +488,10 @@ export function fetchLocalInventory(databaseUrl) {
   } catch {
     return null;
   }
-  if (!["127.0.0.1", "localhost", "::1"].includes(url.hostname)) return null;
+  if (!isLoopbackHostname(url.hostname)) return null;
   const childEnv = {
     ...process.env,
-    PGHOST: url.hostname,
+    PGHOST: url.hostname.replace(/^\[|\]$/g, ""),
     PGPORT: url.port || "5432",
     PGUSER: decodeURIComponent(url.username),
     PGPASSWORD: decodeURIComponent(url.password),

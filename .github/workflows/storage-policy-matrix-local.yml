@@ -74,7 +74,8 @@ jobs:
           if ! python3 - <<'PY'
           import pathlib, re, sys
           pattern = re.compile(
-              r"(create|alter|drop)\s+policy[^;]*\bon\s+storage\.|storage\.(objects|buckets)\b",
+              r"(create|alter|drop)\s+policy[^;]*\bon\s+\"?storage\"?\s*\.\s*\"?\w+\"?"
+              r"|\"?storage\"?\s*\.\s*\"?(objects|buckets)\"?\b",
               re.IGNORECASE,
           )
           hits = []

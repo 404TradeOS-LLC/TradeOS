@@ -8,6 +8,7 @@ import {
   PRODUCTION_PROJECT_REF,
   STAGING_PROJECT_REF,
   isDenied,
+  isLoopbackHostname,
   renderProbeReport,
   resolveConfig,
   runProbe,
@@ -326,4 +327,16 @@ test("workflows wire the probe fail-closed with the declared secret names", () =
   assert.match(local, /supabase@2 start/);
   assert.match(local, /storage-policy-matrix-probe\.mjs --target local --create-bucket/);
   assert.match(local, /pull_request:/);
+});
+
+test("IPv6 loopback hostname is recognized with or without brackets", () => {
+  assert.equal(isLoopbackHostname("[::1]"), true);
+  assert.equal(isLoopbackHostname("::1"), true);
+  assert.equal(isLoopbackHostname("127.0.0.1"), true);
+  assert.equal(isLoopbackHostname("example.com"), false);
+  const resolved = resolveConfig({
+    target: "local",
+    env: { ...LOCAL_ENV, POLICY_MATRIX_SUPABASE_URL: "http://[::1]:54321" },
+  });
+  assert.equal(resolved.ok, true);
 });

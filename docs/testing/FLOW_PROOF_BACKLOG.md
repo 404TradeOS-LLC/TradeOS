@@ -459,9 +459,11 @@ exact:
   BLOCKED until Billy provisions `STAGING_SUPABASE_ANON_KEY` /
   `STAGING_SUPABASE_SERVICE_ROLE_KEY` in the GitHub staging
   environment; box stays unchecked until a green staging run.*
-- [x] **App-layer companion:** foreign and read-only calls to the
-  file proxies and upload actions must return 404/403 before any
-  service-role storage touch (pairs with the §3 Step 6 denial legs).
+- [x] **App-layer companion:** foreign calls and read-only
+  upload/removal calls to the file proxies and upload actions must
+  return 404/403 before any service-role storage touch (pairs with
+  the §3 Step 6 denial legs; same-org read-only brand-asset downloads
+  remain permitted and are not denied).
   *Done Dec 21, 2026 (local commit): behavioral tests beside the
   project-files proxy (5), brand-assets proxy (4), settings
   upload/remove actions (4), and project document upload/delete

@@ -89,9 +89,11 @@ surfaces:
   the GitHub staging environment.
 - App-layer companion: behavioral web tests beside the project-files
   and brand-assets proxies and the settings/project-document
-  upload/delete actions prove foreign and read-only (technician) calls
-  are refused before any service-role touch, joining the pre-existing
-  receipt-proxy tests.
+  upload/delete actions prove foreign calls and read-only (technician)
+  upload/removal calls are refused before any service-role touch,
+  joining the pre-existing receipt-proxy tests. (Read-only members of
+  the same organization can still download brand assets through the
+  proxy; downloads are not denied.)
 
 Evidence state is tracked in `docs/testing/FLOW_PROOF_BACKLOG.md` §5:
 a lane is not proven until it has run green where it runs (CI local
