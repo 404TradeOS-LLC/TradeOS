@@ -82,7 +82,7 @@ for(const width of [390,768,1024,1440]){
     await page.addScriptTag({content:bundle});
     const scope=page.getByRole('textbox',{name:'Estimate scope',exact:true});
     const header=page.getByRole('button',{name:'Athena review',exact:true});
-    const context=page.getByRole('button',{name:'Open full review workspace →',exact:true});
+    const context=page.getByRole('button',{name:'Open Athena Estimate Review',exact:true});
     await expect(scope).toHaveValue('Original saved scope');
 
     await scope.fill('Current reviewed scope B');
