@@ -101,6 +101,27 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Today simplification 13 -> 6 blocks — draft, not merged (2026-12-27)
+
+Branch `fixall/e-today-simple-dec27` (draft, `status:do-not-merge`)
+implements pages-complexity audit candidate 2: one status strip
+(hero style + indicators + view nav, attention count rendered once),
+Needs You first on mobile, Athena directly below it, schedule with a
+list/map/timeline toggle and one-line weather, Coming up, Continue
+working. Quick-create (shell Create covers it), access diagnostics,
+and the crew GPS map (moved to Team & Time, supervisors only) are cut
+from Today; the dead prior dashboard generation (~1,770 lines plus
+its tests), test-only `dashboard-startup.ts`, the unused
+`getFinancialSummary` web wrapper (backend endpoint retained), and
+the orphan routes `/dashboard/overdue-tasks`,
+`/dashboard/revenue-this-week`, `/dashboard/knowledge-coverage` are
+deleted. Overview records render once (`today-overview-model`): an
+overdue job in Needs You does not repeat as a schedule row, map pin,
+timeline lane, hero action, or Athena chip. S094 budgets are not
+re-anchored and the loader fan-out is unchanged; the #1613 bootstrap
+aggregate is deliberately not wired here (dedup — it stays its own
+draft). Not merged, not deployed; serving remains paused.
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4

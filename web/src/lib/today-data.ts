@@ -242,8 +242,11 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
     }
   }));
   else sources.push({ id: "upcoming", label: "Upcoming work", state: "unavailable", message: "Schedule context is unavailable, so upcoming work cannot be determined." });
-  restricted("site-visits", "Site visits", "Site Visit records are available within Projects. A supported organization-wide visit schedule is not available here; open the Project workspace for visit details.");
-  restricted("crew-groups", "Crew groups", "Today shows assigned people from scheduled Jobs. Crew group aggregation is not supported by the existing schedule contract.");
+  // No permanently-fake restricted sources: site visits and crew
+  // groups used to be labelled restricted on every load (the access
+  // diagnostics disclosure is gone from Today; see the Dec 27
+  // simplification). Real role restrictions below still record why a
+  // queue is absent for queue-summary/coverage logic.
   if (commercial || field) requests.push(read("tasks", field ? "Assigned-job tasks" : "Project tasks",
     () => field ? listAssignedJobTasks(token, { limit: LIMIT }) : listOrganizationProjectTasks(token, { limit: LIMIT, includeCompleted: false }), (tasks) => {
       if (field && tasks.some(task => !("jobId" in task) || !task.jobId)) throw new Error("Assigned tasks are missing job context.");
@@ -351,11 +354,10 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
   return {
     heroPhoto,
     companyName: settings.settings.companyName?.trim() || "TradeOS",
-    ...(manager ? { dispatchOrganizationId: settings.orgId } : {}),
     viewer: { name, role, presentation: field ? "field" : owner ? "owner" : "office", timeZone, estimateHandoffIdentity: buildAthenaEstimateIdentity(session.sub, settings.orgId), userId: settings.currentUserId ?? null }, generatedAt,
     stats: [
       { id: "active-jobs", label: field ? "My active jobs" : "Active jobs", value: summaryValue?.activeJobs ?? null, href: field ? "/field" : "/dispatch", helper: summaryValue?.scope.source === "assigned_only" ? "Assigned jobs only" : "Organization operational summary", helperScope: summaryValue?.scope.source === "assigned_only" },
-      { id: "people", label: "People scheduled", value: todayJobsComplete ? people : null, href: field ? "/field" : "/dispatch?scheduled=today", helper: "Distinct assigned people on today's active jobs; crew groups are unavailable" },
+      { id: "people", label: "People scheduled", value: todayJobsComplete ? people : null, href: field ? "/field" : "/dispatch?scheduled=today", helper: "Distinct assigned people on today's active jobs" },
       { id: "tasks-due", label: "Tasks due today", value: dueTasks, href: "/dashboard/work", helper: field ? "Shared tasks on your assigned active jobs; stored due day" : "Open tasks due on the organization's local day", helperScope: field },
       { id: "attention", label: "Needs you", value: attentionUnavailable ? null : rows.length, href: "/dashboard/needs-you", helper: attentionUnavailable ? "Some sources are unavailable or only partially loaded" : "Unresolved actions in accessible queues" },
       { id: "approvals", label: "Pending approvals", value: approvals, href: owner ? "/athena/approvals" : "/dashboard/needs-you", helper: owner ? "Unexpired pending Athena approvals" : "Owner/admin approval access required" },
