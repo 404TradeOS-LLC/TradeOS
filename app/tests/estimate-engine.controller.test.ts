@@ -225,6 +225,35 @@ describe("estimateEngineController", () => {
     expect(res.json).toHaveBeenCalledWith({ id: "estimate-1", exclusionsReviewedAt: "2026-11-23T12:00:00.000Z" });
   });
 
+  it("rejects non-finite and oversized estimate money/percent fields (Lane B)", async () => {
+    const res = buildResponse();
+    await expect(
+      estimateEngineController.create(buildRequest("dispatcher", { projectId: "11111111-1111-4111-8111-111111111111", overheadPct: "Infinity" }), res),
+    ).rejects.toThrow();
+    await expect(
+      estimateEngineController.create(buildRequest("dispatcher", { projectId: "11111111-1111-4111-8111-111111111111", overheadPct: 1000 }), res),
+    ).rejects.toThrow();
+    await expect(
+      estimateEngineController.addLineItem(buildRequest("dispatcher", { quantity: "Infinity", description: "Labor", unitOfMeasure: "HR", unitCost: 30, costType: "labor" }), res),
+    ).rejects.toThrow();
+    await expect(
+      estimateEngineController.addLineItem(buildRequest("dispatcher", { quantity: 1, description: "Labor", unitOfMeasure: "HR", unitCost: 1e12, costType: "labor" }), res),
+    ).rejects.toThrow();
+    await expect(
+      estimateEngineController.updateLineItem(buildRequest("dispatcher", { unitCost: "Infinity" }), res),
+    ).rejects.toThrow();
+    await expect(
+      estimateEngineController.setPricingMode(buildRequest("dispatcher", { mode: "markup", markupPct: "Infinity" }), res),
+    ).rejects.toThrow();
+    await expect(
+      estimateEngineController.setPricingMode(buildRequest("dispatcher", { mode: "markup", markupPct: 1000 }), res),
+    ).rejects.toThrow();
+    expect(createMock).not.toHaveBeenCalled();
+    expect(addLineItemMock).not.toHaveBeenCalled();
+    expect(updateLineItemMock).not.toHaveBeenCalled();
+    expect(setPricingModeMock).not.toHaveBeenCalled();
+  });
+
   it("rejects a pricing mode without its matching percentage", async () => {
     const req = buildRequest("dispatcher", { mode: "markup" });
     await expect(estimateEngineController.setPricingMode(req, buildResponse())).rejects.toThrow(/markupPct is required/);

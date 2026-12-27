@@ -48,6 +48,13 @@ export interface MarkupPromptInput {
   policyResolution?: "pending" | "failed" | "resolved";
   /** Policy already applied to this estimate (S081 snapshot), if any. */
   appliedPricingPolicyId?: string | null;
+  /**
+   * Estimate pricing basis. A stated-total draft's contractor rate IS
+   * the price (design §6), so the 0%-markup prompt must not fire on
+   * it — applying markup would push the total off the stated total
+   * (Lane B, Dec 26 job-add audit). Absent = catalog behavior.
+   */
+  pricingBasis?: string | null;
   dismissed: boolean;
 }
 
@@ -127,7 +134,12 @@ export function markupPromptState(input: MarkupPromptInput): MarkupPromptState {
     input.appliedPricingPolicyId != null &&
     input.appliedPricingPolicyId === policySuggestion.policyId;
   return {
-    show: input.status === "draft" && atZeroMarkup && !input.dismissed && !alreadyApplied,
+    show:
+      input.status === "draft" &&
+      input.pricingBasis !== "stated-total" &&
+      atZeroMarkup &&
+      !input.dismissed &&
+      !alreadyApplied,
     suggestedMarkupPct,
     policySuggestion,
     policyUnavailable: !policySuggestion && resolution === "failed",

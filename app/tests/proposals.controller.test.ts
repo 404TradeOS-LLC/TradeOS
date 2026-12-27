@@ -164,6 +164,27 @@ describe("proposalsController", () => {
     expect(acceptMock).toHaveBeenCalledTimes(1);
   });
 
+  it("rejects non-finite, negative, oversized, and inverted proposal money fields (Lane B)", async () => {
+    const req = buildRequest("admin");
+    const res = buildResponse();
+    const projectId = "11111111-1111-4111-8111-111111111111";
+    for (const body of [
+      { projectId, finalPrice: Number.POSITIVE_INFINITY },
+      { projectId, finalPrice: -1 },
+      { projectId, priceLow: 1e15 },
+      { projectId, priceLow: 900, priceHigh: 800 },
+    ]) {
+      req.body = body;
+      await expect(proposalsController.create(req, res)).rejects.toThrow();
+    }
+    expect(createWithIdempotencyMock).not.toHaveBeenCalled();
+    for (const body of [{ priceLow: 900, priceHigh: 800 }, { finalPrice: Number.NaN }, { priceHigh: -5 }]) {
+      req.body = body;
+      await expect(proposalsController.update(req, res)).rejects.toThrow();
+    }
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
   it("rejects technician proposal sends", async () => {
     const req = buildRequest("technician");
     const res = buildResponse();

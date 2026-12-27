@@ -32,7 +32,7 @@ import { nextRecalculationSnapshot, toMinorUnits } from "@/lib/motion/price-delt
 import type { RecalculationSnapshot } from "@/lib/motion/price-delta";
 import { groupSavedDirectCosts } from "@/lib/estimate-direct-costs";
 import { isHourlyUnitOfMeasure } from "@/lib/estimate-units";
-import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
+import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, statedTotalVariance as computeStatedTotalVariance, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { applyChecklistAttestation, applyChecklistValue, lineIntentFingerprint, mergeChecklistFieldsWrittenSince, resolveLineIntent, type ChecklistField, type LineIntent } from "@/lib/estimate-builder-save-state";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
@@ -516,6 +516,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
           policySuggestion: pricingPolicySuggestion,
           policyResolution: pricingPolicyResolution,
           appliedPricingPolicyId: estimate.appliedPricingPolicyId,
+          pricingBasis: estimate.pricingBasis,
           dismissed: markupPromptDismissed,
         });
         if (!prompt.show) return null;
@@ -732,7 +733,7 @@ function EstimateStageFlow({
   scopeSaveSuccess: boolean;
   scopeSaveError: string | null;
   estimate: EstimateDetail;
-  runningTotals: { totalPrice: number; preTaxTotalPrice: number; taxAmount: number; marginPct: number; grossProfit: number; lineItemCount: number };
+  runningTotals: { subtotalCost: number; totalPrice: number; preTaxTotalPrice: number; taxAmount: number; marginPct: number; grossProfit: number; lineItemCount: number };
   estimateId: string;
   isDraft: boolean;
   activeStage: EstimateStage;
@@ -763,12 +764,12 @@ function EstimateStageFlow({
   const proposalNewHref = `/projects/${projectId}/proposals/new?estimateId=${estimateId}${confirmedNoMatch ? "&confirmedNoMatch=1" : ""}`;
   const reviewChecklistComplete = estimate.exclusionsReviewedAt != null && estimate.priceSourcesReviewedAt != null;
   // Stated-total path (design §2–§3): the live variance against the
-  // contractor-stated total, shown where the total renders. The saved
-  // total is the live total at 0% markup; any drift from line edits
-  // after creation shows here and blocks finalize (§3).
+  // contractor-stated total, shown where the total renders. Basis is
+  // the line sum (subtotalCost), matching the backend finalize gate —
+  // not totalPrice, which adds overhead/markup/tax (Lane B).
   const statedTotalVariance =
     estimate.pricingBasis === "stated-total" && estimate.statedTotal != null
-      ? Math.round((estimate.statedTotal - runningTotals.totalPrice) * 100) / 100
+      ? computeStatedTotalVariance(estimate.statedTotal, runningTotals.subtotalCost)
       : null;
   // Decision rail (DES-10): the same readiness summary the Price stage
   // renders, computed once here so the aside needs no second pass.

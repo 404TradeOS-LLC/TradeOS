@@ -21,6 +21,7 @@ const mockPrisma = {
   project: {
     findFirst: jest.fn(),
     update: jest.fn(),
+    updateMany: jest.fn(),
   },
   proposal: {
     create: jest.fn(),

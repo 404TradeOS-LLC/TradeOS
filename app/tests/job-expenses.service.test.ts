@@ -243,7 +243,7 @@ describe("JobExpensesService", () => {
     mockDb.estimate.findFirst.mockResolvedValue({ id: "estimate-9", totalPrice: 975.1, version: 3 });
     const summary = await service.getJobCostSummary(JOB, ORG);
     expect(mockDb.estimate.findFirst).toHaveBeenCalledWith({
-      where: { projectId: "project-1" },
+      where: { projectId: "project-1", orgId: ORG },
       orderBy: [{ version: "desc" }],
     });
     expect(summary.actualCents).toBe(7000);
@@ -487,6 +487,28 @@ describe("JobExpensesService", () => {
     const summary = await service.getJobCostSummary(JOB, ORG);
     expect(summary.actualCents).toBe(1000);
     expect(summary.expenseCount).toBe(1);
+  });
+
+  it("scopes the summary's latest estimate to the caller's org (Lane B)", async () => {
+    mockDb.jobExpense.findMany.mockResolvedValue([]);
+    // Fake estimate table mirroring Prisma where-filtering: a newer
+    // estimate for the same project id under another org must not be
+    // picked up as this org's quoted total.
+    const estimates = [
+      { id: "estimate-other-org", projectId: "project-1", orgId: "org-2", totalPrice: 9999, version: 9 },
+      { id: "estimate-own-org", projectId: "project-1", orgId: ORG, totalPrice: 800, version: 1 },
+    ];
+    mockDb.estimate.findFirst.mockImplementation(async ({ where }: any) =>
+      estimates
+        .filter((row) => row.projectId === where.projectId && (where.orgId === undefined || row.orgId === where.orgId))
+        .sort((a, b) => b.version - a.version)[0] ?? null,
+    );
+    const summary = await service.getJobCostSummary(JOB, ORG);
+    expect(mockDb.estimate.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ projectId: "project-1", orgId: ORG }) }),
+    );
+    expect(summary.estimateId).toBe("estimate-own-org");
+    expect(summary.estimatedCents).toBe(80000);
   });
 
   it("reports null estimate figures when the project has no estimate", async () => {
