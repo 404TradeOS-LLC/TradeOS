@@ -18,7 +18,7 @@ test("dispatcher workspace exposes the existing mutation contract through an aut
   assert.match(actions, /clientFetch\("\/jobs\/" \+ job\.id \+ "\/dispatch"/);
   assert.match(actions, /window\.location\.reload\(\)/);
   assert.match(actions, /role="alert"/);
-  assert.match(table, /<DispatchJobActions job=\{job\} canManageInvoiceReadiness=\{canManageInvoiceReadiness\} \/>/);
+  assert.match(table, /<DispatchJobActions job=\{job\} canManageInvoiceReadiness=\{canManageInvoiceReadiness\} canManageSchedule=\{canManageSchedule\} timezone=\{timezone\} \/>/);
   assert.match(table, /<th scope="col" className="px-3 py-2">Actions<\/th>/);
   assert.match(table, /className="grid gap-3 lg:hidden"/);
   assert.match(proxy, /export async function PUT\(/);
@@ -57,18 +57,32 @@ test("dispatcher actions preserve security and conflict boundaries in the client
   assert.doesNotMatch(actions, /crewMembers !== null/);
 });
 
-test("dispatch observability uses existing scoped summary and activity contracts", async () => {
+test("queue carries no diagnostics panel; actions are manager-gated and org-timezone based", async () => {
   const page = await readSource("../../app/(app)/dispatch/page.tsx");
-  const panel = await readSource("./dispatch-observability-panel.tsx");
-  const api = await readSource("../../lib/api.ts");
+  const actions = await readSource("./dispatch-job-actions.tsx");
+  const board = await readSource("./schedule-board.tsx");
+  const filterBar = await readSource("./dispatch-filter-bar.tsx");
 
-  assert.match(page, /listActivityEvents\(token, \{ entityType: "job", limit: 8 \}\)/);
-  assert.match(page, /activityError/);
-  assert.match(panel, /summary\.scope\.source/);
-  assert.match(panel, /status=unscheduled/);
-  assert.match(panel, /No dispatch activity yet/);
-  assert.match(panel, /Activity is temporarily unavailable/);
-  assert.match(api, /entityType\?: string/);
+  // Diagnostics/activity panel removed from the queue (Dec 27 audit):
+  // the summary strip already shows the counts.
+  assert.doesNotMatch(page, /DispatchObservabilityPanel|listActivityEvents/);
+  // Crew-group management lives on the Week-by-crew board, not the queue.
+  assert.match(page, /scheduleMode === "crew" && canManageCrewGroups/);
+  // Manage-job controls are gated to the manager roles the jobs service
+  // enforces; non-managers get an explanation, not a failing form.
+  assert.match(page, /canManageSchedule = canManageInvoiceReadiness/);
+  assert.match(actions, /if \(!canManageSchedule\)/);
+  assert.match(actions, /Scheduling and crew changes need an owner, admin, or dispatcher/);
+  // Entry converts in the organization timezone, never the device zone.
+  assert.match(actions, /zonedInputToIso\(scheduledStart, timezone\)/);
+  assert.match(actions, /toZonedInputValue\(job\.scheduledStart, timezone\)/);
+  assert.doesNotMatch(actions, /getTimezoneOffset/);
+  assert.match(actions, /Start \(\{timezone\}\)/);
+  // No raw member-UUID fallback when the crew list fails.
+  assert.doesNotMatch(actions, /Member user ID/);
+  // Clear-all stays in the queue; board headings are differentiated.
+  assert.match(filterBar, /href="\/dispatch\?view=all"/);
+  assert.match(board, /"This week by crew" : "Today by crew"/);
 });
 
 test("dispatch route defaults to the current contract-backed Schedule board while preserving the attention queue", async () => {
@@ -87,8 +101,8 @@ test("dispatch route defaults to the current contract-backed Schedule board whil
   assert.match(page, /<ScheduleModeNav/);
   assert.match(board, /label: "Day"/);
   assert.match(board, /label: "Week"/);
-  assert.match(board, /label: "Crew"/);
-  assert.match(board, /label: "Attention queue"/);
+  assert.match(board, /label: "Week by crew"/);
+  assert.match(board, /label: "Queue"/);
 });
 
 test("Schedule views remain derived from real Jobs and conflict-aware actions", async () => {
@@ -226,7 +240,7 @@ test("dispatch grid items can shrink below truncate min-content at 390px (S056 r
     table,
     /<article key=\{job\.id\} className="min-w-0 rounded-2xl border border-border\/60 bg-background\/80 p-4">/
   );
-  assert.match(board, /<aside className="min-w-0 border-b border-border\/70/);
+  assert.match(board, /<aside className="order-2 min-w-0 border-b border-border\/70/);
   assert.equal(
     board.match(/<section key=\{group\.key\} className="min-w-0 border-t border-border\/70/g)?.length,
     2

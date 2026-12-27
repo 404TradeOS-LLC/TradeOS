@@ -79,7 +79,7 @@ export default async function FieldPage({
   // dispatcher pass; manager and any other role stay denied. Keep this list
   // aligned with getProjectFieldJobHref in web/src/lib/field-workspace.ts.
   if (!["technician", "owner", "admin", "dispatcher"].includes(settings.currentRole)) {
-    return <EmptyState title="Technician workspace" description="This workspace is available to technician, owner, admin, and dispatcher accounts. Open Dispatch for organization scheduling and coordination." />;
+    return <EmptyState title="Technician workspace" description="This workspace is available to technician, owner, admin, and dispatcher accounts. Open Schedule for organization scheduling and coordination." />;
   }
 
   // Same capability gate as the app-shell navigation: do not advertise the
@@ -171,7 +171,7 @@ export default async function FieldPage({
                 : `${jobs.length} assigned job${jobs.length === 1 ? "" : "s"} today · current job first`}
             </p>
           </div>
-          <a href="/dispatch" className="hidden shrink-0 text-sm font-medium text-copper hover:underline sm:block">Open Dispatch</a>
+          <a href="/dispatch" className="hidden shrink-0 text-sm font-medium text-copper hover:underline sm:block">Open Schedule</a>
         </div>
       </header>
 

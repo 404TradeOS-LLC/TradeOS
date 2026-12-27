@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { DispatchJob } from "@/lib/api";
 import { withJobRevision } from "@/lib/job-revision";
+import { toZonedInputValue, zonedInputToIso } from "@/lib/schedule-timezone";
 import { ClientApiError, clientFetch } from "@/lib/clientApi";
 
 const fieldClass =
@@ -26,26 +27,25 @@ type CrewMember = {
 // members who work the job are assignable crew, dispatcher is office-only.
 const ASSIGNABLE_CREW_ROLES = new Set(["technician", "owner", "admin"]);
 
-function toLocalInputValue(iso: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const offset = date.getTimezoneOffset();
-  return new Date(date.getTime() - offset * 60_000).toISOString().slice(0, 16);
-}
 
-function toIso(value: string): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
-}
-
-export function DispatchJobActions({ job, canManageInvoiceReadiness }: { job: DispatchJob; canManageInvoiceReadiness: boolean }) {
+export function DispatchJobActions({
+  job,
+  canManageInvoiceReadiness,
+  canManageSchedule,
+  timezone,
+}: {
+  job: DispatchJob;
+  canManageInvoiceReadiness: boolean;
+  /** Owner/admin/dispatcher only — mirrors MANAGER_ROLES in the jobs service. */
+  canManageSchedule: boolean;
+  /** Organization timezone: entry and display both use this zone. */
+  timezone: string;
+}) {
   const [open, setOpen] = useState(false);
   const [assignmentUserId, setAssignmentUserId] = useState("");
   const [assignmentRole, setAssignmentRole] = useState<"lead" | "technician" | "helper">("technician");
-  const [scheduledStart, setScheduledStart] = useState(toLocalInputValue(job.scheduledStart));
-  const [scheduledEnd, setScheduledEnd] = useState(toLocalInputValue(job.scheduledEnd));
+  const [scheduledStart, setScheduledStart] = useState(toZonedInputValue(job.scheduledStart, timezone));
+  const [scheduledEnd, setScheduledEnd] = useState(toZonedInputValue(job.scheduledEnd, timezone));
   const [overrideConflict, setOverrideConflict] = useState(false);
   const [overrideReason, setOverrideReason] = useState("");
   const [confirmDispatchReversal, setConfirmDispatchReversal] = useState(false);
@@ -103,8 +103,8 @@ export function DispatchJobActions({ job, canManageInvoiceReadiness }: { job: Di
   }
 
   function schedulePayload() {
-    const start = toIso(scheduledStart);
-    const end = toIso(scheduledEnd);
+    const start = zonedInputToIso(scheduledStart, timezone);
+    const end = zonedInputToIso(scheduledEnd, timezone);
     if (!start || !end || new Date(end) <= new Date(start)) {
       throw new Error("Enter a valid start and end time.");
     }
@@ -128,6 +128,17 @@ export function DispatchJobActions({ job, canManageInvoiceReadiness }: { job: Di
     }
   }
 
+  // Presentation gate only; the jobs service independently requires a
+  // manager role. Non-managers get an explanation instead of controls
+  // that would only fail on submit.
+  if (!canManageSchedule) {
+    return (
+      <p className="mt-3 text-xs text-muted-foreground">
+        Scheduling and crew changes need an owner, admin, or dispatcher.
+      </p>
+    );
+  }
+
   return (
     <div className="mt-3">
       <button
@@ -145,7 +156,7 @@ export function DispatchJobActions({ job, canManageInvoiceReadiness }: { job: Di
             <label className="grid gap-1 text-xs font-medium text-foreground">
               Crew member
               {crewLoadError ? (
-                <input className={fieldClass} value={assignmentUserId} onChange={(event) => setAssignmentUserId(event.target.value)} placeholder="Member user ID" aria-label="Crew member user ID (crew list unavailable)" />
+                <input className={fieldClass} value="" disabled placeholder="Crew list unavailable" aria-label="Crew member (crew list unavailable)" />
               ) : (
                 <select className={fieldClass} value={assignmentUserId} onChange={(event) => setAssignmentUserId(event.target.value)} disabled={crewMembers === null}>
                   <option value="">{crewMembers === null ? "Loading crew…" : crewMembers.length === 0 ? "No assignable crew available" : "Select a crew member"}</option>
@@ -156,7 +167,7 @@ export function DispatchJobActions({ job, canManageInvoiceReadiness }: { job: Di
                   ))}
                 </select>
               )}
-              {crewLoadError ? <span className="font-normal text-muted-foreground">{crewLoadError} Enter a member user ID instead.</span> : null}
+              {crewLoadError ? <span className="font-normal text-muted-foreground">{crewLoadError} Close and reopen Manage job to retry.</span> : null}
             </label>
             <label className="grid gap-1 text-xs font-medium text-foreground">
               Assignment role
@@ -192,11 +203,11 @@ export function DispatchJobActions({ job, canManageInvoiceReadiness }: { job: Di
 
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="grid gap-1 text-xs font-medium text-foreground">
-              Start
+              Start ({timezone})
               <input className={fieldClass} type="datetime-local" value={scheduledStart} onChange={(event) => setScheduledStart(event.target.value)} />
             </label>
             <label className="grid gap-1 text-xs font-medium text-foreground">
-              End
+              End ({timezone})
               <input className={fieldClass} type="datetime-local" value={scheduledEnd} onChange={(event) => setScheduledEnd(event.target.value)} />
             </label>
           </div>

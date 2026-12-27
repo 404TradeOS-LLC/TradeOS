@@ -99,7 +99,7 @@ export function DispatchFilterBar({ view, status, scheduled, assigned, q }: Disp
         </button>
         {hasActiveFilters ? (
           <Link
-            href="/dispatch"
+            href="/dispatch?view=all"
             className={cn(buttonVariants({ variant: "ghost" }), "text-muted-foreground")}
           >
             Clear all
