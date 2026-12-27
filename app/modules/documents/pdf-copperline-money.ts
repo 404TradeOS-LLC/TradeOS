@@ -8,11 +8,13 @@
  * already moved; they never move, allocate, or adjust it. Wiring either
  * to a route/customer is a separate, gated step.
  *
- * Credit Note is deliberately NOT built here. A credit note is an
- * accounting instrument (credit model, invoice-application rules, tax
- * and balance treatment) and needs Billy's accounting/money word first —
- * see docs/copperline-credit-note-spec-dec26.md. This tap approved the
- * git/npm lane only.
+ * Credit Note renderer added Dec 27, 2026 after Billy approved all 7
+ * accounting recommendations (invoice-linked; positive "Credit" with
+ * ledger-supplied balances; tax mirrors the original invoice; fixed
+ * reasons + note; credit-on-account only, refunds separate; CN series
+ * with void-and-reissue; dedicated model LATER). Renderer only: no
+ * model, migration, route, send path, or ledger effect — those remain
+ * separately gated. See docs/copperline-credit-note-spec-dec26.md.
  *
  * Style (approved Copperline promotion, matching the field lane
  * a50a4c52b): print-friendly white page, copper #C98460 rules, NO large
@@ -565,6 +567,247 @@ export function renderAccountStatementPdf(
       doc,
       fonts,
       "This statement summarizes recorded invoices and payments for the period above. It does not change any invoice or balance.",
+      true,
+    );
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 3. Credit Note — DARK renderer only (Billy approved all 7 accounting
+//    recommendations Dec 27, 2026; dedicated model/migration is a later,
+//    separately gated lane and does NOT exist yet).
+//
+//    4.1 Invoice-linked: a credit applies to a specific invoice; any
+//        unapplied remainder is shown explicitly as credit on account.
+//    4.2 Positive labelled "Credit" with balance before / credit applied /
+//        balance after. Balances are supplied by the caller's ledger —
+//        the renderer never computes them; an absent balance renders
+//        "Amount unavailable", never an invented figure.
+//    4.3 Tax mirrors the original invoice: tax reversed is its own line,
+//        supplied from the original invoice snapshot (no rate assumed).
+//    4.4 Fixed reason list + optional free-text note.
+//    4.5 Credit-on-account only. A refund (money back) is a separate
+//        instrument/flow; this document never returns money.
+//    4.6 Own CN numbering series, supplied by the caller (never generated
+//        here); issued notes are immutable — mistakes void and reissue,
+//        and the void/reissue linkage is printed when supplied.
+//    4.7 Dedicated model later. Nothing here persists or allocates.
+// ---------------------------------------------------------------------------
+
+/** Fixed credit-note reasons (4.4). Billy may add/rename in the model lane. */
+export const CREDIT_NOTE_REASONS = {
+  overpayment: "Overpayment",
+  scope_reduction: "Scope reduction",
+  damage_goodwill: "Damage / goodwill",
+  billing_error: "Billing error",
+} as const;
+
+export type CreditNoteReason = keyof typeof CREDIT_NOTE_REASONS;
+
+export interface CreditNoteLine {
+  description: string;
+  detail?: string | null;
+  /**
+   * Credited amount for this line, positive, BEFORE tax reversed.
+   * Absent renders "Amount unavailable" and is excluded from totals.
+   */
+  amount?: number | string | null;
+  /**
+   * Tax reversed for this line, mirroring the tax the original invoice
+   * charged on it (4.3). Absent means no tax figure was supplied for
+   * the line — never assumed to be zero-tax or any rate.
+   */
+  taxAmount?: number | string | null;
+  /** Remove-entirely: filtered before rendering and before totals. */
+  disposition?: MoneyScopeDisposition;
+  unverified?: boolean;
+}
+
+export interface CreditNoteInput extends MoneyDocBase {
+  /** Specific invoice this credit applies to, by human number (4.1). */
+  invoiceNumber?: string | null;
+  /** Original invoice total as recorded; omitted when absent. */
+  invoiceTotal?: number | string | null;
+  /** Fixed reason (4.4); absent/unknown renders "Reason not recorded". */
+  reason?: CreditNoteReason | string | null;
+  /** Optional free-text note carrying the specifics (4.4). */
+  reasonNote?: string | null;
+  /** Credited lines, positive amounts. Removed lines leak nowhere. */
+  lines?: CreditNoteLine[];
+  /**
+   * Total credit as recorded by the ledger, positive. Used when no
+   * priced lines are supplied; when priced lines exist the printed
+   * total is their exact integer-cent sum plus tax reversed, so the
+   * document always foots to its own lines.
+   */
+  creditAmount?: number | string | null;
+  /**
+   * Total tax reversed as recorded (4.3), when not carried per line.
+   * Printed as its own line; absent (and no per-line tax) prints no
+   * tax row — never $0.00 and never an assumed rate.
+   */
+  taxReversed?: number | string | null;
+  /** Ledger balance before this credit; absent = "Amount unavailable". */
+  balanceBefore?: number | string | null;
+  /** Portion of the credit applied to the linked invoice, as recorded. */
+  creditApplied?: number | string | null;
+  /** Ledger balance after this credit; absent = "Amount unavailable". */
+  balanceAfter?: number | string | null;
+  /**
+   * Unapplied remainder held as credit on account (4.1), as recorded.
+   * Shown explicitly when supplied; omitted when absent.
+   */
+  unappliedCredit?: number | string | null;
+  /** Voided note this note reissues (4.6), by CN number. */
+  replacesCreditNumber?: string | null;
+  /** Replacement note, when this note itself was voided (4.6). */
+  reissuedAsCreditNumber?: string | null;
+  /** True when any figure rests on unverified reference data (D2). */
+  unverified?: boolean;
+}
+
+export function creditNoteReasonLabel(reason: string | null | undefined): string {
+  if (reason && reason in CREDIT_NOTE_REASONS) {
+    return CREDIT_NOTE_REASONS[reason as CreditNoteReason];
+  }
+  return "Reason not recorded";
+}
+
+export function renderCreditNotePdf(
+  input: CreditNoteInput,
+  opts: CopperlineMoneyOptions,
+): Promise<Buffer> {
+  // Remove-entirely lines/scope items are dropped before rendering AND
+  // before totals, so they cannot leak into a row, count, or sum.
+  const lines = (input.lines ?? []).filter((line) => line.disposition !== "removed");
+  const scopeItems = (input.scopeItems ?? []).filter((item) => item.disposition !== "removed");
+  const isVoid = (input.status ?? "").trim().toLowerCase() === "void";
+
+  // Exact integer-cent sums of the supplied lines. Unpriced lines are
+  // counted and disclosed, never silently treated as $0.
+  let linesCents = 0;
+  let pricedLines = 0;
+  let unpricedLines = 0;
+  let lineTaxCents = 0;
+  let hasLineTax = false;
+  for (const line of lines) {
+    const cents = parseMoneyToCents(line.amount);
+    if (cents === null) unpricedLines += 1;
+    else {
+      linesCents += cents;
+      pricedLines += 1;
+    }
+    const taxCents = parseMoneyToCents(line.taxAmount);
+    if (taxCents !== null) {
+      lineTaxCents += taxCents;
+      hasLineTax = true;
+    }
+  }
+  const recordedTaxCents = parseMoneyToCents(input.taxReversed);
+  const taxCents = hasLineTax ? lineTaxCents : recordedTaxCents;
+  // Total credit: exact sum of priced lines + tax reversed when lines
+  // are priced; otherwise the ledger-recorded credit amount verbatim.
+  const creditCents =
+    pricedLines > 0 ? linesCents + (taxCents ?? 0) : parseMoneyToCents(input.creditAmount);
+
+  return renderMoneyDoc(opts, "Credit Note", input, (doc, fonts) => {
+    if (isVoid) {
+      drawParagraph(
+        doc,
+        fonts,
+        input.reissuedAsCreditNumber?.trim()
+          ? `VOID — this credit note was voided and reissued as ${input.reissuedAsCreditNumber.trim()}. It applies no credit.`
+          : "VOID — this credit note was voided. It applies no credit.",
+      );
+    }
+    drawMetaGrid(doc, fonts, [
+      { label: "Credit To", value: input.customerName ?? "Customer not recorded" },
+      { label: "Project", value: input.projectName ?? "Project not recorded" },
+      { label: "Credit Date", value: formatDocumentDate(input.date) },
+      { label: "Invoice", value: input.invoiceNumber?.trim() || "Invoice not recorded" },
+      { label: "Reason", value: creditNoteReasonLabel(input.reason) },
+      {
+        label: "Credit Note",
+        value: input.documentNumber?.trim() || "Number not recorded",
+      },
+    ]);
+    if (input.reasonNote?.trim()) {
+      drawParagraph(doc, fonts, input.reasonNote.trim(), true);
+    }
+    if (input.replacesCreditNumber?.trim()) {
+      drawParagraph(
+        doc,
+        fonts,
+        `Reissues voided credit note ${input.replacesCreditNumber.trim()}.`,
+        true,
+      );
+    }
+
+    if (lines.length > 0) {
+      drawSectionHeading(doc, fonts, "Credited Items", 40);
+      for (const line of lines) {
+        const amountText = formatAmount(line.amount);
+        const title = `${line.description} — ${amountText}`;
+        const taxLineCents = parseMoneyToCents(line.taxAmount);
+        const detailParts = [
+          line.detail?.trim(),
+          taxLineCents !== null ? `Tax reversed ${formatCents(taxLineCents)}` : null,
+        ]
+          .filter(Boolean)
+          .join("   •   ");
+        drawItemLine(doc, fonts, title, detailParts || null, line.unverified);
+      }
+      if (unpricedLines > 0) {
+        drawParagraph(
+          doc,
+          fonts,
+          `${unpricedLines} ${unpricedLines === 1 ? "line has" : "lines have"} no recorded amount and ${unpricedLines === 1 ? "is" : "are"} excluded from the totals below.`,
+          true,
+        );
+      }
+    }
+
+    drawSectionHeading(doc, fonts, "Credit", 40);
+    const rows: Array<{ label: string; amount: string; emphasized?: boolean }> = [];
+    if (input.invoiceTotal !== null && input.invoiceTotal !== undefined) {
+      rows.push({ label: "INVOICE TOTAL", amount: formatAmount(input.invoiceTotal) });
+    }
+    if (pricedLines > 0 && taxCents !== null) {
+      rows.push({ label: "CREDIT BEFORE TAX", amount: formatCents(linesCents) });
+      // Tax mirrors the original invoice (4.3): its own printed line.
+      rows.push({ label: "TAX REVERSED", amount: formatCents(taxCents) });
+    } else if (pricedLines === 0 && taxCents !== null) {
+      rows.push({ label: "TAX REVERSED", amount: formatCents(taxCents) });
+    }
+    // Positive labelled "Credit" (4.2) — never a negative invoice line.
+    rows.push({ label: "CREDIT", amount: formatCents(creditCents), emphasized: true });
+    // Balances are the ledger's, printed verbatim (4.2). Absent renders
+    // "Amount unavailable" — the renderer never computes a balance.
+    rows.push({ label: "BALANCE BEFORE", amount: formatAmount(input.balanceBefore) });
+    rows.push({
+      label: "CREDIT APPLIED TO INVOICE",
+      amount: formatAmount(input.creditApplied),
+    });
+    if (input.unappliedCredit !== null && input.unappliedCredit !== undefined) {
+      rows.push({
+        label: "CREDIT ON ACCOUNT (UNAPPLIED)",
+        amount: formatAmount(input.unappliedCredit),
+      });
+    }
+    rows.push({
+      label: "BALANCE AFTER",
+      amount: formatAmount(input.balanceAfter),
+      emphasized: true,
+    });
+    drawFinancialSummary(doc, fonts, rows);
+    if (input.unverified) {
+      drawParagraph(doc, fonts, COPPERLINE_MONEY_UNVERIFIED_LABEL, true);
+    }
+    drawScopeSections(doc, fonts, scopeItems);
+    drawParagraph(
+      doc,
+      fonts,
+      "This credit note records credit on account against the invoice above. It is not a refund and returns no money; any refund is handled separately.",
       true,
     );
   });
