@@ -153,7 +153,7 @@ jobs:
         # application database. The secret value is never echoed.
         env:
           WRITE_URL: ${{ secrets.ABC_CATALOG_WRITE_DATABASE_URL }}
-          DB_CAPACITY_BYTES: ${{ inputs.db_capacity_bytes || 5368709120 }}
+          DB_CAPACITY_BYTES: ${{ inputs.db_capacity_bytes || '5368709120' }}
           DB_MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes || 268435456 }}
         run: |
           set -euo pipefail
@@ -258,7 +258,7 @@ jobs:
           # Scheduled runs carry no inputs and are live once enabled;
           # manual dispatches default to dry-run.
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-          CAPACITY_BYTES: ${{ inputs.db_capacity_bytes || 5368709120 }}
+          CAPACITY_BYTES: ${{ inputs.db_capacity_bytes || '5368709120' }}
           MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes || 268435456 }}
         run: |
           set -euo pipefail
