@@ -84,6 +84,13 @@ const EXPECTED_MISSING_COLUMNS = [
   "billing_plans.total_cents",
   "billing_milestones.amount_cents",
   "invoices.billing_milestone_id",
+  "projects.budget_amount",
+  "projects.timeline",
+  "projects.source",
+  "projects.qualified_at",
+  "project_messages.body",
+  "project_messages.staff_read_at",
+  "project_messages.customer_read_at",
 ];
 
 function adminUrl(): string {
