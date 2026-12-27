@@ -573,3 +573,13 @@ The same proposed pilot registers `tradeos.athena.tools.costbook.code.references
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters across cost-database, labor, materials, equipment, assemblies, and costbook routes (including codes permit-task/fee-review/estimate IDs) return `400 Validation failed` when malformed, before the controller. The starter-catalog `:templateId` is a slug (e.g. `site-excavation`) and the ABC `:itemNumber` is an opaque item number; neither is UUID-gated. The permit-task and fee-review list `?projectId=` query parameter is likewise UUID-validated in the controller.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
+| #1640 | fix(518): CSI 04 Masonry division + render reviewedOn/regionalBasis provenance |

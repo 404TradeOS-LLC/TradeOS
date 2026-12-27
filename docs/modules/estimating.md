@@ -318,3 +318,12 @@ pricing edits clear the snapshot. The Costbook pricing preview may seed
 its inputs from the governing policy read-only and remains
 calculation-only. Plan:
 `docs/architecture/S081_PERSISTED_ORGANIZATION_PRICING_POLICY_PLAN.md`.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
