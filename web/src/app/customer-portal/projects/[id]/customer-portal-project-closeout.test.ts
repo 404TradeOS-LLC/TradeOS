@@ -31,9 +31,10 @@ test("portal closeout shows status, checklist, and resolved punch summary", asyn
 
   assert.match(source, /Closeout status/);
   assert.match(source, /Artifact checklist/);
-  assert.match(source, /Present/);
-  assert.match(source, /Missing/);
-  assert.match(source, /Not applicable/);
+  // Checklist state labels come from the shared closeout-status-labels
+  // module (single source for staff + portal), not per-surface literals.
+  assert.match(source, /from "@\/lib\/closeout-status-labels"/);
+  assert.match(source, /closeoutArtifactStateLabel\(/);
   // The four checklist rows come from the backend's named checks via the
   // same shared builder the staff tab uses — never a generic artifacts
   // array the backend does not return.
