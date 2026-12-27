@@ -6,7 +6,7 @@ interface LogMeta {
 
 const SENSITIVE_KEY = /(?:authorization|cookie|password|secret|token|api[_-]?key|database[_-]?url|request[_-]?body|response[_-]?body|raw[_-]?body|body)/i;
 const BEARER_VALUE = /\bBearer\s+[^\s,]+/gi;
-const SENSITIVE_QUERY_VALUE = /([?&](?:access_token|api[_-]?key|code|password|refresh_token|secret|token)=)[^&#\s]*/gi;
+const SENSITIVE_QUERY_VALUE = /([?&](?:access_token|api[_-]?key|code|password|refresh_token|secret|session|signature|state|token)=)[^&#\s]*/gi;
 // Error messages routinely embed connection strings and KEY=value pairs
 // (e.g. a Prisma/driver failure quoting DATABASE_URL=postgres://user:pass@…).
 // Those survive key-based redaction because they live inside a message

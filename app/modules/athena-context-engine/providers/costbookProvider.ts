@@ -194,7 +194,7 @@ export function createCostbookProvider(
         return { items: [], term: null as string | null };
       };
       const materialsPromise: Promise<{ items: Array<{ id: string; name: string; unitOfMeasure: string; unitCost: number; lastPriceUpdate: string | null }>; term: string | null }> =
-        searchTerms.length > 0 ? searchMaterials() : costbookService.listMaterials(auth).then((items) => ({ items, term: null as string | null }));
+        searchTerms.length > 0 ? searchMaterials() : costbookService.listMaterialsPage(input.orgId, { limit: COSTBOOK_ITEM_LIMIT, sort: "name", order: "asc", filters: {} }).then((page) => ({ items: page.items, term: null as string | null }));
       const [workspace, { items: materials, term: matchedTerm }] = await Promise.all([costbookService.getWorkspace(auth), materialsPromise]);
       // AIE-003 Slice 1 (§6.2): retain the reference rows the #1236
       // name-dedup drops, as read-only competing evidence for the claim

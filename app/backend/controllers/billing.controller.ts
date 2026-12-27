@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { z } from "zod";
-import { requireAuthContext, requireOrgAdmin, requireOrgId, requirePermissions } from "../requestContext";
+import { requireAuthContext, requireOrgId, requireRoles, requirePermissions } from "../requestContext";
 import { BillingService } from "../../modules/billing/service";
 import { billingIntervals, billingPlans } from "../../modules/billing/types";
 import { verifyStripeWebhook } from "../../modules/billing/stripeRest";
@@ -24,13 +24,15 @@ export const billingController = {
   },
 
   async checkout(req: Request, res: Response) {
-    requireOrgAdmin(req);
+    // Money surface: owner/admin only (dispatcher/estimator hold
+    // company/settings.manage, which requireOrgAdmin admits).
+    requireRoles(req, ["owner", "admin"]);
     const input = checkoutSchema.parse(req.body);
     res.status(201).json(await service.createCheckout(requireAuthContext(req), input.plan, input.billingInterval));
   },
 
   async portal(req: Request, res: Response) {
-    requireOrgAdmin(req);
+    requireRoles(req, ["owner", "admin"]);
     res.status(201).json(await service.createPortal(requireOrgId(req)));
   },
 

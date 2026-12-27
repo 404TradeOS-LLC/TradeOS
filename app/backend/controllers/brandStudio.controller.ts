@@ -5,10 +5,21 @@ import { requireOrgAdmin, requireOrgId } from "../requestContext";
 
 const service = new BrandStudioService();
 const stringField = z.string().trim();
+// Brand URLs render as href/src for org members. Reject non-https
+// schemes (javascript:/data:/http:) while allowing https, app-relative
+// paths, and storage references (bucket+path, no scheme).
+const isSafeUrl = (value: string) =>
+  value === "" || !/^[a-z][a-z0-9+.-]*:/i.test(value) || value.toLowerCase().startsWith("https://");
+const safeUrlField = stringField.max(500).refine(isSafeUrl, {
+  message: "URL must use https or be a relative/storage reference",
+});
+const requiredSafeUrlField = stringField.min(1).max(500).refine(isSafeUrl, {
+  message: "URL must use https or be a relative/storage reference",
+});
 
 const linkSchema = z.object({
   label: stringField.min(1).max(120),
-  url: stringField.min(1).max(500),
+  url: requiredSafeUrlField,
 });
 
 const profileSchema = z.object({
@@ -17,19 +28,19 @@ const profileSchema = z.object({
   primaryColor: stringField.max(16).optional(),
   secondaryColor: stringField.max(16).optional(),
   accentColor: stringField.max(16).optional(),
-  logoUrl: stringField.max(500).optional(),
-  logoDarkUrl: stringField.max(500).optional(),
-  logoLightUrl: stringField.max(500).optional(),
-  iconUrl: stringField.max(500).optional(),
-  watermarkUrl: stringField.max(500).optional(),
-  coverImageUrl: stringField.max(500).optional(),
+  logoUrl: safeUrlField.optional(),
+  logoDarkUrl: safeUrlField.optional(),
+  logoLightUrl: safeUrlField.optional(),
+  iconUrl: safeUrlField.optional(),
+  watermarkUrl: safeUrlField.optional(),
+  coverImageUrl: safeUrlField.optional(),
   typographyStyle: stringField.max(64).optional(),
   defaultDocumentTheme: stringField.max(120).optional(),
   proposalStyle: stringField.max(120).optional(),
   invoiceStyle: stringField.max(120).optional(),
   contractStyle: stringField.max(120).optional(),
   emailSignature: stringField.max(2000).optional(),
-  websiteUrl: stringField.max(500).optional(),
+  websiteUrl: safeUrlField.optional(),
   phone: stringField.max(64).optional(),
   email: stringField.max(240).optional(),
   addressLine1: stringField.max(200).optional(),
@@ -51,7 +62,7 @@ const profileSchema = z.object({
 const assetSchema = z.object({
   type: stringField.min(1).max(80),
   label: stringField.max(160).optional(),
-  url: stringField.min(1).max(500),
+  url: requiredSafeUrlField,
   mimeType: stringField.max(120).optional(),
   sizeBytes: z.number().int().min(0).nullable().optional(),
   width: z.number().int().min(0).nullable().optional(),
