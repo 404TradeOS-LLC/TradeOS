@@ -253,27 +253,27 @@
         },
         {
           "id": "athena.suggestions",
-          "label": "Generate review-first estimate suggestions",
-          "source": "web/src/components/estimate-assist/contextual-athena-panel.tsx",
-          "symbol": "askAthena",
+          "label": "Generate structured Athena Estimate Review draft (single pipeline, Lane F)",
+          "source": "web/src/components/estimate-assist/ai-estimate-assist.tsx",
+          "symbol": "runReview",
           "method": "POST",
           "mount": "/api/v1/estimates",
           "routeFile": "app/backend/routes/aiEstimateAssist.routes.ts",
           "router": "aiEstimateAssistRouter",
-          "route": "/:id/ai-suggestions",
-          "handler": "ctrl.generate",
+          "route": "/:id/ai-estimator/draft",
+          "handler": "ctrl.draftStructuredEstimate",
           "contractFile": "app/backend/controllers/aiEstimateAssist.controller.ts",
-          "request": "AI Estimate Assist request schema; scope is attached to the selected estimate.",
-          "response": "Suggestion result with source/provenance and confidence; generation does not persist estimate lines.",
-          "permission": "crm.read",
+          "request": "Structured draft request; scope attached to selected estimate; builder aside only launches this review.",
+          "response": "Reviewable draft lines with provenance/D2 labels and review tokens; generation does not persist estimate lines.",
+          "permission": "billing.write",
           "tenant": "active staff organization; project/estimate scope; forced RLS",
           "refresh": "suggestion request is read/advisory; a separate explicit apply action must invalidate/refetch estimate detail",
           "evidence": "app/tests/ai-estimate-assist.controller.test.ts",
           "browser": "explanation, provenance, denial and no-write-on-generate behavior are captured",
           "status": "PARTIAL",
-          "frontendPath": "`/estimates/${estimateId}/ai-suggestions`",
+          "frontendPath": "`/estimates/${estimateId}/ai-estimator/draft`",
           "contractSymbols": [
-            "generate"
+            "draftStructuredEstimate"
           ]
         },
         {
@@ -361,11 +361,11 @@
           "routeFile": "app/backend/routes/aiEstimateAssist.routes.ts",
           "router": "aiEstimateAssistRouter",
           "route": "/:id/ai-estimator/apply",
-          "handler": "ctrl.apply",
+          "handler": "ctrl.applyStructuredEstimate",
           "contractFile": "app/backend/controllers/aiEstimateAssist.controller.ts",
           "request": "Only explicitly accepted suggestion ids and validated estimate context are submitted.",
           "response": "Created estimate-line result with server-calculated price; rejected/unselected items are not written.",
-          "permission": "crm.write",
+          "permission": "billing.write",
           "tenant": "active staff organization + estimate/project scope; forced RLS",
           "refresh": "invalidate/refetch authoritative estimate detail and totals",
           "evidence": "app/tests/ai-estimate-assist.controller.test.ts",
@@ -373,7 +373,7 @@
           "status": "PARTIAL",
           "frontendPath": "`/estimates/${estimateId}/ai-estimator/apply`",
           "contractSymbols": [
-            "apply"
+            "applyStructuredEstimate"
           ]
         }
       ]
