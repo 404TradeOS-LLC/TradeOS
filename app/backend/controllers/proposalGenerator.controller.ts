@@ -12,6 +12,12 @@ export const proposalGeneratorController = {
       companyName: z.string().optional(),
       showLineItemDetail: z.boolean().optional(),
       includeCover: z.boolean().optional(),
+      // Cover picture by stored reference only ({projectId, fileId});
+      // strict: a URL/path key is refused, never fetched (#870).
+      coverImageRef: z.object({
+        projectId: z.string().uuid(),
+        fileId: z.string().uuid(),
+      }).strict().optional(),
       termsAndConditions: z.string().optional(),
     });
     const body = schema.parse(req.body ?? {});

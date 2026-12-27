@@ -4,6 +4,7 @@ import { prisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { getDocumentBrand } from "../documents/branding";
 import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
+import { loadCoverImageBytes } from "../documents/pdf-cover-image-storage";
 import { isValidSignatureDataUrl } from "../proposals/signatureValidation";
 import type { SendSnapshot } from "../proposals/sendClaims";
 import type { DocumentFrameBrand } from "../documents/frame";
@@ -58,13 +59,17 @@ export class ProposalGeneratorService {
 
     const brand = await getDocumentBrand(input.orgId, input.companyName ?? estimate.project.organization?.name ?? "Your Company Name");
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
+    // Cover picture: {projectId, fileId} only, bytes resolved from tenant
+    // storage pinned to this estimate's project (#870; never a URL).
+    const coverImage = input.coverImage
+      ?? await loadCoverImageBytes(input.orgId, input.coverImageRef, estimate.projectId);
     const snapshot = input.verifiedSnapshot;
     const buffer = await renderEstimateProposalPdf(estimate, {
       brand,
       logoImage,
       showLineItemDetail: input.showLineItemDetail ?? false,
       includeCover: input.includeCover,
-      coverImage: input.coverImage,
+      coverImage,
       coverImageRef: input.coverImageRef,
       termsAndConditions: input.termsAndConditions ?? DEFAULT_TERMS,
       scopeOfWork: input.scopeOfWork,
@@ -110,6 +115,8 @@ export class ProposalGeneratorService {
 
     const brand = await getDocumentBrand(input.orgId, proposal.companyName ?? proposal.project.organization?.name ?? "Your Company Name");
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
+    const coverImage = input.coverImage
+      ?? await loadCoverImageBytes(input.orgId, input.coverImageRef, proposal.projectId);
     // A caller-supplied schedule is the S102 frozen package (possibly []
     // for frozen-no-terms); only legacy/no-freeze renders read live terms.
     let paymentScheduleJson = input.paymentScheduleJson;
@@ -133,7 +140,7 @@ export class ProposalGeneratorService {
       paymentScheduleJson,
       paymentTermsNote,
       includeCover: input.includeCover,
-      coverImage: input.coverImage,
+      coverImage,
       coverImageRef: input.coverImageRef,
     });
     return {
