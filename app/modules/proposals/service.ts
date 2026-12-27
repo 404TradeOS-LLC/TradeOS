@@ -6,6 +6,7 @@ import { ApiError } from "../../backend/middleware/errorHandler";
 import { resolveOrganizationCompanyName } from "../documents/branding";
 import { ProposalGeneratorService } from "../proposal-generator/service";
 import { ProposalDocument } from "../proposal-generator/types";
+import type { CopperlineCoverImageRef } from "../documents/pdf-copperline";
 import { ProjectIntakeService } from "../project-intake/service";
 import { ActivityTimelineService } from "../intelligence/service";
 import { getDefaultAthenaEventService } from "../athena-events/service";
@@ -647,7 +648,15 @@ export class ProposalsService {
     });
   }
 
-  async getPdf(id: string, orgId?: string): Promise<ProposalDocument> {
+  async getPdf(
+    id: string,
+    orgId?: string,
+    // Staff cover options (Dec 27): explicit includeCover wins over the
+    // org default; coverImageRef is {projectId, fileId} only, never a
+    // URL, and is pinned server-side to the document's own project.
+    // Customer-portal callers pass nothing (org default applies).
+    coverOptions?: { includeCover?: boolean; coverImageRef?: CopperlineCoverImageRef | null },
+  ): Promise<ProposalDocument> {
     const row = await this.findOrThrow(id, orgId);
     // Verified snapshot (§2): a sent/viewed/accepted proposal renders
     // the amounts frozen at its last gated transition, not the live
@@ -667,6 +676,8 @@ export class ProposalsService {
         verifiedSnapshot: snapshot ?? undefined,
         paymentScheduleJson: frozenTerms.found ? frozenPaymentScheduleRows(frozenTerms.terms) : undefined,
         paymentTermsNote: frozenTerms.found ? (frozenTerms.terms?.paymentTermsNote ?? null) : undefined,
+        includeCover: coverOptions?.includeCover,
+        coverImageRef: coverOptions?.coverImageRef,
       });
     }
     return this.proposalGenerator.generateProposal({
@@ -695,6 +706,8 @@ export class ProposalsService {
         ? (frozenTerms.terms?.paymentTermsNote ?? null)
         : ((await this.paymentTerms.getTermsSafe(id, orgId))?.paymentTermsNote ?? null),
       verifiedSnapshot: snapshot ?? undefined,
+      includeCover: coverOptions?.includeCover,
+      coverImageRef: coverOptions?.coverImageRef,
       // The recorded portal signature (if any) renders in the PDF Acceptance
       // block; the project-draft path reads the same fields from the row.
       acceptance: {

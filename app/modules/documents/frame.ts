@@ -32,6 +32,11 @@ export interface DocumentFrameBrand {
   showPoweredByTradeOS: boolean;
   showLicenseNumber?: boolean;
   showInsuranceSummary?: boolean;
+  /** Org include-cover default from Brand Studio document settings
+   * (`defaultCoverMode`: "none" = off, otherwise on; default ON).
+   * Per-document explicit `includeCover` still wins. */
+  includeCoverDefault?: boolean;
+  defaultCoverMode?: string;
 }
 
 export interface DocumentFrameContext {

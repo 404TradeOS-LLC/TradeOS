@@ -1,10 +1,13 @@
 import Link from "next/link";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { ProposalPdfPreviewViewer } from "@/components/proposals/proposal-pdf-preview-viewer";
+import { ProposalCoverOptions } from "@/components/proposals/proposal-cover-options";
+import { coverModeIncludesCover } from "@/lib/brand-studio";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SummaryMetricCard } from "@/components/shared/summary-metric-card";
 import {
+  getBrandStudioDocumentSettings,
   getBrandStudioProfile,
   getEstimate,
   getOrganizationSettings,
@@ -34,13 +37,14 @@ export default async function ProposalPreviewPage({
   // which the bare proposal record carries. Load them here; every read is
   // best-effort (allSettled) so a failed estimate/brand read degrades to
   // the previous proposal-record rendering instead of breaking the page.
-  const [estimateResult, brandResult, settingsResult] =
+  const [estimateResult, brandResult, settingsResult, documentSettingsResult] =
     await Promise.allSettled([
       proposal.estimateId
         ? getEstimate(token ?? "", proposal.estimateId)
         : Promise.resolve(null),
       getBrandStudioProfile(token ?? ""),
       getOrganizationSettings(token ?? ""),
+      getBrandStudioDocumentSettings(token ?? ""),
     ]);
   const estimate =
     estimateResult.status === "fulfilled" ? estimateResult.value : null;
@@ -99,6 +103,23 @@ export default async function ProposalPreviewPage({
           {/* Beta item #14: on phones the preview renders the proposal as
               reflowable HTML instead of the letter-width PDF iframe, which
               ran off the right edge at ~390px. Desktop keeps the iframe. */}
+          {/* Cover options (Dec 27): per-estimate picture picker,
+              {projectId, fileId} only. Files are stripped to
+              id/fileName/fileType — no fileUrl/storagePath crosses. */}
+          <ProposalCoverOptions
+            projectId={projectId}
+            files={project.projectFiles.map((file) => ({
+              id: file.id,
+              fileName: file.fileName,
+              fileType: file.fileType,
+            }))}
+            initialIncludeCover={
+              documentSettingsResult.status === "fulfilled"
+                ? coverModeIncludesCover(documentSettingsResult.value.defaultCoverMode)
+                : true
+            }
+            pdfUrl={pdfUrl}
+          />
           <ProposalPdfPreviewViewer
             proposal={proposal}
             project={{

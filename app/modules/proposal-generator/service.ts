@@ -2,7 +2,7 @@ import { loadPDFDocument } from "../documents/pdfkit-loader";
 import { drawValidatedPdfLogo, isDecodablePngImage, validatePdfLogoBytes } from "../documents/pdf-logo";
 import { prisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
-import { getDocumentBrand } from "../documents/branding";
+import { getDocumentBrand, resolveIncludeCover } from "../documents/branding";
 import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
 import { loadCoverImageBytes } from "../documents/pdf-cover-image-storage";
 import { isValidSignatureDataUrl } from "../proposals/signatureValidation";
@@ -435,7 +435,9 @@ function snapshotPriceNote(snapshot: SendSnapshot | undefined): string | null {
 function drawCoverPage(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand, jobName: string,
   opts?: { includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null; logoImage?: Buffer | null }): boolean {
   const drew = drawCopperlineCover(doc, fonts, {
-    includeCover: opts?.includeCover,
+    // Precedence: explicit per-document input > org default
+    // (Brand Studio defaultCoverMode via getDocumentBrand) > ON.
+    includeCover: resolveIncludeCover(opts?.includeCover, brand),
     jobName,
     companyName: brand.companyName,
     submittedByLines: [brand.addressLine1, brand.addressLine2, brand.phone, brand.email].filter(Boolean) as string[],
