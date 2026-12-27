@@ -14,7 +14,17 @@ test("proxy matcher covers every protected (app) root", async () => {
   assert.ok(roots.length > 0, "expected protected (app) route roots");
 
   const source = await readFile(proxyUrl, "utf8");
-  const matchers = [...source.matchAll(/"(\/[^"]*)"/g)].map((m) => m[1]);
+  // Parse only the active config.matcher array so a quoted path in a comment
+  // or an unrelated string literal cannot satisfy coverage.
+  const matcherBlock = source.match(/matcher\s*:\s*\[([\s\S]*?)\]/);
+  assert.ok(matcherBlock, "expected config.matcher array in proxy.ts");
+  const withoutComments = matcherBlock[1]
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/.*$/gm, "");
+  const matchers = [...withoutComments.matchAll(/"(\/[^"]*)"/g)].map(
+    (m) => m[1]
+  );
+  assert.ok(matchers.length > 0, "expected matcher entries in proxy.ts");
 
   const missing = roots.filter(
     (root) => !matchers.includes(`/${root}/:path*`)
