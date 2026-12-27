@@ -1139,7 +1139,7 @@ including percent-encoded spellings, because Prisma gives that parameter
 precedence over the validated URL authority. Approved direct and session-pooler
 connections retain their existing validation; errors never include credentials.
 
-The main-only, protected staging [actual public database restore rehearsal](operations/staging-database-restore.md) retains only sanitized seven-day evidence; raw backups stay ephemeral and source access is read-only. Passing this workflow does not certify Auth/storage or production recovery. Actual `tradeos_private` dependency DDL is included without private table data; its restored tables must be empty. Disposable service logging is disabled so cleanup cannot publish failed SQL.
+The main-only, protected staging [actual public database restore rehearsal](operations/staging-database-restore.md) retains only sanitized seven-day evidence; raw backups stay ephemeral and source access is read-only. Passing this workflow does not certify Auth/storage or production recovery. Actual `tradeos_private` dependency DDL is included without private table data; its restored tables must be empty. Disposable service logging is disabled so cleanup cannot publish failed SQL. The dispatch-only, dark [backup workflow](operations/BACKUP_NIGHTLY_WORKFLOW.md) (`backup-nightly.yml`, stacked on #1654) dumps the DB and exports storage objects, age-encrypts both, and copies them to a dated Cloudflare R2 prefix; it has no schedule and fails closed until Billy enables R2 and places the backup secrets himself.
 
 ## Crew GPS candidate migration boundary
 

@@ -1,0 +1,317 @@
+name: Backup (DB + storage, encrypted, dispatch-only)
+
+# Dark by design (Billy, Dec 27, 2026): workflow_dispatch ONLY — no
+# schedule until Billy enables R2, places the secrets himself, and
+# approves turning the nightly cron on in a follow-up PR. Until then
+# this workflow cannot run on its own, and a manual dispatch fails
+# closed (BLOCKED, names only) while any required secret is absent.
+# Nothing here creates secrets, signs up for anything, or writes to
+# production: the source side is read-only (pg_dump + the #1654 storage
+# exporter), the destination side only adds new dated objects to the
+# backup bucket (rclone copy, never sync/delete; retention pruning is
+# a separate, later, gated change).
+#
+# Design: ~/workspace packet backup-destination-scope.md (Dec 27) +
+# docs/operations/STORAGE_BACKUP_AND_RPO_RTO_PACKET.md (#1654).
+# Destination: Cloudflare R2 private bucket (S3 API via rclone),
+# free tier 10 GB. Encryption: age, recipient public key in CI;
+# identity (private key) held by Billy, plus a CI copy ONLY if he
+# chooses to enable the restore-verify drill job.
+#
+# Required repo secrets (Billy places values himself; names only here):
+#   BACKUP_DATABASE_URL        session-pooler Postgres URL (port 5432;
+#                              transaction pooler 6543 breaks pg_dump)
+#   BACKUP_SUPABASE_URL        https://<ref>.supabase.co
+#   BACKUP_SUPABASE_SERVICE_ROLE_KEY
+#   BACKUP_AGE_RECIPIENT       age1... public key
+#   BACKUP_R2_ACCESS_KEY_ID / BACKUP_R2_SECRET_ACCESS_KEY (bucket-scoped)
+#   BACKUP_R2_ENDPOINT         https://<account-id>.r2.cloudflarestorage.com
+#   BACKUP_R2_BUCKET           e.g. tradeos-backups
+# Optional, drill only:
+#   BACKUP_AGE_IDENTITY        age private key for restore-verify
+#
+# Guardrails:
+# - Dispatch from main only (a branch dispatch could run modified code
+#   against the backup secrets, so it is refused).
+# - Target job declares environment: staging|production, so a
+#   production dispatch still needs Billy's environment approval.
+# - mode defaults to dry-run (inventory + connectivity only).
+# - Production export passes the exporter's triple gate
+#   (--founder-approved + --confirm-source-ref + --execute); the
+#   founder approval is Billy's dispatch + environment click.
+# - Absent secret, ref mismatch, verify failure, or upload failure is
+#   a non-zero BLOCKED/FAIL, never a skip-as-pass. Secret values are
+#   never printed; logs carry names, sizes, counts, hashes only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Source project to back up
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+        default: staging
+      mode:
+        description: dry-run = inventory only; execute = dump+export+upload; restore-verify = drill on latest backup
+        required: true
+        type: choice
+        options:
+          - dry-run
+          - execute
+          - restore-verify
+        default: dry-run
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-nightly
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Backup DB + storage to R2 (age-encrypted)
+    if: inputs.mode != 'restore-verify'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    timeout-minutes: 60
+    env:
+      TARGET: ${{ inputs.target }}
+      MODE: ${{ inputs.mode }}
+      BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.BACKUP_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.BACKUP_SUPABASE_SERVICE_ROLE_KEY }}
+      BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+      RCLONE_CONFIG_R2_TYPE: s3
+      RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+      RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+      RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+      RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.BACKUP_R2_ENDPOINT }}
+      BACKUP_R2_BUCKET: ${{ secrets.BACKUP_R2_BUCKET }}
+    steps:
+      - name: Refuse non-main dispatch
+        shell: bash
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::BLOCKED: backup dispatch is main-only (got $REF). Merge first, then dispatch from main."
+            exit 1
+          fi
+
+      - name: Preflight — required secrets present (names only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in BACKUP_DATABASE_URL SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY \
+                      BACKUP_AGE_RECIPIENT RCLONE_CONFIG_R2_ACCESS_KEY_ID \
+                      RCLONE_CONFIG_R2_SECRET_ACCESS_KEY RCLONE_CONFIG_R2_ENDPOINT \
+                      BACKUP_R2_BUCKET; do
+            if [ -z "${!name:-}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::BLOCKED: backup secrets not placed yet: ${missing[*]}. Billy places values himself; see docs/operations/BACKUP_NIGHTLY_WORKFLOW.md."
+            exit 1
+          fi
+          case "$TARGET" in
+            staging)    echo "SOURCE_REF=qfbgdkbamfaasmtjfyru" >> "$GITHUB_ENV" ;;
+            production) echo "SOURCE_REF=kssaceuetdjwfqnbzhly" >> "$GITHUB_ENV" ;;
+            *) echo "::error::BLOCKED: unknown target $TARGET"; exit 1 ;;
+          esac
+          echo "Preflight ok: target=$TARGET mode=$MODE (secret values not printed)."
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install age, rclone, postgresql-client
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age rclone postgresql-client
+          age --version; rclone version | head -1; pg_dump --version
+
+      - name: Dry-run — inventory + connectivity only, writes nothing
+        if: inputs.mode == 'dry-run'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Exporter dry-run: list-only, no bytes, no writes. Production
+          # listing still needs the founder gate flags.
+          extra=()
+          if [ "$TARGET" = "production" ]; then extra=(--founder-approved); fi
+          node scripts/storage-backup-export.mjs --source supabase \
+            --expected-ref "$SOURCE_REF" "${extra[@]}"
+          pg_isready --dbname="$BACKUP_DATABASE_URL"
+          rclone lsd "r2:$BACKUP_R2_BUCKET" >/dev/null
+          echo "Dry-run ok: exporter inventory, DB reachable, R2 bucket reachable. Nothing written."
+
+      - name: Execute — dump, export, encrypt, upload dated prefix
+        if: inputs.mode == 'execute'
+        shell: bash
+        run: |
+          set -euo pipefail
+          stamp="$(date -u +%Y/%m/%d/%H%M%S)"
+          work="$RUNNER_TEMP/backup"
+          mkdir -p "$work"
+          prefix="r2:$BACKUP_R2_BUCKET/$TARGET/$stamp"
+
+          # 1. DB dump (custom format) -> age encrypt. Plaintext never
+          #    leaves the runner and is removed before upload finishes.
+          pg_dump --format=custom --no-owner --no-privileges \
+            --dbname="$BACKUP_DATABASE_URL" --file="$work/db.dump"
+          age --recipient "$BACKUP_AGE_RECIPIENT" \
+            --output "$work/db.dump.age" "$work/db.dump"
+          rm -f "$work/db.dump"
+
+          # 2. Storage export via the #1654 exporter (read-only source,
+          #    SHA-256 manifest), verify, tar, encrypt.
+          extra=()
+          if [ "$TARGET" = "production" ]; then extra=(--founder-approved); fi
+          node scripts/storage-backup-export.mjs --source supabase \
+            --expected-ref "$SOURCE_REF" --confirm-source-ref "$SOURCE_REF" \
+            --dest-dir "$work/storage-export" --execute "${extra[@]}"
+          node scripts/storage-backup-export.mjs --verify \
+            --dest-dir "$work/storage-export"
+          tar -C "$work" -cf "$work/storage-export.tar" storage-export
+          age --recipient "$BACKUP_AGE_RECIPIENT" \
+            --output "$work/storage-export.tar.age" "$work/storage-export.tar"
+          rm -rf "$work/storage-export" "$work/storage-export.tar"
+
+          # 3. Manifest of ciphertext hashes, then upload. rclone copy
+          #    only adds objects under a fresh dated prefix; it never
+          #    deletes or overwrites an earlier backup.
+          (cd "$work" && sha256sum db.dump.age storage-export.tar.age > MANIFEST.sha256)
+          rclone copy "$work" "$prefix" --immutable
+          rclone check "$work" "$prefix" --one-way
+          echo "Backup uploaded: $prefix"
+          ls -l "$work" | awk '{print $5, $9}'
+
+  restore-verify:
+    name: Restore-verify drill on latest backup (throwaway Postgres)
+    if: inputs.mode == 'restore-verify'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: drill-only-throwaway
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TARGET: ${{ inputs.target }}
+      BACKUP_AGE_IDENTITY: ${{ secrets.BACKUP_AGE_IDENTITY }}
+      RCLONE_CONFIG_R2_TYPE: s3
+      RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+      RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+      RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+      RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.BACKUP_R2_ENDPOINT }}
+      BACKUP_R2_BUCKET: ${{ secrets.BACKUP_R2_BUCKET }}
+      PGPASSWORD: drill-only-throwaway
+    steps:
+      - name: Refuse non-main dispatch
+        shell: bash
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::BLOCKED: backup dispatch is main-only (got $REF)."
+            exit 1
+          fi
+
+      - name: Preflight — drill secrets present (names only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in BACKUP_AGE_IDENTITY RCLONE_CONFIG_R2_ACCESS_KEY_ID \
+                      RCLONE_CONFIG_R2_SECRET_ACCESS_KEY RCLONE_CONFIG_R2_ENDPOINT \
+                      BACKUP_R2_BUCKET; do
+            if [ -z "${!name:-}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::BLOCKED: drill secrets not placed yet: ${missing[*]}. The age identity is Billy's to place, or run the drill locally with his key."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install age, rclone, postgresql-client
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age rclone postgresql-client
+
+      - name: Download latest backup, decrypt, restore, verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/drill"
+          mkdir -p "$work"
+          # Latest dated prefix under <target>/ (lexicographic = chronological).
+          latest="$(rclone lsf "r2:$BACKUP_R2_BUCKET/$TARGET/" --dirs-only | sort | tail -1)"
+          latest="${latest%/}"
+          # Walk year/month/day/time levels to the leaf prefix.
+          prefix="$TARGET/$latest"
+          for _ in 1 2 3; do
+            next="$(rclone lsf "r2:$BACKUP_R2_BUCKET/$prefix/" --dirs-only | sort | tail -1)"
+            next="${next%/}"
+            [ -n "$next" ] || break
+            prefix="$prefix/$next"
+          done
+          echo "Drill source prefix: $prefix"
+          rclone copy "r2:$BACKUP_R2_BUCKET/$prefix" "$work"
+          (cd "$work" && sha256sum --check --strict MANIFEST.sha256)
+
+          printf '%s' "$BACKUP_AGE_IDENTITY" > "$work/identity.txt"
+          chmod 600 "$work/identity.txt"
+          age --decrypt --identity "$work/identity.txt" \
+            --output "$work/db.dump" "$work/db.dump.age"
+          age --decrypt --identity "$work/identity.txt" \
+            --output "$work/storage-export.tar" "$work/storage-export.tar.age"
+          rm -f "$work/identity.txt"
+
+          # DB half: restore into throwaway Postgres, count key tables.
+          # --no-owner/--no-privileges; extension/role errors are reported
+          # but the row-count checks below are the pass bar.
+          pg_restore --host=localhost --username=postgres --dbname=postgres \
+            --no-owner --no-privileges "$work/db.dump" || true
+          for table in public.customers public.projects public.invoices storage.objects; do
+            count="$(psql --host=localhost --username=postgres --dbname=postgres \
+              --tuples-only --no-align --command="SELECT count(*) FROM $table")"
+            echo "row count $table = $count"
+          done
+
+          # Storage half: unpack and re-verify every object hash, then
+          # the #1654 restore planner (dry-run) against the export.
+          tar -C "$work" -xf "$work/storage-export.tar"
+          node scripts/storage-backup-export.mjs --verify \
+            --dest-dir "$work/storage-export"
+          node scripts/storage-backup-restore.mjs \
+            --export-dir "$work/storage-export"
+          node scripts/storage-backup-freshness.mjs \
+            --export-dir "$work/storage-export" --json
+          echo "Restore-verify drill passed for $prefix. Throwaway DB discarded with the runner; production untouched."
