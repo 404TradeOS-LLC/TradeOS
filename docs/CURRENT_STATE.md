@@ -101,6 +101,22 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Schedule timezone/gating + Projects list — implemented in draft PR #1672, not merged (2026-12-27)
+
+Branch `fixall/schedule-projects-dec27` (draft PR #1672,
+`status:do-not-merge`) carries lane C of the Dec 27 pages complexity
+audit: schedule datetime entry/display convert in the organization
+timezone (`web/src/lib/schedule-timezone.ts`, DST-pinned tests) instead
+of the device zone; Manage-job controls gated to owner/admin/dispatcher
+(mirroring the jobs service) with a read-only explanation for other
+roles; one name ("Schedule") across nav/dock/Field/Today/page/Create;
+tabs Day/Week/Week by crew/Queue, crew-group management on Week by
+crew, queue diagnostics panel removed, tasks/site visits in Day and
+Crew modes; Projects search + status filter with count and render cap,
+Add gated on `crm.write`, picker mode surfaced, and distinct
+signed-out/error/empty/filtered-empty states. **Not merged, not
+deployed** — serving is paused; staging pixel-accept owed at restore.
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4
