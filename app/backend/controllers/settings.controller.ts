@@ -104,7 +104,10 @@ export const organizationSettingsSchema = organizationSettingsFieldsSchema
 export const settingsController = {
   async get(req: Request, res: Response) {
     const settings = await service.getSettings(requireOrgId(req), requireAuthContext(req));
-    res.json({ ...settings, writeContractVersion: 2 });
+    // v3 = true partial PATCH (changed keys only). v2 already shipped as
+    // complete-draft-minus-legacy-Athena; reusing it would break a web
+    // client talking to an independently rolled-back v2 API.
+    res.json({ ...settings, writeContractVersion: 3 });
   },
   async update(req: Request, res: Response) {
     const auth = requireOrgAdmin(req);

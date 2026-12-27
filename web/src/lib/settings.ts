@@ -68,7 +68,11 @@ export interface TradeOsSettingsDraft {
 
 export interface OrganizationSettingsResponse {
   orgId: string;
-  /** Advertised by GET when the API accepts omission of dormant Athena fields. */
+  /**
+   * Advertised by GET: v2 accepts omission of dormant Athena fields but
+   * still requires the complete remaining draft; v3 (Lane F) accepts a
+   * true partial write of changed keys only.
+   */
   writeContractVersion?: number;
   /** Backend-authenticated AppUser ID; absent on older backend deployments. */
   currentUserId?: string;
@@ -186,21 +190,31 @@ const legacyAthenaSettingKeys = [
 ] as const satisfies readonly (keyof TradeOsSettingsDraft)[];
 
 /**
- * Lane F (Settings simplification): a save sends only the keys the user
- * actually changed. The whole-draft PATCH materialized product defaults as
- * saved facts and overwrote BrandProfile fields Brand Studio had just set.
- * Omitted keys are preserved server-side (settingsJson merge + conditional
- * organization/BrandProfile writes). Stored values for controls removed
- * from the UI are therefore retained, never wiped by an unrelated save.
- * Legacy Athena keys are never sent on the v2 contract.
+ * Lane F (Settings simplification): on the v3 contract a save sends only
+ * the keys the user actually changed. The whole-draft PATCH materialized
+ * product defaults as saved facts and overwrote BrandProfile fields Brand
+ * Studio had just set. Omitted keys are preserved server-side
+ * (settingsJson merge + conditional organization/BrandProfile writes).
+ * Stored values for controls removed from the UI are therefore retained,
+ * never wiped by an unrelated save.
+ *
+ * Version negotiation matters for independent rollback: v2 already shipped
+ * meaning "complete draft minus legacy Athena keys", so partial writes
+ * must not ride it — a rolled-back v2 API would 400 a changed-keys-only
+ * payload. v2 keeps its original complete-minus-legacy shape; older or
+ * unrecognized contracts keep the complete draft.
  */
 export function buildOrganizationSettingsWrite(
   draft: TradeOsSettingsDraft,
   savedDraft: TradeOsSettingsDraft,
   writeContractVersion?: number,
 ): Partial<TradeOsSettingsDraft> {
-  // Older backends require the complete draft; only v2 preserves omissions.
-  if (writeContractVersion !== 2) return draft;
+  if (writeContractVersion === 2) {
+    const payload: Partial<TradeOsSettingsDraft> = { ...draft };
+    for (const key of legacyAthenaSettingKeys) delete payload[key];
+    return payload;
+  }
+  if (writeContractVersion !== 3) return draft;
 
   const payload: Partial<TradeOsSettingsDraft> = {};
   for (const key of Object.keys(draft) as Array<keyof TradeOsSettingsDraft>) {

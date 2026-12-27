@@ -152,7 +152,7 @@ test("authenticated settings discovery identifies the accepted current write con
   try {
     await settingsController.get(req, { json } as unknown as Parameters<typeof settingsController.get>[1]);
     expect(getSettings).toHaveBeenCalledWith("org-1", auth);
-    expect(json).toHaveBeenCalledWith({ ...settings, writeContractVersion: 2 });
+    expect(json).toHaveBeenCalledWith({ ...settings, writeContractVersion: 3 });
   } finally {
     getSettings.mockRestore();
   }

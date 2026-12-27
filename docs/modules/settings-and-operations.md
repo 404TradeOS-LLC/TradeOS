@@ -28,7 +28,9 @@ edited only in Brand Studio; Settings links there. Write-only controls
 CRM/estimating workflow fields, overhead/profit/waste/material/supplier
 defaults, developer metadata rows) are removed from the UI only — stored
 values are retained. `PATCH /settings` is a true partial update: the web
-client sends changed keys only on the v2 contract and the server writes
+client sends changed keys only on the v3 write contract (v2 already
+shipped as complete-draft-minus-legacy-Athena and keeps that shape for
+independent rollback) and the server writes
 only present keys (organization columns and BrandProfile fields included),
 so an unrelated save cannot materialize defaults or clobber Brand Studio.
 Non-admins see read-only Settings and Brand Studio instead of
@@ -102,8 +104,9 @@ nine legacy Athena keys and current clients that omit them. Supplied keys
 retain their existing validation. An omitted key keeps its saved value through
 the existing JSON merge. A missing legacy key on a new organization remains
 absent in storage. Settings omits the nine dormant values from its save payload when GET advertises
-`writeContractVersion: 2`. The draft still displays the active settings and
-retains the full payload fallback for older servers.
+`writeContractVersion: 2` (complete draft minus legacy keys) or `3`
+(changed keys only, Lane F). The draft still displays the active settings
+and retains the full payload fallback for older servers.
 
 ## ABC selected-account failed-line explanation (2026-10-13)
 
