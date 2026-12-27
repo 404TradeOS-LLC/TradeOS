@@ -3204,3 +3204,33 @@ promotion; no production deletion is part of that proof.
 
 Note (2026-12-24, web-research Slices S-A + S-B, dark): S-A policy (`app/modules/athena-kernel/webResearchPolicy.ts`) plus S-B research tool — Gemini grounding client, citation validation against grounding metadata, publisher-domain tier post-filter, PII-redacted server-built queries, injection/price rejection, org-scoped forced-RLS finding store (`athena_web_research_findings`), and D4 ledger attribution — behind `ATHENA_WEB_RESEARCH_ENABLED` (default OFF) and per-org `allowWebResearch` opt-in (default OFF). The tool is not registered or routed; S-C UX and S-D eval/staging evidence remain, and nothing is enabled in production. See docs/athena/roadmap/athena-web-research-design.md.
 S102 deposit + payment-schedule terms: design approved by Billy 2026-12-21 (D1–D9), implemented in PR #1604 (relational terms, frozen billing plan at acceptance, milestone billing, org defaults, due visibility; no payment collection — S103 owns portal self-pay, livemode fence untouched). Acceptance freezes the terms package actually shown to the customer; milestone amounts are frozen against invoice edits/sends, net of succeeded refunds, and change-order adjustments reconcile with the Option A billing ledger. The additive migration `20261224120000_add_payment_terms_billing_milestones` applies after merge (manifest 116, alongside the two other 20261224120000 migrations); staging live-RLS/browser evidence and Billy's same-day production-migration click follow merge. S102 is not DONE until that evidence lands.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1613 | perf(s094): Today bootstrap aggregate endpoint, prep |
+| #1614 | fix(today): stop Day timeline time label hard-clipping in narrow blocks (#1479) |
+| #1618 | docs(settings): record Billy 2026-12-25 approvals — pricing policy leave empty, push keep off |
+| #1620 | feat(settings): live read-only Knowledge Engine counts panel |
+| #1623 | feat(athena): standalone review-notes screen matching draft frames 1263:2449/2480 |
+| #1625 | feat(a11y): static accessibility guard pinning S095 baseline |
+| #1628 | fix(auth): signup success slot, 44px auth touch targets, login-verify Card |
+| #1630 | fix(estimate): stack materials panel on phones so text is not squeezed |
+| #1632 | ci(s096): nightly regression timeouts, retained run-scoped logs, flaky rules |
+| #1633 | fix(web): accessibility audit — focus, contrast, labels, touch targets |
+| #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
+| #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
+| #1640 | fix(518): CSI 04 Masonry division + render reviewedOn/regionalBasis provenance |
+| #1642 | feat(518): D1 near-match ordering/label, D2 unit datalist, D4 TARGET kept |
+| #1643 | feat(documents): dark Copperline field renderers — scope, work order, site visit, handover |
+| #1645 | feat(documents): dark Copperline money renderers — payment receipt, account statement |
+| #1647 | feat(ui): Dialog, Sheet, Tabs, Toast primitives + toast/sheet/tab fixes |
+| #1648 | feat(abc-catalog): delta sync leg for #735 acceptance item 5 |
+| #1659 | feat(needs-you): dark field-issue list, deterministic, D2 verbatim, link-only |
+| #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
+| #1661 | feat(field): dark offline note outbox + clientMutationId dedupe, migration staged |
+| #1662 | feat(s103): dispute card/banner, Stripe link-out, portal-silent, gated re-request (dark, sandbox only) |
