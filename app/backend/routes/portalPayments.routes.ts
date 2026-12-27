@@ -16,9 +16,16 @@ const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value:
  * provider calls run outside transactions; service opens short ones). */
 export const portalPaymentsRouter = Router();
 portalPaymentsRouter.param("paymentId", uuidPathParam);
+portalPaymentsRouter.param("invoiceId", uuidPathParam);
+portalPaymentsRouter.param("disputeId", uuidPathParam);
 portalPaymentsRouter.get("/account", asyncHandler(ctrl.account));
 portalPaymentsRouter.post("/onboarding-link", asyncHandler(ctrl.onboardingLink));
 portalPaymentsRouter.post("/payments/:paymentId/refund", asyncHandler(ctrl.refund));
+// S103 disputes: owner/admin card+banner read, Stripe evidence link-out,
+// gated re-request (never auto-sends). All sandbox-fail-closed.
+portalPaymentsRouter.get("/invoices/:invoiceId/disputes", asyncHandler(ctrl.invoiceDisputes));
+portalPaymentsRouter.post("/disputes/:disputeId/stripe-link", asyncHandler(ctrl.disputeStripeLink));
+portalPaymentsRouter.post("/disputes/:disputeId/re-request", asyncHandler(ctrl.disputeReRequest));
 
 /** Connect webhook (mounted raw, before JSON parsing; separate secret). */
 export const stripeConnectWebhookRouter = Router();

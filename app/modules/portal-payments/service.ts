@@ -20,6 +20,11 @@ import {
   centsToDollars,
   checkoutIdempotencyKey,
   classifyConnectEvent,
+  decideDisputeReRequest,
+  disputePresentationState,
+  disputeReasonLabel,
+  isOpenDisputeStatus,
+  DISPUTE_STATUSES,
   decidePaymentAmount,
   decideRefund,
   deriveOnboardingStatus,
@@ -99,12 +104,22 @@ export class PortalPaymentsService {
       where: { orgId: context.orgId },
       select: { chargesEnabled: true, livemode: true },
     });
+    // Portal silent while a dispute is open (design 2026-12-26): online
+    // payment hides with no dispute mention, so the customer cannot
+    // double-pay while Stripe holds the disputed funds. The signal is
+    // the attempt failure_code (portal-readable own row); dispute rows
+    // themselves have no portal RLS policy and never reach the portal.
+    const openDisputeAttempt = await prisma.portalPaymentAttempt.findFirst({
+      where: { invoiceId, failureCode: "dispute_open" },
+      select: { id: true },
+    });
     const enabled =
       requirePortalPaymentsConfig() !== null &&
       account?.chargesEnabled === true &&
       account.livemode === false &&
       invoicePayable(invoice.status) &&
-      balanceCents > 0;
+      balanceCents > 0 &&
+      !openDisputeAttempt;
     const processing = await prisma.portalPaymentAttempt.findFirst({
       where: { invoiceId, status: "processing" },
       select: { id: true, amountCents: true },
@@ -143,6 +158,13 @@ export class PortalPaymentsService {
     const plan = await portalTx(async () => {
       const invoice = await this.assertPortalInvoice(context, invoiceId);
       if (!invoicePayable(invoice.status)) throw new ApiError(409, "This invoice is not payable online");
+      // Portal silent while a dispute is open: generic refusal, no
+      // dispute detail ever reaches the customer portal.
+      const openDisputeAttempt = await prisma.portalPaymentAttempt.findFirst({
+        where: { invoiceId, failureCode: "dispute_open" },
+        select: { id: true },
+      });
+      if (openDisputeAttempt) throw new ApiError(409, "This invoice is not payable online");
       const account = await prisma.orgPaymentAccount.findUnique({ where: { orgId: context.orgId } });
       if (!account?.chargesEnabled || account.livemode) {
         throw new ApiError(409, "Online payments are not enabled for this contractor");
@@ -355,6 +377,15 @@ export class PortalPaymentsService {
       }
       const account = await prisma.orgPaymentAccount.findUnique({ where: { orgId: auth.orgId } });
       if (!account) throw new ApiError(409, "No connected payment account");
+      // No refund while a dispute is open on this payment: Stripe holds
+      // the disputed funds; refunding beside it double-returns money.
+      const openDispute = await prisma.paymentDispute.findFirst({
+        where: { paymentId, status: { in: ["warning_needs_response", "warning_under_review", "needs_response", "under_review"] } },
+        select: { id: true },
+      });
+      if (openDispute || payment.attempt.failureCode === "dispute_open") {
+        throw new ApiError(409, "A dispute is open on this payment; resolve it in Stripe before refunding");
+      }
 
       // Uncertain earlier operation: same identity, reconcile first.
       const uncertain = await prisma.paymentRefund.findFirst({
@@ -413,6 +444,117 @@ export class PortalPaymentsService {
       }
     });
     return { refundId: reserved.refund.id, amountCents: Number(reserved.refund.amountCents), status };
+  }
+
+  /**
+   * Owner/admin dispute read model for the invoice card + banner
+   * (design 2026-12-26). Dark/sandbox-fail-closed: with the livemode
+   * fence off this returns enabled:false and no rows, so the UI hides
+   * entirely. Controller restricts to owner/admin; RLS does too.
+   */
+  async listInvoiceDisputes(auth: AuthContext, invoiceId: string) {
+    if (requirePortalPaymentsConfig() === null) return { enabled: false, disputes: [] as unknown[] };
+    return runWithDatabaseSession(basePrisma, auth, async () => {
+      const invoice = await prisma.invoice.findFirst({
+        where: { id: invoiceId, project: { orgId: auth.orgId } },
+        select: { id: true, amount: true },
+      });
+      if (!invoice) throw new ApiError(404, `Invoice ${invoiceId} not found`);
+      const [rows, balanceCents] = await Promise.all([
+        prisma.paymentDispute.findMany({ where: { invoiceId, orgId: auth.orgId }, orderBy: { openedAt: "desc" } }),
+        this.invoiceBalanceCents(invoice.id, invoice.amount),
+      ]);
+      return {
+        enabled: true,
+        disputes: rows.map((row) => ({
+          id: row.id,
+          providerDisputeId: row.providerDisputeId,
+          amountCents: Number(row.amountCents),
+          currency: row.currency,
+          reason: row.reason,
+          reasonLabel: disputeReasonLabel(row.reason),
+          status: row.status,
+          state: disputePresentationState(row.status),
+          open: isOpenDisputeStatus(row.status),
+          evidenceDueBy: row.evidenceDueBy?.toISOString() ?? null,
+          openedAt: row.openedAt.toISOString(),
+          closedAt: row.closedAt?.toISOString() ?? null,
+          reRequestedAt: row.reRequestedAt?.toISOString() ?? null,
+          // Gated re-request preview: never auto-sends (design call).
+          reRequest: decideDisputeReRequest({
+            status: row.status,
+            balanceDueCents: balanceCents,
+            alreadyReRequested: row.reRequestedAt !== null,
+            confirmed: true,
+          }),
+        })),
+      };
+    });
+  }
+
+  /**
+   * Stripe link-out for evidence (design call): TradeOS never collects
+   * evidence. Mints a single-use Express Dashboard login link for the
+   * connected account; the owner/admin responds to the dispute there.
+   * Sandbox fence applies; no live dashboard links while fence is off.
+   */
+  async createDisputeStripeLink(auth: AuthContext, disputeId: string) {
+    const config = this.config();
+    const account = await runWithDatabaseSession(basePrisma, auth, async () => {
+      const dispute = await prisma.paymentDispute.findFirst({
+        where: { id: disputeId, orgId: auth.orgId },
+        select: { id: true, providerDisputeId: true },
+      });
+      if (!dispute) throw new ApiError(404, "Dispute not found");
+      const acct = await prisma.orgPaymentAccount.findUnique({ where: { orgId: auth.orgId } });
+      if (!acct || acct.livemode) throw new ApiError(409, "No sandbox connected payment account");
+      return { acct, dispute };
+    });
+    const link = await this.stripe<{ url?: string }>(
+      `/accounts/${encodeURIComponent(account.acct.providerAccountId)}/login_links`,
+      { method: "POST", secretKey: config.secretKey },
+    );
+    if (!link.url) throw new ApiError(502, "Stripe did not return a dashboard link");
+    return { url: link.url, providerDisputeId: account.dispute.providerDisputeId };
+  }
+
+  /**
+   * Gated re-request after a lost dispute (design call): explicit
+   * owner/admin confirmation, recorded once, and it NEVER sends
+   * anything — no email, no portal message. Sending the invoice again
+   * stays the existing manual owner action after this gate.
+   */
+  async confirmDisputeReRequest(auth: AuthContext, disputeId: string, confirmed: boolean) {
+    this.config(); // sandbox fence: dark while livemode fence is off
+    return runWithDatabaseSession(basePrisma, auth, async () => {
+      const dispute = await prisma.paymentDispute.findFirst({ where: { id: disputeId, orgId: auth.orgId } });
+      if (!dispute) throw new ApiError(404, "Dispute not found");
+      const invoice = await prisma.invoice.findUnique({
+        where: { id: dispute.invoiceId },
+        select: { id: true, amount: true },
+      });
+      if (!invoice) throw new ApiError(404, "Invoice not found");
+      const balanceCents = await this.invoiceBalanceCents(invoice.id, invoice.amount);
+      const decision = decideDisputeReRequest({
+        status: dispute.status,
+        balanceDueCents: balanceCents,
+        alreadyReRequested: dispute.reRequestedAt !== null,
+        confirmed,
+      });
+      if (!decision.ok) throw new ApiError(409, `Re-request refused: ${decision.reason}`);
+      const updated = await prisma.paymentDispute.update({
+        where: { id: dispute.id },
+        data: { reRequestedAt: new Date(), reRequestedBy: auth.userId },
+      });
+      return {
+        disputeId: updated.id,
+        reRequestedAt: updated.reRequestedAt?.toISOString() ?? null,
+        balanceDueCents: balanceCents,
+        autoSend: false as const,
+        sent: false as const,
+        nextStep: "Send the invoice again manually when ready — nothing was sent automatically.",
+      };
+    });
   }
 
   private async recomputeAfterRefund(invoiceId: string, attemptId: string) {
@@ -491,12 +633,25 @@ export class PortalPaymentsService {
     // retrieved so the recorded method never depends on event order.
     let session: StripeCheckoutSession | null = null;
     let authoritativeAccount: StripeAccount | null = null;
+    let authoritativeDispute: Record<string, unknown> | null = null;
     let chargeMethodType: string | undefined;
     const action = classifyConnectEvent(event.type, object);
     if (action === "account_updated") {
       authoritativeAccount = await this.stripe<StripeAccount>(
         `/accounts/${encodeURIComponent(providerAccountId)}`,
         { secretKey: config.secretKey },
+      );
+    }
+    if (
+      (action === "dispute_opened" || action === "dispute_updated" || action === "dispute_closed") &&
+      typeof object.id === "string" &&
+      object.id.startsWith("dp_")
+    ) {
+      // Authoritative dispute state (status/amount/evidence deadline),
+      // never the event payload alone (S090 doctrine).
+      authoritativeDispute = await this.stripe<Record<string, unknown>>(
+        `/disputes/${encodeURIComponent(object.id)}`,
+        { secretKey: config.secretKey, stripeAccount: providerAccountId },
       );
     }
     if (typeof object.id === "string" && object.id.startsWith("cs_")) {
@@ -745,35 +900,76 @@ export class PortalPaymentsService {
         return { duplicate: false };
       }
 
-      if (action === "dispute_opened") {
+      if (action === "dispute_opened" || action === "dispute_updated" || action === "dispute_closed") {
+        const disputeObject = authoritativeDispute ?? object;
+        const providerDisputeId = typeof disputeObject.id === "string" ? disputeObject.id : null;
+        const status = typeof disputeObject.status === "string" ? disputeObject.status : "";
+        const amount = typeof disputeObject.amount === "number" ? disputeObject.amount : null;
+        if (
+          !providerDisputeId?.startsWith("dp_") ||
+          !(DISPUTE_STATUSES as readonly string[]).includes(status) ||
+          amount === null ||
+          !Number.isInteger(amount) ||
+          amount <= 0 ||
+          disputeObject.currency !== "usd" ||
+          disputeObject.livemode === true
+        ) {
+          return quarantine();
+        }
+        const evidence = disputeObject.evidence_details as { due_by?: number | null } | null | undefined;
+        const evidenceDueBy =
+          typeof evidence?.due_by === "number" ? new Date(evidence.due_by * 1000) : null;
+        const open = isOpenDisputeStatus(status);
+        const existing = await tx.paymentDispute.findUnique({ where: { providerDisputeId } });
+        if (existing && (existing.orgId !== orgId || existing.attemptId !== attempt.id)) {
+          return quarantine();
+        }
+        const disputeData = {
+          orgId,
+          invoiceId: attempt.invoiceId,
+          attemptId: attempt.id,
+          paymentId: attempt.paymentId,
+          providerChargeId:
+            typeof disputeObject.charge === "string" ? disputeObject.charge : attempt.chargeId,
+          amountCents: BigInt(amount),
+          currency: "usd",
+          reason: typeof disputeObject.reason === "string" ? disputeObject.reason : null,
+          status,
+          evidenceDueBy,
+          isChargeRefundable:
+            typeof disputeObject.is_charge_refundable === "boolean"
+              ? disputeObject.is_charge_refundable
+              : null,
+          livemode: false,
+          closedAt: open ? null : (existing?.closedAt ?? new Date()),
+        };
+        if (existing) {
+          await tx.paymentDispute.update({ where: { id: existing.id }, data: disputeData });
+        } else {
+          await tx.paymentDispute.create({ data: { providerDisputeId, ...disputeData } });
+        }
+        // Portal-silent signal + owner visibility on the attempt row.
         await tx.portalPaymentAttempt.update({
           where: { id: attempt.id },
-          data: { failureCode: "dispute_open" },
+          data: { failureCode: open ? "dispute_open" : status === "lost" ? "dispute_lost" : null },
         });
-        return { duplicate: false };
-      }
-      if (action === "dispute_closed") {
-        const lost = object.status === "lost";
-        await tx.portalPaymentAttempt.update({
-          where: { id: attempt.id },
-          data: { failureCode: lost ? "dispute_lost" : null },
-        });
-        if (lost && attempt.paymentId && typeof object.amount === "number") {
+        if (status === "lost" && attempt.paymentId) {
           // Reversal reopens the balance with audit (design §8); the
-          // dispute id fences duplicate reversal rows.
-          const existing = await tx.paymentRefund.findUnique({
-            where: { providerRefundId: String(object.id) },
+          // dispute id fences duplicate reversal rows. Capped at the
+          // attempt amount so net paid can never go negative.
+          const reversal = await tx.paymentRefund.findUnique({
+            where: { providerRefundId: providerDisputeId },
           });
-          if (!existing) {
+          if (!reversal) {
             await tx.paymentRefund.create({
               data: {
                 orgId,
                 paymentId: attempt.paymentId,
                 attemptId: attempt.id,
-                amountCents: BigInt(object.amount),
+                amountCents: BigInt(Math.min(amount, Number(attempt.amountCents))),
                 reason: "dispute_lost",
                 status: "succeeded",
-                providerRefundId: String(object.id),
+                providerRefundId: providerDisputeId,
                 initiatedBy: "system:stripe_connect_webhook",
               },
             });

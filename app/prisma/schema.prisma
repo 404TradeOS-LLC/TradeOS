@@ -123,6 +123,7 @@ model Organization {
   paymentAccount OrgPaymentAccount?
   portalPaymentAttempts PortalPaymentAttempt[]
   paymentRefunds PaymentRefund[]
+  paymentDisputes PaymentDispute[]
 
   @@map("organizations")
 }
@@ -2225,6 +2226,7 @@ model Invoice {
   warrantyRecords WarrantyRecord[]
   changeOrderBillings ChangeOrderBilling[]
   portalPaymentAttempts PortalPaymentAttempt[]
+  paymentDisputes PaymentDispute[]
   billingMilestone BillingMilestone? @relation("MilestoneInvoice", fields: [billingMilestoneId], references: [id], onDelete: SetNull)
 
   @@unique([projectId, invoiceNumber])
@@ -2255,6 +2257,7 @@ model Payment {
   invoice      Invoice               @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   attempt      PortalPaymentAttempt? @relation(fields: [attemptId], references: [id], onDelete: SetNull)
   refunds      PaymentRefund[]
+  disputes     PaymentDispute[]
 
   @@index([orgId, invoiceId])
   @@map("payments")
@@ -2310,6 +2313,7 @@ model PortalPaymentAttempt {
   customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
   payment      Payment?     @relation
   refunds      PaymentRefund[]
+  disputes     PaymentDispute[]
 
   @@index([orgId, invoiceId, status])
   @@map("portal_payment_attempts")
@@ -2334,6 +2338,41 @@ model PaymentRefund {
 
   @@index([orgId, paymentId])
   @@map("payment_refunds")
+}
+
+// S103 dispute record (design approved 2026-12-26, sandbox-only, dark).
+// Facts only: evidence lives in Stripe (link-out). Portal sessions have
+// no RLS policy on this table — the portal stays silent while open.
+model PaymentDispute {
+  id                   String    @id @default(uuid())
+  orgId                String    @map("org_id")
+  invoiceId            String    @map("invoice_id")
+  attemptId            String    @map("attempt_id")
+  paymentId            String?   @map("payment_id")
+  providerDisputeId    String    @unique @map("provider_dispute_id")
+  providerChargeId     String?   @map("provider_charge_id")
+  amountCents          BigInt    @map("amount_cents")
+  currency             String    @default("usd")
+  reason               String?
+  status               String
+  evidenceDueBy        DateTime? @map("evidence_due_by")
+  isChargeRefundable   Boolean?  @map("is_charge_refundable")
+  livemode             Boolean   @default(false)
+  openedAt             DateTime  @default(now()) @map("opened_at")
+  closedAt             DateTime? @map("closed_at")
+  reRequestedAt        DateTime? @map("re_requested_at")
+  reRequestedBy        String?   @map("re_requested_by")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization         @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  invoice      Invoice              @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  attempt      PortalPaymentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  payment      Payment?             @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, invoiceId, status])
+  @@index([attemptId])
+  @@map("payment_disputes")
 }
 
 model ServiceAgreement {
