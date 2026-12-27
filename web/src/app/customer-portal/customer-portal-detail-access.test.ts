@@ -73,6 +73,12 @@ function stubRequire(specifier: string) {
       get: (target, key) => key === "formatDateTime" ? target.formatDateTime : () => "",
     });
   }
+  if (specifier === "@/lib/closeout-status-labels") {
+    return {
+      closeoutStatusLabel: (status: string) => status,
+      closeoutArtifactStateLabel: (state: string) => state,
+    };
+  }
   if (specifier === "@/lib/utils") return { cn: (...parts: Array<unknown>) => parts.filter(Boolean).join(" ") };
   if (specifier === "@/app/(app)/projects/[id]/contracts/[contractId]/sign-form") {
     return { SignContractForm: nullComponent };
