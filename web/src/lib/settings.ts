@@ -185,13 +185,29 @@ const legacyAthenaSettingKeys = [
   "aiPermissions", "voiceTranscription", "ocrEnabled", "autoEstimate",
 ] as const satisfies readonly (keyof TradeOsSettingsDraft)[];
 
+/**
+ * Lane F (Settings simplification): a save sends only the keys the user
+ * actually changed. The whole-draft PATCH materialized product defaults as
+ * saved facts and overwrote BrandProfile fields Brand Studio had just set.
+ * Omitted keys are preserved server-side (settingsJson merge + conditional
+ * organization/BrandProfile writes). Stored values for controls removed
+ * from the UI are therefore retained, never wiped by an unrelated save.
+ * Legacy Athena keys are never sent on the v2 contract.
+ */
 export function buildOrganizationSettingsWrite(
   draft: TradeOsSettingsDraft,
+  savedDraft: TradeOsSettingsDraft,
   writeContractVersion?: number,
 ): Partial<TradeOsSettingsDraft> {
+  // Older backends require the complete draft; only v2 preserves omissions.
   if (writeContractVersion !== 2) return draft;
 
-  const payload: Partial<TradeOsSettingsDraft> = { ...draft };
-  for (const key of legacyAthenaSettingKeys) delete payload[key];
+  const payload: Partial<TradeOsSettingsDraft> = {};
+  for (const key of Object.keys(draft) as Array<keyof TradeOsSettingsDraft>) {
+    if ((legacyAthenaSettingKeys as readonly string[]).includes(key)) continue;
+    if (draft[key] !== savedDraft[key]) {
+      (payload as Record<string, unknown>)[key] = draft[key];
+    }
+  }
   return payload;
 }

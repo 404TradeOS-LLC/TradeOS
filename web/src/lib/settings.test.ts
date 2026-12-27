@@ -2,28 +2,22 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildOrganizationSettingsWrite, mergeTradeOsSettingsDraft } from "./settings.ts";
 
-const legacyKeys = [
-  "aiProvider", "defaultModel", "temperature", "aiMonthlyBudget", "promptTemplate",
-  "aiPermissions", "voiceTranscription", "ocrEnabled", "autoEstimate",
-] as const;
+test("the version 2 write sends only changed keys, so unrelated saves cannot clobber Brand Studio", () => {
+  const saved = mergeTradeOsSettingsDraft({ companyName: "Acme", timezone: "America/Chicago", brandPrimary: "#111111" });
+  const draft = { ...saved, timezone: "America/Denver" };
+  assert.deepEqual(buildOrganizationSettingsWrite(draft, saved, 2), { timezone: "America/Denver" });
+});
 
-test("the version 2 write keeps every other field and omits all dormant Athena keys", () => {
-  const draft = mergeTradeOsSettingsDraft({ companyName: "Acme", aiProvider: "OpenAI", autoEstimate: true });
-  const write = buildOrganizationSettingsWrite(draft, 2);
-
-  assert.deepEqual(Object.keys(write).sort(), Object.keys(draft).filter(
-    (key) => !legacyKeys.some((legacyKey) => key === legacyKey),
-  ).sort());
-  assert.deepEqual(write, Object.fromEntries(Object.entries(draft).filter(
-    ([key]) => !legacyKeys.some((legacyKey) => key === legacyKey),
-  )));
-  assert.equal(draft.aiProvider, "OpenAI");
-  assert.equal(draft.autoEstimate, true);
+test("unchanged drafts and legacy Athena keys produce an empty version 2 write", () => {
+  const saved = mergeTradeOsSettingsDraft({ aiProvider: "OpenAI", autoEstimate: true });
+  const draft = { ...saved, aiProvider: "Other", autoEstimate: false };
+  assert.deepEqual(buildOrganizationSettingsWrite(draft, saved, 2), {});
+  assert.equal(saved.aiProvider, "OpenAI");
 });
 
 test("old and unrecognized API write contracts retain the complete draft", () => {
+  const saved = mergeTradeOsSettingsDraft({});
   const draft = mergeTradeOsSettingsDraft({ aiProvider: "OpenAI", autoEstimate: true });
-
-  assert.deepEqual(buildOrganizationSettingsWrite(draft, undefined), draft);
-  assert.deepEqual(buildOrganizationSettingsWrite(draft, 3), draft);
+  assert.deepEqual(buildOrganizationSettingsWrite(draft, saved, undefined), draft);
+  assert.deepEqual(buildOrganizationSettingsWrite(draft, saved, 3), draft);
 });

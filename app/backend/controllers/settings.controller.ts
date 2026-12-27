@@ -19,7 +19,7 @@ const recordAssetUploadSchema = z.object({
 
 const stringField = z.string().trim();
 
-export const organizationSettingsSchema = z.object({
+const organizationSettingsFieldsSchema = z.object({
   companyName: stringField.min(1).max(160),
   timezone: stringField.min(1).max(120),
   currency: stringField.min(1).max(16),
@@ -88,6 +88,18 @@ export const organizationSettingsSchema = z.object({
   loginAlerts: z.boolean(),
   apiTokenPolicy: stringField.max(120),
 });
+
+/**
+ * Lane F: PATCH is a true partial update. Omitted keys are preserved
+ * server-side, so a save can no longer materialize defaults or clobber
+ * BrandProfile fields Brand Studio just set. A present companyName must
+ * still be non-empty; an absent one no longer blocks unrelated saves.
+ */
+export const organizationSettingsSchema = organizationSettingsFieldsSchema
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, {
+    message: "At least one setting must be provided",
+  });
 
 export const settingsController = {
   async get(req: Request, res: Response) {

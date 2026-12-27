@@ -101,6 +101,18 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Lane F Settings + Brand Studio simplification — draft stack, not merged (2026-12-27)
+
+Branch `prep/fixall-f-settings-brand-dec27` (stack 1 of 3, draft,
+do-not-merge): Settings 15 sections → 7, Brand & Documents link to Brand
+Studio as the single BrandProfile editor, write-only controls cut from
+both UIs with stored values retained, non-admin read-only rendering, and
+`PATCH /settings` as a true partial update (changed keys only) fixing the
+whole-draft Brand Studio clobber. Serving remains paused; nothing merged,
+deployed, or enabled. Sequence with draft PRs #1618/#1620/#1633/#1641
+(same files) before merge; #1641's document-settings section is preserved
+by whole-object document-settings round-trip.
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4

@@ -25,6 +25,7 @@ type MockPrisma = {
     deleteMany: jest.Mock;
   };
   $transaction: jest.Mock;
+  $executeRaw: jest.Mock;
 };
 
 const mockPrisma: MockPrisma = {
@@ -51,6 +52,7 @@ const mockPrisma: MockPrisma = {
     deleteMany: jest.fn(),
   },
   $transaction: jest.fn(async (callback: (tx: MockPrisma) => unknown) => callback(mockPrisma)),
+  $executeRaw: jest.fn(async () => 1),
 };
 
 jest.mock("../db/client", () => ({ prisma: mockPrisma }));
@@ -168,6 +170,55 @@ describe("OrganizationSettingsService", () => {
         })
       );
       expect(result.settings.logoUrl).toBe("https://cdn.example.com/org-1/branding/logoUrl?v=123");
+    });
+
+    it("partial PATCH writes only present keys and preserves BrandProfile/settingsJson values", async () => {
+      mockPrisma.organization.findUnique.mockResolvedValue({ id: "org-1" });
+      mockPrisma.organizationSettings.findUnique.mockResolvedValue({
+        settingsJson: { companyName: "Acme", emailNotifications: true, proposalTemplate: "kept" },
+      });
+      mockPrisma.organizationSettings.upsert.mockImplementation(async (args: { create: { settingsJson: unknown } }) => ({
+        updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+        settingsJson: args.create.settingsJson,
+      }));
+
+      const result = await new OrganizationSettingsService().updateSettings(
+        "org-1",
+        { timezone: "America/Chicago" },
+        ownerAuth,
+      );
+
+      // No organization identity columns, no BrandProfile upsert at all.
+      expect(mockPrisma.organization.update).not.toHaveBeenCalled();
+      expect(mockPrisma.brandProfile.upsert).not.toHaveBeenCalled();
+      expect(result.settings).toMatchObject({
+        companyName: "Acme",
+        emailNotifications: true,
+        proposalTemplate: "kept",
+        timezone: "America/Chicago",
+      });
+    });
+
+    it("partial insurance update combines with the stored other half", async () => {
+      mockPrisma.organization.findUnique.mockResolvedValue({ id: "org-1" });
+      mockPrisma.organizationSettings.findUnique.mockResolvedValue({ settingsJson: {} });
+      mockPrisma.brandProfile.findUnique.mockResolvedValue({ insuranceSummary: "Acme Insurance — POLICY-1" });
+      mockPrisma.organizationSettings.upsert.mockResolvedValue({
+        updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+        settingsJson: { insurancePolicy: "POLICY-2" },
+      });
+
+      await new OrganizationSettingsService().updateSettings(
+        "org-1",
+        { insurancePolicy: "POLICY-2" },
+        ownerAuth,
+      );
+
+      expect(mockPrisma.brandProfile.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: { insuranceSummary: "Acme Insurance — POLICY-2" },
+        }),
+      );
     });
 
     it("nulls phone/address/logoUrl on the organization row when cleared to an empty string (the Remove-button path)", async () => {

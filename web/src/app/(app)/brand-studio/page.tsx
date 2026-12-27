@@ -6,6 +6,7 @@ import {
   getBrandStudioDocumentSettings,
   getBrandStudioPreview,
   getBrandStudioProfile,
+  getOrganizationSettings,
 } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
 
@@ -18,11 +19,14 @@ export default async function BrandStudioPage() {
   const token = await getSessionToken();
   if (!token) return null;
 
-  const [profile, assets, documentSettings, preview] = await Promise.all([
+  const [profile, assets, documentSettings, preview, organizationSettings] = await Promise.all([
     getBrandStudioProfile(token),
     getBrandStudioAssets(token),
     getBrandStudioDocumentSettings(token),
     getBrandStudioPreview(token),
+    // Role gate: non-admins get a read-only Brand Studio instead of
+    // edit-then-403. Failure fails closed to read-only.
+    getOrganizationSettings(token).catch(() => null),
   ]);
 
   const initialSettings: BrandStudioSettingsBundle = {
@@ -32,5 +36,5 @@ export default async function BrandStudioPage() {
     preview,
   };
 
-  return <BrandStudioConsole initialSettings={initialSettings} />;
+  return <BrandStudioConsole initialSettings={initialSettings} canManageWorkspace={organizationSettings?.canManageWorkspace ?? false} />;
 }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 import {
   AlertCircle,
   ArrowUpRight,
@@ -97,15 +97,10 @@ interface SettingsConsoleProps {
     teamMembers: SettingsTeamMember[];
     roleProfiles: SettingsRoleProfile[];
   };
-  developerMeta: {
-    version: string;
-    environment: string;
-    gitCommit: string;
-    buildNumber: string;
-    databaseVersion: string;
-    featureFlags: string;
-    healthStatus: string;
-  };
+  /** Payment-schedule defaults form, rendered inside Pricing (was stacked above the console). */
+  paymentTermsForm?: ReactNode;
+  /** Per-device Today hero picker, rendered inside Personal. */
+  heroStylePicker?: ReactNode;
 }
 
 interface SettingsSearchResult {
@@ -134,18 +129,8 @@ interface ToastMessage {
 
 const realSections = settingsSections.filter((section) => section.cards.length > 0);
 
-const contractorSectionIds = ["company", "costbook", "estimating", "team", "notifications", "ai"] as const;
-const advancedSectionIds = [
-  "general",
-  "branding",
-  "roles-permissions",
-  "crm",
-  "documents",
-  "knowledge-engine",
-  "api-keys",
-  "security",
-  "developer",
-] as const;
+// Lane F: seven real sections, one list — no contractor/advanced split.
+const sectionOrderIds = ["company", "brand-documents", "costbook", "team", "ai", "account", "personal"] as const;
 
 function normalizeText(value: string) {
   return value.toLowerCase().trim();
@@ -164,11 +149,12 @@ function isDirtyDraft(current: TradeOsSettingsDraft, saved: TradeOsSettingsDraft
   return JSON.stringify(current) !== JSON.stringify(saved);
 }
 
-export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaDraftStatus, initialDraft, settingsWriteContractVersion, persistedSettingKeys, initialAbcOAuthResult, initialWorkspaceData, developerMeta }: SettingsConsoleProps) {
+export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaDraftStatus, initialDraft, settingsWriteContractVersion, persistedSettingKeys, initialAbcOAuthResult, initialWorkspaceData, paymentTermsForm, heroStylePicker }: SettingsConsoleProps) {
   const [draft, setDraft] = useState(initialDraft);
   const [savedDraft, setSavedDraft] = useState(initialDraft);
   const [persistedKeys, setPersistedKeys] = useState(() => new Set(persistedSettingKeys));
-  const [selectedSectionId, setSelectedSectionId] = useState("costbook");
+  const [selectedSectionId, setSelectedSectionId] = useState("company");
+  const canManageWorkspace = initialWorkspaceData.canManageWorkspace;
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedResult, setHighlightedResult] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
@@ -226,34 +212,6 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const dirty = isDirtyDraft(draft, savedDraft);
 
-  const developerSection = useMemo<SettingsSectionDefinition>(() => {
-    return {
-      ...realSections.find((section) => section.id === "developer")!,
-      stats: [
-        { label: "Environment", value: developerMeta.environment },
-        { label: "Commit", value: developerMeta.gitCommit.slice(0, 7) || developerMeta.gitCommit },
-        { label: "Health", value: developerMeta.healthStatus },
-      ],
-      cards: [
-        {
-          kind: "status",
-          id: "developer-metadata",
-          title: "Runtime Metadata",
-          description: "Server-provided build details. Values not exposed by a diagnostics source are labelled as such.",
-          items: [
-            { label: "Version", value: developerMeta.version, description: "Frontend package version." },
-            { label: "Environment", value: developerMeta.environment, description: "Deployment environment for this build." },
-            { label: "Git commit", value: developerMeta.gitCommit, description: "From deployment environment variables." },
-            { label: "Build number", value: developerMeta.buildNumber, description: "Release identifier for this build." },
-            { label: "Database version", value: developerMeta.databaseVersion, description: "No diagnostics source exposes this yet." },
-            { label: "Feature flags", value: developerMeta.featureFlags, description: "No diagnostics source exposes this yet." },
-            { label: "Health status", value: developerMeta.healthStatus, description: "No live health claim is shown until a diagnostics source exposes it." },
-          ],
-        },
-      ],
-    };
-  }, [developerMeta]);
-
   const teamSection = useMemo<SettingsSectionDefinition>(() => {
     const pendingInvites = teamMembers.filter((member) => member.status === "invited").length;
     const activeMembers = teamMembers.filter((member) => member.status === "active").length;
@@ -289,6 +247,18 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
                 status: capitalize(member.status),
               })),
             },
+            {
+              kind: "records",
+              id: "roles-summary",
+              title: "Permission Profiles",
+              description: "Live role inventory based on the current membership model.",
+              rows: initialWorkspaceData.roleProfiles.map((profile) => ({
+                title: profile.title,
+                subtitle: profile.description,
+                meta: `${profile.memberCount} active member${profile.memberCount === 1 ? "" : "s"}`,
+                status: "System role",
+              })),
+            },
           ]
         : [
             {
@@ -309,75 +279,15 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
     };
   }, [initialWorkspaceData, teamMembers]);
 
-  const rolesSection = useMemo<SettingsSectionDefinition>(() => {
-    return {
-      ...realSections.find((section) => section.id === "roles-permissions")!,
-      stats: initialWorkspaceData.canManageWorkspace
-        ? [
-            { label: "System roles", value: `${initialWorkspaceData.roleProfiles.length}` },
-            {
-              label: "Active owners",
-              value: `${initialWorkspaceData.roleProfiles.find((profile) => profile.role === "owner")?.memberCount ?? 0}`,
-              tone: "good",
-            },
-            { label: "Permission scope", value: "Live" },
-          ]
-        : [
-            { label: "Access", value: "Restricted", tone: "warn" },
-            { label: "Current role", value: initialWorkspaceData.currentRole },
-            { label: "Policies", value: "Admin only" },
-          ],
-      cards: initialWorkspaceData.canManageWorkspace
-        ? [
-            {
-              kind: "records",
-              id: "roles-summary",
-              title: "Permission Profiles",
-              description: "Live role inventory based on the current membership model.",
-              rows: initialWorkspaceData.roleProfiles.map((profile) => ({
-                title: profile.title,
-                subtitle: profile.description,
-                meta: `${profile.memberCount} active member${profile.memberCount === 1 ? "" : "s"}`,
-                status: "System role",
-              })),
-            },
-          ]
-        : [
-            {
-              kind: "status",
-              id: "roles-summary",
-              title: "Permission Profiles",
-              description: "Role policy management is limited to workspace admins.",
-              items: [
-                {
-                  label: "Current role",
-                  value: initialWorkspaceData.currentRole,
-                  description: "The Control Center can show your personal settings, but workspace-wide permission policy is protected.",
-                  tone: "warn",
-                },
-              ],
-            },
-          ],
-    };
-  }, [initialWorkspaceData]);
-
   const sections = useMemo(() => {
-    const resolved = realSections.map((section) => {
-      if (section.id === "developer") return developerSection;
-      if (section.id === "team") return teamSection;
-      if (section.id === "roles-permissions") return rolesSection;
-      return section;
-    });
+    const resolved = realSections.map((section) => (section.id === "team" ? teamSection : section));
     const byId = new Map(resolved.map((section) => [section.id, section]));
-    const ordered = [...contractorSectionIds, ...advancedSectionIds]
+    const ordered = sectionOrderIds
       .map((id) => byId.get(id))
       .filter((section): section is SettingsSectionDefinition => Boolean(section));
     const included = new Set(ordered.map((section) => section.id));
     return [...ordered, ...resolved.filter((section) => !included.has(section.id))];
-  }, [developerSection, rolesSection, teamSection]);
-
-  const contractorSections = sections.filter((section) => contractorSectionIds.includes(section.id as (typeof contractorSectionIds)[number]));
-  const advancedSections = sections.filter((section) => !contractorSectionIds.includes(section.id as (typeof contractorSectionIds)[number]));
+  }, [teamSection]);
 
   const selectedSection = sections.find((section) => section.id === selectedSectionId) ?? sections[0];
 
@@ -618,6 +528,8 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
   }
 
   function updateDraft<K extends keyof TradeOsSettingsDraft>(key: K, value: TradeOsSettingsDraft[K]) {
+    // Non-admins get read-only rendering; never stage an edit that 403s.
+    if (!canManageWorkspace) return;
     setDraft((current) => ({ ...current, [key]: value }));
   }
 
@@ -718,13 +630,13 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
   }
 
   async function saveChanges() {
-    if (!dirty) return;
+    if (!dirty || !canManageWorkspace) return;
 
     setIsSaving(true);
     try {
       const result = await clientFetch<OrganizationSettingsResponse>("/settings", {
         method: "PATCH",
-        body: JSON.stringify(buildOrganizationSettingsWrite(draft, settingsWriteContractVersion)),
+        body: JSON.stringify(buildOrganizationSettingsWrite(draft, savedDraft, settingsWriteContractVersion)),
       });
       // PATCH /settings writes the same brandProfile Brand Studio reads
       // (company details, branding), so a successful save must invalidate
@@ -772,7 +684,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
           <div>
             <h1 className="font-heading text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">Control Center</h1>
             <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-              The settings contractors use often stay up top. Platform and administrative tooling stays under Advanced.
+              Seven sections, each with a real consumer. Brand and document identity live in Brand Studio.
             </p>
           </div>
           <Badge variant="outline" className={dirty ? "border-warning/30 bg-warning/10 text-warning" : "border-success/30 bg-success/10 text-success"}>
@@ -815,7 +727,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
                 }
               }}
               className="h-11 rounded-xl pl-10 pr-24"
-              placeholder="Search settings: logo, labor rate, SMTP, invoice..."
+              placeholder="Search settings: timezone, labor rate, brand, security..."
               style={{ ["--settings-accent" as string]: draft.accentColor }}
             />
             <span className="absolute right-3 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-1 text-[11px] text-muted-foreground">
@@ -858,15 +770,21 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
             ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="outline" size="lg" onClick={resetChanges} disabled={!dirty || isSaving}>
+            <Button type="button" variant="outline" size="lg" onClick={resetChanges} disabled={!dirty || isSaving || !canManageWorkspace}>
               Reset
             </Button>
-            <Button type="button" size="lg" onClick={saveChanges} disabled={!dirty || isSaving}>
+            <Button type="button" size="lg" onClick={saveChanges} disabled={!dirty || isSaving || !canManageWorkspace}>
               {isSaving ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
               Save changes
             </Button>
           </div>
         </div>
+        {!canManageWorkspace ? (
+          <div className="mt-3 flex items-start gap-3 rounded-xl border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" role="status">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
+            <div>Read-only: workspace settings can be changed by an owner or admin. Your role is {initialWorkspaceData.currentRole}.</div>
+          </div>
+        ) : null}
         {dirty ? (
           <div className="mt-3 flex items-start gap-3 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning">
             <AlertCircle className="mt-0.5 size-4 shrink-0" />
@@ -888,29 +806,20 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
             onChange={(event) => setSelectedSectionId(event.target.value)}
             className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm xl:hidden"
           >
-            <optgroup label="Contractor settings">
-              {contractorSections.map((section) => (
-                <option key={section.id} value={section.id}>
-                  {section.title}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Advanced / admin">
-              {advancedSections.map((section) => (
-                <option key={section.id} value={section.id}>
-                  {section.title}
-                </option>
-              ))}
-            </optgroup>
+            {sections.map((section) => (
+              <option key={section.id} value={section.id}>
+                {section.title}
+              </option>
+            ))}
           </select>
 
           <Card className="hidden rounded-2xl xl:flex">
             <CardHeader className="pb-3">
-              <CardTitle>Contractor settings</CardTitle>
-              <CardDescription>Common controls first. Specialized and platform controls stay lower.</CardDescription>
+              <CardTitle>Settings</CardTitle>
+              <CardDescription>Only controls with a real consumer. Brand identity lives in Brand Studio.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-1">
-              {contractorSections.map((section) => {
+              {sections.map((section) => {
                 const Icon = section.icon;
                 const isActive = section.id === selectedSectionId;
                 return (
@@ -930,28 +839,6 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
                 );
               })}
 
-              <div className="my-3 border-t border-border/70 pt-3">
-                <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">Advanced / admin</p>
-                {advancedSections.map((section) => {
-                  const Icon = section.icon;
-                  const isActive = section.id === selectedSectionId;
-                  return (
-                    <button
-                      key={section.id}
-                      type="button"
-                      onClick={() => startTransition(() => setSelectedSectionId(section.id))}
-                      className={cn(
-                        "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm outline-none transition focus-visible:ring-3 focus-visible:ring-ring/50",
-                        isActive ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                      )}
-                    >
-                      <Icon className="size-4" />
-                      <span className="flex-1">{section.title}</span>
-                      <ChevronRight className="size-4 opacity-50" />
-                    </button>
-                  );
-                })}
-              </div>
             </CardContent>
           </Card>
         </aside>
@@ -964,7 +851,6 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
             </div>
             {selectedSection.id === "costbook" ? (
               <div className="flex flex-wrap gap-2 text-xs">
-                <Badge variant="outline">Region · {draft.costRegion || "Not configured"}</Badge>
                 <Badge variant="outline">Labor · {draft.laborRate ? `$${draft.laborRate}/hr` : "Not configured"}</Badge>
                 <Badge variant="outline">Markup · {draft.markupPercent ? `${draft.markupPercent}%` : "Not configured"}</Badge>
               </div>
@@ -1005,6 +891,8 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
               hides itself when the versions endpoint 403s, so it is
               mounted for every role and never shown to non-managers. */}
           {selectedSection.id === "costbook" ? <PricingPolicyPanel /> : null}
+          {selectedSection.id === "costbook" ? paymentTermsForm : null}
+          {selectedSection.id === "personal" ? heroStylePicker : null}
 
           {selectedSection.id === "costbook" && supplierWorkflowIdentity && ["owner", "admin"].includes(initialWorkspaceData.currentRole) ? (
             <Card className="rounded-[24px] border-border/70">
@@ -1259,11 +1147,13 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
                 onAssetUpload={handleAssetUpload}
                 onAssetRemove={handleAssetRemove}
                 uploadingAssetKeys={uploadingAssetKeys}
+                readOnly={!canManageWorkspace}
+                onNavigate={confirmSettingsNavigation}
               />
             ))
           )}
 
-          {initialWorkspaceData.canManageWorkspace && ["ai", "knowledge-engine"].includes(selectedSection.id) ? (
+          {initialWorkspaceData.canManageWorkspace && selectedSection.id === "ai" ? (
             <nav aria-label="Athena observability" className="flex flex-wrap gap-2">
               <Link href="/athena/ops" onNavigate={confirmSettingsNavigation} className={buttonVariants({ variant: "outline", className: "min-h-10" })}>
                 Athena diagnostics
@@ -1342,6 +1232,8 @@ function SettingsCard({
   onAssetUpload,
   onAssetRemove,
   uploadingAssetKeys,
+  readOnly,
+  onNavigate,
 }: {
   card: SettingsCardDefinition;
   section: SettingsSectionDefinition;
@@ -1351,6 +1243,8 @@ function SettingsCard({
   onAssetUpload: (asset: SettingsAssetDefinition, event: ChangeEvent<HTMLInputElement>) => void;
   onAssetRemove: (asset: SettingsAssetDefinition) => void;
   uploadingAssetKeys: Set<string>;
+  readOnly: boolean;
+  onNavigate: (event: { preventDefault(): void }) => void;
 }) {
   return (
     <Card id={`card-${section.id}-${card.id}`} className="rounded-[24px] border-border/70">
@@ -1376,6 +1270,7 @@ function SettingsCard({
                 value={draft[item.key]}
                 isPersisted={persistedKeys.has(String(item.key))}
                 onChange={onChange}
+                readOnly={readOnly}
               />
             ))}
           </div>
@@ -1401,6 +1296,21 @@ function SettingsCard({
           </div>
         ) : null}
 
+        {card.kind === "links" ? (
+          <div className="grid gap-3">
+            {card.links.map((link) => (
+              <div key={link.href} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-muted/15 p-4">
+                <div>
+                  <div className="text-sm font-medium text-foreground">{link.label}</div>
+                  <p className="mt-1 text-sm text-muted-foreground">{link.description}</p>
+                </div>
+                <Link href={link.href} prefetch={false} onNavigate={onNavigate} className={buttonVariants({ variant: "outline", className: "min-h-10" })}>
+                  Open
+                </Link>
+              </div>
+            ))}
+          </div>
+        ) : null}
         {card.kind === "status" ? <StatusGrid items={card.items} /> : null}
         {card.kind === "records" ? <RecordList rows={card.rows} /> : null}
         {card.kind === "preview" ? <PreviewSurface preview={card.preview} draft={draft} /> : null}
@@ -1424,12 +1334,14 @@ function FieldRenderer<K extends keyof TradeOsSettingsDraft>({
   value,
   isPersisted,
   onChange,
+  readOnly,
 }: {
   sectionId: string;
   field: SettingsFieldDefinition;
   value: TradeOsSettingsDraft[K];
   isPersisted: boolean;
   onChange: (key: K, value: TradeOsSettingsDraft[K]) => void;
+  readOnly: boolean;
 }) {
   const fieldId = `field-${sectionId}-${String(field.key)}`;
 
@@ -1437,7 +1349,7 @@ function FieldRenderer<K extends keyof TradeOsSettingsDraft>({
     return (
       <div id={fieldId} className="rounded-2xl border border-border/70 bg-muted/20 p-4">
         <div className="flex items-start gap-3">
-          <Checkbox checked={Boolean(value)} onCheckedChange={(checked) => onChange(field.key as K, Boolean(checked) as TradeOsSettingsDraft[K])} />
+          <Checkbox disabled={readOnly} checked={Boolean(value)} onCheckedChange={(checked) => onChange(field.key as K, Boolean(checked) as TradeOsSettingsDraft[K])} />
           <div className="space-y-1">
             <Label htmlFor={fieldId}>{field.label}</Label>
             <p className="text-sm text-muted-foreground">{!isPersisted ? "Product default; not yet saved for this organization. " : ""}{field.description}</p>
@@ -1452,6 +1364,7 @@ function FieldRenderer<K extends keyof TradeOsSettingsDraft>({
       <div id={fieldId} className="space-y-2">
         <Label htmlFor={`${fieldId}-input`}>{field.label}</Label>
         <Textarea
+          disabled={readOnly}
           id={`${fieldId}-input`}
           value={String(value)}
           onChange={(event) => onChange(field.key as K, event.target.value as TradeOsSettingsDraft[K])}
@@ -1467,6 +1380,7 @@ function FieldRenderer<K extends keyof TradeOsSettingsDraft>({
     return (
       <div id={fieldId}>
         <SelectField
+          disabled={readOnly}
           id={`${fieldId}-input`}
           label={field.label}
           value={String(value)}
@@ -1510,6 +1424,7 @@ function FieldRenderer<K extends keyof TradeOsSettingsDraft>({
     <div id={fieldId} className="space-y-2">
       <Label htmlFor={`${fieldId}-input`}>{field.label}</Label>
       <Input
+        disabled={readOnly}
         id={`${fieldId}-input`}
         value={String(value)}
         onChange={(event) => onChange(field.key as K, event.target.value as TradeOsSettingsDraft[K])}
