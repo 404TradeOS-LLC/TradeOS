@@ -1554,6 +1554,17 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     },
   },
   {
+    table: "payment_disputes",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "payment_disputes_owner_admin_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "payment_disputes_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S103 dispute dark slice (sandbox only, livemode fence off, portal-silent: no portal policy by design): forced-RLS policy inventory declared; behavioral coverage in app/tests/portalPayments.s103.test.ts, matrix cells pending.",
+  },
+  {
     table: "payment_refunds",
     rls: true,
     forceRls: true,
