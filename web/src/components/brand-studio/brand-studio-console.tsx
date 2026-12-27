@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useTransition } from "react";
+import { useEffect, useId, useState, useTransition } from "react";
 import type { ChangeEvent, DragEvent } from "react";
 import { revalidateOrgDataCache } from "@/app/actions/data-cache";
 import { removeSettingsAssetAction, uploadSettingsAssetAction } from "@/app/actions/settings";
@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SelectField } from "@/components/ui/select-field";
 import { Textarea } from "@/components/ui/textarea";
+import { createBrandStudioNavGuard } from "@/lib/brand-studio-nav-guard";
 import { clientFetch } from "@/lib/clientApi";
 import { validateSettingsAssetUpload } from "@/lib/settingsAssetUpload";
 import {
@@ -96,51 +97,29 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
     (item) => !["Define your service areas", "Add your email signature", "Add a cover image for branded documents"].includes(item),
   );
 
-  // Timestamp of a confirmed in-app leave, so the beforeunload prompt does
-  // not double-ask when that same navigation unloads the page.
-  const confirmedLeaveAtRef = useRef(0);
-
+  // Unsaved-changes guard: while dirty, every leave path confirms first —
+  // beforeunload (reload/close/external), in-app link clicks, browser
+  // history back/forward, and programmatic router navigation (which Next
+  // performs through history.pushState/replaceState). Cancelling any of
+  // them leaves the local draft intact. See lib/brand-studio-nav-guard.ts
+  // for the mechanism and its one residual (unmounts that bypass links,
+  // history, and the history API would need an app-wide router guard).
   useEffect(() => {
     if (!dirty) return;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (Date.now() - confirmedLeaveAtRef.current < 2000) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    // beforeunload never fires for client-side navigation, so in-app links
-    // (header, nav) would silently discard the draft. Capture-phase click
-    // interception runs before Next's Link handler; cancelling stops the
-    // navigation and leaves the draft intact. Hash-only section anchors,
-    // new-tab/modifier clicks, downloads, and external links are exempt
-    // (external same-tab leaves still hit beforeunload). Browser-history
-    // and programmatic navigation have no app-wide guard to hook yet.
-    const onDocumentClick = (event: MouseEvent) => {
-      if (event.defaultPrevented || event.button !== 0) return;
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (!(event.target instanceof Element)) return;
-      const anchor = event.target.closest<HTMLAnchorElement>("a[href]");
-      if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
-      let url: URL;
-      try {
-        url = new URL(anchor.href, window.location.href);
-      } catch {
-        return;
-      }
-      if (url.origin !== window.location.origin) return;
-      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
-      if (window.confirm("Leave Brand Studio and discard unsaved changes?")) {
-        confirmedLeaveAtRef.current = Date.now();
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    document.addEventListener("click", onDocumentClick, true);
-    return () => {
-      window.removeEventListener("beforeunload", onBeforeUnload);
-      document.removeEventListener("click", onDocumentClick, true);
-    };
+    const guard = createBrandStudioNavGuard({
+      location: window.location,
+      history: window.history,
+      confirm: (message) => window.confirm(message),
+      addWindowListener: (type, listener) => window.addEventListener(type, listener as EventListener),
+      removeWindowListener: (type, listener) => window.removeEventListener(type, listener as EventListener),
+      addDocumentClickListener: (listener) => document.addEventListener("click", listener, true),
+      removeDocumentClickListener: (listener) => document.removeEventListener("click", listener, true),
+      now: () => Date.now(),
+      setTimeout: (callback, ms) => window.setTimeout(callback, ms),
+      clearTimeout: (handle) => window.clearTimeout(handle as number),
+    });
+    guard.install();
+    return () => guard.dispose();
   }, [dirty]);
 
   async function saveAll() {

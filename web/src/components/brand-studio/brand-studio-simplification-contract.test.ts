@@ -52,10 +52,19 @@ test("Brand Studio is read-only for non-admins with a sticky dirty-aware save", 
   assert.match(source, /Read-only: Brand Studio can be changed by an owner or admin/);
   assert.match(source, /sticky bottom-4/);
   assert.match(source, /disabled=\{!canManageWorkspace \|\| !dirty \|\| isSaving/);
-  assert.match(source, /beforeunload/);
-  // In-app link navigation is guarded too (beforeunload misses it).
-  assert.match(source, /Leave Brand Studio and discard unsaved changes\?/);
-  assert.match(source, /document\.addEventListener\("click", onDocumentClick, true\)/);
+  // Unsaved-changes guard covers every leave path while dirty, not just
+  // beforeunload: in-app links, browser history, and programmatic router
+  // navigation (via history.pushState/replaceState). Behavior is pinned in
+  // lib/brand-studio-nav-guard.test.ts; here we pin the wiring.
+  const guard = await readSource("../../lib/brand-studio-nav-guard.ts");
+  assert.match(source, /createBrandStudioNavGuard\(\{/);
+  assert.match(source, /guard\.install\(\)/);
+  assert.match(source, /guard\.dispose\(\)/);
+  assert.match(guard, /Leave Brand Studio and discard unsaved changes\?/);
+  assert.match(guard, /"beforeunload"/);
+  assert.match(guard, /"popstate"/);
+  assert.match(guard, /history\.pushState = wrappedPushState/);
+  assert.match(guard, /history\.replaceState = wrappedReplaceState/);
   // A committed registry deletion reconciles the saved baseline, so it
   // does not leave the console reporting unsaved changes.
   assert.match(source, /setSavedSettings\(\(current\) => \{\s*const nextAssets = current\.assets\.filter/);
