@@ -336,7 +336,25 @@ export function buildHealthPayload(now: Date = new Date()): HealthPayload {
   };
 }
 
-export async function checkReadiness(now: Date = new Date()): Promise<ReadinessPayload> {
+// Coalesce concurrent readiness probes (Lane 8 sweep, Dec 26): /ready is
+// unauthenticated and automation polls it in bursts, but every call opened
+// its own transaction against the single-connection pool (the S094
+// contention shape) and paid the full retry ladder on failure. Callers
+// arriving while a probe is in flight share that probe's verdict; the
+// first caller's timestamp wins. Nothing is cached after the probe
+// settles, so a later call always re-probes — no stale "ready" window.
+let readinessInFlight: Promise<ReadinessPayload> | null = null;
+
+export function checkReadiness(now: Date = new Date()): Promise<ReadinessPayload> {
+  if (!readinessInFlight) {
+    readinessInFlight = runReadinessCheck(now).finally(() => {
+      readinessInFlight = null;
+    });
+  }
+  return readinessInFlight;
+}
+
+async function runReadinessCheck(now: Date): Promise<ReadinessPayload> {
   const startedAt = process.hrtime.bigint();
   const projectRef = resolveDatabaseProjectRef();
 
