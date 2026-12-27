@@ -53,7 +53,9 @@ test("Brand Studio exposes real file controls, uses the existing protected actio
   assert.match(source, /type="file"/);
   assert.match(source, /validateSettingsAssetUpload/);
   assert.match(source, /alt=\{\`\$\{slot\.label\} preview\`\}/);
-  assert.match(source, /Use image URL/);
+  // Lane F: external image-URL entry was write-only UI and is cut;
+  // stored URLs still round-trip in the profile PUT.
+  assert.doesNotMatch(source, /Use image URL/);
 });
 
 test("replacing an uploaded image remounts the slot preview instead of reusing the stale mounted image", () => {
