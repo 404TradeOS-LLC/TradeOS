@@ -40,9 +40,14 @@ describe("Proposal PDF saved-input layout", () => {
       createdAt: fixture.createdAt, signerName: null, signerEmail: null, signatureDataUrl: null, signedAt: null,
       project: fixture.project,
     };
+    // Header geometry only: with the cover on (the default), the cover's
+    // centered company/phone runs precede the header runs in the stream
+    // and the find() calls below would measure the cover, not the header.
+    // Cover-default behavior is covered by copperline-cover-accent and
+    // copperline-document-settings tests.
     const examples = [
-      { pdf: await renderEstimateProposalPdf(fixture, { ...options, brand: wrappedBrand, logoImage }), title: "CLIENT PROPOSAL" },
-      { pdf: await renderProjectProposalPdf(projectProposal, wrappedBrand, logoImage), title: "CLIENT PROPOSAL DRAFT" },
+      { pdf: await renderEstimateProposalPdf(fixture, { ...options, brand: wrappedBrand, logoImage, includeCover: false }), title: "CLIENT PROPOSAL" },
+      { pdf: await renderProjectProposalPdf(projectProposal, wrappedBrand, logoImage, { includeCover: false }), title: "CLIENT PROPOSAL DRAFT" },
     ];
     for (const { pdf, title } of examples) {
       const text = runs(pdf);
