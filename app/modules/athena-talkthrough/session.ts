@@ -121,13 +121,16 @@ const HOUR_SUGGESTIONS: Array<[RegExp, number]> = [
   [/countertop|sink/i, 3],
   [/vanit/i, 3],
   [/appliance/i, 2],
-  [/protect.*floor/i, 1],
+  [/protect[^;]{0,40}floor/i, 1],
   [/broom|sweep/i, 2],
   [/wallpaper/i, 3],
 ];
 
+// All user-input patterns below use bounded quantifiers (CodeQL
+// polynomial-ReDoS): digit/word/space runs are capped, so pathological
+// repetitions cannot force quadratic backtracking.
 function cleanClause(raw: string): string {
-  return raw.replace(/\s+/g, " ").replace(/^[-•\d.)\s]+/, "").trim().replace(/[.]$/, "");
+  return raw.replace(/\s+/g, " ").replace(/^[-•\d.)\s]{1,20}/, "").trim().replace(/[.]$/, "");
 }
 
 export class TalkthroughSession {
@@ -165,15 +168,15 @@ export class TalkthroughSession {
     this.turnCount += 1;
     this.refusal = null;
     this.refusalBlocksConfirm = true;
-    if (/\byou (pick|decide|choose).*(price|total|rate)\b/i.test(text)) {
+    if (/\byou (pick|decide|choose)[^.]{0,80}?(price|total|rate)\b/i.test(text)) {
       this.refusal = "I won't invent a price — give me your rate or a total and I'll build it instantly.";
       return this.review();
     }
-    const rate = text.match(/\$\s?(\d+(?:\.\d{1,2})?)\s*(?:\/\s*hr|per hour|an hour)/i);
+    const rate = text.match(/\$\s?(\d{1,6}(?:\.\d{1,2})?)\s{0,3}(?:\/\s{0,3}hr|per hour|an hour)/i);
     if (rate) { this.ratePerHour = Number(rate[1]); this.rateProvenance = "contractor"; }
-    const customer = text.match(/\bfor\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)/i);
+    const customer = text.match(/\bfor\s{1,3}([A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30}){1,3})/i);
     if (customer && !this.customerName) this.customerName = customer[1];
-    const address = text.match(/\b(\d+\s+[A-Z][\w ]*?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd)\b[^,;]*)/);
+    const address = text.match(/\b(\d{1,6}\s{1,3}(?:[A-Za-z0-9]{1,30}\s{1,3}){0,6}(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd)\b[^,;]{0,40})/);
     if (address && !this.address) this.address = address[1].trim();
 
     // Scope clauses: after the first ':' if present, split on ; or newline.
@@ -181,9 +184,9 @@ export class TalkthroughSession {
     for (const raw of scopePart.split(/[;\n]+/)) {
       const clause = cleanClause(raw);
       if (clause.length < 4) continue;
-      if (/^(demo|cleanout only|labor only|owner.*dumpster|helper)\b/i.test(clause) && !/\d/.test(clause)) continue;
-      const stated = clause.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b/i);
-      const description = clause.replace(/\(?\d+(?:\.\d+)?\s*(?:hours?|hrs?)\)?/i, "").replace(/\s+/g, " ").trim()
+      if (/^(demo|cleanout only|labor only|owner[^;]{0,40}dumpster|helper)\b/i.test(clause) && !/\d/.test(clause)) continue;
+      const stated = clause.match(/(\d{1,6}(?:\.\d{1,2})?)\s{0,3}(?:hours?|hrs?|h)\b/i);
+      const description = clause.replace(/\(?\d{1,6}(?:\.\d{1,2})?\s{0,3}(?:hours?|hrs?)\)?/i, "").replace(/\s+/g, " ").trim()
         .replace(/^./, (c) => c.toUpperCase());
       if (stated) {
         this.lines.push({ description, hours: Number(stated[1]), hoursProvenance: "contractor" });
@@ -215,7 +218,7 @@ export class TalkthroughSession {
     this.turnCount += 1;
     this.refusal = null;
     this.refusalBlocksConfirm = true;
-    if (/\bsend\s+(it|this|the estimate|to\b)/i.test(text)) {
+    if (/\bsend\s{1,3}(it|this|the estimate|to\b)/i.test(text)) {
       // Send gate is contractor-only, from the proposal after review.
       // Talk-through never sends, finalizes, or invoices.
       this.refusal = "Nothing is sent from talk-through — sending is yours, from the proposal after you review the draft.";
@@ -224,13 +227,13 @@ export class TalkthroughSession {
     }
     // Blocker answers can arrive as one chat utterance, same parsers as
     // the scope dump: "John Crowell, 7927 S Sweetleaf St, $30/hr".
-    const rate = text.match(/\$\s?(\d+(?:\.\d{1,2})?)\s*(?:\/\s*hr|per hour|an hour)/i);
+    const rate = text.match(/\$\s?(\d{1,6}(?:\.\d{1,2})?)\s{0,3}(?:\/\s{0,3}hr|per hour|an hour)/i);
     if (rate) { this.ratePerHour = Number(rate[1]); this.rateProvenance = "contractor"; }
-    const customer = text.match(/\bfor\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)/i);
+    const customer = text.match(/\bfor\s{1,3}([A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30}){1,3})/i);
     if (customer && !this.customerName) this.customerName = customer[1];
-    const address = text.match(/\b(\d+\s+[A-Z][\w ]*?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd)\b[^,;]*)/);
+    const address = text.match(/\b(\d{1,6}\s{1,3}(?:[A-Za-z0-9]{1,30}\s{1,3}){0,6}(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd)\b[^,;]{0,40})/);
     if (address && !this.address) this.address = address[1].trim();
-    const remove = text.match(/remove\s+(.+?)\s+entirely/i) ?? text.match(/take\s+(.+?)\s+out\s+completely/i);
+    const remove = text.match(/remove\s{1,3}([a-z][a-z -]{0,60}?)\s{1,3}entirely/i) ?? text.match(/take\s{1,3}([a-z][a-z -]{0,60}?)\s{1,3}out\s{1,3}completely/i);
     if (remove) {
       const term = remove[1].trim().toLowerCase();
       this.removedTerms.push(term);
@@ -240,10 +243,10 @@ export class TalkthroughSession {
       // (a surviving "protect floor from wallpaper dust" line keeps its
       // work but must not carry the term into the write plan).
       const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const subject = new RegExp(`(^|\\b(remove|removal of)\\s+)${escaped}\\b|\\b${escaped}\\s+(removal|remove)\\b`, "i");
+      const subject = new RegExp(`(^|\\b(remove|removal of)\\s{1,3})${escaped}\\b|\\b${escaped}\\s{1,3}(removal|remove)\\b`, "i");
       const scrub = (value: string) =>
         value.replace(new RegExp(escaped, "gi"), "")
-          .replace(/\s{2,}/g, " ").replace(/\s+([,.;])/g, "$1").trim();
+          .replace(/\s+/g, " ").replace(/ ([,.;])/g, "$1").trim();
       this.lines = this.lines
         .filter((l) => !subject.test(l.description))
         .map((l) => ({ ...l, description: scrub(l.description) }))
@@ -252,7 +255,7 @@ export class TalkthroughSession {
         .filter((e) => e.toLowerCase() !== term)
         .map(scrub).filter(Boolean);
     }
-    const exclude = text.match(/exclude\s+([a-z][a-z ]*?)(?:\s+and\b|[.;]|$)/i);
+    const exclude = text.match(/exclude\s{1,3}([a-z][a-z -]{0,60}?)(?:\s{1,3}and\b|[.;]|$)/i);
     if (exclude && !remove) {
       const term = exclude[1].trim();
       this.lines = this.lines.filter((l) => !l.description.toLowerCase().includes(term.toLowerCase()));
@@ -260,13 +263,13 @@ export class TalkthroughSession {
         this.exclusions.push(term.replace(/^./, (c) => c.toUpperCase()));
       }
     }
-    const edit = text.match(/([a-z][a-z ]*?)\s+(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/i);
+    const edit = text.match(/([a-z][a-z -]{0,60}?)\s{1,3}(\d{1,6}(?:\.\d{1,2})?)\s{0,3}(?:hours?|hrs?)\b/i);
     if (edit && !/make it/i.test(edit[1])) {
       const key = edit[1].trim().toLowerCase().split(" ").pop()!;
       const line = this.lines.find((l) => l.description.toLowerCase().includes(key));
       if (line) { line.hours = Number(edit[2]); line.hoursProvenance = "contractor"; }
     }
-    const makeIt = text.match(/make it\s+\$?\s?([\d,]+(?:\.\d{1,2})?)/i);
+    const makeIt = text.match(/make it\s{1,3}\$?\s?([\d,]{1,12}(?:\.\d{1,2})?)/i);
     if (makeIt && !this.manualDiscountEnabled) {
       // Same dark gate as the builder API (Lane A): chat must not set
       // discount money while ESTIMATE_MANUAL_DISCOUNT_ENABLED is off.
@@ -284,7 +287,7 @@ export class TalkthroughSession {
       if (!resolved.ok) { this.refusal = resolved.message; this.refusalBlocksConfirm = false; }
       else { this.discountAmount = resolved.discountAmount; this.manualStatedTotal = resolved.manualStatedTotal; }
     }
-    if (/\byou (pick|decide|choose).*(price|total|rate)\b/i.test(text)) {
+    if (/\byou (pick|decide|choose)[^.]{0,80}?(price|total|rate)\b/i.test(text)) {
       this.refusal = "I won't invent a price — give me your rate or a total and I'll build it instantly.";
     }
     return this.review();

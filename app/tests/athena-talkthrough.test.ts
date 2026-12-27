@@ -108,6 +108,19 @@ describe("athena talk-through: Crowell end-to-end (synthetic)", () => {
     expect(review.total).toBe(120);
   });
 
+  it("pathological repetitions do not hang the bounded parsers (CodeQL ReDoS)", () => {
+    const s = new TalkthroughSession({ customerName: "Synthetic Customer", address: "1 Example St", ratePerHour: 30 });
+    const started = Date.now();
+    // Shapes CodeQL flagged: long '0' runs, 'remove '/'take ' + space runs,
+    // 'exclude a' + space runs, and a letter + space runs before hours.
+    s.scopeDump(`Demo only: carpet ${"0".repeat(50_000)}; broom sweep`);
+    s.adjust(`remove ${" ".repeat(50_000)}wallpaper`);
+    s.adjust(`take ${"  ".repeat(25_000)}wallpaper`);
+    s.adjust(`exclude a${" ".repeat(50_000)}`);
+    s.adjust(`a${" ".repeat(50_000)}5`);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
   it("flag defaults OFF, exact true only", () => {
     expect(isTalkthroughEnabled({} as NodeJS.ProcessEnv)).toBe(false);
     expect(isTalkthroughEnabled({ ATHENA_TALKTHROUGH_ESTIMATE_ENABLED: "1" } as NodeJS.ProcessEnv)).toBe(false);
