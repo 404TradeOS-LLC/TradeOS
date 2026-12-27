@@ -36,6 +36,7 @@ function fakeNote(overrides: Partial<NoteRow> = {}): NoteRow {
     mentionsJson: null,
     reactionsJson: null,
     resolvedAt: null,
+    clientMutationId: null,
     createdAt: new Date("2026-08-01T00:00:00Z"),
     updatedAt: new Date("2026-08-01T00:00:00Z"),
     ...overrides,

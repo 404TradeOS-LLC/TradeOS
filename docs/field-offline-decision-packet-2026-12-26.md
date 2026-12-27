@@ -114,9 +114,13 @@ nothing deployed, gate stays OFF and hard-off in production.
    photos not queued. Conflicts park-and-review (existing outbox
    parked/stale surfacing with body + discard); no last-writer-wins.
 2. Server dedupe **built dark**: `Comment.clientMutationId` in
-   schema.prisma, additive migration **staged, not applied** at
-   `docs/staged-migrations/20261226120000_add_comment_client_mutation_id/`
-   (unique `(org_id, client_mutation_id)`; NULLs unaffected). Job-note
+   schema.prisma, additive migration at
+   `app/prisma/migrations/20261226120000_add_comment_client_mutation_id/`
+   (unique `(org_id, client_mutation_id)`; NULLs unaffected). CI repair
+   2026-12-27 moved it in-branch from `docs/staged-migrations/`: with the
+   field in schema.prisma but no tracked migration, every comment query
+   failed against a migrated database (107 integration failures). It is
+   **not applied** anywhere; the PR stays draft + do-not-merge. Job-note
    API accepts optional `clientMutationId`, replays return the existing
    note (200), concurrent-flush P2002 returns the winner. Flush threads
    the outbox entry's id through. Online note path unchanged (no id).
@@ -126,6 +130,5 @@ nothing deployed, gate stays OFF and hard-off in production.
 4. Honest banner already in slice: only notes queue; everything else
    states it needs a connection.
 
-Billy clicks (later, in order): approve moving staged migration into
-`app/prisma/migrations/` + staging apply; staging airplane-mode proof;
-production-environment approval. No clicks needed tonight.
+Billy clicks (later, in order): approve undraft/merge + staging apply;
+staging airplane-mode proof; production-environment approval.

@@ -23,6 +23,7 @@ function createFakeCrmService(): JobAddNoteToolDeps["crm"] {
         mentionsJson: null,
         reactionsJson: null,
         resolvedAt: null,
+        clientMutationId: null,
         createdAt: new Date("2026-08-11T00:00:00.000Z"),
         updatedAt: new Date("2026-08-11T00:00:00.000Z"),
       })
