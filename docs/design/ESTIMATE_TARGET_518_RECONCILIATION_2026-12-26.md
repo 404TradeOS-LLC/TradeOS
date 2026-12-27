@@ -57,3 +57,17 @@ estimator Add, snapshot at insertion, Athena advisory dark/ask-first
    after serving returns (Jan 23, 2027) or local signed-in synthetic.
 3. Frame-ID census for custom-item/full-review TARGET frames once page
    14 can be read or IDs supplied.
+
+## Update — same night, Forge recommendations proceeded (recorded)
+
+- **D1 built dark**: picker already showed incompatible items disabled
+  with reasons; now compatible options sort first (stable) and
+  near-matches read "Do not substitute — <reason>"
+  (`orderMappingPickerOptions` / `nearMatchDetail`, unit-tested).
+  Selection rules unchanged.
+- **D2 built dark**: custom-item unit field offers a datalist of
+  canonical units (`CUSTOM_UNIT_SUGGESTIONS`); free text still allowed.
+  Server-side normalization remains later work.
+- **D3 not built**: third attestation is a new persisted finalize gate;
+  recommendation stands — only if Billy wants finalize to require it.
+- **D4 kept**: TARGET stays TARGET until 1440/390 browser evidence.

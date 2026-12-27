@@ -14,6 +14,8 @@ import type { CostbookAssembly } from "@/lib/costbook-api";
 import type { CostItemCatalogRecord } from "@/components/costbook/cost-item-catalog-actions";
 import {
   assessCostItemMapping,
+  nearMatchDetail,
+  orderMappingPickerOptions,
   buildStarterCatalogFacets,
   collectPagedCatalogItems,
   DEFAULT_STARTER_CATALOG_FILTERS,
@@ -735,11 +737,11 @@ export function CostItemSearchPicker({ initialOptions, valueId, valueItem, compo
     <Search className="pointer-events-none absolute left-3 top-2.5 z-10 size-4 text-muted-foreground" aria-hidden="true" />
     <Input role="combobox" aria-label="Search Cost Items" aria-expanded={open} aria-controls={resultsId} autoComplete="off" className="pl-9" placeholder="Search code or name…" value={displayValue} disabled={disabled} onFocus={() => setOpen(true)} onBlur={() => window.setTimeout(() => setOpen(false), 150)} onChange={(event) => { setEditing(true); setQuery(event.target.value); if (valueId) onSelect(null); setOpen(true); }} />
     {open && !disabled ? <div id={resultsId} role="listbox" className="absolute z-30 mt-1 max-h-64 w-full min-w-[280px] overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg">
-      {loading ? <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" aria-hidden="true" />Searching…</div> : searchError ? <p role="alert" className="px-3 py-2 text-xs text-destructive">Cost Items could not be loaded. Try searching again.</p> : options.length === 0 ? <p className="px-3 py-2 text-xs text-muted-foreground">No active Cost Items found.</p> : options.map((item) => {
+      {loading ? <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" aria-hidden="true" />Searching…</div> : searchError ? <p role="alert" className="px-3 py-2 text-xs text-destructive">Cost Items could not be loaded. Try searching again.</p> : orderMappingPickerOptions(component, options).length === 0 ? <p className="px-3 py-2 text-xs text-muted-foreground">No active Cost Items found.</p> : orderMappingPickerOptions(component, options).map((item) => {
         const assessment = component ? assessCostItemMapping(component, item) : null;
         const unavailable = unavailableIds.has(item.id);
         const selectable = !unavailable && (assessment?.compatible ?? true);
-        const detail = unavailable ? "Already mapped to another slot" : assessment && !assessment.compatible ? assessment.reasons.join(" · ") : `${item.unitOfMeasure}${assessment ? ` · ${assessment.kind}` : ""}`;
+        const detail = unavailable ? "Already mapped to another slot" : component && assessment && !assessment.compatible ? nearMatchDetail(assessment.reasons) : `${item.unitOfMeasure}${assessment ? ` · ${assessment.kind}` : ""}`;
         return <button key={item.id} role="option" aria-selected={item.id === valueId} type="button" disabled={!selectable} className="grid w-full gap-0.5 rounded-sm px-3 py-2 text-left text-sm hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50" onMouseDown={(event) => event.preventDefault()} onClick={() => { onSelect(item); setQuery(""); setEditing(false); setOpen(false); }}><span className="font-medium text-foreground">{item.code} · {item.name}</span><span className="text-xs text-muted-foreground">{detail}</span></button>;
       })}
     </div> : null}

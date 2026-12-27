@@ -61,6 +61,30 @@ export function assessCostItemMapping(component: StarterCatalogComponent, item: 
   };
 }
 
+/**
+ * D1 (2026-12-26): near-matches stay visible in the mapping picker,
+ * greyed and unselectable, with the incompatibility reason — teaching
+ * do-not-substitute (e.g. a 104-5/8 stud is not a 92-5/8 stud) without
+ * allowing selection. Compatible options sort first; relative order
+ * within each group is the server search order (stable).
+ */
+export function orderMappingPickerOptions<T extends CostItemCatalogRecord>(
+  component: StarterCatalogComponent | undefined,
+  options: readonly T[],
+): T[] {
+  if (!component) return [...options];
+  const compatible: T[] = [];
+  const nearMatch: T[] = [];
+  for (const item of options) {
+    (assessCostItemMapping(component, item).compatible ? compatible : nearMatch).push(item);
+  }
+  return [...compatible, ...nearMatch];
+}
+
+export function nearMatchDetail(reasons: readonly string[]): string {
+  return `Do not substitute — ${reasons.join(" · ")}`;
+}
+
 export function normalizeUnit(value: string): AssemblyCatalogUnit | null {
   const normalized = value.trim().toUpperCase().replace(/[._-]/g, " ").replace(/\s+/g, " ");
   const aliases: Record<string, AssemblyCatalogUnit> = {

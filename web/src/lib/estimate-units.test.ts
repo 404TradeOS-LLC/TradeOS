@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isHourlyUnitOfMeasure } from "./estimate-units.ts";
+import { CUSTOM_UNIT_SUGGESTIONS, isHourlyUnitOfMeasure } from "./estimate-units.ts";
 
 // Regression: the org default labor rate is a per-hour rate, so it may
 // only price hourly lines. A non-hourly labor line (SF, DAY, EA, …) needs
@@ -17,4 +17,10 @@ test("non-hourly units are not hourly", () => {
   for (const unit of ["SF", "DAY", "day", "EA", "each", "GAL", "LF", "HRS", ""]) {
     assert.equal(isHourlyUnitOfMeasure(unit), false, unit || "(empty)");
   }
+});
+
+test("D2 unit suggestions are canonical, unique, and include EA/HR", () => {
+  assert.equal(new Set(CUSTOM_UNIT_SUGGESTIONS).size, CUSTOM_UNIT_SUGGESTIONS.length);
+  assert.ok(CUSTOM_UNIT_SUGGESTIONS.includes("EA"));
+  assert.ok(CUSTOM_UNIT_SUGGESTIONS.includes("HR"));
 });

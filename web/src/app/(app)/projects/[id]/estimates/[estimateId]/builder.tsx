@@ -31,7 +31,7 @@ import { PriceDelta } from "@/components/motion/price-delta";
 import { nextRecalculationSnapshot, toMinorUnits } from "@/lib/motion/price-delta";
 import type { RecalculationSnapshot } from "@/lib/motion/price-delta";
 import { groupSavedDirectCosts } from "@/lib/estimate-direct-costs";
-import { isHourlyUnitOfMeasure } from "@/lib/estimate-units";
+import { CUSTOM_UNIT_SUGGESTIONS, isHourlyUnitOfMeasure } from "@/lib/estimate-units";
 import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { applyChecklistAttestation, applyChecklistValue, lineIntentFingerprint, mergeChecklistFieldsWrittenSince, resolveLineIntent, type ChecklistField, type LineIntent } from "@/lib/estimate-builder-save-state";
@@ -2494,7 +2494,10 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
           </Button>
           <div className="space-y-1.5">
             <Label className="leading-5" htmlFor="custom-unit">Unit</Label>
-            <Input className="h-11 lg:h-8" id="custom-unit" value={custom.unitOfMeasure} onChange={(e) => setCustom({ ...custom, unitOfMeasure: e.target.value })} />
+            <Input className="h-11 lg:h-8" id="custom-unit" list="custom-unit-suggestions" value={custom.unitOfMeasure} onChange={(e) => setCustom({ ...custom, unitOfMeasure: e.target.value })} />
+            <datalist id="custom-unit-suggestions">
+              {CUSTOM_UNIT_SUGGESTIONS.map((unit) => <option key={unit} value={unit} />)}
+            </datalist>
           </div>
           <div className="space-y-1.5">
             <Label className="leading-5" htmlFor="custom-section">Section</Label>
