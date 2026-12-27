@@ -168,9 +168,16 @@ export const estimateEngineController = {
 
   async updateEstimate(req: Request, res: Response) {
     const auth = requirePermissions(req, ["crm.write"]);
+    // Manual discount/stated-total money (Lane A): finite and inside
+    // the Decimal(14,2) column bound — z.coerce alone would accept
+    // the string "Infinity" (Lane B finding). The service re-checks
+    // for non-HTTP callers and owns the over-discount refusal.
+    const manualMoney = z.coerce.number().finite().min(0).max(999_999_999_999.99);
     const schema = z.object({
       overheadPct: z.coerce.number().min(0).max(999.99).optional(),
       taxPct: z.coerce.number().min(0).max(100).optional(),
+      discountAmount: manualMoney.nullable().optional(),
+      manualStatedTotal: manualMoney.nullable().optional(),
       exclusionsReviewed: z.boolean().optional(),
       priceSourcesReviewed: z.boolean().optional(),
     }).refine((value) => Object.keys(value).length > 0, { message: "At least one estimate setting is required" });

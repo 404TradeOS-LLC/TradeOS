@@ -225,6 +225,33 @@ describe("estimateEngineController", () => {
     expect(res.json).toHaveBeenCalledWith({ id: "estimate-1", exclusionsReviewedAt: "2026-11-23T12:00:00.000Z" });
   });
 
+  // Lane A: manual discount/stated-total money must be finite and
+  // Decimal(14,2)-bounded at the HTTP boundary — z.coerce would
+  // otherwise accept the string "Infinity" (Lane B finding).
+  it.each([
+    [{ discountAmount: "Infinity" }],
+    [{ discountAmount: Number.POSITIVE_INFINITY }],
+    [{ discountAmount: Number.NaN }],
+    [{ discountAmount: -10 }],
+    [{ discountAmount: 1_000_000_000_000 }],
+    [{ manualStatedTotal: "Infinity" }],
+    [{ manualStatedTotal: -800 }],
+  ])("rejects unusable manual discount money %j", async (body) => {
+    const req = buildRequest("dispatcher", body);
+    await expect(estimateEngineController.updateEstimate(req, buildResponse())).rejects.toThrow();
+    expect(updateEstimateMock).not.toHaveBeenCalled();
+  });
+
+  it("passes a manual stated total through the authenticated route", async () => {
+    updateEstimateMock.mockResolvedValue({ id: "estimate-1", discountAmount: 10, totalPrice: 800 });
+    recordMock.mockResolvedValue({});
+    const req = buildRequest("dispatcher", { manualStatedTotal: 800 });
+    const res = buildResponse();
+    await estimateEngineController.updateEstimate(req, res);
+    expect(updateEstimateMock).toHaveBeenCalledWith({ estimateId: "estimate-1", orgId: "org-1", manualStatedTotal: 800 });
+    expect(res.json).toHaveBeenCalledWith({ id: "estimate-1", discountAmount: 10, totalPrice: 800 });
+  });
+
   it("rejects a pricing mode without its matching percentage", async () => {
     const req = buildRequest("dispatcher", { mode: "markup" });
     await expect(estimateEngineController.setPricingMode(req, buildResponse())).rejects.toThrow(/markupPct is required/);

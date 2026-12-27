@@ -20,6 +20,11 @@ export function ProposalInvestment({ proposal }: { proposal: ProposalInvestmentS
             ? `${formatCurrency(display.low)} – ${formatCurrency(display.high)}`
             : "Not set"}
       </div>
+      {(proposal.sendSnapshot?.discountAmount ?? 0) > 0 ? (
+        <div className="mt-1 text-xs text-muted-foreground">
+          Includes Discount -{formatCurrency(proposal.sendSnapshot?.discountAmount)}
+        </div>
+      ) : null}
       {labels.map((label) => (
         <div key={label} className="mt-1 text-xs text-muted-foreground">
           {label}

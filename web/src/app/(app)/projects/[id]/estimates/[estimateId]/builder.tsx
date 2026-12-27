@@ -518,7 +518,10 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
           appliedPricingPolicyId: estimate.appliedPricingPolicyId,
           dismissed: markupPromptDismissed,
         });
-        if (!prompt.show) return null;
+        // Lane A: a manual discount/stated total means the contractor
+        // already stated the price — the 0%-markup prompt must not
+        // push a one-tap change that breaks the stated total.
+        if (!prompt.show || (estimate.discountAmount ?? 0) > 0) return null;
         const policy = prompt.policySuggestion;
         return (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm" role="status" aria-label="Markup prompt">
@@ -1094,6 +1097,12 @@ function EstimateStageFlow({
                 </span>
                 <span className="font-mono tabular-nums">{formatCurrency(runningTotals.grossProfit)}</span>
               </div>
+              {(estimate.discountAmount ?? 0) > 0 ? (
+                <div className="mt-2 flex items-center justify-between gap-4 text-sm">
+                  <span className="text-muted-foreground">Discount</span>
+                  <span className="font-mono tabular-nums">-{formatCurrency(estimate.discountAmount ?? 0)}</span>
+                </div>
+              ) : null}
               <div className="mt-2 flex items-center justify-between gap-4 text-sm">
                 <span className="text-muted-foreground">Pre-tax total</span>
                 <span className="font-mono tabular-nums">{formatCurrency(runningTotals.preTaxTotalPrice)}</span>
@@ -1107,6 +1116,14 @@ function EstimateStageFlow({
                 <span className="text-2xl font-semibold tabular-nums text-primary">{formatCurrency(runningTotals.totalPrice)}</span>
               </div>
               <p className="mt-2 text-sm text-muted-foreground">{formatPercent(runningTotals.marginPct)} gross margin · {runningTotals.lineItemCount} line items</p>
+              {estimate.manualStatedTotal != null ? (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Stated total (before tax) {formatCurrency(estimate.manualStatedTotal)}
+                  {estimate.manualStatedTotalVariance != null && estimate.manualStatedTotalVariance !== 0
+                    ? ` · variance ${formatCurrency(estimate.manualStatedTotalVariance)} — lines or pricing changed after the total was stated; re-enter the stated total in the Price step to re-derive the discount`
+                    : " · variance $0.00"}
+                </p>
+              ) : null}
               {estimate.pricingBasis === "stated-total" ? (
                 <p className="mt-2 text-sm text-muted-foreground">
                   {OWNER_STATED_LABEL}
@@ -2986,6 +3003,23 @@ function PricingPanel({
     setLastServerOverhead(synced.lastServer);
   }
   const [tax, setTax] = useState(String(estimate.taxPct ?? 0));
+  // Manual discount / stated total (Lane A). Server flag gates the
+  // field; an existing discount always shows so it can be cleared.
+  const discountAmount = estimate.discountAmount ?? 0;
+  const showManualDiscount = Boolean(estimate.manualDiscountEnabled) || discountAmount > 0;
+  const [discountInput, setDiscountInput] = useState(discountAmount > 0 ? String(discountAmount) : "");
+  const [statedTotalInput, setStatedTotalInput] = useState(
+    estimate.manualStatedTotal != null ? String(estimate.manualStatedTotal) : "",
+  );
+  const [lastServerDiscount, setLastServerDiscount] = useState(discountAmount);
+  if (discountAmount !== lastServerDiscount) {
+    // Adopt the confirmed server discount when the editor still shows
+    // the previous server value (pristine); unsaved typing is kept.
+    if (discountInput === (lastServerDiscount > 0 ? String(lastServerDiscount) : "")) {
+      setDiscountInput(discountAmount > 0 ? String(discountAmount) : "");
+    }
+    setLastServerDiscount(discountAmount);
+  }
   const [error, setError] = useState<string | null>(null);
   const grossProfit = (estimate.preTaxTotalPrice ?? estimate.totalPrice - (estimate.taxAmount ?? 0)) - (estimate.costAfterOverhead ?? estimate.subtotalCost * (1 + estimate.overheadPct / 100));
   const costAfterOverhead = estimate.costAfterOverhead ?? estimate.subtotalCost * (1 + estimate.overheadPct / 100);
@@ -3080,6 +3114,48 @@ function PricingPanel({
     onError: (err) => setError(err instanceof Error ? err.message : "Failed to update estimate settings"),
   });
 
+  const updateManualDiscount = useMutation({
+    mutationFn: (body: { discountAmount?: number | null; manualStatedTotal?: number | null }) =>
+      clientFetch<Estimate>(`/estimates/${estimateId}`, { method: "PATCH", body: JSON.stringify(body) }),
+    onMutate: () => ({
+      previousTotalMinor: toMinorUnits(estimate.totalPrice),
+      pricingGuard: pricingFreshnessFor(estimateId).beginPricing({
+        ...estimateChecklistWriteStamps.get(estimateId),
+      }),
+    }),
+    onSuccess: (updated, _variables, context) => {
+      if (context && pricingFreshnessFor(estimateId).shouldApplyPricingResponse(context.pricingGuard)) {
+        queryClient.setQueryData<EstimateDetail>(["estimate", estimateId], (current) =>
+          reconcileEstimatePricingResponse(
+            current,
+            updated,
+            context.pricingGuard,
+            estimateChecklistWriteStamps.get(estimateId),
+          ),
+        );
+      }
+      setError(null);
+      onUpdated("Discount updated", context?.previousTotalMinor);
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : "Failed to update discount"),
+  });
+  const applyDiscountInput = () => {
+    const value = Number(discountInput);
+    if (discountInput.trim() === "" || !Number.isFinite(value) || value < 0) {
+      setError("Enter a discount of $0 or more. Negative discounts (surcharges) are not supported — use markup to raise the price.");
+      return;
+    }
+    updateManualDiscount.mutate({ discountAmount: value });
+  };
+  const applyStatedTotalInput = () => {
+    const value = Number(statedTotalInput);
+    if (statedTotalInput.trim() === "" || !Number.isFinite(value) || value < 0) {
+      setError("Enter a stated total of $0 or more (before tax).");
+      return;
+    }
+    updateManualDiscount.mutate({ manualStatedTotal: value });
+  };
+
   return (
     <Card>
       <CardHeader>
@@ -3144,6 +3220,57 @@ function PricingPanel({
             A tax rate is set, but no estimate line is marked taxable. Tax will calculate to $0.00 until you mark the applicable line items as taxable.
           </p>
         ) : null}
+        {showManualDiscount ? (
+          <div className="space-y-3 rounded-lg border border-border/70 p-3" aria-label="Manual discount">
+            <div>
+              <p className="text-sm font-medium">Discount / stated total</p>
+              <p className="text-xs text-muted-foreground">
+                Lines and hours stay as entered. Enter a discount, or state the total you quoted
+                (before tax{estimate.taxPct ? "; tax is added on top" : ""}) and the discount is derived.
+                The customer sees it as &ldquo;Discount&rdquo;.
+              </p>
+            </div>
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span className="text-muted-foreground">Sell price before discount</span>
+              <span className="font-mono tabular-nums">{formatCurrency(preTaxTotalPrice + discountAmount)}</span>
+            </div>
+            {discountAmount > 0 ? (
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span className="text-muted-foreground">Discount</span>
+                <span className="font-mono tabular-nums">-{formatCurrency(discountAmount)}</span>
+              </div>
+            ) : null}
+            {estimate.manualStatedTotal != null ? (
+              <p className="text-xs text-muted-foreground">
+                Stated total (before tax) {formatCurrency(estimate.manualStatedTotal)}
+                {estimate.manualStatedTotalVariance != null && estimate.manualStatedTotalVariance !== 0
+                  ? ` · variance ${formatCurrency(estimate.manualStatedTotalVariance)} — lines or pricing changed after the total was stated`
+                  : " · variance $0.00"}
+              </p>
+            ) : null}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="discount-value">Discount $</Label>
+                <Input id="discount-value" type="number" min="0" step="0.01" inputMode="decimal" value={discountInput} onChange={(e) => setDiscountInput(e.target.value)} disabled={!isDraft} placeholder="0.00" />
+                <Button type="button" variant="outline" onClick={applyDiscountInput} disabled={!isDraft || updateManualDiscount.isPending}>
+                  {updateManualDiscount.isPending ? "Applying…" : "Apply discount"}
+                </Button>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="stated-total-value">Stated total $ (before tax)</Label>
+                <Input id="stated-total-value" type="number" min="0" step="0.01" inputMode="decimal" value={statedTotalInput} onChange={(e) => setStatedTotalInput(e.target.value)} disabled={!isDraft} placeholder="0.00" />
+                <Button type="button" variant="outline" onClick={applyStatedTotalInput} disabled={!isDraft || updateManualDiscount.isPending}>
+                  {updateManualDiscount.isPending ? "Applying…" : "Apply stated total"}
+                </Button>
+              </div>
+            </div>
+            {discountAmount > 0 ? (
+              <Button type="button" variant="ghost" onClick={() => updateManualDiscount.mutate({ discountAmount: 0 })} disabled={!isDraft || updateManualDiscount.isPending}>
+                Clear discount
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         <div className="rounded-lg border border-border/70 bg-muted/20 p-3 text-sm">
           <div className="flex items-center justify-between gap-3">
             <span className="text-muted-foreground">Current gross profit</span>
@@ -3157,6 +3284,12 @@ function PricingPanel({
             <span className="text-muted-foreground">Current markup</span>
             <span className="font-medium">{formatPercent(currentMarkupPct)}</span>
           </div>
+          {discountAmount > 0 ? (
+            <div className="mt-2 flex items-center justify-between gap-3">
+              <span className="text-muted-foreground">Discount</span>
+              <span className="font-medium">-{formatCurrency(discountAmount)}</span>
+            </div>
+          ) : null}
           <div className="mt-2 flex items-center justify-between gap-3 border-t border-border/70 pt-2">
             <span className="text-muted-foreground">Pre-tax total</span>
             <span className="font-medium">{formatCurrency(preTaxTotalPrice)}</span>

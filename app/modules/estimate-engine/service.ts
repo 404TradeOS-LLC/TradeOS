@@ -15,6 +15,13 @@ import {
   parseOwnerStatedClauseIndex,
 } from "./statedTotal";
 import { parseScopeItemsForStatedTotal } from "../ai-estimate-assist/scopeItems";
+import {
+  isManualDiscountEnabled,
+  manualDiscountRefusal,
+  manualStatedTotalVariance,
+  normalizeManualMoney,
+  resolveManualDiscount,
+} from "./manualDiscount";
 import { canTransitionEstimateStatus, legacyEstimateStatusMap, normalizeEstimateStatus } from "../../domain";
 import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, buildUpdatedAtRange, QueuePage } from "../shared/pagination";
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
@@ -374,6 +381,10 @@ export class EstimateEngineService {
         // checklist again like any duplicate.
         pricingBasis: isEstimatePricingBasis(source.pricingBasis) ? source.pricingBasis : "catalog",
         statedTotal: source.statedTotal ?? null,
+        // Manual discount (Lane A) copies with the pricing it adjusts,
+        // anchor included, so the duplicate foots to the same total.
+        discountAmount: source.discountAmount ?? 0,
+        manualStatedTotal: source.manualStatedTotal ?? null,
         // S081: the duplicate copies the pricing values, so the applied-
         // policy snapshot that describes them copies too.
         appliedPricingPolicyId: source.appliedPricingPolicyId ?? null,
@@ -615,6 +626,63 @@ export class EstimateEngineService {
         data.appliedPricingPolicyAt = null;
       }
     }
+    // Manual discount / stated total (Lane A). Distinct from the
+    // Athena stated-total path: the contractor enters a discount or
+    // a desired pre-tax total in the builder; lines/hours are
+    // untouched. Setting money is dark behind
+    // ESTIMATE_MANUAL_DISCOUNT_ENABLED; clearing always works so a
+    // stored discount can always be removed. Refused on Athena
+    // stated-total estimates, whose lines must sum to the stated
+    // total (§3/§12) — a discount would break that invisibly.
+    if (input.discountAmount !== undefined || input.manualStatedTotal !== undefined) {
+      const current = await prisma.estimate.findFirst({
+        where: { id: input.estimateId, orgId: input.orgId },
+        include: { lineItems: true },
+      });
+      if (!current) throw new ApiError(404, `Estimate ${input.estimateId} not found`);
+      const clearing =
+        (input.discountAmount === 0 || input.discountAmount === null) &&
+        (input.manualStatedTotal === undefined || input.manualStatedTotal === null);
+      const anchorOnlyClear =
+        input.discountAmount === undefined && input.manualStatedTotal === null;
+      if (!clearing && !anchorOnlyClear) {
+        if (!isManualDiscountEnabled()) {
+          throw new ApiError(403, "Manual discount is not enabled for this environment (ESTIMATE_MANUAL_DISCOUNT_ENABLED).");
+        }
+        if (current.pricingBasis === "stated-total") {
+          throw new ApiError(
+            409,
+            "This is a contractor-stated-total estimate: its lines must sum to the stated total, so a manual discount cannot be applied. Adjust the lines or the stated total instead."
+          );
+        }
+        // Gross pre-tax sell price under the pricing this same PATCH
+        // leaves in place (a simultaneous overhead edit counts).
+        const jobCost = current.lineItems.reduce((sum, li) => sum + Number(li.lineCost), 0);
+        const totalCost = applyOverhead(jobCost, 0, input.overheadPct ?? Number(current.overheadPct));
+        const grossPreTaxTotalPrice =
+          current.targetMarginPct != null
+            ? sellPrice({ totalCost, mode: "targetMargin", targetMarginPct: Number(current.targetMarginPct) })
+            : sellPrice({ totalCost, mode: "markup", markupPct: Number(current.profitPct) });
+        const resolved = resolveManualDiscount({
+          grossPreTaxTotalPrice,
+          discountAmount: input.discountAmount,
+          manualStatedTotal: input.manualStatedTotal,
+        });
+        if (!resolved.ok) throw new ApiError(400, resolved.message);
+        data.discountAmount = resolved.discountAmount;
+        data.manualStatedTotal = resolved.manualStatedTotal;
+      } else if (anchorOnlyClear) {
+        data.manualStatedTotal = null;
+      } else {
+        // Clearing: validate the literal 0/null the caller sent so a
+        // NaN/Infinity can never ride the clear path either.
+        if (input.discountAmount != null && normalizeManualMoney(input.discountAmount) === null) {
+          throw new ApiError(400, "The discount must be a finite amount of $0 or more.");
+        }
+        data.discountAmount = 0;
+        data.manualStatedTotal = null;
+      }
+    }
     // DES-10-F2: a review flag records the review time; clearing the
     // flag clears the attestation. Undefined leaves the stored value
     // untouched so pricing-only PATCHes never disturb the checklist.
@@ -667,10 +735,20 @@ export class EstimateEngineService {
     const jobCost = estimate.lineItems.reduce((sum, li) => sum + Number(li.lineCost), 0);
     const totalCost = applyOverhead(jobCost, 0, Number(estimate.overheadPct));
 
-    const preTaxTotalPrice =
+    const grossPreTaxTotalPrice =
       estimate.targetMarginPct != null
         ? sellPrice({ totalCost, mode: "targetMargin", targetMarginPct: Number(estimate.targetMarginPct) })
         : sellPrice({ totalCost, mode: "markup", markupPct: Number(estimate.profitPct) });
+    // Manual discount (Lane A): fixed dollars off the pre-tax sell
+    // price; tax below allocates on the discounted price. A stored
+    // discount always applies (even while the entry flag is dark) so
+    // totals keep footing; an edit that would push it past the new
+    // gross sell price is refused here — inside the caller's
+    // transaction, so the edit rolls back — never clamped silently.
+    const discountAmount = round2(Number(estimate.discountAmount ?? 0));
+    const discountRefusal = manualDiscountRefusal(discountAmount, grossPreTaxTotalPrice);
+    if (discountRefusal) throw new ApiError(409, discountRefusal);
+    const preTaxTotalPrice = round2(grossPreTaxTotalPrice - discountAmount);
     const taxableCost = estimate.lineItems.reduce((sum, li) => sum + (li.taxable ? Number(li.lineCost) : 0), 0);
     const taxAmount = estimateTaxAmount({ preTaxTotalPrice, jobCost, taxableJobCost: taxableCost, taxPct: Number(estimate.taxPct ?? 0) });
     const totalPrice = round2(preTaxTotalPrice + taxAmount);
@@ -815,6 +893,8 @@ export function toEstimateDTO(row: {
   priceSourcesReviewedAt?: Date | string | null;
   pricingBasis?: unknown;
   statedTotal?: unknown;
+  discountAmount?: unknown;
+  manualStatedTotal?: unknown;
   appliedPricingPolicyId?: string | null;
   appliedPricingPolicyVersion?: number | null;
   appliedPricingMode?: string | null;
@@ -848,6 +928,13 @@ export function toEstimateDTO(row: {
     // default is `catalog`, the same default the column carries.
     pricingBasis: isEstimatePricingBasis(row.pricingBasis) ? row.pricingBasis : "catalog",
     statedTotal: row.statedTotal != null ? Number(row.statedTotal) : null,
+    discountAmount: row.discountAmount != null ? round2(Number(row.discountAmount)) : 0,
+    manualStatedTotal: row.manualStatedTotal != null ? Number(row.manualStatedTotal) : null,
+    manualStatedTotalVariance: manualStatedTotalVariance(
+      row.manualStatedTotal != null ? Number(row.manualStatedTotal) : null,
+      round2(totalPrice - taxAmount)
+    ),
+    manualDiscountEnabled: isManualDiscountEnabled(),
     appliedPricingPolicyId: row.appliedPricingPolicyId ?? null,
     appliedPricingPolicyVersion: row.appliedPricingPolicyVersion ?? null,
     appliedPricingMode:

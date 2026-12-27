@@ -63,10 +63,11 @@ test("markup prompt Apply and PricingPanel share the same reconciliation", async
   const builder = await readSource("./builder.tsx");
 
   // One helper for every confirmed pricing response: prompt Apply,
-  // PricingPanel Apply, and overhead/tax save.
+  // PricingPanel Apply, overhead/tax save, and manual discount save
+  // (Lane A).
   assert.equal(
     builder.match(/reconcileEstimatePricingResponse\(\s*current,\s*updated,/g)?.length,
-    3,
+    4,
   );
   // Every pricing path captures the shared freshness guard (with the
   // checklist write stamps) at mutation start and confirms through
@@ -74,11 +75,11 @@ test("markup prompt Apply and PricingPanel share the same reconciliation", async
   // a newer confirmed snapshot or restore a cleared attestation.
   assert.equal(
     builder.match(/pricingGuard: pricingFreshnessFor\(estimateId\)\.beginPricing\(\{/g)?.length,
-    3,
+    4,
   );
   assert.equal(
     builder.match(/shouldApplyPricingResponse\(context\.pricingGuard\)/g)?.length,
-    3,
+    4,
   );
   // The detail refresh shares the same tracker, so a confirmed GET
   // also bars an earlier-started pricing response.

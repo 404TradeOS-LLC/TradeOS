@@ -733,6 +733,14 @@ export interface Estimate {
    * finalize-time variance gate checks. Null for catalog estimates.
    */
   statedTotal: number | null;
+  /** Manual discount (Lane A): fixed dollars off the pre-tax sell price; preTaxTotalPrice is net of it. */
+  discountAmount?: number;
+  /** Manual stated-total anchor (pre-tax) the discount was derived from, or null. */
+  manualStatedTotal?: number | null;
+  /** manualStatedTotal − preTaxTotalPrice; $0 at entry, honest after line edits. */
+  manualStatedTotalVariance?: number | null;
+  /** ESTIMATE_MANUAL_DISCOUNT_ENABLED (server flag, default OFF): builder shows the discount field only when true or a discount exists. */
+  manualDiscountEnabled?: boolean;
   /** S081 applied-policy snapshot; null when priced manually. */
   appliedPricingPolicyId?: string | null;
   appliedPricingPolicyVersion?: number | null;
@@ -1556,6 +1564,9 @@ export interface ProposalSendSnapshot {
   priceHigh: number | null;
   rangeLabels: { low: string | null; high: string | null };
   allowances: Array<{ id: string; description: string; amount: number; label: string | null }>;
+  /** Manual discount frozen at send (Lane A); absent on legacy snapshots. */
+  discountAmount?: number;
+  taxAmount?: number;
 }
 
 
