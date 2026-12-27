@@ -318,6 +318,94 @@ describe("Copperline money documents (dark renderers)", () => {
     expect(text).toContain("applies no credit");
   });
 
+  it("credit note review regressions: inherited reasons, negatives, partial/unpriced tax, void history", async () => {
+    // Inherited Object.prototype names are unknown reasons, not labels.
+    expect(creditNoteReasonLabel("toString")).toBe("Reason not recorded");
+    expect(creditNoteReasonLabel("constructor")).toBe("Reason not recorded");
+    expect(creditNoteReasonLabel("__proto__")).toBe("Reason not recorded");
+    // Negative line amount / tax is rejected, never a negative credit.
+    expect(() =>
+      renderCreditNotePdf(
+        { lines: [{ description: "Bad line", amount: "-0.10" }] },
+        opts,
+      ),
+    ).toThrow(/must not be negative/);
+    expect(() =>
+      renderCreditNotePdf(
+        { lines: [{ description: "Bad tax", amount: "10.00", taxAmount: "-0.70" }] },
+        opts,
+      ),
+    ).toThrow(/must not be negative/);
+    // Partial line tax: the recorded aggregate is authoritative.
+    const partialWithAggregate = extractPdfText(
+      await renderCreditNotePdf(
+        {
+          invoiceNumber: "INV-2001",
+          lines: [
+            { description: "Line one", amount: "100.00", taxAmount: "7.00" },
+            { description: "Line two", amount: "100.00" },
+          ],
+          taxReversed: "14.00",
+        },
+        opts,
+      ),
+    );
+    expect(partialWithAggregate).toContain("$14.00");
+    expect(partialWithAggregate).toContain("$214.00");
+    expect(partialWithAggregate).not.toContain("$207.00");
+    // Partial line tax with no aggregate: unavailable, never partial-as-complete.
+    const partialNoAggregate = extractPdfText(
+      await renderCreditNotePdf(
+        {
+          invoiceNumber: "INV-2001",
+          lines: [
+            { description: "Line one", amount: "100.00", taxAmount: "7.00" },
+            { description: "Line two", amount: "100.00" },
+          ],
+        },
+        opts,
+      ),
+    );
+    expect(partialNoAggregate).toContain("Tax reversal is incomplete");
+    expect(partialNoAggregate).toContain("Amount unavailable");
+    expect(partialNoAggregate).not.toContain("$207.00");
+    // Unpriced line excluded entirely, including its tax.
+    const unpricedTax = extractPdfText(
+      await renderCreditNotePdf(
+        {
+          invoiceNumber: "INV-2001",
+          lines: [
+            { description: "Priced line", amount: "100.00", taxAmount: "7.00" },
+            { description: "Unpriced line", taxAmount: "70.00" },
+          ],
+        },
+        opts,
+      ),
+    );
+    expect(unpricedTax).toContain("excluded from the totals below");
+    expect(unpricedTax).toContain("$107.00");
+    expect(unpricedTax).not.toContain("$77.00");
+    expect(unpricedTax).not.toContain("$177.00");
+    // Voided note: retained figures are labelled historical, closing
+    // wording does not claim active credit on account.
+    const voided = extractPdfText(
+      await renderCreditNotePdf(
+        {
+          status: "void",
+          invoiceNumber: "INV-2001",
+          creditAmount: "10.00",
+          creditApplied: "10.00",
+          balanceBefore: "100.00",
+          balanceAfter: "90.00",
+        },
+        opts,
+      ),
+    );
+    expect(voided).toContain("HISTORICAL");
+    expect(voided).toContain("applies no credit");
+    expect(voided).not.toContain("records credit on account against");
+  });
+
   it("credit note print-friendly: copper rule, no black fill; invalid logo falls back", async () => {
     const pdf = await renderCreditNotePdf(
       { customerName: "Example Customer", invoiceNumber: "INV-2001", creditAmount: "10.00" },

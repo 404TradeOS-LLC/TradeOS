@@ -667,7 +667,9 @@ export interface CreditNoteInput extends MoneyDocBase {
 }
 
 export function creditNoteReasonLabel(reason: string | null | undefined): string {
-  if (reason && reason in CREDIT_NOTE_REASONS) {
+  // Own-property check only: inherited names ("toString", "constructor",
+  // "__proto__") are unknown reasons, not labels.
+  if (reason && Object.hasOwn(CREDIT_NOTE_REASONS, reason)) {
     return CREDIT_NOTE_REASONS[reason as CreditNoteReason];
   }
   return "Reason not recorded";
@@ -689,26 +691,47 @@ export function renderCreditNotePdf(
   let pricedLines = 0;
   let unpricedLines = 0;
   let lineTaxCents = 0;
-  let hasLineTax = false;
+  let pricedLinesWithTax = 0;
   for (const line of lines) {
     const cents = parseMoneyToCents(line.amount);
-    if (cents === null) unpricedLines += 1;
-    else {
-      linesCents += cents;
-      pricedLines += 1;
-    }
     const taxCents = parseMoneyToCents(line.taxAmount);
+    // Credit is a positive representation (4.2): a negative line amount
+    // or tax figure is invalid input, never a negative credit row.
+    if ((cents !== null && cents < 0) || (taxCents !== null && taxCents < 0)) {
+      throw new Error(
+        `Credit note line amounts and tax amounts must not be negative: ${line.description}`,
+      );
+    }
+    if (cents === null) {
+      // Unpriced lines are excluded from totals entirely — including
+      // any tax figure they carry — matching the printed disclosure.
+      unpricedLines += 1;
+      continue;
+    }
+    linesCents += cents;
+    pricedLines += 1;
     if (taxCents !== null) {
       lineTaxCents += taxCents;
-      hasLineTax = true;
+      pricedLinesWithTax += 1;
     }
   }
   const recordedTaxCents = parseMoneyToCents(input.taxReversed);
-  const taxCents = hasLineTax ? lineTaxCents : recordedTaxCents;
+  // Per-line tax is authoritative only when complete (every priced line
+  // carries a tax figure; absent tax never means zero). Partial line tax
+  // falls back to the recorded aggregate; with neither, the tax reversal
+  // is incomplete and the credit total cannot foot — both print as
+  // unavailable rather than presenting a partial sum as complete.
+  const hasCompleteLineTax = pricedLines > 0 && pricedLinesWithTax === pricedLines;
+  const hasPartialLineTax = pricedLinesWithTax > 0 && !hasCompleteLineTax;
+  const taxIncomplete = hasPartialLineTax && recordedTaxCents === null;
+  const taxCents = hasCompleteLineTax ? lineTaxCents : recordedTaxCents;
   // Total credit: exact sum of priced lines + tax reversed when lines
   // are priced; otherwise the ledger-recorded credit amount verbatim.
-  const creditCents =
-    pricedLines > 0 ? linesCents + (taxCents ?? 0) : parseMoneyToCents(input.creditAmount);
+  const creditCents = taxIncomplete
+    ? null
+    : pricedLines > 0
+      ? linesCents + (taxCents ?? 0)
+      : parseMoneyToCents(input.creditAmount);
 
   return renderMoneyDoc(opts, "Credit Note", input, (doc, fonts) => {
     if (isVoid) {
@@ -751,7 +774,11 @@ export function renderCreditNotePdf(
         const taxLineCents = parseMoneyToCents(line.taxAmount);
         const detailParts = [
           line.detail?.trim(),
-          taxLineCents !== null ? `Tax reversed ${formatCents(taxLineCents)}` : null,
+          // Unpriced lines are excluded from totals entirely, tax
+          // included — do not print their tax as if it were reversed.
+          taxLineCents !== null && parseMoneyToCents(line.amount) !== null
+            ? `Tax reversed ${formatCents(taxLineCents)}`
+            : null,
         ]
           .filter(Boolean)
           .join("   •   ");
@@ -768,38 +795,55 @@ export function renderCreditNotePdf(
     }
 
     drawSectionHeading(doc, fonts, "Credit", 40);
+    // On a voided note every retained credit/balance figure is
+    // historical only — the note applies no credit (4.6).
+    const hist = isVoid ? " (VOID — HISTORICAL)" : "";
     const rows: Array<{ label: string; amount: string; emphasized?: boolean }> = [];
     if (input.invoiceTotal !== null && input.invoiceTotal !== undefined) {
       rows.push({ label: "INVOICE TOTAL", amount: formatAmount(input.invoiceTotal) });
     }
-    if (pricedLines > 0 && taxCents !== null) {
-      rows.push({ label: "CREDIT BEFORE TAX", amount: formatCents(linesCents) });
+    if (pricedLines > 0 && (taxCents !== null || taxIncomplete)) {
+      rows.push({ label: `CREDIT BEFORE TAX${hist}`, amount: formatCents(linesCents) });
       // Tax mirrors the original invoice (4.3): its own printed line.
-      rows.push({ label: "TAX REVERSED", amount: formatCents(taxCents) });
+      // Incomplete line tax with no recorded aggregate prints unavailable,
+      // never a partial sum presented as the complete reversal.
+      rows.push({ label: `TAX REVERSED${hist}`, amount: formatCents(taxCents) });
     } else if (pricedLines === 0 && taxCents !== null) {
-      rows.push({ label: "TAX REVERSED", amount: formatCents(taxCents) });
+      rows.push({ label: `TAX REVERSED${hist}`, amount: formatCents(taxCents) });
     }
     // Positive labelled "Credit" (4.2) — never a negative invoice line.
-    rows.push({ label: "CREDIT", amount: formatCents(creditCents), emphasized: true });
+    rows.push({
+      label: `CREDIT${hist}`,
+      amount: formatCents(creditCents),
+      emphasized: true,
+    });
     // Balances are the ledger's, printed verbatim (4.2). Absent renders
     // "Amount unavailable" — the renderer never computes a balance.
-    rows.push({ label: "BALANCE BEFORE", amount: formatAmount(input.balanceBefore) });
+    rows.push({ label: `BALANCE BEFORE${hist}`, amount: formatAmount(input.balanceBefore) });
     rows.push({
-      label: "CREDIT APPLIED TO INVOICE",
+      label: `CREDIT APPLIED TO INVOICE${hist}`,
       amount: formatAmount(input.creditApplied),
     });
     if (input.unappliedCredit !== null && input.unappliedCredit !== undefined) {
       rows.push({
-        label: "CREDIT ON ACCOUNT (UNAPPLIED)",
+        label: `CREDIT ON ACCOUNT (UNAPPLIED)${hist}`,
         amount: formatAmount(input.unappliedCredit),
       });
     }
     rows.push({
-      label: "BALANCE AFTER",
+      label: `BALANCE AFTER${hist}`,
       amount: formatAmount(input.balanceAfter),
       emphasized: true,
     });
     drawFinancialSummary(doc, fonts, rows);
+    if (taxIncomplete) {
+      drawParagraph(
+        doc,
+        fonts,
+        "Tax reversal is incomplete: tax was recorded for only some credited lines and no total tax reversed was supplied, so the tax reversed and credit total are unavailable rather than partial.",
+        true,
+      );
+    }
     if (input.unverified) {
       drawParagraph(doc, fonts, COPPERLINE_MONEY_UNVERIFIED_LABEL, true);
     }
@@ -807,7 +851,9 @@ export function renderCreditNotePdf(
     drawParagraph(
       doc,
       fonts,
-      "This credit note records credit on account against the invoice above. It is not a refund and returns no money; any refund is handled separately.",
+      isVoid
+        ? "This voided credit note applies no credit and records no credit on account. The figures above are historical only. It is not a refund and returns no money; any refund is handled separately."
+        : "This credit note records credit on account against the invoice above. It is not a refund and returns no money; any refund is handled separately.",
       true,
     );
   });
