@@ -1,4 +1,5 @@
 import type { SendSnapshot } from "../proposals/sendClaims";
+import type { CopperlineCoverImageRef } from "../documents/pdf-copperline";
 
 export interface ProposalAcceptance {
   signerName: string | null;
@@ -12,6 +13,10 @@ export interface GenerateProposalInput {
   orgId?: string;
   companyName?: string;
   showLineItemDetail?: boolean;
+  /** Cover page (Billy Dec 26: keep, option to leave out). Default ON. */
+  includeCover?: boolean;
+  coverImage?: Buffer | null;
+  coverImageRef?: CopperlineCoverImageRef | null;
   termsAndConditions?: string;
   scopeOfWork?: string;
   assumptions?: string;
@@ -43,6 +48,9 @@ export interface GenerateProjectProposalInput {
   paymentScheduleJson?: unknown;
   /** Frozen (or live legacy) payment-terms note rendered with the schedule. */
   paymentTermsNote?: string | null;
+  includeCover?: boolean;
+  coverImage?: Buffer | null;
+  coverImageRef?: CopperlineCoverImageRef | null;
 }
 
 export interface ProposalDocument {

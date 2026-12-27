@@ -12,6 +12,7 @@ import {
   COPPERLINE_MARGIN,
   bounds,
   copperlineD2Label,
+  drawCopperlineCover,
   drawCopperlinePrintHeader,
   drawFinancialSummary,
   drawInfoCard,
@@ -21,6 +22,7 @@ import {
   registerCopperlineFonts,
   repeatHeaderOnNewPages,
   stampPageNumbers,
+  type CopperlineCoverImageRef,
   type CopperlineFonts,
 } from "../documents/pdf-copperline";
 import { GenerateProjectProposalInput, GenerateProposalInput, ProposalAcceptance, ProposalDocument } from "./types";
@@ -61,6 +63,9 @@ export class ProposalGeneratorService {
       brand,
       logoImage,
       showLineItemDetail: input.showLineItemDetail ?? false,
+      includeCover: input.includeCover,
+      coverImage: input.coverImage,
+      coverImageRef: input.coverImageRef,
       termsAndConditions: input.termsAndConditions ?? DEFAULT_TERMS,
       scopeOfWork: input.scopeOfWork,
       assumptions: input.assumptions,
@@ -127,6 +132,9 @@ export class ProposalGeneratorService {
       verifiedSnapshot: input.verifiedSnapshot,
       paymentScheduleJson,
       paymentTermsNote,
+      includeCover: input.includeCover,
+      coverImage: input.coverImage,
+      coverImageRef: input.coverImageRef,
     });
     return {
       buffer,
@@ -195,7 +203,7 @@ interface ProposalWithRelations {
 
 export async function renderEstimateProposalPdf(
   estimate: EstimateWithRelations,
-  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string; assumptions?: string; exclusions?: string; timeline?: string; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; logoImage?: Buffer | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
+  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string; assumptions?: string; exclusions?: string; timeline?: string; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; logoImage?: Buffer | null; includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
 ): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
@@ -225,7 +233,9 @@ export async function renderEstimateProposalPdf(
         }))
       : estimate.lineItems;
 
-    drawHeader(doc, fonts, opts.brand, "Client Proposal", opts.logoImage);
+    if (!drawCoverPage(doc, fonts, opts.brand, estimate.project.name, opts)) {
+      drawHeader(doc, fonts, opts.brand, "Client Proposal", opts.logoImage);
+    }
     writeContactRail(doc, fonts, opts.brand);
     drawProjectMetaGrid(doc, fonts, {
       customerName: estimate.project.customer?.name ?? "Customer",
@@ -283,7 +293,7 @@ export async function renderProjectProposalPdf(
   proposal: ProposalWithRelations,
   brand: DocumentFrameBrand,
   logoImage?: Buffer | null,
-  opts?: { projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot; paymentScheduleJson?: unknown; paymentTermsNote?: string | null },
+  opts?: { projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null },
 ): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
@@ -299,7 +309,9 @@ export async function renderProjectProposalPdf(
     // F9-G7: the brand header repeats on every page added after the first.
     repeatHeaderOnNewPages(doc, () => drawHeader(doc, fonts, brand, "Client Proposal Draft", logoImage));
 
-    drawHeader(doc, fonts, brand, "Client Proposal Draft", logoImage);
+    if (!drawCoverPage(doc, fonts, brand, proposal.project.name, { ...opts, logoImage })) {
+      drawHeader(doc, fonts, brand, "Client Proposal Draft", logoImage);
+    }
     writeContactRail(doc, fonts, brand);
     drawProjectMetaGrid(doc, fonts, {
       customerName: proposal.project.customer?.name ?? "Customer",
@@ -410,6 +422,23 @@ function snapshotPriceNote(snapshot: SendSnapshot | undefined): string | null {
   if (tags.length === 0) return null;
   const d2Label = tags.map((tag) => copperlineD2Label(tag)).find(Boolean);
   return d2Label ? `${tags.join(" · ")} — ${d2Label}` : tags.join(" · ");
+}
+
+/** Cover (default ON, Billy Dec 26) then page break; header listener draws page 2 header. */
+function drawCoverPage(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand, jobName: string,
+  opts?: { includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null; logoImage?: Buffer | null }): boolean {
+  const drew = drawCopperlineCover(doc, fonts, {
+    includeCover: opts?.includeCover,
+    jobName,
+    companyName: brand.companyName,
+    submittedByLines: [brand.addressLine1, brand.addressLine2, brand.phone, brand.email].filter(Boolean) as string[],
+    logoImage: opts?.logoImage,
+    coverImage: opts?.coverImage,
+    coverImageRef: opts?.coverImageRef,
+    accent: brand.colors.accent,
+  });
+  if (drew) doc.addPage();
+  return drew;
 }
 
 function drawHeader(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand, title: string, logoImage?: Buffer | null) {

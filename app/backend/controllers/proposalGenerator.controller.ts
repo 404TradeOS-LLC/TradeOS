@@ -11,6 +11,7 @@ export const proposalGeneratorController = {
     const schema = z.object({
       companyName: z.string().optional(),
       showLineItemDetail: z.boolean().optional(),
+      includeCover: z.boolean().optional(),
       termsAndConditions: z.string().optional(),
     });
     const body = schema.parse(req.body ?? {});

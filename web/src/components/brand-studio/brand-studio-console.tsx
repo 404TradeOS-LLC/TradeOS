@@ -423,7 +423,7 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
                 onChange={(value) => updateProfile("secondaryColor", value)}
               />
               <ColorField
-                label="Accent color"
+                label="Header / line color"
                 value={settings.profile.accentColor}
                 previewColor={livePreview.validatedColors.accent}
                 onChange={(value) => updateProfile("accentColor", value)}
@@ -432,7 +432,7 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
             <CardFooter className="grid gap-3 md:grid-cols-3">
               <SafeUseCard title="Headings" color={livePreview.validatedColors.primary} body="Primary color drives titles, section markers, and structural emphasis." />
               <SafeUseCard title="Surfaces" color={livePreview.validatedColors.secondary} body="Secondary color softens cards, tables, and support panels without overpowering content." />
-              <SafeUseCard title="Actions" color={livePreview.validatedColors.accent} body="Accent color is reserved for trust bars, key metrics, and conversion-focused highlights." />
+              <SafeUseCard title="Actions" color={livePreview.validatedColors.accent} body="Header / line color drives estimate/proposal header bars, rules, and section tints. Default copper #C98460; near-black/near-white refused for print." />
             </CardFooter>
           </Card>
 

@@ -583,6 +583,15 @@ function normalizeOptionalColor(value: string | undefined, fieldName: string): s
   // and it names the field so the UI can point at the problem.
   if (value === undefined || !value.trim()) return null;
   const normalized = normalizeHexColor(value);
+  if (normalized && fieldName === "accentColor") {
+    // Header/line color print rule (Billy Dec 26): refuse near-black
+    // (large dark fills nobody wants to print) and near-white (invisible).
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(normalized.slice(i, i + 2), 16));
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    if (lum < 0.12 || lum > 0.92) {
+      throw new ApiError(400, "Header / line color must not be near-black or near-white — pick a mid-tone color that prints cleanly (default copper #C98460).");
+    }
+  }
   if (!normalized) {
     const label = COLOR_FIELD_LABELS[fieldName] ?? fieldName;
     throw new ApiError(400, `${label} must be a valid hex color (for example #112233), or left blank.`);
