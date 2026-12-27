@@ -101,6 +101,27 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Project-detail payload narrowing + tenant-index declarations — draft PR #1666 (2026-12-27)
+
+Draft PR #1666 (`prep/quality-remainder-dec27`, held
+`status:do-not-merge`, not merged or deployed) narrows the project-detail
+endpoint (`GET /api/v1/projects/:id`): its proposal rows no longer fetch
+`signatureDataUrl`, the reported signer IP/user-agent, or
+`idempotencyHash`, and its contract rows no longer fetch
+`signatureDataUrl`, the reported signer IP/user-agent, `termsText`, or
+`snapshotJson`. The omitted keys are restored as `null` in the response
+so the payload shape is unchanged; the stored values remain available
+from the proposal/contract detail endpoints. On the web side,
+`getProject` therefore types its contracts as `ProjectDetailContract`
+(`termsText: string | null`, always null on this route) while
+full-contract endpoints keep `Contract` (`termsText: string`). The same
+PR declares four pre-existing tenant indexes in `app/prisma/schema.prisma`
+— `idx_suppliers_org` (Supplier), `idx_subcontractors_org`
+(Subcontractor), `idx_customers_org` and `idx_customers_org_deleted`
+(Customer) — matching migrations `20260623180000_enable_org_rls` and
+`20260624090000_add_customer_deleted_at`, so a future migrate diff does
+not propose dropping them. No new migration; the indexes already exist.
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4

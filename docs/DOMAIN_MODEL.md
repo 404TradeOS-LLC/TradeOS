@@ -259,6 +259,21 @@ A signable commercial agreement stored in `Contract`.
 - belongs to one project and one proposal
 - stores the agreed `contractAmount` and an immutable `snapshotJson` of the accepted proposal when created
 - owns contract event history
+- read shape depends on the route (draft PR #1666, 2026-12-27): the
+  project-detail endpoint returns contract rows without fetching
+  `termsText`, `snapshotJson`, or the signature fields, restoring those
+  keys as `null` (web type `ProjectDetailContract`, `termsText` always
+  null there); contract detail/list and portal endpoints return the full
+  stored record (`Contract`, `termsText: string`). The same narrowing
+  applies to proposal rows on project detail (signature fields and
+  `idempotencyHash` restored as `null`)
+- tenant indexes declared in the Prisma schema to match existing
+  migrations (draft PR #1666, no new migration): `idx_suppliers_org` on
+  Supplier, `idx_subcontractors_org` on Subcontractor, and
+  `idx_customers_org` / `idx_customers_org_deleted` on Customer, created
+  by `20260623180000_enable_org_rls` and
+  `20260624090000_add_customer_deleted_at`; declaring them stops a future
+  migrate diff from proposing to drop the tenant indexes
 - customer portal signing may transition only its pending state through the dedicated portal RLS policy; the signed event records the customer and portal session attribution
 
 ## Invoice

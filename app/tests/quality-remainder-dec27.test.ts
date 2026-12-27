@@ -35,13 +35,22 @@ describe("tenant index schema declarations", () => {
   // These indexes already exist in the database (created by the RLS and
   // customer-deleted-at migrations); declaring them in the schema stops
   // a future migrate diff from proposing to drop them. No new migration.
+  // Each declaration is anchored to its own model block: a declaration
+  // moved onto the wrong model (wrong table) must fail, not pass on a
+  // schema-wide substring match.
+  function modelBlock(model: string): string {
+    const match = schema.match(new RegExp(`^model ${model} \\{[\\s\\S]*?^\\}`, "m"));
+    if (!match) throw new Error(`model ${model} not found in schema.prisma`);
+    return match[0];
+  }
+
   it.each([
-    ['@@index([orgId], map: "idx_suppliers_org")'],
-    ['@@index([orgId], map: "idx_subcontractors_org")'],
-    ['@@index([orgId], map: "idx_customers_org")'],
-    ['@@index([orgId, deletedAt], map: "idx_customers_org_deleted")'],
-  ])("declares %s", (declaration) => {
-    expect(schema).toContain(declaration);
+    ["Supplier", '@@index([orgId], map: "idx_suppliers_org")'],
+    ["Subcontractor", '@@index([orgId], map: "idx_subcontractors_org")'],
+    ["Customer", '@@index([orgId], map: "idx_customers_org")'],
+    ["Customer", '@@index([orgId, deletedAt], map: "idx_customers_org_deleted")'],
+  ])("declares %s index %s on its own model", (model, declaration) => {
+    expect(modelBlock(model)).toContain(declaration);
   });
 
   it("the declared indexes exist in committed migrations", () => {
