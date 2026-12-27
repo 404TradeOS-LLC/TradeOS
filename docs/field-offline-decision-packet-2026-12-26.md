@@ -103,3 +103,29 @@ below, not an afterthought.
    lands dedupe — never by env var alone.
 4. TARGET frames get canonized only against the shipped behavior,
    frame by frame, not in bulk.
+
+## Update — same night, Forge recommendations proceeded (recorded)
+
+Billy's calls were pending; per his Dec 7/20 rule Forge proceeded on
+the recommendations above and recorded them here. Nothing enabled,
+nothing deployed, gate stays OFF and hard-off in production.
+
+1. Scope: **notes-only v1** (option A). Tasks/transitions/expenses/
+   photos not queued. Conflicts park-and-review (existing outbox
+   parked/stale surfacing with body + discard); no last-writer-wins.
+2. Server dedupe **built dark**: `Comment.clientMutationId` in
+   schema.prisma, additive migration **staged, not applied** at
+   `docs/staged-migrations/20261226120000_add_comment_client_mutation_id/`
+   (unique `(org_id, client_mutation_id)`; NULLs unaffected). Job-note
+   API accepts optional `clientMutationId`, replays return the existing
+   note (200), concurrent-flush P2002 returns the winner. Flush threads
+   the outbox entry's id through. Online note path unchanged (no id).
+   Applying the migration + production enablement remain Billy-gated.
+3. Service worker: deferred to its own slice after notes-only proves
+   out on staging (recommendation B, later).
+4. Honest banner already in slice: only notes queue; everything else
+   states it needs a connection.
+
+Billy clicks (later, in order): approve moving staged migration into
+`app/prisma/migrations/` + staging apply; staging airplane-mode proof;
+production-environment approval. No clicks needed tonight.

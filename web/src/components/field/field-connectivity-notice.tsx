@@ -51,7 +51,7 @@ export function FieldConnectivityNotice({ userScope }: { userScope: string }) {
       for (const entry of sendable) {
         let outcome;
         try {
-          const result = await flushFieldJobNoteAction(entry.jobId, entry.body);
+          const result = await flushFieldJobNoteAction(entry.jobId, entry.body, entry.clientMutationId);
           outcome = classifyFieldOutboxFlush(entry, { serverError: result?.error ?? null });
         } catch {
           outcome = classifyFieldOutboxFlush(entry, { transportFailed: true });

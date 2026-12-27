@@ -161,5 +161,5 @@ test("dark offline slice queues notes only and states its limits honestly", asyn
   // Flush uses the same gated server action path, without a redirect
   // that would hijack the page mid-flush.
   assert.match(actions, /export async function flushFieldJobNoteAction/);
-  assert.match(notice, /flushFieldJobNoteAction\(entry\.jobId, entry\.body\)/);
+  assert.match(notice, /flushFieldJobNoteAction\(entry\.jobId, entry\.body, entry\.clientMutationId\)/);
 });

@@ -2731,6 +2731,10 @@ model Comment {
   mentionsJson    Json?     @map("mentions_json")
   reactionsJson   Json?     @map("reactions_json")
   resolvedAt      DateTime? @map("resolved_at")
+  // Offline outbox dedupe (dark, 2026-12-26): client-generated id for
+  // field job notes queued on-device. Null for every online comment.
+  // Migration staged, NOT applied: docs/staged-migrations/.
+  clientMutationId String?  @map("client_mutation_id")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
 
@@ -2741,6 +2745,7 @@ model Comment {
 
   @@index([orgId, entityType, entityId, createdAt])
   @@index([orgId, parentCommentId])
+  @@unique([orgId, clientMutationId])
   @@map("comments")
 }
 

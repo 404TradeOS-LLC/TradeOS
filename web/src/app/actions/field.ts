@@ -54,7 +54,7 @@ export async function transitionFieldJobAction(_previous: FieldActionState, form
   redirect(`/field?job=${encodeURIComponent(jobId)}&updated=1`);
 }
 
-async function saveFieldJobNote(jobId: string, body: string): Promise<FieldActionState> {
+async function saveFieldJobNote(jobId: string, body: string, clientMutationId?: string): Promise<FieldActionState> {
   const token = await getSessionToken();
 
   if (!token) return { error: "Authentication is required." };
@@ -65,7 +65,7 @@ async function saveFieldJobNote(jobId: string, body: string): Promise<FieldActio
     await apiFetch(`/api/v1/jobs/${jobId}/notes`, {
       method: "POST",
       token,
-      body: JSON.stringify({ body }),
+      body: JSON.stringify(clientMutationId ? { body, clientMutationId } : { body }),
     });
   } catch (error) {
     return { error: actionErrorMessage(error, { action: "addFieldJobNoteAction", jobId }, { fallbackMessage: "Unable to save this note." }) };
@@ -93,6 +93,6 @@ export async function addFieldJobNoteAction(_previous: FieldActionState, formDat
  * is looking at. A returned error is a definitive refusal the outbox
  * parks for review; a thrown transport failure never reaches here.
  */
-export async function flushFieldJobNoteAction(jobId: string, body: string): Promise<FieldActionState> {
-  return saveFieldJobNote(jobId.trim(), body.trim());
+export async function flushFieldJobNoteAction(jobId: string, body: string, clientMutationId?: string): Promise<FieldActionState> {
+  return saveFieldJobNote(jobId.trim(), body.trim(), clientMutationId?.trim() || undefined);
 }
