@@ -13,6 +13,7 @@ import {
   Upload,
   Wrench,
 } from "lucide-react";
+import { AbcSupplierPanel } from "@/components/costbook/abc-supplier-panel";
 import { PricingProvenance } from "@/components/costbook/pricing-provenance";
 import { PageHeader } from "@/components/shared/page-header";
 import { buttonVariants } from "@/components/ui/button";
@@ -21,11 +22,13 @@ import { EmptyState } from "@/components/ui/empty-state";
 import {
   ApiClientError,
   getCostbookWorkspace,
+  getOrganizationSettings,
   listCostbookMaterials,
   type CostbookMaterial,
   type CostbookWorkspaceSummary,
 } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
+import { resolveSupplierWorkflowIdentity } from "@/lib/supplierWorkflowIdentity";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
@@ -33,17 +36,30 @@ export const metadata: Metadata = {
   description: "Search organization pricing, inspect source evidence, and manage governed Costbook catalogs.",
 };
 
-type PrimaryAreaId = "materials" | "labor" | "equipment" | "assemblies";
-type CostbookQuery = { area?: string; q?: string };
+type PrimaryAreaId = "cost-items" | "materials" | "labor" | "equipment" | "assemblies";
+type CostbookQuery = { area?: string; q?: string; abc_oauth?: string | string[] };
 
+/**
+ * Lane F grouping: daily catalogs first (Cost Items prominent — it is what
+ * estimates actually consume), then evidence/review, then admin. Routes
+ * are unchanged; only hub presentation tiers change.
+ */
 const primaryAreas: Array<{
   id: PrimaryAreaId;
   label: string;
   href: string;
-  countKey: "materials" | "laborRates" | "equipment" | "assemblies";
+  countKey: "costItems" | "materials" | "laborRates" | "equipment" | "assemblies";
   icon: typeof Package;
   searchPlaceholder: string;
 }> = [
+  {
+    id: "cost-items",
+    label: "Cost Items",
+    href: "/costbook/cost-items",
+    countKey: "costItems",
+    icon: CircleDollarSign,
+    searchPlaceholder: "Search cost item name or code…",
+  },
   {
     id: "materials",
     label: "Materials",
@@ -84,7 +100,7 @@ function toErrorMessage(error: unknown) {
 }
 
 function normalizeArea(value: string | undefined): PrimaryAreaId {
-  return primaryAreas.some((area) => area.id === value) ? (value as PrimaryAreaId) : "materials";
+  return primaryAreas.some((area) => area.id === value) ? (value as PrimaryAreaId) : "cost-items";
 }
 
 export default async function CostbookPage({ searchParams }: { searchParams: Promise<CostbookQuery> }) {
@@ -93,6 +109,10 @@ export default async function CostbookPage({ searchParams }: { searchParams: Pro
   const selectedAreaId = normalizeArea(query.area);
   const selectedArea = primaryAreas.find((area) => area.id === selectedAreaId)!;
 
+  const organizationSettings = token ? await getOrganizationSettings(token).catch(() => null) : null;
+  const supplierWorkflowIdentity = resolveSupplierWorkflowIdentity(organizationSettings);
+  const initialAbcOAuthResult =
+    query.abc_oauth === "success" || query.abc_oauth === "error" ? query.abc_oauth : null;
   let workspace: CostbookWorkspaceSummary | null = null;
   let recentMaterials: CostbookMaterial[] = [];
   let materialsPreviewUnavailable = false;
@@ -124,21 +144,20 @@ export default async function CostbookPage({ searchParams }: { searchParams: Pro
       <PageHeader
         title="Costbook"
         description="Your organization pricing authority. Search the catalog first, then inspect the source evidence before using a number."
-        action={
-          workspace?.permissions.canManage ? (
-            <Link href="/costbook/import" className={buttonVariants({ variant: "outline" })}>
-              <Upload className="size-4" aria-hidden="true" />
-              Import
-            </Link>
-          ) : undefined
-        }
       />
 
       {loadError ? (
         <EmptyState title="Couldn't load Costbook" description={loadError} />
       ) : workspace ? (
         <>
-          <section className="overflow-hidden rounded-2xl border border-border/70 bg-card" aria-label="Search Costbook">
+          <section className="overflow-hidden rounded-2xl border border-border/70 bg-card" aria-label="Daily catalogs">
+            <div className="px-4 pt-4 sm:px-5">
+              <h2 className="text-sm font-semibold text-foreground">Daily catalogs</h2>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Cost Items feed estimates directly. Materials, labor, equipment, and assemblies are the priced catalogs behind them.
+                {" "}Access: {workspace.permissions.canManage ? "manage" : workspace.permissions.canWrite ? "write" : "read only"}.
+              </p>
+            </div>
             <div className="border-b border-border/70 px-4 pt-4 sm:px-5">
               <nav className="flex gap-1 overflow-x-auto" aria-label="Costbook catalogs">
                 {primaryAreas.map((area) => {
@@ -248,10 +267,20 @@ export default async function CostbookPage({ searchParams }: { searchParams: Pro
             <div className="grid content-start gap-4">
               <Card className="border-border/70">
                 <CardHeader>
-                  <CardTitle>Pricing evidence</CardTitle>
-                  <CardDescription>Review evidence before researched pricing becomes production Costbook pricing.</CardDescription>
+                  <CardTitle>Evidence &amp; review</CardTitle>
+                  <CardDescription>Weekly, not daily: review evidence before researched pricing becomes production Costbook pricing.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Review queues</p>
+                  <Link href="/costbook/research-review" className={buttonVariants({ variant: "outline" })}>
+                    <FlaskConical className="size-4" aria-hidden="true" />
+                    Research Review
+                  </Link>
+                  <Link href="/costbook/supplier-evidence" className={buttonVariants({ variant: "outline" })}>
+                    <Package className="size-4" aria-hidden="true" />
+                    Supplier Evidence
+                  </Link>
+                  <p className="pt-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Sources</p>
                   <Link href="/costbook/codes" className={buttonVariants({ variant: "outline" })}>
                     <BookOpenText className="size-4" aria-hidden="true" />
                     Codes &amp; Permits
@@ -260,44 +289,23 @@ export default async function CostbookPage({ searchParams }: { searchParams: Pro
                     <BookOpenText className="size-4" aria-hidden="true" />
                     References
                   </Link>
-                  <Link href="/costbook/research-review" className={buttonVariants({ variant: "outline" })}>
-                    <FlaskConical className="size-4" aria-hidden="true" />
-                    Open Research Review
-                  </Link>
-                  <Link href="/costbook/supplier-evidence" className={buttonVariants({ variant: "outline" })}>
-                    <Package className="size-4" aria-hidden="true" />
-                    Supplier Evidence
-                  </Link>
-                  <Link href="/costbook/abc-catalog" className={buttonVariants({ variant: "outline" })}>
-                    <Package className="size-4" aria-hidden="true" />
-                    ABC Supply Catalog (sandbox)
-                  </Link>
+                  <p className="pt-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Audit &amp; sandbox</p>
                   {workspace.permissions.canManage ? (
                     <Link href="/costbook/price-history" className={buttonVariants({ variant: "outline" })}>
                       <History className="size-4" aria-hidden="true" />
                       Price History
                     </Link>
                   ) : null}
+                  <Link href="/costbook/abc-catalog" className={buttonVariants({ variant: "outline" })}>
+                    <Package className="size-4" aria-hidden="true" />
+                    ABC sandbox catalog — no prices
+                  </Link>
                   <p className="pt-1 text-xs leading-5 text-muted-foreground">
                     Missing source or date stays missing. Costbook does not turn absent evidence into a verified price.
                   </p>
                 </CardContent>
               </Card>
 
-              <Card className="border-border/70">
-                <CardHeader>
-                  <CardTitle>Catalog access</CardTitle>
-                  <CardDescription>Current authenticated Costbook capability.</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-sm font-medium text-foreground">
-                    {workspace.permissions.canManage ? "Manage" : workspace.permissions.canWrite ? "Write" : "Read only"}
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Permissions and organization scope remain enforced by the existing Costbook backend and RLS boundary.
-                  </p>
-                </CardContent>
-              </Card>
             </div>
           </section>
 
@@ -306,15 +314,26 @@ export default async function CostbookPage({ searchParams }: { searchParams: Pro
               <Settings2 className="size-4 text-muted-foreground" aria-hidden="true" />
               Catalog administration
             </summary>
-            <div className="grid gap-3 border-t border-border/70 p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-3 border-t border-border/70 p-4 sm:grid-cols-2 lg:grid-cols-3">
               <AdminLink href="/costbook/divisions" label="Hierarchy" description={`${workspace.counts.categories} categories`} />
-              <AdminLink href="/costbook/cost-items" label="Cost Items" description={`${workspace.counts.costItems} records`} />
               <AdminLink href="/costbook/pricing" label="Pricing Preview" description="Calculation only" icon={CircleDollarSign} />
               {workspace.permissions.canManage ? (
                 <AdminLink href="/costbook/import" label="Import" description="Governed benchmark intake" icon={Upload} />
               ) : null}
             </div>
           </details>
+
+          <section id="abc-supplier" aria-label="ABC Supply sandbox" className="scroll-mt-6">
+            <h2 className="mb-1 text-sm font-semibold text-foreground">Supplier connection — ABC Supply (sandbox)</h2>
+            <p className="mb-3 text-xs text-muted-foreground">
+              Moved from Settings. Sandbox only: nothing here saves, applies, or trusts an ABC price.
+            </p>
+            <AbcSupplierPanel
+              supplierWorkflowIdentity={supplierWorkflowIdentity}
+              currentRole={organizationSettings?.currentRole ?? "technician"}
+              initialAbcOAuthResult={initialAbcOAuthResult}
+            />
+          </section>
         </>
       ) : null}
     </div>

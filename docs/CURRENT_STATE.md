@@ -101,6 +101,13 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Lane F Costbook grouping + ABC move — draft stack 2, not merged (2026-12-27)
+
+Branch `prep/fixall-f-costbook-dec27` stacked on stack 1: hub tiers daily
+catalogs (Cost Items prominent/default) vs evidence/review vs admin;
+ABC sandbox cluster moved Settings → Costbook with OAuth return to
+`/costbook`. Draft, do-not-merge; sequence with #1633/#1668/#1635-1642.
+
 ## Lane F Settings + Brand Studio simplification — draft stack, not merged (2026-12-27)
 
 Branch `prep/fixall-f-settings-brand-dec27` (stack 1 of 3, draft,
