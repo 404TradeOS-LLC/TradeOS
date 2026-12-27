@@ -23,12 +23,20 @@ test("Today exposes the compact existing Athena workspace first and no stale dir
 
 test("contractor can edit or remove any retained note and retry without truncation", async () => {
   const workspace = await source("./athena-workspace.tsx");
+  const review = await source("./athena-review-notes.tsx");
   assert.match(workspace, /contractorNotes\.map\(/);
   assert.match(workspace, /setContractorNotes\(/);
   assert.match(workspace, /aria-label=\{\x60Estimate note \$\{index \+ 1\}\x60\}/);
   assert.match(workspace, /Remove note/);
-  assert.match(workspace, /makeAthenaEstimateDraft\(/);
+  // Standalone review screen (Dec 26): workspace hands notes to
+  // /athena/review-notes, where edit/remove/retry-without-truncation
+  // happens before the estimate draft is prepared.
+  assert.match(workspace, /makeAthenaReviewNotes\(/);
   assert.match(workspace, /onClick=\{prepareEstimate\}/);
+  assert.match(review, /notes\.map\(/);
+  assert.match(review, /Remove note/);
+  assert.match(review, /makeAthenaEstimateDraft\(/);
+  assert.match(review, /no silent truncation/);
 });
 
 test("preset starter prompts never become contractor-owned scope by pressing Send unchanged", async () => {
@@ -68,10 +76,13 @@ test("estimate handoff is permission- and actor-gated in both Today and full Ath
   const workspace = await source("./athena-workspace.tsx");
   const today = await source("../dashboard/today-experience.tsx");
   const route = await source("../../app/(app)/athena/page.tsx");
+  const review = await source("./athena-review-notes.tsx");
   assert.match(workspace, /canCreateEstimate && estimateHandoffIdentity/);
   assert.match(today, /canUseUniversalCreate\("estimate", data\.viewer\.role/);
   assert.match(route, /getAthenaEstimateHandoffAuth/);
-  assert.match(workspace, /sessionStorage\.setItem\(ATHENA_ESTIMATE_DRAFT_KEY, payload\)/);
+  assert.match(workspace, /sessionStorage\.setItem\(ATHENA_REVIEW_NOTES_KEY, payload\)/);
+  assert.match(review, /canCreateEstimate && identity/);
+  assert.match(review, /sessionStorage\.setItem\(ATHENA_ESTIMATE_DRAFT_KEY, payload\)/);
 });
 
 test("Project scope form only consumes identity-matched handoff and remains editable before authorized submission", async () => {
