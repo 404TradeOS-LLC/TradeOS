@@ -71,10 +71,11 @@ test("adapter 2: estimate repricing snapshots the last server-confirmed total", 
   assert.match(builder, /freshMinor === mine\.previousTotalMinor/);
 });
 
-test("adapter 2: Athena suggestion adds carry their own repricing reason", async () => {
+test("adapter 2: Athena aside adds nothing, so it fabricates no repricing", async () => {
   const panel = await readSource("../estimate-assist/contextual-athena-panel.tsx");
-  assert.match(panel, /onAdded\?: \(reason\?: string, previousTotalMinor\?: number \| null\) => void;/);
-  assert.match(panel, /onAdded\?\.\("Athena suggestion added", previousTotalMinor\)/);
+  // Lane F single pipeline: adds happen only in the structured review.
+  assert.doesNotMatch(panel, /onAdded|clientFetch|Athena suggestion added/);
+  assert.match(panel, /Open Athena Estimate Review/);
 });
 
 test("adapter 3: estimate to proposal connection confirms only on a created record", async () => {
