@@ -670,3 +670,15 @@ and Supabase `session_id`-bound proof, org `mfa_policy` default
 `optional`. Enablement still requires staging migration + evidence,
 key placement, Billy-approved production migration, and Billy's own
 enrollment custody step.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1625 | feat(a11y): static accessibility guard pinning S095 baseline |
+| #1631 | feat(athena): formula planner routing + consolidated enablement proof dispatch, dark (Lane 6) |
+| #1632 | ci(s096): nightly regression timeouts, retained run-scoped logs, flaky rules |
+| #1652 | feat(knowledge): corpus freshness report + dark dispatch workflow |
