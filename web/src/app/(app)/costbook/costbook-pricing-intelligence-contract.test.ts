@@ -6,10 +6,11 @@ async function readSource(path: string) {
   return readFile(new URL(path, import.meta.url), "utf8");
 }
 
-test("Costbook landing is search-first across the four real pricing catalogs", async () => {
+test("Costbook landing is search-first across the five daily catalogs, Cost Items prominent", async () => {
   const source = await readSource("./page.tsx");
 
-  assert.match(source, /type PrimaryAreaId = "materials" \| "labor" \| "equipment" \| "assemblies"/);
+  assert.match(source, /type PrimaryAreaId = "cost-items" \| "materials" \| "labor" \| "equipment" \| "assemblies"/);
+  assert.match(source, /href: "\/costbook\/cost-items"/);
   assert.match(source, /href: "\/costbook\/materials"/);
   assert.match(source, /href: "\/costbook\/labor-rates"/);
   assert.match(source, /href: "\/costbook\/equipment"/);
