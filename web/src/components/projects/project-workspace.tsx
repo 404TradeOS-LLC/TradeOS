@@ -2,7 +2,7 @@ import { hasPermission } from "../../../../app/domain/contracts";
 import { ProjectTaskAssignmentForm } from "@/components/projects/project-task-assignment-form";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { createEstimateAction, deleteProjectTaskAction, duplicateEstimateAction, rejectChangeOrderAction, updateProjectStatusAction, updateProjectTaskStatusAction, approveChangeOrderAction } from "@/app/actions/projects";
+import { createEstimateAction, deleteProjectTaskAction, duplicateEstimateAction, rejectChangeOrderAction, updateProjectNotesAction, updateProjectStatusAction, updateProjectTaskStatusAction, approveChangeOrderAction } from "@/app/actions/projects";
 import { ChangeOrderLineItemForm, ChangeOrderCreateForm } from "@/components/projects/change-order-forms";
 import { CloseoutStartForm, DeleteWarrantyForm, MarkCloseoutReadyForm, PunchItemCreateForm, PunchItemTransitionForm, RecordCloseoutHandoffForm, WarrantyCreateForm } from "@/components/projects/closeout-forms";
 import type { ProjectCloseoutData, ProjectJobExpensesData } from "@/components/projects/workspace-types";
@@ -213,16 +213,33 @@ export async function ProjectWorkspace({
               </CardContent>
             </Card>
           ) : null}
-          <ActivityTimeline title="Recent project timeline" items={activity.slice(0, 8)} />
+          <ProjectNotesSection
+            project={project}
+            customer={customer}
+            latestVisit={latestVisit}
+            canWrite={hasPermission(currentRole, "crm.write")}
+          />
+          <SiteVisitsSection
+            project={project}
+            siteVisits={siteVisits}
+            jobs={jobs}
+            currentRole={currentRole}
+            timeZone={timeZone}
+            scheduledVisit={scheduledVisit}
+          />
+          <div className="grid gap-6" id="project-activity">
+            <NotificationCenter title="Operational activity" items={notifications} />
+            <ActivityTimeline title="Project activity" items={activity} />
+          </div>
         </div>
       );
-    case "estimate-history":
+    case "estimate":
       return (
         <Card className="border-border/70">
           <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
             <div>
-              <CardTitle>Estimate history</CardTitle>
-              <p className="mt-1 text-sm text-muted-foreground">Track every estimate version tied to this project.</p>
+              <CardTitle>Estimate</CardTitle>
+              <p className="mt-1 text-sm text-muted-foreground">Current estimate and every prior version tied to this project.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               {estimates.length >= 2 ? (
@@ -285,7 +302,7 @@ export async function ProjectWorkspace({
           </CardContent>
         </Card>
       );
-    case "proposals": {
+    case "proposal-contract": {
       // DES-10 status check: the guidance card renders above the loaded
       // list (a render means loaded — the tab is server-rendered), the
       // matching row carries a text marker, and the explicit no-match
@@ -344,24 +361,21 @@ export async function ProjectWorkspace({
           {statusCheck && !match && (
             <ProposalStatusCheckReturnForm projectId={project.id} estimateId={attemptEstimateId} />
           )}
+          <ListSection
+            title="Contracts"
+            description="Signed and pending project agreements."
+            empty="No contracts yet. Create one from an accepted proposal to move the job into execution."
+            items={contracts.map((contract) => ({
+              id: contract.id,
+              title: "Project contract",
+              subtitle: contract.signedAt ? `Signed ${formatDateTime(contract.signedAt)}` : `Created ${formatDateTime(contract.createdAt)}`,
+              href: `/projects/${project.id}/contracts/${contract.id}`,
+              badge: contract.status,
+            }))}
+          />
         </div>
       );
     }
-    case "contracts":
-      return (
-        <ListSection
-          title="Contracts"
-          description="Signed and pending project agreements."
-          empty="No contracts yet. Create one from an accepted proposal to move the job into execution."
-          items={contracts.map((contract) => ({
-            id: contract.id,
-            title: "Project contract",
-            subtitle: contract.signedAt ? `Signed ${formatDateTime(contract.signedAt)}` : `Created ${formatDateTime(contract.createdAt)}`,
-            href: `/projects/${project.id}/contracts/${contract.id}`,
-            badge: contract.status,
-          }))}
-        />
-      );
     case "invoices":
       return (
         <ListSection
@@ -429,20 +443,21 @@ export async function ProjectWorkspace({
           )}
         </div>
       );
-    case "photos":
-      return (
-        <ProjectPhotoPanel
-          projectFiles={projectFiles}
-          projectId={project.id}
-          editable
-          title="Field photos"
-          emptyMessage="No project photos saved yet. Use the intake flow or field dashboard to add proof from the jobsite."
-        />
-      );
-    case "documents":
+    case "photos-documents":
       return (
         <div className="grid gap-6">
-          <ProjectDocumentUpload projectId={project.id} />
+          <ProjectPhotoPanel
+            projectFiles={projectFiles}
+            projectId={project.id}
+            editable={hasPermission(currentRole, "crm.write")}
+            title="Field photos"
+            emptyMessage="No project photos saved yet. Use the intake flow or field dashboard to add proof from the jobsite."
+          />
+          {hasPermission(currentRole, "crm.write") ? (
+            <ProjectDocumentUpload projectId={project.id} />
+          ) : (
+            <p className="text-sm text-muted-foreground">Your role can view photos and documents but cannot upload or delete them.</p>
+          )}
           <div className="grid gap-6 xl:grid-cols-2">
             <DocumentBucket
               title="Uploaded documents"
@@ -484,81 +499,6 @@ export async function ProjectWorkspace({
               empty="No generated project documents yet."
             />
           </div>
-        </div>
-      );
-    case "site-visits":
-      return (
-        <div className="grid gap-6">
-          <Card className="border-border/70">
-            <CardHeader>
-              <CardTitle>Site visit module</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-center justify-between gap-4">
-              <div className="text-sm text-muted-foreground">Schedule the visit, reschedule it if plans change, then capture arrival, departure, measurements, customer notes, punch items, and photos from the field.</div>
-              <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
-                Open intake workspace
-              </Link>
-            </CardContent>
-          </Card>
-          {hasPermission(currentRole, "crm.write") && !scheduledVisit ? (
-            <ScheduleSiteVisitCard projectId={project.id} timeZone={timeZone} />
-          ) : null}
-          {siteVisits.length === 0 ? (
-            <EmptyState
-              title="No site visits saved yet"
-              description="Schedule the first visit, then capture intake so measurements, photos, and field notes are available before the estimate is finalized."
-              action={
-                <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
-                  Open intake workspace
-                </Link>
-              }
-            />
-          ) : (
-            siteVisits.map((visit) => {
-              const linkedJob = visit.jobId ? jobs.find((job) => job.id === visit.jobId) ?? null : null;
-              return (
-                <Card key={visit.id} className="border-border/70">
-                  <CardHeader>
-                    <CardTitle className="flex flex-wrap items-center justify-between gap-3">
-                      <span>{visit.scheduledAt && !isCapturedSiteVisit(visit) ? `Visit scheduled ${formatScheduleInZone(visit.scheduledAt, timeZone)}` : `Visit recorded ${formatDateTime(visit.createdAt)}`}</span>
-                      <StatusBadge status={project.status} />
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="grid gap-4">
-                    {visit.scheduledAt && !isCapturedSiteVisit(visit) && hasPermission(currentRole, "crm.write") ? (
-                      <RescheduleSiteVisitForm projectId={project.id} visit={visit} timeZone={timeZone} />
-                    ) : null}
-                    <div className="grid gap-4 lg:grid-cols-2">
-                    <InfoPairs
-                      pairs={[
-                        {
-                          label: "Linked Job",
-                          value: linkedJob
-                            ? `${linkedJob.title} #${linkedJob.jobNumber}`
-                            : visit.jobId
-                              ? "Linked Job unavailable"
-                              : "Project-only visit",
-                        },
-                        { label: "Scheduled", value: visit.scheduledAt ? `${formatScheduleInZone(visit.scheduledAt, timeZone)} (${timeZone})` : "Not scheduled" },
-                        { label: "Arrival", value: formatDateTime(visit.detailsJson?.arrivalAt ?? null) },
-                        { label: "Departure", value: formatDateTime(visit.detailsJson?.departureAt ?? null) },
-                        { label: "Confidence", value: visit.confidenceScore != null ? `${visit.confidenceScore}%` : "Not scored" },
-                      ]}
-                    />
-                    <InfoPairs
-                      pairs={[
-                        { label: "Customer notes", value: visit.detailsJson?.customerNotes ?? "No customer notes" },
-                        { label: "Materials needed", value: joinList(visit.detailsJson?.materialsNeeded) },
-                        { label: "Safety notes", value: joinList(visit.detailsJson?.safetyNotes) },
-                        { label: "Punch list", value: joinList(visit.detailsJson?.punchList) },
-                      ]}
-                    />
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })
-          )}
         </div>
       );
     case "tasks":
@@ -624,10 +564,14 @@ export async function ProjectWorkspace({
     case "change-orders":
       return (
         <div className="grid gap-6">
+          {hasPermission(currentRole, "billing.write") ? (
           <ChangeOrderCreateForm
             projectId={project.id}
             estimateOptions={estimates.map((estimate) => ({ id: estimate.id, label: `ESTIMATE #${estimate.version} • ${formatCurrency(estimate.totalPrice)}` }))}
           />
+          ) : (
+            <p className="text-sm text-muted-foreground">Your role can view change orders but cannot create, edit, approve, or reject them.</p>
+          )}
           {changeOrders.length === 0 ? (
             <EmptyState
               title="No change orders yet"
@@ -676,9 +620,9 @@ export async function ProjectWorkspace({
                         ))
                       )}
                     </div>
-                    {changeOrder.status === "draft" && <ChangeOrderLineItemForm projectId={project.id} changeOrderId={changeOrder.id} />}
+                    {changeOrder.status === "draft" && hasPermission(currentRole, "billing.write") && <ChangeOrderLineItemForm projectId={project.id} changeOrderId={changeOrder.id} />}
                     <div className="flex flex-wrap gap-2">
-                      {changeOrder.status === "draft" && (
+                      {changeOrder.status === "draft" && hasPermission(currentRole, "billing.write") && (
                         <>
                           <form action={approveChangeOrderAction}>
                             <input type="hidden" name="projectId" value={project.id} />
@@ -711,81 +655,12 @@ export async function ProjectWorkspace({
           jobs={jobs}
           contracts={contracts}
           invoices={invoices}
+          projectFiles={projectFiles}
           taskMembers={taskMembers}
           closeoutData={closeoutData}
+          canWrite={hasPermission(currentRole, "crm.write")}
+          canManage={["owner", "admin", "dispatcher"].includes(currentRole)}
         />
-      );
-    case "timeline":
-      return <ActivityTimeline title="Project timeline" items={activity} />;
-    case "warranty":
-      return (
-        <div className="grid gap-6 md:grid-cols-2">
-          <Card className="border-border/70">
-            <CardHeader>
-              <CardTitle>Closeout and warranty</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm text-muted-foreground">
-              <p>Use this tab to prepare the job for closeout, store handoff documents, and keep warranty-supporting records together for the customer file.</p>
-              <p>It is the final checkpoint before archiving the project: confirm closeout status, signed paperwork, and final billing readiness in one place.</p>
-              <div className="rounded-xl border border-border/60 bg-muted/20 p-4">
-                <div className="font-medium text-foreground">Current closeout snapshot</div>
-                <div className="mt-1">Project status: {project.status.replaceAll("_", " ")}</div>
-                <div>Contracts signed: {contracts.filter((contract) => contract.status === "signed").length}</div>
-                <div>Final invoices paid: {invoices.filter((invoice) => getInvoiceDisplayStatus(invoice) === "paid").length}</div>
-              </div>
-            </CardContent>
-          </Card>
-          <DocumentBucket
-            title="Warranty-related files"
-            items={nonPhotoFiles
-              .filter((file) => ["contracts", "specifications", "permits", "document"].includes(file.fileType))
-              .map((file) => ({
-                id: file.id,
-                title: file.fileName,
-                subtitle: file.fileType,
-                href: buildProjectFileAccessUrl(project.id, file),
-              }))}
-            empty="No warranty-supporting documents uploaded yet."
-          />
-        </div>
-      );
-    case "notes":
-      return (
-        <div className="grid gap-6 md:grid-cols-2">
-          <Card className="border-border/70">
-            <CardHeader>
-              <CardTitle>Project notes</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div>
-                <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Simple scope</div>
-                <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{project.simpleScope ?? "No simple scope yet."}</p>
-              </div>
-              <div>
-                <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Latest field notes</div>
-                <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{latestVisit?.notes ?? "No site visit notes yet."}</p>
-              </div>
-            </CardContent>
-          </Card>
-          <Card className="border-border/70">
-            <CardHeader>
-              <CardTitle>Customer notes</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm text-muted-foreground">
-              <p>{latestVisit?.detailsJson?.customerNotes ?? customer?.notes ?? "No customer notes saved yet."}</p>
-              <Link href={`/projects/${project.id}/intake`} className={buttonVariants({ variant: "outline" })}>
-                Update through site visit
-              </Link>
-            </CardContent>
-          </Card>
-        </div>
-      );
-    case "activity":
-      return (
-        <div className="grid gap-6">
-          <NotificationCenter title="Operational activity" items={notifications} />
-          <ActivityTimeline title="Recent activity" items={activity.slice(0, 10)} />
-        </div>
       );
     default:
       return null;
@@ -804,20 +679,184 @@ const ARTIFACT_STATE_LABELS: Record<string, string> = {
   not_applicable: "Not applicable",
 };
 
+function SiteVisitsSection({
+  project,
+  siteVisits,
+  jobs,
+  currentRole,
+  timeZone,
+  scheduledVisit,
+}: {
+  project: Project;
+  siteVisits: SiteVisit[];
+  jobs: JobSummary[];
+  currentRole: string;
+  timeZone: string;
+  scheduledVisit: SiteVisit | null;
+}) {
+  return (
+    <section className="grid gap-6" id="project-site-visits" aria-label="Site visits">
+      <h2 className="font-heading text-xl font-medium">Site visits</h2>
+      <div className="grid gap-6">
+        <Card className="border-border/70">
+          <CardHeader>
+            <CardTitle>Site visit module</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center justify-between gap-4">
+            <div className="text-sm text-muted-foreground">Schedule the visit, reschedule it if plans change, then capture arrival, departure, measurements, customer notes, punch items, and photos from the field.</div>
+            <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
+              Open intake workspace
+            </Link>
+          </CardContent>
+        </Card>
+        {hasPermission(currentRole, "crm.write") && !scheduledVisit ? (
+          <ScheduleSiteVisitCard projectId={project.id} timeZone={timeZone} />
+        ) : null}
+        {siteVisits.length === 0 ? (
+          <EmptyState
+            title="No site visits saved yet"
+            description="Schedule the first visit, then capture intake so measurements, photos, and field notes are available before the estimate is finalized."
+            action={
+              <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
+                Open intake workspace
+              </Link>
+            }
+          />
+        ) : (
+          siteVisits.map((visit) => {
+            const linkedJob = visit.jobId ? jobs.find((job) => job.id === visit.jobId) ?? null : null;
+            return (
+              <Card key={visit.id} className="border-border/70">
+                <CardHeader>
+                  <CardTitle className="flex flex-wrap items-center justify-between gap-3">
+                    <span>{visit.scheduledAt && !isCapturedSiteVisit(visit) ? `Visit scheduled ${formatScheduleInZone(visit.scheduledAt, timeZone)}` : `Visit recorded ${formatDateTime(visit.createdAt)}`}</span>
+                    <StatusBadge status={project.status} />
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="grid gap-4">
+                  {visit.scheduledAt && !isCapturedSiteVisit(visit) && hasPermission(currentRole, "crm.write") ? (
+                    <RescheduleSiteVisitForm projectId={project.id} visit={visit} timeZone={timeZone} />
+                  ) : null}
+                  <div className="grid gap-4 lg:grid-cols-2">
+                  <InfoPairs
+                    pairs={[
+                      {
+                        label: "Linked Job",
+                        value: linkedJob
+                          ? `${linkedJob.title} #${linkedJob.jobNumber}`
+                          : visit.jobId
+                            ? "Linked Job unavailable"
+                            : "Project-only visit",
+                      },
+                      { label: "Scheduled", value: visit.scheduledAt ? `${formatScheduleInZone(visit.scheduledAt, timeZone)} (${timeZone})` : "Not scheduled" },
+                      { label: "Arrival", value: formatDateTime(visit.detailsJson?.arrivalAt ?? null) },
+                      { label: "Departure", value: formatDateTime(visit.detailsJson?.departureAt ?? null) },
+                      { label: "Confidence", value: visit.confidenceScore != null ? `${visit.confidenceScore}%` : "Not scored" },
+                    ]}
+                  />
+                  <InfoPairs
+                    pairs={[
+                      { label: "Customer notes", value: visit.detailsJson?.customerNotes ?? "No customer notes" },
+                      { label: "Materials needed", value: joinList(visit.detailsJson?.materialsNeeded) },
+                      { label: "Safety notes", value: joinList(visit.detailsJson?.safetyNotes) },
+                      { label: "Punch list", value: joinList(visit.detailsJson?.punchList) },
+                    ]}
+                  />
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })
+        )}
+      </div>
+    </section>
+  );
+}
+
+function ProjectNotesSection({
+  project,
+  customer,
+  latestVisit,
+  canWrite,
+}: {
+  project: Project;
+  customer: Customer | null;
+  latestVisit: SiteVisit | null;
+  canWrite: boolean;
+}) {
+  return (
+    <section className="grid gap-6 md:grid-cols-2" id="project-notes" aria-label="Project notes">
+      <Card className="border-border/70">
+        <CardHeader>
+          <CardTitle>Project notes</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {canWrite ? (
+            <form action={updateProjectNotesAction} className="grid gap-3">
+              <input type="hidden" name="projectId" value={project.id} />
+              <label className="grid gap-2 text-sm font-medium text-foreground">
+                Scope / notes
+                <textarea
+                  name="simpleScope"
+                  defaultValue={project.simpleScope ?? ""}
+                  rows={5}
+                  className="rounded-md border border-input bg-background px-3 py-2 text-sm font-normal shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  placeholder="Job summary, scope notes, and anything the crew should know."
+                />
+              </label>
+              <div>
+                <button type="submit" className={buttonVariants({ variant: "outline" })}>
+                  Save notes
+                </button>
+              </div>
+            </form>
+          ) : (
+            <p className="whitespace-pre-wrap text-sm text-muted-foreground">{project.simpleScope ?? "No project notes yet."}</p>
+          )}
+          <div>
+            <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Latest field notes</div>
+            <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{latestVisit?.notes ?? "No site visit notes yet."}</p>
+          </div>
+        </CardContent>
+      </Card>
+      <Card className="border-border/70">
+        <CardHeader>
+          <CardTitle>Customer notes</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm text-muted-foreground">
+          <p>{latestVisit?.detailsJson?.customerNotes ?? customer?.notes ?? "No customer notes saved yet."}</p>
+          <Link href={`/projects/${project.id}/intake`} className={buttonVariants({ variant: "outline" })}>
+            Update through site visit
+          </Link>
+        </CardContent>
+      </Card>
+    </section>
+  );
+}
+
 function CloseoutTab({
   project,
   jobs,
   contracts,
   invoices,
+  projectFiles,
   taskMembers,
   closeoutData,
+  canWrite,
+  canManage,
 }: {
   project: Project;
   jobs: JobSummary[];
   contracts: Contract[];
   invoices: Invoice[];
+  projectFiles: ProjectFile[];
   taskMembers: Array<{ userId: string; fullName: string | null; email: string; status: string }>;
   closeoutData: ProjectCloseoutData | null;
+  // Backend gates mirrored so no form renders that would 403 on submit:
+  // crm.write for closeout/punch/warranty writes, manager roles
+  // (owner/admin/dispatcher) additionally for ready/handoff.
+  canWrite: boolean;
+  canManage: boolean;
 }) {
   if (!closeoutData) {
     return (
@@ -849,6 +888,9 @@ function CloseoutTab({
   return (
     <div className="grid gap-6">
       <h2 className="font-heading text-lg font-semibold text-foreground">Closeout and warranty</h2>
+      {!canWrite ? (
+        <p className="text-sm text-muted-foreground">Your role can view closeout, punch items, and warranties but cannot change them.</p>
+      ) : null}
       {closeout ? (
         checklist ? (
         <Card className="border-border/70">
@@ -900,12 +942,14 @@ function CloseoutTab({
                     </ul>
                   </div>
                 ) : null}
-                <div>
-                  <MarkCloseoutReadyForm projectId={project.id} disabled={!checklist.ready} />
-                </div>
+                {canManage ? (
+                  <div>
+                    <MarkCloseoutReadyForm projectId={project.id} disabled={!checklist.ready} />
+                  </div>
+                ) : null}
               </div>
             ) : null}
-            {closeout.status === "ready" ? (
+            {closeout.status === "ready" && canManage ? (
               <RecordCloseoutHandoffForm projectId={project.id} />
             ) : null}
             <div>
@@ -921,9 +965,9 @@ function CloseoutTab({
             description="The closeout record exists, but its readiness checklist did not load. Refresh the page to try again."
           />
         )
-      ) : (
+      ) : canWrite ? (
         <CloseoutStartForm projectId={project.id} hasCompletedJob={hasCompletedJob} />
-      )}
+      ) : null}
 
       <Card className="border-border/70">
         <CardHeader>
@@ -933,17 +977,19 @@ function CloseoutTab({
           </p>
         </CardHeader>
         <CardContent className="grid gap-4">
+          {canWrite ? (
           <PunchItemCreateForm
             projectId={project.id}
             jobOptions={jobs.map((job) => ({ id: job.id, label: `${job.title} #${job.jobNumber}` }))}
             memberOptions={taskMembers.map((member) => ({ userId: member.userId, label: member.fullName ?? member.email }))}
           />
+          ) : null}
           {closeoutData.punchItemsUnavailable ? (
             <p className="text-sm text-muted-foreground">Punch items could not be loaded right now — refresh the page to try again.</p>
           ) : punchItems.length === 0 ? (
             <p className="text-sm text-muted-foreground">No punch items yet.</p>
           ) : (
-            punchItems.map((item) => <PunchItemRow key={item.id} projectId={project.id} item={item} jobs={jobs} />)
+            punchItems.map((item) => <PunchItemRow key={item.id} projectId={project.id} item={item} jobs={jobs} canWrite={canWrite} />)
           )}
         </CardContent>
       </Card>
@@ -954,6 +1000,7 @@ function CloseoutTab({
           <p className="mt-1 text-sm text-muted-foreground">Only warranties the contractor actually gave are recorded here.</p>
         </CardHeader>
         <CardContent className="grid gap-4">
+          {canWrite ? (
           <WarrantyCreateForm
             projectId={project.id}
             sourceOptions={[
@@ -969,20 +1016,34 @@ function CloseoutTab({
               })),
             ]}
           />
+          ) : null}
           {closeoutData.warrantiesUnavailable ? (
             <p className="text-sm text-muted-foreground">Warranties could not be loaded right now — refresh the page to try again.</p>
           ) : warranties.length === 0 ? (
             <p className="text-sm text-muted-foreground">No warranty recorded for this project</p>
           ) : (
-            warranties.map((warranty) => <WarrantyRow key={warranty.id} projectId={project.id} warranty={warranty} />)
+            warranties.map((warranty) => <WarrantyRow key={warranty.id} projectId={project.id} warranty={warranty} canWrite={canWrite} />)
           )}
         </CardContent>
       </Card>
+
+      <DocumentBucket
+        title="Warranty-related files"
+        items={projectFiles
+          .filter((file) => ["contracts", "specifications", "permits", "document"].includes(file.fileType))
+          .map((file) => ({
+            id: file.id,
+            title: file.fileName,
+            subtitle: file.fileType,
+            href: buildProjectFileAccessUrl(project.id, file),
+          }))}
+        empty="No warranty-supporting documents uploaded yet."
+      />
     </div>
   );
 }
 
-function PunchItemRow({ projectId, item, jobs }: { projectId: string; item: PunchItem; jobs: JobSummary[] }) {
+function PunchItemRow({ projectId, item, jobs, canWrite }: { projectId: string; item: PunchItem; jobs: JobSummary[]; canWrite: boolean }) {
   const linkedJob = item.jobId ? jobs.find((job) => job.id === item.jobId) ?? null : null;
   return (
     <div className="rounded-xl border border-border/60 bg-muted/20 p-4">
@@ -1001,7 +1062,7 @@ function PunchItemRow({ projectId, item, jobs }: { projectId: string; item: Punc
             {item.resolvedAt ? ` • Resolved ${formatDateTime(item.resolvedAt)}` : ""}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        {canWrite ? (<div className="flex flex-wrap gap-2">
           {(item.status === "open" || item.status === "in_progress") && (
             <PunchItemTransitionForm projectId={projectId} punchItemId={item.id} transition="resolve" />
           )}
@@ -1014,13 +1075,13 @@ function PunchItemRow({ projectId, item, jobs }: { projectId: string; item: Punc
           {item.status === "verified" && (
             <PunchItemTransitionForm projectId={projectId} punchItemId={item.id} transition="reopen" />
           )}
-        </div>
+        </div>) : null}
       </div>
     </div>
   );
 }
 
-function WarrantyRow({ projectId, warranty }: { projectId: string; warranty: WarrantyRecord }) {
+function WarrantyRow({ projectId, warranty, canWrite }: { projectId: string; warranty: WarrantyRecord; canWrite: boolean }) {
   return (
     <div className="rounded-xl border border-border/60 bg-muted/20 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1036,7 +1097,7 @@ function WarrantyRow({ projectId, warranty }: { projectId: string; warranty: War
             Ends {warranty.endsAt ? formatDate(warranty.endsAt) : "No end date recorded"}
           </div>
         </div>
-        <DeleteWarrantyForm projectId={projectId} warrantyId={warranty.id} />
+        {canWrite ? <DeleteWarrantyForm projectId={projectId} warrantyId={warranty.id} /> : null}
       </div>
     </div>
   );
@@ -1044,13 +1105,11 @@ function WarrantyRow({ projectId, warranty }: { projectId: string; warranty: War
 
 function FieldDashboard({ projectId }: { projectId: string }) {
   const actions = [
-    { label: "Take photo", href: `/projects/${projectId}/intake` },
-    { label: "Add note", href: `/projects/${projectId}?tab=notes` },
-    { label: "Start visit", href: `/projects/${projectId}/intake` },
-    { label: "End visit", href: `/projects/${projectId}/intake` },
-    { label: "Record change", href: `/projects/${projectId}?tab=change-orders` },
-    { label: "Generate change order", href: `/projects/${projectId}?tab=change-orders` },
-    { label: "View estimate", href: `/projects/${projectId}?tab=estimate-history` },
+    { label: "Open field intake", href: `/projects/${projectId}/intake` },
+    { label: "Project notes", href: `/projects/${projectId}?tab=overview#project-notes` },
+    { label: "Photos & documents", href: `/projects/${projectId}?tab=photos-documents` },
+    { label: "Change orders", href: `/projects/${projectId}?tab=change-orders` },
+    { label: "View estimate", href: `/projects/${projectId}?tab=estimate` },
   ];
 
   return (

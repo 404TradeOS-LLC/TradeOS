@@ -39,10 +39,10 @@ test("document delete lets the action redirect navigate instead of reporting it 
   assert.match(source, /router\.refresh\(\)/);
 });
 
-test("documents tab exposes delete for uploaded files only to crm.write roles", () => {
+test("photos & documents tab exposes delete for uploaded files only to crm.write roles", () => {
   const documentsCase = workspaceSource.slice(
-    workspaceSource.indexOf('case "documents":'),
-    workspaceSource.indexOf('case "site-visits":'),
+    workspaceSource.indexOf('case "photos-documents":'),
+    workspaceSource.indexOf('case "tasks":'),
   );
   assert.match(documentsCase, /hasPermission\(currentRole, "crm\.write"\)/);
   assert.match(

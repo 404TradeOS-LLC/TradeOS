@@ -1,48 +1,61 @@
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 
+// Project workspace: 9 tabs (Dec 27 simplification, audit candidate 1).
+// Removed tabs keep resolving through LEGACY_TAB_ALIASES below so existing
+// deep links (?tab=documents, ?tab=warranty, ...) land on the merged tab
+// that now owns that content instead of silently falling back.
 export const PROJECT_WORKSPACE_TABS = [
   "overview",
-  "estimate-history",
-  "proposals",
-  "contracts",
+  "estimate",
+  "proposal-contract",
   "invoices",
   "expenses",
-  "photos",
-  "documents",
-  "site-visits",
+  "photos-documents",
   "tasks",
   "change-orders",
   "closeout",
-  "timeline",
-  "warranty",
-  "notes",
-  "activity",
 ] as const;
 
 export type ProjectWorkspaceTab = (typeof PROJECT_WORKSPACE_TABS)[number];
 
 const TAB_LABELS: Record<ProjectWorkspaceTab, string> = {
   overview: "Overview",
-  "estimate-history": "Estimate History",
-  proposals: "Proposals",
-  contracts: "Contracts",
+  estimate: "Estimate",
+  "proposal-contract": "Proposal / Contract",
   invoices: "Invoices",
   expenses: "Expenses",
-  photos: "Photos",
-  documents: "Documents",
-  "site-visits": "Site Visits",
+  "photos-documents": "Photos & Documents",
   tasks: "Tasks",
   "change-orders": "Change Orders",
   closeout: "Closeout",
-  timeline: "Timeline",
-  warranty: "Warranty",
-  notes: "Notes",
-  activity: "Activity",
+};
+
+// Pre-simplification tab ids -> the tab that now owns their content:
+// estimate history lives in Estimate, proposals+contracts merged,
+// photos+documents merged, warranty records/files live in Closeout, and
+// timeline/activity/notes/site-visits are sections on Overview.
+export const LEGACY_PROJECT_WORKSPACE_TAB_ALIASES: Record<string, ProjectWorkspaceTab> = {
+  "estimate-history": "estimate",
+  proposals: "proposal-contract",
+  contracts: "proposal-contract",
+  photos: "photos-documents",
+  documents: "photos-documents",
+  warranty: "closeout",
+  timeline: "overview",
+  activity: "overview",
+  notes: "overview",
+  "site-visits": "overview",
 };
 
 export function resolveProjectWorkspaceTab(value: string | undefined): ProjectWorkspaceTab {
-  return PROJECT_WORKSPACE_TABS.includes(value as ProjectWorkspaceTab) ? (value as ProjectWorkspaceTab) : "overview";
+  if (value && PROJECT_WORKSPACE_TABS.includes(value as ProjectWorkspaceTab)) {
+    return value as ProjectWorkspaceTab;
+  }
+  if (value && value in LEGACY_PROJECT_WORKSPACE_TAB_ALIASES) {
+    return LEGACY_PROJECT_WORKSPACE_TAB_ALIASES[value];
+  }
+  return "overview";
 }
 
 export function ProjectWorkspaceTabs({ projectId, activeTab }: { projectId: string; activeTab: ProjectWorkspaceTab }) {

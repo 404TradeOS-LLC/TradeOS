@@ -137,6 +137,22 @@ export async function updateProjectAction(_prev: FormActionState, formData: Form
   redirect(`/projects/${id}`);
 }
 
+// Editable project notes on Overview (the old read-only Notes tab).
+// Writes the existing simpleScope field through the same PATCH endpoint
+// Edit project uses — backend/data unchanged, crm.write enforced there.
+export async function updateProjectNotesAction(formData: FormData): Promise<void> {
+  const token = await getSessionToken();
+  const id = String(formData.get("projectId") ?? "");
+  const simpleScope = String(formData.get("simpleScope") ?? "").trim();
+  await apiFetch(`/api/v1/projects/${id}`, {
+    method: "PATCH",
+    token: token ?? "",
+    body: JSON.stringify({ simpleScope }),
+  });
+  revalidatePath(`/projects/${id}`);
+  redirect(`/projects/${id}?tab=overview#project-notes`);
+}
+
 export async function updateProjectStatusAction(formData: FormData): Promise<void> {
   const token = await getSessionToken();
   const id = String(formData.get("projectId") ?? "");

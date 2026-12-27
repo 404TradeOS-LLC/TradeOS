@@ -56,7 +56,7 @@ test("closeout tab shows the missing list and gates mark-ready on it", async () 
   assert.match(source, /disabled=\{!checklist\.ready\}/);
   assert.match(source, /RecordCloseoutHandoffForm/);
   // Record handoff renders only once the closeout is ready.
-  assert.match(source, /closeout\.status === "ready" \? \(/);
+  assert.match(source, /closeout\.status === "ready" && canManage \? \(/);
   // The four artifact rows are derived from the backend's named checks.
   assert.match(source, /buildCloseoutChecklistArtifacts\(checklist\)/);
   // The ready gate lives in the pending-aware form: it stays disabled
