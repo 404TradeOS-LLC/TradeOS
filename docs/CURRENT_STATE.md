@@ -101,6 +101,39 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Simplified Site Visit capture — implemented in draft PR #1670, not merged (2026-12-27)
+
+Branch `prep/site-visit-simple-dec27` (draft PR #1670, `status:do-not-merge`,
+stacked on `prep/lane6-athena-enable-dec26` / #1631) simplifies project
+intake per Billy's approved Dec 27, 2026 mockup: header
+(project/customer/address/time) with Start capture/Reschedule, one Capture
+card (photos plus exactly two note boxes — Scope notes and
+Punch/materials), a Last visit strip, photos linked to the visit, and
+Finish Visit → Build estimate. Cut from the page: summary tiles,
+readiness/summary/measurements cards, the Athena material-intake panel
+mount, GPS, arrival/departure, measurements inputs/readout, and the
+transcript/customer/safety/materials note boxes; the workspace Site Visits
+tab becomes a read-only list linking to intake. Stored
+`detailsJson`/`measurementsJson` stay readable there because capture now
+merges server-side instead of replacing. The latest visit can be edited in
+place via `?edit=latest` (pending scheduled visit takes precedence);
+Finish Visit semantics (`complete: true`) and `?job=` continuity (S067)
+are unchanged. Three audit traps are fixed: capture gating mirrors the
+backend exactly (`canCaptureSiteVisit` — `crm.write` roles
+owner/admin/dispatcher/estimator capture; technician/viewer see a
+read-only notice, no ungated 403); completing a scheduled visit preserves
+schedule prep notes into `detailsJson.prepNotes` instead of overwriting
+them, with `photoFileIds` unioned across retries/edits; and a
+photo-failure retry reuses the saved visit (`savedSiteVisitId` plus a
+per-submission `captureRequestKey` idempotency check) instead of creating
+a duplicate. Photos link via `detailsJson.photoFileIds` — no migration, no
+`siteVisitId` column; legacy unlinked photos fall back to a "Project
+photos" panel. Not merged, not deployed, nothing enabled: Billy's pixel
+pass and, at serving restore, #1631 landing (or retarget/rebase) plus
+staging signed-in proof (capture → linked photos → Finish Visit → Build
+estimate; technician read-only view; prep notes preserved) remain the
+gates.
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4
