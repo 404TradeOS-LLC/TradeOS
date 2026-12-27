@@ -136,7 +136,6 @@ function check(name, condition, message) {
 
 const api = createApi(parsedBaseUrl);
 const suffix = String(runId).replace(/[^a-zA-Z0-9-]/g, "-");
-const customerName = `S061 Customer ${suffix}`;
 const projectName = `S061 Project ${suffix}`;
 const todayJobTitle = `S061 Today Job ${suffix}`;
 const upcomingJobTitle = `S061 Upcoming Job ${suffix}`;
