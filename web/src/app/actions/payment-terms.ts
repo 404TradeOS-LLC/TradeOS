@@ -66,7 +66,7 @@ export async function splitMilestoneAction(
   try {
     await apiFetch(`/api/v1/billing-milestones/${milestoneId}/split`, {
       method: "POST",
-      token,
+      token: token ?? undefined,
       body: JSON.stringify({ firstAmountCents: Math.round(firstAmount * 100) }),
     });
   } catch (err) {
@@ -125,7 +125,7 @@ export async function clearPaymentTermsDefaultsAction(
   try {
     await apiFetch("/api/v1/settings/payment-terms-defaults", {
       method: "DELETE",
-      token,
+      token: token ?? undefined,
     });
   } catch (err) {
     logActionError(err, { action: "clearPaymentTermsDefaultsAction" });
