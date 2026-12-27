@@ -153,3 +153,13 @@ PDF rendering loads pdfkit lazily at render time (`app/modules/documents/pdfkit-
 ## Document frame.css deployed-path resolution — 2026-12-21
 
 `getFrameCss()` (`app/modules/documents/frame.ts`) resolves `frame.css` module-relative (`resolveFrameCssPath()`) instead of cwd-relative. In the Vercel deployment `@vercel/node` keys `includeFiles` relative to the repo root, so the stylesheet lands at `/var/task/app/modules/documents/frame.css`; the old cwd-relative lookup (`/var/task/modules/documents/frame.css`) ENOENT-500'd staff and portal closeout-document renders (s069 evidence run 50917554772, E2/F2). Module-relative resolution is correct in both the repo and deployed layouts, and a genuinely missing file still fails loudly — no silent fallback styling.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1643 | feat(documents): dark Copperline field renderers — scope, work order, site visit, handover |
+| #1645 | feat(documents): dark Copperline money renderers — payment receipt, account statement |
