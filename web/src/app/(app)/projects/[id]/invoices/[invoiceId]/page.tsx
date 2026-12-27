@@ -30,7 +30,7 @@ import {
   PaymentDisputeCard,
   type InvoiceDispute,
 } from "@/components/invoices/payment-dispute-card";
-import { confirmDisputeReRequestAction, openDisputeInStripeAction } from "./dispute-actions";
+import { confirmDisputeReRequestAction, openDisputeProviderAction } from "./dispute-actions";
 import { InvoiceTopActions } from "./top-actions";
 
 function invoiceTypeLabel(type: "full" | "progress") {
@@ -173,7 +173,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           dispute={dispute}
           projectId={projectId}
           invoiceId={invoice.id}
-          stripeLinkAction={openDisputeInStripeAction}
+          stripeLinkAction={openDisputeProviderAction}
           reRequestAction={confirmDisputeReRequestAction}
         />
       ))}

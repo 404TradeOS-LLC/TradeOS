@@ -21,7 +21,7 @@ function disputeIdFrom(formData: FormData): string {
 }
 
 /** Stripe link-out for evidence: mint a single-use dashboard link. */
-export async function openDisputeInStripeAction(formData: FormData): Promise<never> {
+export async function openDisputeProviderAction(formData: FormData): Promise<never> {
   const token = await getSessionToken();
   if (!token) redirect("/login");
   const disputeId = disputeIdFrom(formData);
