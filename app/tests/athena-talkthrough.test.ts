@@ -1,0 +1,114 @@
+/**
+ * Athena talk-through (Dec 26, 2026): scope in -> estimate out fast.
+ * Scripted Crowell conversation, synthetic data only. Turn-count is
+ * asserted: 1 scope dump + 1 combined adjustment + 1 confirm = 3
+ * contractor turns to a confirmed, footing $800 estimate. Nothing sent.
+ */
+import {
+  TalkthroughSession, isTalkthroughEnabled, D2_LABEL,
+} from "../modules/athena-talkthrough/session";
+
+const CROWELL_DUMP =
+  "Demo/cleanout only for John Crowell at 7927 S Sweetleaf St, Terre Haute, IN, $30/hr, owner provides dumpster: " +
+  "contents/furniture cleanout all rooms to dumpster; upstairs carpet removal approx. 600 sq ft including pad and tack strip; " +
+  "remove 2 toilets; remove half knee wall; kitchen countertops + sink removal; remove 2 upstairs bathroom vanities; " +
+  "appliances pulled carefully for owner resale; protect downstairs flooring; final broom sweep / debris pass; wallpaper removal";
+
+describe("athena talk-through: Crowell end-to-end (synthetic)", () => {
+  it("scope dump -> review in ONE turn, 27h/$810 after wallpaper removal, make it 800, confirm", () => {
+    const s = new TalkthroughSession();
+    const review = s.scopeDump(CROWELL_DUMP);
+    expect(review.state).toBe("review"); // no interrogation sequence
+    expect(review.turnCount).toBe(1);
+    expect(review.blockers).toEqual([]);
+    expect(review.lines).toHaveLength(10); // incl. wallpaper, pre-removal
+    expect(review.warnings.join(" ")).toContain(D2_LABEL); // suggested hours labelled
+
+    const adjusted = s.adjust("Remove wallpaper entirely and make it 800");
+    expect(adjusted.turnCount).toBe(2);
+    expect(adjusted.lines).toHaveLength(9);
+    expect(adjusted.lines.map((l) => l.hours)).toEqual([8, 4, 2, 2, 3, 3, 2, 1, 2]);
+    expect(adjusted.totalHours).toBe(27);
+    expect(adjusted.grossTotal).toBe(810);
+    expect(adjusted.discountAmount).toBe(10);
+    expect(adjusted.total).toBe(800);
+    expect(adjusted.customerText.toLowerCase()).not.toContain("wallpaper");
+    expect(adjusted.customerText).toContain("Discount — -$10.00");
+    expect(adjusted.customerText).toContain("Total — $800.00");
+    expect(adjusted.sent).toBe(false);
+
+    const done = s.confirm();
+    expect(done.turnCount).toBe(3); // dump + adjustment + confirm, asserted
+    expect(done.state).toBe("confirmed");
+    expect(done.writePlan).toMatchObject({ total: 800, discountAmount: 10, manualStatedTotal: 800, sent: false });
+  });
+
+  it("missing address/customer/rate = ONE blocker round listing all, then review", () => {
+    const s = new TalkthroughSession();
+    const blocked = s.scopeDump("Demo only: remove 2 toilets; broom sweep");
+    expect(blocked.state).toBe("blockers");
+    expect(blocked.blockers).toHaveLength(3); // asked together, never serially
+    const review = s.answerBlockers({ customerName: "Synthetic Customer", address: "1 Example St", ratePerHour: 30 });
+    expect(review.state).toBe("review");
+    expect(review.turnCount).toBe(2);
+  });
+
+  it("defaults from history are labelled with provenance, no blocker asked", () => {
+    const s = new TalkthroughSession({ ratePerHour: 30, rateProvenance: "history", customerName: "Synthetic Customer", address: "1 Example St" });
+    const review = s.scopeDump("Demo only: remove 2 toilets; broom sweep");
+    expect(review.state).toBe("review");
+    expect(review.warnings.join(" ")).toContain("from your history");
+  });
+
+  it("refuses to invent a price", () => {
+    const s = new TalkthroughSession({ customerName: "Synthetic Customer", address: "1 Example St" });
+    const review = s.scopeDump("Demo only, you pick the price: remove 2 toilets");
+    expect(review.warnings.join(" ")).toContain("won't invent a price");
+    expect(s.confirm().writePlan).toBeNull();
+  });
+
+  it("over-discount / stated above gross refused, total unchanged", () => {
+    const s = new TalkthroughSession();
+    s.scopeDump(CROWELL_DUMP);
+    const r = s.adjust("Remove wallpaper entirely and make it 900");
+    expect(r.discountAmount).toBe(0);
+    expect(r.total).toBe(810);
+    expect(r.warnings.length).toBeGreaterThan(0);
+  });
+
+  it("exclude keeps a visible exclusion; remove-entirely scrubs the term", () => {
+    const s = new TalkthroughSession();
+    s.scopeDump(CROWELL_DUMP);
+    const excluded = s.adjust("Exclude wallpaper");
+    expect(excluded.exclusions).toEqual(["Wallpaper"]);
+    expect(excluded.customerText).toContain("Not included: Wallpaper.");
+    const removed = s.adjust("Remove wallpaper entirely");
+    expect(removed.exclusions).toEqual([]);
+    expect(removed.customerText.toLowerCase()).not.toContain("wallpaper");
+  });
+
+  it("editing hours re-foots and surfaces stated-total variance honestly", () => {
+    const s = new TalkthroughSession();
+    s.scopeDump(CROWELL_DUMP);
+    s.adjust("Remove wallpaper entirely and make it 800");
+    const edited = s.adjust("carpet 5 hours");
+    expect(edited.grossTotal).toBe(840);
+    expect(edited.total).toBe(830); // discount held fixed at $10
+    expect(edited.statedVariance).toBe(30);
+    expect(edited.customerText).toContain("Total — $830.00");
+  });
+
+  it("contractor-stated hours are not labelled suggested", () => {
+    const s = new TalkthroughSession({ customerName: "Synthetic Customer", address: "1 Example St", ratePerHour: 30 });
+    const review = s.scopeDump("Demo only: remove 2 toilets (2 hours); broom sweep (2 hours)");
+    expect(review.lines.every((l) => l.hoursProvenance === "contractor")).toBe(true);
+    expect(review.warnings.join(" ")).not.toContain(D2_LABEL);
+    expect(review.total).toBe(120);
+  });
+
+  it("flag defaults OFF, exact true only", () => {
+    expect(isTalkthroughEnabled({} as NodeJS.ProcessEnv)).toBe(false);
+    expect(isTalkthroughEnabled({ ATHENA_TALKTHROUGH_ESTIMATE_ENABLED: "1" } as NodeJS.ProcessEnv)).toBe(false);
+    expect(isTalkthroughEnabled({ ATHENA_TALKTHROUGH_ESTIMATE_ENABLED: "true" } as NodeJS.ProcessEnv)).toBe(true);
+  });
+});
