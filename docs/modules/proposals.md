@@ -435,3 +435,13 @@ exactly when a final price is set, and send/acceptance refuse until priced. Org 
 proposals for review, never auto-applied unseen. No payment collection in
 S102 (S103, hard-gated). Staging/production migration apply and live
 evidence follow merge; production migration approval is Billy's click.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1631 | feat(athena): formula planner routing + consolidated enablement proof dispatch, dark (Lane 6) |
+| #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |

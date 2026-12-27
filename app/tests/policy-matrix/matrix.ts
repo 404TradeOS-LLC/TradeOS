@@ -1644,6 +1644,21 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     },
   },
   {
+    table: "project_messages",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "project_messages_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
+      { name: "project_messages_portal_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_messages_portal_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_messages_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_messages_staff_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_messages_staff_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "Dark in-app project messaging (PROJECT_MESSAGING_ENABLED): forced-RLS policy inventory declared (org-scoped staff, own-customer portal scope, append-only read-stamp updates, no DELETE policy); behavioral coverage in app/tests/rls.integration.ts, matrix cells pending.",
+  },
+  {
     table: "project_tasks",
     rls: true,
     forceRls: true,

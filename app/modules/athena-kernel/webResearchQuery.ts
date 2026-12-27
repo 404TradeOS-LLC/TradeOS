@@ -23,18 +23,20 @@ export type WebResearchQueryClass =
   | "product_compatibility"
   | "method";
 
+// Bounded quantifiers throughout (CodeQL polynomial-ReDoS): every
+// user-input pattern caps its repetitions.
 // Patterns that must never leave in an outbound query (second line; the
 // allowlist above is the first).
 const PII_PATTERNS: readonly RegExp[] = [
-  /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, // email
+  /[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,255}\.[A-Z]{2,24}/gi, // email
   /(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/g, // phone, separated
   /\(\d{3}\)\s?\d{3}[-.\s]?\d{4}\b/g, // phone, parenthesized area code
   /\b(?:\+?1)?\d{10}\b/g, // phone, contiguous ten digits
   /\b\d{3}-\d{2}-\d{4}\b/g, // SSN-shaped
-  /\b(?:\d[ -]?){13,19}\b/g, // card-shaped digit runs
-  /\b\d{1,6}\s+[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,3}\s+(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Ln|Lane|Dr|Drive|Ct|Court|Pl|Place|Hwy|Highway)\b\.?/gi, // street address
+  /\b\d(?:[ -]?\d){12,18}\b/g, // card-shaped digit runs
+  /\b\d{1,6}\s{1,3}[A-Za-z0-9.'-]{1,30}(?:\s{1,3}[A-Za-z0-9.'-]{1,30}){0,3}\s{1,3}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Ln|Lane|Dr|Drive|Ct|Court|Pl|Place|Hwy|Highway)\b\.?/gi, // street address
   /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, // UUID
-  /https?:\/\/\S+/gi, // URLs (may carry tokens / customer links)
+  /https?:\/\/\S{1,2048}/gi, // URLs (may carry tokens / customer links)
 ];
 
 export function redactWebResearchQueryText(text: string): string {
@@ -200,13 +202,13 @@ interface RawToken {
 function tokenize(text: string): RawToken[] {
   // Quoted spans are dropped whole: names, addresses, and dictated notes
   // ride in quotes, and no admitted subject needs them.
-  const withoutQuotes = text.replace(/"[^"]*"|'[^']{2,}'|“[^”]*”/g, " ");
+  const withoutQuotes = text.replace(/"[^"]{0,500}"|'[^']{2,500}'|“[^”]{0,500}”/g, " ");
   const redacted = redactWebResearchQueryText(withoutQuotes);
   const tokens: RawToken[] = [];
-  for (const match of redacted.matchAll(/[A-Za-z0-9][A-Za-z0-9./#-]*[A-Za-z0-9]|[A-Za-z0-9]/g)) {
+  for (const match of redacted.matchAll(/[A-Za-z0-9][A-Za-z0-9./#-]{0,62}[A-Za-z0-9]|[A-Za-z0-9]/g)) {
     const raw = match[0];
     tokens.push({
-      lower: raw.toLowerCase().replace(/[./-]+$/, ""),
+      lower: raw.toLowerCase().replace(/[./-]{1,10}$/, ""),
       capitalized: /^[A-Z]/.test(raw),
     });
   }
@@ -216,18 +218,18 @@ function tokenize(text: string): RawToken[] {
 function isSpecToken(token: string): boolean {
   if (/\d{5,}/.test(token)) return false; // ZIP / phone / account runs
   return (
-    /^\d+(?:x\d+)+$/.test(token) || // 2x6, 2x4x8
-    /^\d+\/\d+$/.test(token) || // 3/16, 5/8
-    /^\d+\.\d+$/.test(token) || // section / decimal spec (admission gated by context below)
-    /^r-?\d+$/.test(token) || // R-19
-    /^#\d+$/.test(token) || // #8 screw
-    /^\d+(?:\.\d+)?(?:in|ft|mm|cm|psi|psf|amp|amps|a|v|w|ga|mil|lb|oz|cfm|btu|gpm)$/.test(token) ||
-    /^\d+-(?:tab|ply|gauge|amp|volt|inch|ft|year|story|stories)$/.test(token) ||
+    /^\d{1,10}(?:x\d{1,10}){1,5}$/.test(token) || // 2x6, 2x4x8
+    /^\d{1,10}\/\d{1,10}$/.test(token) || // 3/16, 5/8
+    /^\d{1,10}\.\d{1,10}$/.test(token) || // section / decimal spec (admission gated by context below)
+    /^r-?\d{1,10}$/.test(token) || // R-19
+    /^#\d{1,10}$/.test(token) || // #8 screw
+    /^\d{1,10}(?:\.\d{1,10})?(?:in|ft|mm|cm|psi|psf|amp|amps|a|v|w|ga|mil|lb|oz|cfm|btu|gpm)$/.test(token) ||
+    /^\d{1,10}-(?:tab|ply|gauge|amp|volt|inch|ft|year|story|stories)$/.test(token) ||
     // Model codes only: digit-led (15lb, 3tab handled above) or a short
     // 1-3 letter prefix + digits (HT22, X200). A name+digits token
     // (john123) is identifier-shaped and admits nothing.
-    /^\d+[a-z]{1,4}$/.test(token) ||
-    /^[a-z]{1,3}\d+[a-z]?$/.test(token)
+    /^\d{1,10}[a-z]{1,4}$/.test(token) ||
+    /^[a-z]{1,3}\d{1,10}[a-z]?$/.test(token)
   );
 }
 
@@ -289,7 +291,7 @@ export function admitTechnicalSubjectTokens(text: string): string[] {
         continue;
       }
     }
-    if (isSpecToken(token) && !/^\d+\.\d+$/.test(token)) {
+    if (isSpecToken(token) && !/^\d{1,10}\.\d{1,10}$/.test(token)) {
       push(token);
       consumed[i] = true;
     }
@@ -299,7 +301,7 @@ export function admitTechnicalSubjectTokens(text: string): string[] {
   for (let i = 0; i < tokens.length; i += 1) {
     if (consumed[i]) continue;
     const token = tokens[i].lower;
-    if (!/^\d{1,4}$/.test(token) && !/^\d+\.\d+(?:\.\d+)?$/.test(token)) continue;
+    if (!/^\d{1,4}$/.test(token) && !/^\d{1,10}\.\d{1,10}(?:\.\d{1,10})?$/.test(token)) continue;
     const next = tokens[i + 1];
     if (next?.capitalized && !ADMITTED_TERMS.has(next.lower)) continue; // address shape
     const prevAdmitted = i > 0 && consumed[i - 1];
@@ -324,7 +326,7 @@ export function admitJurisdiction(jurisdiction: string | undefined): string | nu
   const countyIndex = words.indexOf("county");
   if (countyIndex > 0 && countyIndex <= 2) {
     const countyWords = words.slice(0, countyIndex);
-    if (countyWords.every((word) => /^[a-z][a-z-]*$/.test(word))) {
+    if (countyWords.every((word) => /^[a-z][a-z-]{0,30}$/.test(word))) {
       county = `${countyWords.map((w) => w[0].toUpperCase() + w.slice(1)).join(" ")} County`;
       rest = words.slice(countyIndex + 1);
     }

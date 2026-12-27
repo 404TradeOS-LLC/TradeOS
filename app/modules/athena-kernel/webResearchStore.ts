@@ -76,12 +76,15 @@ export function createProductionWebResearchDependencies(
       }
       await runInDatabaseTransaction(basePrisma, async (transaction) => {
         await transaction.$queryRaw(
+          // Explicit casts: Prisma binds JS null as unknown and JS numbers
+          // as bigint, which does not match the function's text/integer
+          // signature (42883) when failureCode/providerVersion are null.
           Prisma.sql`select public.athena_finalize_web_research_budget(
             ${reservationId}::uuid, ${entry.orgId}::uuid, ${entry.actorUserId}::uuid,
-            ${entry.status}, ${entry.failureCode ?? null}, ${entry.model},
-            ${entry.providerVersion ?? null}, ${entry.inputTokens ?? null},
-            ${entry.outputTokens ?? null}, ${new Prisma.Decimal(entry.estimatedUsd)},
-            ${entry.groundingQueryCount}, ${entry.latencyMs}) as finalized`,
+            ${entry.status}::text, ${entry.failureCode ?? null}::text, ${entry.model}::text,
+            ${entry.providerVersion ?? null}::text, ${entry.inputTokens ?? null}::integer,
+            ${entry.outputTokens ?? null}::integer, ${new Prisma.Decimal(entry.estimatedUsd)}::numeric,
+            ${entry.groundingQueryCount}::integer, ${entry.latencyMs}::integer) as finalized`,
         );
       });
     },

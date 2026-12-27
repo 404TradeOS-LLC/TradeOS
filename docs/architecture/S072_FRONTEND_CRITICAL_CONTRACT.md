@@ -114,6 +114,9 @@ code path that names the column.
 | `projects.timeline` | ROUTE `GET /api/v1/projects/:id`, Lead overview | same bare Project read; Lead opportunity card renders `timeline` | `20261226010000_add_project_lead_qualification` |
 | `projects.source` | ROUTE `GET /api/v1/projects/:id`, Lead overview | same bare Project read; Lead opportunity card renders `source` | `20261226010000_add_project_lead_qualification` |
 | `projects.qualified_at` | ROUTE `GET /api/v1/projects/:id`, `POST /api/v1/projects/:id/qualify` | qualify action stamps `qualifiedAt`; Lead progress Qualified step reads it | `20261226010000_add_project_lead_qualification` |
+| `project_messages.body` | ROUTE staff + portal project-message thread GET/POST (dark, `PROJECT_MESSAGING_ENABLED`) | thread reads/writes name the append-only message body; a database behind the migration reports not_ready instead of 500ing the first enabled request | `20261226020000_add_project_messages` |
+| `project_messages.staff_read_at` | ROUTE staff project-message thread | staff read-stamp update writes it; unread count reads it | `20261226020000_add_project_messages` |
+| `project_messages.customer_read_at` | ROUTE portal project-message thread | portal read-stamp update writes it; unread count reads it | `20261226020000_add_project_messages` |
 
 ## Caveat: expense pairs are route-justified, not matrix-justified
 

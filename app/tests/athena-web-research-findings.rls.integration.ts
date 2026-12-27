@@ -250,9 +250,9 @@ describe("Athena web-research findings — org-scoped forced RLS (live Postgres)
       inSession(userId, orgId, role, () =>
         getRequestDatabaseClient()!.$queryRaw<Array<{ finalized: boolean }>>(
           Prisma.sql`select public.athena_finalize_web_research_budget(
-            ${reservationId}::uuid, ${orgId}::uuid, ${userId}::uuid, ${status},
-            ${null}, ${"gemini-3.5-flash-lite"}, ${null}, ${400}, ${60},
-            ${new Prisma.Decimal(usd)}, ${1}, ${120}) as finalized`,
+            ${reservationId}::uuid, ${orgId}::uuid, ${userId}::uuid, ${status}::text,
+            NULL::text, ${"gemini-3.5-flash-lite"}::text, NULL::text, ${400}::integer, ${60}::integer,
+            ${new Prisma.Decimal(usd)}::numeric, ${1}::integer, ${120}::integer) as finalized`,
         ),
       );
     expect((await finalize(ownerB, orgB, "owner", "succeeded", 0.0143))[0].finalized).toBe(true);

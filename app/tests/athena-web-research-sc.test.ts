@@ -7,6 +7,7 @@ import { athenaToolFeatureFlags } from "../modules/athena-kernel/flags";
 import { decideWebResearchTransition } from "../modules/athena-kernel/webResearchFindings";
 import {
   admitJurisdiction,
+  redactWebResearchQueryText,
   buildWebResearchQuery,
   buildWebResearchQueryDetailed,
 } from "../modules/athena-kernel/webResearchQuery";
@@ -413,5 +414,18 @@ describe("dark tool registration", () => {
     expect(dark.some((tool) => tool.id === "tradeos.athena.tools.research.web")).toBe(false);
     const lit = registry.discover({ role: "owner", featureFlags: ["athena-web-research"] });
     expect(lit.some((tool) => tool.id === "tradeos.athena.tools.research.web")).toBe(true);
+  });
+});
+
+describe("bounded parsers (CodeQL polynomial-ReDoS)", () => {
+  it("pathological repetitions do not hang redaction or query building", () => {
+    const started = Date.now();
+    redactWebResearchQueryText("%".repeat(50_000));
+    redactWebResearchQueryText(`\u201c${"\u201c".repeat(50_000)}`);
+    buildWebResearchQuery({
+      question: `breaker panel clearance ${"%".repeat(20_000)} ${"0".repeat(20_000)}`,
+      questionClass: "code_permit",
+    });
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });
