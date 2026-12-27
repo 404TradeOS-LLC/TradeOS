@@ -555,6 +555,8 @@ describe("jobsController", () => {
         entityId: "job-1",
         body: "Component replaced, site left clean.",
         authorUserId: "tech-1",
+        // Online note path: no client mutation id (offline dedupe dark).
+        clientMutationId: null,
       },
     });
     expect((res as any).status).toHaveBeenCalledWith(201);
