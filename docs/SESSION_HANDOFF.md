@@ -12,6 +12,12 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S094 remaining-optimization audit — 2026-12-27
+
+- Main `2e0b3f224`; S094 sole READY, not DONE; rendered Today last retained p50 2637/2511 ms vs 2500 ms budget (run 51603340965, pre-round-3); bootstrap aggregate (#1613, `0f6cddb96`) remains conditional fallback only if evidence fails again; evidence serving-gated until 2027-01-23.
+- Deduped vs drafts #1611–#1662: one safe local optimization remained — `GET /api/v1/billing-milestones/due` (S102 #1604 Today queue read, added after round 3) was missing from `databaseSession`'s read fan-out allowlist and queued on the shared pool alone. Branch `perf/s094-remaining-dec27` allowlists it (GET-only exact path; writes + read-after-write exclusions stay shared; identical RLS/gates/shape), with the rejected alternatives recorded in CURRENT_STATE. Draft PR with `status:do-not-merge`; no merge/deploy.
+- Next: when serving returns, merge at the bar, promote, retained `s094` evidence at exact SHA; only if it still breaches does the bootstrap fallback come off the shelf.
+
 ## S094 performance repair round 3 — 2026-12-24
 
 - Retained `s094` run 51603340965 (staging `cea1bb77`, #1601 round 2 merged in) failed only rendered Today: 1440 p50 2637.3/2500ms, 390 p50 2510.7/2500ms (p95s within 5000ms, 5 samples); other ten budgets PASS incl. costbook-search-concurrent p50 1020.4/1500ms. S094 remains sole READY, not DONE; budgets/sample floors unchanged (Billy: optimize, never loosen).

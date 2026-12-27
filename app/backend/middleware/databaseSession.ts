@@ -23,6 +23,19 @@ import { ApiError } from "./errorHandler";
  * redirected read on another pool could miss the new row
  * (read-after-write). New paths stay on the shared pool until
  * commit-before-response ordering exists.
+ *
+ * One post-round-3 addition (2026-12-27 audit): S102 (#1604, merged
+ * after round 3) added the due-billing-milestones queue read to
+ * Today's fan-out, but its path was never allowlisted, so that one
+ * queue transaction always queued on the shared pool alone — behind
+ * the third of fan-out traffic that also lands there and the hero
+ * project read — while every sibling queue list (proposals,
+ * estimates, invoices) cycles three-wide. It is the same queue-list
+ * class as those siblings (read-only visibility list, never a
+ * redirect target after a write; the bill/mark-due/waive writes are
+ * distinct POST paths and stay on the shared pool), so it joins the
+ * allowlist. The read-after-write exclusions above (projects,
+ * assigned-job-tasks, onboarding state, hero project) are unchanged.
  */
 const FANOUT_GET_PATHS = new Set([
   "/api/v1/settings",
@@ -33,6 +46,7 @@ const FANOUT_GET_PATHS = new Set([
   "/api/v1/proposals",
   "/api/v1/estimates",
   "/api/v1/invoices",
+  "/api/v1/billing-milestones/due",
   "/api/v1/athena/approvals",
 ]);
 
