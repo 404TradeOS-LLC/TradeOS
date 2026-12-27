@@ -1,4 +1,6 @@
 ---
+
+ABC Supply sandbox OAuth browser return lands on `/costbook` (Lane F stack 2, 2026-12-27; previously `/settings`). No API route, payload, or permission change; sandbox-only, no price saved/applied/trusted.
 status: current
 owner: platform
 last_verified: 2026-10-02
