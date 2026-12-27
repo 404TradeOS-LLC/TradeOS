@@ -101,6 +101,13 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Lane F builder Athena single pipeline — draft stack 3, not merged (2026-12-27)
+
+Branch `prep/fixall-f-builder-athena-dec27` stacked on stack 2: builder
+aside is a launcher into Athena Estimate Review; legacy ai-suggestions
+routes/wrappers retired; structured draft/apply + D2 unchanged. Draft,
+do-not-merge; sequence with #1627/#1629/#1630/#1633/#1642.
+
 ## Lane F Costbook grouping + ABC move — draft stack 2, not merged (2026-12-27)
 
 Branch `prep/fixall-f-costbook-dec27` stacked on stack 1: hub tiers daily

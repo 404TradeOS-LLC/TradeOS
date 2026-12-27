@@ -950,14 +950,6 @@ export interface StructuredAIEstimateDraft {
   toolRuns: Array<{ name: string; status: "passed" | "warning" | "failed"; summary: string }>;
 }
 
-export function getStructuredAIEstimateDraft(token: string, estimateId: string, scopeOfWork: string) {
-  return apiFetch<StructuredAIEstimateDraft>(`/api/v1/estimates/${estimateId}/ai-estimator/draft`, {
-    token,
-    method: "POST",
-    body: JSON.stringify({ scopeOfWork }),
-  });
-}
-
 // ATHENA UNDERSTOOD (Option A, 2026-11-30): read-only re-derivation of
 // the saved scope's interpretation. No draft is generated, nothing is
 // persisted, and no LLM is called — the backend replays the deterministic
@@ -971,42 +963,6 @@ export async function getSavedScopeInterpretation(token: string, estimateId: str
   return interpretation;
 }
 
-export function getAIEstimateSuggestions(token: string, estimateId: string, scopeOfWork: string) {
-  return apiFetch<{ scopeOfWork: string; suggestions: AIEstimateSuggestion[]; knowledgeMatch: KnowledgeScopeMatch }>(
-    `/api/v1/estimates/${estimateId}/ai-suggestions`,
-    {
-      token,
-      method: "POST",
-      body: JSON.stringify({ scopeOfWork }),
-    }
-  );
-}
-
-export function applyAIEstimateSuggestions(
-  token: string,
-  estimateId: string,
-  suggestions: Array<{
-    id: string;
-    kind: "assembly" | "costItem" | "scope";
-    title: string;
-    quantity: number;
-    status: "pending" | "accepted" | "rejected";
-    description?: string;
-    targetId?: string;
-    targetKind?: "assembly" | "costItem";
-    source?: "knowledge-runtime" | "scope-parse";
-    unit?: string;
-  }>
-) {
-  return apiFetch<{
-    applied: Array<{ suggestionId: string; lineItemId: string; title: string; quantity: number }>;
-    skipped: Array<{ suggestionId: string; title: string; status: "pending" | "accepted" | "rejected"; reason: string }>;
-  }>(`/api/v1/estimates/${estimateId}/ai-suggestions/apply`, {
-    token,
-    method: "POST",
-    body: JSON.stringify({ suggestions }),
-  });
-}
 
 export interface KnowledgeStats {
   readOnly: true;
@@ -1557,7 +1513,6 @@ export interface ProposalSendSnapshot {
   rangeLabels: { low: string | null; high: string | null };
   allowances: Array<{ id: string; description: string; amount: number; label: string | null }>;
 }
-
 
 export type PaymentRowKind = "deposit" | "milestone" | "final";
 export type PaymentRowBasis = "percent" | "fixed" | "remainder";
@@ -2735,7 +2690,6 @@ export function reviewAthenaApproval(token: string, approvalId: string, decision
     body: JSON.stringify({ decision }),
   });
 }
-
 
 export function getProjectTaskAssignees(token: string, projectId: string) {
   return apiFetch<{ canAssign: boolean; members: Array<{ userId: string; fullName: string | null; email: string; status: string; role?: string }> }>(`/api/v1/projects/${encodeURIComponent(projectId)}/task-assignees`, { token });

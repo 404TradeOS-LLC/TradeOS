@@ -142,7 +142,7 @@ describe("UUID path-param sweep (follow-up from #1427)", () => {
   it.each([
     ["GET", "/t/admin/organizations/undefined"],
     ["GET", `/t/admin/organizations/${V}/members/undefined/history`],
-    ["POST", "/t/ai/undefined/ai-suggestions"],
+    ["POST", "/t/ai/undefined/ai-estimator/draft"],
     ["GET", "/t/assemblies/undefined"],
     ["DELETE", `/t/assemblies/${V}/items/undefined`],
     ["GET", "/t/athena/approvals/undefined"],

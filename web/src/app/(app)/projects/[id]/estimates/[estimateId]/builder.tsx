@@ -1182,8 +1182,6 @@ function EstimateStageFlow({
             scopeOfWork={simpleScope}
             isDraft={isDraft}
             headingId="estimate-contextual-athena-heading"
-            onAdded={onUpdated}
-            currentTotalMinor={toMinorUnits(runningTotals.totalPrice)}
             onOpenFullReview={onOpenFullReview}
             fullReviewPending={fullReviewPending}
           />

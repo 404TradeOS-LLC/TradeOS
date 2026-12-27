@@ -1,4 +1,6 @@
 ---
+
+Lane F stack 3 (2026-12-27, draft): builder Athena aside launches the single structured Estimate Review; legacy ai-suggestions HTTP routes retired. No activity/intelligence behavior change.
 status: current
 owner: platform
 last_verified: 2026-09-14
