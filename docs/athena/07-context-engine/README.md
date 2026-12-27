@@ -512,3 +512,13 @@ Note (2026-12-19, bug-class audit Step 3): kernel claim/plan validation failures
 Note (2026-12-23, durable multi-turn, dark): conversation turns can now persist org+user-scoped (`athena_conversation_turns`, forced RLS) behind `ATHENA_CONVERSATIONS_ENABLED`, and `buildContextWindow()` in `app/modules/athena-transport/service.ts` bounds provider context to the newest 20 turns / 12,000 chars with truncation reported. The kernel does not consume the window yet — `/chat` still sees a single message until the chat-integration slice. See docs/athena/roadmap/athena-voice-photo-conversation-transport-design.md.
 
 Note (2026-12-24, web-research Slices S-A + S-B, dark): S-A policy (`app/modules/athena-kernel/webResearchPolicy.ts`) plus S-B research tool — Gemini grounding client, citation validation against grounding metadata, publisher-domain tier post-filter, PII-redacted server-built queries, injection/price rejection, org-scoped forced-RLS finding store (`athena_web_research_findings`), and D4 ledger attribution — behind `ATHENA_WEB_RESEARCH_ENABLED` (default OFF) and per-org `allowWebResearch` opt-in (default OFF). The tool is not registered or routed; S-C UX and S-D eval/staging evidence remain, and nothing is enabled in production. See docs/athena/roadmap/athena-web-research-design.md.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1629 | feat(athena): wire talk-through into workspace, dark, no discount bypass |
+| #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
