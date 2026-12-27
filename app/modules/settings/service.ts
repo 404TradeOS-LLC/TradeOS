@@ -111,7 +111,9 @@ export class OrganizationSettingsService {
     const row = await runInDatabaseTransaction(prisma, async (transaction) => {
       // CRM uses the same organization row as its write lock. Lock it
       // before reading settings JSON so a concurrent writer commits first.
-      await transaction.$executeRaw`SELECT id FROM "Organization" WHERE id = ${orgId} FOR UPDATE`;
+      // Raw SQL bypasses Prisma's @@map("organizations"), and the id column
+      // is uuid — match the pricing-policy / payment-terms lock pattern.
+      await transaction.$executeRaw`SELECT id FROM organizations WHERE id = CAST(${orgId} AS uuid) FOR UPDATE`;
 
       const organizationData: Record<string, unknown> = {};
       if (has("companyName")) organizationData.name = input.companyName;
@@ -140,7 +142,12 @@ export class OrganizationSettingsService {
             where: { organizationId: orgId },
             select: { insuranceSummary: true },
           });
-          const stored = resolveInsurance({}, {
+          // Legacy source is the stored snapshot: with no canonical
+          // summary yet, the other half may exist only in settingsJson.
+          const legacy = isSettingsSnapshot(existingSettings?.settingsJson)
+            ? existingSettings.settingsJson
+            : {};
+          const stored = resolveInsurance(legacy, {
             insuranceSummary: existingProfile?.insuranceSummary ?? null,
           } as BrandProfile);
           brandProfileData.insuranceSummary = combineInsuranceSummary(

@@ -221,6 +221,30 @@ describe("OrganizationSettingsService", () => {
       );
     });
 
+    it("partial insurance update reads the other half from legacy settingsJson when no canonical summary exists", async () => {
+      mockPrisma.organization.findUnique.mockResolvedValue({ id: "org-1" });
+      mockPrisma.organizationSettings.findUnique.mockResolvedValue({
+        settingsJson: { insuranceProvider: "Legacy Insurance", insurancePolicy: "POLICY-1" },
+      });
+      mockPrisma.brandProfile.findUnique.mockResolvedValue({ insuranceSummary: null });
+      mockPrisma.organizationSettings.upsert.mockResolvedValue({
+        updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+        settingsJson: { insuranceProvider: "Legacy Insurance", insurancePolicy: "POLICY-2" },
+      });
+
+      await new OrganizationSettingsService().updateSettings(
+        "org-1",
+        { insurancePolicy: "POLICY-2" },
+        ownerAuth,
+      );
+
+      expect(mockPrisma.brandProfile.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: { insuranceSummary: "Legacy Insurance — POLICY-2" },
+        }),
+      );
+    });
+
     it("nulls phone/address/logoUrl on the organization row when cleared to an empty string (the Remove-button path)", async () => {
       mockPrisma.organization.findUnique.mockResolvedValue({ id: "org-1" });
       const input = buildInput({
@@ -360,6 +384,16 @@ describe("OrganizationSettingsService", () => {
 
       await new OrganizationSettingsService().updateSettings("org-1", buildInput(), ownerAuth);
 
+      // Raw SQL must target the mapped table (@@map("organizations")) with
+      // a uuid cast; "Organization" is not a relation and 500s every PATCH.
+      const lockSql = (mockPrisma.$executeRaw.mock.calls[0][0] as string[]).join("?");
+      expect(lockSql).toContain("FROM organizations");
+      expect(lockSql).toContain("CAST(? AS uuid)");
+      expect(lockSql).not.toContain('"Organization"');
+      expect(mockPrisma.$executeRaw.mock.calls[0][1]).toBe("org-1");
+      expect(mockPrisma.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrisma.organizationSettings.findUnique.mock.invocationCallOrder[0]
+      );
       expect(mockPrisma.organization.update.mock.invocationCallOrder[0]).toBeLessThan(
         mockPrisma.organizationSettings.findUnique.mock.invocationCallOrder[0]
       );
