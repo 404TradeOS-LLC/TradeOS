@@ -1,0 +1,247 @@
+import fs from "node:fs";
+import path from "node:path";
+import { inflateSync } from "node:zlib";
+import {
+  COPPERLINE_MONEY_UNVERIFIED_LABEL,
+  formatCents,
+  parseMoneyToCents,
+  renderAccountStatementPdf,
+  renderPaymentReceiptPdf,
+  type CopperlineMoneyOptions,
+} from "../modules/documents/pdf-copperline-money";
+import { extractPdfText } from "./helpers/extract-pdf-text";
+
+// Synthetic renovation example only — no real customer, no real amounts.
+const opts: CopperlineMoneyOptions = {
+  brand: {
+    companyName: "Example Renovations LLC",
+    tagline: "Kitchens, baths, condo turnover",
+    phone: "812-555-0100",
+    email: "hello@example.com",
+    accent: "#C98460",
+  },
+  logoImage: null,
+};
+
+function contentStreams(pdf: Buffer): string {
+  const chunks: string[] = [];
+  let index = 0;
+  while (true) {
+    const start = pdf.indexOf("stream\n", index);
+    if (start === -1) break;
+    const end = pdf.indexOf("\nendstream", start);
+    if (end === -1) break;
+    try {
+      chunks.push(inflateSync(pdf.subarray(start + 7, end)).toString("latin1"));
+    } catch {
+      // Font/image streams are not content; skip undecodable ones.
+    }
+    index = end + 10;
+  }
+  return chunks.join("\n");
+}
+
+describe("Copperline money documents (dark renderers)", () => {
+  it("money parsing is cent-exact with no float drift", () => {
+    expect(parseMoneyToCents("970.00")).toBe(97000);
+    expect(parseMoneyToCents(0.1)).toBe(10);
+    expect(parseMoneyToCents("1,234.56")).toBe(123456);
+    expect(parseMoneyToCents(null)).toBeNull();
+    expect(parseMoneyToCents("not money")).toBeNull();
+    expect(formatCents(97000)).toBe("$970.00");
+    expect(formatCents(null)).toBe("Amount unavailable");
+    // The classic float trap: 0.1 + 0.2 must total exactly $0.30.
+    expect(formatCents((parseMoneyToCents(0.1) ?? 0) + (parseMoneyToCents(0.2) ?? 0))).toBe("$0.30");
+  });
+
+  it("receipt records payment as supplied; removed scope leaks nowhere", async () => {
+    const pdf = await renderPaymentReceiptPdf(
+      {
+        documentNumber: "R-1001",
+        status: "recorded",
+        customerName: "Example Customer",
+        projectName: "Example Condo Turnover (synthetic)",
+        paymentDate: new Date("2026-12-26T12:00:00Z"),
+        method: "Check",
+        reference: "Check 1042",
+        invoiceNumber: "INV-2001",
+        invoiceTotal: "970.00",
+        amountReceived: "485.00",
+        balanceRemaining: "485.00",
+        scopeItems: [
+          { title: "Demo and cleanout of kitchen", disposition: "included" },
+          { title: "Tile backsplash install", disposition: "included", unverified: true },
+          { title: "Window replacement", disposition: "excluded" },
+          { title: "SECRET-REMOVED hot tub install", disposition: "removed" },
+        ],
+      },
+      opts,
+    );
+    const text = extractPdfText(pdf);
+    expect(text).toContain("Payment Receipt");
+    expect(text).toContain("$970.00");
+    expect(text).toContain("$485.00");
+    expect(text).toContain("Check 1042");
+    expect(text).toContain("INV-2001");
+    expect(text).not.toContain("SECRET-REMOVED");
+    // Excluded work appears only after the Exclusions heading.
+    expect(text.indexOf("Window replacement")).toBeGreaterThan(text.indexOf("Exclusions"));
+    expect(text.slice(text.indexOf("Work Covered"), text.indexOf("Exclusions"))).not.toContain(
+      "Window replacement",
+    );
+    // D2 label verbatim on the unverified line.
+    expect(text).toContain(COPPERLINE_MONEY_UNVERIFIED_LABEL);
+    expect(COPPERLINE_MONEY_UNVERIFIED_LABEL).toBe(
+      "unverified — reference data, confirm before quoting",
+    );
+  });
+
+  it("receipt invents nothing: absent amount/method/date render unavailable", async () => {
+    const text = extractPdfText(
+      await renderPaymentReceiptPdf({ customerName: "Example Customer" }, opts),
+    );
+    expect(text).toContain("Amount unavailable");
+    expect(text).toContain("Method not recorded");
+    expect(text).toContain("Date unavailable");
+    expect(text).not.toContain("$0.00");
+    expect(text).not.toContain("BALANCE REMAINING");
+  });
+
+  it("statement totals are exact sums; removed entries excluded from rows and totals", async () => {
+    const text = extractPdfText(
+      await renderAccountStatementPdf(
+        {
+          documentNumber: "S-3001",
+          customerName: "Example Customer",
+          projectName: "Example Condo Turnover (synthetic)",
+          date: new Date("2026-12-26T12:00:00Z"),
+          periodStart: new Date("2026-12-01T12:00:00Z"),
+          periodEnd: new Date("2026-12-26T12:00:00Z"),
+          openingBalance: "100.00",
+          entries: [
+            { kind: "invoice", date: new Date("2026-12-05T12:00:00Z"), reference: "INV-2001", description: "Condo turnover invoice", amount: "970.00" },
+            { kind: "invoice", date: new Date("2026-12-10T12:00:00Z"), reference: "INV-2002", description: "Punch list invoice", amount: "0.10" },
+            { kind: "payment", date: new Date("2026-12-12T12:00:00Z"), reference: "Check 1042", description: "Partial payment", amount: "485.00" },
+            { kind: "payment", date: new Date("2026-12-13T12:00:00Z"), description: "Second partial", amount: "0.20" },
+            // Remove-entirely: must not appear or count toward totals.
+            { kind: "invoice", description: "SECRET-REMOVED invoice", amount: "9999.99", disposition: "removed" },
+          ],
+        },
+        opts,
+      ),
+    );
+    expect(text).toContain("Account Statement");
+    expect(text).not.toContain("SECRET-REMOVED");
+    expect(text).not.toContain("$9,999.99");
+    expect(text).toContain("$970.10"); // total invoiced: 970.00 + 0.10
+    expect(text).toContain("($485.20)"); // total paid: 485.00 + 0.20
+    expect(text).toContain("$584.90"); // balance: 100.00 + 970.10 - 485.20
+    expect(text).toContain("BALANCE DUE");
+  });
+
+  it("statement without opening balance shows net activity, never an invented balance due", async () => {
+    const text = extractPdfText(
+      await renderAccountStatementPdf(
+        {
+          customerName: "Example Customer",
+          entries: [
+            { kind: "invoice", description: "Turnover invoice", amount: "500.00", unverified: true },
+            { kind: "payment", description: "Cash payment", amount: "200.00" },
+            { kind: "invoice", description: "Unpriced adjustment line" },
+          ],
+        },
+        opts,
+      ),
+    );
+    expect(text).toContain("NET ACTIVITY THIS PERIOD");
+    expect(text).toContain("$300.00");
+    expect(text).not.toContain("BALANCE DUE");
+    expect(text).toContain("Amount unavailable");
+    expect(text).toContain("excluded from the totals");
+    expect(text).toContain(COPPERLINE_MONEY_UNVERIFIED_LABEL);
+  });
+
+  it("print-friendly: copper rule present, no near-black header band fill", async () => {
+    const pdf = await renderPaymentReceiptPdf(
+      { customerName: "Example Customer", amountReceived: "10.00", method: "Cash" },
+      opts,
+    );
+    const streams = contentStreams(pdf);
+    // No pure-black nonstroking fill anywhere in the content streams.
+    expect(streams).not.toMatch(/(^|\s)0 0 0 rg/);
+    expect(streams).not.toMatch(/(^|\s)0 0 0 (scn|SCN)/);
+    // Copper rule color present as a stroke (0.788 0.517 0.376 ≈ #C98460).
+    expect(streams).toMatch(/0\.788\d* 0\.517\d* 0\.376\d* SCN/);
+
+    const source = fs.readFileSync(
+      path.resolve(__dirname, "../modules/documents/pdf-copperline-money.ts"),
+      "utf8",
+    );
+    expect(source).not.toMatch(/fetch\(|https?\.get|brand\.logoUrl/);
+    expect(source).not.toMatch(/#000000|#000\b/);
+    // No filled shapes in this module at all (meta-card panel fill is the
+    // shared primitive's light #f8fafc, not a dark band).
+    expect(source).not.toMatch(/\.fill\(/);
+  });
+
+  it("invalid logo bytes fall back to company name; no URL is ever fetched", async () => {
+    const text = extractPdfText(
+      await renderPaymentReceiptPdf(
+        { customerName: "Example Customer", amountReceived: "10.00" },
+        { ...opts, logoImage: Buffer.from("not an image") },
+      ),
+    );
+    expect(text).toContain("Example Renovations LLC");
+    expect(text).toContain("Payment Receipt");
+  });
+
+  it("writes synthetic captures when COPPERLINE_CAPTURE_DIR is set", async () => {
+    const dir = process.env.COPPERLINE_CAPTURE_DIR;
+    if (!dir) return;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "payment-receipt.pdf"),
+      await renderPaymentReceiptPdf(
+        {
+          documentNumber: "R-1001",
+          status: "recorded",
+          customerName: "Example Customer",
+          projectName: "Example Condo Turnover (synthetic)",
+          paymentDate: new Date("2026-12-26T12:00:00Z"),
+          method: "Check",
+          reference: "Check 1042",
+          invoiceNumber: "INV-2001",
+          invoiceTotal: "970.00",
+          amountReceived: "485.00",
+          balanceRemaining: "485.00",
+          scopeItems: [
+            { title: "Demo and cleanout of kitchen", detail: "Remove cabinets and counters; owner dumpster.", disposition: "included" },
+            { title: "Drywall patch and finish", detail: "Patch, tape, mud, sand; paint-ready.", disposition: "included" },
+            { title: "Window replacement", detail: "Existing windows stay.", disposition: "excluded" },
+          ],
+        },
+        opts,
+      ),
+    );
+    fs.writeFileSync(
+      path.join(dir, "account-statement.pdf"),
+      await renderAccountStatementPdf(
+        {
+          documentNumber: "S-3001",
+          customerName: "Example Customer",
+          projectName: "Example Condo Turnover (synthetic)",
+          date: new Date("2026-12-26T12:00:00Z"),
+          periodStart: new Date("2026-12-01T12:00:00Z"),
+          periodEnd: new Date("2026-12-26T12:00:00Z"),
+          openingBalance: "100.00",
+          entries: [
+            { kind: "invoice", date: new Date("2026-12-05T12:00:00Z"), reference: "INV-2001", description: "Condo turnover invoice", amount: "970.00" },
+            { kind: "invoice", date: new Date("2026-12-10T12:00:00Z"), reference: "INV-2002", description: "Punch list invoice", amount: "125.50" },
+            { kind: "payment", date: new Date("2026-12-12T12:00:00Z"), reference: "Check 1042", description: "Partial payment", amount: "485.00" },
+          ],
+        },
+        opts,
+      ),
+    );
+  });
+});
