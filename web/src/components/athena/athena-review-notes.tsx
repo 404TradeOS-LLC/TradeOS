@@ -9,12 +9,21 @@ import { ATHENA_ESTIMATE_DRAFT_KEY, ATHENA_REVIEW_NOTES_KEY, makeAthenaEstimateD
 export function AthenaReviewNotes({ canCreateEstimate, identity, initialNotes }: { canCreateEstimate: boolean; identity: string | null; initialNotes?: string[] }) {
   const router = useRouter();
   const [notes, setNotes] = useState<string[]>(initialNotes ?? []);
-  const [loaded, setLoaded] = useState(Boolean(initialNotes));
+  const [loaded, setLoaded] = useState(Boolean(initialNotes) || !identity);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (initialNotes || !identity) { setLoaded(true); return; }
-    try { const found = readAthenaReviewNotes(window.sessionStorage.getItem(ATHENA_REVIEW_NOTES_KEY), Date.now(), identity); if (found) setNotes(found); } catch {}
-    setLoaded(true);
+    if (initialNotes || !identity) return;
+    let found: string[] | null = null;
+    try { found = readAthenaReviewNotes(window.sessionStorage.getItem(ATHENA_REVIEW_NOTES_KEY), Date.now(), identity); } catch {}
+    // Schedule outside the effect's synchronous render path (same pattern
+    // as the Project scope form's handoff load).
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (found) setNotes(found);
+      setLoaded(true);
+    });
+    return () => { cancelled = true; };
   }, [identity, initialNotes]);
   const chars = notes.map(n=>n.trim()).filter(Boolean).join("\n\n").length;
   const prepare = () => {
