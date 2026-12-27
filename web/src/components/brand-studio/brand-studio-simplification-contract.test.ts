@@ -40,12 +40,25 @@ test("Brand Studio is read-only for non-admins with a sticky dirty-aware save", 
   const source = await readSource("./brand-studio-console.tsx");
   const page = await readSource("../../app/(app)/brand-studio/page.tsx");
 
-  assert.match(page, /canManageWorkspace=\{organizationSettings\?\.canManageWorkspace \?\? false\}/);
-  assert.match(source, /<fieldset disabled=\{!canManageWorkspace\}/);
+  assert.match(page, /canManageWorkspace=\{access\.settings\?\.canManageWorkspace \?\? false\}/);
+  // A failed role lookup is distinct from a successful non-manager result:
+  // still read-only, but the banner discloses the failure + recovery.
+  assert.match(page, /accessLookupFailed=\{access\.lookupFailed\}/);
+  assert.match(source, /couldn&apos;t verify your workspace role/);
+  assert.match(source, /reload the page to try again/);
+  // Editing is disabled while a save is pending so mid-save edits cannot
+  // be overwritten by reconciliation from the submitted snapshot.
+  assert.match(source, /<fieldset disabled=\{!canManageWorkspace \|\| isSaving\}/);
   assert.match(source, /Read-only: Brand Studio can be changed by an owner or admin/);
   assert.match(source, /sticky bottom-4/);
   assert.match(source, /disabled=\{!canManageWorkspace \|\| !dirty \|\| isSaving/);
   assert.match(source, /beforeunload/);
+  // In-app link navigation is guarded too (beforeunload misses it).
+  assert.match(source, /Leave Brand Studio and discard unsaved changes\?/);
+  assert.match(source, /document\.addEventListener\("click", onDocumentClick, true\)/);
+  // A committed registry deletion reconciles the saved baseline, so it
+  // does not leave the console reporting unsaved changes.
+  assert.match(source, /setSavedSettings\(\(current\) => \{\s*const nextAssets = current\.assets\.filter/);
   // Sequential save names the part that failed.
   assert.match(source, /Profile saved; document settings did not/);
 });

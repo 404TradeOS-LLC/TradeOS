@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 import type { ChangeEvent, DragEvent } from "react";
 import { revalidateOrgDataCache } from "@/app/actions/data-cache";
 import { removeSettingsAssetAction, uploadSettingsAssetAction } from "@/app/actions/settings";
@@ -33,6 +33,12 @@ interface BrandStudioConsoleProps {
   initialSettings: BrandStudioSettingsBundle;
   /** Owner/admin only may edit; everyone else gets read-only rendering. */
   canManageWorkspace?: boolean;
+  /**
+   * The role lookup itself failed (distinct from a successful non-manager
+   * result): editing stays disabled, but the banner must say the lookup
+   * failed and how to recover instead of implying a role restriction.
+   */
+  accessLookupFailed?: boolean;
 }
 
 const SCREEN_NAV = [
@@ -64,7 +70,7 @@ function refreshBrandStudioCache() {
   ]).catch(() => undefined);
 }
 
-export function BrandStudioConsole({ initialSettings, canManageWorkspace = false }: BrandStudioConsoleProps) {
+export function BrandStudioConsole({ initialSettings, canManageWorkspace = false, accessLookupFailed = false }: BrandStudioConsoleProps) {
   const [settings, setSettings] = useState(initialSettings);
   const [savedSettings, setSavedSettings] = useState(initialSettings);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -90,14 +96,51 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
     (item) => !["Define your service areas", "Add your email signature", "Add a cover image for branded documents"].includes(item),
   );
 
+  // Timestamp of a confirmed in-app leave, so the beforeunload prompt does
+  // not double-ask when that same navigation unloads the page.
+  const confirmedLeaveAtRef = useRef(0);
+
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (Date.now() - confirmedLeaveAtRef.current < 2000) return;
       event.preventDefault();
       event.returnValue = "";
     };
+    // beforeunload never fires for client-side navigation, so in-app links
+    // (header, nav) would silently discard the draft. Capture-phase click
+    // interception runs before Next's Link handler; cancelling stops the
+    // navigation and leaves the draft intact. Hash-only section anchors,
+    // new-tab/modifier clicks, downloads, and external links are exempt
+    // (external same-tab leaves still hit beforeunload). Browser-history
+    // and programmatic navigation have no app-wide guard to hook yet.
+    const onDocumentClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!(event.target instanceof Element)) return;
+      const anchor = event.target.closest<HTMLAnchorElement>("a[href]");
+      if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
+      let url: URL;
+      try {
+        url = new URL(anchor.href, window.location.href);
+      } catch {
+        return;
+      }
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      if (window.confirm("Leave Brand Studio and discard unsaved changes?")) {
+        confirmedLeaveAtRef.current = Date.now();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    };
     window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("click", onDocumentClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("click", onDocumentClick, true);
+    };
   }, [dirty]);
 
   async function saveAll() {
@@ -109,7 +152,7 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
     // leaving half-saved state behind one generic toast. Whole-object PUTs
     // are retained deliberately: values for controls cut from this page
     // (and the document-settings fields #1641 wires) round-trip untouched.
-    let profile = settings.profile;
+    let profile: BrandStudioSettingsBundle["profile"];
     try {
       profile = await clientFetch<BrandStudioSettingsBundle["profile"]>("/brand-studio/profile", {
         method: "PUT",
@@ -122,7 +165,7 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
       setIsSaving(false);
       return;
     }
-    let documentSettings = settings.documentSettings;
+    let documentSettings: BrandStudioSettingsBundle["documentSettings"];
     try {
       documentSettings = await clientFetch<BrandStudioSettingsBundle["documentSettings"]>("/brand-studio/document-settings", {
         method: "PUT",
@@ -281,13 +324,26 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
   }
 
   function deleteAsset(assetId: string) {
-    if (!canManageWorkspace) return;
+    if (!canManageWorkspace || isSaving) return;
     startTransition(() => {
       void (async () => {
         setStatusMessage(null);
         try {
           await clientFetch<void>(`/brand-studio/assets/${assetId}`, { method: "DELETE" });
+          // The deletion already persisted, so reconcile the saved
+          // baseline too — otherwise the whole-bundle dirty check keeps
+          // reporting unsaved changes (and prompting on leave) for work
+          // that is done. Unrelated pending profile/document edits stay
+          // dirty because only assets/preview move in the baseline.
           setSettings((current) => {
+            const nextAssets = current.assets.filter((asset) => asset.id !== assetId);
+            return {
+              ...current,
+              assets: nextAssets,
+              preview: buildLocalBrandPreview(current.profile, current.documentSettings, nextAssets),
+            };
+          });
+          setSavedSettings((current) => {
             const nextAssets = current.assets.filter((asset) => asset.id !== assetId);
             return {
               ...current,
@@ -306,10 +362,17 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
     });
   }
 
+  // Fieldset disabled while saving too: saveAll reconciles from the
+  // submitted snapshot, so edits typed mid-save would be overwritten.
   return (
-    <fieldset disabled={!canManageWorkspace} className="contents">
+    <fieldset disabled={!canManageWorkspace || isSaving} className="contents">
     <div className="space-y-6 pb-24">
-      {!canManageWorkspace ? (
+      {accessLookupFailed ? (
+        <p role="alert" className="rounded-xl border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+          We couldn&apos;t verify your workspace role, so Brand Studio is read-only for now. Your saved branding is
+          unchanged — reload the page to try again. If this keeps happening, ask an owner or admin to check your access.
+        </p>
+      ) : !canManageWorkspace ? (
         <p role="status" className="rounded-xl border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
           Read-only: Brand Studio can be changed by an owner or admin.
         </p>
@@ -661,7 +724,7 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
   );
 
   function updateProfile<Key extends keyof BrandStudioSettingsBundle["profile"]>(key: Key, value: BrandStudioSettingsBundle["profile"][Key]) {
-    if (!canManageWorkspace) return;
+    if (!canManageWorkspace || isSaving) return;
     setSettings((current) => ({
       ...current,
       profile: { ...current.profile, [key]: value },
@@ -672,7 +735,7 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
     key: Key,
     value: BrandStudioSettingsBundle["documentSettings"][Key]
   ) {
-    if (!canManageWorkspace) return;
+    if (!canManageWorkspace || isSaving) return;
     setSettings((current) => ({
       ...current,
       documentSettings: { ...current.documentSettings, [key]: value },

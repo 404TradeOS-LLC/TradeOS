@@ -19,14 +19,18 @@ export default async function BrandStudioPage() {
   const token = await getSessionToken();
   if (!token) return null;
 
-  const [profile, assets, documentSettings, preview, organizationSettings] = await Promise.all([
+  const [profile, assets, documentSettings, preview, access] = await Promise.all([
     getBrandStudioProfile(token),
     getBrandStudioAssets(token),
     getBrandStudioDocumentSettings(token),
     getBrandStudioPreview(token),
     // Role gate: non-admins get a read-only Brand Studio instead of
-    // edit-then-403. Failure fails closed to read-only.
-    getOrganizationSettings(token).catch(() => null),
+    // edit-then-403. A failed lookup also fails closed to read-only, but
+    // is reported separately so the banner does not blame the user's role
+    // for what may be a transient request failure.
+    getOrganizationSettings(token)
+      .then((settings) => ({ settings, lookupFailed: false }))
+      .catch(() => ({ settings: null, lookupFailed: true })),
   ]);
 
   const initialSettings: BrandStudioSettingsBundle = {
@@ -36,5 +40,11 @@ export default async function BrandStudioPage() {
     preview,
   };
 
-  return <BrandStudioConsole initialSettings={initialSettings} canManageWorkspace={organizationSettings?.canManageWorkspace ?? false} />;
+  return (
+    <BrandStudioConsole
+      initialSettings={initialSettings}
+      canManageWorkspace={access.settings?.canManageWorkspace ?? false}
+      accessLookupFailed={access.lookupFailed}
+    />
+  );
 }
