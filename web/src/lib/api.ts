@@ -201,6 +201,14 @@ export function completeOnboarding(token: string, input: CompleteOnboardingInput
 export interface AthenaCapabilities {
   kernelEnabled: boolean;
   draftConfiguration?: unknown;
+  transport?: {
+    voiceEnabled?: boolean;
+    photoIntakeEnabled?: boolean;
+    conversationsEnabled?: boolean;
+    materialIntakeLiveExtractionEnabled?: boolean;
+    talkthroughEstimateEnabled?: boolean;
+    manualDiscountEnabled?: boolean;
+  };
 }
 
 export function getAthenaCapabilities(token: string, signal?: AbortSignal) {

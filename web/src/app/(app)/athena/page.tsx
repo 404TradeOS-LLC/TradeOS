@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { AthenaWorkspace } from "@/components/athena/athena-workspace";
 import { getAthenaEstimateHandoffAuth } from "@/lib/athena-estimate-handoff-auth";
+import { getCachedAthenaCapabilities } from "@/lib/cached-org-reads";
+import { getSessionToken } from "@/lib/session";
 import type { AthenaSelectedScope } from "@/lib/athena-client";
 
 export const metadata: Metadata = {
@@ -45,13 +47,21 @@ function buildSelectedScope(query: AthenaWorkspaceSearchParams): AthenaSelectedS
 }
 
 export default async function AthenaPage({ searchParams }: { searchParams: Promise<AthenaWorkspaceSearchParams> }) {
-  const [query, handoff] = await Promise.all([searchParams, getAthenaEstimateHandoffAuth()]);
+  const [query, handoff, token] = await Promise.all([searchParams, getAthenaEstimateHandoffAuth(), getSessionToken()]);
+  // Talk-through affordance is capability-gated and fails closed:
+  // ATHENA_TALKTHROUGH_ESTIMATE_ENABLED defaults OFF, so the toggle
+  // does not render until the environment enables it.
+  const capabilities = token
+    ? await getCachedAthenaCapabilities(token).catch(() => null)
+    : null;
   return (
     <AthenaWorkspace
       key={handoff.identity ?? "no-estimate-handoff"}
       selectedScope={buildSelectedScope(query)}
       estimateHandoffIdentity={handoff.identity}
       canCreateEstimate={handoff.canCreateEstimate}
+      talkthroughEnabled={capabilities?.transport?.talkthroughEstimateEnabled === true}
+      manualDiscountEnabled={capabilities?.transport?.manualDiscountEnabled === true}
     />
   );
 }

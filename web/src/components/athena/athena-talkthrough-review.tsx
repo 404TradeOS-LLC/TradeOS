@@ -25,12 +25,22 @@ export function AthenaTalkthroughReview(props: {
   warnings: string[];
   onConfirm: () => void;
   onEditLine: (index: number) => void;
+  /** Inside the Athena workspace panel instead of a standalone page. */
+  embedded?: boolean;
+  confirmDisabled?: boolean;
 }) {
   const money = (n: number) => `$${n.toFixed(2)}`;
+  const Wrapper = props.embedded ? "section" : "main";
   return (
-    <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-8">
-      <p className="text-xs text-muted-foreground">TradeOS / Athena / Talk-through estimate</p>
-      <h1 className="mt-3 font-heading text-3xl font-semibold tracking-tight">Review your estimate</h1>
+    <Wrapper className={props.embedded ? "w-full" : "mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-8"}>
+      {props.embedded ? null : (
+        <p className="text-xs text-muted-foreground">TradeOS / Athena / Talk-through estimate</p>
+      )}
+      {props.embedded ? (
+        <h3 className="font-heading text-lg font-semibold tracking-tight">Review your estimate</h3>
+      ) : (
+        <h1 className="mt-3 font-heading text-3xl font-semibold tracking-tight">Review your estimate</h1>
+      )}
       <p className="mt-2 text-sm text-muted-foreground">
         {props.customerName ?? "Customer"} · {props.address ?? "Address"} — check it, tap confirm. Nothing is sent to the customer here.
       </p>
@@ -64,10 +74,10 @@ export function AthenaTalkthroughReview(props: {
           ) : null}
           <div className="flex justify-between font-semibold"><dt>Total</dt><dd>{money(props.total)}</dd></div>
         </dl>
-        <button type="button" onClick={props.onConfirm} className="mt-5 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground">
+        <button type="button" onClick={props.onConfirm} disabled={props.confirmDisabled} className="mt-5 min-h-11 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-60">
           Confirm estimate
         </button>
       </section>
-    </main>
+    </Wrapper>
   );
 }

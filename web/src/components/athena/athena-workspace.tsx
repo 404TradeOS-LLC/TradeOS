@@ -21,6 +21,13 @@ import { AthenaConfirmationCard, type SaveJobNoteResult } from "./athena-confirm
 import { AthenaDictation } from "./athena-dictation";
 import { prepareAthenaPhoto } from "@/lib/athena-photo";
 import { AthenaContextUsed } from "./athena-context-used";
+import { AthenaTalkthroughReview } from "./athena-talkthrough-review";
+import {
+  sendTalkthroughTurns,
+  type TalkthroughReview,
+  type TalkthroughTurn,
+  type TalkthroughWritePlan,
+} from "@/lib/athena-talkthrough-client";
 
 interface JobWriteTarget {
   jobId: string;
@@ -62,6 +69,13 @@ interface AthenaWorkspaceProps {
    *  list (frames 1245:2446 / 1245:2492). Display only; the workspace
    *  never invents or fetches these. */
   startHere?: readonly string[];
+  /** Talk-through estimate (Dec 26): server capability flag
+   *  ATHENA_TALKTHROUGH_ESTIMATE_ENABLED, default OFF — the affordance
+   *  renders only while true and the endpoint 404s while dark. */
+  talkthroughEnabled?: boolean;
+  /** ESTIMATE_MANUAL_DISCOUNT_ENABLED: while false, "make it $800"
+   *  from chat is refused server-side exactly like the builder. */
+  manualDiscountEnabled?: boolean;
 }
 
 interface ConversationTurn {
@@ -295,6 +309,8 @@ export function AthenaWorkspace({
   composerPlaceholder,
   scopeOptions,
   startHere,
+  talkthroughEnabled = false,
+  manualDiscountEnabled = false,
 }: AthenaWorkspaceProps) {
   const router = useRouter();
   const [draft, setDraft] = useState("");
@@ -316,6 +332,14 @@ export function AthenaWorkspace({
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState("");
   const [dictating, setDictating] = useState(false);
+  // Talk-through estimate state: contractor turns replayed server-side
+  // per request; no money state is trusted from this client.
+  const [talkthroughMode, setTalkthroughMode] = useState(false);
+  const [talkthroughTurns, setTalkthroughTurns] = useState<TalkthroughTurn[]>([]);
+  const [talkthroughReview, setTalkthroughReview] = useState<TalkthroughReview | null>(null);
+  const [talkthroughPlan, setTalkthroughPlan] = useState<TalkthroughWritePlan | null>(null);
+  const [talkthroughBusy, setTalkthroughBusy] = useState(false);
+  const [talkthroughError, setTalkthroughError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const effectiveScope = scopeOverride?.scope ?? selectedScope;
   // The scope picker is a Today control: only Today supplies scopeOptions
@@ -465,9 +489,47 @@ export function AthenaWorkspace({
     }
   };
 
+  const runTalkthrough = async (nextTurns: TalkthroughTurn[]) => {
+    setTalkthroughBusy(true);
+    setTalkthroughError(null);
+    try {
+      const result = await sendTalkthroughTurns(nextTurns);
+      setTalkthroughTurns(nextTurns);
+      setTalkthroughReview(result.review);
+      setTalkthroughPlan(result.writePlan);
+      return true;
+    } catch (error) {
+      setTalkthroughError(error instanceof Error ? error.message : "Talk-through request failed");
+      return false;
+    } finally {
+      setTalkthroughBusy(false);
+    }
+  };
+
+  const submitTalkthrough = async (text: string) => {
+    const turn: TalkthroughTurn = talkthroughTurns.length === 0
+      ? { kind: "scope", text }
+      : { kind: "adjust", text };
+    if (await runTalkthrough([...talkthroughTurns, turn])) setDraft("");
+  };
+
+  const resetTalkthrough = () => {
+    setTalkthroughTurns([]);
+    setTalkthroughReview(null);
+    setTalkthroughPlan(null);
+    setTalkthroughError(null);
+  };
+
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (dictating || photoBusy || isSending || isSavingNote) return;
+    if (dictating || photoBusy || isSending || isSavingNote || talkthroughBusy) return;
+    if (talkthroughMode && talkthroughEnabled) {
+      // Dictation lands in this same composer, so dictated scope and
+      // typed scope take the identical path into the session.
+      const text = draft.trim();
+      if (text) void submitTalkthrough(text);
+      return;
+    }
     const message = draft.trim() || (photo ? "Describe the visible jobsite conditions in this photo. Flag anything uncertain." : "");
     if (!message) return;
     const photoData = photo?.data;
@@ -731,6 +793,73 @@ export function AthenaWorkspace({
           {/* DES-4 D4: while a Confirm Write card is open the composer drops
             its stickiness, so the card above it is never split around the
             composer with its actions under the Control Dock. */}
+          {talkthroughMode && talkthroughEnabled ? (
+            <section aria-label="Talk-through estimate" className="border-t border-border/70 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-heading text-base font-semibold">Talk-through estimate</h3>
+                <Button type="button" size="sm" variant="outline" onClick={resetTalkthrough} disabled={talkthroughBusy}>
+                  Start over
+                </Button>
+              </div>
+              <p className="mt-1 text-sm leading-6 text-muted-foreground">
+                Give the scope in one go — dictate or type it below — and Athena puts the estimate
+                on one review screen. Adjust in plain words (&ldquo;remove wallpaper entirely&rdquo;,
+                &ldquo;carpet 5 hours&rdquo;). Nothing is sent to the customer here; sending stays yours.
+              </p>
+              {!manualDiscountEnabled ? (
+                <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                  Stated-total discounts (&ldquo;make it 800&rdquo;) are not enabled in this
+                  environment yet, in chat or the builder — Athena will say so rather than set one.
+                </p>
+              ) : null}
+              {talkthroughError ? <p role="alert" className="mt-3 text-sm text-destructive">{talkthroughError}</p> : null}
+              {talkthroughReview?.state === "blockers" ? (
+                <div className="mt-4 rounded-xl border border-border/70 bg-background/70 p-4">
+                  <p className="text-sm font-semibold">One round of questions — answer them together below:</p>
+                  <ul className="mt-2 grid gap-1 text-sm text-muted-foreground">
+                    {talkthroughReview.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}
+                  </ul>
+                </div>
+              ) : null}
+              {talkthroughReview && talkthroughReview.lines.length > 0 && !talkthroughPlan ? (
+                <div className="mt-4">
+                  <AthenaTalkthroughReview
+                    embedded
+                    customerName={talkthroughReview.customerName}
+                    address={talkthroughReview.address}
+                    lines={talkthroughReview.lines}
+                    exclusions={talkthroughReview.exclusions}
+                    grossTotal={talkthroughReview.grossTotal}
+                    discountAmount={talkthroughReview.discountAmount}
+                    total={talkthroughReview.total}
+                    warnings={talkthroughReview.warnings}
+                    confirmDisabled={talkthroughBusy || talkthroughReview.state !== "review"}
+                    onConfirm={() => void runTalkthrough([...talkthroughTurns, { kind: "confirm" }])}
+                    onEditLine={(index) => {
+                      const line = talkthroughReview.lines[index];
+                      const keyword = ["carpet", "toilets", "knee", "countertops", "vanities", "appliances", "flooring", "sweep", "contents"]
+                        .find((word) => line.description.toLowerCase().includes(word))
+                        ?? line.description.split(/\s+/)[0].toLowerCase();
+                      setDraft(`${keyword} ${line.hours} hours`);
+                    }}
+                  />
+                </div>
+              ) : null}
+              {talkthroughPlan ? (
+                <div className="mt-4 rounded-xl border border-primary/25 bg-primary/5 p-4" role="status">
+                  <p className="text-sm font-semibold">
+                    Builder write plan ready — {talkthroughPlan.lines.length} lines, total ${talkthroughPlan.total.toFixed(2)}.
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                    Nothing has been saved or sent. Draft creation in the builder is the next
+                    staging-proved step; the send gate stays contractor-only.
+                  </p>
+                  <pre className="mt-3 whitespace-pre-wrap text-xs leading-5 text-muted-foreground">{talkthroughPlan.customerText}</pre>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
           <form onSubmit={onSubmit} className={cn("border-t border-border/70 bg-card/95 p-4 sm:p-5", !compact && !pendingNote && "sticky bottom-[var(--control-dock-clearance)] backdrop-blur", compact && stickyComposer && !pendingNote && "sticky bottom-0 backdrop-blur", sheetMode && "mt-auto")}>
             {compact ? (
               <>
@@ -752,7 +881,7 @@ export function AthenaWorkspace({
                         setDraft(event.target.value);
                         setSelectedStarter(null);
                       }}
-                      placeholder={composerPlaceholder ?? "Ask about your work…"}
+                      placeholder={talkthroughMode ? "Give the scope in one go — customer, address, rate, work…" : composerPlaceholder ?? "Ask about your work…"}
                       maxLength={4000}
                       rows={2}
                       disabled={isSending || isSavingNote}
@@ -814,7 +943,7 @@ export function AthenaWorkspace({
                     setDraft(event.target.value);
                     setSelectedStarter(null);
                   }}
-                  placeholder={composerPlaceholder ?? (selectedScope ? "Ask about the selected TradeOS work…" : "Ask Athena about your business or describe work to estimate…")}
+                  placeholder={talkthroughMode ? "Give the scope in one go — customer, address, rate, work…" : composerPlaceholder ?? (selectedScope ? "Ask about the selected TradeOS work…" : "Ask Athena about your business or describe work to estimate…")}
                   maxLength={4000}
                   rows={3}
                   disabled={isSending || isSavingNote}
@@ -847,8 +976,20 @@ export function AthenaWorkspace({
                 setDraft((current) => [current.trimEnd(), text].filter(Boolean).join(" ").slice(0, 4000));
                 setSelectedStarter(null);
               }} />
-              <Button type="submit" className="ml-auto" disabled={isSending || isSavingNote || photoBusy || dictating || (!photo && !draft.trim())}>
-                {isSending ? "Working…" : "Send"}
+              {talkthroughEnabled ? (
+                <Button
+                  type="button"
+                  variant={talkthroughMode ? "default" : "outline"}
+                  size="sm"
+                  aria-pressed={talkthroughMode}
+                  disabled={isSending || isSavingNote || talkthroughBusy}
+                  onClick={() => setTalkthroughMode((mode) => !mode)}
+                >
+                  Talk-through estimate
+                </Button>
+              ) : null}
+              <Button type="submit" className="ml-auto" disabled={isSending || isSavingNote || photoBusy || dictating || talkthroughBusy || (!photo && !draft.trim())}>
+                {talkthroughBusy ? "Working…" : isSending ? "Working…" : talkthroughMode ? (talkthroughTurns.length ? "Update estimate" : "Build estimate") : "Send"}
               </Button>
             </div>
           </form>

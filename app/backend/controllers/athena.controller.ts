@@ -22,6 +22,8 @@ import {
   isAthenaPhotoIntakeEnabled,
 } from "../../modules/athena-transport/service";
 import { isLiveExtractionEnabled } from "../../modules/athena-material-intake/extraction";
+import { isTalkthroughEnabled } from "../../modules/athena-talkthrough/session";
+import { isManualDiscountEnabled } from "../../modules/estimate-engine/manualDiscount";
 import { createChannelAwareAthenaToolRegistry } from "../../modules/athena-mobile/toolRegistry";
 import { createProductionAthenaToolRegistry } from "../../modules/athena-tools/registry";
 import { requireAuthContext, requireOrgAdmin, requireOrgId } from "../requestContext";
@@ -111,6 +113,11 @@ export const athenaController = {
         // panel can warn that results are labelled sample data while it
         // is off instead of implying the photo was read.
         materialIntakeLiveExtractionEnabled: isLiveExtractionEnabled(),
+        // Talk-through estimate (Dec 26): workspace affordance renders
+        // only while talkthroughEstimateEnabled; manualDiscountEnabled
+        // lets it warn honestly that "make it $800" is gated dark.
+        talkthroughEstimateEnabled: isTalkthroughEnabled(),
+        manualDiscountEnabled: isManualDiscountEnabled(),
       },
     });
   },

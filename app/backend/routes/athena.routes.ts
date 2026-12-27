@@ -5,6 +5,7 @@ import { athenaController } from "../controllers/athena.controller";
 import { athenaConversationsController } from "../controllers/athenaConversations.controller";
 import { athenaMaterialIntakeController } from "../controllers/athenaMaterialIntake.controller";
 import { athenaMemoryController } from "../controllers/athenaMemory.controller";
+import { athenaTalkthroughController } from "../controllers/athenaTalkthrough.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
 
 // Fluid PR-4: POST /chat runs outside the request-scoped RLS transaction so
@@ -35,6 +36,14 @@ athenaMaterialIntakeRouter.post(
   "/material-intake/extract",
   asyncHandler(athenaMaterialIntakeController.extract),
 );
+
+// Talk-through estimate: pure replay of the contractor's turns, no
+// database read/write, so it mounts before databaseSession like
+// /capabilities. Dark behind ATHENA_TALKTHROUGH_ESTIMATE_ENABLED
+// (404 while off); chat discount enforces
+// ESTIMATE_MANUAL_DISCOUNT_ENABLED inside the session.
+export const athenaTalkthroughRouter = Router();
+athenaTalkthroughRouter.post("/talkthrough/turns", asyncHandler(athenaTalkthroughController.turns));
 
 // Same UUID path-param gate as jobs/expenses/crew-groups/invoices/proposals
 // routes (#1427): a malformed ID (e.g. /undefined) is a client error —

@@ -41,7 +41,10 @@ export function AthenaDictation({ disabled, onTranscript, onListeningChange }: {
     };
     const Speech = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
     if (!Speech) {
-      setNotice("Use your keyboard’s microphone to dictate on this device.");
+      // Honest fallback (iPhone Safari included, where Web Speech is
+      // unproven): the keyboard microphone dictates into the composer;
+      // we never claim in-browser dictation works on this device.
+      setNotice("Dictation isn't available in this browser — tap the microphone on your keyboard to dictate, then review the text before sending.");
       return;
     }
     const recognition = new Speech();

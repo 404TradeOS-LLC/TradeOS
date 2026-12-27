@@ -14,9 +14,11 @@ const CROWELL_DUMP =
   "remove 2 toilets; remove half knee wall; kitchen countertops + sink removal; remove 2 upstairs bathroom vanities; " +
   "appliances pulled carefully for owner resale; protect downstairs flooring; final broom sweep / debris pass; wallpaper removal";
 
+const DISCOUNT_ON = { manualDiscountEnabled: true };
+
 describe("athena talk-through: Crowell end-to-end (synthetic)", () => {
   it("scope dump -> review in ONE turn, 27h/$810 after wallpaper removal, make it 800, confirm", () => {
-    const s = new TalkthroughSession();
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
     const review = s.scopeDump(CROWELL_DUMP);
     expect(review.state).toBe("review"); // no interrogation sequence
     expect(review.turnCount).toBe(1);
@@ -68,7 +70,7 @@ describe("athena talk-through: Crowell end-to-end (synthetic)", () => {
   });
 
   it("over-discount / stated above gross refused, total unchanged", () => {
-    const s = new TalkthroughSession();
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
     s.scopeDump(CROWELL_DUMP);
     const r = s.adjust("Remove wallpaper entirely and make it 900");
     expect(r.discountAmount).toBe(0);
@@ -88,7 +90,7 @@ describe("athena talk-through: Crowell end-to-end (synthetic)", () => {
   });
 
   it("editing hours re-foots and surfaces stated-total variance honestly", () => {
-    const s = new TalkthroughSession();
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
     s.scopeDump(CROWELL_DUMP);
     s.adjust("Remove wallpaper entirely and make it 800");
     const edited = s.adjust("carpet 5 hours");

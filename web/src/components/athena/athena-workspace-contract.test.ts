@@ -380,7 +380,7 @@ test("Athena workspace keeps an in-flight note save visible until it completes",
   // disabled until the save completes, then normal replacement resumes.
   assert.match(workspace, /isSavingNote/);
   assert.match(workspace, /if \(!trimmed \|\| isSending \|\| isSavingNote \|\| dictating \|\| photoBusy\) return;/);
-  assert.match(workspace, /disabled=\{isSending \|\| isSavingNote \|\| photoBusy \|\| dictating \|\| \(!photo && !draft\.trim\(\)\)\}/);
+  assert.match(workspace, /disabled=\{isSending \|\| isSavingNote \|\| photoBusy \|\| dictating \|\| talkthroughBusy \|\| \(!photo && !draft\.trim\(\)\)\}/);
   assert.match(workspace, /onConfirm=\{saveJobNote\}/);
 });
 
@@ -398,4 +398,21 @@ test("DES-4 D4: Confirm Write card is never split around the sticky composer", a
   // leaving them below the fold for the contractor to hunt for.
   assert.match(card, /scroll-mb-\[var\(--control-dock-clearance\)\]/);
   assert.match(card, /scrollIntoView\(\{ block: "end", behavior: "instant" \}\)/);
+});
+
+test("talk-through estimate is capability-gated dark and never sends", async () => {
+  const workspace = await readSource("./athena-workspace.tsx");
+  const dictation = await readSource("./athena-dictation.tsx");
+
+  // Affordance renders only while the server capability flag is on
+  // (ATHENA_TALKTHROUGH_ESTIMATE_ENABLED defaults OFF); dictation lands
+  // in the same composer so dictated scope takes the typed path.
+  assert.match(workspace, /talkthroughEnabled = false/);
+  assert.match(workspace, /\{talkthroughEnabled \? \(/);
+  assert.match(workspace, /sendTalkthroughTurns/);
+  assert.match(workspace, /Nothing is sent to the customer here; sending stays yours/);
+  assert.match(workspace, /Stated-total discounts/);
+  // Honest iPhone/browser fallback: keyboard microphone, no claim that
+  // in-browser Web Speech dictation works on the device.
+  assert.match(dictation, /tap the microphone on your keyboard to dictate/);
 });

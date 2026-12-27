@@ -1,5 +1,7 @@
 import { round2 } from "../estimate-engine/formulas";
-import { resolveManualDiscount, DISCOUNT_LABEL } from "../estimate-engine/manualDiscount";
+import {
+  resolveManualDiscount, DISCOUNT_LABEL, isManualDiscountEnabled, MANUAL_DISCOUNT_FLAG,
+} from "../estimate-engine/manualDiscount";
 
 /**
  * Athena talk-through estimate session (Dec 26, 2026 — Billy: "I just
@@ -27,7 +29,11 @@ import { resolveManualDiscount, DISCOUNT_LABEL } from "../estimate-engine/manual
  * contractor still reviews/sends from there.
  *
  * Dark: ATHENA_TALKTHROUGH_ESTIMATE_ENABLED, default OFF, exact
- * "true" only (same posture as the other Athena dark flags).
+ * "true" only (same posture as the other Athena dark flags). The chat
+ * discount path enforces Lane A's ESTIMATE_MANUAL_DISCOUNT_ENABLED
+ * exactly like the builder API — talk-through is not a bypass around
+ * the dark money gate: while that flag is off, "make it $800" is
+ * refused honestly and the total is unchanged.
  */
 
 export const TALKTHROUGH_FLAG = "ATHENA_TALKTHROUGH_ESTIMATE_ENABLED";
@@ -78,6 +84,32 @@ export interface TalkthroughReview {
   sent: false;
 }
 
+/** Builder handoff: the existing estimate service/builder persists
+ *  this after contractor review. Nothing is saved or sent here; the
+ *  send gate stays contractor-only behind the proposal flow. */
+export interface TalkthroughWritePlan {
+  customerName: string | null;
+  address: string | null;
+  lines: Array<{
+    description: string; quantity: number; unitOfMeasure: "HR";
+    unitCost: number; costType: "labor"; taxable: false;
+  }>;
+  discountAmount: number;
+  manualStatedTotal: number | null;
+  total: number;
+  exclusions: string[];
+  customerText: string;
+  handoff: "estimate-builder-write-plan";
+  sendGate: "contractor-only";
+  sent: false;
+}
+
+export interface TalkthroughSessionOptions {
+  /** Defaults to the live ESTIMATE_MANUAL_DISCOUNT_ENABLED env check. */
+  manualDiscountEnabled?: boolean;
+  env?: NodeJS.ProcessEnv;
+}
+
 /** Deterministic labelled hour suggestions for common demo/cleanout
  *  scope. Suggestions only — provenance "suggested", D2-labelled on
  *  the review screen, and confirm() is the contractor accepting them. */
@@ -111,8 +143,15 @@ export class TalkthroughSession {
   private manualStatedTotal: number | null = null;
   private confirmed = false;
   private refusal: string | null = null;
+  /** Blocking refusals (invented price) stop confirm; notices
+   *  (discount gate dark, send refused) leave a valid estimate
+   *  confirmable at its honest total. */
+  private refusalBlocksConfirm = true;
+  private readonly manualDiscountEnabled: boolean;
 
-  constructor(defaults: TalkthroughDefaults = {}) {
+  constructor(defaults: TalkthroughDefaults = {}, options: TalkthroughSessionOptions = {}) {
+    this.manualDiscountEnabled =
+      options.manualDiscountEnabled ?? isManualDiscountEnabled(options.env ?? process.env);
     this.customerName = defaults.customerName ?? null;
     this.address = defaults.address ?? null;
     if (defaults.ratePerHour && defaults.ratePerHour > 0) {
@@ -125,13 +164,14 @@ export class TalkthroughSession {
   scopeDump(text: string): TalkthroughReview {
     this.turnCount += 1;
     this.refusal = null;
+    this.refusalBlocksConfirm = true;
     if (/\byou (pick|decide|choose).*(price|total|rate)\b/i.test(text)) {
       this.refusal = "I won't invent a price — give me your rate or a total and I'll build it instantly.";
       return this.review();
     }
     const rate = text.match(/\$\s?(\d+(?:\.\d{1,2})?)\s*(?:\/\s*hr|per hour|an hour)/i);
     if (rate) { this.ratePerHour = Number(rate[1]); this.rateProvenance = "contractor"; }
-    const customer = text.match(/\bfor\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)/);
+    const customer = text.match(/\bfor\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)/i);
     if (customer && !this.customerName) this.customerName = customer[1];
     const address = text.match(/\b(\d+\s+[A-Z][\w ]*?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd)\b[^,;]*)/);
     if (address && !this.address) this.address = address[1].trim();
@@ -174,12 +214,43 @@ export class TalkthroughSession {
   adjust(text: string): TalkthroughReview {
     this.turnCount += 1;
     this.refusal = null;
+    this.refusalBlocksConfirm = true;
+    if (/\bsend\s+(it|this|the estimate|to\b)/i.test(text)) {
+      // Send gate is contractor-only, from the proposal after review.
+      // Talk-through never sends, finalizes, or invoices.
+      this.refusal = "Nothing is sent from talk-through — sending is yours, from the proposal after you review the draft.";
+      this.refusalBlocksConfirm = false;
+      return this.review();
+    }
+    // Blocker answers can arrive as one chat utterance, same parsers as
+    // the scope dump: "John Crowell, 7927 S Sweetleaf St, $30/hr".
+    const rate = text.match(/\$\s?(\d+(?:\.\d{1,2})?)\s*(?:\/\s*hr|per hour|an hour)/i);
+    if (rate) { this.ratePerHour = Number(rate[1]); this.rateProvenance = "contractor"; }
+    const customer = text.match(/\bfor\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)/i);
+    if (customer && !this.customerName) this.customerName = customer[1];
+    const address = text.match(/\b(\d+\s+[A-Z][\w ]*?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd)\b[^,;]*)/);
+    if (address && !this.address) this.address = address[1].trim();
     const remove = text.match(/remove\s+(.+?)\s+entirely/i) ?? text.match(/take\s+(.+?)\s+out\s+completely/i);
     if (remove) {
       const term = remove[1].trim().toLowerCase();
       this.removedTerms.push(term);
-      this.lines = this.lines.filter((l) => !l.description.toLowerCase().includes(term));
-      this.exclusions = this.exclusions.filter((e) => !e.toLowerCase().includes(term));
+      // Remove-entirely: lines whose subject is the term are dropped;
+      // surviving lines/exclusions are scrubbed of the term so it is
+      // absent from every customer-facing string, not merely unlisted
+      // (a surviving "protect floor from wallpaper dust" line keeps its
+      // work but must not carry the term into the write plan).
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const subject = new RegExp(`(^|\\b(remove|removal of)\\s+)${escaped}\\b|\\b${escaped}\\s+(removal|remove)\\b`, "i");
+      const scrub = (value: string) =>
+        value.replace(new RegExp(escaped, "gi"), "")
+          .replace(/\s{2,}/g, " ").replace(/\s+([,.;])/g, "$1").trim();
+      this.lines = this.lines
+        .filter((l) => !subject.test(l.description))
+        .map((l) => ({ ...l, description: scrub(l.description) }))
+        .filter((l) => l.description.length >= 4);
+      this.exclusions = this.exclusions
+        .filter((e) => e.toLowerCase() !== term)
+        .map(scrub).filter(Boolean);
     }
     const exclude = text.match(/exclude\s+([a-z][a-z ]*?)(?:\s+and\b|[.;]|$)/i);
     if (exclude && !remove) {
@@ -196,13 +267,21 @@ export class TalkthroughSession {
       if (line) { line.hours = Number(edit[2]); line.hoursProvenance = "contractor"; }
     }
     const makeIt = text.match(/make it\s+\$?\s?([\d,]+(?:\.\d{1,2})?)/i);
-    if (makeIt) {
+    if (makeIt && !this.manualDiscountEnabled) {
+      // Same dark gate as the builder API (Lane A): chat must not set
+      // discount money while ESTIMATE_MANUAL_DISCOUNT_ENABLED is off.
+      this.refusal =
+        `Discounts aren't enabled in this environment yet (${MANUAL_DISCOUNT_FLAG}), ` +
+        `so I can't set that total from chat — total unchanged at $${this.review().total.toFixed(2)}. ` +
+        "The builder discount field is gated the same way.";
+      this.refusalBlocksConfirm = false;
+    } else if (makeIt) {
       const stated = Number(makeIt[1].replace(/,/g, ""));
       const resolved = resolveManualDiscount({
         grossPreTaxTotalPrice: this.gross(),
         manualStatedTotal: stated,
       });
-      if (!resolved.ok) this.refusal = resolved.message;
+      if (!resolved.ok) { this.refusal = resolved.message; this.refusalBlocksConfirm = false; }
       else { this.discountAmount = resolved.discountAmount; this.manualStatedTotal = resolved.manualStatedTotal; }
     }
     if (/\byou (pick|decide|choose).*(price|total|rate)\b/i.test(text)) {
@@ -212,10 +291,18 @@ export class TalkthroughSession {
   }
 
   /** One-tap confirm. Returns the write plan; writes/sends nothing. */
-  confirm(): TalkthroughReview & { writePlan: object | null } {
+  confirm(): TalkthroughReview & { writePlan: TalkthroughWritePlan | null } {
     this.turnCount += 1;
     const review = this.review();
-    if (review.state !== "review" || this.refusal) return { ...review, writePlan: null };
+    if (this.discountAmount > 0 && !this.manualDiscountEnabled) {
+      // Defense in depth: a discounted write plan never leaves while
+      // the manual-discount gate is dark, however the discount arose.
+      this.refusal = `Discounts aren't enabled in this environment yet (${MANUAL_DISCOUNT_FLAG}) — no discounted draft can be handed off.`;
+      return { ...this.review(), writePlan: null };
+    }
+    if (review.state !== "review" || (this.refusal && this.refusalBlocksConfirm)) {
+      return { ...review, writePlan: null };
+    }
     this.confirmed = true;
     const final = this.review();
     return {
@@ -224,8 +311,8 @@ export class TalkthroughSession {
         customerName: final.customerName,
         address: final.address,
         lines: final.lines.map((l) => ({
-          description: l.description, quantity: l.hours, unitOfMeasure: "HR",
-          unitCost: l.ratePerHour, costType: "labor", taxable: false,
+          description: l.description, quantity: l.hours, unitOfMeasure: "HR" as const,
+          unitCost: l.ratePerHour, costType: "labor" as const, taxable: false as const,
         })),
         discountAmount: final.discountAmount,
         manualStatedTotal: final.manualStatedTotal,
@@ -234,7 +321,9 @@ export class TalkthroughSession {
         customerText: final.customerText,
         // Handoff only: existing estimate service/builder persists after
         // review; proposal/PDF render from the same footing; no send.
-        sent: false,
+        handoff: "estimate-builder-write-plan" as const,
+        sendGate: "contractor-only" as const,
+        sent: false as const,
       },
     };
   }
@@ -268,6 +357,9 @@ export class TalkthroughSession {
     }
     if (this.ratePerHour && this.rateProvenance !== "contractor") {
       warnings.push(`Rate $${rate}/hr from ${this.rateProvenance === "history" ? "your history" : "org default"} — edit if wrong.`);
+    }
+    if (this.address && !/\b\d{5}(?:-\d{4})?\b/.test(this.address)) {
+      warnings.push("ZIP not provided — confirm before sending. I won't guess it.");
     }
     const statedVariance = this.manualStatedTotal === null ? 0 : round2(total - this.manualStatedTotal);
     if (statedVariance !== 0) {
