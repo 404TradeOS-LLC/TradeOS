@@ -145,7 +145,7 @@ export function extractCatalogSearchTerms(question: string): string[] {
 
 export function createCostbookProvider(
   overrides: Partial<AthenaContextProviderDefinition<AthenaCostbookContextData>> = {},
-  costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials" | "listMaterialsPage"> = new CostbookService()
+  costbookService: Pick<CostbookService, "getWorkspace" | "listMaterialsPage"> = new CostbookService()
 ): AthenaContextProviderDefinition<AthenaCostbookContextData> {
   return {
     id: "tradeos.athena.context.costbook",

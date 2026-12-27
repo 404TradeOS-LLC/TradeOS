@@ -22,7 +22,8 @@ describe("costbook context provider", () => {
   });
 
   it("returns workspace state and a narrowed material sample", async () => {
-    const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials" | "listMaterialsPage"> = {
+    const pageCalls: Array<{ orgId: string; query: unknown }> = [];
+    const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterialsPage"> = {
       async getWorkspace(auth) {
         expect(auth.orgId).toBe("org-1");
         return {
@@ -34,26 +35,28 @@ describe("costbook context provider", () => {
           areas: [],
         };
       },
-      async listMaterials() {
-        return [
-          {
-            id: "material-1",
-            organizationId: "org-1",
-            sku: null,
-            name: "Copper Pipe",
-            unitOfMeasure: "ft",
-            unitCost: 8.25,
-            wasteFactorPct: 0,
-            supplierId: null,
-            supplierName: "Sensitive",
-            lastPriceUpdate: null,
-            createdAt: "2026-08-14T00:00:00.000Z",
-            updatedAt: "2026-08-14T00:00:00.000Z",
-          },
-        ] as never;
-      },
-      async listMaterialsPage() {
-        throw new Error("listMaterialsPage must not be called without a query");
+      async listMaterialsPage(orgId, query) {
+        pageCalls.push({ orgId, query });
+        return {
+          items: [
+            {
+              id: "material-1",
+              organizationId: "org-1",
+              sku: null,
+              name: "Copper Pipe",
+              unitOfMeasure: "ft",
+              unitCost: 8.25,
+              wasteFactorPct: 0,
+              supplierId: null,
+              supplierName: "Sensitive",
+              lastPriceUpdate: null,
+              createdAt: "2026-08-14T00:00:00.000Z",
+              updatedAt: "2026-08-14T00:00:00.000Z",
+            },
+          ],
+          total: 1,
+          nextCursor: null,
+        } as never;
       },
     };
     const provider = createCostbookProvider({}, costbookService);
@@ -63,12 +66,14 @@ describe("costbook context provider", () => {
     expect(() => assertValidContextProviderFetchResult(result)).not.toThrow();
     expect(result.data.workspace.status).toBe("active");
     expect(result.data.materials[0]).toMatchObject({ materialId: "material-1", name: "Copper Pipe" });
+    // No query still uses the capped page (limit 5), never the unbounded list.
+    expect(pageCalls).toEqual([{ orgId: "org-1", query: { limit: 5, sort: "name", order: "asc", filters: {} } }]);
     expect(result.omittedFields).toContain("materials.supplierName");
   });
 
   it("searches materials by query instead of returning the first materials (AIE-002)", async () => {
     const calls: Array<{ orgId: string; q?: string }> = [];
-    const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials" | "listMaterialsPage"> = {
+    const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterialsPage"> = {
       async getWorkspace(auth) {
         return {
           organizationId: auth.orgId,
@@ -78,9 +83,6 @@ describe("costbook context provider", () => {
           counts: { categories: 2, costItems: 10, laborRates: 3, materials: 7, equipment: 4, assemblies: 1 },
           areas: [],
         };
-      },
-      async listMaterials() {
-        throw new Error("listMaterials must not be called when a query is present");
       },
       async listMaterialsPage(orgId, query) {
         calls.push({ orgId, q: query.q });
@@ -122,7 +124,7 @@ describe("costbook context provider", () => {
     "What's copper pipe running these days?",
   ])("extracts catalog search terms from a full question instead of passing the sentence to the substring search (AIE-002 review) (%s)", async (query) => {
     const calls: Array<{ orgId: string; q?: string }> = [];
-    const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials" | "listMaterialsPage"> = {
+    const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterialsPage"> = {
       async getWorkspace(auth) {
         return {
           organizationId: auth.orgId,
@@ -132,9 +134,6 @@ describe("costbook context provider", () => {
           counts: { categories: 2, costItems: 10, laborRates: 3, materials: 7, equipment: 4, assemblies: 1 },
           areas: [],
         };
-      },
-      async listMaterials() {
-        throw new Error("listMaterials must not be called when a searchable question is present");
       },
       async listMaterialsPage(orgId, query) {
         calls.push({ orgId, q: query.q });
@@ -173,7 +172,7 @@ describe("costbook context provider", () => {
 
   it("falls back to single content words when the cleaned phrase matches nothing, and to the sample when a question has no content word (AIE-002 review)", async () => {
     const calls: Array<{ orgId: string; q?: string }> = [];
-    const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterials" | "listMaterialsPage"> = {
+    const costbookService: Pick<CostbookService, "getWorkspace" | "listMaterialsPage"> = {
       async getWorkspace(auth) {
         return {
           organizationId: auth.orgId,
@@ -184,45 +183,27 @@ describe("costbook context provider", () => {
           areas: [],
         };
       },
-      async listMaterials() {
-        return [
-          {
-            id: "material-1",
-            organizationId: "org-1",
-            sku: null,
-            name: "Copper Pipe",
-            unitOfMeasure: "ft",
-            unitCost: 8.25,
-            wasteFactorPct: 0,
-            supplierId: null,
-            supplierName: "Sensitive",
-            lastPriceUpdate: null,
-            createdAt: "2026-08-14T00:00:00.000Z",
-            updatedAt: "2026-08-14T00:00:00.000Z",
-          },
-        ] as never;
-      },
       async listMaterialsPage(orgId, query) {
         calls.push({ orgId, q: query.q });
+        const sample = {
+          organizationId: orgId,
+          sku: null,
+          name: "Copper Pipe",
+          unitOfMeasure: "ft",
+          unitCost: 8.25,
+          wasteFactorPct: 0,
+          supplierId: null,
+          supplierName: "Sensitive",
+          lastPriceUpdate: null,
+          createdAt: "2026-08-14T00:00:00.000Z",
+          updatedAt: "2026-08-14T00:00:00.000Z",
+        };
         const items =
-          query.q === "copper"
-            ? [
-                {
-                  id: "material-3",
-                  organizationId: orgId,
-                  sku: "CP-1",
-                  name: "Copper Pipe",
-                  unitOfMeasure: "ft",
-                  unitCost: 8.25,
-                  wasteFactorPct: 0,
-                  supplierId: null,
-                  supplierName: "Sensitive",
-                  lastPriceUpdate: null,
-                  createdAt: "2026-08-14T00:00:00.000Z",
-                  updatedAt: "2026-08-14T00:00:00.000Z",
-                },
-              ]
-            : [];
+          query.q === undefined
+            ? [{ ...sample, id: "material-1" }]
+            : query.q === "copper"
+              ? [{ ...sample, id: "material-3", sku: "CP-1" }]
+              : [];
         return { items, total: items.length, nextCursor: null } as never;
       },
     };
@@ -238,7 +219,9 @@ describe("costbook context provider", () => {
 
     calls.length = 0;
     const sampleResult = await provider.provide(baseInput({ query: "What is the price?" }));
-    expect(calls).toEqual([]);
+    // No content word: no catalog search term, but the sample itself is
+    // the capped page call (q undefined), not the unbounded list.
+    expect(calls).toEqual([{ orgId: "org-1", q: undefined }]);
     expect(sampleResult.data.materials).toHaveLength(1);
     expect(sampleResult.data.materials[0]).toMatchObject({ materialId: "material-1", name: "Copper Pipe" });
   });
