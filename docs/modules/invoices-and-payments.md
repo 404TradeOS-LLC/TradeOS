@@ -355,3 +355,12 @@ org-wide (deposit first) for invoices-queue/Today visibility, and invoice
 queue items carry milestone kind/label so a billed deposit stays called
 out. Listing/billing never auto-sends or collects. No collection/self-pay
 in S102 (S103, hard-gated).
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |

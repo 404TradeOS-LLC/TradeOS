@@ -591,3 +591,13 @@ or duplicate money operations. Connect onboarding returns to the
 real `/settings/payments` page, whose authenticated action mints a
 fresh account link for expired links. Livemode fence unchanged/OFF.
 S102 lifecycle (prep, local only, 2026-12-21): terms are editable under existing proposal rules (immutable after acceptance/contract), revalidated at send/resend/acceptance with mismatch refusal, frozen into a billing plan at acceptance on all three paths (deposit due immediately), and billed/marked-due/waived by contractor action only. Job arrival/completion fire `on_job_start`/`on_completion` due state; approved change orders append adjustment milestones; invoice void reverts its milestone; recorded payments derive partially-paid/paid. No auto-invoice, auto-email, or collection.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
+| #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |
