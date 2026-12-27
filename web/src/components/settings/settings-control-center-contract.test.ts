@@ -75,6 +75,10 @@ test("Pricing preserves Costbook provenance boundaries and does not invent trust
   assert.match(source, /Costbook provenance still governs actual price trust/);
   assert.match(source, /never turn stale, placeholder, or unverified supplier pricing into trusted precision/);
   assert.match(source, /href="\/costbook"/);
+  // Payment-default edits live in the form's local state; it stays mounted
+  // (hidden) across section switches instead of unmounting and losing them.
+  assert.match(source, /<div hidden=\{selectedSection\.id !== "costbook"\}>\{paymentTermsForm\}<\/div>/);
+  assert.doesNotMatch(source, /selectedSection\.id === "costbook" \? paymentTermsForm : null/);
 });
 
 test("Settings has no developer section claiming live health or hidden inventory", async () => {

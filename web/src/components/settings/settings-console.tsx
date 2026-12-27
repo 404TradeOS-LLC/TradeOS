@@ -891,7 +891,10 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
               hides itself when the versions endpoint 403s, so it is
               mounted for every role and never shown to non-managers. */}
           {selectedSection.id === "costbook" ? <PricingPolicyPanel /> : null}
-          {selectedSection.id === "costbook" ? paymentTermsForm : null}
+          {/* Kept mounted (hidden) across section switches: the form's
+              rows/note live in local state, so unmounting on section
+              change would silently discard unsaved payment-default edits. */}
+          <div hidden={selectedSection.id !== "costbook"}>{paymentTermsForm}</div>
           {selectedSection.id === "personal" ? heroStylePicker : null}
 
           {selectedSection.id === "costbook" && supplierWorkflowIdentity && ["owner", "admin"].includes(initialWorkspaceData.currentRole) ? (
