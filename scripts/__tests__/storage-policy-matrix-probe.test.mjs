@@ -276,6 +276,30 @@ test("zero-policy inventory rows are enforced when supplied; unavailable invento
   assert.ok(blocked.rows.some((entry) => entry.actual.includes("BLOCKED")));
 });
 
+test("function inventory is resolved after declared-bucket creation", async () => {
+  const fake = fakeSupabase({ buckets: [] });
+  let providerCalls = 0;
+  const result = await runProbe({
+    config: localConfig({ createBucket: true }),
+    fetchImpl: fake.fetchImpl,
+    runId: "unit-inventory-late",
+    inventory: () => {
+      providerCalls += 1;
+      // Mirrors the DB inventory: contains the bucket only if the probe
+      // already created it via REST before resolving the provider.
+      return {
+        buckets: fake.calls.some((c) => c.method === "POST" && c.path === "/storage/v1/bucket")
+          ? [{ id: BUCKET, name: BUCKET, public: false }]
+          : [],
+        policies: [],
+        rls: { objects: true, buckets: true },
+      };
+    },
+  });
+  assert.equal(providerCalls, 1);
+  assert.equal(result.status, "pass", renderProbeReport(result));
+});
+
 test("failed synthetic-user cleanup is a FAIL naming the sweep target, secrets never printed", async () => {
   const fake = fakeSupabase({ userDeleteFails: true });
   const result = await runProbe({ config: localConfig(), fetchImpl: fake.fetchImpl, runId: "unit-user" });

@@ -214,8 +214,12 @@ export async function runProbe({ config, fetchImpl = fetch, runId, inventory = u
     ));
 
     // Zero-policy inventory (local lane supplies it; staging runs the
-    // existing read-only verifier as a sibling workflow step).
-    if (inventory !== undefined) {
+    // existing read-only verifier as a sibling workflow step). A function
+    // inventory is resolved HERE, after any declared-bucket creation, so
+    // the DB inventory cannot predate the bucket it must contain.
+    const resolvedInventory = typeof inventory === "function" ? inventory() : inventory;
+    if (resolvedInventory !== undefined) {
+      const inventory = resolvedInventory;
       if (!inventory) {
         rows.push(row("storage policy inventory", "verified zero-policy inventory", "BLOCKED — inventory unavailable", false));
       } else {
@@ -228,7 +232,7 @@ export async function runProbe({ config, fetchImpl = fetch, runId, inventory = u
     }
 
     // Synthetic authenticated principal.
-    userPassword = `Pm-${randomUUID()}-${randomUUID()}`;
+    userPassword = `Pm-${randomUUID()}`; // < 72 bytes (Auth/bcrypt bound)
     secrets.push(userPassword);
     const createUser = await call("service", "POST", "/auth/v1/admin/users", {
       body: JSON.stringify({ email, password: userPassword, email_confirm: true }),
@@ -238,7 +242,7 @@ export async function runProbe({ config, fetchImpl = fetch, runId, inventory = u
     rows.push(row(
       "synthetic authenticated user provisioning",
       "created via Auth admin API (deleted in cleanup)",
-      `status ${createUser.status}${userId ? "" : " (no user id returned)"}`,
+      `status ${createUser.status}${userId ? "" : ` (no user id returned${safeJson(createUser.text)?.msg || safeJson(createUser.text)?.message ? `: ${scrubSecrets(String(safeJson(createUser.text)?.msg ?? safeJson(createUser.text)?.message).slice(0, 160), secrets)}` : ""})`}`,
       (createUser.status === 200 || createUser.status === 201) && Boolean(userId),
     ));
     if (userId) {
@@ -523,7 +527,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     };
   } else {
     const inventory = resolved.config.databaseUrl
-      ? fetchLocalInventory(resolved.config.databaseUrl)
+      ? () => fetchLocalInventory(resolved.config.databaseUrl)
       : undefined;
     result = await runProbe({
       config: resolved.config,
