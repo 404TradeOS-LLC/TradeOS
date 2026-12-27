@@ -40,13 +40,13 @@ This packet is that reconciliation, verified against code on main.
 | Acceptance item | State on main | Evidence |
 | --- | --- | --- |
 | Tenant-scoped schema + forced RLS | Implemented | Migration `20260919090000_add_regional_supplier_costbook_evidence`; `regionalSupplierCostbook.migration.test.ts` ("forces tenant RLS and limits writes to Costbook managers") |
-| Observations never silently change Material costs | Implemented | `regionalSupplierEvidence.service.test.ts` ("keeps supplier products and observations separate from current material prices") |
-| Idempotent import | Implemented | Same suite ("allows exact idempotent replays but rejects changed evidence under the same observation key"; duplicate product/observation keys rejected) |
-| Unavailable observations preserved, no invented price | Implemented | Same suite ("preserves unavailable observations without inventing a price", Carter fixture `carter-obs-1`); list suite ("preserves unavailable observations and source grain") |
+| Observations never silently change Material costs | Implemented | `regionalSupplierCostbook.migration.test.ts` ("keeps supplier products and observations separate from current material prices") — migration-suite schema check asserting migration SQL text, not a service-behavior test |
+| Idempotent import | Implemented | `regionalSupplierEvidence.service.test.ts` ("allows exact idempotent replays but rejects changed evidence under the same observation key"; duplicate product/observation keys rejected) |
+| Unavailable observations preserved, no invented price | Implemented | `regionalSupplierEvidence.service.test.ts` ("preserves unavailable observations without inventing a price", Carter fixture `carter-obs-1`); `regionalSupplierCostbook.migration.test.ts` ("preserves unavailable observations and source grain") — migration-suite schema check asserting migration SQL text |
 | Carter catalog-only handling | Partially evidenced | Carter appears only as an unavailable-observation fixture; no explicit catalog-only rule/test found on main — gap, see below |
 | Review UI | Implemented | `web/src/app/(app)/costbook/supplier-evidence/page.tsx` + `costbook-supplier-evidence` action; canonical-match preview/review routes in `app/backend/routes/costbook.routes.ts` (manager-gated, org from auth, never body) |
 | Canonical-match governance | Implemented | `regionalSupplierEvidence.canonicalMatch.test.ts`: deterministic preview without mutation, explicit reviewed key, rejects non-suggested/arbitrary keys, no re-linking, fail-closed on concurrent reviewer |
-| Provenance | Implemented in data | `observedAt`/`sourceUrl` carried through service list/detail projections (`app/modules/regional-supplier-evidence/service.ts`) |
+| Provenance | Implemented in data | `observedAt`, `sourceFile`, and `sourceRow` are returned by `RegionalSupplierEvidenceService.list` (`app/modules/regional-supplier-evidence/service.ts`); `sourceUrl` is persisted via `toObservationCreate` and compared in replay matching, but is not carried through the list/detail projections |
 | Migration/RLS rehearsal + retained browser evidence | **Not retained** | No `s082` Beta Evidence scenario exists on main; serving is paused, so staging evidence cannot run yet |
 
 ## Exact remaining unblockers for S082 promotion/DONE
@@ -61,7 +61,13 @@ This packet is that reconciliation, verified against code on main.
    (synthetic TEST Org, exact SHA) covering import idempotency,
    unavailable observation, review-UI match, and cross-tenant denial,
    run on staging after serving returns.
-4. Price promotion remains a separate decision: S082 acceptance ends
+4. Migration/RLS rehearsal: find and retain existing rehearsal
+   evidence, or run the separate rehearsal
+   (`app/scripts/test-integration-db.sh` via `deploy-migrations.sh`)
+   and retain its result before S082 can reach `DONE` — backlog
+   acceptance requires it, and the table above marks it Not retained;
+   condition 3 covers only the staging Beta Evidence scenario.
+5. Price promotion remains a separate decision: S082 acceptance ends
    at "before price promotion is considered" — no Material cost change
    is authorized by completing S082.
 
@@ -70,8 +76,8 @@ This packet is that reconciliation, verified against code on main.
 - `READY`: S094 only — implementation merged, retained run breached
   rendered Today p50 (2637/2511ms vs 2500ms); prep #1613/#1615 open.
 - `IN_REVIEW`: S048 (governance reconciliation #1653), S061/S062/S063
-  (evidence prep #1619); S102/S103 implemented dark, reconciled in
-  #1655 — all serving-gated for retained evidence.
+  (evidence prep #1619) — serving-gated for retained evidence.
+- `PLANNED` but implemented dark: S102/S103, reconciled in #1655.
 - Dependency-eligible but `PLANNED` behind sole READY: S097 (#1621),
   S102 (#1622). Next unprepped: S082 (this packet).
 - `BLOCKED` with stale/partial blockers: S075 (#532 merged
