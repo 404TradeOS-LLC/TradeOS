@@ -66,8 +66,29 @@ jobs:
       - name: Guard — no migration may touch the storage schema unapplied
         run: |
           set -euo pipefail
-          if grep -rEi '(create|alter|drop)[[:space:]]+policy[^;]*on[[:space:]]+storage\.|storage\.(objects|buckets)\b' \
-              app/prisma/migrations --include='migration.sql' ; then
+          # Scan executable SQL only: strip block/line comments and string
+          # literals first, so a comment merely mentioning
+          # storage.objects/storage.buckets (e.g. the settings-asset-uploads
+          # migration) does not trip the guard, while real DDL/DML against
+          # the storage schema still fails closed.
+          if ! python3 - <<'PY'
+          import pathlib, re, sys
+          pattern = re.compile(
+              r"(create|alter|drop)\s+policy[^;]*\bon\s+storage\.|storage\.(objects|buckets)\b",
+              re.IGNORECASE,
+          )
+          hits = []
+          for path in sorted(pathlib.Path("app/prisma/migrations").rglob("migration.sql")):
+              sql = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.DOTALL)
+              for lineno, line in enumerate(sql.splitlines(), 1):
+                  code = line.split("--", 1)[0]
+                  code = re.sub(r"'(?:[^']|'')*'", "''", code)
+                  if pattern.search(code):
+                      hits.append(f"{path}:{lineno}:{line.strip()}")
+          print("\n".join(hits))
+          sys.exit(1 if hits else 0)
+          PY
+          then
             echo "::error::A migration references the storage schema. This lane does not apply app migrations, so its zero-policy inventory would be blind to it. Extend the lane to apply migrations to the local stack before merging."
             exit 1
           fi
