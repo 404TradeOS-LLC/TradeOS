@@ -158,12 +158,21 @@ function decodeContentStream(decoded: string, fontMaps: PdfFontMaps): string[] {
 function contentStreams(pdf: Buffer): string[] {
   const streams: string[] = [];
   const latin = pdf.toString("latin1");
+  // Frame each stream by its declared /Length: compressed bytes can
+  // contain the literal sequences "stream\n" / "\nendstream", and a
+  // delimiter scan then truncates one stream and skips the next whole
+  // page (observed Dec 26: a 2-page invoice whose page-2 stamp the
+  // helper could not see, though pdftotext read it fine).
+  let framed = false;
+  for (const match of latin.matchAll(/\/Length (\d+)[^>]*>>\r?\nstream\r?\n/g)) {
+    framed = true;
+    const start = match.index + match[0].length;
+    const raw = pdf.subarray(start, start + Number(match[1]));
+    const decoded = inflateStream(raw);
+    if (decoded !== null) streams.push(decoded);
+  }
+  if (framed) return streams;
   for (const match of latin.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
-    // The regex's \r?\n before endstream already excludes the newline
-    // that precedes it: the capture group is the exact stream data.
-    // (Do not trim a trailing byte here — the historical index-based
-    // slicing needed .subarray(0, -1) for its trailing newline; the
-    // regex form does not.)
     const raw = Buffer.from(match[1], "latin1");
     const decoded = inflateStream(raw);
     if (decoded !== null) streams.push(decoded);

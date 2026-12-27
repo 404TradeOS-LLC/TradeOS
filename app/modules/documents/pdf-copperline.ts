@@ -22,6 +22,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { drawValidatedPdfLogo } from "./pdf-logo";
 
 export const COPPERLINE_MARGIN = 48; // 0.67 in safe margin (48.24 pt)
 export const COPPERLINE_INK = "#0f172a";
@@ -30,6 +31,29 @@ export const COPPERLINE_RULE = "#cbd5e1";
 export const COPPERLINE_RULE_LIGHT = "#e2e8f0";
 export const COPPERLINE_PANEL = "#f8fafc";
 export const COPPERLINE_SOFT = "#fff7ed";
+/**
+ * Burnished copper (brand package). Print rules only, never a fill: the
+ * approved paper style is a white page with copper rules and no large
+ * dark fills (Dec 26 print-fix; replaces the full-width near-black
+ * header band repeated on every page).
+ */
+export const COPPERLINE_COPPER = "#C98460";
+/** D2 label, verbatim. Never paraphrase. */
+export const COPPERLINE_UNVERIFIED_LABEL =
+  "unverified — reference data, confirm before quoting";
+
+/**
+ * The D2 label owed by a frozen claim tag, or null. Snapshot labels are
+ * claim tags (`[claim: unverified — …]` / `[claim: stale — …]`); paper
+ * carries the verbatim D2 wording beside the tag so a printed proposal
+ * labels unverified/stale prices exactly as the portal does (label,
+ * never block). A verified or absent label owes nothing — renderers must
+ * not invent a label where no claim state exists.
+ */
+export function copperlineD2Label(claimLabel: string | null | undefined): string | null {
+  if (!claimLabel) return null;
+  return /unverified|stale/i.test(claimLabel) ? COPPERLINE_UNVERIFIED_LABEL : null;
+}
 
 /**
  * Accent color safe to render as title text on the white page (D-870-2).
@@ -146,6 +170,91 @@ export function repeatHeaderOnNewPages(doc: any, redraw: () => void): void {
   doc.on("pageAdded", () => {
     redraw();
   });
+}
+
+export interface CopperlinePrintHeader {
+  companyName: string;
+  /** Document label under the company name, e.g. "CLIENT PROPOSAL". */
+  subtitle?: string | null;
+  /** Tagline/contact line under the subtitle, muted. */
+  contact?: string | null;
+  /** Right-aligned text (e.g. tagline) shown only when no logo draws. */
+  rightText?: string | null;
+  /** Accent for the subtitle; guarded for readability on white. */
+  accent?: string | null;
+  /**
+   * Logo bytes resolved by the caller from the tenant's storage
+   * reference (#870). Never a URL: this module fetches nothing, and
+   * missing/invalid bytes (including SVG, rejected for PDF v1) fall
+   * back to the company name in text.
+   */
+  logoImage?: Buffer | null;
+}
+
+/**
+ * The Copperline print header (Dec 26 print-fix): white page, ink
+ * company name, accent subtitle, muted contact, and a 2 pt copper rule
+ * across the content width. No filled band — the previous full-width
+ * near-black header repeated on every page was the family's largest
+ * ink cost and contradicted the cited print spec (80/15/5 paper
+ * variant). Leaves `doc.y` below the rule, `doc.x` at the left margin.
+ * Safe to redraw on continuation pages via `repeatHeaderOnNewPages`.
+ */
+export function drawCopperlinePrintHeader(
+  doc: any,
+  fonts: CopperlineFonts,
+  header: CopperlinePrintHeader,
+): void {
+  const { left, right } = bounds(doc);
+  const top = doc.page.margins.top - 10;
+  const textWidth = right - left - 64;
+  // Logo sits right when valid storage-reference bytes were supplied;
+  // otherwise the company name alone carries identity.
+  const hasLogo = drawValidatedPdfLogo(doc, header.logoImage, {
+    x: right - 52,
+    y: top,
+    width: 52,
+    height: 52,
+  });
+  // Name column stays 300 pt (the pre-print-fix header geometry): long
+  // company names wrap above the subtitle instead of running under the
+  // logo, and the rule sits below the measured text either way.
+  doc
+    .font(fonts.displayBold)
+    .fontSize(22)
+    .fillColor(COPPERLINE_INK)
+    .text(header.companyName, left, top, { width: Math.min(300, textWidth) });
+  let cursorY = doc.y + 2;
+  if (header.subtitle) {
+    doc
+      .font(fonts.body)
+      .fontSize(11)
+      .fillColor(readableAccentTitleColor(header.accent ?? COPPERLINE_COPPER))
+      .text(header.subtitle, left, cursorY, { characterSpacing: 1.4, width: textWidth });
+    cursorY = doc.y + 2;
+  }
+  if (header.contact) {
+    doc
+      .font(fonts.body)
+      .fontSize(8.5)
+      .fillColor(COPPERLINE_MUTED)
+      .text(header.contact, left, cursorY, { width: textWidth });
+    cursorY = doc.y + 2;
+  }
+  if (!hasLogo && header.rightText) {
+    doc
+      .font(fonts.body)
+      .fontSize(10)
+      .fillColor(COPPERLINE_MUTED)
+      .text(header.rightText, right - 180, top + 4, { width: 180, align: "right" });
+  }
+  const ruleY = Math.max(cursorY + 6, top + 58);
+  doc.save();
+  doc.strokeColor(COPPERLINE_COPPER).lineWidth(2).moveTo(left, ruleY).lineTo(right, ruleY).stroke();
+  doc.restore();
+  doc.fillColor(COPPERLINE_INK);
+  doc.x = left;
+  doc.y = ruleY + 18;
 }
 
 /**
@@ -393,10 +502,9 @@ export function drawSectionHeading(doc: any, fonts: CopperlineFonts, title: stri
   doc.font(fonts.displayBold).fontSize(12).fillColor(COPPERLINE_INK).text(title, left, doc.y);
   doc.x = left;
   doc.moveDown(0.35);
+  // Copper rule (print style: rules carry the accent, never fills).
   doc.save();
-  doc
-    .roundedRect(left, doc.y, right - left, 2, 1)
-    .fill(COPPERLINE_RULE);
+  doc.strokeColor(COPPERLINE_COPPER).lineWidth(1.5).moveTo(left, doc.y).lineTo(right, doc.y).stroke();
   doc.restore();
   doc.moveDown(0.55);
 }
