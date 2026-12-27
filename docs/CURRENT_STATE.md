@@ -3234,3 +3234,16 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
 | #1661 | feat(field): dark offline note outbox + clientMutationId dedupe, migration staged |
 | #1662 | feat(s103): dispute card/banner, Stripe link-out, portal-silent, gated re-request (dark, sandbox only) |
+| #1669 | feat(documents): dark Copperline credit note renderer, synthetic only |
+
+Draft #1669 (stacked on `copperline-money-dec26`) adds the dark,
+synthetic-only Copperline credit note renderer
+(`renderCreditNotePdf` in `app/modules/documents/pdf-copperline-money.ts`)
+per Billy's Dec 27, 2026 approval of all 7 credit-note recommendations
+in `docs/copperline-credit-note-spec-dec26.md`: invoice-linked, positive
+"Credit" presentation with ledger-supplied balances, tax mirroring the
+original invoice, fixed reasons plus note, credit-on-account only
+(refunds separate), and CN numbering with void-and-reissue. It is
+presentation only — no credit-note model, migration, route, send path,
+or ledger effect exists; each remains separately gated, and accountant
+confirmation of the tax treatment is still owed before first real use.
