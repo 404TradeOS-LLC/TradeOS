@@ -126,14 +126,14 @@ export async function updateInvoiceAction(_prev: FormActionState, formData: Form
 // or a missing customer email renders inline in the confirm step.
 async function invoiceTerminalAction(
   action: string,
-  path: string,
+  pathFor: (id: string) => string,
   formData: FormData,
 ): Promise<FormActionState> {
   const token = await getSessionToken();
   const id = String(formData.get("invoiceId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
   try {
-    await apiFetch(`/api/v1/invoices/${id}/${path}`, { method: "POST", token: token ?? undefined });
+    await apiFetch(pathFor(id), { method: "POST", token: token ?? undefined });
   } catch (err) {
     return { error: actionErrorMessage(err, { action, invoiceId: id, projectId }) };
   }
@@ -142,11 +142,11 @@ async function invoiceTerminalAction(
 }
 
 export async function sendInvoiceAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
-  return invoiceTerminalAction("sendInvoiceAction", "send", formData);
+  return invoiceTerminalAction("sendInvoiceAction", (id) => `/api/v1/invoices/${id}/send`, formData);
 }
 
 export async function markInvoicePaidAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
-  return invoiceTerminalAction("markInvoicePaidAction", "mark-paid", formData);
+  return invoiceTerminalAction("markInvoicePaidAction", (id) => `/api/v1/invoices/${id}/mark-paid`, formData);
 }
 
 export async function recordInvoicePaymentAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
@@ -240,5 +240,5 @@ export async function recordInvoicePaymentAction(_prev: FormActionState, formDat
 }
 
 export async function voidInvoiceAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
-  return invoiceTerminalAction("voidInvoiceAction", "void", formData);
+  return invoiceTerminalAction("voidInvoiceAction", (id) => `/api/v1/invoices/${id}/void`, formData);
 }
