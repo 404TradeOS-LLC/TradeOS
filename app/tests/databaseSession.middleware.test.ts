@@ -135,6 +135,18 @@ describe("databaseSession S094 read fan-out pool selection", () => {
     expect(isFanoutGet("GET", "/api/v1/customers")).toBe(false);
   });
 
+  it("S102 due-billing-milestones queue GET cycles with the sibling queues", () => {
+    // Added to Today's fan-out by S102 (#1604) after round 3 froze the
+    // allowlist; exact-path GET only — the milestone writes are distinct
+    // POST paths and stay on the shared pool.
+    expect(isFanoutGet("GET", "/api/v1/billing-milestones/due?limit=50")).toBe(true);
+    expect(isFanoutGet("POST", "/api/v1/billing-milestones/due")).toBe(false);
+    expect(isFanoutGet("POST", "/api/v1/billing-milestones/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d/bill")).toBe(false);
+    expect(isFanoutGet("POST", "/api/v1/billing-milestones/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d/mark-due")).toBe(false);
+    expect(isFanoutGet("POST", "/api/v1/billing-milestones/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d/waive")).toBe(false);
+    expect(isFanoutGet("GET", "/api/v1/billing-milestones")).toBe(false);
+  });
+
   it("read-after-write-sensitive Today GETs stay on the shared pool", () => {
     // Write response finishes before commit; redirected reads must
     // queue behind the write on the shared pool (CodeRabbit #1602).
