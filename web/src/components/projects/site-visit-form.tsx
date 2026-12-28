@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, type FormEvent } from "react";
+import { useActionState, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarClock, Camera, ClipboardPenLine } from "lucide-react";
 import {
@@ -167,7 +167,9 @@ export function SiteVisitForm({
   // Set once the visit itself is saved; photo uploads and retries target it.
   const [savedSiteVisitId, setSavedSiteVisitId] = useState<string | null>(null);
   const visitId = savedSiteVisitId ?? visit?.id ?? null;
-  const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
+  // Each selected photo carries its thumbnail object URL ("" for HEIC,
+  // which most browsers cannot render); URLs are revoked on remove/retry.
+  const [selectedPhotos, setSelectedPhotos] = useState<Array<{ file: File; previewUrl: string }>>([]);
   const [photoResults, setPhotoResults] = useState<
     Array<{ fileName: string; status: "uploaded" | "failed"; error?: string }>
   >([]);
@@ -179,24 +181,17 @@ export function SiteVisitForm({
     ? [...(editingVisit.detailsJson?.punchList ?? []), ...(editingVisit.detailsJson?.materialsNeeded ?? [])].join("\n")
     : "";
 
-  // Thumbnail previews for the selected photos; object URLs are revoked
-  // when the selection changes or the form unmounts.
-  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
-  useEffect(() => {
-    const urls = selectedPhotos.map((file) =>
-      file.type.startsWith("image/") && file.type !== "image/heic" && file.type !== "image/heif"
-        ? URL.createObjectURL(file)
-        : "",
-    );
-    setPreviewUrls(urls);
-    return () => urls.forEach((url) => url && URL.revokeObjectURL(url));
-  }, [selectedPhotos]);
+  function toSelectedPhoto(file: File) {
+    const previewable =
+      file.type.startsWith("image/") && file.type !== "image/heic" && file.type !== "image/heif";
+    return { file, previewUrl: previewable ? URL.createObjectURL(file) : "" };
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isPending) return;
     const formData = new FormData(event.currentTarget);
-    const selectionErrors = validateSiteVisitPhotoSelection(selectedPhotos);
+    const selectionErrors = validateSiteVisitPhotoSelection(selectedPhotos.map((entry) => entry.file));
     if (selectionErrors.length > 0) {
       setError(selectionErrors.join(" "));
       return;
@@ -225,7 +220,7 @@ export function SiteVisitForm({
       // 2) One downscaled photo per request, sequentially, result per photo.
       const results: typeof photoResults = [];
       const failedPhotos: File[] = [];
-      for (const [index, photo] of selectedPhotos.entries()) {
+      for (const [index, { file: photo }] of selectedPhotos.entries()) {
         setProgress(`Uploading photo ${index + 1} of ${selectedPhotos.length}: ${photo.name}…`);
         try {
           const prepared = await prepareSiteVisitPhoto(photo);
@@ -252,7 +247,10 @@ export function SiteVisitForm({
       if (failedPhotos.length > 0) {
         // Partial success: keep only the failures selected for retry. The
         // visit and uploaded photos stay saved and linked.
-        setSelectedPhotos(failedPhotos);
+        selectedPhotos.forEach((entry) => {
+          if (entry.previewUrl && !failedPhotos.includes(entry.file)) URL.revokeObjectURL(entry.previewUrl);
+        });
+        setSelectedPhotos(selectedPhotos.filter((entry) => failedPhotos.includes(entry.file)));
         if (fileInputRef.current) fileInputRef.current.value = "";
         const uploadedCount = results.length - failedPhotos.length;
         setError(
@@ -324,7 +322,7 @@ export function SiteVisitForm({
               className="mt-3"
               onChange={(event) => {
                 const picked = Array.from(event.target.files ?? []).filter((file) => file.size > 0);
-                setSelectedPhotos((current) => [...current, ...picked]);
+                setSelectedPhotos((current) => [...current, ...picked.map(toSelectedPhoto)]);
                 setPhotoResults([]);
                 setError(null);
                 event.target.value = "";
@@ -337,11 +335,11 @@ export function SiteVisitForm({
             </p>
             {selectedPhotos.length > 0 ? (
               <ul className="mt-3 grid gap-2">
-                {selectedPhotos.map((photo, index) => (
+                {selectedPhotos.map(({ file: photo, previewUrl }, index) => (
                   <li key={`${photo.name}-${photo.size}-${index}`} className="flex items-center gap-3 text-sm">
-                    {previewUrls[index] ? (
+                    {previewUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element -- local object-URL preview
-                      <img src={previewUrls[index]} alt="" className="size-11 shrink-0 rounded-md object-cover" />
+                      <img src={previewUrl} alt="" className="size-11 shrink-0 rounded-md object-cover" />
                     ) : (
                       <span className="flex size-11 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
                         <Camera className="size-4" aria-hidden="true" />
@@ -357,7 +355,10 @@ export function SiteVisitForm({
                       disabled={isPending}
                       className="min-h-11 shrink-0"
                       aria-label={`Remove ${photo.name}`}
-                      onClick={() => setSelectedPhotos((current) => current.filter((_, i) => i !== index))}
+                      onClick={() => {
+                        if (previewUrl) URL.revokeObjectURL(previewUrl);
+                        setSelectedPhotos((current) => current.filter((_, i) => i !== index));
+                      }}
                     >
                       Remove
                     </Button>
@@ -407,7 +408,7 @@ export function SiteVisitForm({
           {error ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
 
           <StickyTaskAction
-            label={isPending ? (progress ?? "Saving visit…") : editingVisit ? "Save visit changes" : "Finish Visit"}
+            label={isPending ? "Saving visit…" : editingVisit ? "Save visit changes" : "Finish Visit"}
             type="submit"
             disabled={isPending}
             className="-mx-1 px-1 md:mx-0 md:px-0"
