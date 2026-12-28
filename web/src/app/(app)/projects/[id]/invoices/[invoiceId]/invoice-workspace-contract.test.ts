@@ -67,7 +67,9 @@ test("mobile draft detail leads with Send invoice and Open PDF near the top", as
   const source = await readSource("./page.tsx");
   const topActions = await readSource("./top-actions.tsx");
 
-  assert.match(source, /<InvoiceTopActions isDraft=\{isDraft\} projectId=\{projectId\} invoiceId=\{invoice\.id\} \/>/);
+  assert.match(source, /<InvoiceTopActions\s+isDraft=\{isDraft\}\s+canSend=\{canManageBilling\}/);
+  assert.match(topActions, /isDraft && canSend/);
+  assert.match(topActions, /<ConfirmableInvoiceAction/);
   assert.match(topActions, /aria-label="Invoice actions"/);
   assert.match(topActions, /className="grid gap-2 sm:grid-cols-2 xl:hidden"/);
   assert.match(topActions, /Send invoice/);
@@ -76,7 +78,7 @@ test("mobile draft detail leads with Send invoice and Open PDF near the top", as
   // The top row comes before the financial summary in source order.
   assert.ok(source.indexOf("<InvoiceTopActions") < source.indexOf('aria-label="Invoice financial summary"'));
   // The aside keeps the same actions for desktop only.
-  assert.match(source, /<div className="max-xl:hidden">\s*<form action=\{sendInvoiceAction\}>/);
+  assert.match(source, /<div className="max-xl:hidden">\s*<ConfirmableInvoiceAction/);
   assert.match(source, /buttonVariants\(\{ variant: "outline", className: "max-xl:hidden" \}\)/);
 });
 
@@ -127,7 +129,7 @@ test("zero-dollar drafts keep Send invoice reachable independent of balance", as
   assert.match(source, /const showNextActionPanel = isDraft \|\| \(hasOpenBalance && !isPaid && !isVoided\);/);
   // The aside Send form is desktop-only (the mobile top row carries it
   // below `xl`); the zero-dollar draft still reaches Send either way.
-  assert.match(source, /\{isDraft \? \(\s*<div className="max-xl:hidden">\s*<form action=\{sendInvoiceAction\}>/);
+  assert.match(source, /\{isDraft && canManageBilling \? \(\s*<div className="max-xl:hidden">\s*<ConfirmableInvoiceAction/);
   assert.match(source, /Zero-dollar drafts can still be sent/);
 });
 

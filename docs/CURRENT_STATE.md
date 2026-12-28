@@ -3267,4 +3267,13 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 Note (2026-12-28, S094 Today bootstrap aggregate, #1613): PR #1613 adds `GET /api/v1/today/bootstrap` as prep (pending until this PR merges) — one authenticated request in one request-scoped RLS transaction returning every Today queue section with payloads verbatim from the individual endpoints and role gating mirroring `loadTodayData` (never wider than the raw endpoints). This is the conditional S094 pair with #1665; S094 remains not DONE — retained `s094` evidence at the exact promoted SHA is still owed, and no serving/promotion claim follows from the merge.
 
 Note (2026-12-28, auth signup fixes, #1628): signup success slot, 44px auth touch targets, and login-verify Card rendering fixes land with PR #1628; no auth contract, route, or permission change.
+Lane B traps (Dec 27 2026, draft stacked on #1627): `partially_paid`
+invoices keep staff Record Payment + mark-paid (backend and UI), staff
+payment history is listed cent-exact, Send/Void/Mark-paid are
+`billing.write`-gated confirm-before-submit actions with inline
+refusals, saved line deletes confirm, and manual markup/margin/
+overhead/tax or pricing-policy apply can no longer be layered onto a
+stated-total draft (finalize also refuses a carried layer; variance
+gate only strengthened). S103 stays dark; no sends/payments/deploy.
+
 Lane B job-add audit fixes (Dec 26 2026, local/unpushed at authoring): estimate/proposal money-field finite/max validation with `priceLow <= priceHigh` on merged values; stated-total variance basis aligned to the line sum (`subtotalCost`) in the builder with no markup prompt on stated-total drafts; proposal create/send/resend/reject/duplicate no longer un-award a won project (pre-award statuses only, org-scoped); expense cost summary's latest-estimate lookup is org-scoped. No schema, route, permission, or RLS change.

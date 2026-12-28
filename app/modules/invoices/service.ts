@@ -699,7 +699,10 @@ export class InvoicesService {
   async markPaid(id: string, orgId?: string, actorUserId?: string, actorRole?: string): Promise<InvoiceDTO> {
     assertInvoiceWriteAccess(actorRole);
     const row = await this.findOrThrow(id, orgId);
-    if (!["sent", "viewed", "overdue"].includes(row.status)) throw new ApiError(409, `Invoice ${id} cannot be marked paid from status ${row.status}`);
+    // partially_paid is included: a portal part-payment (S103) sets that
+    // raw status, and the remainder must stay closable by staff exactly
+    // like a sent/viewed/overdue balance (audit Dec 27, invoices §5.1).
+    if (!["sent", "viewed", "overdue", "partially_paid"].includes(row.status)) throw new ApiError(409, `Invoice ${id} cannot be marked paid from status ${row.status}`);
     const updated = await prisma.invoice.update({ where: { id }, data: { status: "paid", paidAt: new Date() } });
     await this.recordDeliveryEvent({
       orgId: orgId ?? row.project.orgId ?? undefined,

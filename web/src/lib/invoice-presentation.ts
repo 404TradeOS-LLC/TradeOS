@@ -14,6 +14,20 @@ export function getInvoiceDisplayStatus(invoice: InvoicePresentationInput, now =
   return invoice.status;
 }
 
+/**
+ * Raw statuses from which staff may still record a payment or mark the
+ * invoice paid. `partially_paid` is set by portal part-payments (S103);
+ * omitting it stranded the remainder with no Record Payment form and
+ * no mark-paid path (audit Dec 27, invoices §5.1). Mirrors the backend
+ * gates in crm/service.ts createPayment and invoices/service.ts
+ * markPaid — keep all three in lockstep.
+ */
+export const INVOICE_PAYABLE_STATUSES = ["sent", "viewed", "overdue", "partially_paid"] as const;
+
+export function isInvoicePayableStatus(status: string): boolean {
+  return (INVOICE_PAYABLE_STATUSES as readonly string[]).includes(status);
+}
+
 export function getInvoiceRunningBalance(invoice: Pick<InvoicePresentationInput, "balanceDue">) {
   return invoice.balanceDue;
 }

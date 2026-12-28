@@ -935,7 +935,16 @@ the customer first opens the invoice in the portal) and the `deliveries`
 history, which carries any `invoice.payment_failed` record. Persisted `paid`
 remains authoritative for a zero `balanceDue` even when manual mark-paid has
 no corresponding Payment row. The organization remains derived from
-authenticated membership context and forced RLS.
+authenticated membership context and forced RLS. `POST
+/api/v1/invoices/:id/mark-paid` (`billing.write`) accepts
+`sent`/`viewed`/`overdue`/`partially_paid` — the last is the raw status
+a portal part-payment persists, so its remainder stays closable by
+staff; recording a payment accepts the same status set. Estimate
+pricing writes (`POST /api/v1/estimates/:id/pricing-mode`, overhead/tax
+`PATCH`, pricing-policy apply) refuse 409 when they would layer a new
+nonzero markup/margin/overhead/tax onto a contractor-stated-total
+draft, and finalize refuses a stated-total draft still carrying such a
+layer; zeroing a layer remains allowed.
 
 `/api/v1/knowledge/*` reads from data vendored into `app/vendor/knowledge-engine/` at build time (`app/scripts/vendor-knowledge-engine.js`) rather than directly from `packages/knowledge-engine/` — that package lives outside the `tradeos-costbook` Vercel project's Root Directory (`app`) and is not present at runtime in production otherwise. The Vercel function package explicitly includes that vendored tree via `app/vercel.json` (`functions.index.ts.includeFiles: "vendor/knowledge-engine/**"`), and the loader resolves both source-style Vercel execution and compiled `dist/` execution paths. No `/api/v1/knowledge/*` request or response contract changes are introduced by that packaging fix. See [modules/ai-estimate-assist.md](modules/ai-estimate-assist.md)'s Known Limitations.
 
