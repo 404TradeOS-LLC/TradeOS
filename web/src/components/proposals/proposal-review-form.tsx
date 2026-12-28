@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useRef } from "react";
+import { useActionState, useState } from "react";
 import { updateProposalAction } from "@/app/actions/proposals";
 import { PaymentScheduleFields } from "@/components/proposals/payment-schedule-fields";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
   // revalidation (e.g. adding a selection) must not silently adopt a
   // newer revision under stale uncontrolled field values. A successful
   // save redirects and remounts with the fresh revision.
-  const renderedUpdatedAt = useRef(proposal.updatedAt);
+  const [renderedUpdatedAt] = useState(proposal.updatedAt);
 
   return (
     <form action={formAction} className="grid gap-5" onReset={(event) => event.preventDefault()}>
@@ -23,7 +23,7 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
       <input type="hidden" name="proposalId" value={proposal.id} />
       {/* Optimistic concurrency: the revision this editor rendered. A
           stale save is refused instead of overwriting a newer edit. */}
-      {renderedUpdatedAt.current ? <input type="hidden" name="expectedUpdatedAt" value={renderedUpdatedAt.current} /> : null}
+      {renderedUpdatedAt ? <input type="hidden" name="expectedUpdatedAt" value={renderedUpdatedAt} /> : null}
 
       <div className="grid gap-5 md:grid-cols-2">
         <div className="flex flex-col gap-2">
