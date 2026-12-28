@@ -31,6 +31,47 @@ export const COPPERLINE_RULE_LIGHT = "#e2e8f0";
 export const COPPERLINE_PANEL = "#f8fafc";
 export const COPPERLINE_SOFT = "#fff7ed";
 
+/** D2 label, verbatim. Never paraphrase. */
+export const COPPERLINE_UNVERIFIED_LABEL =
+  "unverified — reference data, confirm before quoting";
+
+/**
+ * The D2 label owed by a frozen claim tag, or null. Snapshot labels are
+ * internal claim tags (`[claim: unverified — …]` / `[claim: stale — …]`);
+ * paper carries the verbatim D2 wording ONCE and never the raw tag beside
+ * it — printing both duplicated the warning ("[claim: unverified …] —
+ * unverified — reference data …", Dec 27 pixel pass D3). A verified or
+ * absent label owes nothing: renderers must not invent a label where no
+ * claim state exists.
+ */
+export function copperlineD2Label(claimLabel: string | null | undefined): string | null {
+  if (!claimLabel) return null;
+  return /unverified|stale/i.test(claimLabel) ? COPPERLINE_UNVERIFIED_LABEL : null;
+}
+
+/**
+ * Strip internal claim markers (`[claim: …]`) and any already-present D2
+ * label from customer-facing text, reporting whether a D2 label is owed
+ * so the renderer can print it exactly once. Callers that embed a claim
+ * tag in a description/detail and also pass `unverified: true` otherwise
+ * print the warning two or three times on one line.
+ */
+export function stripCopperlineClaimMarkers(text: string): { text: string; owesD2: boolean } {
+  let owesD2 = copperlineD2Label(text) !== null;
+  let cleaned = text.replace(/\[claim:[^\]]*\]/gi, (tag) => {
+    if (copperlineD2Label(tag)) owesD2 = true;
+    return "";
+  });
+  cleaned = cleaned.split(COPPERLINE_UNVERIFIED_LABEL).join("");
+  cleaned = cleaned
+    .replace(/\s+—\s*(?=—|$)/g, "")
+    .replace(/^\s*—\s*/, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([.,;:])/g, "$1")
+    .trim();
+  return { text: cleaned, owesD2 };
+}
+
 /**
  * Accent color safe to render as title text on the white page (D-870-2).
  * A near-white accent (e.g. the ivory #F7F5F1 from the TradeOS brand

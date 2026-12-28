@@ -124,7 +124,8 @@ function drawScopeAndFinancial(doc: any, fonts: CopperlineFonts, contract: Contr
   const scopeWidth = Math.floor((right - left - gap) * 0.62);
   const financialX = left + scopeWidth + gap;
   const financialWidth = right - financialX;
-  const scopeText = contract.scopeOfWork?.trim() || "Scope of work to be finalized.";
+  // No supplied scope: the column carries no placeholder text (Dec 27).
+  const scopeText = contract.scopeOfWork?.trim() || "";
   const scopeHeight =
     doc.font(fonts.displayBold).fontSize(12).heightOfString("Scope of work") +
     14 +
@@ -176,9 +177,15 @@ function drawScopeAndFinancial(doc: any, fonts: CopperlineFonts, contract: Contr
  * action panel on the first page while terms flow on.
  */
 function drawTermsAndAction(doc: any, fonts: CopperlineFonts, contract: ContractForPdf): void {
-  drawSectionHeading(doc, fonts, "Terms", 60);
-  doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text(contract.termsText?.trim() || "Terms unavailable.", bounds(doc).left, doc.y, { lineGap: 3 });
-  doc.moveDown(1);
+  // Contract terms are real contract body and render verbatim when
+  // supplied; an empty terms text renders no section at all rather
+  // than a "Terms unavailable." placeholder (Dec 27).
+  const termsText = contract.termsText?.trim();
+  if (termsText) {
+    drawSectionHeading(doc, fonts, "Terms", 60);
+    doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text(termsText, bounds(doc).left, doc.y, { lineGap: 3 });
+    doc.moveDown(1);
+  }
 
   const action =
     contract.status === "signed"

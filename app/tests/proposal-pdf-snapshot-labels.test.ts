@@ -96,8 +96,11 @@ describe("Proposal PDF verified-snapshot labels", () => {
     const text = pdfText(pdf);
     expect(text).toContain("Copper Pipe");
     expect(text).not.toContain("edited after send");
-    expect(text).toContain("claim: unverified");
-    expect(text).toContain("no recorded source/date");
+    // Dec 27 D3: paper carries the verbatim D2 label once per labelled
+    // amount (line + total), never the raw internal claim tag.
+    expect(text).not.toContain("[claim:");
+    expect(text).not.toContain("no recorded source/date");
+    expect(text.split("unverified \u2014 reference data, confirm before quoting").length - 1).toBe(2);
     expect(text).toContain("$20.00");
   });
 
@@ -119,7 +122,8 @@ describe("Proposal PDF verified-snapshot labels", () => {
     const text = pdfText(pdf);
     expect(text).toContain("$9,000.00");
     expect(text).not.toContain("$8,500.00");
-    expect(text).toContain("contractor-stated");
-    expect(text).toContain("confirm before quoting");
+    expect(text).not.toContain("[claim:");
+    expect(text).not.toContain("contractor-stated");
+    expect(text).toContain("unverified \u2014 reference data, confirm before quoting");
   });
 });

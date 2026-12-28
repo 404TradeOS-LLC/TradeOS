@@ -52,6 +52,7 @@ import {
   ensureSpace,
   readableAccentTitleColor,
   registerCopperlineFonts,
+  stripCopperlineClaimMarkers,
   repeatHeaderOnNewPages,
   stampPageNumbers,
   type CopperlineFonts,
@@ -284,10 +285,18 @@ function drawParagraph(doc: any, fonts: CopperlineFonts, text: string, muted = f
 function drawItemLine(
   doc: any,
   fonts: CopperlineFonts,
-  title: string,
-  detail?: string | null,
-  unverified?: boolean,
+  rawTitle: string,
+  rawDetail?: string | null,
+  rawUnverified?: boolean,
 ): void {
+  // D2 exactly once: strip any claim tag / D2 label the caller embedded
+  // in title or detail, then print the verbatim label a single time
+  // when owed (Dec 27 pixel pass D3 duplication).
+  const titleStripped = stripCopperlineClaimMarkers(rawTitle);
+  const detailStripped = rawDetail ? stripCopperlineClaimMarkers(rawDetail) : null;
+  const title = titleStripped.text || rawTitle;
+  const detail = detailStripped?.text || null;
+  const unverified = Boolean(rawUnverified || titleStripped.owesD2 || detailStripped?.owesD2);
   const { left, right } = bounds(doc);
   const titleHeight = doc.font(fonts.bodyBold).fontSize(10.5).heightOfString(title, { width: right - left });
   const detailHeight = detail
@@ -481,9 +490,21 @@ export function renderAccountStatementPdf(
       drawHeading();
       for (const entry of entries) {
         const cents = parseMoneyToCents(entry.amount);
+        const descriptionStripped = stripCopperlineClaimMarkers(entry.description);
+        const referenceStripped = entry.reference
+          ? stripCopperlineClaimMarkers(entry.reference.trim())
+          : null;
         const label =
-          entry.kind === "payment" ? `Payment — ${entry.description}` : entry.description;
-        const detailParts = [entry.reference?.trim(), entry.unverified ? COPPERLINE_MONEY_UNVERIFIED_LABEL : null]
+          entry.kind === "payment"
+            ? `Payment — ${descriptionStripped.text || entry.description}`
+            : descriptionStripped.text || entry.description;
+        const owesD2 = Boolean(
+          entry.unverified || descriptionStripped.owesD2 || referenceStripped?.owesD2,
+        );
+        const detailParts = [
+          referenceStripped?.text || null,
+          owesD2 ? COPPERLINE_MONEY_UNVERIFIED_LABEL : null,
+        ]
           .filter(Boolean)
           .join("   •   ");
         const descHeight =
