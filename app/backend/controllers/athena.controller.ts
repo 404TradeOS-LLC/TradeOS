@@ -24,7 +24,7 @@ import {
 import { isLiveExtractionEnabled } from "../../modules/athena-material-intake/extraction";
 import { createChannelAwareAthenaToolRegistry } from "../../modules/athena-mobile/toolRegistry";
 import { createProductionAthenaToolRegistry } from "../../modules/athena-tools/registry";
-import { requireAuthContext, requireOrgAdmin, requireOrgId } from "../requestContext";
+import { requireAuthContext, requireOrgAdmin, requireOrgId, requireRoles } from "../requestContext";
 import { ApiError } from "../middleware/errorHandler";
 import { AthenaKernelResult } from "../../modules/athena-kernel/types";
 
@@ -121,7 +121,7 @@ export const athenaController = {
   },
 
   async updateOrganizationPolicy(req: Request, res: Response): Promise<void> {
-    const auth = requireOrgAdmin(req);
+    const auth = requireRoles(req, ["owner", "admin"]);
     const input = athenaOrganizationPolicyWriteSchema.parse(req.body);
     res.json(await updateAthenaOrganizationPolicy(auth, input));
   },

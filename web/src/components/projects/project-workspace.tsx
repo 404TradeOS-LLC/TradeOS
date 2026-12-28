@@ -140,6 +140,7 @@ export async function ProjectWorkspace({
                 <form action={updateProjectStatusAction} className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   <input type="hidden" name="projectId" value={project.id} />
                   <select
+                    aria-label="Lifecycle status"
                     name="status"
                     defaultValue={project.status}
                     className="h-10 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"

@@ -36,7 +36,7 @@ export async function ProjectPhotoPanel({
               <li key={file.id} className="overflow-hidden rounded-xl border border-border/60 bg-background/80">
                 <a href={file.accessUrl} target="_blank" rel="noreferrer" className="block">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={file.accessUrl} alt={`${file.fileName} project photo`} className="h-40 w-full object-cover" />
+                  <img src={file.accessUrl} alt={`${file.fileName} project photo`} loading="lazy" width={640} height={160} className="h-40 w-full object-cover" />
                 </a>
                 <div className="space-y-2 p-3">
                   <div className="font-medium text-foreground">{file.fileName}</div>
