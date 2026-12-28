@@ -1715,7 +1715,10 @@ export class ProposalsService {
   }
 
   private async createFromEstimate(input: CreateProposalInput, idempotency?: { idempotencyKey: string; requestHash: string }) {
-    const estimate = await prisma.estimate.findFirst({ where: { id: input.estimateId, orgId: input.orgId } });
+    const estimate = await prisma.estimate.findFirst({
+      where: { id: input.estimateId, orgId: input.orgId },
+      include: { project: { select: { simpleScope: true } } },
+    });
     if (!estimate) throw new ApiError(404, `Estimate ${input.estimateId} not found`);
 
     const estimateStatus = normalizeEstimateStatus(estimate.status);
@@ -1734,14 +1737,7 @@ export class ProposalsService {
     // when the caller supplies none. Assumptions/exclusions/timeline
     // have no estimate-side source and stay caller-supplied (the form
     // prefills them from the intake draft only for intake-only creates).
-    let inheritedScope: string | undefined;
-    if (!input.scopeOfWork?.trim()) {
-      const project = await prisma.project.findFirst({
-        where: { id: estimate.projectId, orgId: input.orgId },
-        select: { simpleScope: true },
-      });
-      inheritedScope = project?.simpleScope?.trim() ? project.simpleScope : undefined;
-    }
+    const inheritedScope = estimate.project?.simpleScope?.trim() ? estimate.project.simpleScope : undefined;
     // Beta item #11: a proposal created without a company name stores the
     // org's configured company (the same default the form shows), not null,
     // so the stored name agrees with what the PDF prints.

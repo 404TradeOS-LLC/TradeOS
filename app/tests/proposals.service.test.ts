@@ -227,8 +227,8 @@ describe("ProposalsService", () => {
   it("inherits the project scope on estimate-backed create when no scope is supplied", async () => {
     mockPrisma.estimate.findFirst.mockResolvedValue({
       id: "estimate-1", projectId: "project-1", orgId: "org-1", status: "ready", totalPrice: 970,
+      project: { simpleScope: "Demo and cleanout, cabinets stay." },
     });
-    mockPrisma.project.findFirst.mockResolvedValue({ simpleScope: "Demo and cleanout, cabinets stay." });
     mockPrisma.proposal.create.mockResolvedValue({ id: "proposal-1", projectId: "project-1", estimateId: "estimate-1", status: "draft", deliveries: [] });
 
     await new ProposalsService().create({ orgId: "org-1", estimateId: "estimate-1" });
@@ -248,7 +248,6 @@ describe("ProposalsService", () => {
 
     await new ProposalsService().create({ orgId: "org-1", estimateId: "estimate-1", scopeOfWork: "Edited scope." });
 
-    expect(mockPrisma.project.findFirst).not.toHaveBeenCalled();
     expect(mockPrisma.proposal.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ scopeOfWork: "Edited scope." }) })
     );
