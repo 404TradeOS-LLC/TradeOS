@@ -20,10 +20,26 @@ export async function POST(request: Request): Promise<Response> {
   if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
     return new Response(null, { status: 413 });
   }
-  const text = await request.text().catch(() => "");
-  if (text.length > MAX_BODY_BYTES) {
-    return new Response(null, { status: 413 });
+  // Read with the cap enforced while streaming: an unauthenticated body
+  // without Content-Length must not be buffered whole before the check.
+  const reader = request.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  if (reader) {
+    for (;;) {
+      const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }));
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        return new Response(null, { status: 413 });
+      }
+      chunks.push(value);
+    }
   }
+  const text = new TextDecoder().decode(
+    chunks.reduce((acc, c) => { const next = new Uint8Array(acc.length + c.length); next.set(acc); next.set(c, acc.length); return next; }, new Uint8Array(0)),
+  );
   let body: unknown;
   try {
     body = JSON.parse(text);

@@ -46,7 +46,7 @@ test("report-only policy locks scripts to the nonce without unsafe-inline/eval",
   assert.match(policy, /object-src 'none'/);
   assert.match(policy, /base-uri 'self'/);
   assert.match(policy, /form-action 'self'/);
-  assert.match(policy, /frame-ancestors 'none'/);
+  assert.match(policy, /frame-ancestors 'self'/);
   assert.match(policy, /connect-src 'self'/);
   assert.match(policy, /report-uri \/api\/csp-report/);
   // Report-only must not assert upgrade-insecure-requests.

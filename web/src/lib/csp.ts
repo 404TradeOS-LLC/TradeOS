@@ -1,7 +1,7 @@
 // Nonce-based Content-Security-Policy for the web origin, shipped dark.
 //
 // The sec-audit lane (security-headers.ts) already enforces
-// `frame-ancestors 'none'` plus the other baseline headers. This module is
+// `frame-ancestors 'self'` plus the other baseline headers. This module is
 // the deferred full policy: script-src locked to a per-request nonce with
 // 'strict-dynamic', so Next.js bootstrap/RSC inline scripts and the one
 // hand-written inline script (theme init in app/layout.tsx) run without
@@ -136,7 +136,7 @@ export function buildContentSecurityPolicy(options: CspOptions): string {
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
-    "frame-ancestors 'none'",
+    "frame-ancestors 'self'",
     "manifest-src 'self'",
     "report-uri /api/csp-report",
   ];

@@ -14,12 +14,14 @@ import {
 // updateSession, which redirects unauthenticated requests to /login.
 const PROTECTED_PREFIXES = [
   "/athena",
+  "/beta-readiness",
   "/brand-studio",
   "/costbook",
   "/customers",
   "/crm",
   "/dashboard",
   "/dispatch",
+  "/estimates",
   "/finish-setup",
   "/field",
   "/onboarding",

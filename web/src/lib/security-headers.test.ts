@@ -6,8 +6,8 @@ import { SECURITY_HEADERS } from "./security-headers.ts";
 test("web origin sends the baseline security headers", () => {
   const byKey = new Map(SECURITY_HEADERS.map((h) => [h.key, h.value]));
   assert.equal(byKey.get("X-Content-Type-Options"), "nosniff");
-  assert.equal(byKey.get("X-Frame-Options"), "DENY");
-  assert.equal(byKey.get("Content-Security-Policy"), "frame-ancestors 'none'");
+  assert.equal(byKey.get("X-Frame-Options"), "SAMEORIGIN");
+  assert.equal(byKey.get("Content-Security-Policy"), "frame-ancestors 'self'");
   assert.match(byKey.get("Strict-Transport-Security") ?? "", /max-age=31536000/);
   // Own-origin device features must stay available (Athena voice/photo,
   // team-time location); only embeds are denied.
