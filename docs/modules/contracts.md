@@ -144,4 +144,4 @@ S102 (prep, local only, 2026-12-21): contract creation references the frozen bil
 
 ## Frozen accepted text — 2026-12-28
 
-Contract creation copies the customer-visible text frozen at the gated proposal send (company name, scope, assumptions, exclusions, timeline, terms — frozen nulls included) into the contract snapshot and terms, never unsent live edits. Legacy snapshots without text fields fall back to the live proposal fields.
+Contract creation copies the customer-visible text frozen at the gated proposal send (company name, scope, assumptions, exclusions, timeline — frozen nulls included) into the contract snapshot, never unsent live edits. Terms follow the same frozen source, except a frozen null terms value falls back to the default contract terms (not the live edited terms), and an explicit `termsText` input takes precedence over both. Legacy snapshots without text fields fall back to the live proposal fields.

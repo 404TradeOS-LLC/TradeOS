@@ -53,6 +53,10 @@ export class ProposalGeneratorService {
     if (!estimate) throw new ApiError(404, `Estimate ${input.estimateId} not found`);
 
     const brand = await getDocumentBrand(input.orgId, input.companyName ?? estimate.project.organization?.name ?? "Your Company Name");
+    // Frozen company name wins over current Brand Studio settings:
+    // getDocumentBrand treats its argument as a fallback only.
+    const frozenCompanyName = frozenSnapshotText(input.verifiedSnapshot, "companyName", null);
+    if (frozenCompanyName) brand.companyName = frozenCompanyName;
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
     const snapshot = input.verifiedSnapshot;
     const buffer = await renderEstimateProposalPdf(estimate, {
@@ -102,6 +106,8 @@ export class ProposalGeneratorService {
     if (!proposal) throw new ApiError(404, `Proposal ${input.proposalId} not found`);
 
     const brand = await getDocumentBrand(input.orgId, frozenSnapshotText(input.verifiedSnapshot, "companyName", proposal.companyName) ?? proposal.project.organization?.name ?? "Your Company Name");
+    const frozenCompanyName = frozenSnapshotText(input.verifiedSnapshot, "companyName", null);
+    if (frozenCompanyName) brand.companyName = frozenCompanyName;
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
     // A caller-supplied schedule is the S102 frozen package (possibly []
     // for frozen-no-terms); only legacy/no-freeze renders read live terms.

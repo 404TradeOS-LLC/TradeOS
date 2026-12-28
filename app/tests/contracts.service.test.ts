@@ -101,7 +101,7 @@ describe("ContractsService", () => {
       finalPrice: 1000,
       companyName: "Canonical Builders",
       scopeOfWork: "Build the agreed scope.",
-      assumptions: null,
+      assumptions: "Edited after send",
       exclusions: null,
       timeline: null,
       // Live mirror edited to 50/50 after send; frozen package is 30/70.

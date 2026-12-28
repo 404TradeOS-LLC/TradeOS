@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useRef } from "react";
 import { updateProposalAction } from "@/app/actions/proposals";
 import { PaymentScheduleFields } from "@/components/proposals/payment-schedule-fields";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,11 @@ import type { Proposal } from "@/lib/api";
 
 export function ProposalReviewForm({ projectId, proposal }: { projectId: string; proposal: Proposal }) {
   const [state, formAction, isPending] = useActionState(updateProposalAction, undefined);
+  // Pin the revision token to the values this editor rendered: page
+  // revalidation (e.g. adding a selection) must not silently adopt a
+  // newer revision under stale uncontrolled field values. A successful
+  // save redirects and remounts with the fresh revision.
+  const renderedUpdatedAt = useRef(proposal.updatedAt);
 
   return (
     <form action={formAction} className="grid gap-5" onReset={(event) => event.preventDefault()}>
@@ -18,7 +23,7 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
       <input type="hidden" name="proposalId" value={proposal.id} />
       {/* Optimistic concurrency: the revision this editor rendered. A
           stale save is refused instead of overwriting a newer edit. */}
-      {proposal.updatedAt ? <input type="hidden" name="expectedUpdatedAt" value={proposal.updatedAt} /> : null}
+      {renderedUpdatedAt.current ? <input type="hidden" name="expectedUpdatedAt" value={renderedUpdatedAt.current} /> : null}
 
       <div className="grid gap-5 md:grid-cols-2">
         <div className="flex flex-col gap-2">
