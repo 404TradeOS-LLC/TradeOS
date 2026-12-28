@@ -200,11 +200,17 @@ function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, contract: Contrac
     const due = milestone.dueTrigger
       ? ` (${milestone.dueTrigger.replaceAll("_", " ")}${milestone.dueDate ? ` ${milestone.dueDate}` : ""})`
       : "";
-    ensureSpace(doc, 22);
+    const labelText = `${milestone.label}${due}`;
+    const labelWidth = right - left - 110;
+    doc.font(fonts.body).fontSize(10);
+    const labelHeight = doc.heightOfString(labelText, { width: labelWidth });
+    const rowHeight = Math.max(labelHeight, 16);
+    ensureSpace(doc, rowHeight + 6);
     const y = doc.y;
-    doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text(`${milestone.label}${due}`, left, y, { width: right - left - 110 });
+    doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text(labelText, left, y, { width: labelWidth });
+    const labelEndY = doc.y;
     doc.font(fonts.bodyBold).fontSize(10).fillColor(COPPERLINE_INK).text(amount, left, y, { align: "right", width: right - left });
-    doc.y = Math.max(doc.y, y + 16);
+    doc.y = Math.max(labelEndY, y + rowHeight);
     doc.moveDown(0.3);
   }
   if (note) {

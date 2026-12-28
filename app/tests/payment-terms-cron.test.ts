@@ -35,13 +35,38 @@ describe("payment-terms fixed-date cron (dark)", () => {
     expect(sweep).not.toHaveBeenCalled();
 
     const res = fakeRes();
+    const sessionSpecs: Array<{ orgId: string; userId: string }> = [];
+    await handlePaymentTermsFixedDateCron(
+      {} as never,
+      res as never,
+      { sweepFixedDateMilestones: sweep },
+      {
+        CRON_SECRET: "x",
+        PAYMENT_TERMS_FIXED_DATE_CRON_ENABLED: "true",
+        PAYMENT_TERMS_FIXED_DATE_CRON_JOBS: "org-1:user-1",
+      },
+      async (spec, operation) => {
+        sessionSpecs.push(spec);
+        return operation();
+      },
+    );
+    expect(sessionSpecs).toEqual([{ orgId: "org-1", userId: "user-1" }]);
+    expect(sweep).toHaveBeenCalledWith(expect.any(Date), 500, "org-1");
+    expect(sweep).toHaveBeenCalledTimes(1);
+    expect(res.json).toHaveBeenCalledWith({ status: "ok", stampedDue: 2, stampedInvoiced: 1 });
+  });
+
+  it("503s when enabled without tenant job specs instead of false zero-count success", async () => {
+    const sweep = jest.fn(async () => ({ stampedDue: 0, stampedInvoiced: 0 }));
+    const res = fakeRes();
     await handlePaymentTermsFixedDateCron(
       {} as never,
       res as never,
       { sweepFixedDateMilestones: sweep },
       { CRON_SECRET: "x", PAYMENT_TERMS_FIXED_DATE_CRON_ENABLED: "true" },
+      async (_spec, operation) => operation(),
     );
-    expect(sweep).toHaveBeenCalledTimes(1);
-    expect(res.json).toHaveBeenCalledWith({ status: "ok", stampedDue: 2, stampedInvoiced: 1 });
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(sweep).not.toHaveBeenCalled();
   });
 });

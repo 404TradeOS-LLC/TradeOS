@@ -632,6 +632,14 @@ export class PaymentTermsService {
   }
 
   /** Row lock serializing milestone transitions (bill/mark-due/waive). */
+  private async lockBillingPlan(planId: string): Promise<void> {
+    if (typeof this.db.$queryRaw !== "function") return;
+    await this.db.$queryRaw(Prisma.sql`
+      SELECT id FROM public.billing_plans
+      WHERE id = CAST(${planId} AS uuid) FOR UPDATE
+    `);
+  }
+
   private async lockMilestone(milestoneId: string): Promise<void> {
     if (typeof this.db.$queryRaw !== "function") return;
     await this.db.$queryRaw(Prisma.sql`
@@ -797,6 +805,13 @@ export class PaymentTermsService {
     actorUserId?: string,
   ): Promise<{ first: BillingMilestoneDTO; second: BillingMilestoneDTO }> {
     return runInDatabaseTransaction(basePrisma, async () => {
+      // Serialize splits at the plan level: sibling sortOrder shifts are
+      // shared plan state, so locking only the target milestone lets two
+      // concurrent splits of different milestones read stale positions
+      // and leave duplicate sortOrders. planId is immutable, so reading
+      // it before the lock is safe; state is re-read under both locks.
+      const located = await this.milestoneOrThrow(milestoneId, orgId);
+      await this.lockBillingPlan(located.planId);
       await this.lockMilestone(milestoneId);
       const milestone = await this.milestoneOrThrow(milestoneId, orgId);
       const amountCents = Number(milestone.amountCents);
@@ -871,11 +886,16 @@ export class PaymentTermsService {
    * bounded; invoiced rows get dueAt stamped without a status change,
    * mirroring the job-trigger path so voiding restores due.
    */
-  async sweepFixedDateMilestones(now: Date = new Date(), limit = 500): Promise<{ stampedDue: number; stampedInvoiced: number }> {
+  async sweepFixedDateMilestones(
+    now: Date = new Date(),
+    limit = 500,
+    orgId?: string,
+  ): Promise<{ stampedDue: number; stampedInvoiced: number }> {
     if (!delegatesAvailable(this.db)) return { stampedDue: 0, stampedInvoiced: 0 };
     const take = Math.min(Math.max(Math.trunc(limit) || 500, 1), 1000);
     const rows = await this.db.billingMilestone.findMany({
       where: {
+        ...(orgId ? { orgId } : {}),
         dueTrigger: "fixed_date",
         dueDate: { lte: now },
         dueAt: null,
@@ -891,7 +911,7 @@ export class PaymentTermsService {
     for (const row of rows) {
       const dueAt = row.dueDate ?? now;
       const updated = await this.db.billingMilestone.updateMany({
-        where: { id: row.id, dueAt: null, status: row.status },
+        where: { id: row.id, orgId: row.orgId, dueAt: null, status: row.status },
         data: row.status === "scheduled" ? { dueAt, status: "due" } : { dueAt },
       });
       if (updated.count !== 1) continue;

@@ -19,11 +19,22 @@
  * same change that flips the flag — never the entry before the flag,
  * so a scheduled hit can never run an unproven sweep.
  *
+ * Tenant scope: /api/cron mounts outside the authenticated database
+ * session, and billing_milestones is forced-RLS, so an unscoped sweep
+ * would see zero rows and report false success. The sweep therefore
+ * runs per configured tenant inside a validated background database
+ * session (PAYMENT_TERMS_FIXED_DATE_CRON_JOBS="orgId:userId,...", the
+ * same spec shape as the other tenant-backed cron jobs), with the
+ * query additionally filtered to that org. Flag on but no jobs
+ * configured is a loud 503, never a zero-count success.
+ *
  * The response carries counts only.
  */
 import { NextFunction, Request, Response, Router } from "express";
 import rateLimit from "express-rate-limit";
 import { logError, logInfo } from "../logging";
+import { basePrisma } from "../../db/client";
+import { runWithBackgroundDatabaseSession } from "../../db/requestSession";
 import { PaymentTermsService } from "../../modules/payment-terms/service";
 import { isAuthorizedCronRequest } from "./davisBaconSyncCron.routes";
 
@@ -49,11 +60,52 @@ export function paymentTermsFixedDateCronEnabled(env: NodeJS.ProcessEnv = proces
   return env.PAYMENT_TERMS_FIXED_DATE_CRON_ENABLED === "true";
 }
 
+export interface PaymentTermsCronJobSpec {
+  orgId: string;
+  userId: string;
+}
+
+export function parsePaymentTermsCronJobSpecs(
+  raw: string | undefined,
+): PaymentTermsCronJobSpec[] {
+  if (!raw || raw.trim().length === 0) return [];
+  return raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+    .map((entry) => {
+      const parts = entry.split(":").map((part) => part.trim());
+      if (parts.length !== 2 || !parts[0] || !parts[1]) {
+        throw new Error(
+          `PAYMENT_TERMS_FIXED_DATE_CRON_JOBS entry "${entry}" must be in "orgId:userId" format`,
+        );
+      }
+      const [orgId, userId] = parts;
+      return { orgId, userId };
+    });
+}
+
+export type PaymentTermsCronSessionRunner = <T>(
+  spec: PaymentTermsCronJobSpec,
+  operation: () => Promise<T>,
+) => Promise<T>;
+
+const runInTenantBackgroundSession: PaymentTermsCronSessionRunner = (
+  spec,
+  operation,
+) =>
+  runWithBackgroundDatabaseSession(
+    basePrisma,
+    { jobName: "payment-terms-fixed-date", orgId: spec.orgId, userId: spec.userId },
+    async () => operation(),
+  );
+
 export async function handlePaymentTermsFixedDateCron(
   _req: Request,
   res: Response,
   service: Pick<PaymentTermsService, "sweepFixedDateMilestones"> = new PaymentTermsService(),
   env: NodeJS.ProcessEnv = process.env,
+  runInTenantSession: PaymentTermsCronSessionRunner = runInTenantBackgroundSession,
 ): Promise<void> {
   if (!env.CRON_SECRET?.trim()) {
     logError("payment_terms.cron_not_configured");
@@ -64,9 +116,48 @@ export async function handlePaymentTermsFixedDateCron(
     res.status(200).json({ status: "disabled", stampedDue: 0, stampedInvoiced: 0 });
     return;
   }
-  const summary = await service.sweepFixedDateMilestones();
+  let jobSpecs: PaymentTermsCronJobSpec[];
+  try {
+    jobSpecs = parsePaymentTermsCronJobSpecs(
+      env.PAYMENT_TERMS_FIXED_DATE_CRON_JOBS,
+    );
+  } catch (error) {
+    logError("payment_terms.cron_configuration_invalid", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    res.status(500).json({ error: "payment_terms_cron_configuration_invalid" });
+    return;
+  }
+  if (jobSpecs.length === 0) {
+    logError("payment_terms.cron_jobs_not_configured");
+    res.status(503).json({ error: "payment_terms_cron_jobs_not_configured" });
+    return;
+  }
+  let stampedDue = 0;
+  let stampedInvoiced = 0;
+  let failedJobs = 0;
+  for (const spec of jobSpecs) {
+    try {
+      const summary = await runInTenantSession(spec, () =>
+        service.sweepFixedDateMilestones(new Date(), 500, spec.orgId),
+      );
+      stampedDue += summary.stampedDue;
+      stampedInvoiced += summary.stampedInvoiced;
+    } catch (error) {
+      failedJobs += 1;
+      logError("payment_terms.fixed_date_cron_job_failed", {
+        orgId: spec.orgId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  const summary = { stampedDue, stampedInvoiced, failedJobs };
   logInfo("payment_terms.fixed_date_cron_completed", { ...summary });
-  res.status(200).json({ status: "ok", ...summary });
+  if (failedJobs > 0) {
+    res.status(500).json({ status: "partial_failure", ...summary });
+    return;
+  }
+  res.status(200).json({ status: "ok", stampedDue, stampedInvoiced });
 }
 
 export function createPaymentTermsCronRouter(): Router {
