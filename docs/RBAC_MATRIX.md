@@ -221,6 +221,8 @@ The supplier price-sync endpoint uses a platform Cron bearer secret; this does *
 
 ## Validation runtime and permissions
 
+Strict money-router schemas (Dec 27 audit) change validation only, never authorization: permission and role checks run exactly as before, and a caller-supplied `orgId` (or any unknown key) in a money-router body/query is now a 400 rather than a silently stripped field. No role gains or loses a permission.
+
 The Zod 4 security migration preserves the previous identifier shape contract using `z.guid()`. Parsing a nil/legacy identifier conveys no authority: JWT identity, organization membership, domain permissions, parent-record checks and forced RLS are unchanged. Customer portal identity and technician assignment restrictions remain in force. No role or permission is added by this dependency repair. See `docs/architecture/API_VALIDATION_RUNTIME_UPGRADE.md` for dependency versions, verification and rollback.
 
 ## Personal field-task ownership and status updates (2026-10-27)

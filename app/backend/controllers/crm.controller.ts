@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CrmService } from "../../modules/crm/service";
 import { ActivityTimelineService } from "../../modules/intelligence/service";
 import { requireAuthContext, requireOrgAdmin, requireOrgId, requirePermissions, requireRoles } from "../requestContext";
+import { nonnegativeMoney, positiveMoney } from "../moneySchemas";
 
 const service = new CrmService();
 const activityService = new ActivityTimelineService();
@@ -84,14 +85,16 @@ const serviceAgreementSchema = z
     startDate: z.string().datetime().optional(),
     endDate: z.string().datetime().optional(),
     billingCadence: z.string().trim().max(80).optional(),
-    amount: z.number().nonnegative().optional(),
+    amount: nonnegativeMoney.optional(),
     terms: z.string().trim().max(4000).optional(),
   })
   .strict();
 
-const paymentSchema = z
+export const paymentRecordSchema = z
   .object({
-    amount: z.number().positive(),
+    // Audit lane 06 F8: sub-cent payment amounts were accepted and
+    // rounded downstream; a recorded payment is cent-exact.
+    amount: positiveMoney,
     paymentDate: z.string().datetime(),
     method: z.string().trim().min(1).max(120),
     status: z.string().trim().max(80).optional(),
@@ -256,6 +259,6 @@ export const paymentsController = {
     const auth = requirePermissions(req, ["billing.write"]);
     res
       .status(201)
-      .json(await service.createPayment(requireOrgId(req), req.params.id, paymentSchema.parse(req.body), auth.userId, auth.role));
+      .json(await service.createPayment(requireOrgId(req), req.params.id, paymentRecordSchema.parse(req.body), auth.userId, auth.role));
   },
 };

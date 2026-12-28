@@ -50,7 +50,7 @@ export async function signContractAction(_prev: FormActionState, formData: FormD
       token: token ?? undefined,
       body: JSON.stringify({
         signerName,
-        signerEmail: signerEmail || undefined,
+        signerEmail: portal ? undefined : signerEmail || undefined,
         signatureDataUrl: signatureDataUrl || undefined,
         signatureIpReported,
         signatureUserAgentReported,

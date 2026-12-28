@@ -15,22 +15,26 @@ jest.mock("../modules/supplier-database/service", () => ({
   })),
 }));
 
-function requestFor(role: string) {
+function requestFor(role: string, body: Record<string, unknown>) {
   return {
     auth: { userId: "user-1", orgId: "org-1", role },
     orgId: "org-1",
-    body: {
-      projectId: "00000000-0000-4000-8000-000000000001",
-      description: "Additional work",
-      name: "Supplier",
-    },
+    body,
   } as never;
 }
+
+// Each controller gets only its own contract fields: the change-order
+// schema is strict, so the supplier's `name` must not ride along.
+const changeOrderBody = {
+  projectId: "00000000-0000-4000-8000-000000000001",
+  description: "Additional work",
+};
+const supplierBody = { name: "Supplier" };
 
 describe("S041 application authorization boundaries", () => {
   it("denies technician change-order mutations before the service layer", async () => {
     await expect(
-      changeOrdersController.create(requestFor("technician"), {} as never)
+      changeOrdersController.create(requestFor("technician", changeOrderBody), {} as never)
     ).rejects.toMatchObject({ statusCode: 403 });
 
     expect((ChangeOrdersService as jest.Mock).mock.results[0].value.create).not.toHaveBeenCalled();
@@ -38,7 +42,7 @@ describe("S041 application authorization boundaries", () => {
 
   it("denies technician supplier mutations before the service layer", async () => {
     await expect(
-      supplierDatabaseController.create(requestFor("technician"), {} as never)
+      supplierDatabaseController.create(requestFor("technician", supplierBody), {} as never)
     ).rejects.toMatchObject({ statusCode: 403 });
 
     expect((SupplierDatabaseService as jest.Mock).mock.results[0].value.create).not.toHaveBeenCalled();
@@ -52,8 +56,8 @@ describe("S041 application authorization boundaries", () => {
     changeOrderService.create.mockResolvedValue({ id: "change-order-1" });
     supplierService.create.mockResolvedValue({ id: "supplier-1" });
 
-    await changeOrdersController.create(requestFor("dispatcher"), changeOrderResponse as never);
-    await supplierDatabaseController.create(requestFor("admin"), supplierResponse as never);
+    await changeOrdersController.create(requestFor("dispatcher", changeOrderBody), changeOrderResponse as never);
+    await supplierDatabaseController.create(requestFor("admin", supplierBody), supplierResponse as never);
 
     expect(changeOrderService.create).toHaveBeenCalled();
     expect(supplierService.create).toHaveBeenCalled();

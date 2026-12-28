@@ -265,6 +265,8 @@ Authenticated request/background database sessions expose their already-validate
 
 ## Validation runtime security upgrade
 
+Money-router schemas are strict (Dec 27 audit): a caller-supplied organization id or other unknown key in an invoice/proposal/estimate/change-order/contract/payment/expense body or queue query is rejected with 400. Organization scope continues to come only from the authenticated membership and the request-scoped RLS session; strictness removes the silent-strip path that could hide a tenant-field drift.
+
 Authentication and portal request schemas use patched Zod 4. UUID-shaped relationship inputs retain the former syntax contract via `z.guid()`; this does not change verified JWT subjects, active membership, portal customer binding, role normalization or forced request-session RLS. body-parser 1.20.9 patches compressed request-body failure handling. HTTP validation remains 400 with correlated structured diagnostics. See `docs/architecture/API_VALIDATION_RUNTIME_UPGRADE.md` for dependency versions, verification and rollback.
 
 ## Authentication single-use token boundary

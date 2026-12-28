@@ -6,18 +6,18 @@ import { requireAuthContext, requireOrgId } from "../requestContext";
 
 const service = new ContractsService();
 
-const createSchema = z.object({
+export const contractCreateSchema = z.object({
   proposalId: z.guid(),
   termsText: z.string().optional(),
-});
+}).strict();
 
-const signSchema = z.object({
+export const contractSignSchema = z.object({
   signerName: z.string().min(1),
   signerEmail: z.string().email().optional(),
   signatureDataUrl: z.string().optional(),
   signatureIpReported: z.string().trim().max(120).optional(),
   signatureUserAgentReported: z.string().trim().max(512).optional(),
-});
+}).strict();
 
 export const contractsController = {
   async listByProject(req: Request, res: Response) {
@@ -30,7 +30,7 @@ export const contractsController = {
     const auth = requireAuthContext(req);
     res
       .status(201)
-      .json(await service.create({ ...createSchema.parse(req.body), orgId: requireOrgId(req), actorUserId: auth.userId, actorRole: auth.role }));
+      .json(await service.create({ ...contractCreateSchema.parse(req.body), orgId: requireOrgId(req), actorUserId: auth.userId, actorRole: auth.role }));
   },
   async getPdf(req: Request, res: Response) {
     const doc = await service.getPdf(req.params.id, requireOrgId(req));
@@ -39,7 +39,7 @@ export const contractsController = {
     res.send(doc.buffer);
   },
   async sign(req: Request, res: Response) {
-    const body = signSchema.parse(req.body);
+    const body = contractSignSchema.parse(req.body);
     const auth = requireAuthContext(req);
     res.json(
       await service.sign(req.params.id, {

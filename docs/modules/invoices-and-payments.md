@@ -96,6 +96,8 @@ Migration `20261109172000_add_invoice_create_request_key` adds nullable columns 
 
 ## Organization work-queue read
 
+Request validation on this module is strict (Dec 27 audit, lane 06 F8): invoice create/update and recorded-payment bodies reject unknown keys, string/coerced amounts, fractional cents, and negatives with 400. Invoice line items accept an optional cent-exact `lineTotal` verified against `quantity x unitPrice` within rounding — the manual progress scaler's residual total is persisted instead of stripped, so lines foot the amount. The service layer likewise refuses negative quantity/unit-price/line-total from internal callers; credit belongs on a credit note, never a negative invoice line.
+
 `GET /api/v1/invoices` (`InvoicesService.listOrganizationQueue`) returns every invoice in the caller's organization, newest-activity-first, for dashboard/reporting/future-Athena-tool consumers that need a company-wide view rather than a single project's invoices.
 
 - **Scope:** organization-wide (scoped through the invoice's project, since `Invoice` has no direct `orgId` column); every authenticated organization member with `billing.read` may call it. Organization scope is derived from the authenticated request context, never a caller-supplied id, and is enforced both in the query and by forced RLS on the `invoices`/`projects` tables.

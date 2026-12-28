@@ -261,6 +261,8 @@ The Vercel supplier price-sync route uses two independent, database-backed, atom
 
 ## API validation dependency boundary
 
+Money-router request schemas are strict (whole-app audit Dec 27, lane 03 finding 3): invoices, recorded payments, proposals, estimates, change orders, contracts, portal proposal/contract responses, and job expenses reject unknown body/query keys with a 400 instead of silently stripping sent-but-unread fields. Shared field rules live in `app/backend/moneySchemas.ts`: body money/quantity/percent values must be JSON numbers (no string/boolean/null coercion), and dollar amounts on customer-money surfaces are cent-exact and nonnegative. Catalog unit costs may remain sub-cent; rounding happens only where a total is formed. See `docs/API_REFERENCE.md` (Money-router request validation).
+
 The API now uses Zod 4.6.7 directly, with `$zod` overriding the older nested Vercel configuration validator. This removes vulnerable validation implementations without adding an adapter layer or changing the request auth/membership/RLS stack. Controllers and Athena tools preserve legacy UUID-shaped inputs through `z.guid()`, while explicit record and typed pipeline schemas retain existing data semantics. body-parser resolves to patched 1.20.9. See `docs/architecture/API_VALIDATION_RUNTIME_UPGRADE.md` for dependency versions, verification and rollback.
 
 Draft Resend journal ordering uses a per-message PostgreSQL row lock before event insertion and a provider-occurrence-time guard on status projection; all unique events remain append-only and bounce/complaint flags are sticky. It preserves existing transactions, tenant attribution and forced-RLS policies; no new migration or pool architecture is introduced.

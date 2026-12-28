@@ -607,6 +607,16 @@ Copperline proposal sections 03 (selections) and 04 (allowances) are persisted a
 
 A selection carries `label` (1–120 chars), nullable `detail` (≤ 500 chars), `status` (`action_required` | `confirmed`), and a nullable ISO `dueDate`. An allowance carries `description` (1–200 chars) and `amount` (>= 0). Writes on an accepted proposal, or one with a contract, fail with `409`; a missing or foreign-org proposal fails with `404`. Duplicating a proposal carries its selections and allowances to the copy. The allowances total is display-only: it is never added to `finalPrice`, and the customer-portal proposal representation includes the same fields. The proposal representation also carries `sendSnapshot` (null until a gated send, offline acceptance, or resend freezes it): the verified amounts as checked — lines with per-line labels, total + total label, range labels, allowances with labels — which the portal and the PDF render instead of the live rows. See [modules/proposals.md](modules/proposals.md).
 
+## Money-router request validation (strict schemas)
+
+The money routers — invoices, recorded payments (`POST /api/v1/invoices/:id/payments`), proposals (including allowances and portal accept/decline), estimates, change orders, contracts (including portal sign), and job expenses — validate request bodies and queue query strings with strict Zod schemas (`app/backend/moneySchemas.ts` plus the exported schemas in each controller). Unknown keys are rejected with `400 Validation failed` instead of being silently stripped, so a sent-but-unread field fails loudly at the boundary rather than drifting.
+
+- Body money, quantity, and percent fields must be JSON numbers; strings, booleans, and null are not coerced into amounts. (Queue query strings still coerce, as query values are strings.)
+- Dollar amounts on invoice, payment, proposal, allowance, change-order, and service-agreement surfaces are cent-exact and nonnegative (payments strictly positive); a fractional cent or a negative price is a `400`. Proposal `priceLow` must not exceed `priceHigh` when both are supplied.
+- Catalog unit costs on estimate and change-order lines may carry sub-cent precision; totals round where they are formed. Invoice line `unitPrice` is cent-exact.
+- Invoice create/update line items accept an optional cent-exact `lineTotal` (the web progress scaler's residual-carrying total). It is verified against `quantity x unitPrice` within rounding; a mismatched total is a `400`. Persisted lines therefore foot the invoice amount.
+- Expenses already required positive integer `amountCents` under strict schemas; that contract is unchanged and now pinned by the same regression suite (`app/tests/money-routers.strict-zod.test.ts`).
+
 ## Route groups
 
 Mounted route groups from `app/backend/server.ts`:
