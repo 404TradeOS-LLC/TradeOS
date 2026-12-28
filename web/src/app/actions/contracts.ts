@@ -36,6 +36,7 @@ export async function signContractAction(_prev: FormActionState, formData: FormD
   const signerEmail = String(formData.get("signerEmail") ?? "").trim();
   const signatureDataUrl = String(formData.get("signatureDataUrl") ?? "").trim();
   const portal = String(formData.get("portal") ?? "") === "true";
+  const customerPresentAttested = String(formData.get("customerPresentAttested") ?? "") === "true";
   const token = portal ? null : await getSessionToken();
   const requestHeaders = await headers();
   const forwardedFor = requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim();
@@ -43,6 +44,12 @@ export async function signContractAction(_prev: FormActionState, formData: FormD
   const signatureUserAgentReported = requestHeaders.get("user-agent") || undefined;
 
   if (!signerName) return { error: "Signer name is required." };
+  if (!portal && !customerPresentAttested) {
+    return { error: "Attest that the customer is present and signing in person, or use the customer portal link instead." };
+  }
+  if (!portal && !signatureDataUrl) {
+    return { error: "A drawn signature from the customer is required." };
+  }
 
   try {
     const request = {
@@ -52,8 +59,12 @@ export async function signContractAction(_prev: FormActionState, formData: FormD
         signerName,
         signerEmail: signerEmail || undefined,
         signatureDataUrl: signatureDataUrl || undefined,
-        signatureIpReported,
-        signatureUserAgentReported,
+        // Portal: reported signer metadata. Staff in-person: explicit
+        // customer-present attestation instead — staff IP/UA is not
+        // the signer's and is never sent as such.
+        ...(portal
+          ? { signatureIpReported, signatureUserAgentReported }
+          : { customerPresentAttested: true }),
       }),
     };
     if (portal) {
@@ -72,12 +83,25 @@ export async function signContractAction(_prev: FormActionState, formData: FormD
   redirect(`/projects/${projectId}/contracts/${id}`);
 }
 
-export async function voidContractAction(formData: FormData): Promise<void> {
+export async function voidContractAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
   const token = await getSessionToken();
   const id = String(formData.get("contractId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
+  const reason = String(formData.get("reason") ?? "").trim();
 
-  await apiFetch(`/api/v1/contracts/${id}/void`, { method: "POST", token: token ?? undefined });
+  if (reason.length < 3 || reason.length > 500) {
+    return { error: "Provide a reason (3-500 characters) for voiding this contract." };
+  }
+
+  try {
+    await apiFetch(`/api/v1/contracts/${id}/void`, {
+      method: "POST",
+      token: token ?? undefined,
+      body: JSON.stringify({ reason }),
+    });
+  } catch (err) {
+    return { error: actionErrorMessage(err, { action: "voidContractAction", contractId: id, projectId }, { passthroughErrorMessage: true }) };
+  }
 
   revalidatePath(`/projects/${projectId}/contracts/${id}`);
   redirect(`/projects/${projectId}/contracts/${id}`);

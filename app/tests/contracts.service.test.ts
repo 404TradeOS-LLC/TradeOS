@@ -236,13 +236,28 @@ describe("ContractsService", () => {
       actorRole: "admin",
       signerName: "Jane Doe",
       signerEmail: "jane@example.com",
-      signatureIpReported: "127.0.0.1",
+      signatureDataUrl: "data:image/png;base64,iVBORw==",
+      customerPresentAttested: true,
     });
 
     expect(contract.status).toBe("signed");
     expect(contract.signerName).toBe("Jane Doe");
     expect(mockPrisma.contractEvent.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ eventType: "contract.signed", actorUserId: "user-1" }) })
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventType: "contract.signed",
+          actorUserId: "user-1",
+          metadataJson: expect.objectContaining({
+            source: "staff_recorded_in_person",
+            customerPresentAttested: true,
+            attestedByUserId: "user-1",
+            signerName: "Jane Doe",
+          }),
+        }),
+      })
+    );
+    expect(mockPrisma.contract.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ signatureIpReported: null, signatureUserAgentReported: null }) })
     );
   });
 
@@ -309,7 +324,7 @@ describe("ContractsService", () => {
     mockPrisma.contract.updateMany.mockResolvedValue({ count: 0 });
 
     const service = new ContractsService();
-    await expect(service.sign("contract-1", { orgId: "org-1", actorRole: "admin", signerName: "Jane Doe" })).rejects.toThrow(
+    await expect(service.sign("contract-1", { orgId: "org-1", actorRole: "admin", signerName: "Jane Doe", signatureDataUrl: "data:image/png;base64,iVBORw==", customerPresentAttested: true })).rejects.toThrow(
       "changed before it could be signed"
     );
     expect(mockPrisma.contractEvent.create).not.toHaveBeenCalled();
@@ -325,7 +340,7 @@ describe("ContractsService", () => {
     });
 
     const service = new ContractsService();
-    await expect(service.sign("contract-1", { orgId: "org-1", actorRole: "admin", signerName: "Jane Doe" })).rejects.toThrow("cannot be signed");
+    await expect(service.sign("contract-1", { orgId: "org-1", actorRole: "admin", signerName: "Jane Doe", signatureDataUrl: "data:image/png;base64,iVBORw==", customerPresentAttested: true })).rejects.toThrow("cannot be signed");
   });
 
   it("rejects voiding a signed contract", async () => {
@@ -339,7 +354,7 @@ describe("ContractsService", () => {
     });
 
     const service = new ContractsService();
-    await expect(service.void("contract-1", "org-1", "user-1", "admin")).rejects.toThrow("already been signed");
+    await expect(service.void("contract-1", "org-1", "user-1", "admin", "Superseded by revised agreement")).rejects.toThrow("already been signed");
   });
 
   it("rejects voiding an already voided contract", async () => {
@@ -353,7 +368,7 @@ describe("ContractsService", () => {
     });
 
     const service = new ContractsService();
-    await expect(service.void("contract-1", "org-1", "user-1", "admin")).rejects.toThrow("already been voided");
+    await expect(service.void("contract-1", "org-1", "user-1", "admin", "Superseded by revised agreement")).rejects.toThrow("already been voided");
   });
 
   it("fails closed when a competing void changes the contract after the read", async () => {
@@ -369,9 +384,75 @@ describe("ContractsService", () => {
     mockPrisma.contract.updateMany.mockResolvedValue({ count: 0 });
 
     const service = new ContractsService();
-    await expect(service.void("contract-1", "org-1", "user-1", "admin")).rejects.toThrow(
+    await expect(service.void("contract-1", "org-1", "user-1", "admin", "Superseded by revised agreement")).rejects.toThrow(
       "changed before it could be voided"
     );
     expect(mockPrisma.contractEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects staff signing without the customer-present attestation", async () => {
+    const service = new ContractsService();
+    await expect(
+      service.sign("contract-1", {
+        orgId: "org-1",
+        actorRole: "admin",
+        signerName: "Jane Doe",
+        signatureDataUrl: "data:image/png;base64,iVBORw==",
+        customerPresentAttested: false,
+      })
+    ).rejects.toThrow("customer is present");
+    expect(mockPrisma.contract.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.contractEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects staff signing without a valid drawn signature", async () => {
+    const service = new ContractsService();
+    await expect(
+      service.sign("contract-1", {
+        orgId: "org-1",
+        actorRole: "admin",
+        signerName: "Jane Doe",
+        signatureDataUrl: "data:image/png;base64,AA==",
+        customerPresentAttested: true,
+      })
+    ).rejects.toThrow("drawn signature is required");
+    expect(mockPrisma.contract.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects voiding without a reason", async () => {
+    const service = new ContractsService();
+    await expect(service.void("contract-1", "org-1", "user-1", "admin")).rejects.toThrow("reason");
+    await expect(service.void("contract-1", "org-1", "user-1", "admin", "  ")).rejects.toThrow("reason");
+    expect(mockPrisma.contract.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.contractEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("voids with a reason recorded in the audit event", async () => {
+    mockPrisma.contract.findFirst
+      .mockResolvedValueOnce({
+        id: "contract-1", projectId: "project-1", proposalId: "proposal-1",
+        status: "pending_signature", signerEmail: null, events: [],
+        project: { id: "project-1", orgId: "org-1" },
+      })
+      .mockResolvedValueOnce({
+        id: "contract-1", projectId: "project-1", proposalId: "proposal-1",
+        status: "voided", termsText: "Terms", signerName: null, signerEmail: null,
+        signatureDataUrl: null, signatureIpReported: null, signatureUserAgentReported: null,
+        signedAt: null, createdAt: new Date(), events: [],
+        project: { id: "project-1", orgId: "org-1" },
+      });
+    mockPrisma.contract.updateMany.mockResolvedValue({ count: 1 });
+    const contract = await new ContractsService().void(
+      "contract-1", "org-1", "user-1", "admin", "  Customer cancelled before signing  "
+    );
+    expect(contract.status).toBe("voided");
+    expect(mockPrisma.contractEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventType: "contract.voided",
+          metadataJson: expect.objectContaining({ voidReason: "Customer cancelled before signing" }),
+        }),
+      })
+    );
   });
 });

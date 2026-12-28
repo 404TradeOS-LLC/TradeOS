@@ -8,6 +8,7 @@ import { getDocumentBrand } from "../documents/branding";
 import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
 import { ContractDTO, ContractDocument, ContractEventDTO, CreateContractInput, PortalSignContractInput, SignContractInput } from "./types";
 import { PaymentTermsService } from "../payment-terms/service";
+import { isValidSignatureDataUrl } from "../proposals/signatureValidation";
 import {
   frozenPaymentScheduleRows,
   latestFrozenPaymentTerms,
@@ -106,17 +107,37 @@ export class ContractsService {
 
   async sign(id: string, input: SignContractInput): Promise<ContractDTO> {
     assertContractWriteAccess(input.actorRole);
+    // Governed in-person signing (audit finding 5): staff may not sign
+    // "as" an absent customer. Parity with staff proposal acceptance —
+    // typed name + valid drawn signature — plus an explicit
+    // customer-present attestation by the staff actor, all recorded in
+    // the contract.signed audit event below.
+    const signerName = input.signerName?.trim() ?? "";
+    if (signerName.length < 1 || signerName.length > 200) {
+      throw new ApiError(400, "Signer name is required");
+    }
+    if (input.customerPresentAttested !== true) {
+      throw new ApiError(
+        400,
+        "Attest that the customer is present and signing in person, or send the contract to the customer portal for them to sign"
+      );
+    }
+    if (!isValidSignatureDataUrl(input.signatureDataUrl) || input.signatureDataUrl.length > 2_000_000) {
+      throw new ApiError(400, "A drawn signature is required to sign this contract");
+    }
     const row = await this.findOrThrow(id, input.orgId);
     if (row.status !== "pending_signature") throw new ApiError(409, `Contract ${id} cannot be signed from status ${row.status}`);
     const updated = await prisma.contract.updateMany({
       where: { id, status: "pending_signature", project: input.orgId ? { orgId: input.orgId } : undefined },
       data: {
         status: "signed",
-        signerName: input.signerName,
+        signerName,
         signerEmail: input.signerEmail,
         signatureDataUrl: input.signatureDataUrl,
-        signatureIpReported: input.signatureIpReported,
-        signatureUserAgentReported: input.signatureUserAgentReported,
+        // In-person on a staff device: staff network/browser metadata is
+        // not the signer's, so none is recorded (proposal parity).
+        signatureIpReported: null,
+        signatureUserAgentReported: null,
         signedAt: new Date(),
       },
     });
@@ -133,7 +154,10 @@ export class ContractsService {
       metadata: {
         previousStatus: row.status,
         newStatus: "signed",
-        signerName: input.signerName,
+        signerName,
+        source: "staff_recorded_in_person",
+        customerPresentAttested: true,
+        attestedByUserId: input.actorUserId ?? null,
       },
     });
     return this.getById(id, input.orgId);
@@ -183,8 +207,14 @@ export class ContractsService {
     return this.getById(id, input.orgId);
   }
 
-  async void(id: string, orgId: string, actorUserId?: string, actorRole?: string): Promise<ContractDTO> {
+  async void(id: string, orgId: string, actorUserId?: string, actorRole?: string, reason?: string): Promise<ContractDTO> {
     assertContractWriteAccess(actorRole);
+    // Void is destructive and one click was enough (frontend audit):
+    // a stated reason is required and lands in the audit event.
+    const voidReason = reason?.trim() ?? "";
+    if (voidReason.length < 3 || voidReason.length > 500) {
+      throw new ApiError(400, "Provide a reason (3-500 characters) for voiding this contract");
+    }
     const row = await this.findOrThrow(id, orgId);
     if (row.status === "signed") throw new ApiError(409, `Contract ${id} has already been signed and cannot be voided`);
     if (row.status === "voided") throw new ApiError(409, `Contract ${id} has already been voided`);
@@ -202,7 +232,7 @@ export class ContractsService {
       actorUserId,
       eventType: "contract.voided",
       recipientEmail: row.signerEmail,
-      metadata: { previousStatus: row.status, newStatus: "voided", proposalId: row.proposalId },
+      metadata: { previousStatus: row.status, newStatus: "voided", proposalId: row.proposalId, voidReason },
     });
     return this.getById(id, orgId);
   }

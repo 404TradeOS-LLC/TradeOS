@@ -90,9 +90,22 @@ Scope changes use the existing change-order path rather than mutating the
 executed proposal. This remains bounded in-app acceptance under ADR-007; it is
 not certificate-backed or certified e-signature.
 
-Signature records include the browser-reported network value and user-agent
-when the web action can provide them. The values are retained as reported
-metadata and do not constitute identity verification.
+Portal signature records include the browser-reported network value and
+user-agent when the web action can provide them. The values are retained as
+reported metadata and do not constitute identity verification.
+
+Staff signing is governed in-person signing (audit finding 5, Dec 27 2026):
+the customer must be present and sign on the staff device with a typed name
+plus a valid drawn signature (parity with staff proposal acceptance), and
+the staff actor must explicitly attest the customer was present
+(`customerPresentAttested: true`, enforced in the controller schema and the
+service). The `contract.signed` audit event records
+`source: "staff_recorded_in_person"`, the attestation, and the attesting
+user; staff IP/user-agent are never recorded as the signer's. Signing for an
+absent customer is refused — the portal route above is the remote path.
+Voiding requires a stated reason (3-500 characters), recorded as
+`voidReason` in the `contract.voided` audit event; the web UI confirms with
+the reason before submitting.
 
 The public customer route may sign only a pending contract whose project is
 owned by the redeemed portal session's customer. The backend re-derives the
