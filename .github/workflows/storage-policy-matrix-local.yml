@@ -1,0 +1,132 @@
+name: Storage policy matrix — local Supabase (Suite B)
+
+# Suite B (audit Sweep 5) local lane: boots a disposable local Supabase
+# stack, creates the declared private `project-files` bucket (zero Storage
+# policies by design), and runs scripts/storage-policy-matrix-probe.mjs —
+# anon / authenticated / service-role matrix against the real Storage REST
+# API plus the pg_policies zero-policy inventory. Runs on PRs touching
+# storage code, migrations, or the probe itself, and on demand.
+#
+# App Prisma migrations are deliberately not applied here: Suite A
+# (app-integration) already rehearses them against disposable Postgres, and
+# no migration touches the storage schema today. The guard step below fails
+# closed if that ever changes, so this lane must be extended to apply
+# migrations before its inventory assertion can be trusted again.
+#
+# No secrets: local stack keys are the well-known local demo keys, masked in
+# logs anyway. Nothing here deploys or touches a hosted project.
+
+on:
+  pull_request:
+    paths:
+      - "app/prisma/migrations/**"
+      - "app/modules/documents/**"
+      - "app/modules/expenses/**"
+      - "app/modules/settings/**"
+      - "web/src/app/actions/projects.ts"
+      - "web/src/app/actions/settings.ts"
+      - "web/src/app/actions/job-expenses.ts"
+      - "web/src/app/api/brand-assets/**"
+      - "web/src/app/api/job-expense-receipts/**"
+      - "web/src/app/api/project-files/**"
+      - "web/src/lib/settingsAssetUpload.ts"
+      - "web/src/lib/settingsAssetCleanup.ts"
+      - "web/src/lib/projectFileStorage.ts"
+      - "web/src/lib/job-expense-receipts.ts"
+      - "web/src/lib/storage-visibility.ts"
+      - "web/src/lib/supabase/admin.ts"
+      - "scripts/storage-policy-matrix-probe.mjs"
+      - "scripts/storage-bucket-policy-verify.mjs"
+      - "scripts/__tests__/storage-policy-matrix-probe.test.mjs"
+      - "supabase/**"
+      - ".github/workflows/storage-policy-matrix-local.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storage-policy-matrix-local-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local-probe:
+    name: Local Supabase Storage policy matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Guard — no migration may touch the storage schema unapplied
+        run: |
+          set -euo pipefail
+          # Scan executable SQL only: strip block/line comments and string
+          # literals first, so a comment merely mentioning
+          # storage.objects/storage.buckets (e.g. the settings-asset-uploads
+          # migration) does not trip the guard, while real DDL/DML against
+          # the storage schema still fails closed.
+          if ! python3 - <<'PY'
+          import pathlib, re, sys
+          pattern = re.compile(
+              r"(create|alter|drop)\s+policy[^;]*\bon\s+\"?storage\"?\s*\.\s*\"?\w+\"?"
+              r"|\"?storage\"?\s*\.\s*\"?(objects|buckets)\"?\b",
+              re.IGNORECASE,
+          )
+          hits = []
+          for path in sorted(pathlib.Path("app/prisma/migrations").rglob("migration.sql")):
+              sql = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.DOTALL)
+              for lineno, line in enumerate(sql.splitlines(), 1):
+                  code = line.split("--", 1)[0]
+                  code = re.sub(r"'(?:[^']|'')*'", "''", code)
+                  if pattern.search(code):
+                      hits.append(f"{path}:{lineno}:{line.strip()}")
+          print("\n".join(hits))
+          sys.exit(1 if hits else 0)
+          PY
+          then
+            echo "::error::A migration references the storage schema. This lane does not apply app migrations, so its zero-policy inventory would be blind to it. Extend the lane to apply migrations to the local stack before merging."
+            exit 1
+          fi
+          echo "No migration references storage.objects/storage.buckets or storage policies."
+
+      - name: Probe unit tests (fake Storage/Auth surface)
+        run: node --test scripts/__tests__/storage-policy-matrix-probe.test.mjs
+
+      - name: Install PostgreSQL client (inventory check)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Start local Supabase stack
+        run: |
+          set -euo pipefail
+          npx --yes supabase@2 init --force
+          npx --yes supabase@2 start
+
+      - name: Export local stack endpoints (masked)
+        run: |
+          set -euo pipefail
+          npx --yes supabase@2 status -o env > "${RUNNER_TEMP}/supabase-status.env"
+          # shellcheck disable=SC1091
+          set -a; . "${RUNNER_TEMP}/supabase-status.env"; set +a
+          for value in "${ANON_KEY}" "${SERVICE_ROLE_KEY}" "${DB_URL}"; do
+            echo "::add-mask::${value}"
+          done
+          {
+            echo "POLICY_MATRIX_SUPABASE_URL=${API_URL}"
+            echo "POLICY_MATRIX_ANON_KEY=${ANON_KEY}"
+            echo "POLICY_MATRIX_SERVICE_ROLE_KEY=${SERVICE_ROLE_KEY}"
+            echo "POLICY_MATRIX_DATABASE_URL=${DB_URL}"
+            echo "POLICY_MATRIX_RUN_ID=ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Run Suite B probe against local stack (creates declared bucket)
+        run: node scripts/storage-policy-matrix-probe.mjs --target local --create-bucket
+
+      - name: Stop local Supabase stack
+        if: always()
+        run: npx --yes supabase@2 stop --no-backup || true

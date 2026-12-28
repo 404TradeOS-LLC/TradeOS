@@ -1,0 +1,83 @@
+name: Storage policy matrix — staging probe (Suite B)
+
+# Suite B (audit Sweep 5) staging probe, modeled on
+# abc-catalog-rls-evidence.yml: dispatch + nightly, staging environment
+# only, non-production assertion pinned in the probe (staging ref hardcoded,
+# production refused), synthetic `policy-matrix/<run-id>/` objects and a
+# synthetic `policy-matrix+<run-id>@example.com` authenticated user, both
+# deleted and verified gone by the probe itself.
+#
+# Asserts the declared Storage shape on staging: exactly one private
+# `project-files` bucket, anon and authenticated denied
+# download/list/upload/overwrite/delete, service role allowed. The
+# zero-policy pg_policies inventory is asserted by the sibling read-only
+# verifier step (existing STAGING_DATABASE_ADMIN_URL secret).
+#
+# Fail-closed: until the owner provisions STAGING_SUPABASE_ANON_KEY and
+# STAGING_SUPABASE_SERVICE_ROLE_KEY in the GitHub staging environment
+# (Supabase dashboard -> staging project -> API keys), every run is BLOCKED
+# naming the missing secret — never a skip-as-pass. Secret values are never
+# echoed; the probe prints statuses and booleans only.
+#
+# This workflow never deploys, never touches production, and writes only
+# its own synthetic probe objects/user on staging, which it deletes.
+
+on:
+  schedule:
+    - cron: "23 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storage-policy-matrix-staging-probe
+  cancel-in-progress: false
+
+jobs:
+  staging-probe:
+    name: Staging Storage policy matrix probe
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 15
+    env:
+      STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+      STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+      STAGING_DATABASE_ADMIN_URL: ${{ secrets.STAGING_DATABASE_ADMIN_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Require owner-provisioned staging Supabase keys (fail closed)
+        run: |
+          set -euo pipefail
+          missing=0
+          if [[ -z "${STAGING_SUPABASE_ANON_KEY}" ]]; then
+            echo "::error::STAGING_SUPABASE_ANON_KEY is not set in the GitHub staging environment. Owner must provision it (Supabase dashboard -> staging project qfbgdkbamfaasmtjfyru -> API keys -> anon/publishable key) before the Suite B staging probe can run. BLOCKED — a skip is not a pass."
+            missing=1
+          fi
+          if [[ -z "${STAGING_SUPABASE_SERVICE_ROLE_KEY}" ]]; then
+            echo "::error::STAGING_SUPABASE_SERVICE_ROLE_KEY is not set in the GitHub staging environment. Owner must provision it (Supabase dashboard -> staging project qfbgdkbamfaasmtjfyru -> API keys -> service_role/secret key) before the Suite B staging probe can run. BLOCKED — a skip is not a pass."
+            missing=1
+          fi
+          exit "${missing}"
+
+      - name: Install PostgreSQL client (inventory check)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Zero-policy inventory (read-only verifier)
+        run: |
+          node scripts/storage-bucket-policy-verify.mjs \
+            --target staging \
+            --expected-ref qfbgdkbamfaasmtjfyru \
+            --database-url-env STAGING_DATABASE_ADMIN_URL
+
+      - name: Run Suite B probe against staging (synthetic objects, self-cleaning)
+        env:
+          POLICY_MATRIX_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node scripts/storage-policy-matrix-probe.mjs --target staging
