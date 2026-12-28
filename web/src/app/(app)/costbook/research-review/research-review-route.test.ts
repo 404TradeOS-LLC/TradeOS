@@ -97,10 +97,16 @@ test("research review loading route exposes an accessible loading summary", () =
   assert.match(source, /aria-label="Loading review queue summary"/);
 });
 
-test("costbook navigation links include the research review surface", () => {
-  const source = readSource("../page.tsx");
-  assert.match(source, /href="\/costbook\/research-review"/);
-  assert.match(source, /Research Review/);
+test("costbook navigation reaches research review through the merged evidence queue", () => {
+  const hub = readSource("../page.tsx");
+  assert.match(hub, /href="\/costbook\/evidence"/);
+  assert.match(hub, /Pricing evidence/);
+  // The merged queue deep-links each candidate to this governed surface,
+  // and this page's back link returns to the queue.
+  const model = readSource("../../../../components/costbook/evidence-queue-model.ts");
+  assert.match(model, /\/costbook\/research-review\?candidateId=/);
+  const page = readSource("page.tsx");
+  assert.match(page, /backHref="\/costbook\/evidence"/);
 });
 
 test("server actions never accept a caller-supplied reviewer or organization", () => {

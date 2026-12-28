@@ -15,7 +15,19 @@ test("Costbook hub tiers daily catalogs, evidence, and admin; Cost Items promine
   assert.ok(page.indexOf('id: "cost-items"') < page.indexOf('id: "materials"'));
   assert.match(page, /: "cost-items";/);
   assert.match(page, /Evidence &amp; review/);
-  assert.match(page, /Review queues/);
+  // Cleanup lane 5: one merged Pricing evidence entry, not five peer
+  // buttons for research / supplier / codes / references / price history.
+  assert.match(page, /href="\/costbook\/evidence"/);
+  assert.match(page, /Pricing evidence/);
+  for (const peer of [
+    "/costbook/research-review",
+    "/costbook/supplier-evidence",
+    "/costbook/codes\"",
+    "/costbook/references",
+    "/costbook/price-history",
+  ]) {
+    assert.ok(!page.includes(`href="${peer}`), `hub must not peer-link ${peer}`);
+  }
   assert.match(page, /ABC sandbox catalog — no prices/);
   assert.match(page, /Catalog administration/);
   // Cost Items no longer hides in the admin drawer; Import is not duplicated.

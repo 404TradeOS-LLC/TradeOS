@@ -77,7 +77,7 @@ export default async function CostbookMaterialsPage({ searchParams }: { searchPa
         backLabel="Costbook"
         action={
           workspace?.permissions.canManage ? (
-            <Link href="/costbook/price-history" className={buttonVariants({ variant: "outline" })}>
+            <Link href="/costbook/evidence?view=history" className={buttonVariants({ variant: "outline" })}>
               <History className="size-4" aria-hidden="true" />
               Price History
             </Link>

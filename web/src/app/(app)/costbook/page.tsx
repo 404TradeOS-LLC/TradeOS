@@ -1,12 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
-  BookOpenText,
   Boxes,
   CircleDollarSign,
   FlaskConical,
   Hammer,
-  History,
   Package,
   Search,
   Settings2,
@@ -271,31 +269,17 @@ export default async function CostbookPage({ searchParams }: { searchParams: Pro
                   <CardDescription>Weekly, not daily: review evidence before researched pricing becomes production Costbook pricing.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Review queues</p>
-                  <Link href="/costbook/research-review" className={buttonVariants({ variant: "outline" })}>
+                  {/* One merged evidence queue (audit §8): research + supplier
+                      rows, Sources, and manager Price History live behind a
+                      single entry instead of five peer buttons. */}
+                  <Link href="/costbook/evidence" className={buttonVariants({ variant: "outline" })}>
                     <FlaskConical className="size-4" aria-hidden="true" />
-                    Research Review
+                    Pricing evidence
                   </Link>
-                  <Link href="/costbook/supplier-evidence" className={buttonVariants({ variant: "outline" })}>
-                    <Package className="size-4" aria-hidden="true" />
-                    Supplier Evidence
-                  </Link>
-                  <p className="pt-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Sources</p>
-                  <Link href="/costbook/codes" className={buttonVariants({ variant: "outline" })}>
-                    <BookOpenText className="size-4" aria-hidden="true" />
-                    Codes &amp; Permits
-                  </Link>
-                  <Link href="/costbook/references" className={buttonVariants({ variant: "outline" })}>
-                    <BookOpenText className="size-4" aria-hidden="true" />
-                    References
-                  </Link>
-                  <p className="pt-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Audit &amp; sandbox</p>
-                  {workspace.permissions.canManage ? (
-                    <Link href="/costbook/price-history" className={buttonVariants({ variant: "outline" })}>
-                      <History className="size-4" aria-hidden="true" />
-                      Price History
-                    </Link>
-                  ) : null}
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    Research candidates and supplier observations in one review queue, with Sources
+                    {workspace.permissions.canManage ? " and Price History" : ""} as tabs there.
+                  </p>
                   <Link href="/costbook/abc-catalog" className={buttonVariants({ variant: "outline" })}>
                     <Package className="size-4" aria-hidden="true" />
                     ABC sandbox catalog — no prices

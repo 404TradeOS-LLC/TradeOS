@@ -129,8 +129,8 @@ export default async function SupplierEvidencePage({
         <PageHeader
           title="Supplier Evidence"
           description="Regional supplier observations stay evidence until a governed review explicitly promotes pricing."
-          backHref="/costbook"
-          backLabel="Costbook"
+          backHref="/costbook/evidence"
+          backLabel="Pricing evidence"
         />
         <EmptyState title="Couldn't load supplier evidence" description={loadError ?? "Supplier evidence is unavailable."} />
       </div>
@@ -145,8 +145,8 @@ export default async function SupplierEvidencePage({
       <PageHeader
         title="Supplier Evidence"
         description="Review local supplier observations, availability, normalized prices, and canonical identity without silently changing Material costs."
-        backHref="/costbook"
-        backLabel="Costbook"
+        backHref="/costbook/evidence"
+        backLabel="Pricing evidence"
       />
 
       <section aria-label="Supplier evidence summary" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">

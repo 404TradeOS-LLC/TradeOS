@@ -54,8 +54,8 @@ export default async function CodesAndPermitsPage({
       <PageHeader
         title="Codes & Permits"
         description="Official references for early permit planning. Verify what applies to the actual property before committing to a scope or price."
-        backHref="/costbook"
-        backLabel="Costbook"
+        backHref="/costbook/evidence?view=sources"
+        backLabel="Pricing evidence"
       />
 
       {!token ? (
