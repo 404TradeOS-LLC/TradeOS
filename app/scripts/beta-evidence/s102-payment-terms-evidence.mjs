@@ -447,18 +447,28 @@ try {
   // Deposit due on acceptance + past fixed-date due at read time, both
   // visible in the org due queue; final (on_completion) stays scheduled.
   const dueQueue = await api(ownerContext, "GET", "/api/proxy/billing-milestones/due?limit=100");
-  const dueIds = new Set((Array.isArray(dueQueue.body) ? dueQueue.body : []).map((entry) => entry.id));
+  const dueRows = Array.isArray(dueQueue.body) ? dueQueue.body : [];
+  const dueIds = new Set(dueRows.map((entry) => entry.id));
+  // The org-wide due queue is bounded (100, deposits/older first) on a
+  // shared TEST Org, so absence from a truncated queue proves nothing
+  // about this run's milestones — the scoped billing-plan read above
+  // is the authority for their status. Queue presence is asserted
+  // only when the queue is provably untruncated; a scheduled final
+  // milestone appearing in the queue fails either way.
+  const dueQueueTruncated = dueRows.length >= 100;
   check(
     "depositDueVisibility",
     plan.depositDue === true && depositMilestone.status === "due" &&
-      dueQueue.status === 200 && dueIds.has(depositMilestone.id),
-    `deposit-due assertion failed: depositDue=${plan.depositDue}, deposit status=${depositMilestone.status}, in due queue=${dueIds.has(depositMilestone.id)}`,
+      dueQueue.status === 200 &&
+      (dueQueueTruncated || dueIds.has(depositMilestone.id)),
+    `deposit-due assertion failed: depositDue=${plan.depositDue}, deposit status=${depositMilestone.status}, in due queue=${dueIds.has(depositMilestone.id)}, queueTruncated=${dueQueueTruncated}`,
   );
   check(
     "fixedDateDueReadTime",
-    fixedMilestone.status === "due" && dueIds.has(fixedMilestone.id) &&
+    fixedMilestone.status === "due" &&
+      (dueQueueTruncated || dueIds.has(fixedMilestone.id)) &&
       finalMilestone.status === "scheduled" && !dueIds.has(finalMilestone.id),
-    `fixed-date assertion failed: fixed status=${fixedMilestone.status} inQueue=${dueIds.has(fixedMilestone.id)}, final status=${finalMilestone.status} inQueue=${dueIds.has(finalMilestone.id)}`,
+    `fixed-date assertion failed: fixed status=${fixedMilestone.status} inQueue=${dueIds.has(fixedMilestone.id)}, final status=${finalMilestone.status} inQueue=${dueIds.has(finalMilestone.id)}, queueTruncated=${dueQueueTruncated}`,
   );
 
   // Browser: contractor project page cent-exact + Deposit due badge,
