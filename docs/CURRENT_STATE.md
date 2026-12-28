@@ -101,6 +101,19 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Backend deletions — held draft PR #1708 (2026-12-27)
+
+Branch `audit/backend-deletions-dec27` (draft, `status:do-not-merge`)
+deletes 65 caller-less endpoints — 44 duplicate database CRUD endpoints
+(legacy labor-rates/materials/suppliers/equipment stacks, cost-database
+CRUD, assemblies-alias duplicates) and 21 intelligence endpoints
+(notifications/attachments/comments/tags/tag-assignments/saved-views/
+feature-flags) — plus the orphan quickbooks and trainingless-estimate-demo
+modules. Zero callers verified across web, api, tests, and all 92 open
+draft PRs; every endpoint with a caller is kept. Not merged, not deployed:
+external-client risk is queued for Billy's batched confirmation, and the
+canonical `/api/v1/costbook/*` stack is unchanged.
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4

@@ -36,7 +36,7 @@ Provide the shared activity, notification, recent-item, feature-flag, search, an
 
 ## Routes
 
-- `/api/v1/intelligence/*`
+- `/api/v1/intelligence/*` — narrowed in the Dec 27, 2026 backend-deletions audit (held draft PR #1708) to the six caller-backed endpoints: `financial-summary`, `search`, `activity` (GET/POST), and `recent-items` (GET/POST). The caller-less notifications/attachments/comments/tags/tag-assignments/saved-views/feature-flags endpoints (21, including the feature-flags write) were removed; the service classes remain for internal callers.
 - `GET /api/v1/intelligence/financial-summary` requires `billing.read` and returns source-aware organization-wide cash, receivables, unsigned opportunity, and projected accepted-estimate margin. Actual job costs remain explicitly unavailable until a verified job-cost ledger exists.
 - `GET /api/v1/intelligence/activity` returns org-scoped activity rows ordered by `occurredAt`/`createdAt`, capped server-side, and now requires `crm.read` whenever the request can include task events (explicit `entityType=task` or omitted `entityType`).
 

@@ -255,13 +255,14 @@ Athena A12 also exposes three read-only Costbook Intelligence tools under `app/m
 
 ## Routes
 
-Compatibility route groups remain mounted:
-
-- `/api/v1/cost-database/*`
-- `/api/v1/labor-rates/*`
-- `/api/v1/materials/*`
-- `/api/v1/equipment/*`
-- `/api/v1/assemblies/*`
+Legacy compatibility route groups were removed in the Dec 27, 2026
+backend-deletions audit (held draft PR #1708) after zero-caller
+verification across web, api, tests, and open drafts. The only legacy
+aliases kept are the caller-backed `GET /api/v1/cost-database/cost-items/search`
+and the `/api/v1/assemblies/*` subset (search, starter-catalog + install,
+list/create, unit-cost, items read/add). `/api/v1/labor-rates/*`,
+`/api/v1/materials/*`, and `/api/v1/equipment/*` no longer exist; use the
+canonical Costbook routes below.
 
 Unified Costbook routes include:
 

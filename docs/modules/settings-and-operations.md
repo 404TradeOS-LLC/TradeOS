@@ -292,7 +292,7 @@ Own the organization settings control center, internal admin summaries, supplier
 
 - `/api/v1/settings/*`
 - `/api/v1/admin/*`
-- `/api/v1/suppliers/*`
+- `/api/v1/suppliers/*` — removed in the Dec 27, 2026 backend-deletions audit (held draft PR #1708, zero verified callers); supplier data is served through the canonical Costbook/supplier-integration surfaces
 - `/api/v1/supplier-integrations/*`
 
 ## Permissions and tenancy
