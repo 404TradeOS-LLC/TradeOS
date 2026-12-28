@@ -92,11 +92,15 @@ decision SHA. Dispatch sequentially (shared TEST Org); confirm staging
 SHA, `BETA_RC_DEPLOYMENT_SHA`, deployment-guard count, and the
 nine-file staging delta before dispatch; rc-smoke `smoke_tenant_label`
 must pair with the `BETA_RC_SMOKE_*` identity, not blindly the TEST Org
-label. Dispatch inputs: `base_url` is the approved non-production
-staging deployment URL for the exact launch-candidate SHA (from the
-deployment record, never production), `smoke_tenant_label` pairs with
-the `BETA_RC_SMOKE_*` identity, `expected_sha` is the launch-candidate
-SHA, and `require_sha_correlation=true`. Any
+label. Dispatch inputs differ per workflow. Beta Evidence:
+`rc_base_url` is the approved non-production staging deployment URL
+for the exact launch-candidate SHA (from the deployment record, never
+production), `expected_sha` is the launch-candidate SHA, and
+`require_sha_correlation=true`. rc-smoke: `base_url` is that same
+staging URL and `smoke_tenant_label` pairs with the
+`BETA_RC_SMOKE_*` identity; rc-smoke has no SHA inputs, so verify its
+target SHA from the staging deployment record for `base_url` before
+dispatch and record it with the run. Any
 launch-critical fix needs focused tests + exact-head CI, and
 re-evidence at the new staging SHA if it touches a certified workflow.
 Evidence-script traps apply (CSS-uppercased `innerText`,

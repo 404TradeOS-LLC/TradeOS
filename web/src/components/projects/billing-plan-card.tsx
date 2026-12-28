@@ -30,7 +30,11 @@ function MilestoneActions({ projectId, milestone }: { projectId: string; milesto
   const [waiveState, waiveAction, waivePending] = useActionState(waiveMilestoneAction, undefined);
   const [splitState, splitAction, splitPending] = useActionState(splitMilestoneAction, undefined);
   const error = billState?.error ?? dueState?.error ?? waiveState?.error ?? splitState?.error;
-  const billable = !milestone.invoiceId && milestone.status !== "waived" && milestone.amountCents > 0;
+  const billable =
+    !milestone.invoiceId &&
+    milestone.status !== "waived" &&
+    milestone.status !== "void" &&
+    milestone.amountCents > 0;
   const markable = milestone.status === "scheduled";
   const waivable = ["scheduled", "due"].includes(milestone.status);
   const splittable =

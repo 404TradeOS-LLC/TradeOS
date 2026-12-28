@@ -148,11 +148,21 @@ export function repeatHeaderOnNewPages(doc: any, redraw: () => void): void {
     // inside a paragraph must continue in its original font/size/color,
     // not the header's. doc.y (below the header) is kept explicitly —
     // it is a JS cursor, not graphics state.
+    // PDFKit save/restore covers graphics state only, not its JS
+    // font/size/fill-color state — capture and reapply those too.
+    const fontName = doc._font?.name;
+    const fontSize = doc._fontSize;
+    const fillColor = doc._fillColor;
     doc.save();
     redraw();
     const y = doc.y;
     doc.restore();
     doc.y = y;
+    if (fontName) doc.font(fontName);
+    if (typeof fontSize === "number") doc.fontSize(fontSize);
+    if (Array.isArray(fillColor) && fillColor[0] != null) {
+      doc.fillColor(fillColor[0], fillColor[1]);
+    }
   });
 }
 

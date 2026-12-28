@@ -147,6 +147,10 @@ const mockPrisma: Record<string, unknown> = {
   },
   billingMilestone: {
     findMany: jest.fn(async ({ where, take, orderBy }: { where: Record<string, unknown>; take?: number; orderBy?: unknown }) => {
+      // Plan-lock milestone ID re-read (credit netting).
+      if (where.planId !== undefined && where.sortOrder === undefined && where.dueTrigger === undefined && where.orgId === undefined) {
+        return state.milestones.filter((row) => row.planId === where.planId).map((row) => ({ id: row.id }));
+      }
       // Split-sibling lookup: plan rows after a sortOrder.
       if (where.planId !== undefined && where.sortOrder !== undefined) {
         const gt = (where.sortOrder as { gt: number }).gt;

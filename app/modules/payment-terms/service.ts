@@ -633,13 +633,15 @@ export class PaymentTermsService {
 
   /** Row lock serializing milestone transitions (bill/mark-due/waive). */
   private async lockBillingPlan(planId: string): Promise<void> {
-    if (typeof this.db.$queryRaw !== "function") return;
+    if (typeof this.db.$executeRaw !== "function") return;
     // Advisory transaction lock, not SELECT ... FOR UPDATE: the
     // technician UPDATE policy on billing_plans requires job_id IS
     // NULL, so a row lock silently acquires nothing for a technician
     // completing a job on an already-linked plan. The advisory lock
     // serializes plan state for every role without widening RLS.
-    await this.db.$queryRaw(Prisma.sql`
+    // $executeRaw, not $queryRaw: pg_advisory_xact_lock returns void,
+    // which $queryRaw cannot deserialize (P2010).
+    await this.db.$executeRaw(Prisma.sql`
       SELECT pg_advisory_xact_lock(hashtextextended(${`billing-plan:${planId}`}, 0))
     `);
   }
@@ -1061,7 +1063,14 @@ export class PaymentTermsService {
       // Lock every milestone row before re-reading: billing locks only
       // the milestone, so the plan lock alone does not serialize a
       // credit against a concurrent billMilestone of an eligible row.
-      for (const row of [...plan.milestones].sort((a, b) => a.id.localeCompare(b.id))) {
+      // Re-read milestone IDs after the plan lock: the pre-lock include
+      // can miss a split that committed before the lock was acquired,
+      // and that row must be locked before the credit re-read below.
+      const currentRows = await this.db.billingMilestone.findMany({
+        where: { planId: plan.id },
+        select: { id: true },
+      });
+      for (const row of [...currentRows].sort((a, b) => a.id.localeCompare(b.id))) {
         await this.lockMilestone(row.id);
       }
       // Re-read milestones under the locks; the pre-lock include may be

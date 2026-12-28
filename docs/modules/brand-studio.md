@@ -156,4 +156,4 @@ PDF rendering loads pdfkit lazily at render time (`app/modules/documents/pdfkit-
 
 ## Repeated-header text-style preservation — 2026-12-28
 
-`repeatHeaderOnNewPages` (`app/modules/documents/pdf-copperline.ts`) now saves/restores the PDF graphics state around the repeated brand header, so content interrupted by a page break (e.g. a multiline payment-terms note) continues in its original font, size, and fill color instead of inheriting the header's. The cursor below the header is preserved explicitly.
+`repeatHeaderOnNewPages` (`app/modules/documents/pdf-copperline.ts`) now saves/restores the PDF graphics state around the repeated brand header and explicitly reapplies PDFKit's JS font, size, and fill-color state (which save/restore does not cover), so content interrupted by a page break (e.g. a multiline payment-terms note) continues in its original style instead of inheriting the header's. The cursor below the header is preserved explicitly.
