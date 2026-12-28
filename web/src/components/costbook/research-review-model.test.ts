@@ -133,6 +133,8 @@ test("catalog price age: within the D1 90-day window reads current, past it stal
   assert.deepEqual(catalogPriceAge("2026-12-20T00:00:00.000Z", now), { state: "current", ageDays: 7 });
   assert.deepEqual(catalogPriceAge("2026-09-28T00:00:00.000Z", now), { state: "current", ageDays: 90 });
   assert.deepEqual(catalogPriceAge("2026-09-27T00:00:00.000Z", now), { state: "stale", ageDays: 91 });
+  // Exactly 90 days is current; 1ms past the window is stale (display age still floors to 90).
+  assert.deepEqual(catalogPriceAge("2026-09-27T23:59:59.999Z", now), { state: "stale", ageDays: 90 });
   // The Dec 12-13 lapsed brand lines (observed mid-September) are stale in January.
   assert.equal(catalogPriceAge("2026-09-14T00:00:00.000Z", new Date("2027-01-15T00:00:00.000Z")).state, "stale");
 });

@@ -187,9 +187,10 @@ export function catalogPriceAge(
   if (!lastPriceUpdate) return { state: "unknown", ageDays: null };
   const updated = new Date(lastPriceUpdate);
   if (Number.isNaN(updated.getTime())) return { state: "unknown", ageDays: null };
-  const ageDays = Math.floor((now.getTime() - updated.getTime()) / 86_400_000);
-  if (ageDays < 0) return { state: "unknown", ageDays: null };
-  return ageDays > CATALOG_MATERIAL_PRICE_CURRENT_DAYS
+  const elapsedMs = now.getTime() - updated.getTime();
+  if (elapsedMs < 0) return { state: "unknown", ageDays: null };
+  const ageDays = Math.floor(elapsedMs / 86_400_000);
+  return elapsedMs > CATALOG_MATERIAL_PRICE_CURRENT_DAYS * 86_400_000
     ? { state: "stale", ageDays }
     : { state: "current", ageDays };
 }
