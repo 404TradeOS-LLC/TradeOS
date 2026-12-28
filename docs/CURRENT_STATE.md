@@ -101,6 +101,28 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Project Expenses-tab batch read — implemented on branch, not merged (2026-12-27)
+
+Branch `perf-batch-dec27` (draft PR #1691, `status:do-not-merge`) replaces
+the project Expenses tab's unbounded 2-requests-per-job fan-out (expense
+list + cost summary per job) with one batch read,
+`GET /api/v1/projects/:id/job-expenses`, returning one
+`{ jobId, expenses, summary }` entry per job on the project — jobs with no
+expenses included with an empty list and a zeroed summary. The service
+read is bounded at four org-scoped queries regardless of job count
+(project, jobs, expenses, latest estimate); a missing or cross-org
+project returns 404 and reads nothing else, and list/summary semantics
+match the per-job endpoints exactly (voided rows listed for audit
+history, excluded from the summary) via shared `summarizeJobCosts` math,
+so the two surfaces cannot drift. Same authenticated org scope as the
+per-job reads, no new permission; the per-job endpoints remain for the
+Field mount. The project page loads expense data only for the Expenses
+tab, in the single batch read, and a failed read flags every section
+unavailable ("Job costs couldn't load.") instead of inventing a zero
+total. No schema, migration, or money-behavior change. Branch source
+only: not merged, not deployed, and no staging proof yet — serving is
+paused, so live verification is owed after merge and promotion.
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4
