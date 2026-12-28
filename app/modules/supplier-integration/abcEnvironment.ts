@@ -22,15 +22,39 @@ export const ABC_PRODUCTION_ENV_NAMES = [
   "ABC_SUPPLY_PRODUCTION_CLIENT_SECRET",
 ] as const;
 
+/** Thrown when ABC production is requested before ABC's written approval. */
+export class AbcProductionNotApprovedError extends Error {
+  readonly code = "abc_production_not_approved" as const;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "AbcProductionNotApprovedError";
+  }
+}
+
+/**
+ * The single environment decision every ABC entry point must make before
+ * loading credentials, minting tokens, building authorize URLs, or calling
+ * ABC. Accepted flag values are pinned: unset/empty/"false" (any case) is
+ * sandbox; "true" fails closed until ABC approval lands; anything else is
+ * a misconfiguration and also fails closed rather than silently running
+ * sandbox under a flag the operator believed enabled production.
+ */
 export function resolveAbcEnvironment(
   env: Record<string, string | undefined> = process.env,
 ): AbcEnvironment {
-  if (env.ABC_SUPPLY_PRODUCTION_ENABLED?.trim() === "true") {
-    throw new Error(
+  const flag = env.ABC_SUPPLY_PRODUCTION_ENABLED?.trim().toLowerCase();
+  if (flag === undefined || flag === "" || flag === "false") return "sandbox";
+  if (flag === "true") {
+    throw new AbcProductionNotApprovedError(
       "ABC production is not approved yet (#719): production hosts and " +
         "credentials must come from ABC's written aggregator approval. " +
         "Refusing to substitute sandbox or guessed production endpoints.",
     );
   }
-  return "sandbox";
+  throw new AbcProductionNotApprovedError(
+    "ABC_SUPPLY_PRODUCTION_ENABLED has an unrecognized value (#719): " +
+      'only "true" or "false" are accepted, and production is not ' +
+      "approved yet. Refusing to guess the ABC environment.",
+  );
 }

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { basePrisma, prisma } from "../../db/client";
 import { SANDBOX_AUTHORIZE_URL, SANDBOX_TOKEN_URL } from "./abcSupply";
+import { resolveAbcEnvironment } from "./abcEnvironment";
 
 /**
  * User-present ABC Supply sandbox OAuth reauthorization (issue #711).
@@ -189,6 +190,7 @@ export interface AuthorizeUrlInput {
  * caller cannot turn this into an open redirector.
  */
 export function buildAuthorizeUrl(input: AuthorizeUrlInput): string {
+  resolveAbcEnvironment();
   if (input.redirectUri !== ABC_OAUTH_CALLBACK_URL) {
     throw new Error("ABC OAuth redirect URI is not allowlisted");
   }
@@ -226,6 +228,8 @@ export async function createAuthorizationState(
   request: OAuthAuthorizationRequest,
   crypto: OAuthCryptoOptions = {},
 ): Promise<{ state: string; codeChallenge: string; browserBinding: string }> {
+  // Fail before writing a state row the callback could never complete.
+  resolveAbcEnvironment();
   const state = generateOAuthState();
   const browserBinding = generateBrowserBinding();
   const { verifier, challenge } = generatePkcePair();
@@ -267,6 +271,9 @@ export async function consumeAuthorizationState(
   browserBinding: string | null | undefined,
   crypto: OAuthCryptoOptions = {},
 ): Promise<ConsumedOAuthState | null> {
+  // Gate before consuming: a flag set mid-flow must not burn the
+  // single-use state, so the flow can resume once the flag is corrected.
+  resolveAbcEnvironment();
   if (!browserBinding) return null;
   const rows = await basePrisma.$queryRaw<ConsumedOAuthState[]>(Prisma.sql`
     select
@@ -310,6 +317,7 @@ export interface ExchangeCodeInput {
 export async function exchangeAuthorizationCode(
   input: ExchangeCodeInput,
 ): Promise<{ refreshToken: string; scope: string | null }> {
+  resolveAbcEnvironment();
   if (input.redirectUri !== ABC_OAUTH_CALLBACK_URL) {
     throw new Error("ABC OAuth redirect URI is not allowlisted");
   }

@@ -4,6 +4,7 @@ import type {
   AbcCatalogClient,
   AbcCatalogRawItem,
 } from "./abcCatalog";
+import { resolveAbcEnvironment } from "./abcEnvironment";
 
 /**
  * ABC shared-catalog full import, Phase 2 (issue #735).
@@ -457,6 +458,8 @@ export async function runFullCatalogImport(
   catalog: AbcCatalogImportCatalog,
   options: AbcCatalogImportOptions = {},
 ): Promise<AbcCatalogImportReport> {
+  // Fail closed before any run row, dry count, or provider read (#719).
+  resolveAbcEnvironment();
   const dryRun = options.dryRun === true;
   const maxPages = options.maxPages ?? 0;
   const now = options.now ?? (() => new Date());
