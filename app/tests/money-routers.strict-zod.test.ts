@@ -116,6 +116,10 @@ describe("proposals", () => {
     expect(proposalUpdateSchema.parse({ priceLow: 900, priceHigh: 1000, finalPrice: null }).priceLow).toBe(900);
     expect(proposalListQueueQuerySchema.parse({ sent: "true" }).sent).toBe(true);
   });
+  it("accepts cent-exact prices at Decimal(14,2) scale", () => {
+    expect(proposalUpdateSchema.parse({ finalPrice: 134218992.83 }).finalPrice).toBe(134218992.83);
+    expect(() => proposalUpdateSchema.parse({ finalPrice: 134218992.835 })).toThrow();
+  });
   it("rejects unknown keys, negatives, fractional cents, and inverted ranges (F14)", () => {
     expect(() => proposalCreateSchema.parse({ projectId: guid, discount: 10 })).toThrow();
     expect(() => proposalCreateSchema.parse({ projectId: guid, finalPrice: -1 })).toThrow();
@@ -183,9 +187,13 @@ describe("contracts and portal money surfaces", () => {
     expect(() => contractSignSchema.parse({ signerName: "John", agreedAmount: 1 })).toThrow();
     expect(() => portalContractSignSchema.parse({ signerName: "John", finalPrice: 1 })).toThrow();
     expect(() => portalDeclineProposalSchema.parse({ finalPrice: 1 })).toThrow();
-    expect(() =>
-      portalAcceptProposalSchema.parse({ signerName: "John", signatureDataUrl: "x", finalPrice: 1 }),
-    ).toThrow();
+    const signatureDataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
+    expect(portalAcceptProposalSchema.parse({ signerName: "John", signatureDataUrl }).signerName).toBe("John");
+    const rejected = portalAcceptProposalSchema.safeParse({ signerName: "John", signatureDataUrl, finalPrice: 1 });
+    expect(rejected.success).toBe(false);
+    if (!rejected.success) {
+      expect(rejected.error.issues.some((issue) => issue.code === "unrecognized_keys")).toBe(true);
+    }
   });
 });
 

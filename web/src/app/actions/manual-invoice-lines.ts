@@ -83,14 +83,31 @@ export function scaleManualLinesForProgress(
   const roundedTotal = roundCurrency(scaled.reduce((sum, line) => sum + (line.lineTotal ?? 0), 0));
   const residual = roundCurrency(amount - roundedTotal);
   if (residual !== 0) {
-    let largestIndex = 0;
-    scaled.forEach((line, index) => {
-      if ((line.lineTotal ?? 0) > (scaled[largestIndex].lineTotal ?? 0)) largestIndex = index;
-    });
-    scaled[largestIndex] = {
-      ...scaled[largestIndex],
-      lineTotal: roundCurrency((scaled[largestIndex].lineTotal ?? 0) + residual),
-    };
+    // Distribute the residual one cent at a time across the largest
+    // lines. Dumping it all on one line can drive that line negative
+    // (four 1 x $0.01 lines at 50% round to $0.01 each against a
+    // $0.02 total: a -$0.02 residual on one line makes it -$0.01,
+    // which the API rightly refuses). A negative cent is only taken
+    // from a line that stays nonnegative; the residual magnitude is
+    // at most half a cent per line, so enough lines can absorb it.
+    let centsLeft = Math.round(Math.abs(residual) * 100);
+    const step = residual > 0 ? 0.01 : -0.01;
+    const order = scaled
+      .map((line, index) => ({ index, total: line.lineTotal ?? 0 }))
+      .sort((a, b) => b.total - a.total)
+      .map((entry) => entry.index);
+    while (centsLeft > 0) {
+      let progressed = false;
+      for (const index of order) {
+        if (centsLeft === 0) break;
+        const next = roundCurrency((scaled[index].lineTotal ?? 0) + step);
+        if (next < 0) continue;
+        scaled[index] = { ...scaled[index], lineTotal: next };
+        centsLeft -= 1;
+        progressed = true;
+      }
+      if (!progressed) break;
+    }
   }
   return scaled;
 }

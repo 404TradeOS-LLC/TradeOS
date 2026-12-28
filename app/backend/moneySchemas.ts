@@ -19,7 +19,13 @@ import { z } from "zod";
  */
 
 export function isCentExact(value: number): boolean {
-  return Number.isFinite(value) && Math.abs(value * 100 - Math.round(value * 100)) < 1e-6;
+  if (!Number.isFinite(value)) return false;
+  const cents = value * 100;
+  // Tolerance scales with magnitude: at Decimal(14,2) scale
+  // (134218992.83) float multiplication error alone is ~2e-6 cents,
+  // while a true fractional cent is 0.5 cents away at any scale.
+  const tolerance = 1e-6 + Math.abs(cents) * Number.EPSILON * 8;
+  return Math.abs(cents - Math.round(cents)) <= tolerance;
 }
 
 const centExact = { message: "must be a whole number of cents (at most two decimal places)" };
