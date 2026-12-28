@@ -884,6 +884,13 @@ optional lead, assignable to a job as one unit. Design:
 
 ### CRM Customer search and service addresses
 
+The CRM router in `app/backend/routes/crm.routes.ts` is the only mounted
+customer surface; the legacy unmounted `customersRouter` formerly kept in
+`projects.routes.ts` was deleted (2026-12-27 route cleanup), as was the
+unmounted CRM `jobsRouter` notes pair — mounted job notes are
+`GET|POST /api/v1/jobs/:jobId/notes` from `jobs.routes.ts`. No mounted
+contract changed.
+
 `GET /api/v1/customers` requires `crm.read`. It accepts optional `query` and `limit` parameters; an explicit query is trimmed and validated and `limit` is restricted to 1–250 before the organization-scoped CRM service read. The service searches name, email, and phone substrings inside the authenticated organization and excludes soft-deleted Customers. This bounded search is used only as advisory duplicate evidence by the create-Customer workflow; a full 250-row result is treated as incomplete rather than evidence that no exact match exists.
 
 `POST /api/v1/customers` and Customer update/archive mutations require `crm.write`. The frontend re-runs the bounded advisory name/email search immediately before creation, blocks the write if any lookup fails or returns a full page, and requires explicit `create-separate` intent when exact normalized name/email matches exist. It never merges Customer records automatically.

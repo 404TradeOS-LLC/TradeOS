@@ -21,7 +21,7 @@ Company profile saves acquire the organization row lock before reading shared se
 
 ## Purpose
 
-Own customer records, service addresses, customer equipment, service agreements, notes, customer import, company profile data, and the existing invoice-scoped payment-recording entry point used by the project workflow.
+Own customer records, service addresses, customer equipment, service agreements, notes, customer import, company profile data, and the existing invoice-scoped payment-recording entry point used by the project workflow. `crm.routes.ts` mounts customers, notes, import, company, and invoice-payments routers only; the unmounted CRM `jobsRouter` notes pair was deleted 2026-12-27 (mounted job notes live in `jobs.routes.ts`).
 
 ## Source code locations
 
