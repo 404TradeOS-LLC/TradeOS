@@ -119,6 +119,7 @@
     "20261224090000_add_portal_payments_s103",
     "20261224120000_add_athena_job_actuals",
     "20261224120000_add_athena_web_research_findings",
-    "20261224120000_add_payment_terms_billing_milestones"
+    "20261224120000_add_payment_terms_billing_milestones",
+    "20261227120000_role_coherence_technician_capture"
   ]
 }

@@ -51,9 +51,13 @@ const rolePermissions: Record<SupportedRole, readonly DomainPermission[]> = {
     "costbook.write",
     "costbook.manage",
   ],
+  // Dispatcher is scheduler-only (audit findings 7/8/19, Dec 27): dispatch +
+  // CRM/scheduling context, never org administration. company.manage /
+  // settings.manage are owner/admin only, so requireOrgAdmin() (team/company/
+  // settings triple) no longer admits dispatcher/estimator to billing
+  // checkout, Athena policy, feature flags, settings, Brand Studio, or the
+  // company profile. Scheduling (dispatch.manage) is retained.
   dispatcher: [
-    "company.manage",
-    "settings.manage",
     "crm.read",
     "crm.write",
     "dispatch.manage",
@@ -65,9 +69,9 @@ const rolePermissions: Record<SupportedRole, readonly DomainPermission[]> = {
     "costbook.read",
   ],
   technician: ["crm.read", "billing.read", "notes.write", "activity.read", "costbook.read"],
+  // Legacy estimator normalizes to dispatcher; keep its permission set
+  // identical to dispatcher so raw-role and canonical checks agree.
   estimator: [
-    "company.manage",
-    "settings.manage",
     "crm.read",
     "crm.write",
     "dispatch.manage",

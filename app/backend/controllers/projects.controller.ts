@@ -9,7 +9,7 @@ import { calculateInvoiceFinancials, toInvoicePaymentDTO } from "../../modules/i
 import { InvoicesService } from "../../modules/invoices/service";
 import { ActivityTimelineService } from "../../modules/intelligence/service";
 import { buildProjectIntake } from "../../modules/project-intake/service";
-import { canTransitionProjectStatus, normalizeProjectStatus, projectStatuses, siteVisitVoiceNoteStatuses } from "../../domain";
+import { canTransitionProjectStatus, hasPermission, normalizeProjectStatus, projectStatuses, siteVisitVoiceNoteStatuses } from "../../domain";
 
 // Lightweight CRUD for customers/projects. Not one of the 8 specified core
 // modules — this is plumbing required so the Estimate Engine has a projectId
@@ -175,6 +175,34 @@ function assertProjectFileStorageContainment(
 // one string for buildProjectIntake()'s keyword classifier — simpleScope is
 // the primary signal, but notes/transcript often contain trade-identifying
 // detail simpleScope doesn't (e.g. "tear off and reroof" mentioned on-site).
+// Field capture gate (audit finding 19): crm.write roles (owner/admin/
+// dispatcher/estimator) capture anywhere in the org as before. A technician
+// (raw role only — legacy viewer must not escalate) may capture photos /
+// site visits only on a project where they hold an active assignment to a
+// non-archived job (the named job when one is supplied). Scheduling stays
+// with dispatch: callers reject schedule-only technician writes separately.
+async function assertFieldCaptureAccess(req: Request, projectId: string, jobId?: string | null) {
+  const auth = requireAuthContext(req);
+  if (hasPermission(auth.role, "crm.write")) return auth;
+  if (auth.role !== "technician") {
+    throw new ApiError(403, "You do not have permission to perform this action");
+  }
+  const assignment = await prisma.jobAssignment.findFirst({
+    where: {
+      orgId: requireOrgId(req),
+      userId: auth.userId,
+      removedAt: null,
+      declinedAt: null,
+      job: { projectId, archivedAt: null, ...(jobId ? { id: jobId } : {}) },
+    },
+    select: { id: true },
+  });
+  if (!assignment) {
+    throw new ApiError(403, "Technicians may only capture on jobs they are assigned to");
+  }
+  return auth;
+}
+
 function buildIntakeScopeText(...parts: Array<string | null | undefined>): string {
   return parts.filter((part): part is string => Boolean(part && part.trim())).join(". ");
 }
@@ -479,12 +507,17 @@ export const siteVisitsController = {
   },
 
   async create(req: Request, res: Response) {
-    requirePermissions(req, ["crm.write"]);
-    const auth = requireAuthContext(req);
+    requirePermissions(req, ["crm.read"]);
     const project = await prisma.project.findFirst({ where: { id: req.params.id, orgId: requireOrgId(req) } });
     if (!project) throw new ApiError(404, `Project ${req.params.id} not found`);
 
     const input = siteVisitSchema.parse(req.body);
+    const auth = await assertFieldCaptureAccess(req, project.id, input.jobId);
+    if (auth.role === "technician" && input.scheduledAt && !input.complete &&
+        !input.detailsJson?.arrivalAt && !input.detailsJson?.departureAt &&
+        !input.transcript?.trim() && !(input.measurementsJson && Object.keys(input.measurementsJson).length > 0)) {
+      throw new ApiError(403, "Scheduling site visits requires dispatch access");
+    }
     if (input.jobId) {
       const job = await prisma.job.findFirst({ where: { id: input.jobId, orgId: requireOrgId(req), projectId: project.id, archivedAt: null } });
       if (!job) throw new ApiError(404, `Job ${input.jobId} not found`);
@@ -524,9 +557,11 @@ export const siteVisitsController = {
       },
     });
 
-    if (intakeResult && !project.jobType && intakeResult.trade) {
+    // Technician capture must not write the project row (projects RLS is
+    // operations-writer only); lead advancement stays with crm.write roles.
+    if (intakeResult && auth.role !== "technician" && !project.jobType && intakeResult.trade) {
       await prisma.project.update({ where: { id: project.id }, data: { jobType: intakeResult.trade, status: "estimating" } });
-    } else if (intakeResult && normalizeProjectStatus(project.status) === "lead") {
+    } else if (intakeResult && auth.role !== "technician" && normalizeProjectStatus(project.status) === "lead") {
       await prisma.project.update({ where: { id: project.id }, data: { status: "estimating" } });
     }
 
@@ -549,7 +584,7 @@ export const siteVisitsController = {
   },
 
   async update(req: Request, res: Response) {
-    requirePermissions(req, ["crm.write"]);
+    requirePermissions(req, ["crm.read"]);
     const existing = await prisma.siteVisit.findFirst({
       where: {
         id: req.params.siteVisitId,
@@ -561,6 +596,17 @@ export const siteVisitsController = {
     if (!existing) throw new ApiError(404, `Site visit ${req.params.siteVisitId} not found`);
 
     const input = siteVisitUpdateSchema.parse(req.body);
+    const captureAuth = await assertFieldCaptureAccess(req, existing.projectId, existing.jobId ?? input.jobId);
+    if (captureAuth.role === "technician") {
+      // Capture only: no rescheduling, no reassigning the visit to another job.
+      const nextScheduled = input.scheduledAt === undefined ? existing.scheduledAt : input.scheduledAt ? new Date(input.scheduledAt) : null;
+      if ((nextScheduled?.getTime() ?? null) !== (existing.scheduledAt?.getTime() ?? null)) {
+        throw new ApiError(403, "Scheduling site visits requires dispatch access");
+      }
+      if (input.jobId && input.jobId !== existing.jobId) {
+        throw new ApiError(403, "Technicians may only capture on jobs they are assigned to");
+      }
+    }
     if (input.jobId) {
       const job = await prisma.job.findFirst({
         where: { id: input.jobId, orgId: requireOrgId(req), projectId: existing.projectId, archivedAt: null },
@@ -634,7 +680,7 @@ export const siteVisitsController = {
     // advance the lead and emit the captured milestone CRM keys on, exactly
     // as a direct capture create does.
     const completedScheduledVisit = Boolean(!wasCaptured && captured && intakeResult);
-    if (completedScheduledVisit && intakeResult) {
+    if (completedScheduledVisit && intakeResult && captureAuth.role !== "technician") {
       if (!existing.project.jobType && intakeResult.trade) {
         await prisma.project.update({ where: { id: existing.projectId }, data: { jobType: intakeResult.trade, status: "estimating" } });
       } else if (normalizeProjectStatus(existing.project.status) === "lead") {
@@ -680,12 +726,15 @@ export const projectFilesController = {
   },
 
   async create(req: Request, res: Response) {
-    requirePermissions(req, ["crm.write"]);
-    const auth = requireAuthContext(req);
+    requirePermissions(req, ["crm.read"]);
     const project = await prisma.project.findFirst({ where: { id: req.params.id, orgId: requireOrgId(req) } });
     if (!project) throw new ApiError(404, `Project ${req.params.id} not found`);
 
     const input = projectFileSchema.parse(req.body);
+    const auth = await assertFieldCaptureAccess(req, project.id);
+    if (auth.role === "technician" && !input.fileType.startsWith("image/")) {
+      throw new ApiError(403, "Technicians may only upload photos on assigned jobs");
+    }
     assertProjectFileStorageContainment(project.id, input);
     const file = await prisma.projectFile.create({
       data: {

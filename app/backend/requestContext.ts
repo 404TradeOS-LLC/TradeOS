@@ -1,7 +1,7 @@
 import { Request } from "express";
 import { AuthContext } from "./auth/context";
 import { ApiError } from "./middleware/errorHandler";
-import { DomainPermission, hasAnyPermission } from "../domain";
+import { DomainPermission, hasAnyPermission, normalizeRole } from "../domain";
 
 type OrgScopedRequest = Request & {
   orgId?: string;
@@ -32,7 +32,28 @@ export function requirePermissions(req: Request, permissions: readonly DomainPer
   return auth;
 }
 
+/**
+ * Role-list gate on the CANONICAL role: legacy estimator acts as dispatcher
+ * and legacy viewer as technician (compatibilityRoleMap), matching session
+ * canonicalRole and Athena policy. Without this, legacy members 403'd on
+ * canonical lists their mapped role passes.
+ */
 export function requireRoles(req: Request, allowedRoles: string[]): AuthContext {
+  const auth = requireAuthContext(req);
+  const allowed = allowedRoles.map((role) => normalizeRole(role));
+  if (!allowed.includes(normalizeRole(auth.role))) {
+    throw new ApiError(403, "You do not have permission to perform this action");
+  }
+  return auth;
+}
+
+/**
+ * Role-list gate on the RAW stored role, for surfaces where legacy
+ * normalization must not escalate a read-only viewer into a technician
+ * (expense writes/voids, field capture). Estimator is listed explicitly
+ * where it should act as dispatcher.
+ */
+export function requireExactRoles(req: Request, allowedRoles: string[]): AuthContext {
   const auth = requireAuthContext(req);
   if (!allowedRoles.includes(auth.role)) {
     throw new ApiError(403, "You do not have permission to perform this action");
