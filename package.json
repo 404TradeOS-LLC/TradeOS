@@ -46,7 +46,7 @@
   },
   "dependencies": {
     "js-yaml": "^4.3.3",
-    "minimatch": "^11.0.18"
+    "minimatch": "^11.0.23"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1"
