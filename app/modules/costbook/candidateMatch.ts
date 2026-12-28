@@ -1,4 +1,5 @@
 import { round2 } from "../estimate-engine/formulas";
+import { normalizeCostbookUnit } from "./canonicalProductMatcher";
 
 /**
  * Stage 3 (matching) of docs/architecture/COSTBOOK_RESEARCH_INGESTION_DESIGN.md:
@@ -82,8 +83,15 @@ export function normalizeMatchName(value: string): string {
     .replace(/\s+/g, " ");
 }
 
+/**
+ * Shared Costbook unit normalization (exact renames only, "$/" price
+ * prefix stripped): "$/LF", "LF", and "linear feet" are the same unit
+ * for comparison, while "SF" and "SQ" remain distinct. A local
+ * trim/uppercase here made every "$/…" corpus row a false unit
+ * conflict against its bare-spelling twin.
+ */
 function normalizeUnit(value: string): string {
-  return value.trim().toUpperCase();
+  return normalizeCostbookUnit(value);
 }
 
 function toComparison(subject: CandidateMatchSubject, item: ExistingCostbookItem): CandidateMatchCandidateRef {

@@ -41,7 +41,49 @@ import {
 /** Unit vocabulary the canonical corpus and scripts/costbook-provenance-audit.mjs already share. */
 export const KNOWLEDGE_KNOWN_UNITS = ["SF", "LF", "EA", "HR", "CY", "SQ", "CF"] as const;
 
-const KNOWN_UNIT_SET: ReadonlySet<string> = new Set<string>(KNOWLEDGE_KNOWN_UNITS);
+/**
+ * Exact-rename spellings of the known units, including the "$/" price
+ * prefix the supplier corpus uses ("$/LF"). Aliases map onto the known
+ * vocabulary; they never widen it — "GAL", "RM", or "per tree" stay
+ * unsupported for a reviewer to decide, and SF/SQ stay distinct.
+ */
+const KNOWN_UNIT_ALIASES: Record<string, (typeof KNOWLEDGE_KNOWN_UNITS)[number]> = {
+  SF: "SF",
+  "SQ FT": "SF",
+  "SQUARE FOOT": "SF",
+  "SQUARE FEET": "SF",
+  LF: "LF",
+  "LINEAR FT": "LF",
+  "LINEAR FOOT": "LF",
+  "LINEAR FEET": "LF",
+  EA: "EA",
+  EACH: "EA",
+  HR: "HR",
+  HOUR: "HR",
+  HOURS: "HR",
+  CY: "CY",
+  "CUBIC YARD": "CY",
+  "CUBIC YARDS": "CY",
+  SQ: "SQ",
+  SQUARE: "SQ",
+  SQUARES: "SQ",
+  CF: "CF",
+  "CUBIC FOOT": "CF",
+  "CUBIC FEET": "CF",
+};
+
+function canonicalKnowledgeUnit(
+  value: string
+): (typeof KNOWLEDGE_KNOWN_UNITS)[number] | null {
+  const key = value
+    .trim()
+    .toUpperCase()
+    .replace(/^(?:\$|USD)\s*\/\s*/, "")
+    .replace(/^PER\s+/, "")
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  return KNOWN_UNIT_ALIASES[key] ?? null;
+}
 
 /**
  * Why a record cannot become a candidate. Stable machine-readable codes so
@@ -136,11 +178,14 @@ export function normalizeKnowledgeCostItem(record: KnowledgeCostItemRecord): Kno
   if (!category) blockReasons.push("missing-category");
   if (!itemName) blockReasons.push("missing-item-name");
 
+  const canonicalUnit = unitOfMeasure ? canonicalKnowledgeUnit(unitOfMeasure) : null;
   if (!unitOfMeasure) {
     blockReasons.push("missing-unit");
-  } else if (!KNOWN_UNIT_SET.has(unitOfMeasure.toUpperCase())) {
+  } else if (!canonicalUnit) {
     // An unrecognized unit is not silently mapped onto a known one; a
     // reviewer must decide what "RM" or "per tree" means for this catalog.
+    // Exact-rename aliases ("$/LF", "linear feet", "each") are not
+    // unrecognized — they canonicalize above.
     blockReasons.push("unsupported-unit");
   }
 
@@ -204,7 +249,7 @@ export function normalizeKnowledgeCostItem(record: KnowledgeCostItemRecord): Kno
     category,
     itemName,
     description: trimmedOrNull(record.description) ?? undefined,
-    unitOfMeasure: unitOfMeasure!.toUpperCase(),
+    unitOfMeasure: canonicalUnit!,
     materialCostTypical: typicalCost,
     laborHours: undefined,
     laborRateAssumption: undefined,

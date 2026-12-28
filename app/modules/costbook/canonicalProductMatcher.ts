@@ -197,32 +197,119 @@ export const COSTBOOK_PILOT_CANONICAL_ITEMS: readonly CanonicalPilotItem[] = [
   },
 ] as const;
 
+/**
+ * Exact-rename unit aliases only — never conversions. SF and SQ stay
+ * distinct (100 SF = 1 SQ is a conversion), as do GAL and a 5-gallon
+ * bucket price. The 47802 corpus spells 584 rows as a price unit
+ * ("$/LF", "$/SF", "$/SQ", "$/EA", …; 574 of them in those four), so
+ * the "$/" price prefix is stripped in normalizeCostbookUnit below —
+ * without that, "$/LF" never compared equal to "LF" and those rows
+ * could not match, resolve, or be candidate-compared at all.
+ */
 const unitAliases: Record<string, string> = {
   ea: "EACH",
   each: "EACH",
   sheet: "SHEET",
+  sheets: "SHEET",
   bag: "BAG",
+  bags: "BAG",
   box: "BOX",
+  boxes: "BOX",
   bundle: "BUNDLE",
+  bundles: "BUNDLE",
   roll: "ROLL",
+  rolls: "ROLL",
   gallon: "GALLON",
+  gallons: "GALLON",
   gal: "GALLON",
+  quart: "QUART",
+  quarts: "QUART",
+  qt: "QUART",
   case: "CASE",
+  cases: "CASE",
   pallet: "PALLET",
+  pallets: "PALLET",
   tube: "TUBE",
+  tubes: "TUBE",
   coil: "COIL",
+  coils: "COIL",
   stick: "STICK",
+  sticks: "STICK",
+  pair: "PAIR",
+  pairs: "PAIR",
+  set: "SET",
+  sets: "SET",
+  kit: "KIT",
+  kits: "KIT",
+  pack: "PACK",
+  packs: "PACK",
+  can: "CAN",
+  cans: "CAN",
+  pail: "PAIL",
+  pails: "PAIL",
+  load: "LOAD",
+  loads: "LOAD",
+  lb: "LB",
+  lbs: "LB",
+  pound: "LB",
+  pounds: "LB",
+  ton: "TON",
+  tons: "TON",
+  hr: "HR",
+  hour: "HR",
+  hours: "HR",
+  sq: "SQ",
+  square: "SQ",
+  squares: "SQ",
+  cy: "CY",
+  "cubic yard": "CY",
+  "cubic yards": "CY",
+  cf: "CF",
+  "cubic foot": "CF",
+  "cubic feet": "CF",
   lf: "LINEAR_FT",
   "linear ft": "LINEAR_FT",
+  "linear foot": "LINEAR_FT",
+  "linear feet": "LINEAR_FT",
   sf: "SQ_FT",
   "sq ft": "SQ_FT",
+  "square foot": "SQ_FT",
+  "square feet": "SQ_FT",
   bf: "BOARD_FT",
+  "board ft": "BOARD_FT",
+  "board foot": "BOARD_FT",
+  "board feet": "BOARD_FT",
 };
 
 export function normalizeCostbookUnit(value: string | null | undefined): string {
   if (!value?.trim()) return "UNKNOWN";
-  const key = value.trim().toLowerCase().replace(/\./g, "");
+  const key = value
+    .trim()
+    .toLowerCase()
+    // Price-unit spellings ("$/LF", "$ / LF", "usd/LF", "per LF") name
+    // the same unit as the bare spelling; the currency is not part of
+    // the unit of measure.
+    .replace(/^(?:\$|usd)\s*\/\s*/, "")
+    .replace(/^per\s+/, "")
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
   return unitAliases[key] ?? key.toUpperCase().replace(/[\s-]+/g, "_");
+}
+
+/**
+ * Every raw spelling stored evidence may carry for the unit `value`
+ * names, for database `IN` filters: the normalized form, the caller's
+ * spelling, each exact-rename alias, and each alias's "$/" price-unit
+ * spelling. Without the "$/" forms a unit-filtered query silently
+ * excludes corpus rows stored as "$/LF" etc.
+ */
+export function costbookUnitDatabaseValues(value: string): string[] {
+  const normalized = normalizeCostbookUnit(value);
+  const aliases = Object.entries(unitAliases)
+    .filter(([, canonical]) => canonical === normalized)
+    .map(([alias]) => alias.toUpperCase());
+  const spellings = [normalized, value.trim(), value.trim().toUpperCase(), ...aliases];
+  return [...new Set([...spellings, ...spellings.map((spelling) => `$/` + spelling)])];
 }
 
 /**
