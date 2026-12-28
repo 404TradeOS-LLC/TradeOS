@@ -1100,7 +1100,7 @@ export function getProject(token: string, id: string, signal?: AbortSignal) {
       projectFiles: ProjectFile[];
       proposals: Proposal[];
       invoices: Array<Invoice & { lineItems: InvoiceLineItem[] }>;
-      contracts: Contract[];
+      contracts: ProjectDetailContract[];
       changeOrders: Array<ChangeOrder & { lineItems: ChangeOrderLineItem[] }>;
       tasks: ProjectTask[];
       jobs: JobSummary[];
@@ -1915,6 +1915,15 @@ export interface Contract {
   createdAt: string;
   events: ContractEvent[];
 }
+
+// The project-detail endpoint (getProject) narrows its contract payload:
+// it does not fetch termsText (or the signature/snapshot detail fields)
+// and restores the omitted keys as null, so termsText is always null on
+// that route. Full-contract endpoints (getContract, listContractsByProject,
+// portal) still return the stored terms and keep the Contract type above.
+export type ProjectDetailContract = Omit<Contract, "termsText"> & {
+  termsText: string | null;
+};
 
 export function listContractsByProject(token: string, projectId: string) {
   return apiFetch<Contract[]>(`/api/v1/contracts/by-project/${projectId}`, { token }).then((contracts) =>

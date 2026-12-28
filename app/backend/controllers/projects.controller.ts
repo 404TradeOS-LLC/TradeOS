@@ -282,7 +282,18 @@ export const projectsController = {
         estimates: { orderBy: { version: "desc" } },
         siteVisits: { orderBy: { createdAt: "desc" } },
         projectFiles: { orderBy: { createdAt: "desc" } },
-        proposals: { orderBy: { createdAt: "desc" }, include: { deliveries: { orderBy: { occurredAt: "desc" } } } },
+        // Payload narrowing (lane-5 quality remainder): the project
+        // workspace lists proposals/contracts by id/status/amount/dates
+        // only — the drawn signature (up to 2MB/row), signer IP/UA, the
+        // idempotency hash, contract terms and the immutable snapshot are
+        // detail-page data served by the proposal/contract endpoints, so
+        // they are not fetched here. The response mapping below restores
+        // the omitted keys as null so existing consumers keep their shape.
+        proposals: {
+          orderBy: { createdAt: "desc" },
+          omit: { signatureDataUrl: true, signatureIpReported: true, signatureUserAgentReported: true, idempotencyHash: true },
+          include: { deliveries: { orderBy: { occurredAt: "desc" } } },
+        },
         invoices: {
           orderBy: { createdAt: "desc" },
           include: {
@@ -295,7 +306,11 @@ export const projectsController = {
             deliveries: { orderBy: { occurredAt: "desc" } },
           },
         },
-        contracts: { orderBy: { createdAt: "desc" }, include: { events: { orderBy: { occurredAt: "desc" } } } },
+        contracts: {
+          orderBy: { createdAt: "desc" },
+          omit: { signatureDataUrl: true, signatureIpReported: true, signatureUserAgentReported: true, termsText: true, snapshotJson: true },
+          include: { events: { orderBy: { occurredAt: "desc" } } },
+        },
         changeOrders: { orderBy: { createdAt: "desc" }, include: { lineItems: { orderBy: { sortOrder: "asc" } } } },
         tasks: { orderBy: [{ status: "asc" }, { dueDate: "asc" }, { createdAt: "desc" }] },
         jobs: { orderBy: [{ archivedAt: "asc" }, { scheduledStart: "asc" }, { createdAt: "desc" }] },
@@ -317,6 +332,23 @@ export const projectsController = {
       projectAddress: row.siteAddress,
       estimates: row.estimates.map(toEstimateDTO),
       siteVisits: (row.siteVisits ?? []).map((visit) => ({ ...visit, confidenceScore: toNullableNumber(visit.confidenceScore) })),
+      // Keys omitted from the query above, restored as null (never the
+      // stored values) so the payload shape is unchanged for consumers.
+      proposals: (row.proposals ?? []).map((proposal) => ({
+        ...proposal,
+        signatureDataUrl: null,
+        signatureIpReported: null,
+        signatureUserAgentReported: null,
+        idempotencyHash: null,
+      })),
+      contracts: (row.contracts ?? []).map((contract) => ({
+        ...contract,
+        signatureDataUrl: null,
+        signatureIpReported: null,
+        signatureUserAgentReported: null,
+        termsText: null,
+        snapshotJson: null,
+      })),
       changeOrders: (row.changeOrders ?? []).map((changeOrder) => ({
         ...changeOrder,
         amount: toNullableNumber(changeOrder.amount) ?? 0,

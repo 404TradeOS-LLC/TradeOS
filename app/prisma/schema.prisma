@@ -472,6 +472,11 @@ model Supplier {
   priceUpdates      SupplierPriceUpdate[]
   supplierProducts  SupplierProduct[]
 
+  // Declared to match the index created by migration
+  // 20260623180000_enable_org_rls (idx_suppliers_org); without this the
+  // schema understates the database and a future migrate diff could
+  // propose dropping the tenant index. No new migration: it exists.
+  @@index([orgId], map: "idx_suppliers_org")
   @@map("suppliers")
 }
 
@@ -804,6 +809,8 @@ model Subcontractor {
   organization Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
   costItems    CostItem[]
 
+  // Matches idx_subcontractors_org from 20260623180000_enable_org_rls.
+  @@index([orgId], map: "idx_subcontractors_org")
   @@map("subcontractors")
 }
 
@@ -1105,6 +1112,10 @@ model Customer {
   portalSessions CustomerPortalSession[]
   portalPaymentAttempts PortalPaymentAttempt[]
 
+  // Match idx_customers_org (20260623180000_enable_org_rls) and
+  // idx_customers_org_deleted (20260624090000_add_customer_deleted_at).
+  @@index([orgId], map: "idx_customers_org")
+  @@index([orgId, deletedAt], map: "idx_customers_org_deleted")
   @@map("customers")
 }
 

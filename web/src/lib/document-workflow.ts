@@ -1,4 +1,4 @@
-import type { ChangeOrder, Contract, ContractEvent, Invoice, InvoiceDelivery, Project, ProjectFile, ProjectTask, Proposal, ProposalDelivery, SiteVisit } from "@/lib/api";
+import type { ChangeOrder, ContractEvent, Invoice, InvoiceDelivery, Project, ProjectFile, ProjectTask, Proposal, ProposalDelivery, ProjectDetailContract, SiteVisit } from "@/lib/api";
 import { getStatusLabel } from "@/domain";
 import { getInvoiceDisplayStatus as deriveInvoiceDisplayStatus, getInvoiceRunningBalance as deriveInvoiceRunningBalance } from "@/lib/invoice-presentation";
 import { isCapturedSiteVisit } from "@/lib/site-visit-scheduling";
@@ -181,7 +181,7 @@ export function buildProposalTimeline(proposal: Proposal & { deliveries?: Propos
   ];
 }
 
-export function buildContractTimeline(contract: Contract & { events?: ContractEvent[] }): WorkflowEvent[] {
+export function buildContractTimeline(contract: ProjectDetailContract & { events?: ContractEvent[] }): WorkflowEvent[] {
   const created: WorkflowEvent = {
     id: `${contract.id}-created`,
     title: "Contract created",
@@ -257,7 +257,7 @@ export function buildProjectActivity(project: Project & {
   siteVisits: SiteVisit[];
   projectFiles: ProjectFile[];
   proposals: Proposal[];
-  contracts: Contract[];
+  contracts: ProjectDetailContract[];
   invoices: Invoice[];
   changeOrders: ChangeOrder[];
   tasks: ProjectTask[];
@@ -396,7 +396,7 @@ export function buildProjectActivity(project: Project & {
   });
 }
 
-export function buildProjectNotifications(project: Project & { proposals: Proposal[]; contracts: Contract[]; invoices: Invoice[] }): WorkflowNotification[] {
+export function buildProjectNotifications(project: Project & { proposals: Proposal[]; contracts: ProjectDetailContract[]; invoices: Invoice[] }): WorkflowNotification[] {
   const notices: WorkflowNotification[] = [];
 
   for (const proposal of project.proposals) {

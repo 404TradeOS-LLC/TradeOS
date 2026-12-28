@@ -6,7 +6,7 @@ import { ProjectOverviewCard } from "@/components/projects/project-overview-card
 import { ProjectActivityFeed } from "@/components/projects/project-activity-feed";
 import { ProjectNotesCard } from "@/components/projects/project-notes-card";
 import { RecentDocumentsCard } from "@/components/projects/recent-documents-card";
-import type { ChangeOrder, Contract, Customer, Invoice, JobSummary, Project, ProjectTask, SiteVisit, Proposal, Estimate, ProjectFile } from "@/lib/api";
+import type { ChangeOrder, Customer, Invoice, JobSummary, Project, ProjectDetailContract, ProjectTask, SiteVisit, Proposal, Estimate, ProjectFile } from "@/lib/api";
 import { ProjectPhotoGallery } from "@/components/projects/project-photo-gallery";
 import { buildProjectActivity, getInvoiceDisplayStatus } from "@/lib/document-workflow";
 import { buildProjectFileAccessUrl } from "@/lib/project-file-access";
@@ -19,7 +19,7 @@ interface ProjectSidebarProps {
   estimates: Estimate[];
   projectFiles: ProjectFile[];
   invoices: Array<Invoice & { lineItems?: unknown[] }>;
-  contracts: Contract[];
+  contracts: ProjectDetailContract[];
   changeOrders: ChangeOrder[];
   tasks: ProjectTask[];
   jobs?: JobSummary[];

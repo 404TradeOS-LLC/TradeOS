@@ -1,4 +1,4 @@
-import type { ChangeOrder, CloseoutChecklist, Contract, Customer, Estimate, Invoice, JobCostSummary, JobExpense, Project, ProjectFile, ProjectTask, Proposal, SiteVisit, ProjectCloseout, PunchItem, WarrantyRecord } from "@/lib/api";
+import type { ChangeOrder, CloseoutChecklist, Customer, Estimate, Invoice, JobCostSummary, JobExpense, Project, ProjectFile, ProjectTask, Proposal, SiteVisit, ProjectCloseout, ProjectDetailContract, PunchItem, WarrantyRecord } from "@/lib/api";
 
 export interface ProjectWorkspaceData {
   project: Project;
@@ -8,7 +8,7 @@ export interface ProjectWorkspaceData {
   projectFiles: ProjectFile[];
   proposals: Proposal[];
   invoices: Invoice[];
-  contracts: Contract[];
+  contracts: ProjectDetailContract[];
   changeOrders: ChangeOrder[];
   tasks: ProjectTask[];
 }
