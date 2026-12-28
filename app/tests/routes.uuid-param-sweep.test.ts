@@ -39,18 +39,14 @@ jest.mock("../backend/controllers/costbookPricing.controller", () => new Proxy({
 jest.mock("../backend/controllers/crm.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/controllers/customerPortal.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/controllers/davisBacon.controller", () => new Proxy({}, { get: () => stubController }));
-jest.mock("../backend/controllers/equipmentDatabase.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/controllers/estimateEngine.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/controllers/intelligence.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/controllers/jobsTransactional.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/controllers/knowledgeRuntime.controller", () => new Proxy({}, { get: () => stubController }));
-jest.mock("../backend/controllers/laborDatabase.controller", () => new Proxy({}, { get: () => stubController }));
-jest.mock("../backend/controllers/materialDatabase.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/controllers/projectTasks.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/controllers/projects.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/controllers/proposalGenerator.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/controllers/settings.controller", () => new Proxy({}, { get: () => stubController }));
-jest.mock("../backend/controllers/supplierDatabase.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/controllers/supplierIntegration.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/middleware/aiEstimateRateLimit", () => ({ aiEstimateRateLimit: passThrough }));
 jest.mock("../backend/middleware/auth", () => ({ requireAuth: passThrough }));
@@ -76,7 +72,6 @@ import { brandStudioRouter } from "../backend/routes/brandStudio.routes";
 import { changeOrdersRouter } from "../backend/routes/changeOrders.routes";
 import { closeoutRouter } from "../backend/routes/closeout.routes";
 import { contractsRouter } from "../backend/routes/contracts.routes";
-import { costDatabaseRouter } from "../backend/routes/costDatabase.routes";
 import { costbookRouter, costbookStoredCatalogRouter } from "../backend/routes/costbook.routes";
 import {
   customersRouter as crmCustomersRouter,
@@ -84,18 +79,14 @@ import {
   jobsRouter as crmJobsRouter,
 } from "../backend/routes/crm.routes";
 import { customerPortalRouter } from "../backend/routes/customerPortal.routes";
-import { equipmentDatabaseRouter } from "../backend/routes/equipmentDatabase.routes";
 import { estimateEngineRouter } from "../backend/routes/estimateEngine.routes";
 import { intelligenceRouter } from "../backend/routes/intelligence.routes";
 import { jobsRouter } from "../backend/routes/jobs.routes";
 import { knowledgeRuntimeRouter } from "../backend/routes/knowledgeRuntime.routes";
-import { laborDatabaseRouter } from "../backend/routes/laborDatabase.routes";
-import { materialDatabaseRouter } from "../backend/routes/materialDatabase.routes";
 import { projectCustomerScopeRouter } from "../backend/routes/projectCustomerScope.routes";
 import { customersRouter as legacyCustomersRouter, projectsRouter } from "../backend/routes/projects.routes";
 import { proposalGeneratorRouter } from "../backend/routes/proposalGenerator.routes";
 import { settingsRouter } from "../backend/routes/settings.routes";
-import { supplierDatabaseRouter } from "../backend/routes/supplierDatabase.routes";
 import { supplierIntegrationRouter } from "../backend/routes/supplierIntegration.routes";
 
 function createApp() {
@@ -110,26 +101,21 @@ function createApp() {
   app.use("/t/change-orders", changeOrdersRouter);
   app.use("/t/closeout", closeoutRouter);
   app.use("/t/contracts", contractsRouter);
-  app.use("/t/cost-database", costDatabaseRouter);
   app.use("/t/costbook", costbookRouter);
   app.use("/t/costbook-stored", costbookStoredCatalogRouter);
   app.use("/t/customers", crmCustomersRouter);
   app.use("/t/crm-jobs", crmJobsRouter);
   app.use("/t/invoice-payments", invoicePaymentsRouter);
   app.use("/t/portal", customerPortalRouter);
-  app.use("/t/equipment", equipmentDatabaseRouter);
   app.use("/t/estimates", estimateEngineRouter);
   app.use("/t/intelligence", intelligenceRouter);
   app.use("/t/jobs", jobsRouter);
   app.use("/t/knowledge", knowledgeRuntimeRouter);
-  app.use("/t/labor", laborDatabaseRouter);
-  app.use("/t/materials", materialDatabaseRouter);
   app.use("/t/project-scope", projectCustomerScopeRouter);
   app.use("/t/legacy-customers", legacyCustomersRouter);
   app.use("/t/projects", projectsRouter);
   app.use("/t/proposal-generator", proposalGeneratorRouter);
   app.use("/t/settings", settingsRouter);
-  app.use("/t/suppliers", supplierDatabaseRouter);
   app.use("/t/supplier-integrations", supplierIntegrationRouter);
   app.use(errorHandler);
   return app;
@@ -143,8 +129,7 @@ describe("UUID path-param sweep (follow-up from #1427)", () => {
     ["GET", "/t/admin/organizations/undefined"],
     ["GET", `/t/admin/organizations/${V}/members/undefined/history`],
     ["POST", "/t/ai/undefined/ai-suggestions"],
-    ["GET", "/t/assemblies/undefined"],
-    ["DELETE", `/t/assemblies/${V}/items/undefined`],
+    ["GET", "/t/assemblies/undefined/unit-cost"],
     ["GET", "/t/athena/approvals/undefined"],
     ["GET", "/t/observability/traces/by-trace/undefined"],
     ["GET", "/t/observability/traces/by-request/undefined"],
@@ -156,8 +141,6 @@ describe("UUID path-param sweep (follow-up from #1427)", () => {
     ["GET", "/t/closeout/punch-items/undefined"],
     ["GET", "/t/contracts/undefined"],
     ["GET", "/t/contracts/by-project/undefined"],
-    ["GET", "/t/cost-database/subcategories/undefined/cost-items"],
-    ["GET", "/t/cost-database/cost-items/undefined"],
     ["GET", "/t/costbook/codes/permit-tasks/undefined"],
     ["GET", "/t/costbook/codes/fee-reviews/undefined"],
     ["GET", "/t/costbook/codes/estimates/undefined/hints"],
@@ -170,15 +153,11 @@ describe("UUID path-param sweep (follow-up from #1427)", () => {
     ["GET", "/t/invoice-payments/undefined/payments"],
     ["GET", "/t/portal/projects/undefined"],
     ["POST", "/t/portal/access-tokens/undefined/revoke"],
-    ["GET", "/t/equipment/undefined"],
     ["GET", "/t/estimates/undefined"],
     ["GET", "/t/estimates/by-project/undefined"],
     ["PATCH", `/t/estimates/${V}/line-items/undefined`],
-    ["PATCH", "/t/intelligence/notifications/undefined"],
     ["PATCH", `/t/jobs/${V}/tasks/undefined/status`],
     ["GET", "/t/knowledge/documents/undefined"],
-    ["GET", "/t/labor/undefined"],
-    ["GET", "/t/materials/undefined"],
     ["PATCH", "/t/project-scope/undefined"],
     ["GET", "/t/legacy-customers/undefined"],
     ["GET", "/t/projects/undefined"],
@@ -187,7 +166,6 @@ describe("UUID path-param sweep (follow-up from #1427)", () => {
     ["PATCH", `/t/projects/${V}/tasks/undefined`],
     ["POST", "/t/proposal-generator/preview/undefined"],
     ["POST", "/t/supplier-integrations/queue/undefined/approve"],
-    ["GET", "/t/suppliers/undefined"],
   ])("rejects a malformed ID with 400, not 500: %s %s", async (method, path) => {
     const response = await request(createApp())[method.toLowerCase() as "get" | "post" | "patch" | "delete"](path);
     expect(response.status).toBe(400);
@@ -215,10 +193,6 @@ describe("UUID path-param sweep (follow-up from #1427)", () => {
 
   it("does not gate non-UUID params (template slugs, ABC item numbers, asset keys)", async () => {
     const app = createApp();
-    const slug = await request(app).get("/t/assemblies/starter-catalog/site-excavation/mapping-suggestions");
-    expect(slug.status).toBe(200);
-    expect(slug.body.params.templateId).toBe("site-excavation");
-
     const costbookSlug = await request(app).get("/t/costbook/assemblies/starter-catalog/site-excavation/mapping-suggestions");
     expect(costbookSlug.status).toBe(200);
     expect(costbookSlug.body.params.templateId).toBe("site-excavation");

@@ -16,25 +16,23 @@ const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value:
   }
 };
 
-// :templateId is a starter-catalog slug (e.g. "site-excavation"), not a
-// UUID, so it is intentionally not gated.
+// Legacy /api/v1/assemblies alias: only the endpoints with a verified
+// in-repo caller remain (estimate builder / takeoff / AI assist in web,
+// beta-evidence scripts in app/scripts). The canonical stack is
+// /api/v1/costbook/assemblies (costbook.routes.ts), which mounts the full
+// CRUD surface on the same controller. Caller-less duplicates (templates,
+// mapping-suggestions, recipe-upgrade, get-by-id, update, delete,
+// remove-item) were removed in the Dec 27 backend-deletions audit; see the
+// held draft PR for the external-client risk note.
 export const assembliesDatabaseRouter = Router();
 assembliesDatabaseRouter.param("id", uuidPathParam);
 assembliesDatabaseRouter.param("itemId", uuidPathParam);
 
 assembliesDatabaseRouter.get("/search", asyncHandler(ctrl.search));
-assembliesDatabaseRouter.get("/templates", asyncHandler(ctrl.templates));
 assembliesDatabaseRouter.get("/starter-catalog", asyncHandler(ctrl.starterCatalog));
-assembliesDatabaseRouter.get("/starter-catalog/:templateId/mapping-suggestions", asyncHandler(ctrl.mappingSuggestions));
 assembliesDatabaseRouter.post("/starter-catalog/install", asyncHandler(ctrl.installStarterCatalog));
 assembliesDatabaseRouter.get("/", asyncHandler(ctrl.list));
-assembliesDatabaseRouter.get("/:id/recipe-upgrade", asyncHandler(ctrl.previewRecipeUpgrade));
-assembliesDatabaseRouter.post("/:id/recipe-upgrade", asyncHandler(ctrl.confirmRecipeUpgrade));
 assembliesDatabaseRouter.get("/:id/unit-cost", asyncHandler(ctrl.getUnitCost));
 assembliesDatabaseRouter.get("/:id/items", asyncHandler(ctrl.listItems));
-assembliesDatabaseRouter.get("/:id", asyncHandler(ctrl.getById));
 assembliesDatabaseRouter.post("/", asyncHandler(ctrl.create));
-assembliesDatabaseRouter.patch("/:id", asyncHandler(ctrl.update));
-assembliesDatabaseRouter.delete("/:id", asyncHandler(ctrl.remove));
 assembliesDatabaseRouter.post("/:id/items", asyncHandler(ctrl.addItem));
-assembliesDatabaseRouter.delete("/:id/items/:itemId", asyncHandler(ctrl.removeItem));
