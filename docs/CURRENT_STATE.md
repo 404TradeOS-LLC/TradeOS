@@ -3234,3 +3234,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
 | #1661 | feat(field): dark offline note outbox + clientMutationId dedupe, migration staged |
 | #1662 | feat(s103): dispute card/banner, Stripe link-out, portal-silent, gated re-request (dark, sandbox only) |
+
+Athena Settings stale visibility (2026-12-27, draft stacked on #1620, `status:do-not-merge`, not merged/deployed/enabled): the Settings Knowledge Engine panel would show stale and unverified counts, warn when the next recheck deadline is within 14 days (naming the cohort that flips to `Stale — last verified YYYY-MM-DD` just after that instant — e.g. a regulation cohort checked 2026-12-03 flips just after 2027-01-02T00:00Z), and break freshness down by authority kind. Counts are measured live from the same aggregate stats path as #1620; nothing is published, recollected, sent, or re-dated by this change, and stale material remains searchable/citable with its label.

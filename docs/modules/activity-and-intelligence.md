@@ -134,3 +134,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | Draft PR | Title |
 | --- | --- |
 | #1620 | feat(settings): live read-only Knowledge Engine counts panel |
+
+Athena Settings stale visibility (2026-12-27, draft stacked on #1620, `status:do-not-merge`): the read-only knowledge stats aggregate gains stale/unverified counts, next-recheck-deadline cohort, and per-authority breakdown for the Settings panel. No activity/intelligence behavior changes; aggregate-only, no passage content leaves the database through this path.
