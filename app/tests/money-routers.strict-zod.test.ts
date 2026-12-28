@@ -176,13 +176,16 @@ describe("change orders", () => {
     expect(changeOrderCreateSchema.parse({ projectId: guid, description: "Add outlet", amount: 250 }).amount).toBe(250);
     expect(changeOrderUpdateSchema.parse({ scheduleImpactDays: null }).scheduleImpactDays).toBeNull();
     expect(changeOrderAddLineItemSchema.parse({ description: "Outlet", quantity: 1, unitCost: 12.345 }).unitCost).toBe(12.345);
+    // Credit change orders (S102 D6): signed amount/unitCost accepted.
+    expect(changeOrderCreateSchema.parse({ projectId: guid, description: "Credit", amount: -250 }).amount).toBe(-250);
+    expect(changeOrderAddLineItemSchema.parse({ description: "Credit", quantity: 1, unitCost: -12.345 }).unitCost).toBe(-12.345);
   });
   it("rejects unknown keys, fractional-cent amount, coerced numbers", () => {
     expect(() => changeOrderCreateSchema.parse({ projectId: guid, description: "x", total: 250 })).toThrow();
     expect(() => changeOrderCreateSchema.parse({ projectId: guid, description: "x", amount: 250.005 })).toThrow();
     expect(() => changeOrderCreateSchema.parse({ projectId: guid, description: "x", amount: "250" })).toThrow();
     expect(() => changeOrderCreateSchema.parse({ projectId: guid, description: "x", scheduleImpactDays: "2" })).toThrow();
-    expect(() => changeOrderAddLineItemSchema.parse({ description: "x", quantity: 1, unitCost: -1 })).toThrow();
+    expect(() => changeOrderAddLineItemSchema.parse({ description: "x", quantity: 1, unitCost: "-1" })).toThrow();
   });
 });
 
