@@ -11,7 +11,7 @@ const BACKEND_API_URL = process.env.BACKEND_API_URL ?? "http://localhost:4000";
 // than calling the Express API directly — this is that one route handler
 // for every backend resource, instead of hand-writing one per resource.
 async function handle(request: NextRequest, segments: string[]): Promise<Response> {
-  if (shouldRejectProxyMutation(request.method, request.url, request.headers.get("origin"))) {
+  if (shouldRejectProxyMutation(request.method, request.url, request.headers.get("origin"), null, false, { forwardedHost: request.headers.get("x-forwarded-host"), forwardedProto: request.headers.get("x-forwarded-proto") })) {
     return Response.json({ error: "Cross-origin proxy mutation is not allowed" }, { status: 403 });
   }
 

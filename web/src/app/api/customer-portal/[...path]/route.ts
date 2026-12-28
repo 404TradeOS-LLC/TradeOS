@@ -58,6 +58,8 @@ async function handleMutation(request: NextRequest, path: string[]): Promise<Res
       request.url,
       request.headers.get("origin"),
       request.headers.get("sec-fetch-site"),
+      false,
+      { forwardedHost: request.headers.get("x-forwarded-host"), forwardedProto: request.headers.get("x-forwarded-proto") },
     )
   ) {
     return Response.json({ error: "Cross-origin portal mutation is not allowed" }, { status: 403 });

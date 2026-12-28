@@ -1,3 +1,5 @@
+import { isTrustedProxyOrigin } from "./proxy-origin.ts";
+
 const ACTIONS = new Set([
   "bootstrap", "configure_profile", "clock_in", "break_start", "break_end", "clock_out", "correct", "approve", "reopen", "location_start", "location_update", "location_stop", "location_list",
 ]);
@@ -15,14 +17,16 @@ function json(body: unknown, status = 200) {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }
 
-function isSameOriginRequest(request: Request) {
-  const origin = request.headers.get("origin");
-  if (!origin) return false;
-  try {
-    return new URL(origin).origin === new URL(request.url).origin;
-  } catch {
-    return false;
-  }
+function isSameOriginRequest(request: Request, env: Record<string, string | undefined>) {
+  // Same trusted-origin rule as the proxy guard: behind Render's edge the
+  // request URL is https://localhost:<port>, so APP_BASE_URL / forwarded
+  // host (TRUST_PROXY only) define the public origin. Unknown origins fail
+  // closed.
+  return isTrustedProxyOrigin(request.headers.get("origin"), request.url, {
+    forwardedHost: request.headers.get("x-forwarded-host"),
+    forwardedProto: request.headers.get("x-forwarded-proto"),
+    env,
+  });
 }
 
 async function readBodyWithinLimit(request: Request): Promise<string | null> {
@@ -53,7 +57,7 @@ async function readBodyWithinLimit(request: Request): Promise<string | null> {
 export function createTeamTimePostHandler({ isEnabled, getAccessToken, env, fetchImpl = fetch, timeoutMs = 15_000 }: TeamTimeRouteDependencies) {
   return async function POST(request: Request): Promise<Response> {
     if (!isEnabled()) return json({ error: "Team & Time is not enabled here." }, 404);
-    if (request.method !== "POST" || !isSameOriginRequest(request)) return json({ error: "This request is not allowed." }, 403);
+    if (request.method !== "POST" || !isSameOriginRequest(request, env)) return json({ error: "This request is not allowed." }, 403);
 
     let body: unknown;
     try {
