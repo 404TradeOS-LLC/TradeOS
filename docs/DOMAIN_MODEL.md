@@ -287,7 +287,8 @@ A recorded payment event stored in `Payment`.
 
 - belongs to one invoice and organization
 - tracks amount, payment date, method, reference, notes, and status
-- only `recorded` payments count toward reconciliation and queue balance derivation; concurrent payment reconciliation serializes on the Invoice row and preserves the Payment/status/audit transaction boundary; payment recording on a terminal (paid/voided) invoice and any recorded payment exceeding the remaining balance are refused, so recorded payments never exceed the invoice amount
+- only `recorded` payments count toward reconciliation and queue balance derivation; concurrent payment reconciliation serializes on the Invoice row and preserves the Payment/status/audit transaction boundary; payment recording on a terminal (paid/voided) invoice and any recorded payment exceeding the remaining balance are refused, so net recorded payments never exceed the invoice amount
+- manual payments and `PaymentRefund` rows carry an optional create-request idempotency key + request hash (migration `20261227233000_add_payment_refund_idempotency_keys`; unique per organization+invoice / organization+payment, null for legacy unkeyed and portal rows); a keyed replay returns the committed row, key reuse with different details conflicts, and the manual-payment cap/paid flip are net of succeeded refunds
 
 ## Organization subscription billing
 

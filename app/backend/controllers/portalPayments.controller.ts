@@ -46,7 +46,18 @@ export const portalPaymentsController = {
   async refund(req: Request, res: Response) {
     const auth = requireRoles(req, ["owner", "admin"]);
     const input = refundSchema.parse(req.body ?? {});
-    res.status(201).json(await service.refund(auth, String(req.params.paymentId), input));
+    const rawIdempotencyKey = req.headers["idempotency-key"];
+    // Optional during independent web/API deployments (proposal-create
+    // precedent): unkeyed legacy calls keep the uncertain-reservation
+    // reconcile behavior; keyed retries replay the original refund.
+    if (rawIdempotencyKey === undefined) {
+      res.status(201).json(await service.refund(auth, String(req.params.paymentId), input));
+      return;
+    }
+    const idempotencyKey = z.guid().parse(rawIdempotencyKey).toLowerCase();
+    const result = await service.refund(auth, String(req.params.paymentId), input, idempotencyKey);
+    res.setHeader("Idempotency-Replayed", String(result.replayed));
+    res.status(result.replayed ? 200 : 201).json(result);
   },
 
   async connectWebhook(req: Request, res: Response) {

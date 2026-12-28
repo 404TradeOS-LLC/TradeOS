@@ -41,7 +41,11 @@ type MockPrisma = {
   };
   payment: {
     findMany: jest.Mock;
+    findFirst: jest.Mock;
     create: jest.Mock;
+    aggregate: jest.Mock;
+  };
+  paymentRefund: {
     aggregate: jest.Mock;
   };
   $queryRaw: jest.Mock;
@@ -91,7 +95,11 @@ const mockPrisma: MockPrisma = {
   },
   payment: {
     findMany: jest.fn(),
+    findFirst: jest.fn(),
     create: jest.fn(),
+    aggregate: jest.fn(),
+  },
+  paymentRefund: {
     aggregate: jest.fn(),
   },
   $queryRaw: jest.fn(),
@@ -114,6 +122,8 @@ import { CrmService } from "../modules/crm/service";
 describe("CrmService", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPrisma.paymentRefund.aggregate.mockResolvedValue({ _sum: { amountCents: null } });
+    mockPrisma.payment.findFirst.mockResolvedValue(null);
   });
 
   it("creates org-scoped customers", async () => {
@@ -517,5 +527,121 @@ describe("CrmService", () => {
       ).rejects.toMatchObject({ statusCode: 400 });
     }
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("replays a keyed payment instead of double-recording, even after the invoice flipped to paid", async () => {
+    const key = "9a8b7c6d-5e4f-4321-8abc-0123456789ab";
+    const input = { amount: 200, paymentDate: "2026-07-01T00:00:00.000Z", method: "cash" };
+    mockPrisma.$queryRaw.mockResolvedValue([
+      { id: "invoice-1", project_id: "project-1", invoice_number: 1, status: "sent", amount: "500.00", recipient_email: null },
+    ]);
+    mockPrisma.payment.create.mockResolvedValue({ id: "payment-1", amount: 200 });
+    mockPrisma.payment.aggregate
+      .mockResolvedValueOnce({ _sum: { amount: null } })
+      .mockResolvedValue({ _sum: { amount: "200.00" } });
+
+    const first = await new CrmService().createPaymentWithIdempotency("org-1", "invoice-1", input, key, "user-1", "owner");
+    expect(first.replayed).toBe(false);
+    const createData = mockPrisma.payment.create.mock.calls[0][0].data;
+    expect(createData.createRequestKey).toBe(key);
+    expect(createData.createRequestHash).toEqual(expect.any(String));
+
+    // Retry after a lost response: invoice now reads paid (terminal), but
+    // the same key + details must return the committed row, not a 409
+    // that invites recording the payment a second time.
+    mockPrisma.$queryRaw.mockResolvedValue([
+      { id: "invoice-1", project_id: "project-1", invoice_number: 1, status: "paid", amount: "500.00", recipient_email: null },
+    ]);
+    mockPrisma.payment.findFirst.mockResolvedValue({
+      id: "payment-1",
+      amount: 200,
+      createRequestKey: key,
+      createRequestHash: createData.createRequestHash,
+    });
+
+    const replay = await new CrmService().createPaymentWithIdempotency("org-1", "invoice-1", input, key, "user-1", "owner");
+    expect(replay).toEqual({ payment: expect.objectContaining({ id: "payment-1" }), replayed: true });
+    expect(mockPrisma.payment.create).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.payment.findFirst).toHaveBeenCalledWith({
+      where: { orgId: "org-1", invoiceId: "invoice-1", createRequestKey: key },
+    });
+  });
+
+  it("refuses the same payment key with different details", async () => {
+    mockPrisma.$queryRaw.mockResolvedValue([
+      { id: "invoice-1", project_id: "project-1", invoice_number: 1, status: "sent", amount: "500.00", recipient_email: null },
+    ]);
+    mockPrisma.payment.findFirst.mockResolvedValue({
+      id: "payment-1",
+      amount: 200,
+      createRequestKey: "9a8b7c6d-5e4f-4321-8abc-0123456789ab",
+      createRequestHash: "a-different-hash",
+    });
+
+    await expect(
+      new CrmService().createPaymentWithIdempotency(
+        "org-1",
+        "invoice-1",
+        { amount: 250, paymentDate: "2026-07-01T00:00:00.000Z", method: "cash" },
+        "9a8b7c6d-5e4f-4321-8abc-0123456789ab",
+        "user-1",
+        "owner"
+      )
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(mockPrisma.payment.create).not.toHaveBeenCalled();
+  });
+
+  it("caps manual payments net of succeeded refunds so a refunded balance can be repaid", async () => {
+    // Invoice $500, gross recorded $500, succeeded refund $200: net $300,
+    // balance due $200. The gross cap refused this replacement payment.
+    mockPrisma.$queryRaw.mockResolvedValue([
+      { id: "invoice-1", project_id: "project-1", invoice_number: 1, status: "partially_paid", amount: "500.00", recipient_email: null },
+    ]);
+    mockPrisma.payment.create.mockResolvedValue({ id: "payment-repay", amount: 200 });
+    mockPrisma.payment.aggregate
+      .mockResolvedValueOnce({ _sum: { amount: "500.00" } })
+      .mockResolvedValue({ _sum: { amount: "700.00" } });
+    mockPrisma.paymentRefund.aggregate.mockResolvedValue({ _sum: { amountCents: 20000n } });
+
+    await new CrmService().createPayment(
+      "org-1",
+      "invoice-1",
+      { amount: 200, paymentDate: "2026-07-06T00:00:00.000Z", method: "cash" },
+      "user-1",
+      "owner"
+    );
+
+    expect(mockPrisma.paymentRefund.aggregate).toHaveBeenCalledWith({
+      where: { orgId: "org-1", status: "succeeded", payment: { invoiceId: "invoice-1" } },
+      _sum: { amountCents: true },
+    });
+    // Net total ($700 gross - $200 refunded) covers the invoice: paid flip
+    // and audit event carry the net figure, not the gross.
+    expect(mockPrisma.invoice.update).toHaveBeenCalledWith({
+      where: { id: "invoice-1" },
+      data: { status: "paid", paidAt: expect.any(Date) },
+    });
+    expect(recordPaidEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentId: "payment-repay", recordedPaymentTotal: "500.00" })
+    );
+  });
+
+  it("still refuses a repayment above the refund-reopened balance", async () => {
+    mockPrisma.$queryRaw.mockResolvedValue([
+      { id: "invoice-1", project_id: "project-1", invoice_number: 1, status: "partially_paid", amount: "500.00", recipient_email: null },
+    ]);
+    mockPrisma.payment.aggregate.mockResolvedValue({ _sum: { amount: "500.00" } });
+    mockPrisma.paymentRefund.aggregate.mockResolvedValue({ _sum: { amountCents: 20000n } });
+
+    await expect(
+      new CrmService().createPayment(
+        "org-1",
+        "invoice-1",
+        { amount: 200.01, paymentDate: "2026-07-06T00:00:00.000Z", method: "cash" },
+        "user-1",
+        "owner"
+      )
+    ).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("remaining balance of 200.00") });
+    expect(mockPrisma.payment.create).not.toHaveBeenCalled();
   });
 });

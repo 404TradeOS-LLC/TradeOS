@@ -13,13 +13,18 @@ function getLocalDateInputValue(): string {
   return [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
 }
 
-export function RecordPaymentForm({ projectId, invoiceId, balanceDue }: { projectId: string; invoiceId: string; balanceDue: number }) {
+export function RecordPaymentForm({ projectId, invoiceId, balanceDue, createRequestKey }: { projectId: string; invoiceId: string; balanceDue: number; createRequestKey: string }) {
   const [state, formAction, pending] = useActionState(recordInvoicePaymentAction, undefined);
 
   return (
     <form id="record-payment" action={formAction} className="scroll-mt-24 grid gap-4 rounded-xl border border-border/60 bg-muted/20 p-4">
       <input type="hidden" name="invoiceId" value={invoiceId} />
       <input type="hidden" name="projectId" value={projectId} />
+      {/* One idempotency key per open form: a double-submit or retry of
+          this form replays the recorded payment instead of duplicating it.
+          defaultValue (uncontrolled, proposal-form precedent) keeps the
+          key stable across server re-renders of the detail page. */}
+      <input type="hidden" name="createRequestKey" defaultValue={createRequestKey} />
       <div>
         <h3 className="font-medium">Record Payment</h3>
         <p className="mt-1 text-sm text-muted-foreground">Log a deposit, progress payment, or other money you have already received for this invoice.</p>
