@@ -1367,6 +1367,17 @@ and organization-scoped so a stale concurrent request fails closed before its
 contract event is recorded. Repeated voiding is rejected; route shape and
 authenticated `documents.manage` authorization are unchanged.
 
+Staff contract signing (`POST /api/v1/contracts/:id/sign`, audit finding 5,
+Dec 27 2026) is governed in-person signing: the body must carry the
+customer's typed `signerName`, a valid drawn `signatureDataUrl`, and
+`customerPresentAttested: true` — the staff actor attesting the customer was
+present and signed on the staff device. Staff IP/user-agent are no longer
+accepted or recorded as the signer's; the `contract.signed` event records
+`source: "staff_recorded_in_person"` with the attestation and attesting
+user. Remote signing stays on the customer-portal route.
+`POST /api/v1/contracts/:id/void` requires `{ reason }` (3-500 characters),
+recorded as `voidReason` in the `contract.voided` event.
+
 Document PDF responses for proposals, invoices, and contracts retain their
 existing authenticated routes, content type, and organization checks while
 resolving presentation from the canonical Brand Studio profile and

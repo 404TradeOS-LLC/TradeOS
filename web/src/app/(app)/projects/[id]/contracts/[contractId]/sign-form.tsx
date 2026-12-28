@@ -21,7 +21,7 @@ export function SignContractForm({ contractId, projectId, portal = false }: { co
     <form action={formAction} className="flex flex-col gap-4">
       <input type="hidden" name="contractId" value={contractId} />
       <input type="hidden" name="projectId" value={projectId} />
-      <input type="hidden" name="portal" value={portal ? "true" : "false" />
+      <input type="hidden" name="portal" value={portal ? "true" : "false"} />
       {!portal && (
         <p className="text-sm text-muted-foreground">
           In-person signing: hand this device to the customer to type their name and draw their signature. If the
