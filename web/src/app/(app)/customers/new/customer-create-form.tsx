@@ -13,7 +13,7 @@ const MATCH_LABELS = { name: "Name matches", email: "Email matches" } as const;
 
 export function CustomerCreateForm() {
   const [state, formAction, isPending] = useActionState(createCustomerAction, undefined);
-  const [values, setValues] = useState({ name: "", email: "", phone: "", billingAddress: "" });
+  const [values, setValues] = useState({ name: "", email: "", phone: "", address: "", billingAddress: "", notes: "" });
   const [hiddenErrorState, setHiddenErrorState] = useState<typeof state>(undefined);
 
   const resultIsCurrent = state?.customerInput?.name === values.name.trim()
@@ -47,8 +47,17 @@ export function CustomerCreateForm() {
             <Input id="phone" name="phone" value={values.phone} onChange={(event) => updateValue("phone", event.target.value)} placeholder="(317) 555-0123" />
           </div>
           <div className="flex flex-col gap-2">
+            <Label htmlFor="address">Address</Label>
+            <Input id="address" name="address" value={values.address} onChange={(event) => updateValue("address", event.target.value)} placeholder="123 Main St, Indianapolis, IN" />
+          </div>
+          <div className="flex flex-col gap-2">
             <Label htmlFor="billingAddress">Billing address</Label>
             <Input id="billingAddress" name="billingAddress" value={values.billingAddress} onChange={(event) => updateValue("billingAddress", event.target.value)} placeholder="123 Main St, Indianapolis, IN" />
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="notes">Notes</Label>
+            <Input id="notes" name="notes" value={values.notes} onChange={(event) => updateValue("notes", event.target.value)} placeholder="Gate code, preferred contact, anything to remember" />
           </div>
 
           {!lookupIncomplete && matches.length > 0 ? (
