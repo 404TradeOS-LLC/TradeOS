@@ -48,5 +48,5 @@ test("removing a customer requires typing the customer name to confirm", async (
   assert.match(form, /disabled=\{isPending \|\| !matches\}/);
   // The typed name is re-verified against the stored record server-side.
   assert.match(action, /const customer = await getCustomer\(token \?\? "", id\)/);
-  assert.match(action, /confirmName\.toLowerCase\(\) !== customer\.name\.trim\(\)\.toLowerCase\(\)/);
+  assert.match(action, /normalize\(confirmName\) !== normalize\(customer\.name\)/);
 });

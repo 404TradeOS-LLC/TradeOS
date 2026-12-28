@@ -120,7 +120,8 @@ export async function deleteCustomerAction(_prev: FormActionState, formData: For
     // Verify the typed confirmation against the stored record, not a
     // value round-tripped through the form.
     const customer = await getCustomer(token ?? "", id);
-    if (confirmName.toLowerCase() !== customer.name.trim().toLowerCase()) {
+    const normalize = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
+    if (normalize(confirmName) !== normalize(customer.name)) {
       return { error: "The typed name does not match this customer. Nothing was removed." };
     }
     await apiFetch(`/api/v1/customers/${id}`, { method: "DELETE", token: token ?? undefined });

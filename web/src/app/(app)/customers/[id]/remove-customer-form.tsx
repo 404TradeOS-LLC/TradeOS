@@ -15,7 +15,10 @@ export function RemoveCustomerForm({ customerId, customerName }: { customerId: s
   const [state, formAction, isPending] = useActionState(deleteCustomerAction, undefined);
   const [confirming, setConfirming] = useState(false);
   const [confirmName, setConfirmName] = useState("");
-  const matches = confirmName.trim().toLowerCase() === customerName.trim().toLowerCase();
+  // Collapse internal whitespace: a stored name may contain a line
+  // break that cannot be typed into this single-line input.
+  const normalize = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
+  const matches = normalize(confirmName) === normalize(customerName);
 
   if (!confirming) {
     return (
