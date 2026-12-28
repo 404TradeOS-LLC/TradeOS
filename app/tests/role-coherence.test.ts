@@ -98,9 +98,10 @@ describe("dispatcher is scheduler-only", () => {
 });
 
 describe("legacy normalization", () => {
-  it("estimator passes dispatcher role lists, viewer passes technician lists", () => {
+  it("estimator passes dispatcher role lists; viewer never escalates to technician", () => {
     expect(requireRoles(req("estimator"), ["owner", "admin", "dispatcher"])).toMatchObject({ role: "estimator" });
-    expect(requireRoles(req("viewer"), ["owner", "admin", "dispatcher", "technician"])).toMatchObject({ role: "viewer" });
+    expect(() => requireRoles(req("viewer"), ["owner", "admin", "dispatcher", "technician"])).toThrow(/permission/i);
+    expect(requireRoles(req("viewer"), ["viewer"])).toMatchObject({ role: "viewer" });
   });
   it("exact-role gates do not escalate viewer", () => {
     expect(() => requireExactRoles(req("viewer"), ["technician"])).toThrow(/permission/i);

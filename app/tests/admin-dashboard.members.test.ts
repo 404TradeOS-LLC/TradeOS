@@ -166,10 +166,8 @@ describe("AdminDashboardService membership management", () => {
   });
 
   it("denies provisioning to a dispatcher even with an active membership", async () => {
-    // Regression: dispatcher (and legacy estimator) hold company.manage /
-    // settings.manage, so the permission check alone admitted them into the
-    // app.provisioning RLS bypass, which the database predicate
-    // current_app_can_administer() reserves for owner/admin.
+    // Dispatcher is scheduler-only (Dec 27): company.manage/settings.manage
+    // are owner/admin only, so provisioning now fails at the first gate.
     mockPrisma.organization.findUnique.mockResolvedValue({ id: "org-1" });
     mockPrisma.organizationMembership.findFirst.mockResolvedValue({
       id: "membership-1",
@@ -187,7 +185,7 @@ describe("AdminDashboardService membership management", () => {
       email: "new@example.com",
       fullName: "New Member",
       role: "technician",
-    }, dispatcherActor)).rejects.toThrow("Active organization administrator membership required");
+    }, dispatcherActor)).rejects.toThrow("Admin access required");
     expect(mockPrisma.organizationMembership.upsert).not.toHaveBeenCalled();
   });
 
