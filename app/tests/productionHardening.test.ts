@@ -48,14 +48,48 @@ describe("isAllowedCorsOrigin", () => {
     expect(isAllowedCorsOrigin("https://app.404tradeos.com")).toBe(true);
   });
 
-  it("allows tradeos-costbook-web Vercel Preview deployments", () => {
-    expect(isAllowedCorsOrigin("https://tradeos-costbook-web-abc123.vercel.app")).toBe(true);
-    expect(isAllowedCorsOrigin("https://tradeos-costbook-web-git-feature-x-404tradeos.vercel.app")).toBe(true);
+  it("allows tradeos-costbook-web Vercel Preview deployments on non-production deployments", () => {
+    const preview = { VERCEL_ENV: "preview", NODE_ENV: "production" };
+    expect(isAllowedCorsOrigin("https://tradeos-costbook-web-abc123.vercel.app", undefined, preview)).toBe(true);
+    expect(
+      isAllowedCorsOrigin("https://tradeos-costbook-web-git-feature-x-404tradeos.vercel.app", undefined, preview),
+    ).toBe(true);
   });
 
-  it("allows localhost at any port", () => {
-    expect(isAllowedCorsOrigin("http://localhost:3000")).toBe(true);
-    expect(isAllowedCorsOrigin("http://localhost")).toBe(true);
+  it("allows localhost at any port on non-production deployments", () => {
+    const local = { NODE_ENV: "development" };
+    expect(isAllowedCorsOrigin("http://localhost:3000", undefined, local)).toBe(true);
+    expect(isAllowedCorsOrigin("http://localhost", undefined, local)).toBe(true);
+    expect(isAllowedCorsOrigin("http://localhost:3000", undefined, { VERCEL_ENV: "preview" })).toBe(true);
+  });
+
+  it("pins preview and localhost origins out of production deployments", () => {
+    const production = { VERCEL_ENV: "production", NODE_ENV: "production" };
+    expect(isAllowedCorsOrigin("https://tradeos-costbook-web-abc123.vercel.app", undefined, production)).toBe(false);
+    expect(isAllowedCorsOrigin("http://localhost:3000", undefined, production)).toBe(false);
+    expect(isAllowedCorsOrigin("http://localhost", undefined, production)).toBe(false);
+    // The production frontend and non-browser requests stay allowed.
+    expect(isAllowedCorsOrigin("https://app.404tradeos.com", undefined, production)).toBe(true);
+    expect(isAllowedCorsOrigin(undefined, undefined, production)).toBe(true);
+  });
+
+  it("treats self-hosted NODE_ENV=production without VERCEL_ENV as production", () => {
+    const selfHosted = { NODE_ENV: "production" };
+    expect(isAllowedCorsOrigin("http://localhost:3000", undefined, selfHosted)).toBe(false);
+    expect(isAllowedCorsOrigin("https://tradeos-costbook-web-abc123.vercel.app", undefined, selfHosted)).toBe(false);
+  });
+
+  it("lets an explicit APP_ENVIRONMENT=production win over a preview VERCEL_ENV", () => {
+    const contradictory = { VERCEL_ENV: "preview", APP_ENVIRONMENT: "production" };
+    expect(isAllowedCorsOrigin("http://localhost:3000", undefined, contradictory)).toBe(false);
+  });
+
+  it("still honors an exact CORS_ADDITIONAL_ORIGINS pin in production", () => {
+    const production = { VERCEL_ENV: "production" };
+    expect(
+      isAllowedCorsOrigin("https://tradeos-costbook-web-abc123.vercel.app", "https://tradeos-costbook-web-abc123.vercel.app", production),
+    ).toBe(true);
+    expect(isAllowedCorsOrigin("http://localhost:3000", "https://staging.404tradeos.com", production)).toBe(false);
   });
 
   it("rejects an unrelated origin by default", () => {
@@ -91,6 +125,12 @@ describe("buildCorsOriginHandler", () => {
     const callback = jest.fn();
     buildCorsOriginHandler("https://staging.404tradeos.com")("https://staging.404tradeos.com", callback);
     expect(callback).toHaveBeenCalledWith(null, true);
+  });
+
+  it("rejects localhost through the handler on a production deployment", () => {
+    const callback = jest.fn();
+    buildCorsOriginHandler(undefined, { VERCEL_ENV: "production" })("http://localhost:3000", callback);
+    expect(callback).toHaveBeenCalledWith(expect.any(Error));
   });
 });
 

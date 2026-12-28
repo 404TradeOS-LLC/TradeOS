@@ -62,26 +62,54 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
   next();
 }
 
-// The production frontend, plus any Vercel Preview deployment of the
-// "tradeos-costbook-web" project (URLs like
+// The production frontend is always allowed. Vercel Preview deployments of
+// the "tradeos-costbook-web" project (URLs like
 // https://tradeos-costbook-web-<hash>.vercel.app or
-// https://tradeos-costbook-web-git-<branch>-<scope>.vercel.app) and local
-// development. Auth here is bearer-token-only (no cookies), so a wide-open
-// policy isn't a credential-hijack risk the way it would be with cookie
-// auth, but an explicit allowlist is still tighter than reflecting any
-// origin. CORS_ADDITIONAL_ORIGINS (comma-separated) extends this list
-// without code changes, e.g. for a staging domain.
+// https://tradeos-costbook-web-git-<branch>-<scope>.vercel.app) and localhost
+// are allowed only on non-production deployments: a production API must not
+// reflect preview/localhost origins just because they share the project
+// name. Auth here is bearer-token-only (no cookies), so this is defense in
+// depth rather than a credential-hijack fix. CORS_ADDITIONAL_ORIGINS
+// (comma-separated, exact origins, no wildcards) remains the explicit
+// operator escape hatch in every environment, e.g. pinning one exact
+// preview origin against production on purpose.
 const DEFAULT_ALLOWED_ORIGINS = ["https://app.404tradeos.com"];
 const VERCEL_PREVIEW_ORIGIN_PATTERN = /^https:\/\/tradeos-costbook-web-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.vercel\.app$/;
 const LOCALHOST_ORIGIN_PATTERN = /^http:\/\/localhost(?::\d+)?$/;
 
-export function isAllowedCorsOrigin(origin: string | undefined, additionalOrigins?: string): boolean {
+export interface CorsOriginEnv {
+  VERCEL_ENV?: string;
+  NODE_ENV?: string;
+  APP_ENVIRONMENT?: string;
+}
+
+// Vercel sets NODE_ENV=production on Preview deployments too, so VERCEL_ENV
+// is the discriminator there (mirrors domain/stagingAuth.ts). Any explicit
+// production signal wins; NODE_ENV=production only decides when VERCEL_ENV
+// is absent or unrecognized (self-hosted / local production builds), so an
+// unknown deployment shape fails closed instead of inheriting preview
+// origins.
+export function isProductionCorsDeployment(env: CorsOriginEnv = process.env): boolean {
+  if (env.APP_ENVIRONMENT?.trim().toLowerCase() === "production") return true;
+  const vercelEnv = env.VERCEL_ENV?.trim().toLowerCase();
+  if (vercelEnv === "production") return true;
+  if (vercelEnv === "preview" || vercelEnv === "development") return false;
+  return env.NODE_ENV?.trim().toLowerCase() === "production";
+}
+
+export function isAllowedCorsOrigin(
+  origin: string | undefined,
+  additionalOrigins?: string,
+  env: CorsOriginEnv = process.env,
+): boolean {
   // Requests with no Origin header (server-to-server calls, curl, same-origin
   // navigation) aren't subject to CORS at all — nothing to allow or deny.
   if (!origin) return true;
   if (DEFAULT_ALLOWED_ORIGINS.includes(origin)) return true;
-  if (VERCEL_PREVIEW_ORIGIN_PATTERN.test(origin)) return true;
-  if (LOCALHOST_ORIGIN_PATTERN.test(origin)) return true;
+  if (!isProductionCorsDeployment(env)) {
+    if (VERCEL_PREVIEW_ORIGIN_PATTERN.test(origin)) return true;
+    if (LOCALHOST_ORIGIN_PATTERN.test(origin)) return true;
+  }
 
   const extras = (additionalOrigins ?? "")
     .split(",")
@@ -92,9 +120,10 @@ export function isAllowedCorsOrigin(origin: string | undefined, additionalOrigin
 
 export function buildCorsOriginHandler(
   additionalOrigins: string | undefined = process.env.CORS_ADDITIONAL_ORIGINS,
+  env: CorsOriginEnv = process.env,
 ): (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => void {
   return (origin, callback) => {
-    if (isAllowedCorsOrigin(origin, additionalOrigins)) {
+    if (isAllowedCorsOrigin(origin, additionalOrigins, env)) {
       callback(null, true);
     } else {
       callback(new Error(`Origin not allowed by CORS: ${origin}`));
