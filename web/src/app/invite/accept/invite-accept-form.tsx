@@ -22,25 +22,25 @@ export function InviteAcceptForm({ token }: { token: string }) {
         {missingToken ? (
           <div className="flex flex-col gap-4">
             <p role="alert" className="text-sm text-destructive">This invitation link is missing or invalid.</p>
-            <Link href="/login" className="text-sm font-medium text-foreground underline">Back to sign in</Link>
+            <Link href="/login" className="inline-flex min-h-11 items-center text-sm font-medium text-foreground underline">Back to sign in</Link>
           </div>
         ) : (
           <form action={formAction} className="flex flex-col gap-4">
             <input type="hidden" name="token" value={token} />
             <div className="flex flex-col gap-2">
               <Label htmlFor="fullName">Full name</Label>
-              <Input id="fullName" name="fullName" autoComplete="name" />
+              <Input id="fullName" name="fullName" autoComplete="name" className="h-11" />
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="password">Password</Label>
-              <Input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required />
+              <Input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required className="h-11" />
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="confirmPassword">Confirm password</Label>
-              <Input id="confirmPassword" name="confirmPassword" type="password" autoComplete="new-password" minLength={8} required />
+              <Input id="confirmPassword" name="confirmPassword" type="password" autoComplete="new-password" minLength={8} required className="h-11" />
             </div>
             {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
-            <Button type="submit" disabled={isPending}>
+            <Button type="submit" disabled={isPending} className="h-11">
               {isPending ? "Joining workspace…" : "Accept invitation"}
             </Button>
           </form>

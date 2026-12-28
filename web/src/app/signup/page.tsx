@@ -22,22 +22,23 @@ export default function SignupPage() {
           <form action={formAction} className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
               <Label htmlFor="organizationName">Company name</Label>
-              <Input id="organizationName" name="organizationName" required />
+              <Input id="organizationName" name="organizationName" required className="h-11" />
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="fullName">Your name</Label>
-              <Input id="fullName" name="fullName" autoComplete="name" />
+              <Input id="fullName" name="fullName" autoComplete="name" className="h-11" />
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="email">Email</Label>
-              <Input id="email" name="email" type="email" autoComplete="email" required />
+              <Input id="email" name="email" type="email" autoComplete="email" required className="h-11" />
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="password">Password</Label>
-              <Input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required />
+              <Input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required className="h-11" />
             </div>
             {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
-            <Button type="submit" disabled={isPending}>
+            {state?.success && <p role="status" className="text-sm text-success">{state.success}</p>}
+            <Button type="submit" disabled={isPending} className="h-11">
               {isPending ? "Creating account…" : "Create account"}
             </Button>
           </form>

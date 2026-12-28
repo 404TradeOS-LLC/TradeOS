@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 import { verifyChallengeAction } from "@/app/actions/totp";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 export function VerifyForm() {
   const [code, setCode] = useState("");
@@ -10,7 +13,7 @@ export function VerifyForm() {
 
   return (
     <form
-      className="mt-6 space-y-4"
+      className="flex flex-col gap-4"
       onSubmit={async (event) => {
         event.preventDefault();
         setBusy(true);
@@ -22,29 +25,27 @@ export function VerifyForm() {
         }
       }}
     >
-      <label className="block text-sm font-medium text-foreground">
-        Code
-        <input
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="code">Code</Label>
+        <Input
+          id="code"
+          name="code"
           value={code}
           onChange={(e) => setCode(e.target.value)}
           autoComplete="one-time-code"
           autoFocus
-          className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-foreground"
           placeholder="123456 or XXXX-XXXX-XXXX-XXXX"
+          className="h-11"
         />
-      </label>
+      </div>
       {error ? (
-        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       ) : null}
-      <button
-        type="submit"
-        disabled={busy || code.trim().length < 6}
-        className="w-full rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
-      >
-        Verify
-      </button>
+      <Button type="submit" disabled={busy || code.trim().length < 6} className="h-11">
+        {busy ? "Verifying…" : "Verify"}
+      </Button>
     </form>
   );
 }

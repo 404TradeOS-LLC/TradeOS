@@ -22,11 +22,11 @@ export function ResetPasswordForm({ token }: { token: string }) {
           {token && <input type="hidden" name="token" value={token} />}
             <div className="flex flex-col gap-2">
               <Label htmlFor="password">New password</Label>
-              <Input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required />
+              <Input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required className="h-11" />
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="confirmPassword">Confirm password</Label>
-              <Input id="confirmPassword" name="confirmPassword" type="password" autoComplete="new-password" minLength={8} required />
+              <Input id="confirmPassword" name="confirmPassword" type="password" autoComplete="new-password" minLength={8} required className="h-11" />
             </div>
             {state?.error && (
               <p role="alert" className="text-sm text-destructive">
@@ -47,7 +47,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
                 <Link href="/login" className="font-medium underline">Sign in</Link>
               </p>
             )}
-          <Button type="submit" disabled={isPending}>
+          <Button type="submit" disabled={isPending} className="h-11">
             {isPending ? "Updating password…" : "Update password"}
           </Button>
         </form>
