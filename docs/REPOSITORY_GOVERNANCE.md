@@ -44,7 +44,6 @@ related_code:
   - .github/workflows/repair-rc-beta-vercel.yml
   - .github/workflows/abc-catalog-rls-evidence.yml
   - .github/workflows/logo-backfill-staging-evidence.yml
-  - .github/workflows/render-staging-env-transfer.yml
   - .github/pull_request_template.md
   - .github/PULL_REQUEST_TEMPLATE/
   - .github/ISSUE_TEMPLATE/
@@ -1157,8 +1156,6 @@ Operators must use a verified destination quota for ABC catalog imports. Lowerin
 ## Logo backfill staging evidence workflow boundary — #870 check 7 (2026-12-21)
 
 `.github/workflows/logo-backfill-staging-evidence.yml` is the governed operator shell for #870 check 7 (the PDF logo storage-reference backfill dry run in `docs/operations/870-logo-staging-acceptance.md`). It is dispatch-only, runs only from `main`, requires the exact confirmation `RUN_870_LOGO_BACKFILL_DRY_RUN`, workflow permissions are `contents: read`, and the job runs inside the `staging` GitHub environment. Before anything runs it proves the database identity is the staging project `qfbgdkbamfaasmtjfyru` (direct host or pooler with project-ref username) and refuses otherwise; it can never select production. The backfill is invoked without `--apply` and the run asserts `writes=false` in the summary, so the evidence run writes nothing. Secrets come only from the `staging` environment and are never echoed; the constructed app-role `DATABASE_URL` is masked. `SUPABASE_SERVICE_ROLE_KEY` is deliberately absent: a logo recorded only as a storage URL then reports `skippedUnverified` instead of being metadata-verified, which the read-only state probe makes visible before the dry run. TLS is `sslmode=require`, the repo-wide staging posture: `verify-full` with system roots was tried first and failed closed on dispatch 50735623451 because the Supabase pooler certificate chains to the Supabase root CA (dashboard-download only, `prod-ca-2021.crt`) and Prisma 6 does not support `sslmode=verify-full`; pinning that CA is a separate hardening change. Widening this scope (another trigger, branch, environment, an `--apply` path, or the service-role key) requires a new reviewed governance change.
-
-`.github/workflows/render-staging-env-transfer.yml` is a one-off, delete-after-use transfer shell (founder-approved Dec 28, 2026): dispatch-only from `main`/`staging` with confirmation `TRANSFER_STAGING_ENV_TO_RENDER`, inside the `staging` environment, it PUTs staging secret env vars individually to the owner's Render free staging service with values never printed and response bodies discarded. After one successful run the workflow is deleted, `RENDER_API_KEY` is removed from the staging environment, and the Render key is rotated; reusing it for any other destination or environment requires a new reviewed governance change.
 
 ## Vercel preview guard workflow (2026-12-23)
 

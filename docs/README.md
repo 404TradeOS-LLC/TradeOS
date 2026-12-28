@@ -69,7 +69,6 @@ related_code:
   - .github/workflows/repair-rc-beta-vercel.yml
   - .github/workflows/abc-catalog-rls-evidence.yml
   - .github/workflows/logo-backfill-staging-evidence.yml
-  - .github/workflows/render-staging-env-transfer.yml  # one-off, delete after use: dispatch-only staging-environment transfer of staging secret env vars to the Render free staging service inside CI (masked, names-only logs); owner adds RENDER_API_KEY to the staging environment, dispatches from main/staging with confirmation TRANSFER_STAGING_ENV_TO_RENDER and the srv- service ID, then deletes the workflow, removes the key, and rotates it
 ---
 
 # TradeOS Documentation
