@@ -1267,7 +1267,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
 
           {initialWorkspaceData.canManageWorkspace && ["ai", "knowledge-engine"].includes(selectedSection.id) ? (
             <nav aria-label="Athena observability" className="flex flex-wrap gap-2">
-              <Link href="/athena/ops" onNavigate={confirmSettingsNavigation} className={buttonVariants({ variant: "outline", className: "min-h-10" })}>
+              <Link href="/athena/operations?view=overview" onNavigate={confirmSettingsNavigation} className={buttonVariants({ variant: "outline", className: "min-h-10" })}>
                 Athena diagnostics
               </Link>
               <Link href="/athena/models" onNavigate={confirmSettingsNavigation} className={buttonVariants({ variant: "outline", className: "min-h-10" })}>

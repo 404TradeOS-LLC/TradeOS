@@ -12,21 +12,28 @@ async function readSource(path: string): Promise<string> {
   return readFile(new URL(path, import.meta.url), "utf8");
 }
 
-test("root Athena route is the contractor workspace and operator observability lives under /athena/ops", async () => {
+test("root Athena route is the contractor workspace and operator observability lives in four tabs", async () => {
   const rootPage = await readSource("../../app/(app)/athena/page.tsx");
-  const opsPage = await readSource("../../app/(app)/athena/ops/page.tsx");
-  const tabs = await readSource("./athena-section-tabs.tsx");
+  const operationsPage = await readSource("../../app/(app)/athena/operations/page.tsx");
+  const overviewSection = await readSource("./athena-overview-section.tsx");
+  const legacyOpsPage = await readSource("../../app/(app)/athena/ops/page.tsx");
+  const nav = await readSource("../../lib/athena-operator-nav.ts");
 
   assert.match(rootPage, /AthenaWorkspace/);
   assert.doesNotMatch(rootPage, /getAthenaObservabilityOverview|SummaryMetricCard|AthenaWindowSwitcher/);
-  assert.match(opsPage, /getAthenaOperatorContext/);
-  assert.match(opsPage, /getAthenaObservabilityOverview/);
-  assert.match(opsPage, /Promise\.allSettled/);
-  assert.match(opsPage, /alertsLoadState/);
-  assert.match(opsPage, /AthenaSectionTabs active="overview"/);
-  assert.match(tabs, /href: "\/athena\/ops", label: "Overview"/);
-  assert.match(tabs, /href: "\/athena\/approvals"/);
-  assert.match(tabs, /href: "\/athena\/traces"/);
+  // One owner/admin gate on the Operations tab; sections receive the token.
+  assert.match(operationsPage, /getAthenaOperatorContext/);
+  assert.match(operationsPage, /AthenaSectionTabs active="operations"/);
+  assert.match(operationsPage, /AthenaOperationsViewTabs active=\{view\}/);
+  assert.match(overviewSection, /getAthenaObservabilityOverview/);
+  assert.match(overviewSection, /Promise\.allSettled/);
+  assert.match(overviewSection, /alertsLoadState/);
+  // Seven tabs collapsed to four; legacy /athena/ops redirects to the view.
+  assert.match(nav, /label: "Operations"/);
+  assert.match(nav, /label: "Approvals"/);
+  assert.match(nav, /label: "Traces"/);
+  assert.match(nav, /label: "Models & Cost"/);
+  assert.match(legacyOpsPage, /redirect\(athenaOperationsViewHref\("overview", query\.window\)\)/);
 });
 
 test("Athena kernel client preserves typed terminal envelopes through the authenticated proxy", async () => {

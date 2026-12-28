@@ -50,7 +50,7 @@ The table describes source behavior. It does not certify deployment status.
 
 ## Athena Settings diagnostics and model usage
 
-The Knowledge Engine Settings section reports diagnostics, embedding selection and cache tuning as unavailable. The existing `embeddingsModel` and `cachePolicy` values and settings API contract remain compatible. Owners and admins reach Athena diagnostics at `/athena/ops` and estimated model usage and cost at `/athena/models`. Those pages retain their existing deployment and role checks.
+The Knowledge Engine Settings section reports diagnostics, embedding selection and cache tuning as unavailable. The existing `embeddingsModel` and `cachePolicy` values and settings API contract remain compatible. Owners and admins reach Athena diagnostics at `/athena/operations?view=overview` (the Operations tab also carries Events & DLQ, Tool health, and Recovery views; legacy `/athena/ops` redirects there) and estimated model usage and cost at `/athena/models`. Those pages retain their existing deployment and role checks.
 
 ## Athena organization draft policy
 

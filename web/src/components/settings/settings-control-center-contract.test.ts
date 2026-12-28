@@ -249,12 +249,12 @@ test("workspace administrators can reach existing Athena diagnostics and usage f
   const consoleSource = await readSource("./settings-console.tsx");
 
   assert.match(consoleSource, /initialWorkspaceData\.canManageWorkspace && \["ai", "knowledge-engine"\]\.includes\(selectedSection\.id\)/);
-  assert.match(consoleSource, /href="\/athena\/ops"/);
+  assert.match(consoleSource, /href="\/athena\/operations\?view=overview"/);
   assert.match(consoleSource, /href="\/athena\/models"/);
 });
 
 test("Athena observability identifies estimated cost as an estimate", async () => {
-  const ops = await readSource("../../app/(app)/athena/ops/page.tsx");
+  const ops = await readSource("../athena/athena-overview-section.tsx");
   const models = await readSource("../../app/(app)/athena/models/page.tsx");
 
   assert.match(ops, /label="Estimated cost" value=\{formatAthenaUsd\(overview\.totalCostUsd\)\}/);
@@ -265,7 +265,7 @@ test("Athena diagnostics links protect unsaved Settings changes", async () => {
   const source = await readSource("./settings-console.tsx");
 
   assert.match(source, /if \(dirty && !window\.confirm\("Leave Settings and discard unsaved changes\?"\)\) \{/);
-  assert.match(source, /href="\/athena\/ops" onNavigate=\{confirmSettingsNavigation\}/);
+  assert.match(source, /href="\/athena\/operations\?view=overview" onNavigate=\{confirmSettingsNavigation\}/);
   assert.match(source, /href="\/athena\/models" onNavigate=\{confirmSettingsNavigation\}/);
 });
 

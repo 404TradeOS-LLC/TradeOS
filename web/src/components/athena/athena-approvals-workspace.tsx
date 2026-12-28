@@ -1,5 +1,5 @@
 import { CheckCircle2, Clock3, ShieldAlert, XCircle } from "lucide-react";
-import { reviewAthenaApprovalAction, submitAthenaApprovalAction } from "@/app/actions/athena-approvals";
+import { reviewAthenaApprovalAction } from "@/app/actions/athena-approvals";
 import { EmptyState } from "@/components/ui/empty-state";
 import type { AthenaApprovalDetail, AthenaApprovalRecord } from "@/lib/api";
 
@@ -44,68 +44,12 @@ function ApprovalStats({ approvals }: { approvals: AthenaApprovalRecord[] }) {
   );
 }
 
-function ApprovalSubmissionForm() {
-  const fieldClass = "rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground";
-  return (
-    <div className="rounded-lg border border-border/70 bg-card p-4">
-      <h2 className="text-sm font-semibold text-foreground">Submit Approval Request</h2>
-      <form action={submitAthenaApprovalAction} className="mt-4 grid gap-3">
-        <label htmlFor="athena-approval-action-id" className="text-xs font-medium text-muted-foreground">Action ID</label>
-        <input id="athena-approval-action-id" name="actionId" placeholder="Action ID" className={fieldClass} />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="grid gap-1.5">
-            <label htmlFor="athena-approval-tool-id" className="text-xs font-medium text-muted-foreground">Tool ID</label>
-            <input id="athena-approval-tool-id" name="toolId" placeholder="Tool ID" className={fieldClass} />
-          </div>
-          <div className="grid gap-1.5">
-            <label htmlFor="athena-approval-tool-version" className="text-xs font-medium text-muted-foreground">Tool version</label>
-            <input id="athena-approval-tool-version" name="toolVersion" placeholder="Tool version" defaultValue="1.0.0" className={fieldClass} />
-          </div>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="grid gap-1.5">
-            <label htmlFor="athena-approval-risk" className="text-xs font-medium text-muted-foreground">Risk level</label>
-            <select id="athena-approval-risk" name="riskLevel" defaultValue="medium" className={fieldClass}>
-              <option value="medium">Medium risk</option>
-              <option value="high">High risk</option>
-            </select>
-          </div>
-          <div className="grid gap-1.5">
-            <label htmlFor="athena-approval-expiration" className="text-xs font-medium text-muted-foreground">Expiration</label>
-            <input id="athena-approval-expiration" name="expiration" type="datetime-local" className={fieldClass} />
-          </div>
-        </div>
-        <label htmlFor="athena-approval-idempotency" className="text-xs font-medium text-muted-foreground">Idempotency key</label>
-        <input id="athena-approval-idempotency" name="idempotencyKey" placeholder="Idempotency key" className={fieldClass} />
-        <label htmlFor="athena-approval-input-hash" className="text-xs font-medium text-muted-foreground">Canonical input hash</label>
-        <input id="athena-approval-input-hash" name="inputHash" placeholder="Canonical input hash" className={fieldClass} />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="grid gap-1.5">
-            <label htmlFor="athena-approval-plan-id" className="text-xs font-medium text-muted-foreground">Plan ID</label>
-            <input id="athena-approval-plan-id" name="planId" placeholder="Plan ID" className={fieldClass} />
-          </div>
-          <div className="grid gap-1.5">
-            <label htmlFor="athena-approval-step-id" className="text-xs font-medium text-muted-foreground">Step ID</label>
-            <input id="athena-approval-step-id" name="stepId" placeholder="Step ID" className={fieldClass} />
-          </div>
-        </div>
-        <button
-          type="submit"
-          className="inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background outline-none transition-colors hover:bg-foreground/85 focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          Submit request
-        </button>
-      </form>
-    </div>
-  );
-}
-
 function ApprovalQueue({ approvals }: { approvals: AthenaApprovalRecord[] }) {
   return (
     <div className="rounded-lg border border-border/70 bg-card p-4">
       <h2 className="text-sm font-semibold text-foreground">Approval Queue</h2>
       {approvals.length === 0 ? (
-        <div className="mt-4"><EmptyState title="No approval requests" description="No medium- or high-risk Athena actions have been submitted for review." /></div>
+        <div className="mt-4"><EmptyState title="No approval requests" description="Athena submits medium- and high-risk actions here itself when one needs review. Nothing is waiting." /></div>
       ) : (
         <div className="mt-4 space-y-3">
           {approvals.map((approval) => (
@@ -179,7 +123,7 @@ export function AthenaApprovalsWorkspace({ approvals, selectedApproval }: { appr
     <>
       <ApprovalStats approvals={approvals} />
       <section className="grid gap-6 xl:grid-cols-[1.2fr,1.8fr]">
-        <div className="flex flex-col gap-6"><ApprovalSubmissionForm /><ApprovalQueue approvals={approvals} /></div>
+        <ApprovalQueue approvals={approvals} />
         <ApprovalReviewDetail selectedApproval={selectedApproval} />
       </section>
     </>
