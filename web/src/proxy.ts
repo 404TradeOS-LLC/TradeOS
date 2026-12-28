@@ -16,6 +16,7 @@ export const config = {
     "/dispatch/:path*",
     "/finish-setup/:path*",
     "/field/:path*",
+    "/invoices/:path*",
     "/onboarding/:path*",
     "/portal/:path*",
     "/projects/:path*",

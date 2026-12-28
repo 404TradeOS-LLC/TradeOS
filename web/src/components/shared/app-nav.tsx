@@ -57,6 +57,7 @@ const PRIMARY_NAV_LINKS: NavLink[] = [
 ];
 
 const SECONDARY_NAV_LINKS: NavLink[] = [
+  { href: "/invoices", label: "Invoices", shortLabel: "Invoices", icon: Receipt },
   { href: "/dashboard/needs-you", label: "Needs You", shortLabel: "Needs You", icon: CircleAlert },
   { href: "/customers", label: "Customers", shortLabel: "Customers", icon: Users },
   { href: "/costbook", label: "Costbook", shortLabel: "Costbook", icon: BookOpen },
