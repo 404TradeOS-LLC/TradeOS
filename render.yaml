@@ -1,0 +1,52 @@
+# TradeOS staging fallback on Render free tier (no card) while Vercel serving
+# is paused. One free web service runs API (internal :4000) + Next web ($PORT)
+# via scripts/combined-start.mjs. Staging Supabase only; production stays Vercel.
+# Secret values are never committed: sync:false prompts for them in Render.
+# NEXT_PUBLIC_* values bake into the web build, so set them before first build.
+services:
+  - type: web
+    name: tradeos-staging
+    runtime: node
+    plan: free
+    region: oregon
+    branch: render-staging-dec28
+    autoDeploy: false
+    buildCommand: npm --prefix app ci --include=dev && NODE_OPTIONS=--max-old-space-size=4096 npm --prefix app run build && npm --prefix web ci --include=dev && NODE_OPTIONS=--max-old-space-size=4096 npm --prefix web run build
+    startCommand: node scripts/combined-start.mjs
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: BACKEND_API_URL
+        value: http://127.0.0.1:4000
+      - key: TRUST_PROXY
+        value: "1"
+      # Secrets / staging-specific values: Billy places values in Render.
+      - key: DATABASE_URL
+        sync: false # Staging Supabase pooler (qfbgdkbamfaasmtjfyru:6543), never production
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: AUTH_JWT_SECRET
+        sync: false
+      - key: APP_BASE_URL
+        sync: false # Render staging URL
+      - key: NEXT_PUBLIC_APP_URL
+        sync: false # Render staging URL
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: CORS_ADDITIONAL_ORIGINS
+        sync: false # Render staging origin
