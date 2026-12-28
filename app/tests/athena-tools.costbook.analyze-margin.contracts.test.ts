@@ -20,7 +20,7 @@ function makeBreakdown(overrides: Partial<UnitCostBreakdown> = {}): UnitCostBrea
 }
 
 function createFakeDeps(breakdown: UnitCostBreakdown): CostbookAnalyzeMarginToolDeps {
-  return { costDatabase: { getUnitCost: jest.fn(async () => breakdown) } };
+  return { costDatabase: { getUnitCost: jest.fn(async () => breakdown), getById: jest.fn(async () => ({ priceAsOf: new Date().toISOString().slice(0, 10), unitOfMeasure: "ea" }) as never) } };
 }
 
 const EXECUTION = { executionId: "exec-1", requestId: "req-1", traceId: "trace-1", orgId: "org-1", actor: { type: "user" as const, id: "user-1" }, role: "owner" as const, deadline: new Date(Date.now() + 1000), cancellationSignal: new AbortController().signal, featureFlags: [] };

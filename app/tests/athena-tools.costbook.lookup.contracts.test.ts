@@ -69,8 +69,10 @@ describe("athena-tools costbook: lookup", () => {
     );
 
     expect(result.success).toBe(true);
-    expect(result.data).toEqual({ costItems: [makeCostItem()], assemblies: [makeAssembly()] });
-    expect(result.warnings).toEqual([]);
+    // Undated org rows label unverified (D2) — never presented bare.
+    expect(result.data?.freshnessSummary).toEqual({ current: 0, stale: 0, unverified: 2 });
+    expect(result.data?.costItems[0].priceFreshness).toMatchObject({ status: "unverified", labels: ["unverified — reference data, confirm before quoting"] });
+    expect(result.warnings.map((w) => w.code)).toEqual(["athena_costbook_lookup_unverified_prices"]);
     expect(deps.costDatabase.search).toHaveBeenCalledWith("framing", "org-1");
     expect(deps.assembliesDatabase.search).toHaveBeenCalledWith("framing", "org-1");
   });
@@ -85,7 +87,7 @@ describe("athena-tools costbook: lookup", () => {
     );
 
     expect(result.success).toBe(true);
-    expect(result.data).toEqual({ costItems: [], assemblies: [] });
+    expect(result.data).toEqual({ costItems: [], assemblies: [], freshnessSummary: { current: 0, stale: 0, unverified: 0 } });
     expect(result.warnings).toEqual([{ code: "athena_costbook_lookup_no_matches", message: 'No cost items or assemblies matched "nonexistent-item".' }]);
   });
 });

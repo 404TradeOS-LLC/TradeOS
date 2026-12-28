@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { CostDatabaseService } from "../../cost-database/service";
 import type { UnitCostBreakdown } from "../../cost-database/types";
 import { marginFromMarkup } from "../../estimate-engine/formulas";
+import { assessPriceFreshness, type PriceFreshness } from "./priceFreshness";
 import { defineTool, successResult, warning } from "../../athena-tool-sdk";
 import type { AthenaToolDefinition, AthenaWarning } from "../../athena-tool-sdk";
 
@@ -38,13 +39,14 @@ export const costbookAnalyzeMarginInputSchema = z.object({
 export type CostbookAnalyzeMarginInput = z.infer<typeof costbookAnalyzeMarginInputSchema>;
 
 export interface CostbookAnalyzeMarginData {
+  priceFreshness: PriceFreshness;
   costBreakdown: UnitCostBreakdown;
   sellPricePerUnit: number;
   marginPct: number;
 }
 
 export interface CostbookAnalyzeMarginToolDeps {
-  costDatabase: Pick<CostDatabaseService, "getUnitCost">;
+  costDatabase: Pick<CostDatabaseService, "getUnitCost" | "getById">;
 }
 
 const LOW_MARGIN_WARNING_THRESHOLD_PCT = 10;
@@ -66,6 +68,7 @@ export function createCostbookAnalyzeMarginTool(deps: CostbookAnalyzeMarginToolD
       const telemetry = { traceId: execution.traceId, executionId: execution.executionId };
 
       const costBreakdown = await deps.costDatabase.getUnitCost(input.costItemId, input.quantity, input.regionId, execution.orgId);
+      const priceFreshness = assessPriceFreshness(await deps.costDatabase.getById(input.costItemId, execution.orgId));
 
       const marginPct =
         costBreakdown.totalUnitCost <= 0
@@ -73,6 +76,9 @@ export function createCostbookAnalyzeMarginTool(deps: CostbookAnalyzeMarginToolD
           : marginFromMarkup(((input.sellPricePerUnit - costBreakdown.totalUnitCost) / costBreakdown.totalUnitCost) * 100);
 
       const warnings: AthenaWarning[] = [];
+      if (priceFreshness.status !== "current") {
+        warnings.push(warning({ code: "athena_costbook_margin_freshness", message: `Underlying cost is ${priceFreshness.status} (${priceFreshness.labels.join("; ")}).` }));
+      }
       if (marginPct < LOW_MARGIN_WARNING_THRESHOLD_PCT) {
         warnings.push(
           warning({
@@ -84,7 +90,7 @@ export function createCostbookAnalyzeMarginTool(deps: CostbookAnalyzeMarginToolD
 
       return successResult<CostbookAnalyzeMarginData>({
         summary: `A sell price of $${input.sellPricePerUnit.toFixed(2)}/unit against a true unit cost of $${costBreakdown.totalUnitCost.toFixed(2)} yields a margin of ${marginPct.toFixed(1)}%.`,
-        data: { costBreakdown, sellPricePerUnit: input.sellPricePerUnit, marginPct },
+        data: { priceFreshness, costBreakdown, sellPricePerUnit: input.sellPricePerUnit, marginPct },
         telemetry,
         warnings,
       });

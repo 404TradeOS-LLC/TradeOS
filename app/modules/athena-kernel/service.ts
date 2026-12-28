@@ -44,7 +44,7 @@ import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider
 import { attachClaimsToContextUsed, buildClaims, buildRegistryFactClaimsFromToolData, extractUserSuppliedFacts } from "./claims";
 import { COSTBOOK_CODE_REFERENCES_TOOL_ID } from "../athena-tools/costbook/codeReferences.tool";
 import { assertValidAthenaClaim } from "./resultValidation";
-import { getDailySpendStatus, getMonthlySpendStatus } from "./spendCap";
+import { getMonthlySpendStatus, reserveDailySpend, settleSpendReservation } from "./spendCap";
 import { resolveAthenaConfiguration, type AthenaMonthlySpendConfiguration } from "./configuration";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
 import { summarizeDraftEvidence, verifyDraftClaims } from "./truthprotocol";
@@ -956,6 +956,9 @@ export class AthenaKernelService {
         claims,
         flags,
         orgId: actor.orgId,
+        executionId,
+        requestId: input.requestId,
+        traceId,
         dailySpendCapUsd,
         monthlySpend,
         readOrganizationPolicy: input.readOrganizationPolicy,
@@ -1110,6 +1113,9 @@ export class AthenaKernelService {
     claims: AthenaClaim[];
     flags: ReturnType<typeof getAthenaFlags>;
     orgId: string;
+    executionId: string;
+    requestId: string;
+    traceId: string;
     dailySpendCapUsd: number;
     readOrganizationPolicy?: AthenaKernelHandleInput["readOrganizationPolicy"];
     monthlySpend: AthenaMonthlySpendConfiguration;
@@ -1159,6 +1165,47 @@ export class AthenaKernelService {
       throw athenaValidationError("Photo analysis requires the configured Gemini provider.");
     }
 
+    // Spend reservation (audit Dec 27 A3): set when the daily cap
+    // reservation lands; persistGeneration then settles that row with
+    // actuals instead of inserting a second ledger row.
+    let spendReservationId: string | null = null;
+    const persistGeneration = async (generation: Parameters<typeof input.persistGeneration>[0]) => {
+      if (spendReservationId) {
+        const settled = await settleSpendReservation({
+          reservationId: spendReservationId,
+          status: generation.status,
+          failureCode: generation.failureCode,
+          providerVersion: generation.providerVersion,
+          inputTokens: generation.inputTokens,
+          outputTokens: generation.outputTokens,
+          estimatedUsd: generation.estimatedUsd,
+          latencyMs: generation.latencyMs,
+          provenance: generation.provenance,
+          completedAt: generation.completedAt,
+        });
+        if (settled) {
+          spendReservationId = null;
+          return;
+        }
+        // Reservation already settled/expired: fall through to a plain
+        // insert so chargeable usage is never lost from the ledger.
+      }
+      await input.persistGeneration(generation);
+      spendReservationId = null;
+    };
+    const releaseSpendReservation = async () => {
+      if (!spendReservationId) return;
+      const id = spendReservationId;
+      spendReservationId = null;
+      try {
+        await settleSpendReservation({ reservationId: id, status: "cancelled", latencyMs: 0, completedAt: new Date() });
+      } catch (releaseError) {
+        // Abandoned reservations stop counting after 15 minutes; a
+        // failed release must never mask the response path.
+        logWarn("athena_kernel.spend_reservation_release_failed", { orgId: input.orgId, ...errorLogFields(releaseError) });
+      }
+    };
+
     // Daily Gemini spend cap (founder-approved 2026-11-26): enforced before
     // EVERY real provider attempt. The kernel never re-fires generateDraft
     // inside one request, so each client-level retry is a fresh
@@ -1172,15 +1219,26 @@ export class AthenaKernelService {
     // so it is visible in observability alongside the cost-spike alert.
     if (input.provider instanceof GoogleGeminiAthenaProvider) {
       const now = new Date();
-      const spend = await getDailySpendStatus({ orgId: input.orgId, capUsd: input.dailySpendCapUsd, now });
-      if (spend.reached) {
-        const message = spend.capUsd === 0
+      // Reserve-before-call: atomic check+insert, so concurrent attempts
+      // count each other's reservations (no check-then-act overshoot).
+      spendReservationId = await reserveDailySpend({
+        orgId: input.orgId,
+        executionId: input.executionId,
+        requestId: input.requestId,
+        traceId: input.traceId,
+        provider: "google",
+        model: GEMINI_DEFAULT_MODEL,
+        capUsd: input.dailySpendCapUsd,
+        retentionExpiresAt: new Date(now.getTime() + input.generationRetentionDays * 24 * 60 * 60 * 1000),
+        now,
+      });
+      if (spendReservationId === null) {
+        const message = input.dailySpendCapUsd === 0
           ? "Athena draft responses are paused because the configured daily budget is zero."
           : "Athena draft responses are paused because the daily budget has been reached. The budget resets at midnight UTC.";
         await input.emitSpan("model", "error", 0, {
           errorCode: "athena_daily_spend_cap_reached",
-          dailySpendUsd: spend.spentUsd,
-          dailySpendCapUsd: spend.capUsd,
+          dailySpendCapUsd: input.dailySpendCapUsd,
         });
         // An expired request must not be recorded as a paused draft that
         // succeeded: if the client disconnected while the pause was being
@@ -1216,6 +1274,7 @@ export class AthenaKernelService {
           monthlyStatus = await getMonthlySpendStatus({ orgId: input.orgId, capUsd: monthly.capUsd, now: afterMonthlyLookup });
         }
         if (monthlyStatus === null || monthlyStatus.reached) {
+          await releaseSpendReservation();
           const message = monthly.state === "invalid"
             ? "Athena draft responses are paused because the deployment monthly budget is invalid."
             : monthlyStatus === null
@@ -1262,7 +1321,7 @@ export class AthenaKernelService {
       const verification = verifyDraftClaims(result.text, input.claims, { destination: "contractor-chat" });
       await input.emitSpan("model", "ok", Date.now() - modelStart, { provider: result.provider, model: result.model, truthProtocolVerdict: verification.verdict, truthProtocolCheckedClaims: input.claims.length, ...(result.providerAttempts && result.providerAttempts > 1 ? { providerAttempts: result.providerAttempts } : {}) }, cost);
       await persistGenerationWithinDeadline(
-        () => input.persistGeneration({
+        () => persistGeneration({
           provider: result.provider,
           model: result.model,
           providerVersion: result.providerVersion,
@@ -1335,6 +1394,10 @@ export class AthenaKernelService {
           logWarn("athena_kernel.generation_persist_failed", { orgId: input.orgId, failureCode: error.code, ...errorLogFields(persistError) });
         }
       }
+      // Nothing chargeable persisted above (or settlement already
+      // consumed the reservation): release any still-open reservation
+      // so a failed call does not hold budget for 15 minutes.
+      await releaseSpendReservation();
       if (error instanceof AthenaAbortedError) throw error;
       if (input.signal.aborted) throw new AthenaAbortedError(input.getCancellationReason() ?? "shutdown");
       throw error;

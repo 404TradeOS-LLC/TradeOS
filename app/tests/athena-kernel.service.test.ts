@@ -68,17 +68,48 @@ const athenaGenerationRunCreate = jest.fn(async ({ data }: { data: FakeGeneratio
 // would (org + chargeable statuses + UTC-day window + non-null
 // estimatedUsd), so the cap tests exercise the service against a faithful
 // ledger. The SQL values arrive as [orgId, dayStart, dayEnd].
-const athenaSpendQueryRaw = jest.fn(async (sql: { values: unknown[] }) => {
-  const [orgId, start, end] = sql.values as [string, Date, Date];
-  let sum = 0;
-  for (const row of generationRows) {
-    if (row.orgId !== orgId) continue;
-    if (row.status !== "succeeded" && row.status !== "failed") continue;
-    if (!(row.createdAt >= start && row.createdAt < end)) continue;
-    if (row.estimatedUsd == null) continue;
-    sum += row.estimatedUsd.toNumber();
+const athenaSpendQueryRaw = jest.fn(async (sql: { sql?: string; values: unknown[] }) => {
+  const sumWindow = (orgId: string, start: Date, end: Date): number => {
+    let sum = 0;
+    for (const row of generationRows) {
+      if (row.orgId !== orgId) continue;
+      if (row.status !== "succeeded" && row.status !== "failed" && row.status !== "reserved") continue;
+      if (!(row.createdAt >= start && row.createdAt < end)) continue;
+      if (row.estimatedUsd == null) continue;
+      sum += row.estimatedUsd.toNumber();
+    }
+    return sum;
+  };
+  if (sql.sql?.includes("athena_reserve_daily_spend")) {
+    const [orgId, executionId, requestId, traceId, provider, model, reserveUsd, capUsd, start, end, retention] =
+      sql.values as [string, string | null, string, string, string, string, number, number, Date, Date, Date];
+    if (sumWindow(orgId, start, end) >= capUsd) return [{ reservation_id: null }];
+    const id = `res-${generationRows.length}`;
+    generationRows.push({
+      id, orgId, actorUserId: "user-1", executionId: executionId ?? undefined,
+      requestId, traceId, provider, model, status: "reserved",
+      estimatedUsd: { toNumber: () => reserveUsd }, latencyMs: 0,
+      toolNamesJson: [], provenanceJson: {}, retentionExpiresAt: retention, createdAt: new Date(),
+    });
+    return [{ reservation_id: id }];
   }
-  return [{ spend_usd: { toNumber: () => sum } }];
+  if (sql.sql?.includes("athena_settle_spend_reservation")) {
+    const [id, status, failureCode, providerVersion, inputTokens, outputTokens, estimatedUsd, latencyMs, , completedAt] =
+      sql.values as [string, string, string | null, string | null, number | null, number | null, number | null, number, string | null, Date];
+    const row = generationRows.find((r) => r.id === id && r.status === "reserved");
+    if (!row) return [{ settled: false }];
+    row.status = status;
+    row.failureCode = failureCode ?? undefined;
+    row.providerVersion = providerVersion ?? undefined;
+    row.inputTokens = inputTokens ?? undefined;
+    row.outputTokens = outputTokens ?? undefined;
+    row.estimatedUsd = status === "cancelled" || estimatedUsd == null ? null : { toNumber: () => estimatedUsd };
+    row.latencyMs = latencyMs;
+    row.completedAt = completedAt;
+    return [{ settled: true }];
+  }
+  const [orgId, start, end] = sql.values as [string, Date, Date];
+  return [{ spend_usd: { toNumber: () => sumWindow(orgId, start, end) } }];
 });
 
 const fakeTx = {
@@ -2151,7 +2182,8 @@ describe("daily spend cap (ATHENA_DAILY_SPEND_CAP_USD)", () => {
     expect(result.success).toBe(true);
     expect(result.message).toBe("Here is your draft.");
     expect(hasCapTripSpan()).toBe(false);
-    expect(athenaSpendQueryRaw).toHaveBeenCalledTimes(1);
+    // Reserve-before-call + settle-after: two ledger function calls.
+    expect(athenaSpendQueryRaw).toHaveBeenCalledTimes(2);
   });
 
   it("honors a configured cap below the default", async () => {

@@ -58,7 +58,15 @@ export class CostDatabaseService {
   // ---- Cost item CRUD ----
 
   async getById(id: string, orgId?: string): Promise<CostItemDTO> {
-    const row = await prisma.costItem.findFirst({ where: { id, orgId } });
+    const row = await prisma.costItem.findFirst({
+      where: { id, orgId },
+      include: {
+        material: { select: { lastPriceUpdate: true } },
+        laborRate: { select: { updatedAt: true } },
+        equipment: { select: { updatedAt: true } },
+        subcontractor: { select: { updatedAt: true } },
+      },
+    });
     if (!row) throw new ApiError(404, `CostItem ${id} not found`);
     return toDTO(row);
   }
@@ -103,6 +111,12 @@ export class CostDatabaseService {
         equipmentId: true,
         subcontractorId: true,
         isActive: true,
+        // Athena D1/D2 honesty: priced-component dates so lookup can
+        // label stale/undated prices instead of presenting them bare.
+        material: { select: { lastPriceUpdate: true } },
+        laborRate: { select: { updatedAt: true } },
+        equipment: { select: { updatedAt: true } },
+        subcontractor: { select: { updatedAt: true } },
       },
     });
     return rows.map(toDTO);
@@ -377,7 +391,22 @@ function toDTO(row: {
   equipmentId: string | null;
   subcontractorId: string | null;
   isActive: boolean;
+  material?: { lastPriceUpdate: Date | null } | null;
+  laborRate?: { updatedAt: Date } | null;
+  equipment?: { updatedAt: Date } | null;
+  subcontractor?: { updatedAt: Date } | null;
 }): CostItemDTO {
+  // Oldest priced-component date; a priced component with no recorded
+  // date (material never price-updated) makes the whole row undated.
+  const componentDates: Array<Date | null> = [];
+  if (row.materialId) componentDates.push(row.material?.lastPriceUpdate ?? null);
+  if (row.laborRateId) componentDates.push(row.laborRate?.updatedAt ?? null);
+  if (row.equipmentId) componentDates.push(row.equipment?.updatedAt ?? null);
+  if (row.subcontractorId) componentDates.push(row.subcontractor?.updatedAt ?? null);
+  const priceAsOf =
+    componentDates.length > 0 && componentDates.every((d) => d !== null)
+      ? new Date(Math.min(...componentDates.map((d) => (d as Date).getTime()))).toISOString().slice(0, 10)
+      : null;
   return {
     id: row.id,
     orgId: row.orgId,
@@ -391,6 +420,7 @@ function toDTO(row: {
     equipmentId: row.equipmentId,
     subcontractorId: row.subcontractorId,
     isActive: row.isActive,
+    priceAsOf,
   };
 }
 

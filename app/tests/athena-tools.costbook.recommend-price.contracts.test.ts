@@ -20,7 +20,7 @@ function makeBreakdown(overrides: Partial<UnitCostBreakdown> = {}): UnitCostBrea
 }
 
 function createFakeDeps(breakdown: UnitCostBreakdown): CostbookRecommendPriceToolDeps {
-  return { costDatabase: { getUnitCost: jest.fn(async () => breakdown) } };
+  return { costDatabase: { getUnitCost: jest.fn(async () => breakdown), getById: jest.fn(async () => ({ priceAsOf: new Date().toISOString().slice(0, 10), unitOfMeasure: "ea" }) as never) } };
 }
 
 const EXECUTION = { executionId: "exec-1", requestId: "req-1", traceId: "trace-1", orgId: "org-1", actor: { type: "user" as const, id: "user-1" }, role: "owner" as const, deadline: new Date(Date.now() + 1000), cancellationSignal: new AbortController().signal, featureFlags: [] };
@@ -66,6 +66,6 @@ describe("athena-tools costbook: recommend-price", () => {
     expect((deps.costDatabase as unknown as Record<string, unknown>).update).toBeUndefined();
     expect((deps.costDatabase as unknown as Record<string, unknown>).delete).toBeUndefined();
     expect((deps.costDatabase as unknown as Record<string, unknown>).bulkImport).toBeUndefined();
-    expect(Object.keys(deps.costDatabase)).toEqual(["getUnitCost"]);
+    expect(Object.keys(deps.costDatabase).sort()).toEqual(["getById", "getUnitCost"]);
   });
 });

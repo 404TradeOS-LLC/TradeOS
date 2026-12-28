@@ -72,6 +72,13 @@ export interface CostItemDTO {
   provenanceStatus?: CostDataProvenanceStatus;
   /** Knowledge Engine total unit cost for a reference row; null when the corpus carries no usable price. */
   referenceUnitCost?: number | null;
+  /**
+   * ISO date the pricing behind this row was last observed/updated, when
+   * known (org rows: oldest priced-component date; reference rows: corpus
+   * sourceDate). Null/absent means no recorded price date — consumers
+   * (Athena D1/D2) must label it unverified, never fresh.
+   */
+  priceAsOf?: string | null;
 }
 
 export interface UnitCostBreakdown {
