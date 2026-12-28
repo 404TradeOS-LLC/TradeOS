@@ -55,6 +55,35 @@ export function isHourlyUnitOfMeasure(unitOfMeasure: string): boolean {
   return ["hr", "hour", "hours"].includes(unitOfMeasure.trim().toLowerCase());
 }
 
+/**
+ * Lane B (Dec 26 job-add audit): estimate money/percent fields must be
+ * finite and inside their column bounds before any write, for HTTP
+ * and internal/Athena callers alike. Bounds: quantity/unitCost are
+ * Decimal(12, 4) (quantity additionally capped at the repo's existing
+ * 1,000,000 convention), percents Decimal(5, 2), line/stated totals
+ * Decimal(14, 2). The controller schema mirrors these for HTTP.
+ */
+const MAX_QUANTITY = 1_000_000;
+const MAX_UNIT_COST = 99_999_999.9999;
+const MAX_PERCENT = 999.99;
+const MAX_ESTIMATE_MONEY = 999_999_999_999.99;
+
+function assertFiniteInRange(field: string, value: number | undefined, min: number, max: number, exclusiveMin = false): void {
+  if (value === undefined) return;
+  const belowMin = exclusiveMin ? value <= min : value < min;
+  if (typeof value !== "number" || !Number.isFinite(value) || belowMin || value > max) {
+    throw new ApiError(400, `${field} must be a finite number ${exclusiveMin ? "greater than" : "between"} ${min}${exclusiveMin ? "" : " and"} ${max}`);
+  }
+}
+
+function assertLineMoney(quantity: number, unitCost: number): void {
+  assertFiniteInRange("quantity", quantity, 0, MAX_QUANTITY, true);
+  assertFiniteInRange("unitCost", unitCost, 0, MAX_UNIT_COST);
+  if (round2(quantity * unitCost) > MAX_ESTIMATE_MONEY) {
+    throw new ApiError(400, `lineCost must not exceed ${MAX_ESTIMATE_MONEY}`);
+  }
+}
+
 /** A stored pricing default is usable only as a finite, non-negative number. */
 function toValidPricingDefault(value: unknown): number | null {
   if (value == null) return null;
@@ -67,6 +96,7 @@ export class EstimateEngineService {
   private readonly assembliesDatabase = new AssembliesDatabaseService();
 
   async create(input: CreateEstimateInput): Promise<EstimateDTO & { athenaEvent?: EstimateEventRef }> {
+    assertFiniteInRange("overheadPct", input.overheadPct, 0, MAX_PERCENT);
     const project = await prisma.project.findFirst({ where: { id: input.projectId, orgId: input.orgId } });
     if (!project) throw new ApiError(404, `Project ${input.projectId} not found`);
 
@@ -121,6 +151,7 @@ export class EstimateEngineService {
   }
 
   private async createStatedTotalInTransaction(input: CreateStatedTotalInput): Promise<StatedTotalEstimateResult> {
+    assertFiniteInRange("statedTotal", input.statedTotal?.amount, 0, MAX_ESTIMATE_MONEY, true);
     if (!input.orgId) throw new ApiError(400, "Organization context is required for estimate mutations");
     if (input.statedTotal.currency !== "USD") {
       throw new ApiError(400, `Stated totals are USD only; received ${input.statedTotal.currency}`);
@@ -415,6 +446,8 @@ export class EstimateEngineService {
   }
 
   private async addLineItemInTransaction(input: AddLineItemInput): Promise<EstimateLineItemDTO> {
+    assertFiniteInRange("quantity", input.quantity, 0, MAX_QUANTITY, true);
+    assertFiniteInRange("unitCost", input.unitCost, 0, MAX_UNIT_COST);
     if (!input.orgId) throw new ApiError(400, "Organization context is required for estimate line-item mutations");
     await this.lockEstimateForMutation(input.estimateId, input.orgId);
     await this.assertDraft(input.estimateId, input.orgId);
@@ -471,6 +504,9 @@ export class EstimateEngineService {
       }
     }
 
+    // Catalog/assembly/default-resolved rates are money too: bound the
+    // resolved unit cost and the resulting line total before writing.
+    assertLineMoney(input.quantity, unitCost);
     const lineCost = round2(unitCost * input.quantity);
     const maxSortOrder = await prisma.estimateLineItem.aggregate({
       where: { estimateId: input.estimateId },
@@ -562,6 +598,7 @@ export class EstimateEngineService {
 
     const quantity = input.quantity ?? Number(lineItem.quantity);
     const unitCost = input.unitCost ?? Number(lineItem.unitCost);
+    assertLineMoney(quantity, unitCost);
     const row = await prisma.estimateLineItem.update({
       where: { id: input.lineItemId },
       data: {
@@ -586,6 +623,8 @@ export class EstimateEngineService {
   }
 
   private async updateEstimateInTransaction(input: UpdateEstimateInput): Promise<EstimateDTO> {
+    assertFiniteInRange("overheadPct", input.overheadPct, 0, MAX_PERCENT);
+    assertFiniteInRange("taxPct", input.taxPct, 0, 100);
     await this.lockEstimateForMutation(input.estimateId, input.orgId);
     await this.assertDraft(input.estimateId, input.orgId);
     const data: Prisma.EstimateUncheckedUpdateInput = {
@@ -638,6 +677,8 @@ export class EstimateEngineService {
   }
 
   private async setPricingModeInTransaction(input: SetPricingModeInput): Promise<EstimateDTO> {
+    assertFiniteInRange("markupPct", input.markupPct, 0, MAX_PERCENT);
+    assertFiniteInRange("targetMarginPct", input.targetMarginPct, 0, 99.99);
     await this.lockEstimateForMutation(input.estimateId, input.orgId);
     await this.assertDraft(input.estimateId, input.orgId);
     await prisma.estimate.update({

@@ -262,3 +262,14 @@ test("owner-stated label and margin note carry the contractor-stated wording", (
   assert.equal(OWNER_STATED_LABEL, "Contractor-stated — confirm before quoting");
   assert.equal(OWNER_STATED_MARGIN_NOTE, "Contractor rate — margin not applicable");
 });
+
+test("stated-total variance uses the line-sum basis, not the marked-up total (Lane B)", async () => {
+  const { statedTotalVariance } = await import("./estimate-price-readiness.ts");
+  // Lines sum to the $800 stated total; overhead/markup/tax may push
+  // totalPrice to $880, but the backend finalize gate compares the
+  // stated total against Σ lineAmounts (subtotalCost) — variance $0.
+  assert.equal(statedTotalVariance(800, 800), 0);
+  // The $810 trap: 27 HR at $30 against an $800 stated total.
+  assert.equal(statedTotalVariance(800, 810), -10);
+  assert.equal(statedTotalVariance(800, 799.999), 0);
+});

@@ -34,6 +34,7 @@ const mockPrisma = {
   project: {
     findFirst: jest.fn(),
     update: jest.fn(),
+    updateMany: jest.fn(),
   },
   estimate: {
     count: jest.fn(),

@@ -318,3 +318,17 @@ pricing edits clear the snapshot. The Costbook pricing preview may seed
 its inputs from the governing policy read-only and remains
 calculation-only. Plan:
 `docs/architecture/S081_PERSISTED_ORGANIZATION_PRICING_POLICY_PLAN.md`.
+
+## Money-field validation and stated-total variance basis (Lane B, Dec 26 2026)
+
+Estimate money/percent inputs are finite and column-bounded at both the
+controller schema and the service layer: quantity (0, 1,000,000],
+unitCost [0, 99,999,999.9999] (Decimal(12,4)), overhead/markup percent
+[0, 999.99] and target margin [0, 99.99] (Decimal(5,2)), tax [0, 100],
+and line/stated totals within Decimal(14,2). Non-finite (`Infinity` via
+coercion), negative, or overflowing values are refused with 400 before
+any write, including catalog/default-resolved unit costs. The builder's
+stated-total variance uses the line-sum basis (`subtotalCost`), matching
+the backend finalize gate — not `totalPrice` with overhead/markup/tax —
+and the 0%-markup prompt does not fire on stated-total drafts, whose
+contractor rate is the price.

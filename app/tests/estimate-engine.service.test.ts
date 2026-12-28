@@ -54,6 +54,29 @@ describe("EstimateEngineService", () => {
     jest.clearAllMocks();
   });
 
+  it("rejects non-finite/oversized money and percent fields before any write (Lane B)", async () => {
+    const service = new EstimateEngineService();
+    await expect(service.create({ orgId: "org-1", projectId: "project-1", overheadPct: Number.POSITIVE_INFINITY }))
+      .rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.create({ orgId: "org-1", projectId: "project-1", overheadPct: 1000 }))
+      .rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.addLineItem({
+      estimateId: "estimate-1", orgId: "org-1", quantity: Number.POSITIVE_INFINITY,
+      description: "Labor", unitOfMeasure: "HR", unitCost: 30, costType: "labor",
+    })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.addLineItem({
+      estimateId: "estimate-1", orgId: "org-1", quantity: 1,
+      description: "Labor", unitOfMeasure: "HR", unitCost: 1e12, costType: "labor",
+    })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.setPricingMode({ estimateId: "estimate-1", orgId: "org-1", mode: "markup", markupPct: 1000 }))
+      .rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.updateEstimate({ estimateId: "estimate-1", orgId: "org-1", taxPct: Number.NaN }))
+      .rejects.toMatchObject({ statusCode: 400 });
+    expect(mockPrisma.estimate.create).not.toHaveBeenCalled();
+    expect(mockPrisma.estimateLineItem.create).not.toHaveBeenCalled();
+    expect(mockPrisma.estimate.update).not.toHaveBeenCalled();
+  });
+
   it("snapshots unit cost when adding a line item and recalculates totals", async () => {
     mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
     mockPrisma.estimate.count.mockResolvedValue(0);

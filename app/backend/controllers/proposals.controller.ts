@@ -22,6 +22,15 @@ const listQueueQuerySchema = z.object({
   cursor: z.string().optional(),
 });
 
+// Lane B (Dec 26 job-add audit): proposal money columns are
+// Decimal(14, 2); values must be finite, non-negative, and inside the
+// column bound, and a price range must not be inverted. The service
+// re-checks the merged range on partial updates.
+const proposalMoney = z.number().finite().min(0).max(999_999_999_999.99);
+const priceRangeRefine = (value: { priceLow?: number | null; priceHigh?: number | null }) =>
+  value.priceLow == null || value.priceHigh == null || value.priceLow <= value.priceHigh;
+const priceRangeMessage = { message: "priceLow must not exceed priceHigh", path: ["priceLow"] };
+
 const createSchema = z.object({
   estimateId: z.guid().optional(),
   projectId: z.guid().optional(),
@@ -31,9 +40,9 @@ const createSchema = z.object({
   assumptions: z.string().optional(),
   exclusions: z.string().optional(),
   timeline: z.string().optional(),
-  priceLow: z.number().nullable().optional(),
-  priceHigh: z.number().nullable().optional(),
-  finalPrice: z.number().nullable().optional(),
+  priceLow: proposalMoney.nullable().optional(),
+  priceHigh: proposalMoney.nullable().optional(),
+  finalPrice: proposalMoney.nullable().optional(),
   paymentScheduleJson: z.unknown().optional(),
   paymentTerms: paymentTermsSchema.nullable().optional(),
   termsAndConditions: z.string().optional(),
@@ -45,7 +54,7 @@ const createSchema = z.object({
 }).refine((value) => value.estimateId || value.projectId, {
   message: "Either estimateId or projectId is required",
   path: ["estimateId"],
-});
+}).refine(priceRangeRefine, priceRangeMessage);
 
 const updateSchema = z.object({
   companyName: z.string().optional(),
@@ -54,13 +63,13 @@ const updateSchema = z.object({
   assumptions: z.string().optional(),
   exclusions: z.string().optional(),
   timeline: z.string().optional(),
-  priceLow: z.number().nullable().optional(),
-  priceHigh: z.number().nullable().optional(),
-  finalPrice: z.number().nullable().optional(),
+  priceLow: proposalMoney.nullable().optional(),
+  priceHigh: proposalMoney.nullable().optional(),
+  finalPrice: proposalMoney.nullable().optional(),
   paymentScheduleJson: z.unknown().optional(),
   paymentTerms: paymentTermsSchema.nullable().optional(),
   termsAndConditions: z.string().optional(),
-});
+}).refine(priceRangeRefine, priceRangeMessage);
 
 const offlineAcceptanceSchema = z.object({
   channel: z.enum(["in_person", "phone", "signed_document"]),
@@ -106,12 +115,12 @@ const updateSelectionSchema = z.object({
 
 const createAllowanceSchema = z.object({
   description: z.string().trim().min(1).max(200),
-  amount: z.number().finite().min(0),
+  amount: proposalMoney,
 }).strict();
 
 const updateAllowanceSchema = z.object({
   description: z.string().trim().min(1).max(200).optional(),
-  amount: z.number().finite().min(0).optional(),
+  amount: proposalMoney.optional(),
 }).strict();
 
 export const proposalsController = {

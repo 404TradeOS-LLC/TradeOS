@@ -483,8 +483,10 @@ export class JobExpensesService {
     const job = await this.assertJobInOrg(jobId, orgId);
     const [rows, latestEstimate] = await Promise.all([
       this.db.jobExpense.findMany({ where: { jobId, orgId, voidedAt: null } }),
+      // Lane B: scope the quoted-total estimate to the caller's org —
+      // projectId alone relied on RLS as the only tenant boundary.
       this.db.estimate.findFirst({
-        where: { projectId: job.projectId }, orderBy: [{ version: "desc" }],
+        where: { projectId: job.projectId, orgId }, orderBy: [{ version: "desc" }],
       }),
     ]);
     const byCategoryCents: Record<string, number> = {};

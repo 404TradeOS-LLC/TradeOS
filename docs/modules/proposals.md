@@ -435,3 +435,16 @@ exactly when a final price is set, and send/acceptance refuse until priced. Org 
 proposals for review, never auto-applied unseen. No payment collection in
 S102 (S103, hard-gated). Staging/production migration apply and live
 evidence follow merge; production migration approval is Billy's click.
+
+## Money-field validation and un-award guard (Lane B, Dec 26 2026)
+
+Proposal money fields (`priceLow`, `priceHigh`, `finalPrice`, allowance
+`amount`) must be finite, non-negative, and within Decimal(14,2) at both
+the controller schema and the service layer; `priceLow <= priceHigh` is
+enforced on the merged values, so a partial update cannot invert a
+stored range and an intake-draft merge cannot store one either.
+Creating, sending, resending, rejecting, or duplicating a proposal moves
+the project to `estimating` only from a pre-award status (lead/
+estimating spellings and `on_hold`, org-scoped, predicate inside the
+UPDATE): an awarded/active/completed/archived project is never reset to
+`estimating` by a proposal action.

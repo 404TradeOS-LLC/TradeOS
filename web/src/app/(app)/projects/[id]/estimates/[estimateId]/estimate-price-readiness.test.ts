@@ -116,7 +116,11 @@ test("direct-cost breakdown carries per-type readiness counts", async () => {
 
 test("price stage low-margin flag uses the shared 10% threshold, not a local number", async () => {
   const builder = await readSource("./builder.tsx");
-  assert.match(builder, /import \{ allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness \} from "@\/lib\/estimate-price-readiness";/);
+  assert.match(builder, /import \{ allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, statedTotalVariance as computeStatedTotalVariance, summarizePriceReadiness \} from "@\/lib\/estimate-price-readiness";/);
+  // Lane B: variance basis is the line sum (subtotalCost), matching the
+  // backend finalize gate — never the marked-up totalPrice.
+  assert.match(builder, /computeStatedTotalVariance\(estimate\.statedTotal, runningTotals\.subtotalCost\)/);
+  assert.doesNotMatch(builder, /statedTotal - runningTotals\.totalPrice/);
   assert.doesNotMatch(priceStage(builder), /marginPct < 10/);
   const lib = await readSource("../../../../../../lib/estimate-price-readiness.ts");
   assert.match(lib, /LOW_GROSS_MARGIN_THRESHOLD_PCT = 10/);
