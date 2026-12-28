@@ -117,6 +117,7 @@ describe("listAthenaAlerts", () => {
     expect(mockPrisma.athenaAlert.findMany).toHaveBeenCalledWith({
       where: { orgId: ORG, status: "active" },
       orderBy: { lastSeenAt: "desc" },
+      take: 200,
     });
     expect(result).toEqual([
       {
@@ -141,6 +142,7 @@ describe("listAthenaAlerts", () => {
     expect(mockPrisma.athenaAlert.findMany).toHaveBeenCalledWith({
       where: { orgId: ORG },
       orderBy: { lastSeenAt: "desc" },
+      take: 200,
     });
   });
 });

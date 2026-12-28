@@ -995,3 +995,15 @@ unverified reference data — never a priced line or customer-facing claim
 without contractor confirmation. The tool is unregistered/unrouted and both
 the global flag and per-org opt-in default OFF; nothing is enabled.
 S102 entities (PR #1604): `ProposalPaymentTerms` (1:1 proposal, server-derived `totalCents`) and `ProposalPaymentScheduleRow` (deposit/milestone/final; percent-bp/fixed-cents/remainder basis; due trigger/date; derived `amountCents`) hold authored terms. `BillingPlan` (unique per accepted proposal) and `BillingMilestone` (frozen cents, derived+cached status, invoice/change-order links) are the accepted ledger; `Invoice.billingMilestoneId` links the billing invoice 1:1. All carry `orgId` for forced RLS. Legacy percent schedules convert on read; no backfill of accepted work.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
+| #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
+| #1661 | feat(field): dark offline note outbox + clientMutationId dedupe, migration staged |
+| #1662 | feat(s103): dispute card/banner, Stripe link-out, portal-silent, gated re-request (dark, sandbox only) |

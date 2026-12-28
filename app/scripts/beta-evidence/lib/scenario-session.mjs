@@ -1,5 +1,5 @@
-// Shared session/API/capture helpers for the bounded S064/S066/S067
-// certification scenarios. Extracted so the three new scenario modules do
+// Shared session/API/capture helpers for the bounded S061/S062/S063/
+// S064/S066/S067 certification scenarios. Extracted so the scenario modules do
 // not triplicate the s056/s057 sign-in, same-origin API, and screenshot
 // logic (one defect surface instead of three). Behavior mirrors
 // s056-dispatch-evidence.mjs / s057-field-evidence.mjs exactly:
@@ -252,11 +252,50 @@ export async function findConflictFreeWindow(api, ownerContext, technicianUserId
   throw new Error("no conflict-free window found for the technician fixture today or tomorrow");
 }
 
+/** Case-insensitive occurrence count in rendered innerText. */
+export function countOccurrences(text, needle) {
+  const haystack = String(text ?? "").toLowerCase();
+  const target = String(needle).toLowerCase();
+  if (!target) return 0;
+  let count = 0;
+  let index = haystack.indexOf(target);
+  while (index !== -1) {
+    count += 1;
+    index = haystack.indexOf(target, index + target.length);
+  }
+  return count;
+}
+
+/**
+ * Calendar date key (YYYY-MM-DD) of an instant in the organization
+ * timezone. Project Task due dates are stored calendar dates (UTC
+ * midnight of the due day), so Today/CRM seeding must derive the due
+ * day from the org day boundary, never from the runner's local date —
+ * a UTC runner near midnight would otherwise seed "today" a day off.
+ */
+export function orgDateKey(instantMs, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: timeZone || "UTC",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(instantMs));
+  const part = (type) => parts.find((entry) => entry.type === type)?.value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+/** Stored task dueDate instant for a calendar date key (UTC midnight). */
+export function taskDueDateIso(dateKey) {
+  return `${dateKey}T00:00:00.000Z`;
+}
+
+export const cents = (value) => Math.round(Number(value) * 100);
+
 /** Seed customer + service address + project through shipped proxy contracts. */
-export async function seedCustomerProject(api, ownerContext, { suffix, label, addressLine, scope }) {
+export async function seedCustomerProject(api, ownerContext, { suffix, label, addressLine, scope, customerName, projectName, emailTag }) {
   const customer = await api(ownerContext, "POST", "/api/proxy/customers", {
-    name: `${label} Customer ${suffix}`,
-    email: `${label.toLowerCase()}-${suffix}@example.invalid`,
+    name: customerName ?? `${label} Customer ${suffix}`,
+    email: `${label.toLowerCase()}-${emailTag ?? suffix}@example.invalid`,
   });
   if (customer.status !== 201 || !uuidPattern.test(customer.body?.id ?? "")) {
     throw new Error(`${label} customer creation failed: HTTP ${customer.status}`);
@@ -275,7 +314,7 @@ export async function seedCustomerProject(api, ownerContext, { suffix, label, ad
   }
   const project = await api(ownerContext, "POST", "/api/proxy/projects", {
     customerId,
-    name: `${label} Project ${suffix}`,
+    name: projectName ?? `${label} Project ${suffix}`,
     jobType: `${label} certification`,
     siteAddress: addressLine,
     simpleScope: scope,
@@ -299,4 +338,93 @@ export async function seedJob(api, ownerContext, { label, projectId, customerId,
     throw new Error(`${label} job "${title}" creation failed: HTTP ${job.status}`);
   }
   return job.body;
+}
+
+/** Seed an open Project Task (Today attention / CRM follow-up source). */
+export async function seedProjectTask(api, ownerContext, { label, projectId, title, assignedTo, dueDate, priority = "high" }) {
+  const task = await api(ownerContext, "POST", `/api/proxy/projects/${projectId}/tasks`, {
+    title,
+    ...(assignedTo ? { assignedTo } : {}),
+    ...(dueDate ? { dueDate } : {}),
+    priority,
+  });
+  if (task.status !== 201 || !uuidPattern.test(task.body?.id ?? "")) {
+    throw new Error(`${label} task "${title}" creation failed: HTTP ${task.status}`);
+  }
+  return task.body;
+}
+
+/**
+ * Seed a draft proposal from a finalized, cent-exact estimate, mirroring
+ * the S054 chain (checklist attestation before finalize; the proposal
+ * send gate refuses anything less). Overhead/tax/markup are pinned to
+ * zero so the proposal final price is exactly the seeded line total —
+ * callers assert that transfer at the API in cents and assert only the
+ * whole-dollar rendering in CRM/Today text (S054 defect class).
+ */
+export async function seedProposalFromFinalizedEstimate(api, ownerContext, { label, projectId, scope, lineDescription, unitCost }) {
+  const estimate = await api(ownerContext, "POST", "/api/proxy/estimates", { projectId });
+  if (estimate.status !== 201 || !uuidPattern.test(estimate.body?.id ?? "")) {
+    throw new Error(`${label} estimate creation failed: HTTP ${estimate.status}`);
+  }
+  const estimateId = estimate.body.id;
+  const line = await api(ownerContext, "POST", `/api/proxy/estimates/${estimateId}/line-items`, {
+    description: lineDescription,
+    quantity: 1,
+    unitCost,
+    unitOfMeasure: "SF",
+    section: "Reconstruction / Finish",
+    costType: "labor",
+  });
+  if (line.status !== 201 || !uuidPattern.test(line.body?.id ?? "")) {
+    throw new Error(`${label} estimate line creation failed: HTTP ${line.status}`);
+  }
+  const overheadTax = await api(ownerContext, "PATCH", `/api/proxy/estimates/${estimateId}`, {
+    overheadPct: 0,
+    taxPct: 0,
+  });
+  if (overheadTax.status !== 200) {
+    throw new Error(`${label} overhead/tax save failed: HTTP ${overheadTax.status}`);
+  }
+  const markup = await api(ownerContext, "POST", `/api/proxy/estimates/${estimateId}/pricing-mode`, {
+    mode: "markup",
+    markupPct: 0,
+  });
+  if (markup.status !== 200) {
+    throw new Error(`${label} markup save failed: HTTP ${markup.status}`);
+  }
+  const checklist = await api(ownerContext, "PATCH", `/api/proxy/estimates/${estimateId}`, {
+    exclusionsReviewed: true,
+    priceSourcesReviewed: true,
+  });
+  if (checklist.status !== 200) {
+    throw new Error(`${label} readiness checklist save failed: HTTP ${checklist.status}`);
+  }
+  const finalized = await api(ownerContext, "POST", `/api/proxy/estimates/${estimateId}/finalize`, {});
+  const finalizedEstimate = await api(ownerContext, "GET", `/api/proxy/estimates/${estimateId}`);
+  if (
+    finalized.status !== 200 ||
+    finalizedEstimate.status !== 200 ||
+    finalizedEstimate.body?.status !== "ready" ||
+    cents(finalizedEstimate.body?.totalPrice) !== cents(unitCost)
+  ) {
+    throw new Error(
+      `${label} estimate finalization assertion failed: finalize HTTP ${finalized.status}, ` +
+        `status=${finalizedEstimate.body?.status ?? "missing"}, totalCents=${cents(finalizedEstimate.body?.totalPrice)}`,
+    );
+  }
+  const proposal = await api(ownerContext, "POST", "/api/proxy/proposals", {
+    estimateId,
+    scopeOfWork: scope,
+  });
+  if (
+    proposal.status !== 201 ||
+    !uuidPattern.test(proposal.body?.id ?? "") ||
+    proposal.body?.projectId !== projectId ||
+    proposal.body?.status !== "draft" ||
+    cents(proposal.body?.finalPrice) !== cents(unitCost)
+  ) {
+    throw new Error(`${label} proposal creation failed: HTTP ${proposal.status}`);
+  }
+  return { estimateId, proposal: proposal.body };
 }

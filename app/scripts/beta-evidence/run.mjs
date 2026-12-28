@@ -29,7 +29,7 @@ if (hasFlag("help")) {
       "",
       "Options:",
       "  --viewport=<1440|1024|768|390>  Capture a single viewport instead of all four",
-      "  --scenario=<canonical|s052|s053|s054|s055|s056|s057|s058|s060|s064|s065|s066|s067|s076|s077|s081|s094|beta_pdf> Run the normal beta flow or a bounded sprint certification scenario",
+      "  --scenario=<canonical|s052|s053|s054|s055|s056|s057|s058|s060|s061|s062|s063|s064|s065|s066|s067|s076|s077|s081|s094|beta_pdf> Run the normal beta flow or a bounded sprint certification scenario",
       "  --allow-mutations               Consent to creating records in the RC tenant (required to capture)",
       "  --headed                        Run the browser headed (local debugging)",
       "  --skip-isolation                Skip the tenant-isolation probe",
@@ -55,6 +55,10 @@ if (hasFlag("help")) {
       "             and BETA_FOREIGN_OWNER_EMAIL / _PASSWORD / _ORG_ID (foreign job positive control)",
       "  S064 only: BETA_FOREIGN_ESTIMATE_ID, BETA_SMOKE_ORG_ID,",
       "             and BETA_FOREIGN_OWNER_EMAIL / _PASSWORD / _ORG_ID (foreign estimate positive control)",
+      "  S061/S063 only: BETA_FOREIGN_PROJECT_ID, BETA_SMOKE_ORG_ID,",
+      "             and BETA_FOREIGN_OWNER_EMAIL / _PASSWORD / _ORG_ID (foreign project positive control)",
+      "  S062 only: BETA_S056_TECHNICIAN_EMAIL / _PASSWORD, BETA_FOREIGN_PROJECT_ID, BETA_SMOKE_ORG_ID,",
+      "             and BETA_FOREIGN_OWNER_EMAIL / _PASSWORD / _ORG_ID (foreign project positive control)",
       "  S065 only: BETA_S056_TECHNICIAN_EMAIL / _PASSWORD, BETA_FOREIGN_PROJECT_ID, BETA_SMOKE_ORG_ID,",
       "             and BETA_FOREIGN_OWNER_EMAIL / _PASSWORD / _ORG_ID (foreign project positive control)",
       "  S076 only: BETA_SMOKE_ORG_ID (synthetic TEST Org pin; staging target only)",
@@ -82,8 +86,8 @@ const viewports = requestedViewport
   : VIEWPORTS;
 
 const scenario = flagValue("scenario") || process.env.BETA_SCENARIO || "canonical";
-if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "beta_pdf"].includes(scenario)) {
-  console.error(`--scenario must be canonical, s052, s053, s054, s055, s056, s057, s058, s060, s064, s065, s066, s067, s076, s077, s081, s094, or beta_pdf; received "${scenario}".`);
+if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "beta_pdf"].includes(scenario)) {
+  console.error(`--scenario must be canonical, s052, s053, s054, s055, s056, s057, s058, s060, s061, s062, s063, s064, s065, s066, s067, s076, s077, s081, s094, or beta_pdf; received "${scenario}".`);
   process.exit(2);
 }
 
@@ -103,7 +107,7 @@ const baseEnv = {
   BETA_EVIDENCE_DIR: evidenceDir,
   BETA_ALLOW_MUTATIONS: String(allowMutations),
   BETA_SCENARIO: scenario,
-  BETA_REQUIRE_SHA_CORRELATION: ["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "beta_pdf"].includes(scenario) ? "true" : (process.env.BETA_REQUIRE_SHA_CORRELATION ?? "false"),
+  BETA_REQUIRE_SHA_CORRELATION: ["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "beta_pdf"].includes(scenario) ? "true" : (process.env.BETA_REQUIRE_SHA_CORRELATION ?? "false"),
   BETA_STARTED_AT: process.env.BETA_STARTED_AT ?? new Date().toISOString(),
   ...(hasFlag("headed") ? { PWDEBUG: "0", BETA_HEADED: "true" } : {}),
 };
@@ -178,6 +182,18 @@ try {
 
   if (scenario === "s060") {
     await runStep("S060 Today command board evidence", "s060-today-evidence.mjs");
+  }
+
+  if (scenario === "s061") {
+    await runStep("S061 Today page evidence", "s061-today-evidence.mjs");
+  }
+
+  if (scenario === "s062") {
+    await runStep("S062 Universal Create evidence", "s062-universal-create-evidence.mjs");
+  }
+
+  if (scenario === "s063") {
+    await runStep("S063 CRM pipeline evidence", "s063-crm-evidence.mjs");
   }
 
   if (scenario === "s064") {

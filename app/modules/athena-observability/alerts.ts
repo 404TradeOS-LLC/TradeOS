@@ -103,6 +103,9 @@ export async function listAthenaAlerts(params: { orgId: string; status?: AthenaA
   const rows = await prisma.athenaAlert.findMany({
     where: { orgId: params.orgId, ...(params.status ? { status: params.status } : {}) },
     orderBy: { lastSeenAt: "desc" },
+    // Resolved history accumulates forever; cap at the Athena-store
+    // max (200). Active alerts are rule-bounded well below this.
+    take: 200,
   });
   return rows.map(toAlertRecord);
 }
