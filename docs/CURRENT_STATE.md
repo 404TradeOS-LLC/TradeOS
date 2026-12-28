@@ -3288,3 +3288,5 @@ stated-total draft (finalize also refuses a carried layer; variance
 gate only strengthened). S103 stays dark; no sends/payments/deploy.
 
 Lane B job-add audit fixes (Dec 26 2026, local/unpushed at authoring): estimate/proposal money-field finite/max validation with `priceLow <= priceHigh` on merged values; stated-total variance basis aligned to the line sum (`subtotalCost`) in the builder with no markup prompt on stated-total drafts; proposal create/send/resend/reject/duplicate no longer un-award a won project (pre-award statuses only, org-scoped); expense cost summary's latest-estimate lookup is org-scoped. No schema, route, permission, or RLS change.
+
+Note (2026-12-28, #1630): estimate materials panel stacks on phones so text is not squeezed.
