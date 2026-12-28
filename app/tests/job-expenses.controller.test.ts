@@ -6,9 +6,10 @@ const update = jest.fn();
 const remove = jest.fn();
 const attachReceipt = jest.fn();
 const listAuditEvents = jest.fn();
+const listByProject = jest.fn();
 
 jest.mock("../modules/expenses/service", () => ({
-  JobExpensesService: jest.fn().mockImplementation(() => ({ list, getById, getJobCostSummary, create, update, remove, attachReceipt, listAuditEvents })),
+  JobExpensesService: jest.fn().mockImplementation(() => ({ list, getById, getJobCostSummary, create, update, remove, attachReceipt, listAuditEvents, listByProject })),
 }));
 
 import { expensesController } from "../backend/controllers/expenses.controller";
@@ -152,5 +153,16 @@ describe("expensesController", () => {
     expect(remove).toHaveBeenCalledWith(EXPENSE, "org-1", JOB, "user-1", undefined);
     expect(res.status).toHaveBeenCalledWith(204);
     expect(res.send).toHaveBeenCalled();
+  });
+
+  it("maps the project batch read to the org-scoped service call", async () => {
+    listByProject.mockResolvedValue([{ jobId: JOB, expenses: [], summary: { jobId: JOB } }]);
+    const res = responseDouble();
+    await expensesController.listByProject(
+      baseReq({ params: { id: "project-1" } }),
+      res,
+    );
+    expect(listByProject).toHaveBeenCalledWith("project-1", "org-1");
+    expect(res.json).toHaveBeenCalledWith([{ jobId: JOB, expenses: [], summary: { jobId: JOB } }]);
   });
 });

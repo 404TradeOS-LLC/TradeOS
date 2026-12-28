@@ -5,7 +5,7 @@ import { prisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
 import {
   AttachJobExpenseReceiptInput, CreateJobExpenseInput, ExpenseCategory,
-  ExpensePaymentResponsibility, JobCostSummaryDTO, JobExpenseDTO,
+  ExpensePaymentResponsibility, JobCostSummaryDTO, JobExpenseDTO, ProjectJobExpensesDTO,
   JobExpenseEventDTO, ReceiptContentType, UpdateJobExpenseInput,
   expenseCategories, expensePaymentResponsibilities,
 } from "./types";
@@ -487,28 +487,89 @@ export class JobExpensesService {
         where: { projectId: job.projectId }, orderBy: [{ version: "desc" }],
       }),
     ]);
-    const byCategoryCents: Record<string, number> = {};
-    let actualCents = 0;
-    let customerPaidCents = 0;
-    let activeCount = 0;
-    for (const row of rows as JobExpenseRow[]) {
-      if (row.voidedAt) continue;
-      activeCount++;
-      if (row.paymentResponsibility === "customer") {
-        customerPaidCents += row.amountCents;
-        continue;
-      }
-      actualCents += row.amountCents;
-      byCategoryCents[row.category] = (byCategoryCents[row.category] ?? 0) + row.amountCents;
-    }
-    const estimatedCents = latestEstimate ? decimalToCents(latestEstimate.totalPrice) : null;
-    return {
-      jobId, projectId: job.projectId, expenseCount: activeCount,
-      actualCents, customerPaidCents, byCategoryCents,
-      estimatedCents, estimateId: latestEstimate?.id ?? null,
-      varianceCents: estimatedCents === null ? null : estimatedCents - actualCents,
-      recognizedRevenueCents: null, profitCents: null,
-      profitStatus: "revenue_not_attributed_to_job",
-    };
+    return summarizeJobCosts(jobId, job.projectId, rows as JobExpenseRow[], latestEstimate);
   }
+
+  /**
+   * Project Expenses-tab batch read: every job's expense list + cost
+   * summary in one response, replacing the page's unbounded 2-requests-
+   * per-job fan-out. Bounded at four queries regardless of job count
+   * (project, jobs, expenses, latest estimate — the estimate is shared
+   * because the per-job summary already derives it from the project).
+   * Tenant isolation: the project must belong to the caller's org
+   * (404 otherwise, identical for missing and cross-org), and the job
+   * and expense reads are org-scoped, so no other tenant's rows can
+   * enter the batch. List semantics match `list` (voided rows included
+   * for audit history); summary semantics match `getJobCostSummary`
+   * via the shared `summarizeJobCosts`. Jobs with no expenses are
+   * returned with an empty list and a zeroed summary so the page can
+   * render one section per job without a second read.
+   */
+  async listByProject(projectId: string, orgId: string): Promise<ProjectJobExpensesDTO[]> {
+    const project = await this.db.project.findFirst({
+      where: { id: projectId, orgId }, select: { id: true },
+    });
+    if (!project) throw new ApiError(404, `Project ${projectId} not found`);
+    const jobs = await this.db.job.findMany({
+      where: { projectId, orgId }, select: { id: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    if (jobs.length === 0) return [];
+    const jobIds = jobs.map((job) => job.id);
+    const [rows, latestEstimate] = await Promise.all([
+      this.db.jobExpense.findMany({
+        where: { orgId, jobId: { in: jobIds } },
+        orderBy: [{ incurredOn: "desc" }, { createdAt: "desc" }],
+      }),
+      this.db.estimate.findFirst({
+        where: { projectId }, orderBy: [{ version: "desc" }],
+      }),
+    ]);
+    const rowsByJob = new Map<string, JobExpenseRow[]>(jobIds.map((id) => [id, []]));
+    for (const row of rows as JobExpenseRow[]) rowsByJob.get(row.jobId)?.push(row);
+    return jobIds.map((jobId) => {
+      const jobRows = rowsByJob.get(jobId) ?? [];
+      return {
+        jobId,
+        expenses: jobRows.map(toDTO),
+        summary: summarizeJobCosts(jobId, projectId, jobRows, latestEstimate),
+      };
+    });
+  }
+}
+
+/**
+ * Shared cost-summary math for the per-job and project-batch reads, so
+ * the two surfaces can never drift. Voided rows are excluded here even
+ * when the caller loaded them for the audit-history list.
+ */
+function summarizeJobCosts(
+  jobId: string,
+  projectId: string,
+  rows: JobExpenseRow[],
+  latestEstimate: { id: string; totalPrice: unknown } | null,
+): JobCostSummaryDTO {
+  const byCategoryCents: Record<string, number> = {};
+  let actualCents = 0;
+  let customerPaidCents = 0;
+  let activeCount = 0;
+  for (const row of rows) {
+    if (row.voidedAt) continue;
+    activeCount++;
+    if (row.paymentResponsibility === "customer") {
+      customerPaidCents += row.amountCents;
+      continue;
+    }
+    actualCents += row.amountCents;
+    byCategoryCents[row.category] = (byCategoryCents[row.category] ?? 0) + row.amountCents;
+  }
+  const estimatedCents = latestEstimate ? decimalToCents(latestEstimate.totalPrice) : null;
+  return {
+    jobId, projectId, expenseCount: activeCount,
+    actualCents, customerPaidCents, byCategoryCents,
+    estimatedCents, estimateId: latestEstimate?.id ?? null,
+    varianceCents: estimatedCents === null ? null : estimatedCents - actualCents,
+    recognizedRevenueCents: null, profitCents: null,
+    profitStatus: "revenue_not_attributed_to_job",
+  };
 }

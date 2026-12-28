@@ -2174,6 +2174,22 @@ export function getJobCostSummary(token: string, jobId: string) {
   return apiFetch<JobCostSummary>(`/api/v1/jobs/${jobId}/expenses/summary`, { token });
 }
 
+export interface ProjectJobExpenses {
+  jobId: string;
+  expenses: JobExpense[];
+  summary: JobCostSummary;
+}
+
+/**
+ * Project Expenses-tab batch read: every job's expense list + cost
+ * summary in one request, replacing the unbounded 2-requests-per-job
+ * fan-out. Entries cover every job on the project (empty list +
+ * zeroed summary when a job has no expenses).
+ */
+export function listProjectJobExpenses(token: string, projectId: string) {
+  return apiFetch<ProjectJobExpenses[]>(`/api/v1/projects/${projectId}/job-expenses`, { token });
+}
+
 export async function listFieldJobs(token: string, todayRange: { start: string; end: string }) {
   const scheduledTo = toInclusiveEndBoundary(todayRange.end);
   const [scheduled, unscheduled] = await Promise.all([
