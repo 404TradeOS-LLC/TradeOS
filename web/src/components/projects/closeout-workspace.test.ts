@@ -175,7 +175,7 @@ test("punch priority vocabulary matches the backend (low/medium/high only)", asy
 test("closeout API client types match the backend contract and carry no invented defaults", async () => {
   const api = await read(apiUrl);
   assert.match(api, /export type CloseoutStatus = "draft" \| "ready" \| "handed_off"/);
-  assert.match(api, /export type CloseoutArtifactState = "present" \| "missing" \| "not_applicable"/);
+  assert.match(api, /export type CloseoutArtifactState = "present" \| "missing" \| "not_applicable" \| "warning"/);
   assert.match(api, /export type PunchItemStatus = "open" \| "in_progress" \| "resolved" \| "verified"/);
   assert.match(api, /export type WarrantySourceType = "contract" \| "invoice" \| "other"/);
   assert.match(api, /getProjectCloseout\(token: string, projectId: string\)/);
@@ -183,14 +183,17 @@ test("closeout API client types match the backend contract and carry no invented
   assert.match(api, /listWarranties\(token: string, projectId: string\)/);
   assert.match(api, /closeout\?: PortalCloseoutHandoff \| null/);
   // GET .../closeout returns { closeout, checklist } as one payload: the
-  // checklist is separate from the row, with the backend's four named
-  // checks — completed jobs, signed contract, final invoice, accepted
-  // proposal — plus the backend's own `missing` verdict. The row carries
+  // checklist is separate from the row, with the backend's named
+  // checks — completed jobs, agreement basis (no signed contract
+  // required), final invoice, payment-balance warning — plus the
+  // backend's own `missing` verdict. The row carries
   // no checklist and no `readyAt` (the ready timestamp is `completedAt`).
   assert.match(api, /export interface GetProjectCloseoutResult/);
   assert.match(api, /completedJobs: \{ count: number; ids: string\[\] \}/);
   assert.match(api, /signedContract: \{ present: boolean; contractId: string \| null \}/);
-  assert.match(api, /finalInvoice: \{ present: boolean; invoiceId: string \| null \}/);
+  assert.match(api, /agreement: \{ present: boolean; basis: CloseoutAgreementBasis \| null; sourceId: string \| null \}/);
+  assert.match(api, /unpaidBalance: number/);
+  assert.match(api, /warnings: CloseoutWarning\[\]/);
   assert.match(api, /acceptedProposal: \{ status: "present" \| "missing" \| "not_applicable"; proposalId: string \| null \}/);
   assert.match(api, /missing: string\[\]/);
   assert.match(api, /completedAt: string \| null/);
@@ -223,4 +226,18 @@ test("closeout data tracks each request's availability instead of collapsing fai
   // ones: an empty list from a successful fetch still says so.
   assert.match(source, /No punch items yet\./);
   assert.match(source, /No warranty recorded for this project/);
+});
+
+test("unpaid balance warns with a required acknowledgement instead of blocking closeout", async () => {
+  const forms = await read(formsUrl);
+  const actions = await read(actionsUrl);
+  const source = await read(workspaceUrl);
+  const api = await read(apiUrl);
+  assert.match(forms, /Unpaid balance:/);
+  assert.match(forms, /name="acknowledgeUnpaidBalance" required/);
+  assert.match(forms, /recorded as the override/);
+  assert.match(actions, /acknowledgeUnpaidBalance/);
+  assert.match(source, /unpaidBalance=\{checklist\.finalInvoice\.unpaidBalance/);
+  assert.match(api, /completed_job: "Completed job — no contract on this job"/);
+  assert.match(api, /state: !checklist\.finalInvoice\.present \? "not_applicable" : unpaidBalance > 0 \? "warning" : "present"/);
 });

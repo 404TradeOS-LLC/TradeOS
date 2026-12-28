@@ -221,18 +221,25 @@ describe("S069 closeout and warranty workspace certification (live PostgreSQL)",
     expect(warranty.sourceType).toBe("contract");
     expect(warranty.coverageText).toBe("One-year workmanship coverage per the signed contract.");
 
-    // Ready requires the checklist (completed job, signed contract, final
-    // invoice, accepted proposal, zero open punch items) — all present.
+    // Ready requires the checklist (completed job, agreement basis, final
+    // invoice, zero open punch items) — all present. The sent invoice is
+    // unpaid, so readiness carries the explicit warning and both
+    // transitions acknowledge it (recorded as an override, not a block).
     const ready = await runWithDatabaseSession(app, staffAuth, () =>
-      service.markCloseoutReady(projectA, orgA, staffUser, "admin"),
+      service.markCloseoutReady(projectA, orgA, staffUser, "admin", { acknowledgeUnpaidBalance: true }),
     );
     expect(ready.closeout.status).toBe("ready");
     expect(ready.checklist.ready).toBe(true);
+    expect(ready.checklist.warnings).toEqual([
+      expect.objectContaining({ code: "unpaid_balance", amount: 2450 }),
+    ]);
     expect(ready.closeout.completedById).toBe(staffUser);
 
     const handedOff = await runWithDatabaseSession(app, staffAuth, () =>
-      service.markCloseoutHandedOff(projectA, orgA, staffUser, "admin"),
+      service.markCloseoutHandedOff(projectA, orgA, staffUser, "admin", { acknowledgeUnpaidBalance: true }),
     );
+    // Handoff advances the project itself to completed.
+    expect((await admin.project.findUniqueOrThrow({ where: { id: projectA } })).status).toBe("completed");
     expect(handedOff.status).toBe("handed_off");
     expect(handedOff.handedOffById).toBe(staffUser);
 
@@ -414,12 +421,12 @@ describe("S069 closeout and warranty workspace certification (live PostgreSQL)",
         service.createCloseoutForProject({ orgId: orgA, projectId: projectB, actorUserId: staffUser }),
       );
       await runWithDatabaseSession(app, staffAuth, () =>
-        service.markCloseoutReady(projectB, orgA, staffUser, "admin"),
+        service.markCloseoutReady(projectB, orgA, staffUser, "admin", { acknowledgeUnpaidBalance: true }),
       );
 
       const attempts = await Promise.allSettled([
-        runWithDatabaseSession(app, staffAuth, () => service.markCloseoutHandedOff(projectB, orgA, staffUser, "admin")),
-        runWithDatabaseSession(app, staffAuth, () => service.markCloseoutHandedOff(projectB, orgA, staffUser, "admin")),
+        runWithDatabaseSession(app, staffAuth, () => service.markCloseoutHandedOff(projectB, orgA, staffUser, "admin", { acknowledgeUnpaidBalance: true })),
+        runWithDatabaseSession(app, staffAuth, () => service.markCloseoutHandedOff(projectB, orgA, staffUser, "admin", { acknowledgeUnpaidBalance: true })),
       ]);
       expect(attempts.filter((attempt) => attempt.status === "fulfilled")).toHaveLength(1);
       const rejected = attempts.filter((attempt) => attempt.status === "rejected");

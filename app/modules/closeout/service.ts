@@ -5,9 +5,13 @@ import { ActivityTimelineService } from "../intelligence/service";
 import type { IntelligenceEntityType } from "../intelligence/types";
 import { getDocumentBrand } from "../documents/branding";
 import { renderCloseoutFrameHtml, renderWarrantyFrameHtml } from "../documents/templates";
+import { normalizeEstimateStatus, normalizeInvoiceStatus, normalizeProposalStatus } from "../../domain/contracts";
+import { calculateInvoiceFinancials } from "../invoices/presentation";
 import {
   CloseoutChecklist,
   CloseoutDocumentData,
+  CloseoutTransitionOptions,
+  CloseoutWarning,
   CreateCloseoutInput,
   CreatePunchItemInput,
   CreateWarrantyRecordInput,
@@ -28,7 +32,8 @@ import {
  * ApiError 404/409 guards, and attributable ActivityTimelineService events
  * for creates and transitions. No method here writes a Contract, Proposal,
  * Invoice, or Estimate row — closeout records are new, attributable
- * records; historical snapshots are read, never rewritten.
+ * records; historical snapshots are read, never rewritten. The one
+ * project write is handoff advancing the project status to completed.
  *
  * Roles (reused permission strings only — see the controller): reads and
  * punch/warranty writes ride `crm.read` / `crm.write`; punch resolve is
@@ -303,7 +308,13 @@ export class CloseoutService {
     return { closeout: toCloseoutDTO(row), checklist: await this.computeChecklist(projectId, orgId, options) };
   }
 
-  async markCloseoutReady(projectId: string, orgId?: string, actorUserId?: string, actorRole?: string): Promise<GetCloseoutResult> {
+  async markCloseoutReady(
+    projectId: string,
+    orgId?: string,
+    actorUserId?: string,
+    actorRole?: string,
+    options?: CloseoutTransitionOptions,
+  ): Promise<GetCloseoutResult> {
     const existing = await prisma.projectCloseout.findFirst({ where: { projectId, ...(orgId ? { orgId } : {}) } });
     if (!existing) throw new ApiError(404, `Project ${projectId} has no closeout`);
     if (!isManagerRole(actorRole)) throw new ApiError(403, "Only a manager can mark a closeout ready");
@@ -314,6 +325,7 @@ export class CloseoutService {
     if (!checklist.ready) {
       throw new ApiError(409, `Closeout is not ready: missing ${checklist.missing.join(", ")}`);
     }
+    const unpaidBalanceOverride = requireUnpaidBalanceAcknowledgement(checklist, options, actorUserId);
     const row = await prisma.projectCloseout.update({
       where: { id: existing.id },
       data: { status: "ready", completedAt: new Date(), completedById: actorUserId ?? existing.completedById },
@@ -326,12 +338,26 @@ export class CloseoutService {
       eventType: "project_closeout.ready",
       title: `Closeout ready for project ${projectId}`,
       actorUserId,
-      metadata: { projectId: ready.projectId, jobId: ready.jobId, previousStatus: "draft", newStatus: "ready" },
+      metadata: {
+        projectId: ready.projectId,
+        jobId: ready.jobId,
+        previousStatus: "draft",
+        newStatus: "ready",
+        agreementBasis: checklist.agreement.basis,
+        warnings: checklist.warnings,
+        unpaidBalanceOverride,
+      },
     });
     return { closeout: ready, checklist };
   }
 
-  async markCloseoutHandedOff(projectId: string, orgId?: string, actorUserId?: string, actorRole?: string): Promise<ProjectCloseoutDTO> {
+  async markCloseoutHandedOff(
+    projectId: string,
+    orgId?: string,
+    actorUserId?: string,
+    actorRole?: string,
+    options?: CloseoutTransitionOptions,
+  ): Promise<ProjectCloseoutDTO> {
     const existing = await prisma.projectCloseout.findFirst({ where: { projectId, ...(orgId ? { orgId } : {}) } });
     if (!existing) throw new ApiError(404, `Project ${projectId} has no closeout`);
     if (!isManagerRole(actorRole)) throw new ApiError(403, "Only a manager can hand off a closeout");
@@ -352,6 +378,7 @@ export class CloseoutService {
     if (!checklist.ready) {
       throw new ApiError(409, `Closeout is not ready: missing ${checklist.missing.join(", ")}`);
     }
+    const unpaidBalanceOverride = requireUnpaidBalanceAcknowledgement(checklist, options, actorUserId);
     const write = await prisma.projectCloseout.updateMany({
       where: {
         id: existing.id,
@@ -376,6 +403,18 @@ export class CloseoutService {
       }
       throw new ApiError(409, "Closeout is no longer ready");
     }
+    // Handoff is the terminal closeout step, so the project itself
+    // advances to completed in the same request transaction. A project
+    // already completed (or archived/lost) is left exactly as it is —
+    // handoff never resurrects an archived project.
+    const projectAdvance = await prisma.project.updateMany({
+      where: {
+        id: projectId,
+        ...(orgId ? { orgId } : {}),
+        status: { notIn: ["completed", "complete", "warranty", "archived", "lost"] },
+      },
+      data: { status: "completed" },
+    });
     const row = await prisma.projectCloseout.findFirst({ where: { id: existing.id } });
     if (!row) throw new ApiError(404, `Project ${projectId} has no closeout`);
     const handedOff = toCloseoutDTO(row);
@@ -386,7 +425,16 @@ export class CloseoutService {
       eventType: "project_closeout.handed_off",
       title: `Closeout handed off for project ${projectId}`,
       actorUserId,
-      metadata: { projectId: handedOff.projectId, jobId: handedOff.jobId, previousStatus: "ready", newStatus: "handed_off" },
+      metadata: {
+        projectId: handedOff.projectId,
+        jobId: handedOff.jobId,
+        previousStatus: "ready",
+        newStatus: "handed_off",
+        agreementBasis: checklist.agreement.basis,
+        warnings: checklist.warnings,
+        unpaidBalanceOverride,
+        projectStatusAdvancedTo: projectAdvance.count > 0 ? "completed" : null,
+      },
     });
     return handedOff;
   }
@@ -419,40 +467,127 @@ export class CloseoutService {
   }
 
   /**
-   * The readiness checklist. A signed contract is present when a Contract
-   * has signedAt set (the stored status vocabulary keeps the legacy
-   * `pending_signature` value until sign(), so signedAt is the reliable
-   * signal — see ContractsService.sign()). A final invoice is present
-   * when any non-draft Invoice exists. An accepted proposal is present
-   * when one is accepted, and not_applicable when the project has no
-   * proposal at all. Ready requires a completed job, every applicable
-   * artifact present, and zero open punch items.
+   * The readiness checklist.
+   *
+   * Agreement evidence (audit finding 4): a signed contract is NOT
+   * required unconditionally — small jobs routinely run on an accepted
+   * proposal, an approved estimate, or no paperwork at all. Any of
+   * those, or the completed job itself, is a sufficient basis; the
+   * checklist names which basis applies instead of blocking on a
+   * contract that was never part of the job. A signed contract is
+   * present when a Contract has signedAt set (the stored status
+   * vocabulary keeps the legacy `pending_signature` value until sign(),
+   * so signedAt is the reliable signal — see ContractsService.sign()).
+   *
+   * A final invoice is present when a non-draft, non-voided Invoice
+   * exists. Payment is checked, not assumed: the unpaid balance across
+   * every such invoice (recorded payments net of succeeded refunds,
+   * via calculateInvoiceFinancials) surfaces as an explicit warning.
+   * The warning does not make the checklist unready — small-job reality
+   * is that handoff sometimes precedes final payment — but the
+   * ready/handoff transitions require an explicit acknowledgement and
+   * record the override on the activity event.
+   *
+   * Ready requires a completed job, agreement evidence, a final
+   * invoice, and zero open punch items.
    */
   async computeChecklist(projectId: string, orgId?: string, options?: CloseoutPortalOptions): Promise<CloseoutChecklist> {
     const orgScope = orgId ? { orgId } : {};
-    const [completedJobIds, signedContracts, finalInvoices, proposals, openPunchCount] = await Promise.all([
+    const projectScope = orgId ? { orgId } : undefined;
+    const [completedJobIds, signedContracts, invoices, proposals, estimates, openPunchCount] = await Promise.all([
       this.completedJobIds(projectId, orgId, options?.portalCustomerId),
-      prisma.contract.findMany({ where: { projectId, signedAt: { not: null }, project: orgId ? { orgId } : undefined }, select: { id: true } }),
-      prisma.invoice.findMany({ where: { projectId, status: { not: "draft" }, project: orgId ? { orgId } : undefined }, select: { id: true } }),
-      prisma.proposal.findMany({ where: { projectId, project: orgId ? { orgId } : undefined }, select: { id: true, status: true } }),
+      prisma.contract.findMany({ where: { projectId, signedAt: { not: null }, project: projectScope }, select: { id: true } }),
+      prisma.invoice.findMany({
+        where: { projectId, project: projectScope },
+        orderBy: { invoiceNumber: "asc" },
+        select: {
+          id: true,
+          invoiceNumber: true,
+          status: true,
+          amount: true,
+          payments: {
+            where: { status: "recorded" },
+            select: {
+              amount: true,
+              refunds: { where: { status: "succeeded" }, select: { amountCents: true, status: true } },
+            },
+          },
+        },
+      }),
+      prisma.proposal.findMany({ where: { projectId, project: projectScope }, select: { id: true, status: true } }),
+      prisma.estimate.findMany({ where: { projectId, project: projectScope }, select: { id: true, status: true } }),
       prisma.punchItem.count({ where: { projectId, ...orgScope, status: { in: ["open", "in_progress"] } } }),
     ]);
     const completedJobs = completedJobIds.map((id) => ({ id }));
-    const acceptedProposal = proposals.find((proposal) => proposal.status === "accepted");
+    const acceptedProposal = proposals.find((proposal) => normalizeProposalStatus(proposal.status) === "accepted");
     const acceptedStatus = acceptedProposal ? "present" : proposals.length === 0 ? "not_applicable" : "missing";
+    const approvedEstimate = estimates.find((estimate) => normalizeEstimateStatus(estimate.status) === "approved");
+    const estimateStatus = approvedEstimate ? "present" : estimates.length === 0 ? "not_applicable" : "missing";
+
+    const agreement: CloseoutChecklist["agreement"] = signedContracts.length
+      ? { present: true, basis: "signed_contract", sourceId: signedContracts[0].id }
+      : acceptedProposal
+        ? { present: true, basis: "accepted_proposal", sourceId: acceptedProposal.id }
+        : approvedEstimate
+          ? { present: true, basis: "approved_estimate", sourceId: approvedEstimate.id }
+          : completedJobs.length
+            ? { present: true, basis: "completed_job", sourceId: completedJobs[0].id }
+            : { present: false, basis: null, sourceId: null };
+
+    const billableInvoices = invoices.filter((invoice) => {
+      const status = normalizeInvoiceStatus(invoice.status);
+      return status !== "draft" && status !== "voided";
+    });
+    const finalInvoiceRow = billableInvoices[billableInvoices.length - 1] ?? null;
+    let unpaidBalance = 0;
+    let paidAmount = 0;
+    const unpaidInvoiceIds: string[] = [];
+    for (const invoice of billableInvoices) {
+      const financials = calculateInvoiceFinancials(invoice.amount, invoice.status, invoice.payments ?? []);
+      paidAmount += financials.paidAmount;
+      if (financials.balanceDue > 0) {
+        unpaidBalance += financials.balanceDue;
+        unpaidInvoiceIds.push(invoice.id);
+      }
+    }
+    unpaidBalance = Number(unpaidBalance.toFixed(2));
+    paidAmount = Number(paidAmount.toFixed(2));
+
+    const warnings: CloseoutWarning[] =
+      unpaidBalance > 0
+        ? [
+            {
+              code: "unpaid_balance",
+              message: `Unpaid balance of $${unpaidBalance.toFixed(2)} remains on ${unpaidInvoiceIds.length} invoice${unpaidInvoiceIds.length === 1 ? "" : "s"}.`,
+              amount: unpaidBalance,
+              invoiceIds: unpaidInvoiceIds,
+            },
+          ]
+        : [];
+
     const missing: string[] = [];
     if (!completedJobs.length) missing.push("completed job");
-    if (!signedContracts.length) missing.push("signed contract");
-    if (!finalInvoices.length) missing.push("final invoice");
-    if (acceptedStatus === "missing") missing.push("accepted proposal");
+    if (!agreement.present) missing.push("agreement or completed job");
+    if (!finalInvoiceRow) missing.push("final invoice");
     if (openPunchCount > 0) missing.push(`open punch items (${openPunchCount})`);
     return {
       completedJobs: { count: completedJobs.length, ids: completedJobs.map((job) => job.id) },
       signedContract: { present: signedContracts.length > 0, contractId: signedContracts[0]?.id ?? null },
-      finalInvoice: { present: finalInvoices.length > 0, invoiceId: finalInvoices[0]?.id ?? null },
+      agreement,
+      finalInvoice: {
+        present: finalInvoiceRow !== null,
+        invoiceId: finalInvoiceRow?.id ?? null,
+        status: finalInvoiceRow ? normalizeInvoiceStatus(finalInvoiceRow.status) : null,
+        amount: finalInvoiceRow ? Number(finalInvoiceRow.amount) : 0,
+        paidAmount,
+        unpaidBalance,
+        unpaidInvoiceIds,
+      },
       acceptedProposal: { status: acceptedStatus, proposalId: acceptedProposal?.id ?? null },
+      acceptedEstimate: { status: estimateStatus, estimateId: approvedEstimate?.id ?? null },
       openPunchCount,
       missing,
+      warnings,
       ready: missing.length === 0,
     };
   }
@@ -615,6 +750,8 @@ export class CloseoutService {
     if (signedContracts.length) handoffDocuments.push("Signed contract");
     if (checklist.finalInvoice.present) handoffDocuments.push("Final invoice");
     if (checklist.acceptedProposal.status === "present") handoffDocuments.push("Accepted proposal");
+    if (checklist.acceptedEstimate.status === "present") handoffDocuments.push("Approved estimate");
+    if (checklist.agreement.basis === "completed_job") handoffDocuments.push("Job completion record");
     for (const warranty of warranties) handoffDocuments.push(`Warranty: ${warranty.title}`);
     const closeoutSummary = [
       `Closeout for ${project.name}: ${completedJobCount} completed job${completedJobCount === 1 ? "" : "s"},`,
@@ -749,6 +886,29 @@ export class CloseoutService {
       metadata: input.metadata,
     });
   }
+}
+
+/**
+ * Unpaid balance is a warning with an explicit override, never a hard
+ * block and never silent: when the checklist carries the warning, the
+ * transition proceeds only with `acknowledgeUnpaidBalance`, and the
+ * returned record is stamped on the activity event so who overrode
+ * what amount, on which invoices, is attributable afterwards.
+ */
+function requireUnpaidBalanceAcknowledgement(
+  checklist: CloseoutChecklist,
+  options: CloseoutTransitionOptions | undefined,
+  actorUserId?: string,
+): { amount: number; invoiceIds: string[]; acknowledgedBy: string | null } | null {
+  const warning = checklist.warnings.find((entry) => entry.code === "unpaid_balance");
+  if (!warning) return null;
+  if (!options?.acknowledgeUnpaidBalance) {
+    throw new ApiError(
+      409,
+      `Closeout has an unpaid balance of $${warning.amount.toFixed(2)}. Acknowledge the unpaid balance to proceed — it will be recorded as an override.`,
+    );
+  }
+  return { amount: warning.amount, invoiceIds: warning.invoiceIds, acknowledgedBy: actorUserId ?? null };
 }
 
 function toPunchDTO(row: {

@@ -683,7 +683,9 @@ Change-order reads require `billing.read`; all change-order mutations, including
 Mounted at `/api/v1/closeout` (`app/backend/routes/closeout.routes.ts`,
 `app/modules/closeout/service.ts`). No new permission is introduced: reads
 and punch/warranty writes reuse `crm.read` / `crm.write`, and no closeout
-operation writes a Contract, Proposal, Invoice, or Estimate row.
+operation writes a Contract, Proposal, Invoice, or Estimate row. The one
+project write is handoff advancing the project status to `completed`
+(already-completed/archived projects are left untouched).
 
 - Project closeout (one row per project; created at field completion):
   - `POST /projects/:projectId/closeout` — `crm.write`. Body `{ notes? }`.
@@ -692,20 +694,34 @@ operation writes a Contract, Proposal, Invoice, or Estimate row.
     closeout.
   - `GET /projects/:projectId/closeout` — `crm.read`. Returns
     `{ closeout, checklist }`; the checklist is computed at read time
-    (completed job, signed contract, final invoice, accepted proposal,
-    open punch count, `missing[]`, `ready`).
+    (completed job, agreement basis, final invoice with payment balance,
+    open punch count, `missing[]`, `warnings[]`, `ready`). A signed
+    contract is not required: an accepted proposal, an approved
+    estimate, or the completed job itself each suffice as the agreement
+    basis (contract-less small jobs), and the checklist names which
+    basis applies. The final invoice must be non-draft and non-voided;
+    any unpaid balance across such invoices (recorded payments net of
+    succeeded refunds) is a `warnings[]` entry — it does not block
+    readiness.
   - `POST /projects/:projectId/closeout/ready` — `crm.write` + manager role
-    (`owner` / `admin` / `dispatcher`). `409` unless the closeout is
-    `draft` with a ready checklist. Stamps `completedAt` /
+    (`owner` / `admin` / `dispatcher`). Body
+    `{ acknowledgeUnpaidBalance? }`. `409` unless the closeout is
+    `draft` with a ready checklist; when an unpaid balance remains,
+    `409` naming the balance unless the body acknowledges it, and the
+    acknowledgement is recorded as `unpaidBalanceOverride` on the
+    `project_closeout.ready` activity event. Stamps `completedAt` /
     `completedById`.
   - `POST /projects/:projectId/closeout/handoff` — `crm.write` + manager
-    role. `409` unless the closeout is `ready`. Stamps `handedOffAt` /
+    role. Body `{ acknowledgeUnpaidBalance? }` (same unpaid-balance
+    warning/override rule as ready). `409` unless the closeout is
+    `ready`. Stamps `handedOffAt` /
     `handedOffById`. Handoff rechecks the readiness checklist first (for
     the detailed `409`), and the write itself is conditional in a single
     statement — still `ready` and no `open` / `in_progress` punch item —
     so a punch item reopened or created between the recheck and the
     write makes the write match zero rows and the handoff `409`s instead
-    of landing with an open punch item.
+    of landing with an open punch item. A landed handoff also advances
+    the project status to `completed`.
   - `GET /projects/:projectId/closeout/document` — `crm.read`. Serves the
     closeout packet as `text/html` (`Content-Disposition: inline`), the
     rendered closeout frame with each rendered warranty frame's page
