@@ -161,6 +161,39 @@ export function freshnessInDays(sourceDate: string, now: Date = new Date()): num
   return Math.floor(diffMs / 86_400_000);
 }
 
+/** AIE-003 D1: supplier material prices are current for 90 days. */
+export const CATALOG_MATERIAL_PRICE_CURRENT_DAYS = 90;
+
+/** AIE-003 D2 label, matching the backend resolver's stale wording. */
+export const CATALOG_STALE_PRICE_LABEL =
+  "Stale price — unverified reference data, confirm before quoting";
+
+export type CatalogPriceAge =
+  | { state: "current"; ageDays: number }
+  | { state: "stale"; ageDays: number }
+  | { state: "unknown"; ageDays: null };
+
+/**
+ * Age verdict for a stored catalog Material price, from its recorded
+ * lastPriceUpdate (ISO date or datetime). This only ever *downgrades*:
+ * a price older than the D1 90-day material window, or with no usable
+ * date, must carry the D2 stale label instead of reading as current.
+ * It never upgrades supplier/date facts into a verified/current claim.
+ */
+export function catalogPriceAge(
+  lastPriceUpdate: string | null,
+  now: Date = new Date(),
+): CatalogPriceAge {
+  if (!lastPriceUpdate) return { state: "unknown", ageDays: null };
+  const updated = new Date(lastPriceUpdate);
+  if (Number.isNaN(updated.getTime())) return { state: "unknown", ageDays: null };
+  const ageDays = Math.floor((now.getTime() - updated.getTime()) / 86_400_000);
+  if (ageDays < 0) return { state: "unknown", ageDays: null };
+  return ageDays > CATALOG_MATERIAL_PRICE_CURRENT_DAYS
+    ? { state: "stale", ageDays }
+    : { state: "current", ageDays };
+}
+
 export function freshnessLabel(sourceDate: string, now: Date = new Date()): string {
   const days = freshnessInDays(sourceDate, now);
   if (days === null) return "Unknown";

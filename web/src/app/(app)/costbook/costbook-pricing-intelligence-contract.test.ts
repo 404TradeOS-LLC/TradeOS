@@ -41,7 +41,7 @@ test("ordinary Material rows expose stored price supplier and lastPriceUpdate on
   assert.doesNotMatch(source, /freshnessLabel|provenanceStatus|confidence=/);
 });
 
-test("catalog provenance never upgrades supplier/date facts into a trust verdict", async () => {
+test("catalog provenance never upgrades supplier/date facts into a trust verdict, but downgrades stale prices with the D2 label", async () => {
   const source = await readSource("../../../components/costbook/pricing-provenance.tsx");
   const catalogStart = source.indexOf('if (props.mode === "catalog")');
   const researchStart = source.indexOf('data-pricing-provenance="research"');
@@ -55,6 +55,11 @@ test("catalog provenance never upgrades supplier/date facts into a trust verdict
   assert.match(catalogBranch, /No supplier recorded/);
   assert.match(catalogBranch, /No price-update date recorded/);
   assert.doesNotMatch(catalogBranch, /provenanceLabel|freshnessLabel|props\.confidence|HIGH|verified price/);
+  // AIE-003 D1/D2 downgrade: aged or undated stored prices carry the stale
+  // label so they never read as current; this is a warning, not a verdict
+  // upgrade, so the bans above still hold.
+  assert.match(catalogBranch, /catalogPriceAge\(props\.lastPriceUpdate\)/);
+  assert.match(catalogBranch, /CATALOG_STALE_PRICE_LABEL/);
 });
 
 test("Research Review keeps the richer evidence contract and human governance", async () => {

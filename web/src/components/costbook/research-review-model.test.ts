@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  CATALOG_STALE_PRICE_LABEL,
+  catalogPriceAge,
   formatPriceDelta,
   freshnessInDays,
   freshnessLabel,
@@ -124,4 +126,21 @@ test("stale research is labelled in plain language", () => {
   assert.equal(freshnessLabel("2026-09-11", now), "1 day old");
   assert.equal(freshnessLabel("2026-06-01", now), "103 days old");
   assert.equal(freshnessLabel("2024-01-01", now), "Over 2 years old");
+});
+
+test("catalog price age: within the D1 90-day window reads current, past it stale", () => {
+  const now = new Date("2026-12-27T00:00:00.000Z");
+  assert.deepEqual(catalogPriceAge("2026-12-20T00:00:00.000Z", now), { state: "current", ageDays: 7 });
+  assert.deepEqual(catalogPriceAge("2026-09-28T00:00:00.000Z", now), { state: "current", ageDays: 90 });
+  assert.deepEqual(catalogPriceAge("2026-09-27T00:00:00.000Z", now), { state: "stale", ageDays: 91 });
+  // The Dec 12-13 lapsed brand lines (observed mid-September) are stale in January.
+  assert.equal(catalogPriceAge("2026-09-14T00:00:00.000Z", new Date("2027-01-15T00:00:00.000Z")).state, "stale");
+});
+
+test("catalog price age: missing, unparseable, or future dates are unknown, never current", () => {
+  const now = new Date("2026-12-27T00:00:00.000Z");
+  assert.deepEqual(catalogPriceAge(null, now), { state: "unknown", ageDays: null });
+  assert.deepEqual(catalogPriceAge("not-a-date", now), { state: "unknown", ageDays: null });
+  assert.deepEqual(catalogPriceAge("2027-01-01T00:00:00.000Z", now), { state: "unknown", ageDays: null });
+  assert.match(CATALOG_STALE_PRICE_LABEL, /unverified reference data, confirm before quoting/);
 });
