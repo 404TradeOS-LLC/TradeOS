@@ -357,8 +357,11 @@ export const loadTodayData = cache(async (includeRecentUnsigned = false): Promis
       { id: "active-jobs", label: field ? "My active jobs" : "Active jobs", value: summaryValue?.activeJobs ?? null, href: field ? "/field" : "/dispatch", helper: summaryValue?.scope.source === "assigned_only" ? "Assigned jobs only" : "Organization operational summary", helperScope: summaryValue?.scope.source === "assigned_only" },
       { id: "people", label: "People scheduled", value: todayJobsComplete ? people : null, href: field ? "/field" : "/dispatch?scheduled=today", helper: "Distinct assigned people on today's active jobs; crew groups are unavailable" },
       { id: "tasks-due", label: "Tasks due today", value: dueTasks, href: "/dashboard/work", helper: field ? "Shared tasks on your assigned active jobs; stored due day" : "Open tasks due on the organization's local day", helperScope: field },
-      { id: "attention", label: "Needs you", value: attentionUnavailable ? null : rows.length, href: "/dashboard/needs-you", helper: attentionUnavailable ? "Some sources are unavailable or only partially loaded" : "Unresolved actions in accessible queues" },
-      { id: "approvals", label: "Pending approvals", value: approvals, href: owner ? "/athena/approvals" : "/dashboard/needs-you", helper: owner ? "Unexpired pending Athena approvals" : "Owner/admin approval access required" },
+      // Stat cards are counts, not doors (Dec 27 pages audit: one Needs
+      // You door — the Today view switcher). These anchor to the Needs
+      // You panel on the overview instead of linking the queue page.
+      { id: "attention", label: "Needs you", value: attentionUnavailable ? null : rows.length, href: "/dashboard#needs-you-panel", helper: attentionUnavailable ? "Some sources are unavailable or only partially loaded" : "Unresolved actions in accessible queues" },
+      { id: "approvals", label: "Pending approvals", value: approvals, href: owner ? "/athena/approvals" : "/dashboard#needs-you-panel", helper: owner ? "Unexpired pending Athena approvals" : "Owner/admin approval access required" },
       { id: "conflicts", label: "Schedule conflicts", value: conflictsCount, href: manager ? "/dispatch?mode=week" : "/field", helper: manager ? "Distinct technician/job overlaps in the organization week" : "Dispatch access required" },
     ], attention: rows, work: work.sort((a, b) => (a.start || "z").localeCompare(b.start || "z")), upcoming: upcoming.sort((a, b) => (a.start || "z").localeCompare(b.start || "z")), progress, sources, athenaEnabled,
   };

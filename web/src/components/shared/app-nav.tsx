@@ -11,9 +11,9 @@ import {
   CalendarPlus,
   ChevronRight,
   Clock3,
+  ClipboardList,
   ClipboardPlus,
   ListChecks,
-  CircleAlert,
   FileText,
   LayoutGrid,
   MoreHorizontal,
@@ -59,12 +59,30 @@ const PRIMARY_NAV_LINKS: NavLink[] = [
   { href: "/estimates", label: "Estimates", shortLabel: "Estimates", icon: FileText },
 ];
 
+// Needs You deliberately has no entry here (Dec 27 pages audit): it is a
+// Today subview, and its one door is the Today view switcher
+// (today-experience.tsx). A second global entry here — plus the old
+// "View all" panel link — made three doors to the same queue.
 const SECONDARY_NAV_LINKS: NavLink[] = [
-  { href: "/dashboard/needs-you", label: "Needs You", shortLabel: "Needs You", icon: CircleAlert },
   { href: "/costbook", label: "Costbook", shortLabel: "Costbook", icon: BookOpen },
   { href: "/brand-studio", label: "Brand Studio", shortLabel: "Brand", icon: Palette },
   { href: "/settings", label: "Settings", shortLabel: "Settings", icon: Settings },
 ];
+
+// The field workspace (/field) had no nav entry at all (Dec 27 pages
+// audit) — reachable only from Today cards and deep links. It is
+// role-gated in the page itself to technician/owner/admin/dispatcher
+// (manager and unknown roles get a denial state), so the entry is
+// only rendered for those roles: never advertise a door that opens
+// onto "not available for your account".
+const FIELD_NAV_LINK: NavLink = {
+  href: "/field",
+  label: "Field",
+  shortLabel: "Field",
+  icon: ClipboardList,
+};
+
+const FIELD_NAV_ROLES = ["technician", "owner", "admin", "dispatcher"];
 
 const TEAM_TIME_NAV_LINK: NavLink = {
   href: "/team-time",
@@ -253,6 +271,9 @@ export function AppNav({
   const effectiveDispatchAttentionCount = clientDispatchAttentionCount ?? dispatchAttentionCount;
   const dispatchBadgeCount = Math.max(effectiveDispatchAttentionCount ?? 0, 0);
   const secondaryLinks = [
+    ...(currentRole != null && FIELD_NAV_ROLES.includes(currentRole)
+      ? [FIELD_NAV_LINK]
+      : []),
     ...SECONDARY_NAV_LINKS,
     ...(teamTimeEnabled ? [TEAM_TIME_NAV_LINK] : []),
     ...(betaReadinessVisible ? [BETA_READINESS_NAV_LINK] : []),

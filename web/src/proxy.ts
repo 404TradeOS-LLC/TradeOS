@@ -14,6 +14,7 @@ export const config = {
     "/crm/:path*",
     "/dashboard/:path*",
     "/dispatch/:path*",
+    "/estimates/:path*",
     "/finish-setup/:path*",
     "/field/:path*",
     "/onboarding/:path*",
