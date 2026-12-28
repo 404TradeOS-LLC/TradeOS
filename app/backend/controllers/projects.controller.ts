@@ -24,25 +24,6 @@ function toProjectDTO<T extends { status: string }>(project: T): T & { status: R
   };
 }
 
-const customerSchema = z.object({
-  orgId: z.guid().optional(),
-  name: z.string().min(1),
-  email: z.string().email().optional(),
-  phone: z.string().optional(),
-  address: z.string().optional(),
-  billingAddress: z.string().optional(),
-  notes: z.string().optional(),
-});
-
-const customerUpdateSchema = z.object({
-  name: z.string().min(1).optional(),
-  email: z.string().email().optional(),
-  phone: z.string().optional(),
-  address: z.string().optional(),
-  billingAddress: z.string().optional(),
-  notes: z.string().optional(),
-});
-
 const projectSchema = z.object({
   orgId: z.guid().optional(),
   customerId: z.guid().optional(),
@@ -187,52 +168,6 @@ function buildIntakeScopeText(...parts: Array<string | null | undefined>): strin
 function toMissingInfoStrings(missingInformation: ReturnType<typeof buildProjectIntake>["missingInformation"]): string[] {
   return missingInformation.map((item) => item.reason);
 }
-
-export const customersController = {
-  async list(req: Request, res: Response) {
-    requirePermissions(req, ["crm.read"]);
-    res.json(
-      await prisma.customer.findMany({ where: { orgId: requireOrgId(req), deletedAt: null }, orderBy: { name: "asc" } })
-    );
-  },
-  async create(req: Request, res: Response) {
-    requirePermissions(req, ["crm.write"]);
-    const auth = requireAuthContext(req);
-    const customer = await prisma.customer.create({ data: { ...customerSchema.parse(req.body), orgId: requireOrgId(req) } });
-    await activityService.record({
-      orgId: requireOrgId(req),
-      entityType: "customer",
-      entityId: customer.id,
-      eventType: "customer.created",
-      title: `Customer created: ${customer.name}`,
-      actorUserId: auth.userId,
-    });
-    res.status(201).json(customer);
-  },
-  async getById(req: Request, res: Response) {
-    requirePermissions(req, ["crm.read"]);
-    const row = await prisma.customer.findFirst({
-      where: { id: req.params.id, orgId: requireOrgId(req), deletedAt: null },
-      include: { projects: true },
-    });
-    if (!row) throw new ApiError(404, `Customer ${req.params.id} not found`);
-    res.json(row);
-  },
-  async update(req: Request, res: Response) {
-    requirePermissions(req, ["crm.write"]);
-    const body = customerUpdateSchema.parse(req.body);
-    const existing = await prisma.customer.findFirst({ where: { id: req.params.id, orgId: requireOrgId(req), deletedAt: null } });
-    if (!existing) throw new ApiError(404, `Customer ${req.params.id} not found`);
-    res.json(await prisma.customer.update({ where: { id: req.params.id }, data: body }));
-  },
-  async remove(req: Request, res: Response) {
-    requirePermissions(req, ["crm.write"]);
-    const existing = await prisma.customer.findFirst({ where: { id: req.params.id, orgId: requireOrgId(req), deletedAt: null } });
-    if (!existing) throw new ApiError(404, `Customer ${req.params.id} not found`);
-    await prisma.customer.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
-    res.status(204).send();
-  },
-};
 
 const projectListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),

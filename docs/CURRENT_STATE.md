@@ -101,6 +101,19 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Dead route cleanup — implemented on branch, not merged (2026-12-27)
+
+Branch `route-cleanup-dec27` deletes the two verified-unmounted legacy
+routers: `customersRouter` in `app/backend/routes/projects.routes.ts`
+(the mounted `/api/v1/customers` surface is the CRM router in
+`crm.routes.ts`) and the `jobsRouter` notes pair in
+`app/backend/routes/crm.routes.ts` (mounted job notes live in
+`jobs.routes.ts`), plus their dead controllers/schemas and the two
+UUID-sweep test mounts/cases that covered only the dead routers. No
+mounted route, contract, permission, or runtime behavior changes.
+Draft PR with `status:do-not-merge`; not merged or deployed while
+serving is paused.
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4

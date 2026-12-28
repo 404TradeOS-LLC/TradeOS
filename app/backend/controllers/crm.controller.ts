@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import { z } from "zod";
 import { CrmService } from "../../modules/crm/service";
 import { ActivityTimelineService } from "../../modules/intelligence/service";
-import { requireAuthContext, requireOrgAdmin, requireOrgId, requirePermissions, requireRoles } from "../requestContext";
+import { requireOrgAdmin, requireOrgId, requirePermissions, requireRoles } from "../requestContext";
 
 const service = new CrmService();
 const activityService = new ActivityTimelineService();
@@ -230,20 +230,6 @@ export const companyController = {
   async update(req: Request, res: Response) {
     requireOrgAdmin(req);
     res.json(await service.upsertCompanyProfile(requireOrgId(req), companyProfileSchema.parse(req.body)));
-  },
-};
-
-export const jobsController = {
-  async addNote(req: Request, res: Response) {
-    const auth = requireAuthContext(req);
-    const body = z.object({ body: z.string().trim().min(1).max(4000) }).parse(req.body);
-    res.status(201).json(
-      await service.createNote(requireOrgId(req), auth.userId, { entityType: "job", entityId: req.params.id, body: body.body })
-    );
-  },
-  async listNotes(req: Request, res: Response) {
-    requireRoles(req, ["owner", "dispatcher", "technician"]);
-    res.json(await service.listNotes(requireOrgId(req), "job", req.params.id));
   },
 };
 
