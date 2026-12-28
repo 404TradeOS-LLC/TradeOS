@@ -879,12 +879,13 @@ describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
     expect(deposit.paidCents).toBe(deposit.amountCents);
     expect(deposit.balanceCents).toBe(0);
     // Approved credit CO nets against the latest unbilled milestone;
-    // the adjustment row records $0/waived and is not unapplied cash.
+    // the adjustment row records the negative amount as void (plan
+    // totals exclude void) and is not unapplied cash.
     const credit = await service.appendChangeOrderAdjustment({
       projectId: "project-1", orgId: "org-1", changeOrderId: "co-credit", coNumber: 7, amount: -100,
     });
-    expect(credit?.amountCents).toBe(0);
-    expect(credit?.status).toBe("waived");
+    expect(credit?.amountCents).toBe(-10000);
+    expect(credit?.status).toBe("void");
     expect(credit?.unappliedCents).toBe(0);
     plan = await service.getBillingPlanForProject("project-1", "org-1");
     expect(plan!.milestones.find((row) => row.id === "milestone-2")?.amountCents).toBe(213152 - 10000);
@@ -1082,8 +1083,8 @@ describe("S102 gaps (lane B Dec 25): split, clear-defaults, fixed-date sweep, cr
     const credit = await service.appendChangeOrderAdjustment({
       projectId: "project-1", orgId: "org-1", changeOrderId: "co-credit", coNumber: 2, amount: -500,
     });
-    expect(credit?.amountCents).toBe(0);
-    expect(credit?.status).toBe("waived");
+    expect(credit?.amountCents).toBe(-50000);
+    expect(credit?.status).toBe("void");
     await expect(service.splitMilestone(credit!.id, "org-1", { firstAmountCents: 100 })).rejects.toMatchObject({ statusCode: 409 });
     await expect(service.billMilestone(credit!.id, "org-1", {})).rejects.toMatchObject({ statusCode: 409 });
     const plan = await service.getBillingPlanForProject("project-1", "org-1");

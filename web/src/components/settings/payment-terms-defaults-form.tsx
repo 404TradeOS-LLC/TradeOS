@@ -55,13 +55,13 @@ export function PaymentTermsDefaultsForm({ defaults, unavailable = false }: { de
         )}
         <form action={action} className="grid gap-4">
           <fieldset disabled={unavailable} className="grid gap-4">
-          <PaymentScheduleFields schedule={[]} terms={terms} />
-          {state?.error && (
+          <PaymentScheduleFields key={defaults ? "saved" : "cleared"} schedule={[]} terms={terms} />
+          {state?.error && !(clearState?.success && !defaults) && (
             <p className="text-sm text-destructive" role="alert">
               {state.error}
             </p>
           )}
-          {state?.success && (
+          {state?.success && !(clearState?.success && !defaults) && (
             <p className="text-sm text-muted-foreground" role="status">
               {state.success}
             </p>
@@ -73,12 +73,12 @@ export function PaymentTermsDefaultsForm({ defaults, unavailable = false }: { de
           </div>
           </fieldset>
         </form>
-        {clearState?.error && (
+        {clearState?.error && !(state?.success && defaults) && (
           <p className="mt-4 text-sm text-destructive" role="alert">
             {clearState.error}
           </p>
         )}
-        {clearState?.success && (
+        {clearState?.success && !(state?.success && defaults) && (
           <p className="mt-4 text-sm text-muted-foreground" role="status">
             {clearState.success}
           </p>

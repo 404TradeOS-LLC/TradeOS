@@ -144,7 +144,15 @@ export function ensureSpace(doc: any, needed: number): void {
  */
 export function repeatHeaderOnNewPages(doc: any, redraw: () => void): void {
   doc.on("pageAdded", () => {
+    // Preserve the interrupted content's text style: a page break
+    // inside a paragraph must continue in its original font/size/color,
+    // not the header's. doc.y (below the header) is kept explicitly —
+    // it is a JS cursor, not graphics state.
+    doc.save();
     redraw();
+    const y = doc.y;
+    doc.restore();
+    doc.y = y;
   });
 }
 

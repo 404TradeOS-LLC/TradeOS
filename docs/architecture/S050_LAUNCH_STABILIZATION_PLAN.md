@@ -22,13 +22,17 @@ decision, or touches production.
    exact-release GO/CONDITIONAL GO (checklist step 10), and the Dec 1
    receipts (identity/provisioning confirmation, same-org-only access
    check, guided exercise, support-path acknowledgement; steps
-   8/11–15). Each row is populated or formally reconciled in that
+   8/11–15), plus the confirming `rc-smoke` dispatch from `main` after
+   the repair merges (execution record step 6). Each row is populated
+   or formally reconciled in that
    record, then a governance PR marks S048 DONE. General dogfooding
    permission does not supply these receipts.
 2. **READY slot free.** S094 is the sole `READY` sprint; the
    sprint-state validator enforces one READY. S050 promotion waits for
-   S094 to leave READY (IN_REVIEW/DONE) or an explicit re-sequencing
-   decision recorded in the backlog. Note S097/S102 are also
+   S094 to leave READY (IN_REVIEW/DONE); a re-sequencing decision alone
+   does not free the slot — the promotion PR must also change S094's
+   status in the same change, or the validator rejects two READY
+   sprints. Note S097/S102 are also
    dependency-eligible and higher-numbered; backlog order governs
    unless Billy re-sequences.
 
@@ -88,7 +92,11 @@ decision SHA. Dispatch sequentially (shared TEST Org); confirm staging
 SHA, `BETA_RC_DEPLOYMENT_SHA`, deployment-guard count, and the
 nine-file staging delta before dispatch; rc-smoke `smoke_tenant_label`
 must pair with the `BETA_RC_SMOKE_*` identity, not blindly the TEST Org
-label. Exact dispatch inputs are the ones enumerated in this paragraph; no external packet is required. Any
+label. Dispatch inputs: `base_url` is the approved non-production
+staging deployment URL for the exact launch-candidate SHA (from the
+deployment record, never production), `smoke_tenant_label` pairs with
+the `BETA_RC_SMOKE_*` identity, `expected_sha` is the launch-candidate
+SHA, and `require_sha_correlation=true`. Any
 launch-critical fix needs focused tests + exact-head CI, and
 re-evidence at the new staging SHA if it touches a certified workflow.
 Evidence-script traps apply (CSS-uppercased `innerText`,

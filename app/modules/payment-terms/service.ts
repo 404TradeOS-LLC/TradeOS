@@ -634,9 +634,13 @@ export class PaymentTermsService {
   /** Row lock serializing milestone transitions (bill/mark-due/waive). */
   private async lockBillingPlan(planId: string): Promise<void> {
     if (typeof this.db.$queryRaw !== "function") return;
+    // Advisory transaction lock, not SELECT ... FOR UPDATE: the
+    // technician UPDATE policy on billing_plans requires job_id IS
+    // NULL, so a row lock silently acquires nothing for a technician
+    // completing a job on an already-linked plan. The advisory lock
+    // serializes plan state for every role without widening RLS.
     await this.db.$queryRaw(Prisma.sql`
-      SELECT id FROM public.billing_plans
-      WHERE id = CAST(${planId} AS uuid) FOR UPDATE
+      SELECT pg_advisory_xact_lock(hashtextextended(${`billing-plan:${planId}`}, 0))
     `);
   }
 
@@ -1054,8 +1058,14 @@ export class PaymentTermsService {
         where: { changeOrderId: input.changeOrderId },
       });
       if (existing) return this.milestoneDTO(existing);
-      // Re-read milestones under the lock; the pre-lock include may be
-      // stale against a concurrent split.
+      // Lock every milestone row before re-reading: billing locks only
+      // the milestone, so the plan lock alone does not serialize a
+      // credit against a concurrent billMilestone of an eligible row.
+      for (const row of [...plan.milestones].sort((a, b) => a.id.localeCompare(b.id))) {
+        await this.lockMilestone(row.id);
+      }
+      // Re-read milestones under the locks; the pre-lock include may be
+      // stale against a concurrent split or billing.
       const lockedPlan = await this.db.billingPlan.findFirst({
         where: { id: plan.id, orgId: input.orgId },
         include: { milestones: true },
@@ -1066,9 +1076,11 @@ export class PaymentTermsService {
         // milestones (latest first) so the customer is actually billed
         // less — an unapplied negative row would display a lower plan
         // total while positive milestones still bill in full. The
-        // adjustment row itself is recorded at $0/waived for the 1:1
-        // change-order link and idempotency. A credit larger than the
-        // unbilled balance is refused, never silently dropped.
+        // The adjustment row keeps the negative amount with status
+        // void (plan totals exclude void rows; amount_cents <> 0 is a
+        // database constraint, so no zero-valued rows anywhere). A
+        // credit larger than the eligible unbilled balance is refused,
+        // never silently dropped.
         let remainingCredit = -amountCents;
         const eligible = milestones
           .filter(
@@ -1098,8 +1110,10 @@ export class PaymentTermsService {
             data:
               reduced === 0
                 ? {
-                    amountCents: BigInt(0),
-                    status: "waived",
+                    // Fully covered: void with the original amount
+                    // retained (zero would violate amount_cents <> 0;
+                    // plan totals exclude void rows).
+                    status: "void",
                     waiveReason: `Covered by credit change order #${input.coNumber}`,
                   }
                 : { amountCents: BigInt(reduced) },
@@ -1115,9 +1129,9 @@ export class PaymentTermsService {
           sortOrder: nextSort,
           kind: "milestone",
           label: `Change order #${input.coNumber}`,
-          amountCents: BigInt(amountCents < 0 ? 0 : amountCents),
+          amountCents: BigInt(amountCents),
           dueTrigger: "manual",
-          status: amountCents < 0 ? "waived" : "scheduled",
+          status: amountCents < 0 ? "void" : "scheduled",
           waiveReason:
             amountCents < 0
               ? `Credit applied to unbilled milestones (change order #${input.coNumber})`
