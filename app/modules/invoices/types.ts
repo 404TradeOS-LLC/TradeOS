@@ -40,6 +40,28 @@ export interface InvoiceLineItemInput {
   lineTotal?: number;
 }
 
+/**
+ * Explicit authorization to bill past the cumulative billing cap
+ * (estimate/contract + approved change orders; see app/domain/billingCap).
+ * Only the reason is caller-supplied: who is the authenticated actor and
+ * the overage amount is server-derived at evaluation time, so the recorded
+ * override can never understate what was authorized.
+ */
+export interface BillingCapOverrideInput {
+  reason: string;
+}
+
+/** The override as recorded on the invoice; null when none was needed. */
+export interface BillingCapOverrideDTO {
+  reason: string;
+  actorUserId: string | null;
+  basisKind: string;
+  capCents: number;
+  priorBilledCents: number;
+  overageCents: number;
+  recordedAt: Date;
+}
+
 export interface CreateInvoiceInput {
   orgId: string;
   actorUserId?: string;
@@ -53,6 +75,8 @@ export interface CreateInvoiceInput {
   /** Customer-facing note printed on the PDF; blank/omitted stores null. */
   notes?: string;
   lineItems?: InvoiceLineItemInput[];
+  /** Required only when this invoice would exceed the cumulative cap. */
+  billingCapOverride?: BillingCapOverrideInput;
 }
 
 export interface UpdateInvoiceInput {
@@ -66,6 +90,8 @@ export interface UpdateInvoiceInput {
   dueDate?: string | null;
   /** Undefined leaves notes unchanged; null or blank clears them. */
   notes?: string | null;
+  /** Required only when the edit would exceed the cumulative cap. */
+  billingCapOverride?: BillingCapOverrideInput;
 }
 
 export interface InvoiceLineItemDTO {
@@ -133,6 +159,8 @@ export interface InvoiceDTO {
   // Optional like viewedAt so hand-built fixtures keep compiling;
   // toInvoiceDTO always sets it.
   notes?: string | null;
+  /** Cumulative-cap override record; null when billed within the cap. */
+  billingCapOverride?: BillingCapOverrideDTO | null;
   sentAt: Date | null;
   // DES-7 (c): first portal view, null until the customer views the
   // invoice in the portal. Optional on the DTO so hand-built fixtures

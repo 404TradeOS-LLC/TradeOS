@@ -159,6 +159,10 @@ export const FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS = [
   ["billing_plans", "total_cents"],
   ["billing_milestones", "amount_cents"],
   ["invoices", "billing_milestone_id"],
+  // Cumulative billing cap (audit finding 10): invoice reads select the
+  // override record columns; a database behind that migration reports
+  // not_ready instead of 500ing invoice reads.
+  ["invoices", "billing_cap_override_reason"],
 ] as const;
 
 type SchemaColumn = { table_name: string; column_name: string };

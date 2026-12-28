@@ -2210,6 +2210,17 @@ model Invoice {
   // Customer-facing note printed on the invoice PDF (e.g. owner-supplies
   // terms). Nullable: legacy rows and note-less invoices stay NULL.
   notes           String?
+  // Cumulative billing-cap override record (audit finding 10): set only
+  // when this invoice was authorized past estimate/contract + approved
+  // change orders. Who (actor), why (reason), and the server-derived
+  // amounts in integer cents. All NULL = billed within the cap.
+  billingCapOverrideReason          String?   @map("billing_cap_override_reason")
+  billingCapOverrideActorUserId     String?   @map("billing_cap_override_actor_user_id")
+  billingCapOverrideBasisKind       String?   @map("billing_cap_override_basis_kind")
+  billingCapOverrideCapCents        BigInt?   @map("billing_cap_override_cap_cents")
+  billingCapOverridePriorBilledCents BigInt?  @map("billing_cap_override_prior_billed_cents")
+  billingCapOverrideOverageCents    BigInt?   @map("billing_cap_override_overage_cents")
+  billingCapOverrideAt              DateTime? @map("billing_cap_override_at")
   sentAt          DateTime? @map("sent_at")
   viewedAt        DateTime? @map("viewed_at")
   paidAt          DateTime? @map("paid_at")

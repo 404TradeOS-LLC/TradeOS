@@ -17,7 +17,9 @@ import {
 } from "./manual-invoice-lines";
 import { parseInvoiceDueDate } from "./invoice-due-date";
 
-export type CreateInvoiceResult = { invoiceId: string } | { error: string; unconfirmed?: boolean };
+export type CreateInvoiceResult =
+  | { invoiceId: string }
+  | { error: string; unconfirmed?: boolean; billingCapExceeded?: boolean };
 
 export async function createInvoiceAction(formData: FormData): Promise<CreateInvoiceResult> {
   const token = await getSessionToken();
@@ -34,6 +36,10 @@ export async function createInvoiceAction(formData: FormData): Promise<CreateInv
   if ("error" in parsedDueDate) return { error: parsedDueDate.error };
   const dueDate = parsedDueDate.date ?? "";
   const notes = String(formData.get("notes") ?? "").trim();
+  // Cumulative billing-cap override (audit finding 10): present only after
+  // the cap refusal revealed the reason field. The backend records who
+  // (the session actor), this why, and the server-derived overage.
+  const billingCapOverrideReason = String(formData.get("billingCapOverrideReason") ?? "").trim();
 
   if (type === "progress" && !percentComplete) return { error: "Enter a percent complete for a progress invoice." };
 
@@ -65,10 +71,23 @@ export async function createInvoiceAction(formData: FormData): Promise<CreateInv
         dueDate: dueDate || undefined,
         notes: notes || undefined,
         lineItems,
+        billingCapOverride: billingCapOverrideReason
+          ? { reason: billingCapOverrideReason }
+          : undefined,
       }),
     });
   } catch (err) {
     if (err instanceof ApiClientError && [400, 401, 403, 404, 422].includes(err.status)) return { error: err.message };
+    // A billing-cap refusal is a definitive no-save (nothing was created),
+    // not an unconfirmed save: the form must accept a corrected submission
+    // with an override reason instead of retaining the refused attempt.
+    if (
+      err instanceof ApiClientError &&
+      err.status === 409 &&
+      (err.details as { code?: string } | undefined)?.code === "billing_cap_exceeded"
+    ) {
+      return { error: err.message, billingCapExceeded: true };
+    }
     if (err instanceof ApiClientError && err.status === 409) return { error: err.message, unconfirmed: true };
     logActionError(err, { action: "createInvoiceAction", projectId });
     return { error: "Could not confirm whether the draft was saved.", unconfirmed: true };

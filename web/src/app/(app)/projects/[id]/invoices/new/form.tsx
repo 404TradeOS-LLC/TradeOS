@@ -36,6 +36,11 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
   const [percentComplete, setPercentComplete] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
+  const [billingCapOverrideReason, setBillingCapOverrideReason] = useState("");
+  // The override field appears only after the cumulative billing cap
+  // refuses a save (audit finding 10) — no standing clutter, and billing
+  // past the agreed price always takes a deliberate written reason.
+  const billingCapExceeded = state && "error" in state && state.billingCapExceeded;
   const [type, setType] = useState<"full" | "progress">("full");
   const [estimateId, setEstimateId] = useState("");
   const [proposalId, setProposalId] = useState("");
@@ -274,6 +279,13 @@ export function NewInvoiceForm({ projectId, projectName, customerName, estimates
               <Textarea id="notes" name="notes" value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={2000} placeholder="e.g. Labor only — owner supplies paint, primer, and caulk." aria-describedby="notes-hint" />
               <p id="notes-hint" className="text-xs text-muted-foreground">Optional. Printed on the invoice PDF.</p>
             </div>
+            {billingCapExceeded && (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="billingCapOverrideReason">Billing-cap override reason</Label>
+                <Textarea id="billingCapOverrideReason" name="billingCapOverrideReason" value={billingCapOverrideReason} onChange={(event) => setBillingCapOverrideReason(event.target.value)} maxLength={500} placeholder="Why is billing past the estimate/contract + approved change orders authorized?" aria-describedby="billing-cap-override-hint" />
+                <p id="billing-cap-override-hint" className="text-xs text-muted-foreground">Recorded on the invoice with your name and the exact overage. Leave blank and fix the invoice instead if this billing is a mistake.</p>
+              </div>
+            )}
           </fieldset>
           {state && "error" in state && (
             <div

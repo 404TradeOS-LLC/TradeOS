@@ -332,6 +332,19 @@ and this table is the billing record of truth.
 - forced row-level security with the same project-joined policies as
   `invoice_line_items`
 
+## Cumulative billing cap
+
+Cumulative non-voided invoicing on a project (drafts count; void releases)
+may not exceed basis + approved change orders, cent-exact, where basis is
+the signed contract amount, else the accepted proposal final price, else
+the estimate stated total/total (`app/domain/billingCap.ts`, audit finding
+10). Billing past the cap requires an explicit override recorded on the
+invoice (`billing_cap_override_*`: actor, reason, basis kind, cap /
+prior-billed / overage cents, timestamp; migration
+`20261227233000_add_invoice_billing_cap_override`) plus an
+`invoice.billing_cap_override` event. Enforced at create, draft edit, and
+send; manual invoices with no basis are uncapped.
+
 ## Closeout and warranty workspace (S069)
 
 Three records that close a project out and keep its handoff together,

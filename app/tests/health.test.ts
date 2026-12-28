@@ -124,6 +124,7 @@ describe("production health surfaces", () => {
       { table_name: "billing_plans", column_name: "total_cents" },
       { table_name: "billing_milestones", column_name: "amount_cents" },
       { table_name: "invoices", column_name: "billing_milestone_id" },
+      { table_name: "invoices", column_name: "billing_cap_override_reason" },
     ]);
     const payload = await checkReadiness(new Date("2026-08-12T22:00:00.000Z"));
     expect(queryRawUnsafe).toHaveBeenCalledWith("SET LOCAL statement_timeout = '5s'");
@@ -138,7 +139,7 @@ describe("production health surfaces", () => {
     expect(payload.checks.database.projectRef).toBe("qfbgdkbamfaasmtjfyru");
     expect(payload.checks.schema.status).toBe("ok");
     // Additive S072 field: the probe checked all 48 frontend-critical pairs.
-    expect(payload.checks.schema.checkedColumns).toBe(48);
+    expect(payload.checks.schema.checkedColumns).toBe(49);
     expect(payload.checks.database.latencyMs).toEqual(expect.any(Number));
     expect(mockedLogError).not.toHaveBeenCalled();
   });
@@ -196,7 +197,7 @@ describe("production health surfaces", () => {
     expect(payload.checks.database.status).toBe("ok");
     expect(payload.checks.database.projectRef).toBe("qfbgdkbamfaasmtjfyru");
     expect(payload.checks.schema.status).toBe("ok");
-    expect(payload.checks.schema.checkedColumns).toBe(48);
+    expect(payload.checks.schema.checkedColumns).toBe(49);
     expect(mockedLogWarn).toHaveBeenCalledTimes(1);
     expect(mockedLogWarn).toHaveBeenCalledWith(
       "health.readiness_attempt_failed",
@@ -241,7 +242,7 @@ describe("production health surfaces", () => {
     expect(payload.status).toBe("not_ready");
     expect(payload.checks.schema).toEqual(expect.objectContaining({
       status: "error",
-      checkedColumns: 48,
+      checkedColumns: 49,
       missingColumns: ["site_visits.scheduled_at"],
     }));
     expect(transaction).toHaveBeenCalledTimes(1);
@@ -389,6 +390,7 @@ describe("production health surfaces", () => {
       { table_name: "billing_plans", column_name: "total_cents" },
       { table_name: "billing_milestones", column_name: "amount_cents" },
       { table_name: "invoices", column_name: "billing_milestone_id" },
+      { table_name: "invoices", column_name: "billing_cap_override_reason" },
     ];
     queryRawUnsafe.mockResolvedValueOnce([]);
     queryRawUnsafe.mockResolvedValueOnce([{ "?column?": 1 }]);
@@ -400,7 +402,7 @@ describe("production health surfaces", () => {
     expect(payload.checks.database.status).toBe("ok");
     expect(payload.checks.schema).toEqual({
       status: "error",
-      checkedColumns: 48,
+      checkedColumns: 49,
       missingColumns: [
         "proposals.final_price",
         "proposals.idempotency_key",
@@ -462,6 +464,7 @@ describe("production health surfaces", () => {
       { table_name: "billing_plans", column_name: "total_cents" },
       { table_name: "billing_milestones", column_name: "amount_cents" },
       { table_name: "invoices", column_name: "billing_milestone_id" },
+      { table_name: "invoices", column_name: "billing_cap_override_reason" },
     ];
     queryRawUnsafe.mockResolvedValueOnce([]);
     queryRawUnsafe.mockResolvedValueOnce([{ "?column?": 1 }]);
@@ -472,7 +475,7 @@ describe("production health surfaces", () => {
     expect(payload.status).toBe("not_ready");
     expect(payload.checks.schema).toEqual({
       status: "error",
-      checkedColumns: 48,
+      checkedColumns: 49,
       missingColumns: ["contracts.signature_ip_reported"],
     });
   });

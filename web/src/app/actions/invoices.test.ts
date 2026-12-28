@@ -259,3 +259,15 @@ test("invoice create and edit actions normalize and reject invalid typed due dat
   assert.equal(occurrences.length, 2, "create and edit must both normalize the due date");
   assert.match(source, /if \("error" in parsedDueDate\) return \{ error: parsedDueDate.error \};/);
 });
+
+// Cumulative billing cap (audit finding 10): a cap refusal is a definitive
+// no-save, not an unconfirmed save — the action returns billingCapExceeded
+// so the form accepts a corrected submission with an override reason
+// instead of retaining the refused attempt.
+test("createInvoiceAction forwards the override reason and distinguishes cap refusals", () => {
+  const fnSource = readCreateInvoiceActionSource();
+  assert.match(fnSource, /formData\.get\("billingCapOverrideReason"\)/);
+  assert.match(fnSource, /billingCapOverride: billingCapOverrideReason/);
+  assert.match(fnSource, /"billing_cap_exceeded"/);
+  assert.match(fnSource, /billingCapExceeded: true/);
+});
