@@ -50,13 +50,21 @@ and plaintext dumps/exports never leave the runner.
    or drills run locally with his key — either is supported.
 4. Create a bucket-scoped R2 API token (Object Read & Write, this
    bucket only).
-5. Place repo secrets himself (values never in chat):
+5. Place the secrets himself (values never in chat). The three
+   per-target values differ between staging and production, so they
+   go in **GitHub Environment secrets** (repo → Settings →
+   Environments): under `staging` with staging values, and under
+   `production` with production values —
    `BACKUP_DATABASE_URL` (session pooler, port 5432 — transaction
    pooler 6543 breaks `pg_dump`), `BACKUP_SUPABASE_URL`,
-   `BACKUP_SUPABASE_SERVICE_ROLE_KEY`, `BACKUP_AGE_RECIPIENT`,
+   `BACKUP_SUPABASE_SERVICE_ROLE_KEY`. Do not place those three as
+   repo secrets: one repo-level set can only ever match one target,
+   and the other target then fails the ref check. The five shared
+   values may be repo secrets (Settings → Secrets and variables →
+   Actions), or duplicated per environment: `BACKUP_AGE_RECIPIENT`,
    `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY`,
-   `BACKUP_R2_ENDPOINT`, `BACKUP_R2_BUCKET`, and optionally
-   `BACKUP_AGE_IDENTITY` for the drill job.
+   `BACKUP_R2_ENDPOINT`, `BACKUP_R2_BUCKET`. Optionally
+   `BACKUP_AGE_IDENTITY` per environment for the drill job.
 6. Merge this PR (after #1654, which it stacks on), then dispatch
    from main: staging `dry-run` → staging `execute` → staging
    `restore-verify` → production `dry-run` → production `execute`
@@ -69,6 +77,11 @@ and plaintext dumps/exports never leave the runner.
 ## Known limits of v1
 
 - No schedule, no alerting, no retention pruning until step 7.
+- The restore-verify drill ends with the freshness checker at its
+  26 h default, so a drill run more than 26 h after the last backup
+  goes red on freshness even if the restore itself is perfect. That
+  is the RPO signal working, not a restore defect — read a red drill
+  accordingly and re-run it after a fresh backup.
 - Drill restores into stock `postgres:17`; Supabase-specific
   extensions/roles may make `pg_restore` report errors — the
   row-count + hash checks are the pass bar, and the first drill's

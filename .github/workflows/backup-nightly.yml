@@ -18,16 +18,25 @@ name: Backup (DB + storage, encrypted, dispatch-only)
 # identity (private key) held by Billy, plus a CI copy ONLY if he
 # chooses to enable the restore-verify drill job.
 #
-# Required repo secrets (Billy places values himself; names only here):
+# Required secrets (Billy places values himself; names only here).
+# Per-target values differ between staging and production, so these
+# three MUST be GitHub Environment secrets — staging values under the
+# `staging` environment, production values under the `production`
+# environment (Settings -> Environments). Do NOT place them as repo
+# secrets: one repo-level set can only match one target, and the
+# other target then fails the ref check.
 #   BACKUP_DATABASE_URL        session-pooler Postgres URL (port 5432;
 #                              transaction pooler 6543 breaks pg_dump)
 #   BACKUP_SUPABASE_URL        https://<ref>.supabase.co
 #   BACKUP_SUPABASE_SERVICE_ROLE_KEY
+# Shared values (same for both targets) may be repo secrets
+# (Settings -> Secrets and variables -> Actions), or duplicated per
+# environment:
 #   BACKUP_AGE_RECIPIENT       age1... public key
 #   BACKUP_R2_ACCESS_KEY_ID / BACKUP_R2_SECRET_ACCESS_KEY (bucket-scoped)
 #   BACKUP_R2_ENDPOINT         https://<account-id>.r2.cloudflarestorage.com
 #   BACKUP_R2_BUCKET           e.g. tradeos-backups
-# Optional, drill only:
+# Optional, drill only (per environment, if CI drill is chosen):
 #   BACKUP_AGE_IDENTITY        age private key for restore-verify
 #
 # Guardrails:
@@ -39,9 +48,11 @@ name: Backup (DB + storage, encrypted, dispatch-only)
 #   Staging/production job bodies are intentionally identical copies;
 #   edit both when changing steps.
 # - mode defaults to dry-run (inventory + connectivity only).
-# - Production export passes the exporter's triple gate
-#   (--founder-approved + --confirm-source-ref + --execute); the
-#   founder approval is Billy's dispatch + environment click.
+# - Production export passes the exporter's gate in every mode:
+#   dry-run listing passes --founder-approved + --confirm-source-ref
+#   (the exporter requires both for any production access), execute
+#   adds --execute. The founder approval is Billy's dispatch +
+#   environment click.
 # - Absent secret, ref mismatch, verify failure, or upload failure is
 #   a non-zero BLOCKED/FAIL, never a skip-as-pass. Secret values are
 #   never printed; logs carry names, sizes, counts, hashes only.
@@ -154,7 +165,8 @@ jobs:
           extra=()
           if [ "$TARGET" = "production" ]; then extra=(--founder-approved); fi
           node scripts/storage-backup-export.mjs --source supabase \
-            --expected-ref "$SOURCE_REF" "${extra[@]}"
+            --expected-ref "$SOURCE_REF" --confirm-source-ref "$SOURCE_REF" \
+            "${extra[@]}"
           pg_isready --dbname="$BACKUP_DATABASE_URL"
           rclone lsd "r2:$BACKUP_R2_BUCKET" >/dev/null
           echo "Dry-run ok: exporter inventory, DB reachable, R2 bucket reachable. Nothing written."
@@ -279,7 +291,8 @@ jobs:
           extra=()
           if [ "$TARGET" = "production" ]; then extra=(--founder-approved); fi
           node scripts/storage-backup-export.mjs --source supabase \
-            --expected-ref "$SOURCE_REF" "${extra[@]}"
+            --expected-ref "$SOURCE_REF" --confirm-source-ref "$SOURCE_REF" \
+            "${extra[@]}"
           pg_isready --dbname="$BACKUP_DATABASE_URL"
           rclone lsd "r2:$BACKUP_R2_BUCKET" >/dev/null
           echo "Dry-run ok: exporter inventory, DB reachable, R2 bucket reachable. Nothing written."
@@ -440,6 +453,10 @@ jobs:
             --dest-dir "$work/storage-export"
           node scripts/storage-backup-restore.mjs \
             --export-dir "$work/storage-export"
+          # Freshness uses the 26 h default: a drill run >26 h after the
+          # last backup fails here even if the restore itself is perfect.
+          # That red is the RPO signal working, not a restore defect —
+          # read it as "backup too old", and re-run after a fresh backup.
           node scripts/storage-backup-freshness.mjs \
             --export-dir "$work/storage-export" --json
           echo "Restore-verify drill passed for $prefix. Throwaway DB discarded with the runner; production untouched."
@@ -558,6 +575,10 @@ jobs:
             --dest-dir "$work/storage-export"
           node scripts/storage-backup-restore.mjs \
             --export-dir "$work/storage-export"
+          # Freshness uses the 26 h default: a drill run >26 h after the
+          # last backup fails here even if the restore itself is perfect.
+          # That red is the RPO signal working, not a restore defect —
+          # read it as "backup too old", and re-run after a fresh backup.
           node scripts/storage-backup-freshness.mjs \
             --export-dir "$work/storage-export" --json
           echo "Restore-verify drill passed for $prefix. Throwaway DB discarded with the runner; production untouched."
