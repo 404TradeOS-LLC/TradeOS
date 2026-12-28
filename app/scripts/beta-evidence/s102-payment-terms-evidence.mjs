@@ -570,8 +570,9 @@ try {
     [labels.deposit, labels.fixed, labels.final].every((label) =>
       pdfProseIncludes(contractPdf.text, label),
     ) &&
+    // Contract PDF schedule renders rounded whole dollars.
     [expected.depositCents, expected.fixedCents, expected.remainderCents].every((centsValue) =>
-      pdfProseIncludes(contractPdf.text, pdfAmount(centsValue)),
+      pdfProseIncludes(contractPdf.text, `$${displayDollars(centsValue).toLocaleString("en-US")}`),
     );
   report.contractPdf = { bytes: contractPdf.bytes, sha256: contractPdf.sha256, scheduleSectionRendered: pdfHasSchedule };
   if (pdfHasSchedule) {
