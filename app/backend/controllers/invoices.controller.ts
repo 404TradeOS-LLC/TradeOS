@@ -40,11 +40,22 @@ export const invoiceLineItemSchema = z.object({
 }).strict();
 
 const lineItemsSchema = z.array(invoiceLineItemSchema).superRefine((lines, ctx) => {
+  // Per-line cent rounding deviates <= half a cent; exactly one line
+  // (the largest) may additionally absorb the footing residual
+  // (<= half a cent per line). The aggregate supplied total must
+  // still match the aggregate product within rounding, so the
+  // per-line allowance cannot compound across many lines.
+  const deviations = lines.map((line) =>
+    line.lineTotal === undefined ? null : line.lineTotal - line.quantity * line.unitPrice,
+  );
+  const residualCarriers = deviations.filter(
+    (deviation) => deviation !== null && Math.abs(deviation) > 0.005 + 1e-9,
+  ).length;
   lines.forEach((line, index) => {
-    if (line.lineTotal === undefined) return;
-    const expected = line.quantity * line.unitPrice;
-    const roundingBound = 0.01 * lines.length;
-    if (Math.abs(line.lineTotal - expected) > roundingBound + 1e-9) {
+    const deviation = deviations[index];
+    if (deviation === null) return;
+    const roundingBound = 0.005 + 0.005 * lines.length;
+    if (Math.abs(deviation) > roundingBound + 1e-9 || residualCarriers > 1) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: [index, "lineTotal"],
@@ -52,6 +63,18 @@ const lineItemsSchema = z.array(invoiceLineItemSchema).superRefine((lines, ctx) 
       });
     }
   });
+  const supplied = deviations.filter((deviation) => deviation !== null);
+  if (supplied.length > 0) {
+    const aggregateDeviation = supplied.reduce((sum, deviation) => sum + deviation, 0);
+    const aggregateBound = 0.005 * supplied.length + 0.005 * lines.length;
+    if (Math.abs(aggregateDeviation) > aggregateBound + 1e-9) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["lineTotal"],
+        message: "line totals must equal quantity x unitPrice within rounding in aggregate",
+      });
+    }
+  }
 });
 
 export const invoiceCreateSchema = z.object({

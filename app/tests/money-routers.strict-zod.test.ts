@@ -88,6 +88,17 @@ describe("invoices", () => {
     ).toThrow(/lineTotal/);
   });
 
+  it("rejects many lines each deviating within the per-line bound in aggregate", () => {
+    const lines = Array.from({ length: 100 }, (_, i) => ({
+      description: `L${i}`,
+      quantity: 1,
+      unitOfMeasure: "each",
+      unitPrice: 1,
+      lineTotal: 0,
+    }));
+    expect(() => invoiceCreateSchema.parse({ projectId: guid, lineItems: lines })).toThrow(/lineTotal/);
+  });
+
   it("accepts valid queue query and update payloads", () => {
     expect(invoiceListQueueQuerySchema.parse({ status: "sent,overdue", limit: "10" }).limit).toBe(10);
     expect(invoiceUpdateSchema.parse({ lineItems: [line], dueDate: null, notes: null }).lineItems).toHaveLength(1);
