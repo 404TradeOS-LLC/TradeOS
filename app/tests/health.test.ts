@@ -476,4 +476,30 @@ describe("production health surfaces", () => {
       missingColumns: ["contracts.signature_ip_reported"],
     });
   });
+
+  it("coalesces concurrent readiness probes into one transaction, then re-probes", async () => {
+    // Fluid CPU audit: concurrent /ready hits share one in-flight probe;
+    // a call after it settles must probe again (no cached readiness).
+    let releaseProbe: (rows: unknown[]) => void = () => undefined;
+    queryRawUnsafe.mockResolvedValueOnce([]);
+    queryRawUnsafe.mockResolvedValueOnce([{ "?column?": 1 }]);
+    queryRawUnsafe.mockImplementationOnce(
+      () => new Promise((resolve) => { releaseProbe = resolve as (rows: unknown[]) => void; }),
+    );
+    const first = checkReadiness(new Date("2026-12-25T20:00:00.000Z"));
+    const second = checkReadiness(new Date("2026-12-25T20:00:00.000Z"));
+    // Let both callers reach the probe before releasing it.
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseProbe([]);
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.status).toBe("not_ready"); // empty schema result, both callers
+    expect(b.status).toBe("not_ready");
+    expect(transaction).toHaveBeenCalledTimes(1);
+
+    queryRawUnsafe.mockResolvedValueOnce([]);
+    queryRawUnsafe.mockResolvedValueOnce([{ "?column?": 1 }]);
+    queryRawUnsafe.mockResolvedValueOnce([]);
+    await checkReadiness(new Date("2026-12-25T20:00:01.000Z"));
+    expect(transaction).toHaveBeenCalledTimes(2);
+  });
 });
