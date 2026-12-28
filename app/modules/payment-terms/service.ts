@@ -450,7 +450,8 @@ export class PaymentTermsService {
    * Due, unbilled milestones across the org (deposit-due visibility in the
    * invoices queue, spec §9). Visibility only: listing never bills, sends,
    * or charges anything (D4). Fixed-date milestones become due by date
-   * comparison at read time; no cron stamps them.
+   * comparison at read time; the dark fixed-date cron sweep stamps the
+   * stored state as a backstop, but listing never depends on it.
    */
   async listDueMilestones(orgId: string, limit = 50): Promise<DueBillingMilestoneDTO[]> {
     if (!delegatesAvailable(this.db)) return [];
@@ -631,6 +632,20 @@ export class PaymentTermsService {
   }
 
   /** Row lock serializing milestone transitions (bill/mark-due/waive). */
+  private async lockBillingPlan(planId: string): Promise<void> {
+    if (typeof this.db.$executeRaw !== "function") return;
+    // Advisory transaction lock, not SELECT ... FOR UPDATE: the
+    // technician UPDATE policy on billing_plans requires job_id IS
+    // NULL, so a row lock silently acquires nothing for a technician
+    // completing a job on an already-linked plan. The advisory lock
+    // serializes plan state for every role without widening RLS.
+    // $executeRaw, not $queryRaw: pg_advisory_xact_lock returns void,
+    // which $queryRaw cannot deserialize (P2010).
+    await this.db.$executeRaw(Prisma.sql`
+      SELECT pg_advisory_xact_lock(hashtextextended(${`billing-plan:${planId}`}, 0))
+    `);
+  }
+
   private async lockMilestone(milestoneId: string): Promise<void> {
     if (typeof this.db.$queryRaw !== "function") return;
     await this.db.$queryRaw(Prisma.sql`
@@ -777,6 +792,145 @@ export class PaymentTermsService {
     });
   }
 
+  /**
+   * Split one unbilled milestone into two rows summing exactly to the
+   * original (contractor tap, e.g. progress-billing part of a balance
+   * early). The first row keeps the original id/kind; the second is a new
+   * milestone inserted right after it (later sortOrders shift by one in
+   * the same transaction). Refused for invoiced/paid/waived/void rows,
+   * credit adjustments, and change-order adjustments — a CO row is bound
+   * 1:1 to the Option A ledger, so splitting it could double-bill the
+   * unlinked half through an estimate-derived invoice. Plan total is
+   * unchanged by construction; both halves inherit trigger/date/due
+   * state, so a due milestone stays due in both halves.
+   */
+  async splitMilestone(
+    milestoneId: string,
+    orgId: string,
+    input: { firstAmountCents: number; firstLabel?: string; secondLabel?: string },
+    actorUserId?: string,
+  ): Promise<{ first: BillingMilestoneDTO; second: BillingMilestoneDTO }> {
+    return runInDatabaseTransaction(basePrisma, async () => {
+      // Serialize splits at the plan level: sibling sortOrder shifts are
+      // shared plan state, so locking only the target milestone lets two
+      // concurrent splits of different milestones read stale positions
+      // and leave duplicate sortOrders. planId is immutable, so reading
+      // it before the lock is safe; state is re-read under both locks.
+      const located = await this.milestoneOrThrow(milestoneId, orgId);
+      await this.lockBillingPlan(located.planId);
+      await this.lockMilestone(milestoneId);
+      const milestone = await this.milestoneOrThrow(milestoneId, orgId);
+      const amountCents = Number(milestone.amountCents);
+      if (milestone.changeOrderId) {
+        throw new ApiError(409, `Billing milestone "${milestone.label}" is a change-order adjustment and cannot be split`);
+      }
+      if (amountCents <= 0) {
+        throw new ApiError(409, `Billing milestone "${milestone.label}" is a credit adjustment and cannot be split`);
+      }
+      if (milestone.invoiceId || !["scheduled", "due"].includes(milestone.status)) {
+        throw new ApiError(409, `Billing milestone "${milestone.label}" is ${milestone.status} and cannot be split; only scheduled or due, unbilled milestones can be split`);
+      }
+      const firstAmountCents = input.firstAmountCents;
+      if (!Number.isSafeInteger(firstAmountCents) || firstAmountCents <= 0 || firstAmountCents >= amountCents) {
+        throw new ApiError(400, "Split amount must be a whole number of cents between 1 and the milestone amount minus 1");
+      }
+      const firstLabel = splitLabel(input.firstLabel, `${milestone.label} (1 of 2)`);
+      const secondLabel = splitLabel(input.secondLabel, `${milestone.label} (2 of 2)`);
+      // Shift later rows down one slot so the second half lands directly
+      // after the first; descending order avoids transient sort collisions
+      // if a unique index is ever added (none exists today).
+      const siblings = await this.db.billingMilestone.findMany({
+        where: { planId: milestone.planId, orgId, sortOrder: { gt: milestone.sortOrder } },
+        select: { id: true, sortOrder: true },
+        orderBy: { sortOrder: "desc" },
+      });
+      for (const sibling of siblings) {
+        await this.db.billingMilestone.update({
+          where: { id: sibling.id },
+          data: { sortOrder: sibling.sortOrder + 1 },
+        });
+      }
+      const first = await this.db.billingMilestone.update({
+        where: { id: milestone.id },
+        data: { amountCents: BigInt(firstAmountCents), label: firstLabel },
+      });
+      const second = await this.db.billingMilestone.create({
+        data: {
+          orgId,
+          planId: milestone.planId,
+          sortOrder: milestone.sortOrder + 1,
+          // A split deposit keeps deposit kind only on the first half so
+          // deposit-due badging/priority never double-counts.
+          kind: milestone.kind === "deposit" ? "milestone" : milestone.kind,
+          label: secondLabel,
+          amountCents: BigInt(amountCents - firstAmountCents),
+          dueTrigger: milestone.dueTrigger,
+          dueDate: milestone.dueDate,
+          dueAt: milestone.dueAt,
+          status: milestone.status,
+          notes: milestone.notes,
+        },
+      });
+      await this.recordMilestoneEvent(orgId, milestone.plan.projectId, "billing_milestone.split", actorUserId, {
+        milestoneId: milestone.id,
+        secondMilestoneId: second.id,
+        originalAmountCents: amountCents,
+        firstAmountCents,
+        secondAmountCents: amountCents - firstAmountCents,
+      });
+      return { first: await this.milestoneDTO(first), second: await this.milestoneDTO(second) };
+    });
+  }
+
+  /**
+   * Fixed-date sweep (cron backstop, dark behind
+   * PAYMENT_TERMS_FIXED_DATE_CRON_ENABLED): stamps dueAt/status on
+   * fixed-date milestones whose date has arrived. Read-time derivation
+   * already shows them due; the sweep makes the stored state truthful
+   * for status-filtered readers and records the transition. Visibility
+   * only (D4) — never creates or sends an invoice. Idempotent and
+   * bounded; invoiced rows get dueAt stamped without a status change,
+   * mirroring the job-trigger path so voiding restores due.
+   */
+  async sweepFixedDateMilestones(
+    now: Date = new Date(),
+    limit = 500,
+    orgId?: string,
+  ): Promise<{ stampedDue: number; stampedInvoiced: number }> {
+    if (!delegatesAvailable(this.db)) return { stampedDue: 0, stampedInvoiced: 0 };
+    const take = Math.min(Math.max(Math.trunc(limit) || 500, 1), 1000);
+    const rows = await this.db.billingMilestone.findMany({
+      where: {
+        ...(orgId ? { orgId } : {}),
+        dueTrigger: "fixed_date",
+        dueDate: { lte: now },
+        dueAt: null,
+        status: { in: ["scheduled", "invoiced", "partially_paid"] },
+        amountCents: { gt: 0n },
+      },
+      select: { id: true, orgId: true, status: true, dueDate: true, plan: { select: { projectId: true } } },
+      orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
+      take,
+    });
+    let stampedDue = 0;
+    let stampedInvoiced = 0;
+    for (const row of rows) {
+      const dueAt = row.dueDate ?? now;
+      const updated = await this.db.billingMilestone.updateMany({
+        where: { id: row.id, orgId: row.orgId, dueAt: null, status: row.status },
+        data: row.status === "scheduled" ? { dueAt, status: "due" } : { dueAt },
+      });
+      if (updated.count !== 1) continue;
+      if (row.status === "scheduled") stampedDue += 1;
+      else stampedInvoiced += 1;
+      await this.recordMilestoneEvent(row.orgId, row.plan.projectId, "billing_milestone.due", undefined, {
+        milestoneId: row.id,
+        trigger: "fixed_date",
+      });
+    }
+    return { stampedDue, stampedInvoiced };
+  }
+
   /** Contractor marks a milestone due (manual trigger / early visibility). */
   async markMilestoneDue(milestoneId: string, orgId: string, actorUserId?: string): Promise<BillingMilestoneDTO> {
     return runInDatabaseTransaction(basePrisma, async () => {
@@ -892,36 +1046,115 @@ export class PaymentTermsService {
     if (!delegatesAvailable(this.db)) return null;
     const amountCents = dollarsToCents(input.amount);
     if (amountCents === null || amountCents === 0) return null;
-    const plan = await this.db.billingPlan.findFirst({
-      where: { projectId: input.projectId, orgId: input.orgId },
-      orderBy: { acceptedAt: "desc" },
-      include: { milestones: { select: { sortOrder: true } } },
-    });
-    if (!plan) return null;
-    const existing = await this.db.billingMilestone.findUnique({
-      where: { changeOrderId: input.changeOrderId },
-    });
-    if (existing) return this.milestoneDTO(existing);
-    const nextSort = plan.milestones.reduce((max, row) => Math.max(max, row.sortOrder), -1) + 1;
-    const created = await this.db.billingMilestone.create({
-      data: {
-        orgId: input.orgId,
-        planId: plan.id,
-        sortOrder: nextSort,
-        kind: "milestone",
-        label: `Change order #${input.coNumber}`,
-        amountCents: BigInt(amountCents),
-        dueTrigger: "manual",
-        status: "scheduled",
+    return runInDatabaseTransaction(basePrisma, async () => {
+      const plan = await this.db.billingPlan.findFirst({
+        where: { projectId: input.projectId, orgId: input.orgId },
+        orderBy: { acceptedAt: "desc" },
+        include: { milestones: true },
+      });
+      if (!plan) return null;
+      // Same plan lock as splits: sibling positions and credit netting
+      // are shared plan state and must serialize with split shifts.
+      await this.lockBillingPlan(plan.id);
+      const existing = await this.db.billingMilestone.findUnique({
+        where: { changeOrderId: input.changeOrderId },
+      });
+      if (existing) return this.milestoneDTO(existing);
+      // Lock every milestone row before re-reading: billing locks only
+      // the milestone, so the plan lock alone does not serialize a
+      // credit against a concurrent billMilestone of an eligible row.
+      // Re-read milestone IDs after the plan lock: the pre-lock include
+      // can miss a split that committed before the lock was acquired,
+      // and that row must be locked before the credit re-read below.
+      const currentRows = await this.db.billingMilestone.findMany({
+        where: { planId: plan.id },
+        select: { id: true },
+      });
+      for (const row of [...currentRows].sort((a, b) => a.id.localeCompare(b.id))) {
+        await this.lockMilestone(row.id);
+      }
+      // Re-read milestones under the locks; the pre-lock include may be
+      // stale against a concurrent split or billing.
+      const lockedPlan = await this.db.billingPlan.findFirst({
+        where: { id: plan.id, orgId: input.orgId },
+        include: { milestones: true },
+      });
+      const milestones = lockedPlan?.milestones ?? plan.milestones;
+      if (amountCents < 0) {
+        // Credit change order: net it against eligible unbilled
+        // milestones (latest first) so the customer is actually billed
+        // less — an unapplied negative row would display a lower plan
+        // total while positive milestones still bill in full. The
+        // The adjustment row keeps the negative amount with status
+        // void (plan totals exclude void rows; amount_cents <> 0 is a
+        // database constraint, so no zero-valued rows anywhere). A
+        // credit larger than the eligible unbilled balance is refused,
+        // never silently dropped.
+        let remainingCredit = -amountCents;
+        const eligible = milestones
+          .filter(
+            (row) =>
+              !row.invoiceId &&
+              !row.changeOrderId &&
+              ["scheduled", "due"].includes(row.status) &&
+              Number(row.amountCents) > 0,
+          )
+          .sort((a, b) => b.sortOrder - a.sortOrder);
+        const eligibleTotal = eligible.reduce(
+          (sum, row) => sum + Number(row.amountCents),
+          0,
+        );
+        if (remainingCredit > eligibleTotal) {
+          throw new ApiError(
+            409,
+            `Credit change order #${input.coNumber} exceeds the unbilled billing-plan balance and cannot be applied`,
+          );
+        }
+        for (const row of eligible) {
+          if (remainingCredit <= 0) break;
+          const applied = Math.min(remainingCredit, Number(row.amountCents));
+          const reduced = Number(row.amountCents) - applied;
+          await this.db.billingMilestone.update({
+            where: { id: row.id },
+            data:
+              reduced === 0
+                ? {
+                    // Fully covered: void with the original amount
+                    // retained (zero would violate amount_cents <> 0;
+                    // plan totals exclude void rows).
+                    status: "void",
+                    waiveReason: `Covered by credit change order #${input.coNumber}`,
+                  }
+                : { amountCents: BigInt(reduced) },
+          });
+          remainingCredit -= applied;
+        }
+      }
+      const nextSort = milestones.reduce((max, row) => Math.max(max, row.sortOrder), -1) + 1;
+      const created = await this.db.billingMilestone.create({
+        data: {
+          orgId: input.orgId,
+          planId: plan.id,
+          sortOrder: nextSort,
+          kind: "milestone",
+          label: `Change order #${input.coNumber}`,
+          amountCents: BigInt(amountCents),
+          dueTrigger: "manual",
+          status: amountCents < 0 ? "void" : "scheduled",
+          waiveReason:
+            amountCents < 0
+              ? `Credit applied to unbilled milestones (change order #${input.coNumber})`
+              : null,
+          changeOrderId: input.changeOrderId,
+        },
+      });
+      await this.recordMilestoneEvent(input.orgId, input.projectId, "billing_milestone.adjustment_appended", undefined, {
+        milestoneId: created.id,
         changeOrderId: input.changeOrderId,
-      },
+        amountCents,
+      });
+      return this.milestoneDTO(created);
     });
-    await this.recordMilestoneEvent(input.orgId, input.projectId, "billing_milestone.adjustment_appended", undefined, {
-      milestoneId: created.id,
-      changeOrderId: input.changeOrderId,
-      amountCents,
-    });
-    return this.milestoneDTO(created);
   }
 
   /**
@@ -936,6 +1169,18 @@ export class PaymentTermsService {
     at: Date;
   }): Promise<number> {
     if (!delegatesAvailable(this.db)) return 0;
+    return runInDatabaseTransaction(basePrisma, async () => {
+      return this.fireJobTriggerLocked(input);
+    });
+  }
+
+  private async fireJobTriggerLocked(input: {
+    jobId: string;
+    projectId: string;
+    orgId: string;
+    trigger: "on_job_start" | "on_completion";
+    at: Date;
+  }): Promise<number> {
     // Scope to the triggering job's own plan: a project can carry jobs
     // converted from two accepted proposals, and a standalone job has no
     // proposal terms at all. Resolve through the job's source proposal
@@ -958,6 +1203,10 @@ export class PaymentTermsService {
     });
     if (!plan) return 0;
     if (plan.jobId && plan.jobId !== input.jobId) return 0;
+    // Same plan lock as splits/appends: a concurrent split must not
+    // insert a second half after this trigger's updateMany snapshot,
+    // or that half would stay scheduled with no dueAt forever.
+    await this.lockBillingPlan(plan.id);
     if (!plan.jobId) {
       await this.db.billingPlan.update({ where: { id: plan.id }, data: { jobId: input.jobId } });
     }
@@ -1042,6 +1291,36 @@ export class PaymentTermsService {
     });
   }
 
+  /**
+   * Clear org defaults (D5): removes only the paymentTermsDefaults key,
+   * preserving every other settings key, under the same organization-row
+   * lock as putOrgDefaults. Idempotent — clearing with no defaults (or no
+   * settings row) is a no-op, never an error. Existing proposals keep
+   * their authored terms; only future prefill stops.
+   */
+  async deleteOrgDefaults(orgId: string): Promise<void> {
+    return runInDatabaseTransaction(basePrisma, async () => {
+      if (typeof this.db.$queryRaw === "function") {
+        await this.db.$queryRaw(Prisma.sql`
+          SELECT id FROM public.organizations
+          WHERE id = CAST(${orgId} AS uuid) FOR UPDATE
+        `);
+      }
+      const existing = await this.db.organizationSettings.findUnique({
+        where: { orgId },
+        select: { settingsJson: true },
+      });
+      if (!existing) return;
+      const settingsJson = { ...((existing.settingsJson as Record<string, unknown> | null) ?? {}) };
+      if (!("paymentTermsDefaults" in settingsJson)) return;
+      delete settingsJson.paymentTermsDefaults;
+      await this.db.organizationSettings.update({
+        where: { orgId },
+        data: { settingsJson: settingsJson as unknown as Prisma.InputJsonValue },
+      });
+    });
+  }
+
   private async recordMilestoneEvent(
     orgId: string,
     projectId: string,
@@ -1059,6 +1338,13 @@ export class PaymentTermsService {
       metadata,
     });
   }
+}
+
+function splitLabel(label: string | undefined, fallback: string): string {
+  const trimmed = label?.trim() ?? "";
+  if (!trimmed) return fallback.slice(0, 120);
+  if (trimmed.length > 120) throw new ApiError(400, "Milestone label must be 120 characters or fewer");
+  return trimmed;
 }
 
 function normalizeNote(note: string | null | undefined): string | null {

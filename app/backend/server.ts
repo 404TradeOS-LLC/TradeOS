@@ -18,6 +18,7 @@ import { adminUiRouter } from "./routes/adminUi.routes";
 import { davisBaconSyncCronRouter } from "./routes/davisBaconSyncCron.routes";
 import { athenaObservabilityAlertsCronRouter } from "./routes/athenaObservabilityAlertsCron.routes";
 import { emailOutboxCronRouter } from "./routes/emailOutboxCron.routes";
+import { paymentTermsCronRouter } from "./routes/paymentTermsCron.routes";
 import { costbookCodesIngestionRouter, costbookCostItemSearchRouter, costbookRouter, costbookStoredCatalogRouter } from "./routes/costbook.routes";
 import { costDatabaseRouter, costDatabaseSearchRouter } from "./routes/costDatabase.routes";
 import { laborDatabaseRouter } from "./routes/laborDatabase.routes";
@@ -112,6 +113,8 @@ export function createServer() {
   app.use("/api/cron", davisBaconSyncCronRouter);
   app.use("/api/cron", athenaObservabilityAlertsCronRouter);
   app.use("/api/cron", emailOutboxCronRouter);
+  // Dark: flag-gated fixed-date milestone sweep, no vercel.json cron entry yet.
+  app.use("/api/cron", paymentTermsCronRouter);
 
   app.use("/admin", adminUiRouter);
   app.use("/api/v1/platform", organizationProvisioningRouter);

@@ -10,9 +10,10 @@ const createSchema = z.object({
   estimateId: z.guid().optional(),
   description: z.string().min(1),
   scheduleImpactDays: z.coerce.number().int().min(0).optional(),
-  // Optional price at creation; a positive amount creates the change order
+  // Optional price at creation; a non-zero amount creates the change order
   // with a single 1 x amount line item so the total is priced immediately.
-  amount: z.coerce.number().nonnegative().optional(),
+  // Negative is a credit change order (S102 D6).
+  amount: z.coerce.number().finite().optional(),
 });
 
 const updateSchema = z.object({
@@ -25,7 +26,8 @@ const addLineItemSchema = z
     costItemId: z.guid().optional(),
     description: z.string().min(1).optional(),
     quantity: z.coerce.number().positive(),
-    unitCost: z.coerce.number().nonnegative().optional(),
+    // Negative unitCost is a credit line; quantity stays positive.
+    unitCost: z.coerce.number().finite().optional(),
   })
   .refine((v) => Boolean(v.costItemId) || (Boolean(v.description) && v.unitCost != null), {
     message: "Provide costItemId or both description and unitCost",

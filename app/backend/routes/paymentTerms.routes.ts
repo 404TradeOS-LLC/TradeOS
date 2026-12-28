@@ -26,5 +26,7 @@ paymentTermsRouter.get("/billing-milestones/due", asyncHandler(ctrl.listDueMiles
 paymentTermsRouter.post("/billing-milestones/:milestoneId/bill", asyncHandler(ctrl.billMilestone));
 paymentTermsRouter.post("/billing-milestones/:milestoneId/mark-due", asyncHandler(ctrl.markMilestoneDue));
 paymentTermsRouter.post("/billing-milestones/:milestoneId/waive", asyncHandler(ctrl.waiveMilestone));
+paymentTermsRouter.post("/billing-milestones/:milestoneId/split", asyncHandler(ctrl.splitMilestone));
 paymentTermsRouter.get("/settings/payment-terms-defaults", asyncHandler(ctrl.getOrgDefaults));
 paymentTermsRouter.put("/settings/payment-terms-defaults", asyncHandler(ctrl.putOrgDefaults));
+paymentTermsRouter.delete("/settings/payment-terms-defaults", asyncHandler(ctrl.deleteOrgDefaults));

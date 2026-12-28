@@ -662,8 +662,8 @@ export async function createChangeOrderAction(_prev: FormActionState, formData: 
   const amount = String(formData.get("amount") ?? "").trim();
 
   if (!description) return { error: "Change order description is required." };
-  if (amount && (!Number.isFinite(Number(amount)) || Number(amount) < 0)) {
-    return { error: "Amount must be a non-negative number." };
+  if (amount && !Number.isFinite(Number(amount))) {
+    return { error: "Amount must be a number. Use a negative amount for a credit change order." };
   }
 
   try {
