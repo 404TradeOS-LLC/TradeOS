@@ -73,18 +73,18 @@ export function PaymentTermsDefaultsForm({ defaults, unavailable = false }: { de
           </div>
           </fieldset>
         </form>
+        {clearState?.error && (
+          <p className="mt-4 text-sm text-destructive" role="alert">
+            {clearState.error}
+          </p>
+        )}
+        {clearState?.success && (
+          <p className="mt-4 text-sm text-muted-foreground" role="status">
+            {clearState.success}
+          </p>
+        )}
         {defaults && !unavailable && (
           <form action={clearAction} className="mt-4 grid gap-2">
-            {clearState?.error && (
-              <p className="text-sm text-destructive" role="alert">
-                {clearState.error}
-              </p>
-            )}
-            {clearState?.success && (
-              <p className="text-sm text-muted-foreground" role="status">
-                {clearState.success}
-              </p>
-            )}
             <div>
               <Button type="submit" variant="ghost" disabled={clearPending}>
                 {clearPending ? "Clearing defaults…" : "Clear saved defaults"}

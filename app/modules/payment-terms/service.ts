@@ -1040,36 +1040,98 @@ export class PaymentTermsService {
     if (!delegatesAvailable(this.db)) return null;
     const amountCents = dollarsToCents(input.amount);
     if (amountCents === null || amountCents === 0) return null;
-    const plan = await this.db.billingPlan.findFirst({
-      where: { projectId: input.projectId, orgId: input.orgId },
-      orderBy: { acceptedAt: "desc" },
-      include: { milestones: { select: { sortOrder: true } } },
-    });
-    if (!plan) return null;
-    const existing = await this.db.billingMilestone.findUnique({
-      where: { changeOrderId: input.changeOrderId },
-    });
-    if (existing) return this.milestoneDTO(existing);
-    const nextSort = plan.milestones.reduce((max, row) => Math.max(max, row.sortOrder), -1) + 1;
-    const created = await this.db.billingMilestone.create({
-      data: {
-        orgId: input.orgId,
-        planId: plan.id,
-        sortOrder: nextSort,
-        kind: "milestone",
-        label: `Change order #${input.coNumber}`,
-        amountCents: BigInt(amountCents),
-        dueTrigger: "manual",
-        status: "scheduled",
+    return runInDatabaseTransaction(basePrisma, async () => {
+      const plan = await this.db.billingPlan.findFirst({
+        where: { projectId: input.projectId, orgId: input.orgId },
+        orderBy: { acceptedAt: "desc" },
+        include: { milestones: true },
+      });
+      if (!plan) return null;
+      // Same plan lock as splits: sibling positions and credit netting
+      // are shared plan state and must serialize with split shifts.
+      await this.lockBillingPlan(plan.id);
+      const existing = await this.db.billingMilestone.findUnique({
+        where: { changeOrderId: input.changeOrderId },
+      });
+      if (existing) return this.milestoneDTO(existing);
+      // Re-read milestones under the lock; the pre-lock include may be
+      // stale against a concurrent split.
+      const lockedPlan = await this.db.billingPlan.findFirst({
+        where: { id: plan.id, orgId: input.orgId },
+        include: { milestones: true },
+      });
+      const milestones = lockedPlan?.milestones ?? plan.milestones;
+      if (amountCents < 0) {
+        // Credit change order: net it against eligible unbilled
+        // milestones (latest first) so the customer is actually billed
+        // less — an unapplied negative row would display a lower plan
+        // total while positive milestones still bill in full. The
+        // adjustment row itself is recorded at $0/waived for the 1:1
+        // change-order link and idempotency. A credit larger than the
+        // unbilled balance is refused, never silently dropped.
+        let remainingCredit = -amountCents;
+        const eligible = milestones
+          .filter(
+            (row) =>
+              !row.invoiceId &&
+              !row.changeOrderId &&
+              ["scheduled", "due"].includes(row.status) &&
+              Number(row.amountCents) > 0,
+          )
+          .sort((a, b) => b.sortOrder - a.sortOrder);
+        const eligibleTotal = eligible.reduce(
+          (sum, row) => sum + Number(row.amountCents),
+          0,
+        );
+        if (remainingCredit > eligibleTotal) {
+          throw new ApiError(
+            409,
+            `Credit change order #${input.coNumber} exceeds the unbilled billing-plan balance and cannot be applied`,
+          );
+        }
+        for (const row of eligible) {
+          if (remainingCredit <= 0) break;
+          const applied = Math.min(remainingCredit, Number(row.amountCents));
+          const reduced = Number(row.amountCents) - applied;
+          await this.db.billingMilestone.update({
+            where: { id: row.id },
+            data:
+              reduced === 0
+                ? {
+                    amountCents: BigInt(0),
+                    status: "waived",
+                    waiveReason: `Covered by credit change order #${input.coNumber}`,
+                  }
+                : { amountCents: BigInt(reduced) },
+          });
+          remainingCredit -= applied;
+        }
+      }
+      const nextSort = milestones.reduce((max, row) => Math.max(max, row.sortOrder), -1) + 1;
+      const created = await this.db.billingMilestone.create({
+        data: {
+          orgId: input.orgId,
+          planId: plan.id,
+          sortOrder: nextSort,
+          kind: "milestone",
+          label: `Change order #${input.coNumber}`,
+          amountCents: BigInt(amountCents < 0 ? 0 : amountCents),
+          dueTrigger: "manual",
+          status: amountCents < 0 ? "waived" : "scheduled",
+          waiveReason:
+            amountCents < 0
+              ? `Credit applied to unbilled milestones (change order #${input.coNumber})`
+              : null,
+          changeOrderId: input.changeOrderId,
+        },
+      });
+      await this.recordMilestoneEvent(input.orgId, input.projectId, "billing_milestone.adjustment_appended", undefined, {
+        milestoneId: created.id,
         changeOrderId: input.changeOrderId,
-      },
+        amountCents,
+      });
+      return this.milestoneDTO(created);
     });
-    await this.recordMilestoneEvent(input.orgId, input.projectId, "billing_milestone.adjustment_appended", undefined, {
-      milestoneId: created.id,
-      changeOrderId: input.changeOrderId,
-      amountCents,
-    });
-    return this.milestoneDTO(created);
   }
 
   /**
@@ -1084,6 +1146,18 @@ export class PaymentTermsService {
     at: Date;
   }): Promise<number> {
     if (!delegatesAvailable(this.db)) return 0;
+    return runInDatabaseTransaction(basePrisma, async () => {
+      return this.fireJobTriggerLocked(input);
+    });
+  }
+
+  private async fireJobTriggerLocked(input: {
+    jobId: string;
+    projectId: string;
+    orgId: string;
+    trigger: "on_job_start" | "on_completion";
+    at: Date;
+  }): Promise<number> {
     // Scope to the triggering job's own plan: a project can carry jobs
     // converted from two accepted proposals, and a standalone job has no
     // proposal terms at all. Resolve through the job's source proposal
@@ -1106,6 +1180,10 @@ export class PaymentTermsService {
     });
     if (!plan) return 0;
     if (plan.jobId && plan.jobId !== input.jobId) return 0;
+    // Same plan lock as splits/appends: a concurrent split must not
+    // insert a second half after this trigger's updateMany snapshot,
+    // or that half would stay scheduled with no dueAt forever.
+    await this.lockBillingPlan(plan.id);
     if (!plan.jobId) {
       await this.db.billingPlan.update({ where: { id: plan.id }, data: { jobId: input.jobId } });
     }

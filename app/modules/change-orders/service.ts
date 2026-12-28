@@ -47,9 +47,9 @@ export class ChangeOrdersService {
     // as a standalone amount that the next recalculate would wipe to $0.
     // Negative amounts are credit change orders (S102 D6): priced as a
     // negative line item so recalculate/approve carry the credit, and
-    // approval appends a negative adjustment milestone to the billing
-    // plan. Estimate-derived invoicing already excludes non-positive
-    // charges, so a credit is never billed as a charge.
+    // approval nets the credit against eligible unbilled billing-plan
+    // milestones (refused when it exceeds the unbilled balance), so
+    // the customer is actually billed less.
     const initialAmount = input.amount === undefined ? 0 : round2(input.amount);
     if (!Number.isFinite(initialAmount)) {
       throw new ApiError(400, "amount must be a finite number");

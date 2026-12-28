@@ -88,10 +88,10 @@ decision SHA. Dispatch sequentially (shared TEST Org); confirm staging
 SHA, `BETA_RC_DEPLOYMENT_SHA`, deployment-guard count, and the
 nine-file staging delta before dispatch; rc-smoke `smoke_tenant_label`
 must pair with the `BETA_RC_SMOKE_*` identity, not blindly the TEST Org
-label. Exact dispatch inputs are in the source packet. Any
+label. Exact dispatch inputs are the ones enumerated in this paragraph; no external packet is required. Any
 launch-critical fix needs focused tests + exact-head CI, and
 re-evidence at the new staging SHA if it touches a certified workflow.
-Evidence-script traps from the packet apply (CSS-uppercased `innerText`,
+Evidence-script traps apply (CSS-uppercased `innerText`,
 whole-dollar portal vs cent-exact API, locator collisions).
 
 ## Sequencing when unblocked

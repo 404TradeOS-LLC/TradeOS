@@ -200,7 +200,7 @@ function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, contract: Contrac
     const due = milestone.dueTrigger
       ? ` (${milestone.dueTrigger.replaceAll("_", " ")}${milestone.dueDate ? ` ${milestone.dueDate}` : ""})`
       : "";
-    const labelText = `${milestone.label}${due}`;
+    const labelText = `${milestone.label.replace(/\s+/g, " ").trim()}${due}`;
     const labelWidth = right - left - 110;
     doc.font(fonts.body).fontSize(10);
     const labelHeight = doc.heightOfString(labelText, { width: labelWidth });

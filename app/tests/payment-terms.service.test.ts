@@ -878,14 +878,17 @@ describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
     expect(deposit.status).toBe("paid");
     expect(deposit.paidCents).toBe(deposit.amountCents);
     expect(deposit.balanceCents).toBe(0);
-    // Approved credit CO: negative milestone is not unapplied cash.
+    // Approved credit CO nets against the latest unbilled milestone;
+    // the adjustment row records $0/waived and is not unapplied cash.
     const credit = await service.appendChangeOrderAdjustment({
       projectId: "project-1", orgId: "org-1", changeOrderId: "co-credit", coNumber: 7, amount: -100,
     });
-    expect(credit?.amountCents).toBe(-10000);
+    expect(credit?.amountCents).toBe(0);
+    expect(credit?.status).toBe("waived");
     expect(credit?.unappliedCents).toBe(0);
     plan = await service.getBillingPlanForProject("project-1", "org-1");
-    expect(plan!.milestones.find((row) => row.amountCents === -10000)?.unappliedCents).toBe(0);
+    expect(plan!.milestones.find((row) => row.id === "milestone-2")?.amountCents).toBe(213152 - 10000);
+    expect(plan?.totalCents).toBe(710507 - 10000);
   });
 
   it("stamps dueAt on already-invoiced milestones when the job trigger fires", async () => {
@@ -1079,11 +1082,17 @@ describe("S102 gaps (lane B Dec 25): split, clear-defaults, fixed-date sweep, cr
     const credit = await service.appendChangeOrderAdjustment({
       projectId: "project-1", orgId: "org-1", changeOrderId: "co-credit", coNumber: 2, amount: -500,
     });
-    expect(credit?.amountCents).toBe(-50000);
+    expect(credit?.amountCents).toBe(0);
+    expect(credit?.status).toBe("waived");
     await expect(service.splitMilestone(credit!.id, "org-1", { firstAmountCents: 100 })).rejects.toMatchObject({ statusCode: 409 });
     await expect(service.billMilestone(credit!.id, "org-1", {})).rejects.toMatchObject({ statusCode: 409 });
     const plan = await service.getBillingPlanForProject("project-1", "org-1");
     expect(plan?.totalCents).toBe(710507 - 50000);
+    await expect(
+      service.appendChangeOrderAdjustment({
+        projectId: "project-1", orgId: "org-1", changeOrderId: "co-too-big", coNumber: 3, amount: -99999,
+      }),
+    ).rejects.toMatchObject({ statusCode: 409 });
   });
 
   it("clears org defaults preserving other settings, idempotently", async () => {

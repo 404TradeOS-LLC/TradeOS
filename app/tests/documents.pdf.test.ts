@@ -357,14 +357,37 @@ describe("Copperline invoice and contract sections (F9)", () => {
     const text = extractPdfText(pdf);
     expect(text).toContain("Payment schedule");
     expect(text).toContain("Deposit (on acceptance)");
-    expect(text).toContain("$2,132");
+    expect(text).toMatch(/\$2,132(?!\.\d)/);
     expect(text).toContain("Progress (fixed date 2027-01-15)");
-    expect(text).toContain("$2,842");
+    expect(text).toMatch(/\$2,842(?!\.\d)/);
     expect(text).toContain("Deposit due on signing.");
     expect(text).not.toContain("213152");
 
     const legacy = extractPdfText(await renderContractPdf(base, { brand }));
     expect(legacy).not.toContain("Payment schedule");
+
+    // Embedded line breaks in a label must not create a page-tall row
+    // that strands the amount on a continuation page.
+    const multiline = extractPdfText(
+      await renderContractPdf(
+        {
+          ...base,
+          paymentMilestones: [
+            {
+              label: `Progress${"\n".repeat(59)}payment`,
+              amountCents: 284203,
+              amountPercent: null,
+              dueTrigger: "manual",
+              dueDate: null,
+            },
+          ],
+          paymentTermsNote: null,
+        },
+        { brand },
+      ),
+    );
+    expect(multiline).toContain("Progress payment");
+    expect(multiline).toMatch(/\$2,842(?!\.\d)/);
   });
 
   it("renders the unsigned contract with a pending-signature stage and blank signature lines", async () => {
